@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A package made on a machine in use carried files of that machine.**
+  The builders of the `.deb` and the `.rpm` copy `/yuneta/bin/nginx`,
+  `/yuneta/bin/openresty` and `outputs/` whole. On a node that builds the
+  packages (the riscv64 ones are made on a board), the payload carried
+  these files:
+    - The files of the projects of that machine in `outputs/`: their yunos
+      and their translations. The riscv64 packages of 7.32.0 to 7.32.5
+      carried the yunos of a closed project.
+    - The files of `conf/` that are not of the nginx build: copies of the
+      node's `nginx.conf` (`.bak`, `.pkgsave`, an operator's
+      `nginx.conf.<name>`) and files that its `nginx.conf` includes. A
+      `nginx.conf.pkgsave` in the payload also changed a first install: the
+      postinst restored it instead of seeding `nginx.conf.default`.
+    - `sbin/nginx.old`, and the `__pycache__` of `tools/`.
+
+  Now `conf/` keeps only what the nginx build installs (each `*.default`,
+  the file of each `*.default` but `nginx.conf`, the charset maps, an empty
+  `conf.d/`). Each file that the `install_manifest.txt` of a project in
+  `~/.yuneta/projects.json` names under `outputs/` goes out of the payload.
+  A package built on a clean machine, as in `release-packages.yml`, does not
+  change. Tested on the dev machine, with four projects registered: the
+  `outputs/`, `tools/` and `conf/` of its `.deb` are the same as those of
+  the `.deb` of the release 7.32.6. The riscv64 `.deb` of 7.32.6 on the
+  release was made by hand with these files set aside.
+
 ## v7.32.6 (2026-11-28)
 
 Lite release: `yuneta_agent22` only. No library changes, so no other yuno

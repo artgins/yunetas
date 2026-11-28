@@ -288,6 +288,34 @@ payload. The package cannot replace a file that it does not contain:
 - `/yuneta/bin/nginx/conf/nginx.conf` and `conf/conf.d/`
 - `/yuneta/bin/openresty/nginx/conf/nginx.conf` and `conf/conf.d/`
 
+Since 7.32.7 the rest of `conf/` is stripped too. The package keeps in `conf/`
+only what the nginx build installs there:
+- Each `*.default` file.
+- The file of each `*.default`, but not `nginx.conf`.
+- The charset maps `koi-utf`, `koi-win` and `win-utf`.
+- An empty `conf.d/`.
+
+Anything else in `conf/` belongs to the build machine: a `nginx.conf.bak`, an
+operator's `nginx.conf.<name>`, the `nginx.conf.pkgsave` of its last upgrade,
+or a file of its own that its `nginx.conf` includes. `sbin/nginx.old`, which
+the `make install` of nginx keeps, is stripped too. Up to 7.32.6 a package
+made on a machine that serves sites carried those files. A
+`nginx.conf.pkgsave` in the payload also had an effect on a first install:
+`postinst` restored it (step 2 below) instead of seeding `nginx.conf.default`.
+
+The builder also strips what the projects of the build machine installed into
+`outputs/`. A project registered in the `yunetas` CLI installs its yunos into
+`outputs/yunos` and its translations into `outputs/share`. The builder reads
+`~/.yuneta/projects.json` and takes out each file that the
+`install_manifest.txt` of a project names under `outputs/`. It also takes out
+each directory that is left empty. A clean build machine, as in
+`release-packages.yml`, has no projects, so nothing is taken out. Up to 7.32.6
+a package made on a node carried them. For example, the riscv64 packages of
+7.32.0 to 7.32.5 carried the yunos of a closed project.
+
+The builder also strips each `__pycache__` directory from `tools/`. The python
+tools leave them when they run on the build machine.
+
 But not to ship them is only half the job. dpkg deletes files that an upgrade
 no longer provides. Thus an upgrade from a package that still owned
 `nginx.conf` (7.9.0 or older) removes it, if nothing keeps a copy. Since 7.9.2,

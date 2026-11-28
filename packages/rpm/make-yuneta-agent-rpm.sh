@@ -241,6 +241,17 @@ rm -f "${STAGE}"/yuneta/development/yunetas/outputs/yunos/stress_* \
 #   impossible: a file the package does not contain cannot be replaced.
 #   The pristine nginx.conf.default stays, and %post seeds from it.
 #
+#   The rest of conf/ belongs to the node as well, and on a machine that
+#   serves something it holds more than nginx.conf: copies of it
+#   (nginx.conf.bak, an operator's nginx.conf.<name>, the nginx.conf.pkgsave
+#   of the last upgrade), and files of its own that nginx.conf includes. Up
+#   to 7.32.6 they all went into the package. A nginx.conf.pkgsave in the
+#   payload is worse than a leak: on a node with no nginx.conf, %posttrans
+#   restores it instead of seeding nginx.conf.default. So conf/ keeps only
+#   what the nginx build installs there: each *.default, the file of each
+#   *.default but nginx.conf, and the charset maps. And sbin/ loses the
+#   nginx.old that nginx's `make install` keeps.
+#
 for _web in nginx openresty/nginx; do
     _conf="${STAGE}/yuneta/bin/${_web}/conf"
     if [ ! -d "${_conf}" ]; then
@@ -248,9 +259,97 @@ for _web in nginx openresty/nginx; do
     fi
     rm -f "${_conf}/nginx.conf"
     rm -rf "${_conf}/conf.d"
+    _stripped=0
+    for _f in "${_conf}"/* "${_conf}"/.[!.]*; do
+        if [ ! -e "${_f}" ] && [ ! -L "${_f}" ]; then
+            continue
+        fi
+        _name="$(basename "${_f}")"
+        case "${_name}" in
+            *.default|koi-utf|koi-win|win-utf)
+                continue
+                ;;
+        esac
+        if [ -f "${_f}" ] && [ ! -L "${_f}" ] && [ -f "${_f}.default" ]; then
+            continue
+        fi
+        rm -rf "${_f}"
+        _stripped=$((_stripped+1))
+    done
     mkdir -p "${_conf}/conf.d"
-    echo "[i] Stripped node-owned web config from ${_web}"
+    rm -f "${STAGE}/yuneta/bin/${_web}/sbin/"*.old
+    echo "[i] Stripped node-owned web config from ${_web} (nginx.conf, conf.d/, ${_stripped} other entries of conf/)"
 done
+
+#
+#   The files that the projects of THIS machine installed into outputs/.
+#
+#   A project registered in the yunetas CLI (~/.yuneta/projects.json)
+#   installs its yunos into outputs/yunos and its translations into
+#   outputs/share, the SDK's own tree, and outputs/ is copied whole. So a
+#   package made on a machine that builds projects carried them: the riscv64
+#   packages of 7.32.0 to 7.32.5, made on a node, carried the yunos of a
+#   closed project. Each file that the install_manifest.txt of a project
+#   names under outputs/ goes out of the payload, and so does each directory
+#   that it leaves empty. A clean build machine has no projects: nothing goes.
+#
+strip_project_files() {
+    local registry="${HOME}/.yuneta/projects.json"
+    local stage_base="$1"
+    local n=0
+    local projects project manifest f in_payload d
+    if [ ! -f "${registry}" ]; then
+        echo "[i] No projects registered on this machine (${registry}): none to take out of outputs/"
+        return 0
+    fi
+    if ! projects=$(python3 -I -c '
+import json, sys
+for p in json.load(open(sys.argv[1])).get("projects", []):
+    print(p.get("path", ""))
+' "${registry}"); then
+        echo "[-] Cannot read the projects of ${registry}" >&2
+        exit 2
+    fi
+    while IFS= read -r project; do
+        if [ -z "${project}" ]; then
+            continue
+        fi
+        if [ ! -d "${project}" ]; then
+            echo "[!] Registered project not found: ${project}"
+            continue
+        fi
+        while IFS= read -r manifest; do
+            # || [ -n ]: CMake writes the manifest with no newline after its last line
+            while IFS= read -r f || [ -n "${f}" ]; do
+                case "${f}" in
+                    "${YUNETAS_BASE}/outputs/"*)
+                        ;;
+                    *)
+                        continue
+                        ;;
+                esac
+                in_payload="${stage_base}${f#"${YUNETAS_BASE}"}"
+                if [ ! -e "${in_payload}" ] && [ ! -L "${in_payload}" ]; then
+                    continue
+                fi
+                rm -f "${in_payload}"
+                n=$((n+1))
+                d="$(dirname "${in_payload}")"
+                while [ "${d}" != "${stage_base}/outputs" ] && rmdir "${d}" 2>/dev/null; do
+                    d="$(dirname "${d}")"
+                done
+            done < "${manifest}"
+        done < <(find "${project}" -name install_manifest.txt -type f)
+    done <<< "${projects}"
+    echo "[i] Took out of outputs/ ${n} file(s) that the projects of this machine installed there"
+}
+strip_project_files "${STAGE}/yuneta/development/yunetas"
+
+# The caches that running the python tools of tools/ leaves on the build
+# machine: bytecode of its python, of no use on another node.
+if [ -d "${STAGE}/yuneta/development/yunetas/tools" ]; then
+    find "${STAGE}/yuneta/development/yunetas/tools" -name __pycache__ -type d -prune -exec rm -rf {} +
+fi
 
 # --- Optional: bundle SSH public key(s) for user 'yuneta' ---
 YUNETA_AUTH_KEYS_FILE="${YUNETA_AUTHORIZED_KEYS:-${SCRIPT_DIR}/authorized_keys/authorized_keys}"
