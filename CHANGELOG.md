@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v7.32.6 (2026-11-28)
+
+Lite release: `yuneta_agent22` only. No library changes, so no other yuno
+is rebuilt. A package node takes the new `agent22` with the package of
+7.32.6 (`install-package`). A node that builds from source takes it from its
+own build, and `yunetas restart-agents` starts it. There is no order with
+the control center: it shows a card as the agent sends it, and an `agent22`
+before 7.32.6 sends no `runtime_from`.
+
+The tests that the change affects ran on the dev machine:
+`c_agent22_write_tty` and `c_agent22_install_package`. No performance
+study: the C that changed is in one yuno, and no figure of the study runs
+its code. The next study, against 7.32.3, covers this release.
+
 ### Added
 
 - **The identity card of `yuneta_agent22` says the origin of the runtime
