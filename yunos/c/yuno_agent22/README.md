@@ -11,3 +11,7 @@ only on a node that builds from source. On a package node,
 package instead. Its root part is `/usr/libexec/yuneta/install-package`, a
 program of the package: `agent22` writes only the URL and the sha256. The page
 [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) gives the steps.
+
+The identity card of `agent22` says which of the two the node is, in the key
+`runtime_from` (7.32.6+): `"source"` or `"package"`. The control center shows
+it with `list-agents expand=1`.

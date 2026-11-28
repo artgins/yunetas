@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Added
+
+- **The identity card of `yuneta_agent22` says the origin of the runtime
+  of the node**, in the key `runtime_from`: `"source"` when
+  `/yuneta/development/yunetas` holds `kernel/` and `.git` (the test of the
+  preinst of the package), `"package"` when it does not. The control center
+  shows it with `list-agents expand=1`, beside `os`. A deploy tool compares it
+  with the type that the operator wants for the node: on `"source"` the agent
+  is upgraded with `upgrade-agent`, on `"package"` with `install-package`.
+  The package database cannot tell the two apart, because a node that builds
+  from source also has the package installed. `agent22` reads the value when
+  it starts. Tests: `tests/c/c_agent22_write_tty` (a sandbox with sources,
+  `"source"`) and `tests/c/c_agent22_install_package` (none, `"package"`).
+
+### Documentation
+
+- **The installation guide tells how to change the type of a node**, with
+  two recipes tested in a Debian 13 container:
+    - *Turn a package node into a source node*: the sources go into the
+      directory of the sparse SDK (`git init`, `fetch`, `checkout -f` of the
+      installed version). `git clone` fails there, because the package made
+      the directory. Then the build, external libraries first.
+    - *Turn a source node into a package node*: move the source tree aside,
+      then install the package. The choice of the web server and its
+      `nginx.conf` stay. If the package database already has that version,
+      `install.sh` does nothing, and `apt-get install --reinstall` is the way.
+- *A source node keeps its package*: `apt remove` on such a node stops the
+  agents and the web server, and deletes the files that the build put at the
+  paths of the package.
+- The SSH-dependency ledger of `NODE_SEALING.md` had a stale line: since
+  7.31.27, `install-package` of `agent22` installs the package on a package
+  node with no SSH. The line now says what still needs SSH: turning a source
+  node into a package node.
+
 ## v7.32.5 (2026-11-28)
 
 Lite release: `yuneta_agent`, `yuneta_agent22` and the control center. No

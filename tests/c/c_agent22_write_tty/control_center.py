@@ -2,7 +2,8 @@
 #   A control center for yuneta_agent22, as little as it takes: TLS (the
 #   agent pins this certificate; no client certificate is asked), tcp4h
 #   frames (a 4-byte length in network order, the header included) holding
-#   ievents. It acks the identity card, sends each line of argv as a command
+#   ievents. It prints the runtime_from of the identity card ("CARD
+#   runtime_from <value>"), acks the card, sends each line of argv as a command
 #   to agent22, and prints what came back for each, and whether the link
 #   stayed up. The line FLOOD is a console that floods (`yes`) while the
 #   control center does not read its link for 8 s (flood()): "FLOOD OK"
@@ -286,6 +287,7 @@ def main():
 
     card = recv(s, 10)
     print("got", card["event"])
+    print("CARD runtime_from %s" % card["kw"].get("runtime_from"))
     NODE = card["kw"].get("id", "")
     hop = card["kw"]["__md_iev__"]["ievent_gate_stack"][0]
     send(s, "EV_IDENTITY_CARD_ACK", {

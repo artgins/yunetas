@@ -41,6 +41,11 @@
 #   install-package-status does not. Up to 7.32.4 write-tty asked no
 #   permission, and the keys of such an operator reached the console.
 #
+#   And the identity card says where the runtime of the node comes from:
+#   the sandbox holds kernel/ and .git in /yuneta/development/yunetas, so
+#   its runtime_from is "source" (c_agent22_install_package pins "package").
+#   Up to 7.32.5 the card did not say it.
+#
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
@@ -172,6 +177,7 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
     mount --bind '$WORK/group' /etc/group || exit 1
     mount --bind '$WORK/hosts' /etc/hosts || exit 1
     mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store /yuneta/bin
+    mkdir -p /yuneta/development/yunetas/kernel /yuneta/development/yunetas/.git
     cp '$WORK/cc.crt' /yuneta/agent/certs/controlcenter.crt
     cp '$WORK/agent.crt' /yuneta/agent/certs/yuneta_agent.crt
     cp '$WORK/agent.key' /yuneta/agent/certs/yuneta_agent.key
@@ -221,6 +227,10 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
 #
 cat "$WORK/cc.out" 2>/dev/null
 failed=0
+if ! grep -q "^CARD runtime_from source$" "$WORK/cc.out"; then
+    echo "TEST FAILED: the identity card of a node with sources does not say runtime_from source"
+    failed=1
+fi
 if ! grep -q "^control center exit code 0$" "$WORK/cc.out" 2>/dev/null; then
     echo "TEST FAILED: the link to the control center did not live through the write-tty lines"
     failed=1

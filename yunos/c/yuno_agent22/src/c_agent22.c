@@ -404,7 +404,9 @@ PRIVATE int mt_start(hgobj gobj)
         hgobj gobj_controlcenter = gobj_find_service("controlcenter", TRUE);
         /*
          *  The card the control center sees says the os of this node
-         *  (list-agents, list-nodes)
+         *  (list-agents, list-nodes), and where its runtime comes from:
+         *  "source" (it builds from source, the test of the packages'
+         *  preinst) or "package". Read when agent22 starts.
          */
         json_t *jn_extra_info = json_deep_copy(gobj_read_json_attr(gobj_controlcenter, "extra_info"));
         if(!json_is_object(jn_extra_info)) {
@@ -412,6 +414,9 @@ PRIVATE int mt_start(hgobj gobj)
             jn_extra_info = json_object();
         }
         json_object_set_new(jn_extra_info, "os", get_os_info());
+        json_object_set_new(jn_extra_info, "runtime_from",
+            json_string(node_builds_from_source()? "source" : "package")
+        );
         gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
         gobj_start_tree(gobj_controlcenter);
     }

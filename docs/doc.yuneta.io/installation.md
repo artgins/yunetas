@@ -210,6 +210,161 @@ The marker file `/etc/yuneta/allow-package-over-source` removes the refusal. It
 does not remove this effect.
 :::
 
+(source-node-keeps-package)=
+### A source node keeps its package
+
+:::{warning}
+Do not remove the package from a node that builds from source. The command
+`apt remove yuneta-agent` stops and disables the agents and the web server. It
+also deletes each file of the package, and the build put its own files at the
+same paths.
+:::
+
+The package installs the parts of the system that a build from source does not
+install:
+- The systemd units of the agents and of the web server.
+- The files in `/etc/yuneta`.
+- The `sysctl` settings, the PAM limits and the sudoers file.
+
+So each node that runs the agents has the package installed, and a node that
+builds from source has it too. On such a node, `dpkg -V yuneta-agent` lists
+many changed files. This is the correct state. The package database cannot
+tell the two types of node apart. The identity card of `agent22` tells them
+apart (see [`runtime_from`](#agent22-runtime-from)).
+
+(package-to-source)=
+### Turn a package node into a source node
+
+Run these commands as `yuneta`, on a node that has the package installed:
+
+```bash
+# 1. Put the sources of the installed version over the sparse SDK
+cd /yuneta/development/yunetas
+V=$(dpkg-query -W -f='${Version}' yuneta-agent); V=${V%-*}
+git init
+git remote add origin https://github.com/artgins/yunetas.git
+git fetch --tags origin
+git checkout -f "$V"
+git submodule update --init --recursive
+git status --short              # no output
+
+# 2. Install the OS packages for the build
+sudo ./install-dependencies.sh
+
+# 3. Build: the external libraries first, then the SDK
+source yunetas-env.sh
+./set_compiler.sh
+cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh
+cd /yuneta/development/yunetas
+yunetas init
+yunetas build
+
+# 4. Start the agents that the build installed
+yunetas restart-agents
+```
+
+Keep the package installed (see
+[A source node keeps its package](#source-node-keeps-package)).
+
+The steps of [Build from source](#build-from-source) start with
+`git clone`. On a package node that command fails, because the package already
+made the directory `/yuneta/development/yunetas` for its sparse SDK. Step 1
+puts the repository into that directory:
+- `git checkout -f` replaces the files that git tracks, for example `tools/`.
+  When the tag is the version of the package, they have the same content, and
+  `git status --short` shows nothing.
+- Git does not track `outputs/`, `outputs_ext/` and `.config`, so they stay.
+  The build replaces `outputs/` and `outputs_ext/`.
+- The `.config` of the package is a working configuration. Run
+  [`menuconfig`](#configure-menuconfig) only to change the build options.
+
+Step 1 takes the tag of the installed version, so the sources are the code
+that the node runs. For the code in development, use
+`git checkout -f -B main origin/main` instead.
+
+Step 3 builds the external libraries and the SDK. The archives of the package
+were built on the build machine, so an SDK build alone links against them (see
+[Not on a node that builds from source](#install-on-a-build-node)).
+
+After step 4 the node builds from source. The installer refuses a package over
+it, `dpkg -V yuneta-agent` lists the files that the build changed, and the
+card of `agent22` says `runtime_from` `"source"`.
+
+This recipe was tested on 2026-11-28 in a Debian 13 container: the package
+7.32.4 installed with `install.sh`, then steps 1 to 3. The container had no
+systemd, so step 4 was not part of the test.
+
+(source-to-package)=
+### Turn a source node into a package node
+
+Do these steps only on a node that has the glibc of the package: Debian 13 for
+the `.deb`. On another glibc, the web server of the package does not start.
+
+```bash
+# 1. As yuneta: make sure that the source tree holds nothing that you need
+cd /yuneta/development/yunetas
+git status --short                              # no output
+git stash list                                  # no output
+git log --branches --not --remotes --oneline    # no output: all commits are pushed
+yunetas list-projects                           # these build against the package after this
+
+# 2. As yuneta: move the source tree aside
+mv /yuneta/development/yunetas /yuneta/development/yunetas.source-$(date +%Y%m%d)
+
+# 3. Install the package, as in the quick install
+curl -fsSL https://raw.githubusercontent.com/artgins/yunetas/main/install.sh | sudo sh
+
+# 4. Make sure that the sparse SDK is back, with no sources
+ls /yuneta/development/yunetas                  # LICENSE.txt THIRD-PARTY-NOTICES outputs outputs_ext tools
+dpkg -V yuneta-agent                            # no output
+```
+
+:::{warning}
+Step 3 restarts the agents and the web server. The sites of the node stop for
+some seconds.
+
+If the package database already has the version that you install, step 3 does
+nothing. apt says *"yuneta-agent is already the newest version"*, and
+`/yuneta/development/yunetas` stays missing. Then download the package, compare
+it with the `SHA256SUMS` of its release, and install it again:
+
+```bash
+cd /var/tmp
+curl -fsSLO https://github.com/artgins/yunetas/releases/download/<version>/yuneta-agent-<version>-1-amd64.deb
+curl -fsSL https://github.com/artgins/yunetas/releases/download/<version>/SHA256SUMS | sha256sum -c --ignore-missing
+sudo apt-get install -y --reinstall ./yuneta-agent-<version>-1-amd64.deb
+```
+:::
+
+The preinst of the package looks for `kernel/` and `.git` in
+`/yuneta/development/yunetas`. After step 2 they are not there, so the package
+installs with no force. It puts its sparse SDK at that path again. Its agents,
+its web server and its tools replace the ones that the build installed.
+
+The package keeps two things of the node. The preinst saves them and the
+postinst restores them:
+- The choice of the web server, in `/etc/yuneta/webserver`.
+- The `nginx.conf` of each web server.
+
+The tools that the build installed in `/yuneta/bin`, and that the package does
+not carry, stay at the version of the build. This command lists them:
+
+```bash
+for f in /yuneta/bin/*; do [ -f "$f" ] && ! dpkg -S "$f" >/dev/null 2>&1 && echo "$f"; done
+```
+
+The projects of `yunetas list-projects` build against the sparse SDK of the
+package after this, and only on the glibc of the package. Keep the moved
+source tree until you know that the node works with the package. Then delete
+it. The card of `agent22` says `runtime_from` `"package"` when the postinst
+starts it again.
+
+This recipe was tested on 2026-11-28 in a Debian 13 container: a node that
+builds 7.32.4 from source (the recipe above), with openresty chosen and a
+changed `nginx.conf`, then steps 1 to 4 to the package 7.32.5. The choice of
+openresty and the two `nginx.conf` files stayed. `dpkg -V yuneta-agent` showed
+no changed file. The tests did not include the `.rpm`.
+
 ### Tested on
 
 The command above gets a complete test on a new installation of the OS:

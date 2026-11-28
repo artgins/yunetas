@@ -360,8 +360,18 @@ here is a candidate for promotion to Tier 1:
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
   so they take it: all five nodes went from UTC to `Europe/Madrid` this way on
   2026-10-27).
-- Installing or upgrading the **`.deb`/`.rpm` package itself** (SDK + agent
-  binaries). `upgrade-node` does not do this.
+- **Turning a node that builds from source into a package node**
+  (2026-11-28). On a package node, `install-package` of `agent22` (7.31.27+)
+  installs and upgrades the `.deb`/`.rpm` through the control center, so
+  that is Tier 1. A node that builds from source refuses it, and its card
+  says `runtime_from: "source"` (7.32.6+). To turn it into a package node, an
+  operator moves its source tree aside and installs the package, over SSH
+  (installation guide, "Turn a source node into a package node"). On
+  2026-11-28 the user decided that no agent command does it: two nodes need
+  it, one time each, before they are sealed. A node sealed while it builds
+  from source keeps a larger dependency: `upgrade-agent` replaces only its
+  main agent, and `agent22` and the rest of its runtime need a build on the
+  node.
 - **Changing the configuration of the agents themselves** (2026-11-28).
   `/yuneta/agent/yuneta_agent.json` and `yuneta_agent22.json` are files of
   the node: no command writes them, and an agent applies its

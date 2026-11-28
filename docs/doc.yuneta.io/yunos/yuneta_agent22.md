@@ -25,6 +25,48 @@ tcps://<machine>.<node_owner>.yunetacontrol.ovh:1989
 It trusts only the control center's own certificate, as the primary agent does
 (see [`controlcenter`](controlcenter.md)). Up to 7.30.3 the port was **1995**.
 
+(agent22-runtime-from)=
+### The origin of the runtime of the node
+
+The identity card of `agent22` says the origin of the runtime of the node
+(7.32.6+). The runtime is the libraries, the agents and the yunos that the node
+runs. The key `runtime_from` has one of two values:
+
+| Value | The node | What upgrades its agent |
+|---|---|---|
+| `"source"` | builds from source: `/yuneta/development/yunetas` holds `kernel/` and `.git`. This is the test of the preinst of the package. | [`upgrade-agent`](#agent22-upgrade-agent) |
+| `"package"` | runs what its package installed. | [`install-package`](#agent22-install-package) |
+
+The package database does not show the difference. Each node that runs the
+agents has the package installed, and a node that builds from source has it
+too (see [A source node keeps its package](#source-node-keeps-package)).
+
+The control center shows the whole card with `list-agents expand=1`:
+
+```bash
+ycommand --url=wss://<control center>:1997 <login options> -c 'list-agents expand=1'
+```
+
+This is a part of the card of a package node:
+
+```json
+{
+    "id": "16b087c8-46c2-8d38-8928-ea7a11521ec6",
+    "yuno_role": "yuneta_agent22",
+    "os": {
+        "id": "debian",
+        "version_id": "13",
+        "pretty_name": "Debian GNU/Linux 13 (trixie)"
+    },
+    "runtime_from": "package"
+}
+```
+
+`agent22` reads the value when it starts. After a node changes, the card shows
+the new value when `agent22` starts again. A package install starts it again
+(the postinst does it). After a build from source,
+[`yunetas restart-agents`](#cli-restart-agents) does it. An agent22 before 7.32.6 has no `runtime_from` in its card.
+
 ## Remote consoles (PTY)
 
 `agent22`'s distinctive feature is a remote **console** facility built on a PTY

@@ -27,6 +27,9 @@
 #     4. install-package-status reads the result of root's directory, and
 #        the one an agent22 of 7.31.29 left in /yuneta/agent/install-package
 #        when root's has none.
+#     5. The identity card of this node, which has no sources, says
+#        runtime_from "package" (c_agent22_write_tty pins "source"). Up to
+#        7.32.5 the card did not say it.
 #
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -207,6 +210,8 @@ L_INSTALL="install-package url=$URL sha256=$SHA"
 L_STATUS="install-package-status"
 
 grep -q "^control center exit code 0$" "$WORK/cc.out" || fail "the link to the control center did not live through the lines"
+grep -q "^CARD runtime_from package$" "$WORK/cc.out" ||
+    fail "the identity card of a node with no sources does not say runtime_from package"
 #   1. no program
 answers "$L_INSTALL" 1 | grep -q '"EV_MT_COMMAND_ANSWER", -1' ||
     fail "install-package with no /usr/libexec/yuneta/install-package was not refused"
