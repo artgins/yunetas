@@ -355,6 +355,19 @@ here is a candidate for promotion to Tier 1:
   has `read-file` and the `dir-*` family, but no command that deletes a
   file or a directory. So an `rm` goes through SSH or the PTY. A
   `delete-file`, limited to `/yuneta`, can promote it to Tier 1.
+- **Moving the services that are not yunos to a new node** (2026-11-29).
+  The company server moved to a new box with GitLab, Keycloak and postgres.
+  GitLab moves with a backup: `gitlab-backup create` on the old node, then
+  `gitlab-backup restore` on the new one, at the same GitLab version. The
+  backup does not include `/etc/gitlab/gitlab-secrets.json`, so that file
+  is copied too. Keycloak got `cache=local` in `keycloak.conf`, then
+  `kc.sh build` and a restart of its unit. Each service has its own tool,
+  runs as root and keeps its files outside `/yuneta`. The agent has no
+  command for any of it, so it all went through SSH. The same move copied
+  the saved SMTP credentials of the `emailsender` yuno (its
+  persistent-attrs file). `read-file` reads that file on the old node. No
+  agent command writes it on the new one, so it waits for the `write-file`
+  of the first item of this tier.
 - OS administration: `systemctl`, `nftables`, `sysctl`, `tmpfiles.d`,
   `core_pattern`/apport, certbot renewals, nginx/openresty reload, the node's
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
