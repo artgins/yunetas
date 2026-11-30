@@ -303,15 +303,34 @@ made on a machine that serves sites carried those files. A
 `nginx.conf.pkgsave` in the payload also had an effect on a first install:
 `postinst` restored it (step 2 below) instead of seeding `nginx.conf.default`.
 
-The builder also strips what the projects of the build machine installed into
-`outputs/`. A project registered in the `yunetas` CLI installs its yunos into
-`outputs/yunos` and its translations into `outputs/share`. The builder reads
-`~/.yuneta/projects.json` and takes out each file that the
-`install_manifest.txt` of a project names under `outputs/`. It also takes out
-each directory that is left empty. A clean build machine, as in
-`release-packages.yml`, has no projects, so nothing is taken out. Up to 7.32.6
-a package made on a node carried them. For example, the riscv64 packages of
-7.32.0 to 7.32.5 carried the yunos of a closed project.
+Since 7.32.8, `outputs/` keeps only what the SDK installed there. These files
+stay:
+- Each file that the `install_manifest.txt` of a module of the SDK names
+  under `outputs/`. The `make install` of the module writes that manifest.
+- `include/yuneta_version.h` and `include/yuneta_config.h`, which
+  `yunetas init` and `yunetas build` write.
+- `lib/yuneta_libc.stamp`, which the cmake of `gobj-c` writes.
+
+The builder takes out every other file of `outputs/`, and each directory
+that is left empty. It lists each file that it takes out. A module that has a
+`build/` directory but no `install_manifest.txt` stops the builder, because
+the files of that module are then on no list.
+
+`outputs/` is one tree for the SDK and for every project of the machine. A
+project installs its yunos into `outputs/yunos` and its translations into
+`outputs/share`. Up to 7.32.6 the payload carried them: the riscv64 packages
+of 7.32.0 to 7.32.5 carried the yunos of a closed project. 7.32.7 took out
+the files of the projects in `~/.yuneta/projects.json`. A project that was
+built on the machine but is not registered stayed in the package. A clean
+build machine, as in `release-packages.yml`, has nothing else in `outputs/`,
+so nothing is taken out.
+
+Since 7.32.8 the builder also leaves out `/yuneta/bin/openresty/pod/`, the
+docs of the modules of OpenResty. Each module has one directory for each
+version, and the `make install` of a new OpenResty does not remove the
+directories of the old version. So the package of a machine that upgraded
+OpenResty carried the docs of every version that it had. Nothing on a node
+reads them.
 
 The builder also strips each `__pycache__` directory from `tools/`. The python
 tools leave them when they run on the build machine.

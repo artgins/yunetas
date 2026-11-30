@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A package made on a machine in use still carried files of that
+  machine.** The deploy center found two kinds in its own `.deb` of 7.32.7,
+  which it builds with `AMD64.sh`:
+    - The yunos and translations of a project that was built on the machine
+      but is not registered in `~/.yuneta/projects.json`. 7.32.7 took out only
+      the files of the registered projects.
+    - The docs of the modules of OpenResty of each version that the machine
+      had (`/yuneta/bin/openresty/pod/`). Each module has one directory for
+      each version, and the `make install` of a new OpenResty does not
+      remove the old ones.
+
+  Now `outputs/` keeps only what the SDK installed there: the files that the
+  `install_manifest.txt` of its modules name, and the three files that the
+  CLI and the cmake of `gobj-c` write (`yuneta_version.h`,
+  `yuneta_config.h`, `yuneta_libc.stamp`). Every other file goes, and the
+  builder lists it. A module with a `build/` and no manifest stops the
+  builder. `openresty/pod/` is left out: nothing on a node reads it. The
+  `.deb` and the `.rpm` builders do the same. Tested on the dev machine with
+  four projects in `outputs/`: the builder took out their 31 files, and the
+  `outputs/` of its `.deb` is the same as that of the `.deb` of 7.32.7 of the
+  release workflow.
+
 ## v7.32.7 (2026-11-30)
 
 Lite release of packaging: the new `yunetas package` (CLI 1.0.9), the

@@ -166,14 +166,19 @@ copy_tree() {
 #   logs (the build machine's own, hundreds of MB, that were copied only to
 #   be deleted) and pid files.  The logs directory itself stays, empty:
 #   nginx opens its error log there before it reads the conf.  The *_temp
-#   ones nginx creates when it starts.
+#   ones nginx creates when it starts.  Nor the docs of the modules of
+#   OpenResty (openresty/pod/): one directory per module AND version, and the
+#   `make install` of a new OpenResty leaves those of the old ones, so the
+#   package of a machine that upgraded it carried the docs of every version
+#   it had (8 of lua-resty-core on the dev machine).  Nothing reads them.
 #
 copy_webserver_tree() {
     local src="$1" dst_base="$2"
     if [ -d "$src" ]; then
-        echo "[i] Copying $(basename "$src") -> ${dst_base} (without *_temp, logs, pids)"
+        echo "[i] Copying $(basename "$src") -> ${dst_base} (without *_temp, logs, pids, pod)"
         tar -C "$(dirname "$src")" --dereference \
             --exclude='*_temp' --exclude='*/logs/*' --exclude='*.pid' \
+            --exclude='openresty/pod' \
             -cf - "$(basename "$src")" | tar -C "$dst_base" -xpf -
         local rc=("${PIPESTATUS[@]}")   # Read at once: the next command resets it
         if [ "${rc[0]}" -ne 0 ] || [ "${rc[1]}" -ne 0 ]; then
@@ -288,68 +293,71 @@ for _web in nginx openresty/nginx; do
 done
 
 #
-#   The files that the projects of THIS machine installed into outputs/.
+#   outputs/ keeps only what the SDK installed there.
 #
-#   A project registered in the yunetas CLI (~/.yuneta/projects.json)
-#   installs its yunos into outputs/yunos and its translations into
-#   outputs/share, the SDK's own tree, and outputs/ is copied whole. So a
-#   package made on a machine that builds projects carried them: the riscv64
-#   packages of 7.32.0 to 7.32.5, made on a node, carried the yunos of a
-#   closed project. Each file that the install_manifest.txt of a project
-#   names under outputs/ goes out of the payload, and so does each directory
-#   that it leaves empty. A clean build machine has no projects: nothing goes.
+#   outputs/ is one tree for the SDK and for every project of the machine: a
+#   project installs its yunos into outputs/yunos and its translations into
+#   outputs/share. The riscv64 packages of 7.32.0 to 7.32.5, made on a node,
+#   carried the yunos of a closed project. 7.32.7 took out the files of the
+#   projects registered in ~/.yuneta/projects.json, and the 7.32.7 package of
+#   a deploy center still carried the yunos of a project built there and never
+#   registered. A list of what to take out misses what nobody listed, so this
+#   is a list of what to keep:
+#     - each file that the install_manifest.txt of a module of the SDK names
+#       under outputs/ (the `make install` of the module writes it),
+#     - include/yuneta_version.h and include/yuneta_config.h, written by
+#       `yunetas init` and `yunetas build`,
+#     - lib/yuneta_libc.stamp, written by the cmake of gobj-c.
+#   Any other file of outputs/ goes, and each directory that it leaves empty.
+#   A module with no build/ was not built on this machine, so it has nothing
+#   in outputs/. A module with a build/ and no install_manifest.txt stops the
+#   build: it is not installed, and its files are on no list. A
+#   clean build machine has nothing else in outputs/, so nothing goes.
 #
-strip_project_files() {
-    local registry="${HOME}/.yuneta/projects.json"
-    local stage_base="$1"
+keep_sdk_outputs() {
+    local stage_out="$1/outputs"
+    local -A keep=()
+    local dir manifest f rel d
     local n=0
-    local projects project manifest f in_payload d
-    if [ ! -f "${registry}" ]; then
-        echo "[i] No projects registered on this machine (${registry}): none to take out of outputs/"
-        return 0
-    fi
-    if ! projects=$(python3 -I -c '
-import json, sys
-for p in json.load(open(sys.argv[1])).get("projects", []):
-    print(p.get("path", ""))
-' "${registry}"); then
-        echo "[-] Cannot read the projects of ${registry}" >&2
-        exit 2
-    fi
-    while IFS= read -r project; do
-        if [ -z "${project}" ]; then
+    for dir in "${YUNETAS_BASE}"/{kernel,modules,utils,yunos,stress,performance}/c/*/; do
+        if [ ! -f "${dir}CMakeLists.txt" ] || [ ! -d "${dir}build" ]; then
             continue
         fi
-        if [ ! -d "${project}" ]; then
-            echo "[!] Registered project not found: ${project}"
+        manifest="${dir}build/install_manifest.txt"
+        if [ ! -f "${manifest}" ]; then
+            echo "[-] ${dir} is built but not installed (no ${manifest})." >&2
+            echo "    Run 'yunetas build' before packaging." >&2
+            exit 2
+        fi
+        # || [ -n ]: CMake writes the manifest with no newline after its last line
+        while IFS= read -r f || [ -n "${f}" ]; do
+            case "${f}" in
+                "${YUNETAS_BASE}/outputs/"*)
+                    keep["${f#"${YUNETAS_BASE}/outputs/"}"]=1
+                    ;;
+            esac
+        done < "${manifest}"
+    done
+    keep["include/yuneta_version.h"]=1
+    keep["include/yuneta_config.h"]=1
+    keep["lib/yuneta_libc.stamp"]=1
+
+    while IFS= read -r -d '' f; do
+        rel="${f#"${stage_out}/"}"
+        if [ -n "${keep["${rel}"]+x}" ]; then
             continue
         fi
-        while IFS= read -r manifest; do
-            # || [ -n ]: CMake writes the manifest with no newline after its last line
-            while IFS= read -r f || [ -n "${f}" ]; do
-                case "${f}" in
-                    "${YUNETAS_BASE}/outputs/"*)
-                        ;;
-                    *)
-                        continue
-                        ;;
-                esac
-                in_payload="${stage_base}${f#"${YUNETAS_BASE}"}"
-                if [ ! -e "${in_payload}" ] && [ ! -L "${in_payload}" ]; then
-                    continue
-                fi
-                rm -f "${in_payload}"
-                n=$((n+1))
-                d="$(dirname "${in_payload}")"
-                while [ "${d}" != "${stage_base}/outputs" ] && rmdir "${d}" 2>/dev/null; do
-                    d="$(dirname "${d}")"
-                done
-            done < "${manifest}"
-        done < <(find "${project}" -name install_manifest.txt -type f)
-    done <<< "${projects}"
-    echo "[i] Took out of outputs/ ${n} file(s) that the projects of this machine installed there"
+        rm -f "${f}"
+        n=$((n+1))
+        echo "    - outputs/${rel}"
+        d="$(dirname "${f}")"
+        while [ "${d}" != "${stage_out}" ] && rmdir "${d}" 2>/dev/null; do
+            d="$(dirname "${d}")"
+        done
+    done < <(find "${stage_out}" \( -type f -o -type l \) -print0)
+    echo "[i] Took out of outputs/ ${n} file(s) that the SDK did not install"
 }
-strip_project_files "${WORKDIR}/yuneta/development/yunetas"
+keep_sdk_outputs "${WORKDIR}/yuneta/development/yunetas"
 
 # The caches that running the python tools of tools/ leaves on the build
 # machine: bytecode of its python, of no use on another node.

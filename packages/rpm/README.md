@@ -310,10 +310,10 @@ removes it.
 
 Since 7.32.7 the builder strips the rest of the files of the build machine
 too, with the same rules as the `.deb` builder. In `conf/` it keeps only what
-the nginx build installs there. It takes out `sbin/*.old`, the `__pycache__`
-directories of `tools/`, and each file that a registered project installed
-into `outputs/`. The rules are in
-[the README of the `.deb`](../deb/README.md).
+the nginx build installs there. It takes out `sbin/*.old` and the
+`__pycache__` directories of `tools/`. Since 7.32.8, `outputs/` keeps only
+the files that the SDK installed, and `openresty/pod/` is left out. The rules
+are in [the README of the `.deb`](../deb/README.md).
 
 - `%pre` copies `/yuneta/bin/{nginx,openresty/nginx}/conf/nginx.conf` to
   `nginx.conf.pkgsave`, before rpm touches anything.
