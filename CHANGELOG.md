@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v7.32.8 (2026-11-30)
+
+Lite release of packaging: the builders of the `.deb` and the `.rpm` keep in
+`outputs/` only what the SDK installed, and leave out the docs of OpenResty.
+No C changes, so no yuno, agent or library is rebuilt and no performance
+study is needed. The packages of the release workflow have the same software
+as those of 7.32.7, without `openresty/pod/`. A node does not need this
+release. A package made on a node with `AMD64.sh` from 7.32.7 or older can
+carry files of that node (see below).
+
+The two builders ran on the dev machine, whose `outputs/` holds the yunos of
+four projects. Each took out their 31 files, and the `outputs/` of both
+packages is the same list as that of the `.deb` of 7.32.7 of the release
+workflow.
+
 ### Fixed
 
 - **A package made on a machine in use still carried files of that
