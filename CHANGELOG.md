@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v7.32.7 (2026-11-30)
+
+Lite release of packaging: the new `yunetas package` (CLI 1.0.9), the
+builders of the `.deb` and the `.rpm`, and `install.sh`. No C changes, so no
+yuno, agent or library is rebuilt and no performance study is needed. The
+packages of the release workflow, built in a clean container, have the same
+software as those of 7.32.6. A node does not need this release.
+
+The tests that the change affects ran on the dev machine: the suite of the
+CLI (124 tests, 24 of them for `yunetas package`), the builder of the
+`.deb` with four projects registered (its `outputs/`, `tools/` and `conf/`
+are the same as those of the `.deb` of 7.32.6), and the choice of package
+of `install.sh` on a list of assets.
+
 ### Added
 
 - **`yunetas package` (CLI 1.0.9): the package of a machine that builds from
