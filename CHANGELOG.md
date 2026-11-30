@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Added
+
+- **`yunetas package` (CLI 1.0.9): the package of a machine that builds from
+  source.** It makes the `.deb` or the `.rpm` of the machine on which it
+  runs, and only from the tag of `YUNETA_VERSION`, with a clean tree, the
+  release configuration (`alldefconfig`) and the external libraries of
+  `configure-libs.sh`. It builds the SDK from scratch, runs the wrapper of
+  `packages/` for the arch, and writes the `.sha256`. The package has the
+  target of the machine in its name, the `ID` and `VERSION_ID` of
+  `os-release`:
+
+  ```bash
+  yunetas package -n      # the checks and the plan, nothing built
+  yunetas package         # -> packages/deb/dist/yuneta-agent-7.32.6-1-amd64-debian-12.deb
+  ```
+
+  A version and release does not identify a build, and the `.config` of the
+  machine goes into the package. The riscv64 packages are made on a node,
+  by hand up to now, and the workflow builds no package for Debian 12. A second package of one
+  version and release is never made. The command removes the staging tree
+  and keeps the newest 2 packages of the target (`--keep`).
+
+### Changed
+
+- **`install.sh` takes the package of the target of its machine first.** A
+  package of `yunetas package` has `-<ID>-<VERSION_ID>` after the arch in its
+  name. The installer looks for the one of the `ID` and `VERSION_ID` of
+  `/etc/os-release`, then for the plain name of the release workflow. On
+  Debian 12 it installed the package built on Debian 13, whose web server
+  does not start on the glibc of Debian 12. The expressions of the two names
+  do not match each other: tested on a list of assets with the plain names,
+  two revisions, and packages for `debian-12`, `ubuntu-24.04` (riscv64) and
+  `rocky-9.6`.
+
 ### Fixed
 
 - **A package made on a machine in use carried files of that machine.**

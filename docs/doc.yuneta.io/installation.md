@@ -113,6 +113,15 @@ curl -fsSL https://github.com/artgins/yunetas/releases/download/7.31.27/SHA256SU
 
 The output is `yuneta-agent-7.31.27-1-amd64.deb: OK` for a good package.
 
+A release can have more than one package for an arch. The packages of the
+release workflow have a plain name, for example
+`yuneta-agent-7.32.6-1-amd64.deb`, and are built on Debian 13 (the `.deb`)
+and Rocky 9 (the `.rpm`). A package made on a node with
+[`yunetas package`](#cli-package) has the `ID` and `VERSION_ID` of that node
+in its name, for example `yuneta-agent-7.32.6-1-amd64-debian-12.deb`. The
+installer takes the package of the `ID` and `VERSION_ID` of its machine
+first. If the release has none, it takes the package with the plain name.
+
 The workflow `release-packages.yml` builds the packages once, when the
 release is published. A manual run of it on a published tag builds the
 packages again and replaces them, with other bytes, and each sha256 that was
@@ -577,6 +586,11 @@ and with no difference of layout. The full inventory is in
 > first (next section). On riscv64 the package has no openresty, because its
 > LuaJIT does not support that architecture. `configure-libs.sh` skips it
 > with a warning, and the node serves with nginx (the default).
+>
+> On a machine that builds from source, [`yunetas package`](#cli-package)
+> does the whole job. It makes sure that the tree is the tag, with no changes
+> and the release configuration. Then it builds the SDK from scratch, runs the
+> wrapper of the arch, and names the package with the target of the machine.
 
 ### Tests after a fresh install
 

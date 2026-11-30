@@ -88,6 +88,33 @@ if [ -z "$FAMILY" ]; then
     exit 1
 fi
 
+# ----- The target of this machine ---------------------------------------------
+#
+# A package made on a node by `yunetas package` has the target of that node in
+# its name, the ID and VERSION_ID of its os-release:
+# yuneta-agent-7.32.6-1-amd64-debian-12.deb. The packages of the release
+# workflow have the plain name, yuneta-agent-7.32.6-1-amd64.deb, and are built
+# for one target each (Debian 13 for the .deb, Rocky 9 for the .rpm). The
+# package of the target of this machine comes first: its archives and its web
+# server are tied to the glibc of that target.
+#
+TARGET=""
+case "${ID:-}" in
+    ""|*[!a-z0-9._-]*)
+        ;;
+    *)
+        case "${VERSION_ID:-}" in
+            ""|*[!A-Za-z0-9._]*)
+                ;;
+            *)
+                TARGET="${ID}-${VERSION_ID}"
+                ;;
+        esac
+        ;;
+esac
+TARGET_RX=$(printf '%s' "$TARGET" | sed 's/\./\\./g')
+TARGET_ASSET_RE=""
+
 # ----- Detect architecture & package flavour --------------------------------
 ARCH_RAW=$(uname -m)
 if [ "$FAMILY" = "debian" ]; then
@@ -107,6 +134,9 @@ if [ "$FAMILY" = "debian" ]; then
             ;;
     esac
     ASSET_RE="https://github.com/${REPO}/releases/download/[^\"]*yuneta-agent-[^\"]*-${PKGARCH}\.deb"
+    if [ -n "$TARGET" ]; then
+        TARGET_ASSET_RE="https://github.com/${REPO}/releases/download/[^\"]*yuneta-agent-[^\"]*-${PKGARCH}-${TARGET_RX}\.deb"
+    fi
 else
     EXT="rpm"
     case "$ARCH_RAW" in
@@ -124,6 +154,9 @@ else
             ;;
     esac
     ASSET_RE="https://github.com/${REPO}/releases/download/[^\"]*yuneta-agent-[^\"]*\.${PKGARCH}\.rpm"
+    if [ -n "$TARGET" ]; then
+        TARGET_ASSET_RE="https://github.com/${REPO}/releases/download/[^\"]*yuneta-agent-[^\"]*\.${PKGARCH}-${TARGET_RX}\.rpm"
+    fi
 fi
 if [ -z "$PKGARCH" ]; then
     echo "ERROR: no published ${EXT} for arch '$ARCH_RAW'." >&2
@@ -185,7 +218,19 @@ JSON=$(curl -fsSL "$API_URL") || {
 #
 # sort -V compares the numbers as numbers, so revision 10 sorts after 2 the way
 # a plain sort would not.
-ASSET_URL=$(printf '%s' "$JSON" | grep -o "$ASSET_RE" | sort -V | tail -n1)
+#
+# The package of the target of this machine first (see above), then the one
+# with the plain name. Neither expression matches a name of the other kind.
+ASSET_URL=""
+if [ -n "$TARGET_ASSET_RE" ]; then
+    ASSET_URL=$(printf '%s' "$JSON" | grep -o "$TARGET_ASSET_RE" | sort -V | tail -n1)
+    if [ -n "$ASSET_URL" ]; then
+        echo "[i] Release '${TAG}' has a package made for ${TARGET}."
+    fi
+fi
+if [ -z "$ASSET_URL" ]; then
+    ASSET_URL=$(printf '%s' "$JSON" | grep -o "$ASSET_RE" | sort -V | tail -n1)
+fi
 if [ -z "$ASSET_URL" ]; then
     echo "ERROR: no '${PKGARCH}' ${EXT} asset found in release '${TAG}'." >&2
     echo "       See https://github.com/${REPO}/releases for what's published." >&2

@@ -17,6 +17,18 @@ cd packages/deb && ./AMD64.sh          # -> dist/yuneta-agent-<ver>-<rel>-amd64.
 cd packages/rpm && ./x86_64.sh         # -> dist/yuneta-agent-<ver>-<rel>.x86_64.rpm
 ```
 
+On a machine that builds from source, `yunetas package` (CLI 1.0.9 and
+later) does these steps for you. It refuses a tree that is not the tag of
+`YUNETA_VERSION`, that has changes, or whose `.config` is not the release
+configuration (`alldefconfig`). Then it builds the SDK from scratch and runs
+the wrapper of the arch. The package gets the target of the machine in its
+name, and a `.sha256` beside it:
+
+```bash
+yunetas package -n      # check and show the plan
+yunetas package         # -> deb/dist/yuneta-agent-<ver>-<rel>-amd64-<ID>-<VERSION_ID>.deb
+```
+
 Each wrapper reads the framework version from `../../YUNETA_VERSION` and the
 package release number from `../../RELEASE`. For the details of each format
 (install actions, file layout, packaged CLI tools, system configuration), see
@@ -43,6 +55,13 @@ published builds the packages again and replaces them. The new packages
 have other bytes, so each sha256 that an operator copied before does not
 match any more. The run builds the revision of the `RELEASE` file of the
 tag (`-1`), never a `-2`.
+
+A package that `yunetas package` made on a node has the target of the node
+in its name (`yuneta-agent-7.32.6-1-amd64-debian-12.deb`). The packages of
+the workflow have a plain name, so the two do not replace each other on a
+release. `install.sh` takes the package of the target of its machine first.
+Do not upload a node package for a target that the workflow builds (Debian 13
+for the `.deb`, Rocky 9 for the `.rpm`).
 
 A package that you upload by hand, for example a `-2` on the same tag or a
 riscv64 `.deb`, needs its line in `SHA256SUMS`. Upload the package with its

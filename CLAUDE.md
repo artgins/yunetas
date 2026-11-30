@@ -748,6 +748,7 @@ yunetas sync-binaries [args]              # bundled tool (yunetas.agent_tools.sy
 yunetas sync-configs [args]               # auto-match batches/<host>/ to the agent's realm_ids (*list-realms)
 yunetas sync-configs --host <h> [args]    # or target one batches dir explicitly
 yunetas upgrade-yunos [--no-snap|--snap-name N|-y|-n]  # shoot-snap -> find-new-yunos -> deactivate-snap
+yunetas package [-n|-y|--keep N]          # the .deb/.rpm of THIS machine: only at the tag, clean tree, alldefconfig .config
 ```
 
 ### Building a single module

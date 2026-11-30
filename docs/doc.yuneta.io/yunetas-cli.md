@@ -35,7 +35,7 @@ source yunetas-env.sh
 
 | Area | Commands |
 |------|----------|
-| Build | `init`, `build`, `clean`, `test` |
+| Build | `init`, `build`, `clean`, `test`, `package` |
 | Projects | `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
@@ -276,6 +276,96 @@ agents.
 The restart is never automatic after a build. The release suite builds on a
 node in a worktree of its own, and an automatic restart then loads that build
 into the node's agents.
+
+(cli-package)=
+## The package of this machine
+
+`yunetas package` makes the `.deb` or the `.rpm` of the machine on which it
+runs (since CLI 1.0.9). Run it as `yuneta`, on a machine that builds the SDK
+from source, with the environment of `yunetas-env.sh`:
+
+```bash
+cd /yuneta/development/yunetas
+git checkout 7.32.6 && git submodule update --init --recursive
+yunetas package -n      # check the tree and show the plan, build nothing
+yunetas package         # ask, build the SDK from scratch, make the package
+```
+
+The package goes to `packages/deb/dist/` (or `packages/rpm/dist/`), with
+its `.sha256` beside it:
+
+```text
+yuneta-agent-7.32.6-1-amd64-debian-12.deb
+yuneta-agent-7.32.6-1-amd64-debian-12.deb.sha256
+```
+
+:::{warning}
+Do not upload a package of this command to a GitHub release for a target
+that the release workflow builds (Debian 13 for the `.deb`, Rocky 9 for the
+`.rpm`). `install.sh` takes the package of its own target first, so on that
+target it installs your package and not the one of the workflow.
+:::
+
+### The checks
+
+A version and release (`7.32.6-1`) does not identify a build. Between two
+tags the numbers do not change, but the code does. Also, the `.config` of
+the machine goes into the package, and a development `.config` has
+`CONFIG_DEBUG_TRACK_MEMORY` on. So the command refuses to start, and builds
+nothing, in these cases:
+
+- `HEAD` is not the tag of `YUNETA_VERSION`.
+- `git status --porcelain` shows a change or a file that git does not track.
+- `.config` is not the release configuration. The release configuration
+  gives each symbol its default value, as `alldefconfig` does in the release
+  workflow.
+- The external libraries are not those of `configure-libs.sh`.
+- The disk does not have about two times the size of the payload: the
+  staging tree of the builder, then the package.
+
+It shows each problem, for example:
+
+```text
+Not packaged:
+  - .config is not the release configuration (alldefconfig):
+        CONFIG_DEBUG_TRACK_MEMORY: y here, n in the release
+      To use the release configuration, in /yuneta/development/yunetas: cp .config .config.mine && alldefconfig
+```
+
+### What it does
+
+1. It does what `yunetas init --sdk-only` and `yunetas build --sdk-only` do.
+   `outputs/` and each build directory of the SDK are made again.
+2. It runs the builder of `packages/` for the arch of the machine:
+   `AMD64.sh`, `RISCV64.sh` or `ARMhf.sh` for the `.deb`, `x86_64.sh`,
+   `aarch64.sh` or `riscv64.sh` for the `.rpm`.
+3. It adds the target to the name of the package, and writes the
+   `.sha256` in the format of `sha256sum`, with no directory.
+4. It removes the staging trees of the builder for that arch. Each one is
+   hundreds of MB.
+5. It keeps the newest `--keep` packages of the target in `dist/` (2 by
+   default), each with its `.sha256`, and removes the older ones.
+
+The target is the `ID` and `VERSION_ID` of `/etc/os-release`. The identity
+card of `agent22` carries the same two values, in `os`. The packages of the
+release workflow have the plain name (`yuneta-agent-7.32.6-1-amd64.deb`).
+So a package of this command and a package of the workflow do not replace
+each other on a GitHub release. `install.sh` looks for the package of the
+target of its machine first, then for the plain name.
+
+When `dist/` already has a package of the same version and release, the
+command makes nothing and exits 0. Two packages of one version and release
+have different bytes, and a sha256 that an operator copied matches only one
+of them. When `dist/` has a
+package of that version and release with the builder's own name (one made
+by hand with `AMD64.sh`), the command refuses. Keep that package, or move it
+out of `dist/` to make a new one.
+
+After the command:
+- `outputs/` holds the SDK only. Build the registered projects again
+  (`yunetas build <project>`) before you push their yunos from this machine.
+- The build installed the agents in `/yuneta/agent`.
+  [`yunetas restart-agents`](#cli-restart-agents) starts them.
 
 (cli-deploy-targets)=
 ## Deploy targets
