@@ -344,7 +344,13 @@ here is a candidate for promotion to Tier 1:
   sshd's `MaxStartups` slots, and sshd dropped the rsync deploys to two nodes
   at random, up to 1,464 drops per hour, while the agent's
   `wss://` channel was not affected. Relaxing `LoginGraceTime` and `MaxStartups`
-  brought the drops to zero, but only the seal removes the exposure. A
+  brought the drops to zero, but only the seal removes the exposure. On
+  2026-11-30 it failed a third way: two test boards are on a private network
+  in another city, so no SSH reaches them from the operator. Their agents
+  connect out to the controlcenter, and the bundle went through the PTY of
+  each agent. The console typed a script that downloaded the same files from
+  the public vhost of another node, compared each file with its sha256, and
+  then replaced the vhost. A
   `write-file`, or a vhost-aware command, can promote it to Tier 1.
 - **Removing what a service leaves on a node after it moves to another
   node** (2026-11-22). The two controlcenters and a treedb SPA moved to
