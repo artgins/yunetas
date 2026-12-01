@@ -299,6 +299,11 @@ yuneta-agent-7.32.6-1-amd64-debian-12.deb
 yuneta-agent-7.32.6-1-amd64-debian-12.deb.sha256
 ```
 
+A deploy center takes the package from the node through the control center,
+with the commands `list-built-packages` and `read-built-package` of
+`agent22` (7.32.9+). See
+[Taking a package of a source node](#agent22-built-packages).
+
 :::{warning}
 Do not upload a package of this command to a GitHub release for a target
 that the release workflow builds (Debian 13 for the `.deb`, Rocky 9 for the

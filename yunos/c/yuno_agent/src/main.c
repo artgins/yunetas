@@ -101,13 +101,15 @@ PRIVATE char fixed_config[]= "\
  *  The users and roles of this agent are agent22's too: agent22 opens this
  *  store as a read-only replica (`Authz.master` false, `authz_service`
  *  agent) and seeds nothing of its own. So a role for a service of
- *  agent22 is seeded HERE. Two are (7.32.5+), each granting one command of
+ *  agent22 is seeded HERE. Three are, each granting one permission of
  *  agent22 and nothing else, for the account that deploys the nodes:
  *  `agent22-install-package` (install-package and install-package-status)
- *  and `agent22-upgrade-agent`. They grant nothing until a user is linked
- *  to them, and that is the node's: its json file names the user, the
- *  operator that the controlcenter asserts (the verified email of its
- *  login):
+ *  and `agent22-upgrade-agent` (7.32.5+), and `agent22-read-built-packages`
+ *  (list-built-packages and read-built-package, 7.32.9+: the deploy center
+ *  takes the packages that `yunetas package` made on a node that builds
+ *  from source). They grant nothing until a user is linked to them, and
+ *  that is the node's: its json file names the user, the operator that the
+ *  controlcenter asserts (the verified email of its login):
  *
  *      "Authz.initial_load": {
  *          "users": [
@@ -115,7 +117,8 @@ PRIVATE char fixed_config[]= "\
  *                  "id": "deployer@example.com",
  *                  "roles": [
  *                      "roles^agent22-install-package^users",
- *                      "roles^agent22-upgrade-agent^users"
+ *                      "roles^agent22-upgrade-agent^users",
+ *                      "roles^agent22-read-built-packages^users"
  *                  ]
  *              }
  *          ]
@@ -123,10 +126,11 @@ PRIVATE char fixed_config[]= "\
  *
  *  The lists of the file are added to the lists here (as a set: an item
  *  equal to one here is not repeated). Each command refuses the node it is
- *  not for (install-package a node that builds from source, upgrade-agent
- *  a node of packages), so both roles can be linked on every node. Link a
- *  user only once the agent that runs has these roles: a seed that names a
- *  role the store has not is an ERROR at every start.
+ *  not for (install-package a node that builds from source; upgrade-agent,
+ *  list-built-packages and read-built-package a node of packages), so the
+ *  roles can be linked on every node. Link a user only once the agent that
+ *  runs has these roles: a seed that names a role the store has not is an
+ *  ERROR at every start.
  *
  *  The file must write the key as here, `Authz.initial_load`. A service
  *  name matches a key in any case, so `authz.initial_load` reaches the same
@@ -229,6 +233,15 @@ PRIVATE char variable_config[]= "\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\
                     'permission': 'upgrade-agent'                   \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent22-read-built-packages',            \n\
+                    'disabled': false,                              \n\
+                    'description': 'list-built-packages and read-built-package of agent22, nothing else', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent22',                           \n\
+                    'permission': 'read-built-packages'             \n\
                 }                                                   \n\
             ],                                                      \n\
             'users': [                                              \n\

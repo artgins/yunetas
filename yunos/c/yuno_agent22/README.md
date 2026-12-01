@@ -15,3 +15,10 @@ program of the package: `agent22` writes only the URL and the sha256. The page
 The identity card of `agent22` says which of the two the node is, in the key
 `runtime_from` (7.32.6+): `"source"` or `"package"`. The control center shows
 it with `list-agents expand=1`.
+
+On a node that builds from source, `list-built-packages` and
+`read-built-package file=<name> offset=<n>` (7.32.9+) give a deploy center the
+packages that `yunetas package` made there, in chunks of 8 MiB at most,
+through the control center. Their permission is `read-built-packages`. The
+page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
+in *Taking a package of a source node*.

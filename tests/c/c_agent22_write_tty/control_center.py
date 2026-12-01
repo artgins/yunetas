@@ -18,7 +18,11 @@
 #   signs the lines "AS <user> <command>": the command goes with the
 #   operator assertion of <user> for agent22's node, as a control center
 #   sends it (ES256, iss and kid `test-controlcenter`, aud = the id of the
-#   identity card), signed with the openssl command.
+#   identity card), signed with the openssl command. A line
+#   "DATA <command>" also prints the data of the answer ("DATA <line>:
+#   <json>"). A line "FETCH <file> <out>" takes a package with
+#   read-built-package, chunk by chunk, one request at a time, as a deploy
+#   center does, into the file <out> (fetch()).
 #
 #   Usage: control_center.py <cert> <key> <port> <line>...
 #   Exit 0 when the link lived through every line, 2 when the agent closed
@@ -44,13 +48,13 @@ def send(s, event, kw):
 
 
 def recv_exact(s, n):
-    b = b""
+    b = bytearray()     # a chunk of read-built-package is a frame of 11 MB
     while len(b) < n:
         c = s.recv(n - len(b))
         if not c:
             raise ConnectionError("closed")
         b += c
-    return b
+    return bytes(b)
 
 
 def recv(s, secs):
@@ -112,6 +116,61 @@ def assertion(user):
         input=("%s.%s" % (head, body)).encode(), capture_output=True, check=True,
     ).stdout
     return "%s.%s.%s" % (head, body, b64url(der_to_raw(der)))
+
+
+def fetch(s, name, out):
+    """Take the package `name` of agent22 with read-built-package, chunk by
+    chunk with the default length, one request at a time, into the file
+    `out`. Each chunk must go on where the last ended, and say the size,
+    mtime and sha256 of the first. Prints "FETCH <name>: <n> chunks, <bytes>
+    bytes, the biggest <bytes>, sha256 <sha256>", or "FETCH <name> FAIL:
+    <why>"."""
+    import base64
+    offset = 0
+    chunks = 0
+    biggest = 0
+    first = None
+    with open(out, "wb") as f:
+        while True:
+            send(s, "EV_MT_COMMAND", command("read-built-package file=%s offset=%d" % (name, offset)))
+            answer = None
+            end = time.time() + 20
+            try:
+                while answer is None and time.time() < end:
+                    g = recv(s, max(0.1, end - time.time()))
+                    if g.get("event") == "EV_MT_COMMAND_ANSWER":
+                        answer = g.get("kw") or {}
+            except socket.timeout:
+                pass
+            if answer is None:
+                print("FETCH %s FAIL: no answer at offset %d" % (name, offset))
+                return
+            if answer.get("result") != 0:
+                print("FETCH %s FAIL: %s" % (name, answer.get("comment")))
+                return
+            d = answer.get("data") or {}
+            if first is None:
+                first = d
+            if (d.get("size"), d.get("mtime"), d.get("sha256")) != \
+                    (first.get("size"), first.get("mtime"), first.get("sha256")):
+                print("FETCH %s FAIL: the size, mtime or sha256 changed at offset %d" % (name, offset))
+                return
+            b = base64.b64decode(d.get("content64", ""))
+            if d.get("offset") != offset or len(b) != d.get("length"):
+                print("FETCH %s FAIL: a chunk of %d bytes at %s, asked at %d, says %s bytes" % (
+                    name, len(b), d.get("offset"), offset, d.get("length")))
+                return
+            f.write(b)
+            offset += len(b)
+            chunks += 1
+            biggest = max(biggest, len(b))
+            if d.get("eof"):
+                break
+            if not b:
+                print("FETCH %s FAIL: an empty chunk at %d before the end" % (name, offset))
+                return
+    print("FETCH %s: %d chunks, %d bytes, the biggest %d, sha256 %s" % (
+        name, chunks, offset, biggest, first.get("sha256")))
 
 
 def agent_pid():
@@ -314,6 +373,13 @@ def main():
             rc = subprocess.call(["sh", "-c", line[3:]])
             print("SH %r: exit %d" % (line[3:], rc))
             continue
+        if line.startswith("FETCH "):
+            fetch(s, *line.split()[1:3])
+            continue
+        show_data = False
+        if line.startswith("DATA "):
+            show_data = True
+            line = line[5:]
         if line.startswith("ASSERTION_KEY "):
             ASSERTION_KEY = line.split(" ", 1)[1]
             continue
@@ -343,6 +409,8 @@ def main():
         for g in got:
             if g.get("event") == "EV_MT_COMMAND_ANSWER":
                 print("COMMENT %r: %s" % (line, (g.get("kw", {}) or {}).get("comment")))
+                if show_data:
+                    print("DATA %r: %s" % (line, json.dumps((g.get("kw", {}) or {}).get("data"))))
     print("LINK ALIVE")
     s.close()
     return 0

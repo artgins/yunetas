@@ -82,6 +82,8 @@ node and stream keystrokes/output to it:
 | `upgrade-agent` | `content64` | Replace the binary of the main agent and restart it ([Upgrading the main agent](#agent22-upgrade-agent)) |
 | `install-package` | `url`, `sha256` | Install a `yuneta-agent` package on a package node ([Installing a package](#agent22-install-package)) |
 | `install-package-status` | `lines` | How the last `install-package` went |
+| `list-built-packages` | — | The packages that `yunetas package` made on a source node ([Taking a package of a source node](#agent22-built-packages)) |
+| `read-built-package` | `file`, `offset`, `length` | A chunk of one of them, in base64 |
 | `help` | — | Command help |
 
 A `write-tty` that cannot be written is refused, and the link to the control
@@ -393,6 +395,95 @@ root: the package is the one of the URL and the sha256 that the operator
 gives, and the scripts of the package run as root. The permission
 `upgrade-agent` is equivalent to root too, where `yuneta` has `sudo`.
 
+(agent22-built-packages)=
+## Taking a package of a source node
+
+A node that builds from source makes its own package with
+[`yunetas package`](#cli-package). Two commands of `agent22` (7.32.9+) give
+that package to a deploy center through the control center. The node needs
+no inbound port, so a node behind a router works too.
+
+```bash
+# 1. The packages of the node, newest first.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="list-built-packages"'
+
+# 2. One chunk of one of them, from offset 0: 8 MiB at most, in base64.
+#    Ask for the next chunk at offset + length, after this answer.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="read-built-package file=yuneta-agent-7.32.9-1-amd64-debian-13.deb offset=0"'
+```
+
+Send one request at a time. The control center drops a client that has 32
+MB of answers waiting (`client_max_tx_bytes`), and a chunk of 8 MiB is
+about 11 MB of base64. A package of 400 MB is about 50 chunks.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `file` | string | `read-built-package` only: a name that `list-built-packages` gives. A name, not a path. |
+| `offset` | integer | `read-built-package` only: the first byte to read (default 0). |
+| `length` | integer | `read-built-package` only: the number of bytes to read, from 1 to 8388608 (default 8388608, 8 MiB). |
+
+`list-built-packages` gives a list. Each item has the name of the package,
+its size in bytes, its mtime in seconds since the epoch, and the sha256 of
+its `.sha256` file:
+
+```json
+[
+    {
+        "file": "yuneta-agent-7.32.9-1-amd64-debian-13.deb",
+        "size": 413724232,
+        "mtime": 1796036520,
+        "sha256": "5e533e18a001ac4ac9c7ddb28b4f3df64366116622ab6486cc04e393b3a4144f"
+    }
+]
+```
+
+`read-built-package` gives one chunk, with the size, the mtime and the
+sha256 of the whole file. `eof` is true on the last chunk:
+
+```json
+{
+    "file": "yuneta-agent-7.32.9-1-amd64-debian-13.deb",
+    "offset": 411041792,
+    "length": 2682440,
+    "size": 413724232,
+    "mtime": 1796036520,
+    "sha256": "5e533e18a001ac4ac9c7ddb28b4f3df64366116622ab6486cc04e393b3a4144f",
+    "eof": true,
+    "content64": "..."
+}
+```
+
+`list-built-packages` lists a file when all of these are true:
+
+1. It is in `/yuneta/development/yunetas/packages/deb/dist/` (a `.deb`) or
+   in `packages/rpm/dist/` (a `.rpm`). `yunetas package` puts it there.
+2. Its name is `yuneta-agent-<...>-<ID>-<VERSION_ID>.deb` or `.rpm`.
+   `<ID>-<VERSION_ID>` is the target of this node, from its os-release.
+   Examples: `yuneta-agent-7.32.9-1-amd64-debian-13.deb`,
+   `yuneta-agent-7.32.9-1.el9.x86_64-rocky-9.6.rpm`.
+3. It is a regular file, not a link.
+4. `<name>.sha256` is beside it, and holds the line of `sha256sum`: the
+   sha256, two blanks and the name.
+
+So the list does not show a package that the builder script made by hand
+(`AMD64.sh` gives no target in the name and writes no `.sha256`), a package
+of another target, or a link. The comment of the answer says when such
+files are there. `read-built-package` refuses the same files, and any name
+with a `/`.
+
+Each chunk carries the size and the mtime of the file. If one of them
+changes between two chunks, `yunetas package` made the package again: start
+again from offset 0. At the end, compare the sha256 of the bytes with the
+`sha256` of the answer. The node wrote the `.sha256` itself, so this
+check finds a transfer that went wrong. It does not prove what the node
+built.
+
+Both commands refuse a node that runs from a package. Their permission is
+`read-built-packages`. It reads these files only, and it changes nothing on
+the node.
+
 (agent22-permissions)=
 ## Permissions
 
@@ -409,16 +500,18 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `list-consoles` | `list-consoles` |
 | `install-package`, `install-package-status` | `install-package` |
 | `upgrade-agent` | `upgrade-agent` |
+| `list-built-packages`, `read-built-package` | `read-built-packages` |
 | `help` | none |
 
-The `main.c` of the main agent seeds two roles (7.32.5+). Each role grants
-one permission of `agent22` and nothing else. They are for the account that
+The `main.c` of the main agent seeds three roles. Each role grants one
+permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 
-| Role | Permission |
-|------|------------|
-| `agent22-install-package` | `install-package` (also `install-package-status`) |
-| `agent22-upgrade-agent` | `upgrade-agent` |
+| Role | Permission | Since |
+|------|------------|-------|
+| `agent22-install-package` | `install-package` (also `install-package-status`) | 7.32.5 |
+| `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
+| `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
 
 A role grants nothing until a user is linked to it. The user belongs to the
 node, so the json file of the main agent names it:
@@ -431,7 +524,8 @@ node, so the json file of the main agent names it:
                 "id": "deployer@example.com",
                 "roles": [
                     "roles^agent22-install-package^users",
-                    "roles^agent22-upgrade-agent^users"
+                    "roles^agent22-upgrade-agent^users",
+                    "roles^agent22-read-built-packages^users"
                 ]
             }
         ]
@@ -439,14 +533,17 @@ node, so the json file of the main agent names it:
 }
 ```
 
-Link the user only when the agent that runs has the two roles. A seed that
-names a role that the store does not have is an ERROR at every start.
+Link the user to a role only when the agent that runs has that role. A seed
+that names a role that the store does not have is an ERROR at every start.
+For example, `agent22-read-built-packages` comes with the main agent of
+7.32.9. To link it on a node with an older agent, put the role itself in the
+json file too, as it is in the `main.c`.
 
 Write the key as `Authz.initial_load`, with the case of the `main.c`. A
 service name matches a key in any case, so `authz.initial_load` reaches the
 same service, but it is another key of the json. It does not join the
 `main.c`: the service gets one of the two keys whole, the one of the file.
-Then the two roles are not seeded. Make sure that the merge gives one key:
+Then the roles are not seeded. Make sure that the merge gives one key:
 
 ```bash
 yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json --print-config | grep -i '"authz.initial_load"'
@@ -454,11 +551,12 @@ yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json --print-config | grep
 ```
 
 The lists of the json file are added to the lists of the `main.c`, as a
-set, so the file does not repeat the two roles. A seed is immutable: nobody
+set, so the file does not repeat the roles. A seed is immutable: nobody
 can delete these roles or change their permission by command. Each command
 refuses the node that it is not for: `install-package` refuses a node that
-builds from source, and `upgrade-agent` refuses a node of packages. So you
-can link both roles on every node.
+builds from source, and `upgrade-agent`, `list-built-packages` and
+`read-built-package` refuse a node of packages. So you can link the three
+roles on every node.
 
 The `id` is the operator that the control center asserts: the `sub` of the
 operator assertion (see [`controlcenter`](controlcenter.md)), which is the

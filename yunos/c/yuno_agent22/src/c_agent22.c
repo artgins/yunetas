@@ -10,6 +10,8 @@
  ***********************************************************************/
 #include <time.h>
 #include <string.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <grp.h>
 #include <errno.h>
@@ -60,6 +62,20 @@
 #define MAIN_AGENT          "yuneta_agent"
 #define MAIN_AGENT_UNIT     "yuneta_agent.service"
 #define YUNETAS_SOURCE_DIR  "/yuneta/development/yunetas"
+/*
+ *  list-built-packages / read-built-package: the packages that `yunetas
+ *  package` made on this node, in packages/<deb|rpm>/dist of the sources,
+ *  named after the target of this node (yuneta-agent-...-<ID>-<VERSION_ID>
+ *  .deb or .rpm, from its os-release), each with its <name>.sha256 beside
+ *  it. A read gives BUILT_PACKAGE_MAX_READ bytes at most: their base64 (a
+ *  third more) is one answer that the control center relays, and the
+ *  control center drops a client that has 32 MB of answers waiting
+ *  (client_max_tx_bytes).
+ */
+#define BUILT_PACKAGE_PREFIX    "yuneta-agent-"
+#define BUILT_PACKAGE_MAX_READ  8388608     // 8 MiB
+#define TEXT_OF(x)              TEXT_OF_(x)
+#define TEXT_OF_(x)             #x
 
 
 /***************************************************************************
@@ -95,6 +111,17 @@ PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize);
 PRIVATE int write_small_file(hgobj gobj, const char *dir, const char *name, const char *text, int mode);
 PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char *bf, size_t bfsize);
 PRIVATE json_t *command_output_lines(const char *command);
+PRIVATE int built_packages_target(char *bf, size_t bfsize);
+PRIVATE int built_package_check(
+    hgobj gobj,
+    const char *name,
+    const char *target,
+    char *path,
+    size_t path_size,
+    char sha256[65],
+    struct stat *st,
+    const char **why
+);
 
 /***************************************************************************
  *              Resources
@@ -114,6 +141,8 @@ PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -158,6 +187,13 @@ PRIVATE sdata_desc_t pm_install_package_status[] = {
 SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the journal of the installs to show"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_read_built_package[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "file",         0,              0,          "Name of a package that list-built-packages gives (a name, no path)"),
+SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "First byte to read"),
+SDATAPM (DTP_INTEGER,   "length",       0,              TEXT_OF(BUILT_PACKAGE_MAX_READ), "Bytes to read, " TEXT_OF(BUILT_PACKAGE_MAX_READ) " (8 MiB) at most"),
+SDATA_END()
+};
 
 PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE const char *a_write_tty[] = {"EV_WRITE_TTY", 0};
@@ -173,6 +209,8 @@ SDATACM2 (DTP_SCHEMA,    "close-console",   0,                  0,              
 SDATACM2 (DTP_SCHEMA,    "install-package", 0,                  0,                  pm_install_package,cmd_install_package,"Download a yuneta-agent package (.deb or .rpm) from an https url, check its sha256 and its name and install it, as root in a transient systemd unit started by " PACKAGE_PROGRAM " (in the package): its postinst restarts the main agent and then this one. Only on a node that runs from a package. The answer comes at once: install-package-status says how it went"),
 SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
+SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
+SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time, and check its sha256 at the end"),
 
 SDATA_END()
 };
@@ -216,6 +254,7 @@ SDATAAUTHZ (DTP_SCHEMA, "close-console",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission to list consoles"),
 SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, and to see how it went. Equivalent to root: the package is the one of the url and sha256 given, and its scripts run as root"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
+SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
 SDATA_END()
 };
 
@@ -1543,6 +1582,357 @@ PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *
     );
 }
 
+/***************************************************************************
+ *  The packages that `yunetas package` made on this node, so that a deploy
+ *  center can take them through the control center (read-built-package):
+ *  in packages/<deb|rpm>/dist of the sources, named after the target of
+ *  this node, regular files (not links), each with its <name>.sha256
+ *  beside it, the line of sha256sum that names it. Newest first. The other
+ *  yuneta-agent files there (one that the builder made by hand, one of
+ *  another target, one with no .sha256) are not listed: the comment counts
+ *  them. Only on a node that builds from source.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "read-built-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(!node_builds_from_source()) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: this node runs from a package (no sources in %s): it makes no packages",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    char target[NAME_MAX];
+    if(built_packages_target(target, sizeof(target)) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: the os-release of this node gives no ID and VERSION_ID: "
+                "no target to name a package after",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_t *jn_packages = json_array();
+    int others = 0;
+    const char *formats[] = {"deb", "rpm", NULL};
+    for(int i = 0; formats[i]; i++) {
+        char dir[PATH_MAX];
+        if(!build_path(dir, sizeof(dir), YUNETAS_SOURCE_DIR, "packages", formats[i], "dist", NULL)) {
+            continue;   // Error already logged
+        }
+        DIR *d = opendir(dir);
+        if(!d) {
+            if(errno != ENOENT) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_SYSTEM,
+                    "msg",          "%s", "opendir() FAILED",
+                    "path",         "%s", dir,
+                    "errno",        "%d", errno,
+                    "strerror",     "%s", strerror(errno),
+                    NULL
+                );
+            }
+            continue;   // no dist/: no package made here
+        }
+        struct dirent *de;
+        while((de = readdir(d))) {
+            const char *name = de->d_name;
+            size_t len = strlen(name);
+            if(strncmp(name, BUILT_PACKAGE_PREFIX, strlen(BUILT_PACKAGE_PREFIX)) != 0 ||
+                    len < 4 || name[len-4] != '.' || strcmp(name + len - 3, formats[i]) != 0) {
+                continue;   // not a package (a .sha256 among them)
+            }
+            char path[PATH_MAX];
+            char sha256[65];
+            struct stat st;
+            const char *why = "";
+            if(built_package_check(gobj, name, target, path, sizeof(path), sha256, &st, &why) < 0) {
+                others++;
+                continue;
+            }
+            json_t *jn_package = json_pack("{s:s, s:I, s:I, s:s}",
+                "file", name,
+                "size", (json_int_t)st.st_size,
+                "mtime", (json_int_t)st.st_mtime,
+                "sha256", sha256
+            );
+            size_t idx = 0;
+            while(idx < json_array_size(jn_packages)) {
+                json_t *jn_other = json_array_get(jn_packages, idx);
+                if(json_integer_value(json_object_get(jn_other, "mtime")) < (json_int_t)st.st_mtime) {
+                    break;
+                }
+                idx++;
+            }
+            json_array_insert_new(jn_packages, idx, jn_package);
+        }
+        closedir(d);
+    }
+
+    size_t n = json_array_size(jn_packages);
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d package(s) of %s made by `yunetas package`%s",
+            gobj_yuno_role_plus_name(),
+            (int)n,
+            target,
+            others? ", other yuneta-agent files not listed (not named by `yunetas package` "
+                "for this target, a link, or no .sha256 that names them)" : ""
+        ),
+        0,
+        jn_packages, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A chunk of a package that list-built-packages gives: `length` bytes
+ *  (BUILT_PACKAGE_MAX_READ at most) from `offset`, in base64, with the
+ *  size, the mtime and the sha256 (of its .sha256) of the file. The
+ *  reader asks chunk by chunk, one request at a time: the control center
+ *  drops a client that has 32 MB of answers waiting. A size or an mtime
+ *  that changes between two chunks is a file made again: start over. The
+ *  sha256 of the whole file says the rest.
+ ***************************************************************************/
+PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "read-built-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(!node_builds_from_source()) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: this node runs from a package (no sources in %s): it makes no packages",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    char target[NAME_MAX];
+    if(built_packages_target(target, sizeof(target)) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: the os-release of this node gives no ID and VERSION_ID: "
+                "no target to name a package after",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    const char *file = kw_get_str(gobj, kw, "file", "", 0);
+    json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
+    json_int_t length = kw_get_int(gobj, kw, "length", BUILT_PACKAGE_MAX_READ, 0);
+    if(length <= 0 || length > BUILT_PACKAGE_MAX_READ || offset < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: length must be 1 to %d, and offset 0 or more",
+                gobj_yuno_role_plus_name(), BUILT_PACKAGE_MAX_READ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    char path[PATH_MAX];
+    char sha256[65];
+    struct stat st;
+    const char *why = "";
+    if(built_package_check(gobj, file, target, path, sizeof(path), sha256, &st, &why) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: '%s' is no package that list-built-packages gives: %s",
+                gobj_yuno_role_plus_name(), file, why),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot open a built package as a regular file",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot open '%s' as a regular file", gobj_yuno_role_plus_name(), path),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    if(offset > (json_int_t)st.st_size) {
+        close(fd);
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: offset %ld is past the end of '%s' (%ld bytes)",
+                gobj_yuno_role_plus_name(), (long)offset, file, (long)st.st_size),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    size_t n = (size_t)length;
+    if((json_int_t)n > (json_int_t)st.st_size - offset) {
+        n = (size_t)((json_int_t)st.st_size - offset);
+    }
+    json_t *jn_content64 = NULL;
+    if(n == 0) {
+        jn_content64 = json_string("");
+    } else {
+        gbuffer_t *gbuf = gbuffer_create(n, n);
+        if(!gbuf) {
+            close(fd);
+            return msg_iev_build_response(  // Error already logged
+                gobj,
+                -1,
+                json_sprintf("%s: no memory for %lu bytes", gobj_yuno_role_plus_name(), (unsigned long)n),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        char *p = gbuffer_cur_wr_pointer(gbuf);
+        size_t got = 0;
+        while(got < n) {
+            ssize_t r = pread(fd, p + got, n - got, (off_t)(offset + (json_int_t)got));
+            if(r < 0 && errno == EINTR) {
+                continue;
+            }
+            if(r <= 0) {
+                break;
+            }
+            got += (size_t)r;
+        }
+        if(got != n) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "pread() FAILED or the file got shorter",
+                "path",         "%s", path,
+                "offset",       "%ld", (long)offset,
+                "length",       "%lu", (unsigned long)n,
+                "got",          "%lu", (unsigned long)got,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+            gbuffer_decref(gbuf);
+            close(fd);
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: cannot read %lu bytes of '%s' from %ld",
+                    gobj_yuno_role_plus_name(), (unsigned long)n, file, (long)offset),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        gbuffer_set_wr(gbuf, n);
+        gbuffer_t *gbuf64 = gbuffer_encode_base64(gbuf);  // gbuf decref'd
+        if(!gbuf64) {
+            close(fd);
+            return msg_iev_build_response(  // Error already logged
+                gobj,
+                -1,
+                json_sprintf("%s: cannot encode %lu bytes in base64",
+                    gobj_yuno_role_plus_name(), (unsigned long)n),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+        jn_content64 = json_stringn_nocheck(gbuffer_cur_rd_pointer(gbuf64), gbuffer_leftbytes(gbuf64));
+        gbuffer_decref(gbuf64);
+    }
+    close(fd);
+
+    BOOL eof = (offset + (json_int_t)n == (json_int_t)st.st_size)? TRUE : FALSE;
+    json_t *jn_data = json_pack("{s:s, s:I, s:I, s:I, s:I, s:s, s:b, s:o}",
+        "file", file,
+        "offset", offset,
+        "length", (json_int_t)n,
+        "size", (json_int_t)st.st_size,
+        "mtime", (json_int_t)st.st_mtime,
+        "sha256", sha256,
+        "eof", eof,
+        "content64", jn_content64
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %s, %lu bytes from %ld of %ld%s",
+            gobj_yuno_role_plus_name(), file, (unsigned long)n, (long)offset,
+            (long)st.st_size, eof? ", the end" : ""
+        ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
 
 
 
@@ -1908,6 +2298,178 @@ PRIVATE json_t *command_output_lines(const char *command)
     }
     gbuffer_decref(gbuf);
     return jn_lines;
+}
+
+/***************************************************************************
+ *  The target of this node, the one `yunetas package` names a package
+ *  after: <ID>-<VERSION_ID> of its os-release, in bf. 0, or -1 when the
+ *  os-release does not give both (bf empty).
+ ***************************************************************************/
+PRIVATE int built_packages_target(char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    json_t *jn_os = get_os_info();
+    const char *id = json_string_value(json_object_get(jn_os, "id"));
+    const char *version_id = json_string_value(json_object_get(jn_os, "version_id"));
+    int ret = -1;
+    if(!empty_string(id) && !empty_string(version_id)) {
+        int len = snprintf(bf, bfsize, "%s-%s", id, version_id);
+        if(len > 0 && len < (int)bfsize) {
+            ret = 0;
+        } else {
+            bf[0] = 0;
+        }
+    }
+    JSON_DECREF(jn_os)
+    return ret;
+}
+
+/***************************************************************************
+ *  0 when `name` is a package that `yunetas package` made for `target` on
+ *  this node: a name of [A-Za-z0-9._+~-], yuneta-agent-<...>-<target>.deb
+ *  in packages/deb/dist of the sources (or .rpm in packages/rpm/dist), a
+ *  regular file (not a link) with its <name>.sha256 beside it, whose line
+ *  is the one of sha256sum: 64 hex digits, two blanks (or a blank and a
+ *  '*') and the name. Its path in `path`, its sha256 in lower case in
+ *  `sha256`, its lstat() in `st`. -1 when it is not, why in `why`. A name
+ *  comes from the operator and a file of dist/ is the node's: a refusal is
+ *  no error. A system failure other than a missing file is logged.
+ ***************************************************************************/
+PRIVATE int built_package_check(
+    hgobj gobj,
+    const char *name,
+    const char *target,
+    char *path,
+    size_t path_size,
+    char sha256[65],
+    struct stat *st,
+    const char **why
+)
+{
+    path[0] = 0;
+    sha256[0] = 0;
+
+    /*
+     *  The name
+     */
+    size_t len = strlen(name);
+    size_t prefix_len = strlen(BUILT_PACKAGE_PREFIX);
+    size_t target_len = strlen(target);
+    const char *format = NULL;
+    if(len >= 4 && strcmp(name + len - 4, ".deb") == 0) {
+        format = "deb";
+    } else if(len >= 4 && strcmp(name + len - 4, ".rpm") == 0) {
+        format = "rpm";
+    }
+    BOOL name_ok = (format && len < NAME_MAX - 7 &&  // room for ".sha256"
+        strncmp(name, BUILT_PACKAGE_PREFIX, prefix_len) == 0 &&
+        len > prefix_len + 1 + target_len + 4 &&
+        name[len - 4 - target_len - 1] == '-' &&
+        strncmp(name + len - 4 - target_len, target, target_len) == 0)? TRUE : FALSE;
+    for(const char *c = name; name_ok && *c; c++) {
+        BOOL ok = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') ||
+            (*c >= 'A' && *c <= 'Z') || *c == '.' || *c == '_' || *c == '+' ||
+            *c == '~' || *c == '-';
+        if(!ok) {
+            name_ok = FALSE;
+        }
+    }
+    if(!name_ok) {
+        *why = "not the name of a package that `yunetas package` makes for this node "
+            "(yuneta-agent-<version>-...-<ID>-<VERSION_ID>.deb or .rpm, no path)";
+        return -1;
+    }
+
+    /*
+     *  The file: regular, not a link
+     */
+    char dir[PATH_MAX];
+    if(!build_path(dir, sizeof(dir), YUNETAS_SOURCE_DIR, "packages", format, "dist", NULL) ||
+            !build_path(path, path_size, dir, name, NULL)) {
+        *why = "its path is too long";
+        return -1;  // Error already logged
+    }
+    if(lstat(path, st) < 0) {
+        if(errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "lstat() FAILED",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        *why = "it is not in packages/<deb|rpm>/dist of the sources";
+        return -1;
+    }
+    if(!S_ISREG(st->st_mode)) {
+        *why = "it is not a regular file (a link?)";
+        return -1;
+    }
+
+    /*
+     *  Its .sha256: the line of sha256sum that names it
+     */
+    char sha_name[NAME_MAX];
+    snprintf(sha_name, sizeof(sha_name), "%s.sha256", name);
+    char sha_path[PATH_MAX];
+    if(!build_path(sha_path, sizeof(sha_path), dir, sha_name, NULL)) {
+        *why = "the path of its .sha256 is too long";
+        return -1;  // Error already logged
+    }
+    int fd = open(sha_path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd < 0) {
+        if(errno != ENOENT && errno != ELOOP) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "open() FAILED",
+                "path",         "%s", sha_path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        *why = "no <name>.sha256 beside it (made by hand, not by `yunetas package`?)";
+        return -1;
+    }
+    struct stat sha_st;
+    char line[64 + 2 + NAME_MAX + 2];
+    ssize_t r = -1;
+    if(fstat(fd, &sha_st) == 0 && S_ISREG(sha_st.st_mode)) {
+        r = read(fd, line, sizeof(line) - 1);
+    }
+    close(fd);
+    if(r < 0) {
+        r = 0;
+    }
+    line[r] = 0;
+    while(r > 0 && (line[r-1] == '\n' || line[r-1] == '\r')) {
+        line[--r] = 0;
+    }
+    BOOL sha_ok = ((size_t)r == 64 + 2 + len &&
+        line[64] == ' ' && (line[65] == ' ' || line[65] == '*') &&
+        strcmp(line + 66, name) == 0)? TRUE : FALSE;
+    for(int i = 0; sha_ok && i < 64; i++) {
+        char c = line[i];
+        if(c >= 'A' && c <= 'F') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if(!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            sha_ok = FALSE;
+        }
+        sha256[i] = c;
+    }
+    sha256[64] = 0;
+    if(!sha_ok) {
+        sha256[0] = 0;
+        *why = "its .sha256 is not the line of sha256sum that names it";
+        return -1;
+    }
+
+    return 0;
 }
 
 /***************************************************************************
