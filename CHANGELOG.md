@@ -2,6 +2,69 @@
 
 ## Unreleased
 
+## v7.32.9 (2026-12-01)
+
+Lite release: `yuneta_agent22` and `yuneta_agent`. No library changes, so no
+other yuno is rebuilt. `agent22` gets two commands that give a deploy center
+the packages that `yunetas package` made on a node that builds from source.
+The main agent seeds the role that grants them. The control center does not
+change.
+
+Deploy in this order:
+
+1. The two agents of each node: on a source node from its own build
+   (`yunetas restart-agents`), on a package node with the package of 7.32.9
+   (`install-package`).
+2. Then link the account of the deploy center to the role
+   `agent22-read-built-packages`, in the json file of the main agent of each
+   source node. A link to a role that the running agent does not have is an
+   ERROR at every start. On a node with an older agent, put the role itself
+   in the json file too.
+
+The tests that the change affects ran on the dev machine: the 16 tests of
+the agents, `agent22` and the control center, with the new
+`c_agent22_built_packages`. No performance study: the C that changed is in
+the two agents, and no figure of the study runs their code. The next study,
+against 7.32.3, covers this release.
+
+### Added
+
+- **`agent22` gives the packages of a source node to a deploy center.** The
+  deploy center asks through the control center, so the node needs no
+  inbound port. A node behind a router works too.
+    - `list-built-packages`: the packages that `yunetas package` made on the
+      node, newest first. Each item has the name, the size, the mtime and the
+      sha256 of its `.sha256` file. A file is listed only when it is in
+      `packages/deb/dist/` or `packages/rpm/dist/` of the sources, its name
+      has the target of the node (`yuneta-agent-...-<ID>-<VERSION_ID>.deb`
+      or `.rpm`), it is a regular file, and the `.sha256` beside it names it.
+      So a package that the builder script made by hand is not listed.
+    - `read-built-package file=<name> offset=<n> length=<n>`: one chunk of a
+      listed package, 8 MiB at most, in base64. Each chunk carries the size,
+      the mtime and the sha256 of the file. Ask one chunk at a time: the
+      control center drops a client that has 32 MB of answers waiting.
+
+  Both refuse a node that runs from a package, a path and a link. Their
+  permission is `read-built-packages`. The main agent seeds the role
+  `agent22-read-built-packages`, which grants it and nothing else. Test:
+  `tests/c/c_agent22_built_packages`. The control center of the agent22
+  tests (`control_center.py`) gets the lines `DATA <command>` and
+  `FETCH <file> <out>`.
+
+### Changed
+
+- **gobj-ui 7.32.13**: the title of a confirm dialog shows as its translation
+  writes it (`text-transform: capitalize` is gone). `yunos/js`:
+  `gui_treedb` 1.4.8 and `gui_agent` 1.5.4 on it. The `gui/` of the project
+  templates takes `^7.32.13`.
+
+### Documentation
+
+- The page of `yuneta_agent22` has the section *Taking a package of a
+  source node*, and the role `agent22-read-built-packages` in *Permissions*.
+- `NODE_SEALING.md` §5.4: a SPA published through the PTY of the agent, for
+  test boards on a private network that no SSH reaches.
+
 ## v7.32.8 (2026-11-30)
 
 Lite release of packaging: the builders of the `.deb` and the `.rpm` keep in
