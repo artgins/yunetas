@@ -275,6 +275,9 @@ The yunos also read these files. They do not write them:
   writes it.
 - `/var/log/fail2ban.log`, read by `webstats`. The attribute
   `fail2ban_log_path` changes the path, and an empty value turns it off.
+- `/etc/yuneta/webserver`, read by `webstats` to know which log tree must be
+  there. The attribute `webserver_choice_path` changes the path, and an empty
+  value turns it off.
 - `/usr/bin/rsync`, run by `archive_sender`.
 
 These files are written at run time:

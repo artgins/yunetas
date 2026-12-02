@@ -10,7 +10,8 @@ email. To use it:
 1. Set `email_to` and `internal_networks` in the batch configuration of the
    yuno (§6).
 2. After the install, run the command `list-sources`. Make sure that the yuno
-   can read each log file and that no rotation is stalled (§9.1, §11).
+   can read each log file whose `missing_ok` is `false`, and that no rotation
+   is stalled (§3.2, §9.1, §11).
 3. To get the report of yesterday now, run `analyze-now`. To build the report
    of another day again, run `report-day report_date=YYYY-MM-DD` (§11).
 
@@ -87,6 +88,44 @@ rest unset.
 
 ⚠️ **Count the quotes on a copy.** In awk, `n=gsub(/"/,"x")` changes `$0`, and
 the later `match` finds nothing. The same trap applies to any in-place scan.
+
+### 3.2 The tree that must be there
+
+If `access_log_paths` and `error_log_paths` are empty, the yuno reads both
+trees, and the `.1` of each file. `/etc/yuneta/webserver` tells which tree
+must be there:
+
+- If a file of the tree that it names is missing, the yuno logs the warning
+  *"Cannot open log file"*.
+- If a file of the other tree is missing, the yuno logs nothing.
+- If the node has no `/etc/yuneta/webserver`, no tree must be there.
+
+For example, on a node with this file:
+
+```
+$ cat /etc/yuneta/webserver
+nginx
+```
+
+the yuno warns when `access.log`, `access.log.1`, `error.log` or `error.log.1`
+is missing under `/yuneta/bin/nginx/logs/`. It does not warn for the files
+under `/yuneta/bin/openresty/nginx/logs/`. `list-sources` (§11) shows this as
+`missing_ok`:
+
+```json
+{"path": "/yuneta/bin/nginx/logs/access.log.1", "kind": "access", "readable": true, "missing_ok": false}
+{"path": "/yuneta/bin/openresty/nginx/logs/access.log.1", "kind": "access", "readable": false, "missing_ok": true}
+```
+
+The yuno reads the file as the `yuneta-webserver` wrapper reads it. The
+wrapper starts the server, so the two agree: a word that is not `openresty`
+means nginx. The attribute `webserver_choice_path` changes the path of the
+file (§6). A path that you configure must always be there. In every case, the
+report lists each file that the yuno did not read, under Sources.
+
+Up to 7.32.12, the yuno logged a missing file of either tree. A node that runs
+one web server got the warning every day for a file of the other tree that
+never rotated.
 
 ## 4. The line sets the day window, not the file
 
@@ -189,6 +228,11 @@ Turns one file into events. It knows nothing about nginx.
   is a small and stable percentage, so the numbers look plausible and are
   wrong.
 - Ends with `EV_LOG_EOF` (with the line count) or `EV_LOG_ERROR`.
+- If it cannot open the file, it logs the warning *"Cannot open log file"*
+  and publishes `EV_LOG_ERROR`. The attribute `missing_ok` (default `false`)
+  removes the warning for a file that does not exist, and only for that
+  cause. `C_WEBSTATS` sets it on the files of the tree that the node does not
+  name (§3.2).
 - CHILD subscription model: it publishes to its parent, which declares both
   events in its FSM.
 
@@ -214,6 +258,7 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 |---|---|---|---|
 | `access_log_paths` | list | both trees | files to read for the access log |
 | `error_log_paths` | list | both trees | files to read for the error log |
+| `webserver_choice_path` | str | `/etc/yuneta/webserver` | the file that names the web server of the node. With both trees, a missing file of its tree is logged and one of the other tree is not (§3.2). Empty: not read, and no tree must be there |
 | `report_hour` | int | 6 | local hour of the daily run |
 | `report_minute` | int | 0 | minute of the daily run |
 | `send_email` | bool | true | false leaves the record and skips the mail |
@@ -689,8 +734,9 @@ months and banned nobody. The rule from that session applies here: a control
 that declares itself healthy is not tested.
 
 For the same reason, `list-sources` exists (§11). It tells which files the yuno
-will read, whether each one exists, and whether the yuno can read it. Run it
-after the install, and do not assume.
+will read, whether each one exists, and whether the yuno can read it. Its
+`missing_ok` tells whether a missing file is expected (§3.2). Run it after the
+install, and do not assume.
 
 ### 9.1.1 A rotation that stopped rotating
 
@@ -786,7 +832,7 @@ not show zeros.
 | `report-day report_date=YYYY-MM-DD [send=1]` | build again any day that is still on disk. Sends only with `send=1` |
 | `get-report report_date=YYYY-MM-DD` | the stored aggregate record, newest version of that day |
 | `list-reports` | the dates held in `daily_stats` |
-| `list-sources` | the files that it will read, whether each is readable now, and whether any rotation is stalled (answers error if one is) |
+| `list-sources` | the files that it will read, whether each is readable now, whether a missing one is expected (`missing_ok`, §3.2), and whether any rotation is stalled (answers error if one is) |
 | `preview-report report_date=YYYY-MM-DD` | the mail body of a stored day, as HTML, without sending it |
 
 ⚠️ **The day parameter is `report_date`, not `date`.** `command-yuno` gives its

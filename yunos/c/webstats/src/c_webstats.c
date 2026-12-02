@@ -31,6 +31,8 @@
 #include <strings.h>    /* strcasestr() */
 #include <ctype.h>      /* isxdigit() */
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <arpa/inet.h>  /* inet_pton() */
@@ -51,6 +53,7 @@
 #define DEFAULT_ERROR_LOG_1     "/yuneta/bin/nginx/logs/error.log"
 #define DEFAULT_ERROR_LOG_2     "/yuneta/bin/openresty/nginx/logs/error.log"
 #define DEFAULT_FAIL2BAN_LOG    "/var/log/fail2ban.log"
+#define DEFAULT_WEBSERVER_CHOICE "/etc/yuneta/webserver"
 
 #define MAX_SERVER_ERRORS   500     // 5xx lines kept whole
 #define MAX_SAMPLE_LEN      512     // of an error line kept as the sample
@@ -126,6 +129,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send);
 PRIVATE int start_next_file(hgobj gobj);
 PRIVATE int finish_run(hgobj gobj);
 PRIVATE int arm_schedule(hgobj gobj);
+PRIVATE const char *read_webserver_choice(hgobj gobj);
 PRIVATE json_t *build_file_list(hgobj gobj);
 PRIVATE json_t *check_log_rotation(hgobj gobj);
 PRIVATE BOOL access_line_is_of_day(const char *line, const char *date);
@@ -244,6 +248,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_LIST,    "access_log_paths", SDF_RD,             "[]",       "Access logs. The yuno also reads each '<path>.1'. Empty: both standard trees"),
 SDATA (DTP_LIST,    "error_log_paths",  SDF_RD,             "[]",       "Error logs. The yuno also reads each '<path>.1'. Empty: both standard trees"),
+SDATA (DTP_STRING,  "webserver_choice_path",SDF_RD,         DEFAULT_WEBSERVER_CHOICE, "File that names the node's web server. With the standard trees, a missing file of its tree is a warning and one of the other tree is not. Empty: not read"),
 SDATA (DTP_INTEGER, "report_hour",      SDF_WR|SDF_PERSIST, "6",        "Local hour of the daily run"),
 SDATA (DTP_INTEGER, "report_minute",    SDF_WR|SDF_PERSIST, "0",        "Local minute of the daily run"),
 SDATA (DTP_INTEGER, "next_run",         SDF_RD|SDF_STATS,   "0",        "When the next scheduled run is armed for (epoch seconds)"),
@@ -879,10 +884,11 @@ PRIVATE json_t *cmd_list_sources(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         const char *path = kw_get_str(gobj, jn_file, "path", "", 0);
         BOOL readable = is_regular_file(path) && access(path, R_OK)==0;
 
-        json_array_append_new(jn_list, json_pack("{s:s, s:s, s:b}",
+        json_array_append_new(jn_list, json_pack("{s:s, s:s, s:b, s:b}",
             "path", path,
             "kind", kw_get_str(gobj, jn_file, "kind", "", 0),
-            "readable", readable
+            "readable", readable,
+            "missing_ok", kw_get_bool(gobj, jn_file, "missing_ok", 0, 0)
         ));
     }
     JSON_DECREF(jn_files)
@@ -1035,10 +1041,77 @@ PRIVATE int arm_schedule(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The web server that the node names in `webserver_choice_path`: "nginx"
+ *  or "openresty". NULL when the node names none: no file, or the
+ *  attribute is empty.
+ *
+ *  The file is read as the yuneta-webserver wrapper reads it, because the
+ *  wrapper is what starts the server: lower case, the blanks around it
+ *  dropped, and anything that is not "openresty" is nginx.
+ ***************************************************************************/
+PRIVATE const char *read_webserver_choice(hgobj gobj)
+{
+    const char *path = gobj_read_str_attr(gobj, "webserver_choice_path");
+    if(empty_string(path)) {
+        return NULL;    // not read, by configuration
+    }
+
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    if(fd < 0) {
+        int open_errno = errno;
+        if(open_errno != ENOENT) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot read the web server choice, no log tree is required",
+                "path",         "%s", path,
+                "errno",        "%d", open_errno,
+                "strerror",     "%s", strerror(open_errno),
+                NULL
+            );
+        }
+        return NULL;    // no file: the node names no web server
+    }
+
+    char bf[NAME_MAX+1];
+    ssize_t nread;
+    do {
+        nread = read(fd, bf, sizeof(bf)-1);
+    } while(nread < 0 && errno == EINTR);
+    int read_errno = errno;
+    close(fd);
+
+    if(nread < 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the web server choice, no log tree is required",
+            "path",         "%s", path,
+            "errno",        "%d", read_errno,
+            "strerror",     "%s", strerror(read_errno),
+            NULL
+        );
+        return NULL;
+    }
+    bf[nread] = 0;
+
+    left_justify(bf);
+    strntolower(bf, sizeof(bf));
+    if(strcmp(bf, "openresty")==0) {
+        return "openresty";
+    }
+    return "nginx";
+}
+
+/***************************************************************************
  *  The files of a run: what is configured, plus the '.1' of each one.
  *
  *  With delaycompress the file of the previous day is '<path>.1' and it is
  *  not compressed, so the daily run never needs gzip.
+ *
+ *  Each file says whether it may be missing (`missing_ok`). A file that is
+ *  configured must be there, and so must a file of the tree of the web
+ *  server that the node names.
  ***************************************************************************/
 PRIVATE json_t *build_file_list(hgobj gobj)
 {
@@ -1046,42 +1119,65 @@ PRIVATE json_t *build_file_list(hgobj gobj)
 
     const char *kinds[] = {"access", "error", 0};
     const char *attrs[] = {"access_log_paths", "error_log_paths", 0};
-    const char *defaults[2][2] = {
+    const char *trees[2] = {"nginx", "openresty"};
+    const char *defaults[2][2] = {      // [kind][tree]
         {DEFAULT_ACCESS_LOG_1, DEFAULT_ACCESS_LOG_2},
         {DEFAULT_ERROR_LOG_1, DEFAULT_ERROR_LOG_2}
     };
+    const char *webserver = NULL;
+    BOOL webserver_read = FALSE;
 
     for(int i=0; kinds[i]; i++) {
         json_t *jn_paths = gobj_read_json_attr(gobj, attrs[i]);
 
-        json_t *jn_use = json_array();
+        json_t *jn_use = json_array();      // [{path, missing_ok}]
         if(json_array_size(jn_paths) > 0) {
-            json_array_extend(jn_use, jn_paths);
+            size_t idx;
+            json_t *jn_path;
+            json_array_foreach(jn_paths, idx, jn_path) {
+                const char *path = json_string_value(jn_path);
+                if(empty_string(path)) {
+                    continue;
+                }
+                json_array_append_new(jn_use, json_pack("{s:s, s:b}",
+                    "path", path,
+                    "missing_ok", 0
+                ));
+            }
         } else {
             /*
              *  A node runs nginx OR openresty. The tree of the other one can
              *  be installed and unused, so a missing file is not an error
-             *  here: it is the tree that this node does not use.
+             *  here: it is the tree that this node does not use. The tree of
+             *  the server that the node names must be there. When the node
+             *  names none, neither tree is required.
              */
-            json_array_append_new(jn_use, json_string(defaults[i][0]));
-            json_array_append_new(jn_use, json_string(defaults[i][1]));
+            if(!webserver_read) {
+                webserver = read_webserver_choice(gobj);
+                webserver_read = TRUE;
+            }
+            for(int t=0; t<2; t++) {
+                BOOL required = (webserver && strcmp(webserver, trees[t])==0)? TRUE:FALSE;
+                json_array_append_new(jn_use, json_pack("{s:s, s:b}",
+                    "path", defaults[i][t],
+                    "missing_ok", required? 0:1
+                ));
+            }
         }
 
         size_t idx;
-        json_t *jn_path;
-        json_array_foreach(jn_use, idx, jn_path) {
-            const char *path = json_string_value(jn_path);
-            if(empty_string(path)) {
-                continue;
-            }
+        json_t *jn_use_file;
+        json_array_foreach(jn_use, idx, jn_use_file) {
+            const char *path = kw_get_str(gobj, jn_use_file, "path", "", KW_REQUIRED);
+            BOOL missing_ok = kw_get_bool(gobj, jn_use_file, "missing_ok", 0, KW_REQUIRED);
             char rotated[PATH_MAX];
             snprintf(rotated, sizeof(rotated), "%s.1", path);
 
-            json_array_append_new(jn_files, json_pack("{s:s, s:s}",
-                "path", path, "kind", kinds[i]
+            json_array_append_new(jn_files, json_pack("{s:s, s:s, s:b}",
+                "path", path, "kind", kinds[i], "missing_ok", missing_ok
             ));
-            json_array_append_new(jn_files, json_pack("{s:s, s:s}",
-                "path", rotated, "kind", kinds[i]
+            json_array_append_new(jn_files, json_pack("{s:s, s:s, s:b}",
+                "path", rotated, "kind", kinds[i], "missing_ok", missing_ok
             ));
         }
         JSON_DECREF(jn_use)
@@ -1121,11 +1217,11 @@ PRIVATE json_t *build_file_list(hgobj gobj)
             globfree(&gl);
         }
 
-        json_array_append_new(jn_files, json_pack("{s:s, s:s}",
-            "path", f2b, "kind", "fail2ban"
+        json_array_append_new(jn_files, json_pack("{s:s, s:s, s:b}",
+            "path", f2b, "kind", "fail2ban", "missing_ok", 0
         ));
-        json_array_append_new(jn_files, json_pack("{s:s, s:s}",
-            "path", rotated, "kind", "fail2ban"
+        json_array_append_new(jn_files, json_pack("{s:s, s:s, s:b}",
+            "path", rotated, "kind", "fail2ban", "missing_ok", 0
         ));
     }
 
@@ -3621,8 +3717,9 @@ PRIVATE int start_next_file(hgobj gobj)
 
     priv->cur_kept = 0;
     priv->cur_unparsed = 0;
-    priv->reader = gobj_create("reader", C_LOG_READER, json_pack("{s:s}",
-        "path", path
+    priv->reader = gobj_create("reader", C_LOG_READER, json_pack("{s:s, s:b}",
+        "path", path,
+        "missing_ok", kw_get_bool(gobj, jn_file, "missing_ok", 0, 0)
     ), gobj);
     if(!priv->reader) {
         /*
@@ -4155,7 +4252,7 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
     json_array_foreach(json_object_get(report, "sources"), idx, jn_source) {
         const char *error = json_string_value(json_object_get(jn_source, "error"));
         if(!empty_string(error)) {
-            continue;   // a missing tree of the other web server is not news
+            continue;   // listed under Sources; logged when it had to be there
         }
         json_int_t unparsed = json_integer_value(json_object_get(jn_source, "unparsed"));
         if(unparsed > 0) {

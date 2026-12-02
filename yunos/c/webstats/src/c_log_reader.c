@@ -7,6 +7,12 @@
  *          The gclass knows nothing about nginx. It turns a file into
  *          events: batches of complete lines, then EOF, or an error.
  *
+ *          A file that cannot be opened is a WARNING, except a file that
+ *          does not exist when the parent set `missing_ok` (the tree of a
+ *          web server the node does not run): that one is not an error,
+ *          and only EV_LOG_ERROR says it. The parent records it as a file
+ *          not read, as it does every EV_LOG_ERROR.
+ *
  *          The file is read in bounded chunks and each chunk is a new
  *          action, so a log of any size cannot hold the event loop. The
  *          continuation is EV_READ_CHUNK posted to itself: there is
@@ -60,6 +66,7 @@ SDATA (DTP_STRING,  "path",             SDF_RD,             "",         "File to
 SDATA (DTP_INTEGER, "chunk_size",       SDF_RD,             "262144",   "Bytes read per turn"),
 SDATA (DTP_INTEGER, "max_line_size",    SDF_RD,             "65536",    "Longest line accepted"),
 SDATA (DTP_INTEGER, "batch_lines",      SDF_RD,             "2000",     "Lines per published batch"),
+SDATA (DTP_BOOLEAN, "missing_ok",       SDF_RD,             "0",        "A file that does not exist is not an error: EV_LOG_ERROR says it, nothing is logged"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
 SDATA_END()
@@ -87,6 +94,7 @@ typedef struct _PRIVATE_DATA {
     int32_t chunk_size;
     int32_t max_line_size;
     int32_t batch_lines;
+    BOOL missing_ok;
     uint64_t lines;
     uint64_t bytes;
     uint64_t too_long;
@@ -129,6 +137,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(chunk_size,            gobj_read_integer_attr)
     SET_PRIV(max_line_size,         gobj_read_integer_attr)
     SET_PRIV(batch_lines,           gobj_read_integer_attr)
+    SET_PRIV(missing_ok,            gobj_read_bool_attr)
 }
 
 /***************************************************************************
@@ -184,15 +193,27 @@ PRIVATE int mt_start(hgobj gobj)
 
     priv->fd = open(priv->path, O_RDONLY|O_CLOEXEC);
     if(priv->fd < 0) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot open log file",
-            "path",         "%s", priv->path,
-            "errno",        "%d", errno,
-            "strerror",     "%s", strerror(errno),
-            NULL
-        );
+        int open_errno = errno;
+        if(open_errno == ENOENT && priv->missing_ok) {
+            /*
+             *  Not an error, by the parent's word: ac_read_chunk() still
+             *  publishes EV_LOG_ERROR, and the parent records the file
+             *  as not read.
+             */
+            if(gobj_trace_level(gobj) & TRACE_READ) {
+                gobj_trace_msg(gobj, "log_reader: no file '%s', missing_ok", priv->path);
+            }
+        } else {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot open log file",
+                "path",         "%s", priv->path,
+                "errno",        "%d", open_errno,
+                "strerror",     "%s", strerror(open_errno),
+                NULL
+            );
+        }
         gobj_post_event(gobj, EV_READ_CHUNK, 0, gobj);
         return 0;
     }

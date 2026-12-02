@@ -17,6 +17,21 @@
   (`list-agents expand=1`), without `__md_iev__`. The clicks of that table go
   through the FSM. Deployed on both planes.
 
+### Fixed
+
+- **webstats warns only for a missing log of the web server that the node
+  runs.** With no paths configured, webstats reads the nginx tree and the
+  openresty tree. Up to 7.32.12 every missing file was the warning
+  *"Cannot open log file"*. So a node that runs one web server got it every
+  day, for a file of the other tree that never rotated. Now the yuno reads
+  `/etc/yuneta/webserver` (attribute `webserver_choice_path`). A missing file
+  of the tree that it names is still the warning. A missing file of the other
+  tree logs nothing. A node without that file logs no missing file of the two
+  trees, and a configured path warns as before. The report still lists each
+  file that the yuno did not read. `list-sources` shows `missing_ok` for each
+  file, and `C_LOG_READER` has the new attribute `missing_ok`. Test:
+  `tests/c/webstats` (`missing_logs`).
+
 ## v7.32.12 (2026-12-02)
 
 Lite release: `yuneta_agent22`. The job of `build-package` checks out the

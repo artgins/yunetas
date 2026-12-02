@@ -39,3 +39,26 @@ The run must report today. Up to 7.25.20 `ac_schedule()` took the day before
 its slot and over before it too, the run found that slot still ahead and, up
 to 7.25.20, armed it again. The day ran, and was mailed, twice. Logs and store live under
 `/tmp/test_webstats_schedule_slot`.
+
+## `missing_logs`
+
+Which missing log files webstats reports. No path of the logs is configured,
+so webstats takes the two standard trees. The driver
+(`C_TEST_MISSING_LOGS`) runs two checks:
+
+1. The tree that the web server choice requires. The driver writes the
+   choice file (`webserver_choice_path`) and runs `list-sources` after each
+   write. Each file of the named tree must say `missing_ok: false`, and each
+   file of the other tree `missing_ok: true`. The words are `openresty`,
+   `  NGINX ` and `apache`, which is nginx, as for the `yuneta-webserver`
+   wrapper. With the choice file removed, every file says `missing_ok: true`.
+2. The reader. The driver makes a `C_LOG_READER` of a file that does not
+   exist, first with `missing_ok` and then without it. Both publish
+   `EV_LOG_ERROR`. With `missing_ok` the reader logs nothing. Without it, the
+   reader logs the WARNING *"Cannot open log file"*. Up to 7.32.12 every
+   missing file was that WARNING, so a node that runs one web server got it
+   every day for a file of the other tree.
+
+`rotation_stall_minutes` is 0, so the test does not look at the logs of the
+web server of the machine. The choice file and the store live under
+`/tmp/test_webstats_missing_logs`, rebuilt at each run.

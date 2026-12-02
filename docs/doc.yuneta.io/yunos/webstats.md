@@ -87,6 +87,7 @@ address.
 |-----------|---------|---------|
 | `access_log_paths` | both trees | Access logs. The yuno also reads each `<path>.1` |
 | `error_log_paths` | both trees | Error logs, same rule |
+| `webserver_choice_path` | `/etc/yuneta/webserver` | The file that names the web server of the node. With both trees, a missing file of its tree is logged and one of the other tree is not. Empty: not read |
 | `report_hour` / `report_minute` | 6 / 0 | Local time of the daily run. The stat `next_run` (epoch seconds) says when it is armed for. A run never arms its own slot again |
 | `send_email` | `true` | `false` keeps the record and skips the mail |
 | `email_to` | — | Destination |
@@ -193,6 +194,15 @@ leftover whose rotated files are read whole every day to contribute nothing —
 on one node that was 111000 lines a day for zero rows. Set `access_log_paths`
 and `error_log_paths` to the live tree.
 
+If one configuration serves nodes that run different web servers, leave the
+two paths empty. `/etc/yuneta/webserver` on each node names the tree that
+must be there. For example, if it says `nginx`, the yuno logs the warning
+*"Cannot open log file"* when a file under `/yuneta/bin/nginx/logs/` is
+missing, and logs nothing for a missing file under
+`/yuneta/bin/openresty/nginx/logs/`. If the node has no
+`/etc/yuneta/webserver`, the yuno logs no missing file of the two trees. Up to
+7.32.12 it logged a missing file of either tree, every day.
+
 ## Commands
 
 | Command | Description |
@@ -202,7 +212,7 @@ and `error_log_paths` to the live tree.
 | `report-day report_date=YYYY-MM-DD [send=1]` | Rebuild any day still on disk |
 | `get-report report_date=YYYY-MM-DD` | The stored record of a day |
 | `list-reports` | The days held in the store |
-| `list-sources` | The files it will read, and whether each is readable now |
+| `list-sources` | The files it will read, whether each is readable now, and whether a missing one is expected (`missing_ok`) |
 | `preview-report report_date=YYYY-MM-DD` | The mail body of a stored day, without sending it |
 
 The day parameter is `report_date` and not `date`: `command-yuno` uses its whole
