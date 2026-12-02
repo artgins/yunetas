@@ -14,6 +14,8 @@
   cancel. Until 7.32.13 the focus was on the red button, and Enter deleted.
   Floors `@antv/g` ^6.3.4, `@antv/g-canvas` ^2.2.3,
   `@antv/g-plugin-dragndrop` ^2.1.4 (`@antv/g-lite` 2.7.3).
+- **`yunos/js`: gui_treedb 1.4.9, gui_agent 1.5.6** take gobj-ui 7.32.14, and
+  so does the GUI of the project templates. No code change in them. Deployed.
 
 ## v7.32.13 (2026-12-02)
 
