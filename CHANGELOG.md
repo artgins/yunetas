@@ -25,6 +25,11 @@
   so does the GUI of the project templates. Their lockfiles take terser
   5.51.4 (GHSA-6jpm-p5cq-9q44) and serialize-javascript 7.1.4, both of the
   build only. No code change in them. Deployed.
+- **`kernel/js/gobj-ui` 7.32.16** (on npm): the answers of a confirm dialog
+  have a space between them. Bulma 1.0 puts none between the buttons of a
+  `.modal-card-foot`, so they touched. The foot takes the gap and the wrap of
+  Bulma's `.buttons` (`gap: 0.75rem`, `flex-wrap: wrap`). The DOM does not
+  change.
 
 ## v7.32.13 (2026-12-02)
 
