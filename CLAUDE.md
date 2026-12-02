@@ -1456,6 +1456,15 @@ Canonical example: `yunos/js/gui_agent/src/c_agent_console.js` (the full
   appear instantly — no fade/slide/glide. If a third-party lib injects
   transition CSS, override it (`transition: none !important`). Don't add
   decorative animation unless explicitly requested.
+  **A mark of work in progress always moves** (user, 2026-12-02: *"El
+  movimiento de los spin sí está permitido"*): a spinner, Bulma's
+  `is-loading` and a `progress` with no value are not decoration, and a still
+  one says nothing. They move also under `prefers-reduced-motion: reduce` (an
+  Android with "Remove animations" stopped them in an app that honoured it),
+  so no `prefers-reduced-motion` rule and no `animation: none` may reach them.
+  A blanket `animation: none` on `*` stops a `progress` and a `.loader` (not
+  `is-loading`, whose spin is a `::after`): exclude them,
+  `*:not(progress):not(.loader)` (gobj-ui's schema editor).
 - **Buttons in rows: icon required; label optional, icon-only when it doesn't
   fit.** Every button in a row that gets narrow on mobile carries an icon.
   **Keep the text label** when the labelled row still fits at the narrowest
