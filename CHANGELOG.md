@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## v7.32.12 (2026-12-02)
+
+Lite release: `yuneta_agent22`. The job of `build-package` checks out the
+tag, so it builds whatever `main` is at. Up to 7.32.11 a commit on `main`
+after a tag stopped every job of that tag. Deploy it as 7.32.11: the agents
+of each source node, from its own build.
+
+The four tests of `agent22` ran on the dev machine. The changed test fails
+on the `agent22` of 7.32.11. No performance study: the C that changed is in
+`agent22`, and no figure of the study runs its code.
+
+### Changed
+
+- **`build-package` builds any tag, whatever `main` is at.** Its step
+  `git` runs `git fetch --tags`, checks out the tag (a detached HEAD) and
+  updates the submodules to it. Up to 7.32.11 it ran `git pull --ff-only`
+  of `main`, and `main` had to be exactly at the tag. So any later commit,
+  a documentation one too, stopped every job of that tag with
+  `main-not-at-tag`, and no job built an older tag. The
+  reasons `not-on-main` and `main-not-at-tag` are gone, because the job
+  needs no branch. The node stays at the tag: to work on it again, run
+  `git checkout main && git pull --recurse-submodules`.
+
 ## v7.32.11 (2026-12-02)
 
 Lite release that fixes the build of `yuneta_agent22` of 7.32.10. The code of
