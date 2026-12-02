@@ -543,15 +543,20 @@ job, with a reason:
 
 | Step | Name | What it does | Reason of a failure |
 |------|------|--------------|---------------------|
-| 1 | `check` | Makes sure that the tree is clean and on the branch `main`. | `dirty-tree`, `not-on-main` |
-| 2 | `git` | Runs `git pull --ff-only --recurse-submodules`. Then `main` must be exactly at the tag. | `unknown-tag`, `main-not-at-tag`, `step-failed` |
+| 1 | `check` | Makes sure that the tree is clean. | `dirty-tree` |
+| 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. | `unknown-tag`, `step-failed` |
 | 3 | `config` | Makes sure that `.config` is the release configuration (`alldefconfig`). The job never changes `.config`. | `config-not-release`, `step-failed` |
 | 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. These scripts use every core: `jobs` does not apply to them. | `step-failed` |
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
 | 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
 
-The node stays on `main`. So a tag cannot be built after `main` moves past
-it: the job fails with `main-not-at-tag`.
+The job builds any tag of the repository, whatever `main` is at: an older
+tag too, with its own external libraries. It leaves the tree at the tag,
+with a detached HEAD. To work on the node again, run
+`git checkout main && git pull --recurse-submodules` there. Up to 7.32.11
+the job pulled `main`, and `main` had to be exactly at the tag. So any
+later commit, a documentation one too, stopped the job with
+`main-not-at-tag`.
 
 `build-package-status` gives the last job. This is a job that ended well:
 

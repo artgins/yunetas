@@ -39,9 +39,9 @@ node is a development machine (`"Agent22.development_machine": true`).
    - `build-package` and `upgrade-agent` are refused with `busy`.
    - `build-package-status` says `running` at step 5, `package`.
 
-   Then the job is `done` at step 6, `projects`. It pulled main to the
-   tag, built the external libraries (1.1), and ran `yunetas package -y
-   -j 3` and `yunetas build proj1 proj2 -j 3`. The status gives the
+   Then the job is `done` at step 6, `projects`. It checked out the tag
+   (a detached HEAD), built the external libraries (1.1), and ran
+   `yunetas package -y -j 3` and `yunetas build proj1 proj2 -j 3`. The status gives the
    package with the size, mtime and sha256 that `list-built-packages`
    gives.
 3. Each failure ends the job with its reason and step:
@@ -50,11 +50,13 @@ node is a development machine (`"Agent22.development_machine": true`).
    |------|--------|------|
    | `tag=9.9.9` | `unknown-tag` | 2 |
    | an untracked file in the tree | `dirty-tree` | 1 |
-   | a detached HEAD | `not-on-main` | 1 |
    | a `.config` that is not the release one | `config-not-release` | 3 |
    | `yunetas package` fails | `step-failed`, `exit_code` 1 | 5 |
-   | main moved past the tag | `main-not-at-tag` | 2 |
    | a status that says `running`, with no lock and no process | `job-lost` | 2 |
+
+   A commit on main after the tag does not stop a job: `tag=7.32.10` ends
+   `done`, at the tag. An older tag builds too: `tag=7.32.9` ends `done`,
+   with the tree at 7.32.9 and its external libraries (1.0) built again.
 
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for

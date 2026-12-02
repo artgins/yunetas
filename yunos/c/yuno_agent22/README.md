@@ -24,9 +24,9 @@ page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
 in *Taking a package of a source node*.
 
 `build-package tag=<tag>` (7.32.10+) has such a node make that package. The
-job pulls `main`, which must then be at the tag, builds the external
-libraries when they changed, runs `yunetas package` and builds the
-registered projects. It runs as a daemon of `agent22` and answers at once.
+job checks out the tag (a detached HEAD, whatever `main` is at, since
+7.32.12), builds the external libraries when they changed, runs `yunetas
+package` and builds the registered projects. It runs as a daemon of `agent22` and answers at once.
 `build-package-status` says how it goes. Their permission is
 `build-packages`. A node marked as a development machine
 (`"Agent22.development_machine": true` in the json file of `agent22`) gives

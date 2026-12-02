@@ -14,15 +14,18 @@
 #        /yuneta/agent/build-package/job.sh`: no data of the operator in
 #        its command line) and answers at once with its job_id and pid. While it runs, build-package and
 #        upgrade-agent are refused (busy), and build-package-status says
-#        running at step 5 (package). Then done: git pulled main to the
-#        tag, the external libraries were built (configure-libs.sh 1.1),
+#        running at step 5 (package). Then done: the tree is at the tag
+#        with a detached HEAD, the external libraries were built
+#        (configure-libs.sh 1.1),
 #        `yunetas package -y -j 3` (build_jobs of the json) and `yunetas
 #        build proj1 proj2 -j 3` ran, and the status gives the package as
 #        list-built-packages gives it.
 #     3. Each failure ends the job with its reason and step: unknown-tag,
-#        dirty-tree, not-on-main, config-not-release, step-failed (the
-#        package step), main-not-at-tag; a job that says running, with no
-#        lock and no process, is job-lost.
+#        dirty-tree, config-not-release, step-failed (the package step); a
+#        job that says running, with no lock and no process, is job-lost.
+#        A commit on main after the tag does not stop a job (done, at the
+#        tag), and an older tag builds too (7.32.9, with its external
+#        libraries, 1.0, built again).
 #     4. The refusals of read-built-package carry their reason
 #        (not-a-package, bad-parameter). An operator with the role
 #        agent22-read-built-packages has no permission to build-package
@@ -209,6 +212,7 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "$WAIT_JOB" \
     'DATA build-package-status lines=60' \
     'DATA list-built-packages' \
+    "SH test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '7.32.10^{commit}')\" && ! git -C $SRC symbolic-ref -q HEAD" \
     "SH grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt" \
     'SH rm /yuneta/package-secs' \
     'DATA build-package tag=9.9.9' \
@@ -218,11 +222,11 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA build-package tag=7.32.10 jobs=5' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=13' \
-    "SH rm $SRC/stray && git -C $SRC checkout -q --detach" \
+    "SH rm $SRC/stray && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
     'DATA build-package tag=7.32.10 jobs=6' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=14' \
-    "SH git -C $SRC checkout -q main && echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
+    "SH echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
     'DATA build-package tag=7.32.10 jobs=7' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=15' \
@@ -230,10 +234,11 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA build-package tag=7.32.10 jobs=8' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=16' \
-    "SH rm /yuneta/package-fails && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
-    'DATA build-package tag=7.32.10 jobs=9' \
+    "SH rm /yuneta/package-fails" \
+    'DATA build-package tag=7.32.9 jobs=9' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=17' \
+    "SH grep -qx 1.0 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt && test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '7.32.9^{commit}')\"" \
     "SH printf 'job_id=20260101T000000Z\\ntag=7.32.10\\njobs=0\\nstate=running\\nstep=2\\nstep_name=git\\nreason=\\nexit_code=\\nstarted_at=2026-01-01T00:00:00Z\\nended_at=\\npackage=\\n' > $STATUS" \
     'DATA build-package-status lines=18' \
     'DATA read-built-package file=nothere.deb' \
@@ -324,16 +329,20 @@ LIST_PKG=$(data_of "list-built-packages" | python3 -I -c 'import json, sys; d = 
 [ -n "$STATUS_PKG" ] && [ "$STATUS_PKG" = "$LIST_PKG" ] || fail "the status does not give the package as list-built-packages does"
 grep -q "^SH 'grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt': exit 0$" "$OUT" ||
     fail "the external libraries of 7.32.10 (1.1) were not built"
+grep "^SH 'test " "$OUT" | grep -F "7.32.10^{commit}" | grep -q ": exit 0$" ||
+    fail "the job did not leave the tree at the tag 7.32.10 with a detached HEAD"
 grep -qx "package -y -j 3" "$WORK/yunetas-source.calls" || fail "yunetas package did not run with -j 3 (build_jobs)"
 grep -qx "build proj1 proj2 -j 3" "$WORK/yunetas-source.calls" || fail "the registered projects were not built, in order, with -j 3"
 #   3. the failures
 ended "build-package-status lines=12" failed unknown-tag 2
 ended "build-package-status lines=13" failed dirty-tree 1
-ended "build-package-status lines=14" failed not-on-main 1
+data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG' and d['jobs'] == 6"
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
 data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 8"
-ended "build-package-status lines=17" failed main-not-at-tag 2
+data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-7.32.9-1-amd64-testos-1.0.deb'"
+grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "7.32.9^{commit}" | grep -q ": exit 0$" ||
+    fail "the job of the tag 7.32.9 did not leave the tree at 7.32.9 with its external libraries (1.0)"
 ended "build-package-status lines=18" failed job-lost 2
 #   4. reasons of read-built-package, the permission
 refused "read-built-package file=nothere.deb" not-a-package
@@ -371,5 +380,5 @@ if [ $failed -ne 0 ]; then
     done
     exit 1
 fi
-echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job pulls main to the tag, builds the external libraries that changed, the package and the registered projects; each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
+echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job checks out the tag (a detached HEAD, whatever main is at), builds the external libraries that changed, the package and the registered projects; each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
 exit 0

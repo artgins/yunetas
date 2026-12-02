@@ -13,9 +13,11 @@
 #   only (KillMode=process), as the yunos that the agent runs live on.
 #
 #   The steps, each named in `status` (key=value lines, rewritten whole):
-#     1 check     the tree is clean and on the branch main
-#     2 git       git pull --ff-only --recurse-submodules, then main must
-#                 be exactly at the tag
+#     1 check     the tree is clean
+#     2 git       git fetch --tags, then the tag checked out with its
+#                 submodules: a detached HEAD at the tag, whatever main is
+#                 at (up to 7.32.11 the job pulled main, and main had to be
+#                 at the tag: any later commit, a doc one too, stopped it)
 #     3 config    .config is the release configuration (alldefconfig)
 #     4 ext-libs  ./extrae.sh && ./configure-libs.sh, only when the
 #                 installed external libraries are not those of
@@ -25,8 +27,8 @@
 #                 made outputs/ again without their yunos
 #
 #   A failure ends the job with state=failed and a reason that a program
-#   can read: dirty-tree, not-on-main, unknown-tag, main-not-at-tag,
-#   config-not-release, stopped, step-failed (job.log says why).
+#   can read: dirty-tree, unknown-tag, config-not-release, stopped,
+#   step-failed (job.log says why).
 #
 #   The job holds `lock` while it runs: agent22 takes it for an instant to
 #   tell a job that runs from one that died.
@@ -170,33 +172,25 @@ if [ -n "$changes" ]; then
     echo "$changes" | head -20
     fail dirty-tree "the tree is not clean (git status --porcelain above)"
 fi
-branch=$(git symbolic-ref --short -q HEAD)
-if [ "$branch" != main ]; then
-    fail not-on-main "the tree is not on the branch main (it is on '${branch:-a detached HEAD}')"
-fi
 
 #
 #   2 git
 #
 start_step 2 git
-if ! git pull --ff-only --recurse-submodules; then
-    fail step-failed "git pull --ff-only --recurse-submodules failed"
+if ! git fetch --tags; then
+    fail step-failed "git fetch --tags failed"
 fi
 if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
-    if ! git fetch --tags; then
-        fail step-failed "git fetch --tags failed"
-    fi
-    if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
-        fail unknown-tag "the repository has no tag $TAG"
-    fi
+    fail unknown-tag "the repository has no tag $TAG"
 fi
-head=$(git rev-parse HEAD)
-tag_commit=$(git rev-parse "refs/tags/$TAG^{commit}")
-if [ "$head" != "$tag_commit" ]; then
-    git log --oneline -3
-    fail main-not-at-tag "main is at $head, not at the tag $TAG ($tag_commit)"
+if ! git checkout -q --detach "refs/tags/$TAG"; then
+    fail step-failed "git checkout --detach $TAG failed"
 fi
-echo "main is at the tag $TAG ($head)"
+if ! git submodule update --init --recursive; then
+    fail step-failed "git submodule update --init --recursive failed"
+fi
+echo "the tree is at the tag $TAG ($(git rev-parse HEAD)), a detached HEAD:"
+echo "to work on main again, git checkout main && git pull --recurse-submodules"
 if [ -r ./yunetas-env.sh ]; then
     . ./yunetas-env.sh
 fi

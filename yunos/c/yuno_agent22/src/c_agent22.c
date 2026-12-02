@@ -221,7 +221,7 @@ SDATA_END()
 };
 PRIVATE sdata_desc_t pm_build_package[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.10: main must be exactly at it after the pull"),
+SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.12: the job checks it out (a detached HEAD), whatever main is at"),
 SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256. 0: build_jobs of this agent22, or the default of yunetas"),
 SDATA_END()
 };
@@ -247,7 +247,7 @@ SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,              
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time, and check its sha256 at the end"),
-SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git pull of main (it must then be at the tag), the external libraries when they changed, yunetas package, the registered projects. Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
+SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the external libraries when they changed, yunetas package, the registered projects. Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
 SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, and the end of its log"),
 
 SDATA_END()
@@ -1948,11 +1948,11 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
  *  session of its own) and writes its pid there. A restart of the agents
  *  does not stop it: the units of the agents stop their agent only
  *  (KillMode=process), as the yunos that the agent runs live on. No sudo.
- *  Its steps: the tree must be clean and on main; git pull of main, which must
- *  then be exactly at the tag; .config must be the release one; the
- *  external libraries when they changed; yunetas package; yunetas build of
- *  the registered projects. The build replaces the agents on disk and does
- *  not restart them.
+ *  Its steps: the tree must be clean; git fetch --tags and a checkout of
+ *  the tag with its submodules (a detached HEAD, whatever main is at);
+ *  .config must be the release one; the external libraries when they
+ *  changed; yunetas package; yunetas build of the registered projects.
+ *  The build replaces the agents on disk and does not restart them.
  *
  *  Nothing of the operator's goes through a command line: the tag (digits
  *  and dots) goes in the request, and the job checks it again. Refused,
