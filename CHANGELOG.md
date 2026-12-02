@@ -2,6 +2,97 @@
 
 ## Unreleased
 
+## v7.32.10 (2026-12-02)
+
+Lite release: `yuneta_agent22` and `yuneta_agent`. No library changes, so no
+other yuno is rebuilt. `agent22` gets `build-package`: a deploy center has a
+node that builds from source make its package at a tag, with no console and
+no SSH. A node can be marked as a development machine, and then it gives no
+packages. The refusals of the commands of the packages and of
+`upgrade-agent` carry a reason that a program can read. The main agent seeds
+the role of the new permission. The control center does not change.
+
+Deploy in this order:
+
+1. The two agents of each source node, from its own build
+   (`yunetas restart-agents`). A package node does not need this release:
+   the new commands refuse it.
+2. Then link the account of the deploy center to the role
+   `agent22-build-packages`, in the json file of the main agent of each
+   source node. On a node with an older agent, put the role itself in the
+   json file too.
+3. On a development machine, put `"Agent22.development_machine": true` in
+   the json file of `agent22`, and start `agent22` again.
+
+The tests that the change affects ran on the dev machine: the 17 tests of
+the agents, `agent22` and the control center, with the new
+`c_agent22_build_package`. No performance study: the C that changed is in
+the two agents, and no figure of the study runs their code. The next study,
+against 7.32.3, covers this release.
+
+### Added
+
+- **`build-package tag=<tag> [jobs=<n>]` of `agent22`.** It builds the
+  package of a node that builds from source, at a tag, and answers at once
+  with the `job_id` and the `pid` of the job. Then `list-built-packages` and
+  `read-built-package` give the package. The steps of the job:
+    1. `check`: the tree is clean and on the branch `main`.
+    2. `git`: `git pull --ff-only --recurse-submodules`, and then `main`
+       must be exactly at the tag.
+    3. `config`: `.config` is the release configuration. The job never
+       changes it.
+    4. `ext-libs`: `./extrae.sh && ./configure-libs.sh`, when the installed
+       external libraries are not those of the tag.
+    5. `package`: `yunetas package -y`.
+    6. `projects`: `yunetas build` of the registered projects, because the
+       package step made `outputs/` again without their yunos.
+
+  `build-package-status` gives the state (`idle`, `running`, `done`,
+  `failed`), the step, the reason of a failure, the end of the log, and the
+  package when the job is done, with the values that `list-built-packages`
+  gives. The job runs as the owner of the agents, as a daemon of `agent22`
+  (two forks, a session of its own), with a niceness of 10. It needs no
+  `sudo`. A restart of the agents does not stop it, because the units of
+  the agents stop their agent only (`KillMode=process`). The build writes
+  the new agents on disk and does not restart them. The job is a script
+  that the binary carries: `src/build_package_job.sh`, made into a header
+  by `embed_text.cmake` at build time, so the `git pull` of the job cannot
+  change it while it runs. Its files are in `/yuneta/agent/build-package/`.
+  The permission is `build-packages`. The main agent seeds the role
+  `agent22-build-packages`, which grants it and nothing else. Test:
+  `tests/c/c_agent22_build_package`.
+- **A development machine gives no packages.** With
+  `"Agent22.development_machine": true` in the json file of `agent22`,
+  `list-built-packages`, `read-built-package`, `build-package` and
+  `build-package-status` refuse. The card of `agent22` always has the key
+  `development_machine`, true or false, so a deploy center can leave such a
+  node out.
+- **`build_jobs` of `agent22`**: the jobs of `make` of `build-package` when
+  the command gives none. Fit it to the memory of the node. 0, the default,
+  leaves the default of `yunetas` (the cores).
+
+### Changed
+
+- **A refusal carries a reason in `data.reason`**, in `list-built-packages`,
+  `read-built-package`, `build-package`, `build-package-status` and
+  `upgrade-agent`. The reasons are `no-permission`, `development-machine`,
+  `package-node`, `no-target`, `bad-parameter`, `not-a-package`,
+  `read-failed`, `bad-tag`, `busy` and `launch-failed`. A program reads the
+  reason. The comment, for a person, does not change.
+- **`upgrade-agent` refuses while a `build-package` job runs**, with the
+  reason `busy`, because the job writes the agents on disk.
+- The control center of the agent22 tests (`control_center.py`) prints the
+  `development_machine` of the card.
+
+### Documentation
+
+- The page of `yuneta_agent22` has the sections *A development machine*,
+  *Building a package on a source node* and *Reasons of a refusal*, and the
+  role `agent22-build-packages` in *Permissions*. The page of the CLI points
+  to them from `yunetas package`.
+- `NODE_SEALING.md` §5.4: building the riscv64 package on the board is Tier
+  1 now. Only the `https://` URL that `install-package` needs stays.
+
 ## v7.32.9 (2026-12-01)
 
 Lite release: `yuneta_agent22` and `yuneta_agent`. No library changes, so no
