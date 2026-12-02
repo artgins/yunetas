@@ -32,6 +32,11 @@
   change.
 - **`yunos/js`: gui_treedb 1.5.1, gui_agent 1.5.8** take gobj-ui 7.32.16, and
   so does the GUI of the project templates. No code change in them. Deployed.
+- **`kernel/js/gobj-ui` 7.32.17** (on npm): `opts.max_width` of
+  `yui_shell_show_modal`, a CSS length (`"1200px"`) for a dialog wider than
+  `wide` (1000px) on a desktop. It wins over `wide`, and a phone keeps the
+  full-screen sheet. It is the custom property `--yui-dialog-max-width` of the
+  modal.
 
 ## v7.32.13 (2026-12-02)
 
