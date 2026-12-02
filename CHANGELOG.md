@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v7.32.11 (2026-12-02)
+
+Lite release that fixes the build of `yuneta_agent22` of 7.32.10. The code of
+the agents does not change. Deploy 7.32.11 where 7.32.10 was to go, in the
+order of 7.32.10. A node that built and runs 7.32.10 runs the same code: it
+needs 7.32.11 only because `build-package` builds the tag that `main` is at.
+
+The release of 7.32.10 has no `.rpm` and no `SHA256SUMS`, because its `.rpm`
+did not build (below).
+
+The four tests of `agent22` ran on the dev machine. No performance study: no
+`.c` file changed.
+
+### Fixed
+
+- **A parallel `make` failed at times in the build of `agent22`**. Both
+  `yunetas build` and the release workflow run a parallel `make`. The command that makes
+  `build_package_job.h` belonged to both executables of the directory
+  (`yuneta_agent22` and `yuneta_agent44`), so a parallel `make` ran it
+  twice at once, and one run deleted the file of the other: *"File
+  .../build_package_job.h.tmp does not exist"*. Now one custom target makes
+  the header, and both executables depend on it. We built 6 times with
+  `make -j8` from an empty build directory. Before the fix, the command ran
+  twice in every build, and 1 build of 6 failed. After it, the command runs
+  once, and no build failed. A second `make` got past the error, because
+  the header was then there.
+
 ## v7.32.10 (2026-12-02)
 
 Lite release: `yuneta_agent22` and `yuneta_agent`. No library changes, so no
