@@ -311,6 +311,24 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   postinst restarted the main agent and then `agent22` in the middle of the
   install, and the install went on in its own unit.
 
+- **Installing a riscv64 package on a package node** (2026-12-02). A riscv64
+  board that builds from source makes the riscv64 `.deb`, and no release
+  publishes it. Up to 7.32.9 it was copied to the node and installed with
+  `dpkg -i` over SSH (in the Tier 2 list from 2026-11-20). Each step has a
+  command now:
+    1. The board makes the package at a tag with `build-package` of
+       `agent22` (7.32.10+).
+    2. The deploy center takes it through the control center with
+       `list-built-packages` and `read-built-package` (7.32.9+), and serves
+       it over `https://`.
+    3. The package node installs it from that URL with `install-package`.
+
+  Verified 2026-12-02: the deploy center took the 7.32.9 package off
+  `orangepi-bfm2`, and `orangepi-em235` installed it with `install-package`
+  (`done 0` in 4.5 minutes, version `7.32.9-1`). Step 1 did not run on the
+  board yet: its `agent22` was 7.32.9, so the package was made through the
+  PTY.
+
 The deploy tooling already lives in this tier: `sync_binaries`, `sync_configs`
 and `set_start_priorities` (`yunetas.agent_tools.*`) drive a remote `wss://`
 agent through `ycommand` with a single OAuth2 password-grant login, reusing the
@@ -450,19 +468,6 @@ here is a candidate for promotion to Tier 1:
   are a shell on the node -- and a reboot drops the mount, so it is done
   again. A per-yuno `data_path` the agent honours (or a `tmpfs` flag of the
   yuno record) is the Tier-1 answer.
-- Installing **a riscv64 package** on a package node (2026-11-20). The
-  riscv64 `.deb` is built on a riscv64 board that builds from source, and no
-  release publishes it, so it has no `https://` URL for `install-package`. It
-  is copied to the node and installed with `dpkg -i` over SSH. The Tier-1
-  answer is an `https://` package server (the deploy-center), or riscv64
-  assets on the release with their lines in `SHA256SUMS`. Most of it is
-  Tier 1 now: since 7.32.10 the board builds the package at a tag on a
-  command (`build-package` of `agent22`: git pull, external libraries,
-  `yunetas package`, the projects), and since 7.32.9 the deploy center takes
-  it off the board through the controlcenter (`list-built-packages`,
-  `read-built-package`). Up to 7.32.9 the build was a shell on the board,
-  over SSH or the PTY. What stays is the `https://` URL that
-  `install-package` needs.
 - Upgrading **the binary of `yuneta_agent22` on a node that builds from
   source**. The agent is a standalone daemon, not a managed yuno:
   `update-binary` does not reach it, and it is restarted with `systemctl
