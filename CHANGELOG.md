@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed
+
+- **`kernel/js/gobj-ui` 7.32.14** (on npm): the confirm dialogs put the
+  answer that changes nothing on the left and the action on the right, in the
+  DOM too: `[no] [yes]`, `[cancel] [delete]`, `[no] [cancel] [yes]`. This is
+  the order of Android, iOS, macOS and GNOME. Escape, the X, the background
+  and Back give the button flagged as the safe answer, not the last button.
+  The focus goes to the primary answer. The red question
+  (`yui_shell_confirm_danger`) has no primary, so it opens with the focus on
+  cancel. Until 7.32.13 the focus was on the red button, and Enter deleted.
+  Floors `@antv/g` ^6.3.4, `@antv/g-canvas` ^2.2.3,
+  `@antv/g-plugin-dragndrop` ^2.1.4 (`@antv/g-lite` 2.7.3).
+
 ## v7.32.13 (2026-12-02)
 
 Two fixes, and one of them is in the kernel. `C_IEVENT_SRV` logs a warning of
