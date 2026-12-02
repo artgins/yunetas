@@ -37,6 +37,8 @@
   `wide` (1000px) on a desktop. It wins over `wide`, and a phone keeps the
   full-screen sheet. It is the custom property `--yui-dialog-max-width` of the
   modal.
+- **`yunos/js`: gui_treedb 1.5.2, gui_agent 1.5.9** take gobj-ui 7.32.17, and
+  so does the GUI of the project templates. No code change in them. Deployed.
 
 ## v7.32.13 (2026-12-02)
 
