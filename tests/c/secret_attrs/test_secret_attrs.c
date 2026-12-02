@@ -41,8 +41,9 @@
  *               the rest of it; the first word of a line out of session
  *               (C_IEVENT_SRV, C_IEVENT_CLI) is masked; the log line of a
  *               peer's app (EV_REMOTE_LOG) is capped and masked, its kw not
- *               dumped; and the frame of an event that is not public is
- *               one WARNING, masked.
+ *               dumped, and it is a WARNING only when its level says
+ *               "warning"; and the frame of an event that is not public
+ *               is one WARNING, masked.
  *            4d. A json that does not parse is never logged as it came
  *               (anystring2json(), string2json(), json_config_string2json(),
  *               a dict or list attr written as text): not its bytes, not
@@ -2517,6 +2518,28 @@ PRIVATE void check_secret_values(hgobj gobj)
     watch("sr9to", "Remote Error");
     gobj_send_event(srv, EV_REMOTE_LOG, json_pack("{s:s}", "msg", text), gobj);
     unwatch("a token the cap cuts, in the log line of a peer's app");
+
+    /*
+     *  The level that the peer gives: "warning" is a WARNING, masked too
+     *  and no ERROR (up to 7.32.12 every line was an ERROR); any other
+     *  level stays an ERROR
+     */
+    memset(text, 'x', text_len);
+    memcpy(text, "WARNING password=rlw-hunter2 ", 29);
+    watch("rlw-hunter2", "Remote Warning");
+    gobj_send_event(srv, EV_REMOTE_LOG,
+        json_pack("{s:s, s:s}", "msg", text, "level", "warning"),
+        gobj
+    );
+    unwatch_peer("a warning of a peer's app");
+    memset(text, 'x', text_len);
+    memcpy(text, "INFO password=rli-hunter2 ", 26);
+    watch("rli-hunter2", "Remote Error");
+    gobj_send_event(srv, EV_REMOTE_LOG,
+        json_pack("{s:s, s:s}", "msg", text, "level", "info"),
+        gobj
+    );
+    unwatch("a level that is not warning, in the log line of a peer's app");
     GBMEM_FREE(text)
     gobj_destroy(srv);
 

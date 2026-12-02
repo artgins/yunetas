@@ -16,6 +16,9 @@
   record of the node in a dialog: its card as the control center has it
   (`list-agents expand=1`), without `__md_iev__`. The clicks of that table go
   through the FSM. Deployed on both planes.
+- **`kernel/js/gobj-js` 7.32.0** (on npm): `set_remote_log_functions(fn)`
+  calls `fn(text, level)`, with `level` `"error"` or `"warning"`. Development
+  tooling: vite 8.4.1, vitest 5.1.2.
 
 ### Fixed
 
@@ -31,6 +34,13 @@
   file that the yuno did not read. `list-sources` shows `missing_ok` for each
   file, and `C_LOG_READER` has the new attribute `missing_ok`. Test:
   `tests/c/webstats` (`missing_logs`).
+- **`C_IEVENT_SRV` logs a warning of a peer's app as a warning.** A line of
+  `EV_REMOTE_LOG` with `"level": "warning"` is the WARNING *"Remote
+  Warning"*. Any other level, or none, is the ERROR *"Remote Error"*, as
+  before. Up to 7.32.12 every line was an ERROR, so the warnings of a browser
+  counted as errors in the logcenter. gobj-js 7.32.0 gives the level to the
+  remote log function, and the app sends it as `{msg: text, level: level}`.
+  An app that does not send it logs as before. Test: `tests/c/secret_attrs`.
 
 ## v7.32.12 (2026-12-02)
 

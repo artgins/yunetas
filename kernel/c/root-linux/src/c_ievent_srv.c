@@ -3416,15 +3416,33 @@ PRIVATE int ac_remote_log(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     char msg[MAX_REMOTE_LOG_SIZE];
     mask_secrets_inline_capped(msg, sizeof(msg), text, strlen(text));
-    gobj_log_error(gobj, 0,
-        "function",     "%s", __FUNCTION__,
-        "msgset",       "%s", MSGSET_APP,
-        "msg",          "%s", "Remote Error",
-        "remote msg",   "%s", msg,
-        "remote_msg_size", "%lu", (unsigned long)strlen(text),
-        "username",     "%s", gobj_read_str_attr(gobj, "__username__"),
-        NULL
-    );
+
+    /*
+     *  The level is the peer's word, and it can only lower its line: a
+     *  "warning" is logged as one, any other level, or none, is an error
+     */
+    const char *level = json_string_value(json_object_get(kw, "level"));
+    if(level && strcmp(level, "warning")==0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "Remote Warning",
+            "remote msg",   "%s", msg,
+            "remote_msg_size", "%lu", (unsigned long)strlen(text),
+            "username",     "%s", gobj_read_str_attr(gobj, "__username__"),
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_APP,
+            "msg",          "%s", "Remote Error",
+            "remote msg",   "%s", msg,
+            "remote_msg_size", "%lu", (unsigned long)strlen(text),
+            "username",     "%s", gobj_read_str_attr(gobj, "__username__"),
+            NULL
+        );
+    }
 
     KW_DECREF(kw)
     return 0;
