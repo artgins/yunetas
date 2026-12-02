@@ -21,6 +21,10 @@
   `yui_shell_confirm_danger`: `[cancel] [delete]`, with the focus on cancel.
   Until 7.32.14 it asked with yes / no / cancel, and its blue "yes" had the
   focus, so Enter deleted the records.
+- **`yunos/js`: gui_treedb 1.5.0, gui_agent 1.5.7** take gobj-ui 7.32.15, and
+  so does the GUI of the project templates. Their lockfiles take terser
+  5.51.4 (GHSA-6jpm-p5cq-9q44) and serialize-javascript 7.1.4, both of the
+  build only. No code change in them. Deployed.
 
 ## v7.32.13 (2026-12-02)
 
