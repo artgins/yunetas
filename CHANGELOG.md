@@ -30,6 +30,8 @@
   `.modal-card-foot`, so they touched. The foot takes the gap and the wrap of
   Bulma's `.buttons` (`gap: 0.75rem`, `flex-wrap: wrap`). The DOM does not
   change.
+- **`yunos/js`: gui_treedb 1.5.1, gui_agent 1.5.8** take gobj-ui 7.32.16, and
+  so does the GUI of the project templates. No code change in them. Deployed.
 
 ## v7.32.13 (2026-12-02)
 
