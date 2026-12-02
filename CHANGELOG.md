@@ -16,6 +16,11 @@
   `@antv/g-plugin-dragndrop` ^2.1.4 (`@antv/g-lite` 2.7.3).
 - **`yunos/js`: gui_treedb 1.4.9, gui_agent 1.5.6** take gobj-ui 7.32.14, and
   so does the GUI of the project templates. No code change in them. Deployed.
+- **`kernel/js/gobj-ui` 7.32.15** (on npm): the delete question of the treedb
+  editor of every app (`C_YUI_TREEDB_TOPIC_WITH_FORM`) is the red one,
+  `yui_shell_confirm_danger`: `[cancel] [delete]`, with the focus on cancel.
+  Until 7.32.14 it asked with yes / no / cancel, and its blue "yes" had the
+  focus, so Enter deleted the records.
 
 ## v7.32.13 (2026-12-02)
 
