@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- **yunetas CLI 1.1.0** (`utils/python/tui_yunetas`, on PyPI): the advice of
+  `yunetas package` for the release configuration keeps the copy of
+  `.config` out of the tree. The advice was `cp .config .config.mine &&
+  alldefconfig`. That copy is an untracked file in the tree, so the next
+  `yunetas package` refused it as not clean. Now the advice is
+  `cp .config ~/yunetas.config.mine && alldefconfig`.
+- **`yunos/js`: gui_agent 1.5.5.** In the table of the nodes (Commands,
+  Terminal), the host and the uuid of a row are link-coloured, because a
+  click on them opens the node. A click on the role or the version shows the
+  record of the node in a dialog: its card as the control center has it
+  (`list-agents expand=1`), without `__md_iev__`. The clicks of that table go
+  through the FSM. Deployed on both planes.
+
 ## v7.32.12 (2026-12-02)
 
 Lite release: `yuneta_agent22`. The job of `build-package` checks out the
