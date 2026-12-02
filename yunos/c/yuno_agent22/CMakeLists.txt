@@ -58,10 +58,30 @@ SET (YUNO_HDRS
     src/c_agent22.h
 )
 
+#----------------------------------------#
+#   The job of build-package, a script
+#   that the binary carries
+#----------------------------------------#
+set(BUILD_PACKAGE_JOB_H "${CMAKE_CURRENT_BINARY_DIR}/build_package_job.h")
+add_custom_command(
+    OUTPUT "${BUILD_PACKAGE_JOB_H}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/build_package_job.sh"
+        "-DOUT=${BUILD_PACKAGE_JOB_H}"
+        "-DNAME=build_package_job_sh"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/build_package_job.sh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    COMMENT "Embedding build_package_job.sh"
+)
+list(APPEND YUNO_HDRS "${BUILD_PACKAGE_JOB_H}")
+
 ##############################################
 #   yuno
 ##############################################
 add_yuno_executable(${PROJECT_NAME} ${YUNO_SRCS} ${YUNO_HDRS})
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)
     set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -88,8 +108,10 @@ SET (YUNO44_SRCS
     src/c_agent22.c
 )
 SET (YUNO44_HDRS
+    "${BUILD_PACKAGE_JOB_H}"
 )
 add_yuno_executable("yuneta_agent44" ${YUNO44_SRCS} ${YUNO44_HDRS})
+target_include_directories("yuneta_agent44" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)
     set_target_properties("yuneta_agent44" PROPERTIES

@@ -1,0 +1,375 @@
+#!/bin/bash
+#
+#   Run the real yuneta_agent22 in a sandbox, linked to the control center
+#   of c_agent22_write_tty (control_center.py), and send it build-package
+#   and build-package-status: a deploy center has a node that builds from
+#   source make its package at a tag. The node of the sandbox is in
+#   sandbox.sh: a real git repository, a fake yunetas.
+#
+#   What it pins:
+#     1. Before any job, build-package-status says idle. A tag that is not
+#        digits and dots (none, "7..32", "v7.32.10") is refused (bad-tag),
+#        and so are jobs=300 and lines=0 (bad-parameter).
+#     2. build-package tag=7.32.10 starts the job as a daemon (`/bin/bash
+#        /yuneta/agent/build-package/job.sh`: no data of the operator in
+#        its command line) and answers at once with its job_id and pid. While it runs, build-package and
+#        upgrade-agent are refused (busy), and build-package-status says
+#        running at step 5 (package). Then done: git pulled main to the
+#        tag, the external libraries were built (configure-libs.sh 1.1),
+#        `yunetas package -y -j 3` (build_jobs of the json) and `yunetas
+#        build proj1 proj2 -j 3` ran, and the status gives the package as
+#        list-built-packages gives it.
+#     3. Each failure ends the job with its reason and step: unknown-tag,
+#        dirty-tree, not-on-main, config-not-release, step-failed (the
+#        package step), main-not-at-tag; a job that says running, with no
+#        lock and no process, is job-lost.
+#     4. The refusals of read-built-package carry their reason
+#        (not-a-package, bad-parameter). An operator with the role
+#        agent22-read-built-packages has no permission to build-package
+#        (no-permission); one with agent22-build-packages has to
+#        build-package-status, and none to list-built-packages.
+#     5. With no kernel/ (a node of packages): package-node.
+#     6. A development machine (Agent22.development_machine true) says so
+#        in its card, and refuses list-built-packages, read-built-package,
+#        build-package and build-package-status (development-machine).
+#
+#   Usage: run_test.sh <yuneta_agent22 binary>
+#   Exit 77 (skipped) when this machine cannot run it, saying why.
+#
+#   Copyright (c) 2026, ArtGins.
+#   All Rights Reserved.
+#
+
+#
+#   What it needs
+#
+HERE=$(dirname "$(readlink -f "$0")")
+AGENT="$1"
+CC_PY="$HERE/../c_agent22_write_tty/control_center.py"
+skip() {
+    echo "SKIPPED: $1"
+    exit 77
+}
+[ -x "$AGENT" ] || skip "no agent22 binary at '$AGENT' (built by yunetas build)"
+[ -f "$CC_PY" ] || skip "no control center at '$CC_PY'"
+for tool in openssl ip sha256sum git flock renice getent python3; do
+    command -v $tool >/dev/null || skip "no '$tool' command"
+done
+unshare -rmn --pid --fork --mount-proc true 2>/dev/null || skip "unprivileged namespaces not allowed here"
+[ -d /yuneta ] || skip "no /yuneta to mount the sandbox on"
+[ -e /etc/os-release ] || skip "no /etc/os-release to mount the one of the test on"
+
+#
+#   An agent22 built with ASan reserves terabytes of address space for its
+#   shadow memory: under ulimit -v it cannot start
+#
+VMEM_LIMIT="ulimit -v 4000000"
+if grep -aq "__asan_init" "$AGENT"; then
+    VMEM_LIMIT=""
+    echo "an agent22 built with ASan: no ulimit -v"
+fi
+export VMEM_LIMIT
+
+SRC=/yuneta/development/yunetas
+PKG="yuneta-agent-7.32.10-1-amd64-testos-1.0.deb"
+STATUS=/yuneta/agent/build-package/status
+WAIT_JOB="SH for i in \$(seq 1 200); do grep -qx state=running $STATUS || break; sleep 0.1; done"
+
+#
+#   The files of the sandbox
+#
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+cp "$AGENT" "$WORK/yuneta_agent22"
+cp "$CC_PY" "$WORK/"
+printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
+printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
+printf 'NAME="Test OS"\nID=testos\nVERSION_ID="1.0"\nPRETTY_NAME="Test OS 1.0"\n' > "$WORK/os-release"
+#   The link's url is tcps://<machine>.<node_owner>.<__output_url__>
+MACHINE=$(uname -m | tr _ -)
+printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK/hosts"
+
+#   yunetas: `package` makes the package of 7.32.10 with its .sha256
+#   (after /yuneta/package-secs seconds; it fails while
+#   /yuneta/package-fails is there), and writes the command line of the
+#   job that runs it in /yuneta/job.cmdline; `build` builds nothing
+cat > "$WORK/fake-yunetas" <<'EOF'
+#!/bin/bash
+echo "$*" >> /yuneta/yunetas.calls
+case "$1" in
+    package)
+        tr '\0' ' ' < /proc/$PPID/cmdline >> /yuneta/job.cmdline
+        echo >> /yuneta/job.cmdline
+        if [ -f /yuneta/package-fails ]; then
+            echo "fake yunetas package: the builder failed"
+            exit 1
+        fi
+        if [ -f /yuneta/package-secs ]; then
+            sleep "$(cat /yuneta/package-secs)"
+        fi
+        v=$(sed -n 's/^YUNETA_VERSION=//p' YUNETA_VERSION)
+        name="yuneta-agent-$v-1-amd64-testos-1.0.deb"
+        mkdir -p packages/deb/dist
+        cd packages/deb/dist || exit 1
+        if [ -f "$name" ]; then
+            echo "fake yunetas package: already made: nothing to do"
+            exit 0
+        fi
+        head -c 5000 /dev/urandom > "$name"
+        sha256sum "$name" > "$name.sha256"
+        echo "fake yunetas package: package done: $name"
+        ;;
+    build)
+        echo "fake yunetas build: ${*:2}"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+EOF
+cat > "$WORK/fake-alldefconfig" <<'EOF'
+#!/bin/sh
+cp /yuneta/release.config "$KCONFIG_CONFIG"
+EOF
+chmod +x "$WORK"/fake-*
+cp "$HERE/sandbox.sh" "$WORK/"
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yuneta_agent.yuneta.io" \
+    -addext "subjectAltName=DNS:yuneta_agent.yuneta.io" \
+    -keyout "$WORK/cc.key" -out "$WORK/cc.crt" 2>/dev/null || skip "openssl cannot make a certificate"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=agent" \
+    -keyout "$WORK/agent.key" -out "$WORK/agent.crt" 2>/dev/null || skip "openssl cannot make a certificate"
+#   The key of the operator assertions (control_center.py signs them), and
+#   its public half as a JWK: x and y are the last 64 bytes of the DER
+openssl ecparam -name prime256v1 -genkey -noout -out "$WORK/as.key" 2>/dev/null \
+    || skip "openssl cannot make an EC P-256 key"
+AS_XY=$(openssl ec -in "$WORK/as.key" -pubout -outform DER 2>/dev/null | tail -c 64 | python3 -I -c '
+import base64, sys
+b = sys.stdin.buffer.read()
+print(base64.urlsafe_b64encode(b[:32]).rstrip(b"=").decode(), base64.urlsafe_b64encode(b[32:]).rstrip(b"=").decode())
+')
+read -r AS_X AS_Y <<< "$AS_XY"
+[ -n "$AS_Y" ] || skip "openssl cannot write the public half of the EC key"
+
+#   The json of agent22, for the two phases
+python3 -I - "$WORK" "$AS_X" "$AS_Y" <<'PY'
+import json, sys
+work, x, y = sys.argv[1:4]
+def role(name, permission, description):
+    return {"id": name, "disabled": False, "description": description, "realm_id": "*",
+            "parent_role_id": "", "service": "agent22", "permission": permission}
+config = {
+    "global": {
+        "controlcenter.__json_config_variables__": {"__output_url__": "cc.test:19899"},
+        "authz.master": True,
+        "authz.authz_service": "agent",
+        "Authz.assertion_jwks": [{"kid": "test-controlcenter", "kty": "EC", "crv": "P-256",
+                                  "alg": "ES256", "use": "sig", "x": x, "y": y}],
+        "authz.initial_load": {
+            "roles": [
+                {"id": "root", "disabled": False, "description": "Super-Owner of system",
+                 "realm_id": "*", "parent_role_id": "", "service": "*", "permission": "*"},
+                role("agent22-read-built-packages", "read-built-packages",
+                     "list-built-packages and read-built-package of agent22, nothing else"),
+                role("agent22-build-packages", "build-packages",
+                     "build-package and build-package-status of agent22, nothing else"),
+            ],
+            "users": [
+                {"id": "controlcenter", "roles": ["roles^root^users"]},
+                {"id": "reader@sandbox.test", "roles": ["roles^agent22-read-built-packages^users"]},
+                {"id": "builder@sandbox.test", "roles": ["roles^agent22-build-packages^users"]},
+            ],
+        },
+        "Agent22.build_jobs": 3,
+    },
+    "environment": {"node_owner": "sandbox"},
+}
+with open(f"{work}/yuneta_agent22-source.json", "w") as f:
+    json.dump(config, f, indent=4)
+del config["global"]["Agent22.build_jobs"]
+config["global"]["Agent22.development_machine"] = True
+with open(f"{work}/yuneta_agent22-development.json", "w") as f:
+    json.dump(config, f, indent=4)
+PY
+
+#
+#   Phase 1: a node that builds from source
+#
+timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WORK" source \
+    'DATA build-package-status lines=10' \
+    'DATA build-package' \
+    'DATA build-package tag=7..32' \
+    'DATA build-package tag=v7.32.10' \
+    'DATA build-package tag=7.32.10 jobs=300' \
+    'DATA build-package-status lines=0' \
+    'DATA build-package tag=7.32.10' \
+    'DATA build-package tag=7.32.10 jobs=4' \
+    'DATA upgrade-agent' \
+    'DATA build-package-status lines=11' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=60' \
+    'DATA list-built-packages' \
+    "SH grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt" \
+    'SH rm /yuneta/package-secs' \
+    'DATA build-package tag=9.9.9' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=12' \
+    "SH touch $SRC/stray" \
+    'DATA build-package tag=7.32.10 jobs=5' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=13' \
+    "SH rm $SRC/stray && git -C $SRC checkout -q --detach" \
+    'DATA build-package tag=7.32.10 jobs=6' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=14' \
+    "SH git -C $SRC checkout -q main && echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
+    'DATA build-package tag=7.32.10 jobs=7' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=15' \
+    "SH cp /yuneta/release.config $SRC/.config && touch /yuneta/package-fails" \
+    'DATA build-package tag=7.32.10 jobs=8' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=16' \
+    "SH rm /yuneta/package-fails && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
+    'DATA build-package tag=7.32.10 jobs=9' \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=17' \
+    "SH printf 'job_id=20260101T000000Z\\ntag=7.32.10\\njobs=0\\nstate=running\\nstep=2\\nstep_name=git\\nreason=\\nexit_code=\\nstarted_at=2026-01-01T00:00:00Z\\nended_at=\\npackage=\\n' > $STATUS" \
+    'DATA build-package-status lines=18' \
+    'DATA read-built-package file=nothere.deb' \
+    "DATA read-built-package file=$PKG length=0" \
+    "ASSERTION_KEY $WORK/as.key" \
+    'DATA AS reader@sandbox.test build-package tag=7.32.10' \
+    'DATA AS builder@sandbox.test build-package-status lines=19' \
+    'DATA AS builder@sandbox.test list-built-packages' \
+    "SH rm -rf $SRC/kernel" \
+    'DATA build-package tag=7.32.10 jobs=10' \
+    'DATA build-package-status lines=20' \
+    'DATA upgrade-agent content64=AA' \
+    'help'
+
+#
+#   Phase 2: a development machine
+#
+timeout 120 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WORK" development \
+    'DATA list-built-packages' \
+    'DATA read-built-package file=x.deb' \
+    'DATA build-package tag=7.32.10' \
+    'DATA build-package-status' \
+    'help'
+
+#
+#   Check
+#
+for phase in source development; do
+    echo "---- control center, phase $phase ----"
+    cut -c1-300 "$WORK/cc-$phase.out" 2>/dev/null
+done
+failed=0
+fail() {
+    echo "TEST FAILED: $1"
+    failed=1
+}
+OUT="$WORK/cc-source.out"
+result_of() {   # the result of the answer to a line: 0, -1, or nothing
+    grep -F "LINE '$1': " "$OUT" | head -1 | sed -n 's/.*"EV_MT_COMMAND_ANSWER", \(-\{0,1\}[0-9]*\),.*/\1/p'
+}
+data_of() {
+    grep -F "DATA '$1': " "$OUT" | head -1 | sed "s/^DATA '[^']*': //"
+}
+#   data_has <line> <python expression on d, the data>: it must be true.
+#   The expression is one of this file's (eval), never data of the agent.
+data_has() {
+    data_of "$1" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+if not eval(sys.argv[1]):
+    print("    data of the line:", json.dumps(d)[:600])
+    sys.exit(1)
+' "$2" || fail "'$1': its data does not hold $2"
+}
+refused() {     # line, reason
+    [ "$(result_of "$1")" = "-1" ] || fail "'$1' was not refused"
+    data_has "$1" "d['reason'] == '$2'"
+}
+ended() {       # line of the status, state, reason, step
+    data_has "$1" "d['state'] == '$2' and d.get('reason', '') == '$3' and d['step'] == $4"
+}
+
+#   Phase 1
+grep -q "^control center exit code 0$" "$OUT" || fail "the link to the control center did not live through the lines"
+grep -q "^CARD runtime_from source$" "$OUT" || fail "the node of the sandbox does not build from source"
+grep -q "^CARD development_machine false$" "$OUT" || fail "the card does not say development_machine false"
+#   1. idle, the refusals of the parameters
+data_has "build-package-status lines=10" "d == {'state': 'idle'}"
+refused "build-package" bad-tag
+refused "build-package tag=7..32" bad-tag
+refused "build-package tag=v7.32.10" bad-tag
+refused "build-package tag=7.32.10 jobs=300" bad-parameter
+refused "build-package-status lines=0" bad-parameter
+#   2. the job
+[ "$(result_of "build-package tag=7.32.10")" = "0" ] || fail "build-package tag=7.32.10 did not start"
+data_has "build-package tag=7.32.10" "d['state'] == 'running' and d['tag'] == '7.32.10' and d['jobs'] == 3 and d['pid'] > 0"
+JOB_ID=$(data_of "build-package tag=7.32.10" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["job_id"])')
+[ "$(head -1 "$WORK/job-source.cmdline" 2>/dev/null)" = "/bin/bash /yuneta/agent/build-package/job.sh " ] ||
+    fail "the job does not run as '/bin/bash /yuneta/agent/build-package/job.sh', with nothing of the operator in its command line"
+refused "build-package tag=7.32.10 jobs=4" busy
+refused "upgrade-agent" busy
+data_has "build-package-status lines=11" "d['state'] == 'running' and d['step'] == 5 and d['step_name'] == 'package'"
+data_has "build-package-status lines=60" "d['state'] == 'done' and d['step'] == 6 and d['step_name'] == 'projects' and d['exit_code'] == 0 and d['file'] == '$PKG' and d['job_id'] == '$JOB_ID'"
+data_has "build-package-status lines=60" "'configure-libs 1.1' in d['log'] and any(l.startswith('=== done at step 6: projects') for l in d['log'])"
+data_has "list-built-packages" "[p['file'] for p in d] == ['$PKG']"
+STATUS_PKG=$(data_of "build-package-status lines=60" | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["size"], d["mtime"], d["sha256"])')
+LIST_PKG=$(data_of "list-built-packages" | python3 -I -c 'import json, sys; d = json.load(sys.stdin)[0]; print(d["size"], d["mtime"], d["sha256"])')
+[ -n "$STATUS_PKG" ] && [ "$STATUS_PKG" = "$LIST_PKG" ] || fail "the status does not give the package as list-built-packages does"
+grep -q "^SH 'grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt': exit 0$" "$OUT" ||
+    fail "the external libraries of 7.32.10 (1.1) were not built"
+grep -qx "package -y -j 3" "$WORK/yunetas-source.calls" || fail "yunetas package did not run with -j 3 (build_jobs)"
+grep -qx "build proj1 proj2 -j 3" "$WORK/yunetas-source.calls" || fail "the registered projects were not built, in order, with -j 3"
+#   3. the failures
+ended "build-package-status lines=12" failed unknown-tag 2
+ended "build-package-status lines=13" failed dirty-tree 1
+ended "build-package-status lines=14" failed not-on-main 1
+ended "build-package-status lines=15" failed config-not-release 3
+ended "build-package-status lines=16" failed step-failed 5
+data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 8"
+ended "build-package-status lines=17" failed main-not-at-tag 2
+ended "build-package-status lines=18" failed job-lost 2
+#   4. reasons of read-built-package, the permission
+refused "read-built-package file=nothere.deb" not-a-package
+refused "read-built-package file=$PKG length=0" bad-parameter
+refused "AS reader@sandbox.test build-package tag=7.32.10" no-permission
+[ "$(result_of "AS builder@sandbox.test build-package-status lines=19")" = "0" ] ||
+    fail "build-package-status of an operator with agent22-build-packages did not run"
+refused "AS builder@sandbox.test list-built-packages" no-permission
+#   5. a node of packages
+refused "build-package tag=7.32.10 jobs=10" package-node
+refused "build-package-status lines=20" package-node
+refused "upgrade-agent content64=AA" package-node
+grep -q "^LINE 'help': \[\[\"EV_MT_COMMAND_ANSWER\", 0, null\]\]$" "$OUT" || fail "the help at the end was not answered"
+grep -q "^agent exit code 0$" "$OUT" || fail "the agent did not end in order (it died?)"
+
+#   Phase 2
+OUT="$WORK/cc-development.out"
+grep -q "^control center exit code 0$" "$OUT" || fail "phase 2: the link to the control center did not live through the lines"
+grep -q "^CARD development_machine true$" "$OUT" || fail "the card of a development machine does not say so"
+refused "list-built-packages" development-machine
+refused "read-built-package file=x.deb" development-machine
+refused "build-package tag=7.32.10" development-machine
+refused "build-package-status" development-machine
+grep -q "^agent exit code 0$" "$OUT" || fail "phase 2: the agent did not end in order (it died?)"
+
+for phase in source development; do
+    grep -aq "system memory not free" "$WORK/agent-$phase.log" && fail "phase $phase: the agent ended with memory not free"
+    ne=$(grep -ac "ERROR" "$WORK/agent-$phase.log")
+    [ "$ne" = "0" ] || fail "phase $phase: the agent logged $ne ERROR(s)"
+done
+if [ $failed -ne 0 ]; then
+    for phase in source development; do
+        echo "---- agent log, phase $phase (errors and warnings) ----"
+        grep -aE "ERROR|WARNING" "$WORK/agent-$phase.log" | cut -c1-600 | tail -20
+    done
+    exit 1
+fi
+echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job pulls main to the tag, builds the external libraries that changed, the package and the registered projects; each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
+exit 0

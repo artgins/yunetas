@@ -22,3 +22,17 @@ packages that `yunetas package` made there, in chunks of 8 MiB at most,
 through the control center. Their permission is `read-built-packages`. The
 page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
 in *Taking a package of a source node*.
+
+`build-package tag=<tag>` (7.32.10+) has such a node make that package. The
+job pulls `main`, which must then be at the tag, builds the external
+libraries when they changed, runs `yunetas package` and builds the
+registered projects. It runs as a daemon of `agent22` and answers at once.
+`build-package-status` says how it goes. Their permission is
+`build-packages`. A node marked as a development machine
+(`"Agent22.development_machine": true` in the json file of `agent22`) gives
+no packages: these four commands refuse there. Since 7.32.10, a refusal of
+these commands and of `upgrade-agent` carries a reason a program can read,
+in `data.reason`. The page describes them in *Building a package on a
+source node*. The job is the script `src/build_package_job.sh`: the binary
+carries it, made into `build_package_job.h` by `embed_text.cmake` at build
+time.

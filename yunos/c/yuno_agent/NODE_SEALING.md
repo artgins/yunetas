@@ -455,10 +455,14 @@ here is a candidate for promotion to Tier 1:
   release publishes it, so it has no `https://` URL for `install-package`. It
   is copied to the node and installed with `dpkg -i` over SSH. The Tier-1
   answer is an `https://` package server (the deploy-center), or riscv64
-  assets on the release with their lines in `SHA256SUMS`. Half of it is
-  Tier 1 since 7.32.9: the deploy center takes the package off the board
-  through the controlcenter (`list-built-packages`, `read-built-package` of
-  `agent22`). What stays is the `https://` URL that `install-package` needs.
+  assets on the release with their lines in `SHA256SUMS`. Most of it is
+  Tier 1 now: since 7.32.10 the board builds the package at a tag on a
+  command (`build-package` of `agent22`: git pull, external libraries,
+  `yunetas package`, the projects), and since 7.32.9 the deploy center takes
+  it off the board through the controlcenter (`list-built-packages`,
+  `read-built-package`). Up to 7.32.9 the build was a shell on the board,
+  over SSH or the PTY. What stays is the `https://` URL that
+  `install-package` needs.
 - Upgrading **the binary of `yuneta_agent22` on a node that builds from
   source**. The agent is a standalone daemon, not a managed yuno:
   `update-binary` does not reach it, and it is restarted with `systemctl

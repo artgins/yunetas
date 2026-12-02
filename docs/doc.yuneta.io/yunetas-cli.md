@@ -302,7 +302,10 @@ yuneta-agent-7.32.6-1-amd64-debian-12.deb.sha256
 A deploy center takes the package from the node through the control center,
 with the commands `list-built-packages` and `read-built-package` of
 `agent22` (7.32.9+). See
-[Taking a package of a source node](#agent22-built-packages).
+[Taking a package of a source node](#agent22-built-packages). The deploy
+center can also have the node run this command at a tag, with
+`build-package` of `agent22` (7.32.10+). See
+[Building a package on a source node](#agent22-build-package).
 
 :::{warning}
 Do not upload a package of this command to a GitHub release for a target

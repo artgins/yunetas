@@ -1,0 +1,82 @@
+# c_agent22_build_package test
+
+Runs the real agent22 (`yunos/c/yuno_agent22/build/yuneta_agent22`) in a
+sandbox, with the control center of
+[`c_agent22_write_tty`](../c_agent22_write_tty/README.md)
+(`control_center.py`). The test sends `build-package` and
+`build-package-status`. A deploy center uses these two commands to have a
+node that builds from source make its package at a tag. Then it takes the
+package with `list-built-packages` and `read-built-package`.
+
+`sandbox.sh` makes the node of the sandbox. It runs in user, mount, network
+and pid namespaces of its own:
+
+- A tmpfs on `/yuneta`, and the passwd, group, hosts and os-release of the
+  test (`ID=testos`, `VERSION_ID="1.0"`).
+- A real git repository. `origin` is a bare repository with the tags
+  `7.32.9` and `7.32.10`, and the sources are a clone of it at `7.32.9`.
+  The tag `7.32.10` changes the `VERSION` of `configure-libs.sh` from 1.0
+  to 1.1.
+- A fake `yunetas`. Its `package` makes a package of the target
+  `testos-1.0` with its `.sha256`, and writes the command line of the job
+  that runs it. Its `build` builds nothing. A fake `alldefconfig` writes
+  the release configuration.
+
+The test runs two phases. In the first phase the node builds from source.
+The json of agent22 sets `"Agent22.build_jobs": 3`. In the second phase the
+node is a development machine (`"Agent22.development_machine": true`).
+
+## What it pins
+
+1. Before any job, `build-package-status` says `idle`. These lines are
+   refused with the reason `bad-tag`: no tag, `tag=7..32`,
+   `tag=v7.32.10`. These lines are refused with `bad-parameter`:
+   `jobs=300`, and `lines=0` of the status.
+2. `build-package tag=7.32.10` starts the job as a daemon and answers at
+   once, with its `job_id` and its `pid`. The command line of the job is
+   `/bin/bash /yuneta/agent/build-package/job.sh`: nothing that the
+   operator gave. While the job runs:
+   - `build-package` and `upgrade-agent` are refused with `busy`.
+   - `build-package-status` says `running` at step 5, `package`.
+
+   Then the job is `done` at step 6, `projects`. It pulled main to the
+   tag, built the external libraries (1.1), and ran `yunetas package -y
+   -j 3` and `yunetas build proj1 proj2 -j 3`. The status gives the
+   package with the size, mtime and sha256 that `list-built-packages`
+   gives.
+3. Each failure ends the job with its reason and step:
+
+   | Case | Reason | Step |
+   |------|--------|------|
+   | `tag=9.9.9` | `unknown-tag` | 2 |
+   | an untracked file in the tree | `dirty-tree` | 1 |
+   | a detached HEAD | `not-on-main` | 1 |
+   | a `.config` that is not the release one | `config-not-release` | 3 |
+   | `yunetas package` fails | `step-failed`, `exit_code` 1 | 5 |
+   | main moved past the tag | `main-not-at-tag` | 2 |
+   | a status that says `running`, with no lock and no process | `job-lost` | 2 |
+
+4. The refusals of `read-built-package` carry their reason:
+   `not-a-package` for a file that is not there, and `bad-parameter` for
+   `length=0`. An operator whose role is `agent22-read-built-packages`
+   gets `no-permission` for `build-package`. An operator whose role is
+   `agent22-build-packages` runs `build-package-status`, and gets
+   `no-permission` for `list-built-packages`.
+5. After `rm -rf kernel/`, the node runs from a package.
+   `build-package`, `build-package-status` and `upgrade-agent` are refused
+   with `package-node`.
+6. On a development machine, the card says `development_machine true`.
+   `list-built-packages`, `read-built-package`, `build-package` and
+   `build-package-status` are refused with `development-machine`.
+
+In both phases the agent then ends in order (exit 0), with no *"system
+memory not free"* and no ERROR in its log.
+
+Run it by hand:
+
+```bash
+bash tests/c/c_agent22_build_package/run_test.sh yunos/c/yuno_agent22/build/yuneta_agent22
+```
+
+It takes about 95 s. It exits 77 (skipped) when the machine cannot run it,
+and says why.

@@ -58,7 +58,8 @@ This is a part of the card of a package node:
         "version_id": "13",
         "pretty_name": "Debian GNU/Linux 13 (trixie)"
     },
-    "runtime_from": "package"
+    "runtime_from": "package",
+    "development_machine": false
 }
 ```
 
@@ -66,6 +67,28 @@ This is a part of the card of a package node:
 the new value when `agent22` starts again. A package install starts it again
 (the postinst does it). After a build from source,
 [`yunetas restart-agents`](#cli-restart-agents) does it. An agent22 before 7.32.6 has no `runtime_from` in its card.
+
+(agent22-development-machine)=
+### A development machine
+
+A development machine is the computer of a developer. It builds from source,
+but it gives no packages to a deploy center (7.32.10+): its tree and its
+system change while the developer works. Mark it in the json file of
+`agent22`, `/yuneta/agent/yuneta_agent22.json`, and then start `agent22`
+again:
+
+```json
+"global": {
+    "Agent22.development_machine": true
+}
+```
+
+The card of every node of 7.32.10+ has the key `development_machine`, true
+or false. A deploy center reads it and leaves such a node out of its
+sources of packages. On a development machine, `list-built-packages`,
+`read-built-package`, `build-package` and `build-package-status` refuse,
+with the reason `development-machine` (see
+[Reasons of a refusal](#agent22-refusal-reasons)). The default is false.
 
 ## Remote consoles (PTY)
 
@@ -84,6 +107,8 @@ node and stream keystrokes/output to it:
 | `install-package-status` | `lines` | How the last `install-package` went |
 | `list-built-packages` | — | The packages that `yunetas package` made on a source node ([Taking a package of a source node](#agent22-built-packages)) |
 | `read-built-package` | `file`, `offset`, `length` | A chunk of one of them, in base64 |
+| `build-package` | `tag`, `jobs` | Build the package of a source node at a tag ([Building a package on a source node](#agent22-build-package)) |
+| `build-package-status` | `lines` | How the last `build-package` goes |
 | `help` | — | Command help |
 
 A `write-tty` that cannot be written is refused, and the link to the control
@@ -480,9 +505,147 @@ again from offset 0. At the end, compare the sha256 of the bytes with the
 check finds a transfer that went wrong. It does not prove what the node
 built.
 
-Both commands refuse a node that runs from a package. Their permission is
-`read-built-packages`. It reads these files only, and it changes nothing on
-the node.
+Both commands refuse a node that runs from a package, and a
+[development machine](#agent22-development-machine) (7.32.10+). Their
+permission is `read-built-packages`. It reads these files only, and it
+changes nothing on the node.
+
+(agent22-build-package)=
+## Building a package on a source node
+
+`build-package` (7.32.10+) has a node that builds from source make its
+package at a tag. Then a deploy center takes the package with
+`list-built-packages` and `read-built-package`. The node needs no console
+and no SSH.
+
+```bash
+# 1. Start the job. The answer comes at once, with the job_id and the pid.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="build-package tag=7.32.10"'
+
+# 2. Ask how it goes, when a person wants to know.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="build-package-status"'
+```
+
+The job takes minutes: about 10 on an amd64 server, 40 to 80 on a riscv64
+board, and more when the tag changes the external libraries. Ask for the
+status when a person opens or refreshes a view, not in a loop on a timer.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `tag` | string | `build-package` only: the tag to build. Digits and dots, as `7.32.10`. |
+| `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). |
+| `lines` | integer | `build-package-status` only: the lines of the end of the log, 1 to 1000 (default 40). The answer gives 16 KB of log at most. |
+
+The job runs these steps in `/yuneta/development/yunetas`. A failure ends the
+job, with a reason:
+
+| Step | Name | What it does | Reason of a failure |
+|------|------|--------------|---------------------|
+| 1 | `check` | Makes sure that the tree is clean and on the branch `main`. | `dirty-tree`, `not-on-main` |
+| 2 | `git` | Runs `git pull --ff-only --recurse-submodules`. Then `main` must be exactly at the tag. | `unknown-tag`, `main-not-at-tag`, `step-failed` |
+| 3 | `config` | Makes sure that `.config` is the release configuration (`alldefconfig`). The job never changes `.config`. | `config-not-release`, `step-failed` |
+| 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. These scripts use every core: `jobs` does not apply to them. | `step-failed` |
+| 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
+| 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
+
+The node stays on `main`. So a tag cannot be built after `main` moves past
+it: the job fails with `main-not-at-tag`.
+
+`build-package-status` gives the last job. This is a job that ended well:
+
+```json
+{
+    "job_id": "20261202T082018Z",
+    "pid": 4182,
+    "tag": "7.32.10",
+    "jobs": 4,
+    "state": "done",
+    "step": 6,
+    "step_name": "projects",
+    "reason": "",
+    "exit_code": 0,
+    "started_at": "2026-12-02T08:20:18Z",
+    "ended_at": "2026-12-02T08:31:02Z",
+    "package": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
+    "file": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
+    "size": 413730112,
+    "mtime": 1796206262,
+    "sha256": "89e04e8c23063be97d004be10f46e151f0ca0283d9311d297964bb3e42165f52",
+    "log": [
+        "=== step 6: projects (2026-12-02T08:30:41Z)",
+        "...",
+        "=== done at step 6: projects (2026-12-02T08:31:02Z)"
+    ]
+}
+```
+
+`state` is `idle` (no job ran on the node), `running`, `done` or `failed`.
+When the job is `done`, `file`, `size`, `mtime` and `sha256` are the values
+that `list-built-packages` gives for the package. A job that a reboot or a
+`kill -9` stopped says `failed`, with the reason `job-lost`. A job that got
+a signal says `failed`, with the reason `stopped`.
+
+The job runs as the owner of the agents, in a process of its own (a daemon
+of `agent22`), with a niceness of 10 so that the yunos of the node go first.
+It needs no `sudo`. A restart of the agents does not stop it: their units
+stop the agent only (`KillMode=process`), and the yunos of the agent live on
+in the same way. The build writes the new agents on disk, but it does not
+restart them. To run them, use `upgrade-agent` for the main agent, or
+[`yunetas restart-agents`](#cli-restart-agents) on the node.
+
+`agent22` keeps the files of the job in `/yuneta/agent/build-package/`:
+`job.sh` (the script, which `agent22` carries in its binary), `request`,
+`status`, `pid`, `lock` and `job.log`. A new job writes over them.
+
+To give a node its own default number of jobs, put `build_jobs` in the json
+file of `agent22`. Fit it to the memory of the node: a board with 4 GB
+builds with 4 jobs.
+
+```json
+"global": {
+    "Agent22.build_jobs": 4
+}
+```
+
+`build-package` refuses before the job starts, with these reasons:
+`development-machine`, `package-node`, `bad-tag` (a tag that is not digits
+and dots), `bad-parameter` (`jobs` out of range), and `busy` (a job runs).
+While a job runs, `upgrade-agent` refuses with `busy` too: both write the
+main agent on disk.
+
+(agent22-refusal-reasons)=
+### Reasons of a refusal
+
+The commands of the packages (`list-built-packages`, `read-built-package`,
+`build-package`, `build-package-status`) and `upgrade-agent` give a reason
+with a refusal (7.32.10+). The comment is for a person, and its words can
+change. A program reads `data.reason`:
+
+```json
+{
+    "result": -1,
+    "comment": "yuneta_agent22^node1: this node is a development machine (development_machine of agent22): it gives no packages",
+    "data": {"reason": "development-machine"}
+}
+```
+
+| Reason | Commands | Why |
+|--------|----------|-----|
+| `no-permission` | all five | The operator has no permission for the command. |
+| `development-machine` | the four of the packages | The node is a [development machine](#agent22-development-machine). |
+| `package-node` | all five | The node runs from a package. |
+| `no-target` | `list-built-packages`, `read-built-package` | The os-release of the node gives no `ID` and `VERSION_ID`. |
+| `bad-parameter` | `read-built-package`, `build-package`, `build-package-status` | A value is out of range: `length`, `offset`, `jobs` or `lines`. |
+| `not-a-package` | `read-built-package` | The file is not one that `list-built-packages` gives. |
+| `read-failed` | `read-built-package` | The node cannot read the file. The log of `agent22` says why. |
+| `bad-tag` | `build-package` | The tag is not digits and dots. |
+| `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
+| `launch-failed` | `build-package` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
+
+The steps of a job that failed have reasons of their own, in the table of
+the steps above, and `job-lost` and `stopped`.
 
 (agent22-permissions)=
 ## Permissions
@@ -501,9 +664,10 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `install-package`, `install-package-status` | `install-package` |
 | `upgrade-agent` | `upgrade-agent` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
+| `build-package`, `build-package-status` | `build-packages` |
 | `help` | none |
 
-The `main.c` of the main agent seeds three roles. Each role grants one
+The `main.c` of the main agent seeds four roles. Each role grants one
 permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 
@@ -512,6 +676,7 @@ deploys the nodes:
 | `agent22-install-package` | `install-package` (also `install-package-status`) | 7.32.5 |
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
+| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`) | 7.32.10 |
 
 A role grants nothing until a user is linked to it. The user belongs to the
 node, so the json file of the main agent names it:
@@ -525,7 +690,8 @@ node, so the json file of the main agent names it:
                 "roles": [
                     "roles^agent22-install-package^users",
                     "roles^agent22-upgrade-agent^users",
-                    "roles^agent22-read-built-packages^users"
+                    "roles^agent22-read-built-packages^users",
+                    "roles^agent22-build-packages^users"
                 ]
             }
         ]
@@ -536,8 +702,9 @@ node, so the json file of the main agent names it:
 Link the user to a role only when the agent that runs has that role. A seed
 that names a role that the store does not have is an ERROR at every start.
 For example, `agent22-read-built-packages` comes with the main agent of
-7.32.9. To link it on a node with an older agent, put the role itself in the
-json file too, as it is in the `main.c`.
+7.32.9, and `agent22-build-packages` with the main agent of 7.32.10. To link
+one on a node with an older agent, put the role itself in the json file
+too, as it is in the `main.c`.
 
 Write the key as `Authz.initial_load`, with the case of the `main.c`. A
 service name matches a key in any case, so `authz.initial_load` reaches the
@@ -554,9 +721,10 @@ The lists of the json file are added to the lists of the `main.c`, as a
 set, so the file does not repeat the roles. A seed is immutable: nobody
 can delete these roles or change their permission by command. Each command
 refuses the node that it is not for: `install-package` refuses a node that
-builds from source, and `upgrade-agent`, `list-built-packages` and
-`read-built-package` refuse a node of packages. So you can link the three
-roles on every node.
+builds from source, and `upgrade-agent`, `list-built-packages`,
+`read-built-package` and `build-package` refuse a node of packages. The
+commands of the packages refuse a development machine too. So you can link
+the four roles on every node.
 
 The `id` is the operator that the control center asserts: the `sub` of the
 operator assertion (see [`controlcenter`](controlcenter.md)), which is the

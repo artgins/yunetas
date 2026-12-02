@@ -1,0 +1,337 @@
+#!/bin/bash
+#
+#   The job of build-package (agent22): build the package of this node at a
+#   tag, for a deploy center that takes it later with read-built-package.
+#
+#   agent22 carries this file in its binary (build_package_job.h, made from
+#   it by embed_text.cmake), so the job's own `git pull` cannot change it
+#   while it runs. At each build-package, agent22 writes it as job.sh in
+#   /yuneta/agent/build-package/, with the `request` (job_id, tag, jobs)
+#   and the first `status` beside it, runs it as a daemon (a session of its
+#   own, stdio on /dev/null), and writes its `pid` there. A restart of the
+#   agents does not stop the job: the units of the agents stop their agent
+#   only (KillMode=process), as the yunos that the agent runs live on.
+#
+#   The steps, each named in `status` (key=value lines, rewritten whole):
+#     1 check     the tree is clean and on the branch main
+#     2 git       git pull --ff-only --recurse-submodules, then main must
+#                 be exactly at the tag
+#     3 config    .config is the release configuration (alldefconfig)
+#     4 ext-libs  ./extrae.sh && ./configure-libs.sh, only when the
+#                 installed external libraries are not those of
+#                 configure-libs.sh (its VERSION)
+#     5 package   yunetas package -y (it makes outputs/ again)
+#     6 projects  yunetas build of the registered projects: the package
+#                 made outputs/ again without their yunos
+#
+#   A failure ends the job with state=failed and a reason that a program
+#   can read: dirty-tree, not-on-main, unknown-tag, main-not-at-tag,
+#   config-not-release, stopped, step-failed (job.log says why).
+#
+#   The job holds `lock` while it runs: agent22 takes it for an instant to
+#   tell a job that runs from one that died.
+#
+#   Copyright (c) 2026, ArtGins.
+#   All Rights Reserved.
+#
+
+DIR=$(dirname "$(readlink -f "$0")")
+SRC=/yuneta/development/yunetas
+STATUS="$DIR/status"
+
+#
+#   One job at a time
+#
+exec 9>>"$DIR/lock"
+if ! flock -w 30 9; then
+    echo "another build-package job holds $DIR/lock" >> "$DIR/job.log"
+    exit 1
+fi
+exec >> "$DIR/job.log" 2>&1 < /dev/null
+renice -n 10 -p $$ > /dev/null     # the yunos of the node go first
+
+#
+#   The request
+#
+JOB_ID=""
+TAG=""
+JOBS=""
+while IFS='=' read -r key value; do
+    case "$key" in
+        job_id)
+            JOB_ID="$value"
+            ;;
+        tag)
+            TAG="$value"
+            ;;
+        jobs)
+            JOBS="$value"
+            ;;
+    esac
+done < "$DIR/request"
+if ! [[ "$JOB_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ && "$TAG" =~ ^[0-9]+(\.[0-9]+)*$ && "$JOBS" =~ ^[0-9]+$ ]]; then
+    echo "bad request in $DIR/request: job_id '$JOB_ID', tag '$TAG', jobs '$JOBS'"
+    exit 1
+fi
+
+#
+#   The status
+#
+STATE=running
+STEP=0
+STEP_NAME=start
+REASON=""
+EXIT_CODE=""
+STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+ENDED_AT=""
+PACKAGE=""
+
+write_status() {
+    {
+        echo "job_id=$JOB_ID"
+        echo "tag=$TAG"
+        echo "jobs=$JOBS"
+        echo "state=$STATE"
+        echo "step=$STEP"
+        echo "step_name=$STEP_NAME"
+        echo "reason=$REASON"
+        echo "exit_code=$EXIT_CODE"
+        echo "started_at=$STARTED_AT"
+        echo "ended_at=$ENDED_AT"
+        echo "package=$PACKAGE"
+    } > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
+}
+
+start_step() {     # number, name
+    STEP=$1
+    STEP_NAME=$2
+    echo
+    echo "=== step $STEP: $STEP_NAME ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+    write_status
+}
+
+end_job() {        # state, reason, exit code
+    trap - TERM INT HUP
+    STATE=$1
+    REASON=$2
+    EXIT_CODE=$3
+    ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    write_status
+    echo
+    echo "=== $STATE${REASON:+ ($REASON)} at step $STEP: $STEP_NAME ($ENDED_AT)"
+    if [ "$STATE" = done ]; then
+        exit 0
+    fi
+    exit 1
+}
+
+fail() {           # reason, what happened, exit code (default 1)
+    echo "FAILED: $2"
+    end_job failed "$1" "${3:-1}"
+}
+
+trap 'fail stopped "the job got a signal: it was stopped" 143' TERM INT HUP
+
+#
+#   The environment of the owner of the agents: no login shell, and the
+#   environment of agent22 is not the user's
+#
+home=$(getent passwd "$(id -u)" | cut -d: -f6)
+if [ -n "$home" ]; then
+    HOME=$home
+    export HOME
+fi
+if [ -r /etc/profile.d/yuneta.sh ]; then
+    . /etc/profile.d/yuneta.sh
+fi
+export PATH="$HOME/.local/bin:/yuneta/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+JOBS_OPTION=()
+JOBS_TEXT="the jobs of yunetas"
+if [ "$JOBS" -gt 0 ]; then
+    JOBS_OPTION=(-j "$JOBS")
+    JOBS_TEXT="jobs $JOBS"
+fi
+
+#
+#   1 check
+#
+start_step 1 check
+echo "build-package job $JOB_ID: tag $TAG, $JOBS_TEXT, in $SRC, as $(id -un)"
+if ! cd "$SRC"; then
+    fail step-failed "cannot enter $SRC"
+fi
+if ! command -v yunetas > /dev/null; then
+    fail step-failed "no yunetas CLI in the PATH ($PATH)"
+fi
+if ! changes=$(git status --porcelain); then
+    fail step-failed "git cannot read the state of the tree"
+fi
+if [ -n "$changes" ]; then
+    echo "$changes" | head -20
+    fail dirty-tree "the tree is not clean (git status --porcelain above)"
+fi
+branch=$(git symbolic-ref --short -q HEAD)
+if [ "$branch" != main ]; then
+    fail not-on-main "the tree is not on the branch main (it is on '${branch:-a detached HEAD}')"
+fi
+
+#
+#   2 git
+#
+start_step 2 git
+if ! git pull --ff-only --recurse-submodules; then
+    fail step-failed "git pull --ff-only --recurse-submodules failed"
+fi
+if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
+    if ! git fetch --tags; then
+        fail step-failed "git fetch --tags failed"
+    fi
+    if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
+        fail unknown-tag "the repository has no tag $TAG"
+    fi
+fi
+head=$(git rev-parse HEAD)
+tag_commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+if [ "$head" != "$tag_commit" ]; then
+    git log --oneline -3
+    fail main-not-at-tag "main is at $head, not at the tag $TAG ($tag_commit)"
+fi
+echo "main is at the tag $TAG ($head)"
+if [ -r ./yunetas-env.sh ]; then
+    . ./yunetas-env.sh
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+#
+#   3 config
+#
+start_step 3 config
+if ! command -v alldefconfig > /dev/null; then
+    fail step-failed "no alldefconfig (kconfiglib) in the PATH"
+fi
+tmp=$(mktemp -d)
+if ! KCONFIG_CONFIG="$tmp/release.config" alldefconfig > "$tmp/alldefconfig.out" 2>&1; then
+    cat "$tmp/alldefconfig.out"
+    rm -rf "$tmp"
+    fail step-failed "alldefconfig failed"
+fi
+python3 -I - "$SRC/.config" "$tmp/release.config" <<'PY'
+import re
+import sys
+
+
+def symbols(path):
+    values = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            m = re.match(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$", line)
+            if m:
+                values[m.group(1)] = "n"
+                continue
+            m = re.match(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$", line)
+            if m:
+                values[m.group(1)] = m.group(2)
+    return values
+
+
+try:
+    here = symbols(sys.argv[1])
+    release = symbols(sys.argv[2])
+except OSError as e:
+    print(f"cannot read {e.filename}: {e.strerror}")
+    sys.exit(2)
+names = sorted(set(here) | set(release))
+diffs = [(n, here.get(n, "n"), release.get(n, "n")) for n in names if here.get(n, "n") != release.get(n, "n")]
+for name, mine, theirs in diffs:
+    print(f"{name}: {mine} here, {theirs} in the release")
+sys.exit(1 if diffs else 0)
+PY
+rc=$?
+rm -rf "$tmp"
+if [ $rc -eq 1 ]; then
+    fail config-not-release ".config is not the release configuration (above): the job never changes it"
+fi
+if [ $rc -ne 0 ]; then
+    fail step-failed "cannot compare .config with the release configuration"
+fi
+echo ".config is the release configuration"
+
+#
+#   4 ext-libs
+#
+start_step 4 ext-libs
+EXT="$SRC/kernel/c/linux-ext-libs"
+required=$(sed -n 's/^VERSION="\([^"]*\)".*/\1/p' "$EXT/configure-libs.sh" | head -1)
+installed=$(sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q}' "$EXT/VERSION_INSTALLED.txt" 2>/dev/null)
+if [ -z "$required" ]; then
+    fail step-failed "no VERSION=\"...\" in $EXT/configure-libs.sh"
+fi
+if [ "$installed" = "$required" ]; then
+    echo "the external libraries are those of configure-libs.sh ($required): nothing to do"
+else
+    echo "the external libraries are ${installed:-not built}, configure-libs.sh wants $required"
+    if ! (cd "$EXT" && ./extrae.sh && ./configure-libs.sh); then
+        fail step-failed "./extrae.sh && ./configure-libs.sh failed"
+    fi
+fi
+
+#
+#   5 package
+#
+start_step 5 package
+yunetas package -y "${JOBS_OPTION[@]}"
+rc=$?
+if [ $rc -ne 0 ]; then
+    fail step-failed "yunetas package ended with $rc" $rc
+fi
+version=$(sed -n 's/^YUNETA_VERSION=//p' YUNETA_VERSION | head -1)
+for f in $(ls -t "packages/deb/dist/yuneta-agent-$version-"*.deb "packages/rpm/dist/yuneta-agent-$version-"*.rpm 2>/dev/null); do
+    if [ -f "$f.sha256" ]; then
+        PACKAGE=$(basename "$f")
+        break
+    fi
+done
+if ! [[ "$PACKAGE" =~ ^[A-Za-z0-9._+~-]+$ ]]; then
+    PACKAGE=""
+    fail step-failed "yunetas package ended well, but dist/ has no package of $version with its .sha256"
+fi
+echo "the package: $PACKAGE"
+write_status
+
+#
+#   6 projects
+#
+start_step 6 projects
+projects=$(python3 -I - "$HOME/.yuneta/projects.json" <<'PY'
+import json
+import re
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        registry = json.load(f)
+except FileNotFoundError:
+    sys.exit(0)
+for project in registry.get("projects", []):
+    name = project.get("name", "")
+    if re.match(r"^[A-Za-z0-9._-]+$", name):
+        print(name)
+PY
+)
+rc=$?
+if [ $rc -ne 0 ]; then
+    fail step-failed "cannot read the registered projects in $HOME/.yuneta/projects.json"
+fi
+if [ -z "$projects" ]; then
+    echo "no registered project"
+else
+    # shellcheck disable=SC2086 # one word per project, in the order of the registry
+    yunetas build $projects "${JOBS_OPTION[@]}"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        fail step-failed "yunetas build of the projects ($(echo $projects)) ended with $rc" $rc
+    fi
+fi
+
+end_job done "" 0

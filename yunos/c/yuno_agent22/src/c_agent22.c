@@ -18,12 +18,14 @@
 #include <unistd.h>
 #include <limits.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <c_pty.h>
 #include <c_tcp.h>
 #include "c_agent22.h"
+#include "build_package_job.h"
 
 /***************************************************************************
  *              Constants
@@ -76,6 +78,18 @@
 #define BUILT_PACKAGE_MAX_READ  8388608     // 8 MiB
 #define TEXT_OF(x)              TEXT_OF_(x)
 #define TEXT_OF_(x)             #x
+/*
+ *  build-package: agent22 writes the job (build_package_job.sh, that this
+ *  binary carries), its request and its first status in BUILD_PACKAGE_DIR
+ *  (yuneta's), runs the job as a daemon (launch_daemon(): a session of its
+ *  own) and writes its `pid` there. The job holds `lock` while it runs,
+ *  rewrites `status` at each step and writes its output in `job.log`.
+ */
+#define BUILD_PACKAGE_DIR           "/yuneta/agent/build-package"
+#define BUILD_PACKAGE_JOB           "/yuneta/agent/build-package/job.sh"
+#define BUILD_PACKAGE_STATUS_MAX    4096    // bytes of `status` read
+#define BUILD_PACKAGE_LOG_READ      65536   // bytes of the end of `job.log` read
+#define BUILD_PACKAGE_LOG_MAX       16384   // bytes of the log that a status gives
 
 
 /***************************************************************************
@@ -111,6 +125,15 @@ PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize);
 PRIVATE int write_small_file(hgobj gobj, const char *dir, const char *name, const char *text, int mode);
 PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char *bf, size_t bfsize);
 PRIVATE json_t *command_output_lines(const char *command);
+PRIVATE json_t *refuse_command(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw);
+PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw);
+PRIVATE BOOL tag_names_a_release(const char *tag);
+PRIVATE json_t *read_build_package_status(hgobj gobj);
+PRIVATE int build_package_lock_held(hgobj gobj);
+PRIVATE BOOL build_package_job_alive(hgobj gobj);
+PRIVATE BOOL build_package_runs(hgobj gobj);
+PRIVATE json_t *read_build_package_log(hgobj gobj, int lines);
+PRIVATE json_t *log_line_to_json(const char *line, size_t len);
 PRIVATE int built_packages_target(char *bf, size_t bfsize);
 PRIVATE int built_package_check(
     hgobj gobj,
@@ -143,6 +166,8 @@ PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgo
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -194,6 +219,17 @@ SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "First byte 
 SDATAPM (DTP_INTEGER,   "length",       0,              TEXT_OF(BUILT_PACKAGE_MAX_READ), "Bytes to read, " TEXT_OF(BUILT_PACKAGE_MAX_READ) " (8 MiB) at most"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_build_package[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.10: main must be exactly at it after the pull"),
+SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256. 0: build_jobs of this agent22, or the default of yunetas"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_build_package_status[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the end of the log of the job to show, 1 to 1000 (16 KB at most)"),
+SDATA_END()
+};
 
 PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE const char *a_write_tty[] = {"EV_WRITE_TTY", 0};
@@ -211,6 +247,8 @@ SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,              
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time, and check its sha256 at the end"),
+SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git pull of main (it must then be at the tag), the external libraries when they changed, yunetas package, the registered projects. Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
+SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, and the end of its log"),
 
 SDATA_END()
 };
@@ -226,6 +264,8 @@ SDATA (DTP_INTEGER,     "console_pause_tx_queue",SDF_WR,        "256",          
 SDATA (DTP_INTEGER,     "console_max_tx_queue",SDF_WR,          "8192",         "Most messages the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed, with a warning. A message carries up to 1 KB of console output. 0: no bound"),
 SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      "Flow control of a console, in bytes: when the link has this many bytes or more waiting to be sent (its transport's cur_tx_bytes), the console pauses as with console_pause_tx_queue. A message of a console is about 2 KB, so 256 of them (console_pause_tx_queue) come first. 0: none"),
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
+SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and the card of the node says so. Set it in the json file of agent22"),
+SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none: fit them to the memory of the node. 0: the default of yunetas (the cores)"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "More user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "Subscriber of output-events. Not a child gobj"),
@@ -255,6 +295,7 @@ SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, and to see how it went. Equivalent to root: the package is the one of the url and sha256 given, and its scripts run as root"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
+SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). The job runs as the owner of the agents: it pulls main, builds the external libraries, the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
 SDATA_END()
 };
 
@@ -443,9 +484,11 @@ PRIVATE int mt_start(hgobj gobj)
         hgobj gobj_controlcenter = gobj_find_service("controlcenter", TRUE);
         /*
          *  The card the control center sees says the os of this node
-         *  (list-agents, list-nodes), and where its runtime comes from:
+         *  (list-agents, list-nodes), where its runtime comes from:
          *  "source" (it builds from source, the test of the packages'
-         *  preinst) or "package". Read when agent22 starts.
+         *  preinst) or "package", and whether it is a development machine
+         *  (development_machine: it gives no packages). Read when agent22
+         *  starts.
          */
         json_t *jn_extra_info = json_deep_copy(gobj_read_json_attr(gobj_controlcenter, "extra_info"));
         if(!json_is_object(jn_extra_info)) {
@@ -455,6 +498,9 @@ PRIVATE int mt_start(hgobj gobj)
         json_object_set_new(jn_extra_info, "os", get_os_info());
         json_object_set_new(jn_extra_info, "runtime_from",
             json_string(node_builds_from_source()? "source" : "package")
+        );
+        json_object_set_new(jn_extra_info, "development_machine",
+            json_boolean(gobj_read_bool_attr(gobj, "development_machine"))
         );
         gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
         gobj_start_tree(gobj_controlcenter);
@@ -956,28 +1002,31 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *----------------------------------------*/
     const char *permission = "upgrade-agent";
     if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "no-permission",
             json_sprintf("%s: No permission to '%s' in service '%s'",
                 gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
-            0,
-            0,
             kw  // owned
         );
     }
 
     if(!node_builds_from_source()) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "package-node",
             json_sprintf(
                 "%s: this node runs from a package (no sources in %s): "
                 "its agent comes in the package",
                 gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
             ),
-            0,
-            0,
+            kw  // owned
+        );
+    }
+
+    if(build_package_runs(gobj)) {
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: a build-package job runs, and it replaces the agents on disk: "
+                "ask again when it ends (build-package-status)",
+                gobj_yuno_role_plus_name()
+            ),
             kw  // owned
         );
     }
@@ -1596,43 +1645,35 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
 {
     const char *permission = "read-built-packages";
     if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "no-permission",
             json_sprintf("%s: No permission to '%s' in service '%s'",
                 gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
-            0,
-            0,
             kw  // owned
         );
     }
 
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
     if(!node_builds_from_source()) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "package-node",
             json_sprintf(
                 "%s: this node runs from a package (no sources in %s): it makes no packages",
                 gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
             ),
-            0,
-            0,
             kw  // owned
         );
     }
 
     char target[NAME_MAX];
     if(built_packages_target(target, sizeof(target)) < 0) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "no-target",
             json_sprintf(
                 "%s: the os-release of this node gives no ID and VERSION_ID: "
                 "no target to name a package after",
                 gobj_yuno_role_plus_name()
             ),
-            0,
-            0,
             kw  // owned
         );
     }
@@ -1725,43 +1766,35 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
 {
     const char *permission = "read-built-packages";
     if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "no-permission",
             json_sprintf("%s: No permission to '%s' in service '%s'",
                 gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
-            0,
-            0,
             kw  // owned
         );
     }
 
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
     if(!node_builds_from_source()) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "package-node",
             json_sprintf(
                 "%s: this node runs from a package (no sources in %s): it makes no packages",
                 gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
             ),
-            0,
-            0,
             kw  // owned
         );
     }
 
     char target[NAME_MAX];
     if(built_packages_target(target, sizeof(target)) < 0) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "no-target",
             json_sprintf(
                 "%s: the os-release of this node gives no ID and VERSION_ID: "
                 "no target to name a package after",
                 gobj_yuno_role_plus_name()
             ),
-            0,
-            0,
             kw  // owned
         );
     }
@@ -1770,13 +1803,9 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
     json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
     json_int_t length = kw_get_int(gobj, kw, "length", BUILT_PACKAGE_MAX_READ, 0);
     if(length <= 0 || length > BUILT_PACKAGE_MAX_READ || offset < 0) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "bad-parameter",
             json_sprintf("%s: length must be 1 to %d, and offset 0 or more",
                 gobj_yuno_role_plus_name(), BUILT_PACKAGE_MAX_READ),
-            0,
-            0,
             kw  // owned
         );
     }
@@ -1786,13 +1815,9 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
     struct stat st;
     const char *why = "";
     if(built_package_check(gobj, file, target, path, sizeof(path), sha256, &st, &why) < 0) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "not-a-package",
             json_sprintf("%s: '%s' is no package that list-built-packages gives: %s",
                 gobj_yuno_role_plus_name(), file, why),
-            0,
-            0,
             kw  // owned
         );
     }
@@ -1811,24 +1836,16 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
         if(fd >= 0) {
             close(fd);
         }
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "read-failed",
             json_sprintf("%s: cannot open '%s' as a regular file", gobj_yuno_role_plus_name(), path),
-            0,
-            0,
             kw  // owned
         );
     }
     if(offset > (json_int_t)st.st_size) {
         close(fd);
-        return msg_iev_build_response(
-            gobj,
-            -1,
+        return refuse_command(gobj, "bad-parameter",
             json_sprintf("%s: offset %ld is past the end of '%s' (%ld bytes)",
                 gobj_yuno_role_plus_name(), (long)offset, file, (long)st.st_size),
-            0,
-            0,
             kw  // owned
         );
     }
@@ -1844,12 +1861,8 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
         gbuffer_t *gbuf = gbuffer_create(n, n);
         if(!gbuf) {
             close(fd);
-            return msg_iev_build_response(  // Error already logged
-                gobj,
-                -1,
+            return refuse_command(gobj, "read-failed",  // Error already logged
                 json_sprintf("%s: no memory for %lu bytes", gobj_yuno_role_plus_name(), (unsigned long)n),
-                0,
-                0,
                 kw  // owned
             );
         }
@@ -1880,13 +1893,9 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
             );
             gbuffer_decref(gbuf);
             close(fd);
-            return msg_iev_build_response(
-                gobj,
-                -1,
+            return refuse_command(gobj, "read-failed",
                 json_sprintf("%s: cannot read %lu bytes of '%s' from %ld",
                     gobj_yuno_role_plus_name(), (unsigned long)n, file, (long)offset),
-                0,
-                0,
                 kw  // owned
             );
         }
@@ -1894,13 +1903,9 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
         gbuffer_t *gbuf64 = gbuffer_encode_base64(gbuf);  // gbuf decref'd
         if(!gbuf64) {
             close(fd);
-            return msg_iev_build_response(  // Error already logged
-                gobj,
-                -1,
+            return refuse_command(gobj, "read-failed",  // Error already logged
                 json_sprintf("%s: cannot encode %lu bytes in base64",
                     gobj_yuno_role_plus_name(), (unsigned long)n),
-                0,
-                0,
                 kw  // owned
             );
         }
@@ -1927,6 +1932,322 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
             gobj_yuno_role_plus_name(), file, (unsigned long)n, (long)offset,
             (long)st.st_size, eof? ", the end" : ""
         ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+
+/***************************************************************************
+ *  Build the package of this node at a tag, for a deploy center that
+ *  takes it later with read-built-package. The job is a script that this
+ *  binary carries (build_package_job.sh): agent22 writes it, its request
+ *  (job_id, tag, jobs) and its first status in BUILD_PACKAGE_DIR, runs it
+ *  as a daemon of the owner of the agents (launch_daemon(): two forks, a
+ *  session of its own) and writes its pid there. A restart of the agents
+ *  does not stop it: the units of the agents stop their agent only
+ *  (KillMode=process), as the yunos that the agent runs live on. No sudo.
+ *  Its steps: the tree must be clean and on main; git pull of main, which must
+ *  then be exactly at the tag; .config must be the release one; the
+ *  external libraries when they changed; yunetas package; yunetas build of
+ *  the registered projects. The build replaces the agents on disk and does
+ *  not restart them.
+ *
+ *  Nothing of the operator's goes through a command line: the tag (digits
+ *  and dots) goes in the request, and the job checks it again. Refused,
+ *  with a reason in the data, on a development machine, on a node of
+ *  packages, and while a job runs. So this answers at once:
+ *  build-package-status says how it goes.
+ ***************************************************************************/
+PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "build-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
+    if(!node_builds_from_source()) {
+        return refuse_command(gobj, "package-node",
+            json_sprintf(
+                "%s: this node runs from a package (no sources in %s): it makes no packages",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
+            ),
+            kw  // owned
+        );
+    }
+
+    const char *tag = kw_get_str(gobj, kw, "tag", "", 0);
+    if(!tag_names_a_release(tag)) {
+        return refuse_command(gobj, "bad-tag",
+            json_sprintf(
+                "%s: '%.64s' is no release tag: digits and dots, as 7.32.10",
+                gobj_yuno_role_plus_name(), tag
+            ),
+            kw  // owned
+        );
+    }
+
+    json_int_t jobs = kw_get_int(gobj, kw, "jobs", 0, 0);
+    if(jobs == 0) {
+        jobs = gobj_read_integer_attr(gobj, "build_jobs");
+    }
+    if(jobs < 0 || jobs > 256) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf(
+                "%s: jobs must be 0 to 256 (0: build_jobs of this agent22, %d)",
+                gobj_yuno_role_plus_name(), (int)gobj_read_integer_attr(gobj, "build_jobs")
+            ),
+            kw  // owned
+        );
+    }
+
+    if(build_package_runs(gobj)) {
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: a build-package job runs: build-package-status says how it goes",
+                gobj_yuno_role_plus_name()
+            ),
+            kw  // owned
+        );
+    }
+
+    if(!is_directory(BUILD_PACKAGE_DIR) && mkrdir(BUILD_PACKAGE_DIR, yuneta_xpermission()) < 0) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot create '%s'", gobj_yuno_role_plus_name(), BUILD_PACKAGE_DIR),
+            kw  // owned
+        );
+    }
+
+    time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    char job_id[32];
+    char started_at[32];
+    strftime(job_id, sizeof(job_id), "%Y%m%dT%H%M%SZ", &tm);
+    strftime(started_at, sizeof(started_at), "%Y-%m-%dT%H:%M:%SZ", &tm);
+
+    char request[256];
+    snprintf(request, sizeof(request), "job_id=%s\ntag=%s\njobs=%d\n", job_id, tag, (int)jobs);
+    char status[512];
+    snprintf(status, sizeof(status),
+        "job_id=%s\ntag=%s\njobs=%d\nstate=running\nstep=0\nstep_name=start\nreason=\n"
+        "exit_code=\nstarted_at=%s\nended_at=\npackage=\n",
+        job_id, tag, (int)jobs, started_at
+    );
+    char log_head[256];
+    snprintf(log_head, sizeof(log_head),
+        "build-package job %s asked at %s: tag %s, jobs %d\n",
+        job_id, started_at, tag, (int)jobs
+    );
+    char pid_path[PATH_MAX];
+    if(!build_path(pid_path, sizeof(pid_path), BUILD_PACKAGE_DIR, "pid", NULL)) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot build the path of the pid of the job", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    if(unlink(pid_path) < 0 && errno != ENOENT) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove the pid of the last build-package job",
+            "path",         "%s", pid_path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot remove '%s'", gobj_yuno_role_plus_name(), pid_path),
+            kw  // owned
+        );
+    }
+    if(write_small_file(gobj, BUILD_PACKAGE_DIR, "job.sh", build_package_job_sh, 0700) < 0 ||
+            write_small_file(gobj, BUILD_PACKAGE_DIR, "request", request, 0600) < 0 ||
+            write_small_file(gobj, BUILD_PACKAGE_DIR, "job.log", log_head, 0640) < 0 ||
+            write_small_file(gobj, BUILD_PACKAGE_DIR, "status", status, 0644) < 0) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot write the job in '%s'", gobj_yuno_role_plus_name(), BUILD_PACKAGE_DIR),
+            kw  // owned
+        );
+    }
+
+    pid_t pid = launch_daemon(TRUE, "/bin/bash", BUILD_PACKAGE_JOB, NULL);
+    if(pid <= 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "launch_daemon() FAILED: the build-package job did not start",
+            "job",          "%s", BUILD_PACKAGE_JOB,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        snprintf(status, sizeof(status),
+            "job_id=%s\ntag=%s\njobs=%d\nstate=failed\nstep=0\nstep_name=start\n"
+            "reason=launch-failed\nexit_code=1\nstarted_at=%s\nended_at=%s\npackage=\n",
+            job_id, tag, (int)jobs, started_at, started_at
+        );
+        write_small_file(gobj, BUILD_PACKAGE_DIR, "status", status, 0644);  // a failure is logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot start the job %s (/bin/bash)",
+                gobj_yuno_role_plus_name(), BUILD_PACKAGE_JOB),
+            kw  // owned
+        );
+    }
+    char pid_text[32];
+    snprintf(pid_text, sizeof(pid_text), "%d\n", (int)pid);
+    write_small_file(gobj, BUILD_PACKAGE_DIR, "pid", pid_text, 0644);  // a failure is logged
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "build-package: the job started",
+        "job_id",       "%s", job_id,
+        "tag",          "%s", tag,
+        "jobs",         "%d", (int)jobs,
+        "pid",          "%d", (int)pid,
+        NULL
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: build-package %s started: job %s, pid %d. build-package-status "
+            "says how it goes, and list-built-packages gives the package when it is done",
+            gobj_yuno_role_plus_name(), tag, job_id, (int)pid
+        ),
+        0,
+        json_pack("{s:s, s:i, s:s, s:i, s:s}",
+            "job_id", job_id,
+            "pid", (int)pid,
+            "tag", tag,
+            "jobs", (int)jobs,
+            "state", "running"
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  How the last build-package goes, from the `status` that its job
+ *  rewrites at each step: state (idle when none ran, running, done,
+ *  failed), job_id, pid, tag, jobs, step and step_name, reason (when it
+ *  failed), exit_code, started_at and ended_at, and the end of its log
+ *  (`lines` lines, BUILD_PACKAGE_LOG_MAX bytes at most). A job that says
+ *  running, holds no lock and whose pid runs no job died (a reboot, a
+ *  kill -9): it is failed, reason job-lost. When done: file, size, mtime and sha256 of its package, as
+ *  list-built-packages gives them.
+ ***************************************************************************/
+PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "build-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
+    if(!node_builds_from_source()) {
+        return refuse_command(gobj, "package-node",
+            json_sprintf(
+                "%s: this node runs from a package (no sources in %s): it makes no packages",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
+            ),
+            kw  // owned
+        );
+    }
+
+    int lines = (int)kw_get_int(gobj, kw, "lines", 40, 0);
+    if(lines < 1 || lines > 1000) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: lines must be 1 to 1000", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    json_t *jn_data = read_build_package_status(gobj);
+    const char *state = kw_get_str(gobj, jn_data, "state", "idle", 0);
+    if(strcmp(state, "idle") == 0) {
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: no build-package job ran on this node", gobj_yuno_role_plus_name()),
+            0,
+            jn_data, // owned
+            kw  // owned
+        );
+    }
+
+    const char *package = kw_get_str(gobj, jn_data, "package", "", 0);
+    if(!empty_string(package)) {
+        char target[NAME_MAX];
+        char path[PATH_MAX];
+        char sha256[65];
+        struct stat st;
+        const char *why = "the os-release of this node gives no ID and VERSION_ID";
+        if(built_packages_target(target, sizeof(target)) == 0 &&
+                built_package_check(gobj, package, target, path, sizeof(path), sha256, &st, &why) == 0) {
+            json_object_set_new(jn_data, "file", json_string(package));
+            json_object_set_new(jn_data, "size", json_integer((json_int_t)st.st_size));
+            json_object_set_new(jn_data, "mtime", json_integer((json_int_t)st.st_mtime));
+            json_object_set_new(jn_data, "sha256", json_string(sha256));
+        } else {
+            json_object_set_new(jn_data, "package_not_listed", json_string(why));
+        }
+    }
+    json_object_set_new(jn_data, "log", read_build_package_log(gobj, lines));
+
+    json_t *jn_comment;
+    if(strcmp(state, "running") == 0) {
+        jn_comment = json_sprintf("%s: build-package job %s (tag %s): running, step %d %s",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "job_id", "", 0),
+            kw_get_str(gobj, jn_data, "tag", "", 0),
+            (int)kw_get_int(gobj, jn_data, "step", 0, 0),
+            kw_get_str(gobj, jn_data, "step_name", "", 0)
+        );
+    } else if(strcmp(state, "done") == 0) {
+        jn_comment = json_sprintf("%s: build-package job %s (tag %s): done, %s",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "job_id", "", 0),
+            kw_get_str(gobj, jn_data, "tag", "", 0),
+            package
+        );
+    } else {
+        jn_comment = json_sprintf("%s: build-package job %s (tag %s): %s (%s) at step %d %s",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "job_id", "", 0),
+            kw_get_str(gobj, jn_data, "tag", "", 0),
+            state,
+            kw_get_str(gobj, jn_data, "reason", "", 0),
+            (int)kw_get_int(gobj, jn_data, "step", 0, 0),
+            kw_get_str(gobj, jn_data, "step_name", "", 0)
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
         0,
         jn_data, // owned
         kw  // owned
@@ -2298,6 +2619,403 @@ PRIVATE json_t *command_output_lines(const char *command)
     }
     gbuffer_decref(gbuf);
     return jn_lines;
+}
+
+/***************************************************************************
+ *  The answer of a refused command, with a reason that a program can read
+ *  in its data ({"reason": ...}): the comment is for a person, and its
+ *  text can change
+ ***************************************************************************/
+PRIVATE json_t *refuse_command(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw)
+{
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        jn_comment,
+        0,
+        json_pack("{s:s}", "reason", reason),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A development machine gives no packages to a deploy center
+ ***************************************************************************/
+PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw)
+{
+    return refuse_command(gobj, "development-machine",
+        json_sprintf(
+            "%s: this node is a development machine (development_machine of agent22): "
+            "it gives no packages",
+            gobj_yuno_role_plus_name()
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A release tag: digits and dots, starting and ending with a digit, no
+ *  "..", 32 bytes at most (7.32.10)
+ ***************************************************************************/
+PRIVATE BOOL tag_names_a_release(const char *tag)
+{
+    size_t len = strlen(tag);
+    if(len == 0 || len > 32 || tag[0] == '.' || tag[len-1] == '.' || strstr(tag, "..")) {
+        return FALSE;
+    }
+    for(size_t i = 0; i < len; i++) {
+        if(!((tag[i] >= '0' && tag[i] <= '9') || tag[i] == '.')) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The status of the last build-package job, from the `status` its job
+ *  rewrites at each step (key=value lines), and the pid that agent22
+ *  wrote when it started it: {"state": "idle"} when none ran. A job that
+ *  says running, holds no lock and whose pid runs no job died: its state
+ *  is "failed", reason "job-lost".
+ ***************************************************************************/
+PRIVATE json_t *read_build_package_status(hgobj gobj)
+{
+    static const char *text_keys[] = {
+        "job_id", "tag", "state", "step_name", "reason", "started_at", "ended_at", "package", NULL
+    };
+    static const char *number_keys[] = {"jobs", "step", "exit_code", NULL};
+
+    json_t *jn_status = json_object();
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), BUILD_PACKAGE_DIR, "status", NULL)) {
+        json_object_set_new(jn_status, "state", json_string("idle"));
+        return jn_status;   // Error already logged
+    }
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        if(errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot open the status of build-package",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        json_object_set_new(jn_status, "state", json_string("idle"));
+        return jn_status;
+    }
+    char bf[BUILD_PACKAGE_STATUS_MAX];
+    ssize_t n = read(fd, bf, sizeof(bf) - 1);
+    if(n < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the status of build-package",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        n = 0;
+    }
+    close(fd);
+    bf[n] = 0;
+
+    char *save = NULL;
+    for(char *line = strtok_r(bf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *eq = strchr(line, '=');
+        if(!eq) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "A line of the status of build-package is not key=value: ignored",
+                "line",         "%.64s", line,
+                NULL
+            );
+            continue;
+        }
+        *eq = 0;
+        const char *key = line;
+        const char *value = eq + 1;
+        BOOL printable = TRUE;
+        for(const char *c = value; *c; c++) {
+            if(*c < 0x20 || *c > 0x7e) {
+                printable = FALSE;
+                break;
+            }
+        }
+        if(!printable) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "A value of the status of build-package is not printable ascii: ignored",
+                "key",          "%.32s", key,
+                NULL
+            );
+            continue;
+        }
+        BOOL known = FALSE;
+        for(int i = 0; text_keys[i]; i++) {
+            if(strcmp(key, text_keys[i]) == 0) {
+                json_object_set_new(jn_status, key, json_string(value));
+                known = TRUE;
+                break;
+            }
+        }
+        for(int i = 0; !known && number_keys[i]; i++) {
+            if(strcmp(key, number_keys[i]) == 0) {
+                char *end = NULL;
+                long long number = strtoll(value, &end, 10);
+                json_object_set_new(jn_status, key,
+                    (*value && end && *end == 0)? json_integer(number) : json_null()
+                );
+                known = TRUE;
+            }
+        }
+        if(!known) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "An unknown key in the status of build-package: ignored",
+                "key",          "%.32s", key,
+                NULL
+            );
+        }
+    }
+
+    char pid_text[32];
+    if(read_small_file(gobj, BUILD_PACKAGE_DIR, "pid", pid_text, sizeof(pid_text)) > 0) {
+        json_object_set_new(jn_status, "pid", json_integer(atoi(pid_text)));
+    }
+
+    const char *state = kw_get_str(gobj, jn_status, "state", "", 0);
+    if(empty_string(state)) {
+        json_object_set_new(jn_status, "state", json_string("failed"));
+        json_object_set_new(jn_status, "reason", json_string("job-lost"));
+    } else if(strcmp(state, "running") == 0) {
+        if(build_package_lock_held(gobj) == 0 && !build_package_job_alive(gobj)) {
+            json_object_set_new(jn_status, "state", json_string("failed"));
+            json_object_set_new(jn_status, "reason", json_string("job-lost"));
+        }
+    }
+    return jn_status;
+}
+
+/***************************************************************************
+ *  Whether a build-package job holds its lock (it holds it while it runs):
+ *  1 held, 0 free (or no lock file), -1 cannot tell (logged). The lock is
+ *  taken here for an instant only: a job that starts meanwhile waits for
+ *  it (flock -w 30).
+ ***************************************************************************/
+PRIVATE int build_package_lock_held(hgobj gobj)
+{
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), BUILD_PACKAGE_DIR, "lock", NULL)) {
+        return -1;  // Error already logged
+    }
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        if(errno == ENOENT) {
+            return 0;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot open the lock of build-package",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    int held = 0;
+    if(flock(fd, LOCK_EX|LOCK_NB) < 0) {
+        if(errno == EWOULDBLOCK) {
+            held = 1;
+        } else {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "flock() FAILED on the lock of build-package",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+            held = -1;
+        }
+    }
+    close(fd);  // a lock taken here goes with it
+    return held;
+}
+
+/***************************************************************************
+ *  Whether the pid that agent22 wrote when it started the job runs the
+ *  job: a job that has not taken its lock yet (the instant after its
+ *  start). After a reboot the pid can be another process: its cmdline
+ *  tells.
+ ***************************************************************************/
+PRIVATE BOOL build_package_job_alive(hgobj gobj)
+{
+    char pid_text[32];
+    if(read_small_file(gobj, BUILD_PACKAGE_DIR, "pid", pid_text, sizeof(pid_text)) <= 0) {
+        return FALSE;   // no job started, or it never got its pid
+    }
+    pid_t pid = (pid_t)atoi(pid_text);
+    if(pid <= 0) {
+        return FALSE;
+    }
+    if(kill(pid, 0) < 0 && errno != EPERM) {
+        return FALSE;
+    }
+    char cmdline[1024];
+    if(read_process_cmdline(cmdline, sizeof(cmdline), pid) < 0) {
+        return FALSE;
+    }
+    return strstr(cmdline, BUILD_PACKAGE_JOB)? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Whether a build-package job runs (it replaces the agents on disk)
+ ***************************************************************************/
+PRIVATE BOOL build_package_runs(hgobj gobj)
+{
+    json_t *jn_status = read_build_package_status(gobj);
+    BOOL runs = strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0? TRUE : FALSE;
+    JSON_DECREF(jn_status)
+    return runs;
+}
+
+/***************************************************************************
+ *  The end of the log of the build-package job: its last `lines` lines,
+ *  BUILD_PACKAGE_LOG_MAX bytes at most, read from the last
+ *  BUILD_PACKAGE_LOG_READ bytes of job.log. A list of strings.
+ ***************************************************************************/
+PRIVATE json_t *read_build_package_log(hgobj gobj, int lines)
+{
+    json_t *jn_lines = json_array();
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), BUILD_PACKAGE_DIR, "job.log", NULL)) {
+        return jn_lines;    // Error already logged
+    }
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        if(errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot open the log of build-package",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        return jn_lines;
+    }
+    struct stat st;
+    if(fstat(fd, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "fstat() FAILED on the log of build-package",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        close(fd);
+        return jn_lines;
+    }
+    off_t offset = st.st_size > BUILD_PACKAGE_LOG_READ? st.st_size - BUILD_PACKAGE_LOG_READ : 0;
+    size_t size = (size_t)(st.st_size - offset);
+    char *bf = gbmem_malloc(size + 1);
+    if(!bf) {
+        close(fd);
+        return jn_lines;    // Error already logged
+    }
+    ssize_t n = pread(fd, bf, size, offset);
+    close(fd);
+    if(n < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "pread() FAILED on the log of build-package",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        GBMEM_FREE(bf);
+        return jn_lines;
+    }
+    bf[n] = 0;
+
+    /*
+     *  From the end: the last `lines` lines that fit in
+     *  BUILD_PACKAGE_LOG_MAX. A line cut by the start of the read is not
+     *  given.
+     */
+    size_t end = (size_t)n;
+    if(end > 0 && bf[end-1] == '\n') {
+        end--;
+    }
+    size_t bytes = 0;
+    while(end > 0 && (int)json_array_size(jn_lines) < lines) {
+        size_t start = end;
+        while(start > 0 && bf[start-1] != '\n') {
+            start--;
+        }
+        if(start == 0 && offset > 0) {
+            break;
+        }
+        const char *line = bf + start;
+        size_t len = end - start;
+        const char *cr = memrchr(line, '\r', len);  // a line redrawn by \r: its last drawing
+        if(cr) {
+            len -= (size_t)(cr + 1 - line);
+            line = cr + 1;
+        }
+        if(bytes + len > BUILD_PACKAGE_LOG_MAX) {
+            break;
+        }
+        bytes += len;
+        json_array_insert_new(jn_lines, 0, log_line_to_json(line, len));
+        if(start == 0) {
+            break;
+        }
+        end = start - 1;
+    }
+    GBMEM_FREE(bf);
+    return jn_lines;
+}
+
+/***************************************************************************
+ *  A line of a log as a json string: as it is when it is UTF-8, else with
+ *  '?' for each byte that is not printable ascii
+ ***************************************************************************/
+PRIVATE json_t *log_line_to_json(const char *line, size_t len)
+{
+    json_t *jn_line = json_stringn(line, len);
+    if(jn_line) {
+        return jn_line;
+    }
+    char *ascii = gbmem_malloc(len + 1);
+    if(!ascii) {
+        return json_string("");     // Error already logged
+    }
+    for(size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)line[i];
+        ascii[i] = (c >= 0x20 && c <= 0x7e) || c == '\t'? (char)c : '?';
+    }
+    ascii[len] = 0;
+    jn_line = json_string(ascii);
+    GBMEM_FREE(ascii);
+    return jn_line? jn_line : json_string("");
 }
 
 /***************************************************************************
