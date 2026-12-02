@@ -60,7 +60,11 @@ SET (YUNO_HDRS
 
 #----------------------------------------#
 #   The job of build-package, a script
-#   that the binary carries
+#   that the binary carries. ONE target
+#   makes the header: with the command in
+#   the sources of both executables, a
+#   parallel make ran it twice at once,
+#   and one run deleted the other's .tmp
 #----------------------------------------#
 set(BUILD_PACKAGE_JOB_H "${CMAKE_CURRENT_BINARY_DIR}/build_package_job.h")
 add_custom_command(
@@ -75,12 +79,13 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
     COMMENT "Embedding build_package_job.sh"
 )
-list(APPEND YUNO_HDRS "${BUILD_PACKAGE_JOB_H}")
+add_custom_target(build_package_job_header DEPENDS "${BUILD_PACKAGE_JOB_H}")
 
 ##############################################
 #   yuno
 ##############################################
 add_yuno_executable(${PROJECT_NAME} ${YUNO_SRCS} ${YUNO_HDRS})
+add_dependencies(${PROJECT_NAME} build_package_job_header)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)
@@ -108,9 +113,9 @@ SET (YUNO44_SRCS
     src/c_agent22.c
 )
 SET (YUNO44_HDRS
-    "${BUILD_PACKAGE_JOB_H}"
 )
 add_yuno_executable("yuneta_agent44" ${YUNO44_SRCS} ${YUNO44_HDRS})
+add_dependencies("yuneta_agent44" build_package_job_header)
 target_include_directories("yuneta_agent44" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)
