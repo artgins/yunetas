@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v7.32.13 (2026-12-02)
+
+Two fixes, and one of them is in the kernel. `C_IEVENT_SRV` logs a warning of
+a peer's app as a warning. `webstats` warns only for a missing log of the web
+server that the node runs.
+
+Deploy it to the yunos that get the log lines of a SPA (`EV_REMOTE_LOG`), and
+to `webstats`. A SPA sends the level of each line since gobj-js 7.32.0. The
+other yunos and the agents do not need this release.
+
+The whole suite ran on the dev machine: 477/477, under `ulimit -Sn 1024`. No
+performance study: the C that changed is `ac_remote_log()` of `C_IEVENT_SRV`,
+which runs only on `EV_REMOTE_LOG`, and the yuno `webstats`. No figure of the
+study runs that code.
+
 ### Changed
 
 - **yunetas CLI 1.1.0** (`utils/python/tui_yunetas`, on PyPI): the advice of
