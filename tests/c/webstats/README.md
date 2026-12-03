@@ -8,14 +8,14 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 16 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (16 requests, all of them at 10h). `top_n` is 4. Four
+1. The access log holds 19 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (19 requests, all of them at 10h). `top_n` is 4. Four
    requests get a piece of the page (a script, a style): from a browser, from
    a headless Chromium, from a Firefox driven by Playwright (its user agent
    ends with the mark `Playwright`), and from a browser at an address of
-   `internal_networks`. A program and an address of ours are no person: the
-   day has 1 visitor and 8 clients. Up to 7.32.13 it had 4 visitors. What a
-   visitor writes must be bounded:
+   `internal_networks`. A program and an address of ours are no person: one
+   of the four is a visitor. Up to 7.32.13 all four were visitors. The day
+   has 10 clients. What a visitor writes must be bounded:
    - Three requests ask for a path of 606 bytes. The top paths, the top 404
      and `server_errors` keep it as a key of at most 512 bytes, cut between
      two characters and ended with `…`. `cut_keys` counts 3, 2 and 1 cuts.
@@ -24,8 +24,16 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      five names, and the requests of the other two add to `other_vhosts`
      (`past_cap` 2, and `truncated` says `by_vhost`, 2). `by_vhost` keeps the
      busiest 4, and `other_vhosts` adds up the fifth name too: 3 requests.
-     All the vhosts add up to the 16 requests. Up to 7.32.13 a run kept up
+     All the vhosts add up to the 19 requests. Up to 7.32.13 a run kept up
      to 200000 names, and the record kept every name.
+   - Two more browsers fetch a script, and `max_visitors` is 2. The day
+     keeps 2 visitors, and the fetch of the third adds to
+     `visitors.past_cap` (1): `truncated` says `visitors`, 1, and the mail
+     says *"at least 2 visitors"*. The second visitor also fetches a script
+     of `a.example`: the third pair of a vhost and a visitor, past the same
+     cap (`visitors_by_vhost`, 1). `-` has 2 visitors and `a.example` 0. Up
+     to 7.32.13 a run kept 200000 visitors, a fingerprint of each in the
+     record, and up to 200000 visitors in the map of each vhost.
    - The top paths are in the order of their counts, 4 rows at most.
 
    What a visitor writes must not take a line out of the report:
@@ -65,7 +73,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 2. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the
-   stored one"*) and must publish THAT one, 16 requests. Up to 7.25.20 the run
+   stored one"*) and must publish THAT one, 19 requests. Up to 7.25.20 the run
    mailed the stored report and published the empty one it read.
    Between the two runs the day is stored again with a top-level `"gbuffer"`
    key, as a foreign or tampered record has it: the second run drops

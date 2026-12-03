@@ -311,6 +311,7 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `top_n` | int | 20 | rows in each top table, and the vhosts that the record keeps (§7.1) |
 | `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3). A key keeps 512 bytes at most |
 | `max_vhosts` | int | 10000 | cap of the vhost names of a run. The requests of a new name past it add to `other_vhosts` (§8.3) |
+| `max_visitors` | int | 5000 | cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` (§8.3) |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
 | `probe_patterns` | list | mirrors the fail2ban filter | what counts as a probe |
 | `internal_networks` | list | — | prefixes of our own addresses: not counted as clients, nor as visitors |
@@ -393,6 +394,8 @@ list was still a visitor when it fetched a piece of the page.
   is not a visitor either (§6).
   `full_page` counts the visitors that fetched five pieces or more, which is
   what it costs to draw a whole page.
+  A run keeps `max_visitors` visitors at most (§8.3). Past the cap, the
+  record and the mail say *at least*.
   A new visitor is a visitor whose fingerprint is in none of the last
   `new_visitor_days` (30) days that are stored. The record tells over how many
   days the yuno compared it. A day that is not in the store cannot tell that
@@ -715,8 +718,12 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "totals": {"requests": 0, "bytes": 0, "clients": 0,
                "status": {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0}},
     "by_hour": [0],
+    "visitors": {"count": 71, "past_cap": 0, "full_page": 40, "new": 12,
+                 "returning": 59, "compared_days": 30},
+    "visitor_keys": ["3f2a9c01b7de"],
     "by_vhost": {"doc.yuneta.io": {"requests": 0, "bytes": 0, "status": {},
-                                   "latency": {}, "latency_summary": {}}},
+                                   "latency": {}, "latency_summary": {},
+                                   "visitors": 0}},
     "other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2},
                      "past_cap": 0},
     "latency": {"count": 0, "sum": 0.0, "max": 0.0, "buckets": [0]},
@@ -798,6 +805,42 @@ The two requests of the names past the cap, and the one of the name past
 `top_n`, add up to 3. The mail then says *"At least 2 more names answered"*:
 the names past the cap are not kept. Up to 7.32.13, the cap of a run was
 `max_distinct_keys`, 200000 names, which is about 300 MB.
+
+The visitors have a cap of their own too, `max_visitors` (default 5000). A
+visitor is a person, and the busiest day of our nodes has some hundreds. But
+the visitor chooses the address: an IPv6 prefix or a botnet has as many
+addresses as it wants. Each visitor of a day is a fingerprint in the record.
+The store keeps the record for `keep_days`, and the runs of the next
+`new_visitor_days` days read it again. The same number caps the pairs of a
+vhost and a visitor in all the vhosts of a run, because the visitor also
+chooses the Host header. The yuno does not keep a fetch of a visitor past the
+cap. The fetch adds to `visitors.past_cap`, and `truncated` says the cut. The
+yuno cannot tell a new visitor past the cap from a visitor that it counted
+before, unless it keeps the address. Thus `count` is a floor, and the mail
+says *"at least"*. For example, with `"max_visitors": 2`, three visitors, and
+a second vhost of the second visitor:
+
+```json
+"visitors": {"count": 2, "past_cap": 1, "full_page": 0, "new": 2,
+             "returning": 0, "compared_days": 0},
+"truncated": [{"counter": "visitors", "dropped": 1},
+              {"counter": "visitors_by_vhost", "dropped": 1}]
+```
+
+The mail then says *"at least 2 visitors"*. For a busy site, raise the cap in
+the batch configuration of the node:
+
+```json
+"global": {
+    "C_WEBSTATS.max_visitors": 20000
+}
+```
+
+Up to 7.32.13, the cap of the visitors was `max_distinct_keys` (200000), and
+each vhost had its own map of up to 200000 visitors. For example, a day of
+2 M lines, each from its own IPv6 address and on one of 10000 names, grew
+the run to 701 MB, and the record of the day kept 3 MB of fingerprints. With
+the cap, the visitors stop at 5000, and the record keeps 83 KB.
 
 The visitor also chooses how long a key is. Thus a key keeps 512 bytes at
 most: a path, a referer, a user agent, and the path of a 5xx in

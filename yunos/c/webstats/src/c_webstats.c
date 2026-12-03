@@ -192,7 +192,8 @@ PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len);
 PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *value, const char *map_name);
 PRIVATE void add_to_int(hgobj gobj, json_t *jn_dict, const char *key, json_int_t n);
 PRIVATE void add_to_item(json_t *jn_list, size_t idx, json_int_t n);
-PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *map_name);
+PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, json_int_t cap, const char *map_name);
+PRIVATE void count_visitor(hgobj gobj, json_t *jn_vhost, const char *client);
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name);
 PRIVATE json_t *top_of(json_t *jn_map, int top_n, const char *count_field);
 PRIVATE json_t *sorted_strings(json_t *jn_list);
@@ -308,6 +309,7 @@ SDATA (DTP_STRING,  "email_service",    SDF_RD,             "emailsender", "Serv
 SDATA (DTP_INTEGER, "top_n",            SDF_WR|SDF_PERSIST, "20",       "Rows per top table"),
 SDATA (DTP_INTEGER, "max_distinct_keys",SDF_RD,             "200000",   "Cap of keys per counter map"),
 SDATA (DTP_INTEGER, "max_vhosts",       SDF_RD,             "10000",    "Cap of vhost names of a run. The requests of a new name past it are added up in other_vhosts"),
+SDATA (DTP_INTEGER, "max_visitors",     SDF_RD,             "5000",     "Cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to visitors.past_cap"),
 SDATA (DTP_INTEGER, "rotation_stall_minutes",SDF_WR|SDF_PERSIST,"120",  "A '<path>.1' newer than its '<path>' by more than this says the server never reopened. 0 disables the check"),
 SDATA (DTP_LIST,    "probe_patterns",   SDF_RD,             "[]",       "What counts as a probe. Empty: the same set as the fail2ban filter"),
 SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes of our own: not counted as clients, nor as visitors"),
@@ -429,6 +431,8 @@ typedef struct _PRIVATE_DATA {
     int32_t top_n;
     int32_t max_distinct_keys;
     int32_t max_vhosts;
+    int32_t max_visitors;
+    json_int_t run_vhost_visitors;  // pairs of a vhost and a visitor of the run, in all the vhosts
     BOOL send_email;
 } PRIVATE_DATA;
 
@@ -472,6 +476,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(top_n,                 gobj_read_integer_attr)
     SET_PRIV(max_distinct_keys,     gobj_read_integer_attr)
     SET_PRIV(max_vhosts,            gobj_read_integer_attr)
+    SET_PRIV(max_visitors,          gobj_read_integer_attr)
     SET_PRIV(topic_daily,           gobj_read_str_attr)
     SET_PRIV(send_email,            gobj_read_bool_attr)
 }
@@ -1562,17 +1567,17 @@ PRIVATE void add_to_item(json_t *jn_list, size_t idx, json_int_t n)
 }
 
 /***************************************************************************
- *  Add one to key. A new key is refused once the map is full.
+ *  Add one to key. A new key is refused once the map holds `cap` keys
+ *  (max_distinct_keys for a counter map): return -1, and -2 when jansson
+ *  refuses the key.
  *
  *  A day under attack makes a very large number of distinct paths, and an
  *  unbounded map is how a report generator becomes the incident. Reaching
  *  the cap is written into the record: a cap nobody is told about reads as
  *  full coverage.
  ***************************************************************************/
-PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *map_name)
+PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, json_int_t cap, const char *map_name)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     if(empty_string(key)) {
         key = "-";
     }
@@ -1583,12 +1588,15 @@ PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *m
         return 0;
     }
 
-    if((int32_t)json_object_size(jn_map) >= priv->max_distinct_keys) {
+    if((json_int_t)json_object_size(jn_map) >= cap) {
         note_truncated(gobj, map_name);
         return -1;
     }
 
-    return set_new_key(gobj, jn_map, key, json_integer(1), map_name);
+    if(set_new_key(gobj, jn_map, key, json_integer(1), map_name) < 0) {
+        return -2;      // Error already logged
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -1600,13 +1608,70 @@ PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *m
  ***************************************************************************/
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char bf[MAX_KEY_LEN + 1];
 
     if(copy_slice(bf, sizeof(bf), key, len)) {
         note_cut(gobj, map_name);
     }
 
-    return count_key(gobj, jn_map, bf, map_name);
+    return count_key(gobj, jn_map, bf, priv->max_distinct_keys, map_name);
+}
+
+/***************************************************************************
+ *  Count a fetch of a visitor: in the visitors of the run, and in the
+ *  visitors of its vhost (jn_vhost, or NULL for a name past max_vhosts).
+ *
+ *  Both have the cap max_visitors: the visitors of the run, and the pairs
+ *  of a vhost and a visitor in all the vhosts. A visitor is a person, and
+ *  the busiest day of a node has hundreds. Each one is a fingerprint in
+ *  the record, kept for keep_days and read again by the runs of the next
+ *  new_visitor_days, and a pair is an address in the map of a vhost. An
+ *  address is the visitor's choice (an IPv6 prefix, a botnet), and so is
+ *  a Host header: up to 7.32.13 a run kept 200000 visitors, and 200000 in
+ *  the map of each of its vhosts.
+ *
+ *  A fetch past the cap is not kept, and it adds to visitors.past_cap: a
+ *  new person past the cap cannot be told from one already counted
+ *  without keeping it, so the report says "at least".
+ ***************************************************************************/
+PRIVATE void count_visitor(hgobj gobj, json_t *jn_vhost, const char *client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(client)) {
+        client = "-";       // as count_key() names it
+    }
+
+    int ret = count_key(gobj, priv->jn_visitors, client, priv->max_visitors, "visitors");
+    if(ret == -1) {
+        add_to_int(gobj,
+            kw_get_dict(gobj, priv->jn_report, "visitors", 0, KW_REQUIRED), "past_cap", 1
+        );
+        return;
+    }
+    if(ret < 0 || !jn_vhost) {
+        return;     // Error already logged, or a name past max_vhosts
+    }
+
+    json_t *jn_vv = json_object_get(jn_vhost, "__visitors__");
+    if(!jn_vv) {
+        jn_vv = json_object();
+        if(set_new_key(gobj, jn_vhost, "__visitors__", jn_vv, "visitors_by_vhost") < 0) {
+            return;     // Error already logged, and the value is freed
+        }
+    }
+    if(json_object_get(jn_vv, client)) {
+        add_to_int(gobj, jn_vv, client, 1);
+        return;
+    }
+    if(priv->run_vhost_visitors >= priv->max_visitors) {
+        note_truncated(gobj, "visitors_by_vhost");
+        return;
+    }
+    if(set_new_key(gobj, jn_vv, client, json_integer(1), "visitors_by_vhost") == 0) {
+        priv->run_vhost_visitors++;
+    }
 }
 
 /***************************************************************************
@@ -2084,7 +2149,7 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
         }
     }
     if(!internal) {
-        count_key(gobj, priv->jn_clients, client, "clients");
+        count_key(gobj, priv->jn_clients, client, priv->max_distinct_keys, "clients");
     }
 
     /*
@@ -2122,11 +2187,7 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
                     continue;
                 }
                 if(strncasecmp(al.path + al.path_len - ext_len, ext, ext_len)==0) {
-                    count_key(gobj, priv->jn_visitors, client, "visitors");
-                    if(jn_vhost) {
-                        json_t *jn_vv = kw_get_dict(gobj, jn_vhost, "__visitors__", json_object(), KW_CREATE);
-                        count_key(gobj, jn_vv, client, "visitors_by_vhost");
-                    }
+                    count_visitor(gobj, jn_vhost, client);
                     break;
                 }
             }
@@ -2185,8 +2246,8 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
         }
         if(strcasestr(path, pattern)) {
             add_to_int(gobj, kw_get_dict(gobj, priv->jn_report, "probes", 0, KW_REQUIRED), "requests", 1);
-            count_key(gobj, priv->jn_probe_patterns, pattern, "probe_patterns");
-            count_key(gobj, priv->jn_probe_clients, client, "probe_clients");
+            count_key(gobj, priv->jn_probe_patterns, pattern, priv->max_distinct_keys, "probe_patterns");
+            count_key(gobj, priv->jn_probe_clients, client, priv->max_distinct_keys, "probe_clients");
             break;
         }
     }
@@ -3912,6 +3973,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     priv->run_too_long = 0;
     priv->run_not_utf8 = 0;
     priv->run_not_grouped = 0;
+    priv->run_vhost_visitors = 0;
 
     /*
      *  The schedule is disarmed while a run goes, and armed again when it
@@ -3953,8 +4015,9 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
         "top_patterns",
         "top_clients"
     ));
-    json_object_set_new(priv->jn_report, "visitors", json_pack("{s:I, s:I, s:I, s:I, s:I}",
+    json_object_set_new(priv->jn_report, "visitors", json_pack("{s:I, s:I, s:I, s:I, s:I, s:I}",
         "count", (json_int_t)0,
+        "past_cap", (json_int_t)0,
         "full_page", (json_int_t)0,
         "new", (json_int_t)0,
         "returning", (json_int_t)0,
@@ -4602,12 +4665,13 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
         "<div style=\"font:14px sans-serif;color:#222;max-width:820px\">"
         "<h2 style=\"font:600 17px sans-serif;margin:0 0 2px\">%s &middot; %s</h2>"
         "<div style=\"font-size:15px;margin-bottom:2px\">"
-        "<b>%lld visitors</b><span style=\"color:#380\"> &middot; %lld new</span>"
+        "<b>%s%lld visitors</b><span style=\"color:#380\"> &middot; %lld new</span>"
         "<span style=\"color:#777\"> &middot; %lld of them drew a whole page</span></div>"
         "<div style=\"color:#777;font-size:12px;margin-bottom:14px\">"
         "%lld requests &middot; %lld errors &middot; %lld probes</div>",
         html_escape(json_string_value(json_object_get(report, "node")), bf, sizeof(bf)),
         json_string_value(json_object_get(report, "date")),
+        (json_integer_value(json_object_get(visitors, "past_cap")) > 0)? "at least " : "",
         (long long)json_integer_value(json_object_get(visitors, "count")),
         (long long)json_integer_value(json_object_get(visitors, "new")),
         (long long)json_integer_value(json_object_get(visitors, "full_page")),

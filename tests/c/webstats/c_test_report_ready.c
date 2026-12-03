@@ -11,14 +11,21 @@
  *             Firefox driven by Playwright (the mark "Playwright" at the
  *             end of its user agent), and from a browser at an address of
  *             internal_networks. A program and an address of ours are no
- *             person, so the day has VISITORS visitor and CLIENTS
- *             clients. Up to 7.32.13 it had four visitors.
+ *             person, so one of the four is a visitor (up to 7.32.13 all
+ *             four were). The day has CLIENTS clients.
  *             What a visitor writes is bounded (top_n is TOP_N here):
  *               - three requests ask for a path of 606 bytes (as nginx
  *                 writes it with escape=none). A key keeps 512 bytes at
  *                 most, cut between two characters and ended with the
  *                 mark CUT_MARK, and the record counts the cuts
  *                 (cut_keys). Up to 7.32.13 a key kept 4095 bytes.
+ *               - two more browsers fetch a script, and the run keeps
+ *                 VISITORS visitors (max_visitors): the fetch of the third
+ *                 adds to visitors.past_cap, and the mail says "at least".
+ *                 The second one also fetches a script of a.example: past
+ *                 the same cap of the pairs of a vhost and a visitor. Up
+ *                 to 7.32.13 a run kept 200000 visitors, and 200000 in the
+ *                 map of each vhost.
  *               - the requests name seven vhosts, and the run keeps
  *                 MAX_VHOSTS names (max_vhosts). The requests of the two
  *                 names past it go to other_vhosts (past_cap), and the
@@ -94,9 +101,9 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    16
-#define VISITORS    1
-#define CLIENTS     8                   // the addresses not internal, of lines not skipped
+#define REQUESTS    19
+#define VISITORS    2                   // max_visitors, as main_report_ready.c sets it
+#define CLIENTS     10                  // the addresses not internal, of lines not skipped
 #define ERRORS      6
 #define TOP_N       4                   // as main_report_ready.c sets it
 #define MAX_VHOSTS  5                   // as main_report_ready.c sets it
@@ -132,6 +139,7 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw);
 PRIVATE BOOL is_cut_key(const char *key);
 PRIVATE BOOL is_time_or_empty(const char *at);
 PRIVATE json_int_t cuts_of(hgobj gobj, json_t *kw, const char *counter);
+PRIVATE json_int_t dropped_of(hgobj gobj, json_t *kw, const char *counter);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -363,6 +371,21 @@ PRIVATE int write_access_log(hgobj gobj)
         "203.0.113.8 - - [01/Sep/2026:10:00:13 +0200] \"GET /app.js HTTP/1.1\" 200 10 \"-\" \"" PLAYWRIGHT "\"\n"
     );
 
+    /*
+     *  Two more visitors, and max_visitors is 2. 203.0.113.10 is the second
+     *  visitor, and it also draws a page of a.example: the third pair of a
+     *  vhost and a visitor, past the cap of the pairs (max_visitors too).
+     *  203.0.113.11 is past the cap of the visitors: its fetch adds to
+     *  visitors.past_cap. Up to 7.32.13 a run kept 200000 visitors, a
+     *  fingerprint of each in the record, and 200000 visitors in the map of
+     *  each vhost.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.10 - - [01/Sep/2026:10:00:17 +0200] \"GET /app.js HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+        "203.0.113.10 - - [01/Sep/2026:10:00:18 +0200] \"GET /app.js HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\" \"a.example\"\n"
+        "203.0.113.11 - - [01/Sep/2026:10:00:19 +0200] \"GET /app.css HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+    );
+
     gbuffer_append_char(gbuf, 0);
     int ret = write_file(gobj, "access.log", gbuffer_cur_rd_pointer(gbuf));
     GBUFFER_DECREF(gbuf)
@@ -576,15 +599,35 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
             (long)vhost_requests
         ));
     }
-    json_int_t vhosts_dropped = -1;
-    json_array_foreach(kw_get_list(gobj, kw, "truncated", 0, 0), idx, jn_row) {
-        if(strcmp(kw_get_str(gobj, jn_row, "counter", "", 0), "by_vhost") == 0) {
-            vhosts_dropped = kw_get_int(gobj, jn_row, "dropped", 0, 0);
-        }
-    }
-    if(vhosts_dropped != 2) {
+    if(dropped_of(gobj, kw, "by_vhost") != 2) {
         json_array_append_new(jn_wrong, json_sprintf("truncated by_vhost: %ld dropped, not 2",
-            (long)vhosts_dropped
+            (long)dropped_of(gobj, kw, "by_vhost")
+        ));
+    }
+
+    /*
+     *  The run keeps VISITORS visitors, and as many pairs of a vhost and a
+     *  visitor: the fetch past each cap is in truncated, and the one of the
+     *  third visitor in visitors.past_cap.
+     */
+    if(kw_get_int(gobj, kw, "visitors`past_cap", -1, 0) != 1 ||
+            dropped_of(gobj, kw, "visitors") != 1 ||
+            dropped_of(gobj, kw, "visitors_by_vhost") != 1 ||
+            kw_get_int(gobj, json_object_get(jn_by_vhost, "-"), "visitors", -1, 0) != 2 ||
+            kw_get_int(gobj, json_object_get(jn_by_vhost, "a.example"), "visitors", -1, 0) != 0) {
+        json_array_append_new(jn_wrong, json_sprintf(
+            "visitors: past_cap %ld, truncated visitors %ld and visitors_by_vhost %ld, "
+            "visitors of '-' %ld and of a.example %ld",
+            (long)kw_get_int(gobj, kw, "visitors`past_cap", -1, 0),
+            (long)dropped_of(gobj, kw, "visitors"),
+            (long)dropped_of(gobj, kw, "visitors_by_vhost"),
+            (long)kw_get_int(gobj, json_object_get(jn_by_vhost, "-"), "visitors", -1, 0),
+            (long)kw_get_int(gobj, json_object_get(jn_by_vhost, "a.example"), "visitors", -1, 0)
+        ));
+    }
+    if(json_array_size(kw_get_list(gobj, kw, "visitor_keys", 0, 0)) != VISITORS) {
+        json_array_append_new(jn_wrong, json_sprintf("%d visitor keys, not %d",
+            (int)json_array_size(kw_get_list(gobj, kw, "visitor_keys", 0, 0)), VISITORS
         ));
     }
 
@@ -657,6 +700,8 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         json_array_append_new(jn_wrong, json_sprintf("preview-report gave no body (result %d): %s",
             result, kw_get_str(gobj, jn_resp, "comment", "", 0)
         ));
+    } else if(!strstr(json_string_value(jn_html), "at least 2 visitors")) {
+        json_array_append_new(jn_wrong, json_string("the mail does not say 'at least 2 visitors'"));
     }
     JSON_DECREF(jn_resp)
 
@@ -706,6 +751,21 @@ PRIVATE BOOL is_time_or_empty(const char *at)
         }
     }
     return TRUE;
+}
+
+/***************************************************************************
+ *  How many keys of a counter the record says were dropped at its cap.
+ ***************************************************************************/
+PRIVATE json_int_t dropped_of(hgobj gobj, json_t *kw, const char *counter)
+{
+    size_t idx;
+    json_t *jn_entry;
+    json_array_foreach(kw_get_list(gobj, kw, "truncated", 0, 0), idx, jn_entry) {
+        if(strcmp(kw_get_str(gobj, jn_entry, "counter", "", 0), counter) == 0) {
+            return kw_get_int(gobj, jn_entry, "dropped", 0, 0);
+        }
+    }
+    return 0;
 }
 
 /***************************************************************************

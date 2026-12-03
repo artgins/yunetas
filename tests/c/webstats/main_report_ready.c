@@ -74,6 +74,7 @@ PRIVATE char variable_config[]= "\
                 'send_email': false,                                \n\
                 'top_n': 4,                                         \n\
                 'max_vhosts': 5,                                    \n\
+                'max_visitors': 2,                                  \n\
                 'internal_networks': ['198.51.100.'],               \n\
                 'tranger_path': '"BASE"/store'                      \n\
             }                                                       \n\

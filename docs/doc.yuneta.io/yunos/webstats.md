@@ -139,6 +139,7 @@ address.
 | `email_service` | `emailsender` | Service that sends |
 | `top_n` | 20 | Rows per top table, and the vhosts the record keeps |
 | `max_vhosts` | 10000 | Vhost names a run keeps. A request for a new name past it adds to `other_vhosts` |
+| `max_visitors` | 5000 | Visitors a run keeps, and pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` |
 | `internal_networks` | — | Address prefixes of our own: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["10.", "192.168.1."]` |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
 | `bot_agents` | the usual marks | A user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
@@ -175,8 +176,27 @@ counted:
   }
   ```
 
+- A run keeps `max_visitors` visitors (5000), and as many pairs of a vhost
+  and a visitor. A visitor is a person, and the busiest day of a node has
+  some hundreds. But the visitor chooses the address (an IPv6 prefix, a
+  botnet) and the Host header, and each visitor is a fingerprint in the
+  record of the day. A fetch past the cap is not kept: it adds to
+  `visitors.past_cap`, `truncated` says the cut, and the mail says
+  *"at least 2 visitors"*:
+  `"visitors": {"count": 2, "past_cap": 1, ...}`,
+  `"truncated": [{"counter": "visitors", "dropped": 1}, {"counter": "visitors_by_vhost", "dropped": 1}]`.
+  To raise it for a busy site:
+
+  ```json
+  "global": {
+      "C_WEBSTATS.max_visitors": 20000
+  }
+  ```
+
 Up to 7.32.13 a key kept 4095 bytes, a run kept up to 200000 vhost names
-(about 300 MB), and the record kept every name for 400 days.
+(about 300 MB) and 200000 visitors (a day of 2 M addresses grew the run to
+701 MB, and its record to 3 MB), and the record kept every name for 400
+days.
 
 A batch config that turns the lookups off, for a node that cannot reach the
 registries:
