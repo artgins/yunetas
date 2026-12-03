@@ -88,8 +88,9 @@
  *          published from inside the run, before webstats is idle again.
  *          Between the two runs the memory of the first one is freed: what
  *          is left is less than half of what the run held when it
- *          published. Up to 7.32.13 the maps of a run stayed until the
- *          next run.
+ *          published (checked only with CONFIG_DEBUG_TRACK_MEMORY, the
+ *          one build that counts the memory). Up to 7.32.13 the maps of
+ *          a run stayed until the next run.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -889,18 +890,29 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
  ***************************************************************************/
 PRIVATE int ac_second_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     /*
      *  The first run is over: its maps and its record are freed. What is
      *  left is the store's (31 KB here), less than half of what the run
      *  held when it published (143 KB). Up to 7.32.13 the run left all of
      *  it until the next run, a day later: the peak of a day under attack
      *  stayed reserved.
+     *  Only a build with CONFIG_DEBUG_TRACK_MEMORY counts the memory:
+     *  without it get_cur_system_memory() is always 0, and there is
+     *  nothing to compare.
      */
+#ifdef CONFIG_DEBUG_TRACK_MEMORY
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     size_t left = get_cur_system_memory() - priv->mem_before;
     size_t held = priv->mem_held - priv->mem_before;
-    if(left >= held / 2) {
+    if(held == 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The memory of the run is not counted",
+            NULL
+        );
+    } else if(left >= held / 2) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -910,6 +922,7 @@ PRIVATE int ac_second_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             NULL
         );
     }
+#endif
 
     ask_report_day(gobj);
 
