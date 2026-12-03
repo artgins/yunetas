@@ -136,9 +136,16 @@ has no `websockets`.
       cert_sync_enabled is 0`, and `cert-sync-status` says `enabled`
       false. `=1` arms the timer again (the copy runs), and `write-attr
       cert_sync_interval_sec=60` arms it with that interval.
+    - A `.crt` of the store that changes while the sync is off is
+      `reloaded` at the first tick after `=1`, and one that changes
+      between two ticks is `reloaded` at the tick after the `write-attr`
+      of the interval: arming the timer again keeps the snapshot of the
+      last tick.
 
     A busy run used to exit 0, and the agent said `no-change` for it. A
     `write-attr` of either attribute did nothing until the agent restarted.
+    Up to 7.32.13 each `write-attr` took a new snapshot, and the two
+    changes above were `no-change`, never reloaded.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

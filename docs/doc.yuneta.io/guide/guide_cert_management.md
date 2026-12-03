@@ -173,8 +173,9 @@ cert sync. Every `cert_sync_interval_sec` seconds (default **900**, min
    has `NOPASSWD:ALL` in `/etc/sudoers.d/90-yuneta` so the script can
    read `/etc/letsencrypt/live/`.
 2. Snapshot `size+mtime` of every `*.crt` under `cert_sync_store_dir`
-   before and after the copy.
-3. If any file changed, invoke [`cmd_command_yuno`](https://github.com/artgins/yunetas/blob/7.32.13/yunos/c/yuno_agent/src/c_agent.c#L7456) internally to
+   before and after the copy. The snapshot after the copy is kept for the
+   next check.
+3. If any file changed, during the copy or since the last check, invoke [`cmd_command_yuno`](https://github.com/artgins/yunetas/blob/7.32.13/yunos/c/yuno_agent/src/c_agent.c#L7456) internally to
    broadcast `reload-certs` to every running yuno — plus `gobj_command(gobj_yuno(), "reload-certs", ...)`
    on the agent itself.
 4. Update the read-only stats attrs:
@@ -211,7 +212,12 @@ not firing.
 
 A `write-attr` of `cert_sync_enabled` or `cert_sync_interval_sec` takes
 effect at once: `0` stops the timer, and `1` or a new interval arms it
-again. Up to 7.31.29 it took effect only after a restart of the agent:
+again. Up to 7.31.29 it took effect only after a restart of the agent.
+The timer, armed again, keeps the snapshot of the last check. So a change
+of the store since that check (a deploy hook that copied, and whose reload
+failed), or while the timer was off, is reloaded at the next check. Up to
+7.32.13 each `write-attr` took a new snapshot, and such a change was never
+reloaded:
 
 ```bash
 ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=cert_sync_enabled value=0'

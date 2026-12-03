@@ -1231,7 +1231,7 @@ typedef struct _PRIVATE_DATA {
     hgobj cert_sync_timer;
     BOOL cert_sync_enabled;
     int32_t cert_sync_interval_sec;
-    json_t *cert_sync_state; // dict: filename -> "size:mtime", snapshot of store_dir
+    json_t *cert_sync_state; // dict: filename -> "size:mtime", snapshot of store_dir at the last tick (NULL: none yet)
     json_int_t cert_sync_busy_ticks; // busy ticks since the copy last ran past its lock
     BOOL cert_sync_snapshot_failed;  // the last snapshot of store_dir missed something (said once)
 } PRIVATE_DATA;
@@ -1303,7 +1303,7 @@ PRIVATE void mt_create(hgobj gobj)
      *      tell it apart by checking `src`.
      *---------------------------------------*/
     priv->cert_sync_timer = gobj_create_pure_child("cert_sync", C_TIMER, 0, gobj);
-    priv->cert_sync_state = json_object();
+    priv->cert_sync_state = NULL;   // the baseline: taken at the first arm with the sync on
 
     /*---------------------------------------*
      *      watch-yuno-stats timer (child),
@@ -14183,13 +14183,20 @@ PRIVATE int cert_sync_arm_timer(hgobj gobj)
         secs = 30;  // guardrail — don't hammer sudo + disk
     }
 
-    /* Take the initial snapshot so the first tick's "changed?" check has
-     * a sane baseline. Without this, the very first tick would always see
-     * "different" vs the empty dict and broadcast a reload unnecessarily.
+    /* The baseline of the first tick's "changed?" check, taken once: at the
+     * first arm with the sync on (mt_start, or the write-attr that turns it
+     * on). Without it the very first tick would see "different" against
+     * nothing and broadcast a reload for nothing. Arming again (a write-attr
+     * of cert_sync_enabled or of the interval) keeps the snapshot of the
+     * last tick: a change of the store since then (a hook that copied, and
+     * whose reload failed) is still to be applied by the next tick. Up to
+     * 7.32.13 each arm took a new snapshot, and such a change was never
+     * reloaded.
      */
     const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
-    JSON_DECREF(priv->cert_sync_state);
-    priv->cert_sync_state = cert_sync_snapshot_dir(gobj, store_dir);
+    if(!priv->cert_sync_state) {
+        priv->cert_sync_state = cert_sync_snapshot_dir(gobj, store_dir);
+    }
 
     set_timeout_periodic(priv->cert_sync_timer, ((json_int_t)secs) * 1000);
     gobj_log_info(gobj, 0,

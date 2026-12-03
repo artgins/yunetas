@@ -82,7 +82,9 @@
 #      streak and says no "free again"; a free tick then: ONE INFO
 #      (run_test.sh counts them). write-attr cert_sync_enabled=0 stops the
 #      sync (cert-sync-now runs no copy and says so), =1 arms it again, and
-#      write-attr cert_sync_interval_sec arms it with the new interval. A
+#      write-attr cert_sync_interval_sec arms it with the new interval; a
+#      change of the store before either write-attr is reloaded at the
+#      next tick (the arm keeps the baseline of the last tick). A
 #      busy run used to exit 0 (`no-change`), and a write-attr of either
 #      attribute did nothing until the agent restarted.
 #
@@ -813,11 +815,21 @@ async def main():
         (r.get("comment") or "").endswith("nothing done, cert_sync_enabled is 0"))
     check("cert-sync-now, disabled by write-attr: no copy run", copy_runs() == runs)
     check("cert-sync-status, disabled by write-attr: enabled false", (await status()).get("enabled") is False)
+    #   The store changes while the sync is off (a hook that copied, and
+    #   whose reload failed): the first tick after it is on again reloads
+    with open("/yuneta/store/certs/sandbox.crt", "a") as f:
+        f.write("changed while off\n")
     await write_attr("cert_sync_enabled", "1")
-    await sync_now(0, "no-change", "enabled again by write-attr")
+    await sync_now(0, "reloaded", "enabled again by write-attr, the store changed while off")
     check("cert-sync-now, enabled again: the copy ran", copy_runs() == runs + 1)
+    await sync_now(0, "no-change", "nothing changed since")
+    #   The store changes between two ticks, then a write-attr of the
+    #   interval arms the timer again: the next tick reloads
+    with open("/yuneta/store/certs/sandbox.crt", "a") as f:
+        f.write("changed between two ticks\n")
     await write_attr("cert_sync_interval_sec", "60")
     check("cert-sync-status: interval_sec 60 after write-attr", (await status()).get("interval_sec") == 60)
+    await sync_now(0, "reloaded", "the store changed before a write-attr of the interval")
 
     await ws.close()
 
