@@ -248,7 +248,7 @@ json_t *node_collapsed_view(
 |---|---|---|
 | `tranger` | `json_t *` | Pointer to the tranger instance managing the tree database. Not owned by the caller. |
 | `node` | `json_t *` | Pointer to the node to be collapsed. Not owned by the caller. |
-| `jn_options` | `json_t *` | JSON object containing options for collapsing the node, including fkey and hook options. Owned by the caller. |
+| `jn_options` | `json_t *` | JSON object containing options for collapsing the node, including fkey and hook options. The function takes it (owned). |
 
 **Returns**
 
@@ -257,6 +257,34 @@ A JSON object representing the collapsed view of the node. The caller must decre
 **Notes**
 
 The function applies filtering and transformation rules based on `jn_options` to generate a simplified representation of the node.
+
+The view is a new dict, but it is not a deep copy. The value of each plain
+column is the json of the node itself, with one more reference. A `__`
+column (with `with_metadata`) and a hidden column (with `show_hidden`) are
+the same. Only the lists of the hooks and of the fkeys are new, and
+`__md_treedb__` (with `with_metadata`) is a copy, with `pure_node` false.
+So you can set or delete the keys of the view. Change a value inside it (a
+dict, a list) only to write the view back with an update of the node.
+`C_AUTHZ` does that with `__sessions`, and the MQTT broker with the
+`subscriptions` of a session. To change a value for yourself, copy it first.
+The functions that `C_NODE` builds on it (`gobj_get_node()`,
+`gobj_list_nodes()`, `gobj_create_node()`, `gobj_update_node()`, ...) give
+views of this kind.
+
+**Example**
+
+```C
+json_t *node = treedb_get_node(tranger, "treedb_test", "users", "alice");  // not yours
+json_t *view = node_collapsed_view(tranger, node, json_pack("{s:b}", "with_metadata", 1));
+
+json_object_set_new(view, "seen", json_true());     // a key of the view: the node does not change
+
+json_t *props = json_deep_copy(json_object_get(view, "properties"));   // a value for yourself: copy it
+json_object_set_new(props, "draft", json_true());
+JSON_DECREF(props)
+
+JSON_DECREF(view)
+```
 
 ---
 

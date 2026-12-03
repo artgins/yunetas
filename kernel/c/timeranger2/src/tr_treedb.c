@@ -15625,6 +15625,17 @@ PRIVATE void get_col_view_flags(json_t *desc_flag, col_view_flags_t *flags)
     Return a view of node with hook fields being collapsed
     WARNING extra fields are ignored, only topic desc fields are used
 
+    The view is a new dict, but not a deep copy: the value of each plain
+    column (of a `__` column too, with with_metadata, and of a hidden one,
+    with show_hidden) IS the node's own json, its refcount increased. Only
+    the lists of the hooks and the fkeys are new, and __md_treedb__ (with
+    with_metadata) is a copy, with pure_node false. So set or delete the
+    KEYS of the view freely, and change a value inside it (a dict, a list)
+    only to write it back with an update of the node, as C_AUTHZ does with
+    __sessions and the MQTT broker with the subscriptions of a session. To
+    change a value for yourself, copy it first (json_deep_copy()). Copying
+    every value here would cost every read of a treedb.
+
     See 31_tr_treedb for options
  ***************************************************************************/
 PUBLIC json_t *node_collapsed_view( // Return MUST be decref
@@ -15744,7 +15755,7 @@ PUBLIC json_t *node_collapsed_view( // Return MUST be decref
             "__md_treedb__",
             json_deep_copy(json_object_get(node, "__md_treedb__"))
         );
-        // A view is a copy: it must fail every `pure_node` guard (was the stale `__pure_node__`)
+        // A view is not the node: it must fail every `pure_node` guard (was the stale `__pure_node__`)
         json_object_set_new(
             json_object_get(node_view, "__md_treedb__"),
             "pure_node",
