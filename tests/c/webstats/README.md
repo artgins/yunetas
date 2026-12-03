@@ -8,8 +8,13 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 10 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (11 requests, all of them at 10h). `top_n` is 4. What a
+1. The access log holds 13 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (13 requests, all of them at 10h). `top_n` is 4. Four
+   requests get a piece of the page (a script, a style): from a browser, from
+   a headless Chromium, from a Firefox driven by Playwright (its user agent
+   ends with the mark `Playwright`), and from a browser at an address of
+   `internal_networks`. A program and an address of ours are no person: the
+   day has 1 visitor and 7 clients. Up to 7.32.13 it had 4 visitors. What a
    visitor writes must be bounded:
    - Three requests ask for a path of 606 bytes. The top paths, the top 404
      and `server_errors` keep it as a key of at most 512 bytes, cut between
@@ -17,7 +22,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      Up to 7.32.13 a key kept 4095 bytes.
    - The requests name five vhosts. `by_vhost` keeps the busiest 4, and
      `other_vhosts` adds up the other name, so all the vhosts add up to the
-     11 requests. Up to 7.32.13 the record kept every name.
+     13 requests. Up to 7.32.13 the record kept every name.
    - The top paths are in the order of their counts, 4 rows at most.
 
    What a visitor writes must not take a line out of the report:
@@ -48,7 +53,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 2. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the
-   stored one"*) and must publish THAT one, 3 requests. Up to 7.25.20 the run
+   stored one"*) and must publish THAT one, 13 requests. Up to 7.25.20 the run
    mailed the stored report and published the empty one it read.
    Between the two runs the day is stored again with a top-level `"gbuffer"`
    key, as a foreign or tampered record has it: the second run drops

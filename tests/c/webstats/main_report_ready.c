@@ -73,6 +73,7 @@ PRIVATE char variable_config[]= "\
                 'whois_enabled': false,                             \n\
                 'send_email': false,                                \n\
                 'top_n': 4,                                         \n\
+                'internal_networks': ['198.51.100.'],               \n\
                 'tranger_path': '"BASE"/store'                      \n\
             }                                                       \n\
         },                                                          \n\

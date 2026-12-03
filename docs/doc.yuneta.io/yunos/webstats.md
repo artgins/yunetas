@@ -69,7 +69,13 @@ is not UTF-8 was dropped with no word.
 **Visitors** lead the report. A visitor is an address that asked for a piece of
 the page (`.js` or `.css`) **and got it** (2xx), and whose user agent carries no
 mark of a crawler or of a headless browser (`HeadlessChrome`, a program such as
-a test run). A browser fetches the page and its sub-resources. A scanner
+a test run). A headless Firefox sends the user agent of a Firefox, so the QA
+drivers of the SDK and of its applications add the mark `Playwright` at the end
+of the user agent of the browser that they drive
+(`... Gecko/20100101 Firefox/142.0 Playwright`), and `bot_agents` holds that
+mark. An address of `internal_networks` is ours, so it is no visitor and no
+client. Up to 7.32.13 a QA run and an address of ours were visitors. A browser
+fetches the page and its sub-resources. A scanner
 wearing a browser user agent asks for one URL and leaves. Measured on one node
 on 2026-08-06: 1346 addresses claimed to be a browser and 71 ever fetched a
 script. A vhost that turns its log off for `/assets/` hides most pieces of a
@@ -121,9 +127,9 @@ address.
 | `email_from` | — | Sender. `"(^^__hostname__^^)@domain"` names the node. Empty: the sender is left to the email service |
 | `email_service` | `emailsender` | Service that sends |
 | `top_n` | 20 | Rows per top table, and the vhosts the record keeps |
-| `internal_networks` | — | Address prefixes not counted as clients |
+| `internal_networks` | — | Address prefixes of our own: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["10.", "192.168.1."]` |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
-| `bot_agents` | the usual marks | A user agent that says it is a crawler or a headless browser |
+| `bot_agents` | the usual marks | A user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
 | `new_visitor_days` | 30 | History that decides whether a visitor is new |
 | `visitor_salt` | — | Salt of the visitor fingerprint |
 | `keep_days` | 400 | Days of aggregates kept |

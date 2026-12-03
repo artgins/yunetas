@@ -5,10 +5,14 @@
  *          the report each run publishes (EV_REPORT_READY).
  *
  *          1) The access log holds REQUESTS lines of DAY: report-day DAY
- *             stores the day and publishes it (REQUESTS requests). Two
- *             of the lines fetch a script, one from a browser and one
- *             from a headless browser. A headless browser is a program,
- *             so the day has VISITORS visitor. Up to 7.32.13 it had two.
+ *             stores the day and publishes it (REQUESTS requests). Four
+ *             of the lines fetch a piece of the page (a script, a style)
+ *             and get it: from a browser, from a headless browser, from a
+ *             Firefox driven by Playwright (the mark "Playwright" at the
+ *             end of its user agent), and from a browser at an address of
+ *             internal_networks. A program and an address of ours are no
+ *             person, so the day has VISITORS visitor and CLIENTS
+ *             clients. Up to 7.32.13 it had four visitors.
  *             What a visitor writes is bounded (top_n is TOP_N here):
  *               - three requests ask for a path of 606 bytes (as nginx
  *                 writes it with escape=none). A key keeps 512 bytes at
@@ -74,8 +78,9 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    11
+#define REQUESTS    13
 #define VISITORS    1
+#define CLIENTS     7                   // the addresses not internal, of lines not skipped
 #define ERRORS      4
 #define TOP_N       4                   // as main_report_ready.c sets it
 
@@ -91,6 +96,8 @@
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 #define HEADLESS    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " \
                     "(KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
+#define PLAYWRIGHT  "Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 " \
+                    "Firefox/142.0 Playwright"
 
 /***************************************************************************
  *              Structures
@@ -309,6 +316,16 @@ PRIVATE int write_access_log(hgobj gobj)
         "203.0.113.5 - - [01/Sep/2026:10:00:11 +0200] \"GET /after HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\"\n"
     );
 
+    /*
+     *  A browser at an address of internal_networks, and a QA run of
+     *  Playwright with Firefox, whose user agent is a Firefox's with the
+     *  mark: no visitor.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "198.51.100.7 - - [01/Sep/2026:10:00:12 +0200] \"GET /app.css HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+        "203.0.113.8 - - [01/Sep/2026:10:00:13 +0200] \"GET /app.js HTTP/1.1\" 200 10 \"-\" \"" PLAYWRIGHT "\"\n"
+    );
+
     gbuffer_append_char(gbuf, 0);
     int ret = write_file(gobj, "access.log", gbuffer_cur_rd_pointer(gbuf));
     GBUFFER_DECREF(gbuf)
@@ -399,6 +416,10 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     json_int_t visitors = kw_get_int(gobj, kw, "visitors`count", -1, 0);
     if(visitors != VISITORS) {
         json_array_append_new(jn_wrong, json_sprintf("visitors %ld, not %d", (long)visitors, VISITORS));
+    }
+    json_int_t clients = kw_get_int(gobj, kw, "totals`clients", -1, 0);
+    if(clients != CLIENTS) {
+        json_array_append_new(jn_wrong, json_sprintf("clients %ld, not %d", (long)clients, CLIENTS));
     }
     json_int_t errors = kw_get_int(gobj, kw, "errors`total", -1, 0);
     if(errors != ERRORS) {

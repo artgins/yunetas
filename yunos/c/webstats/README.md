@@ -305,10 +305,10 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3). A key keeps 512 bytes at most |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
 | `probe_patterns` | list | mirrors the fail2ban filter | what counts as a probe |
-| `internal_networks` | list | — | prefixes not counted as clients |
+| `internal_networks` | list | — | prefixes of our own addresses: not counted as clients, nor as visitors |
 | `keep_days` | int | 400 | days of aggregates kept |
 | `asset_extensions` | list | `.js`, `.css` | what a browser fetches to draw a page |
-| `bot_agents` | list | the usual marks | a user agent that says it is a crawler or a headless browser |
+| `bot_agents` | list | the usual marks | a user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
 | `new_visitor_days` | int | 30 | days of history that decide whether a visitor is new |
 | `visitor_salt` | str | — | salt of the visitor fingerprint (§8.5) |
 | `fail2ban_log_path` | str | `/var/log/fail2ban.log` | the log of fail2ban (§7.4). The yuno also reads its last rotation. Empty: not read |
@@ -344,9 +344,21 @@ two times. Each slot is built from its date and `report_hour:report_minute`.
 On the day after the spring change, a 02:30 that fell in the gap is 02:30
 again, not the 03:30 that it was normalized to.
 
-`internal_networks` is important for the numbers. On `artgins`, the clients
-that hammered Keycloak were our own nodes. Without this list, the "top clients"
-table shows the suite talking to itself.
+`internal_networks` is important for the numbers. On the company server, the
+clients that hammered Keycloak were our own nodes. Without this list, the "top
+clients" table shows the suite talking to itself. An address of the list is
+not a client, and it is not a visitor either: a node of ours, or a test run
+from the office, is not a person who used the site. A probe from it still
+counts as a probe, because a probe from inside is worth a look. For example:
+
+```json
+"internal_networks": ["10.", "192.168.1.", "198.51.100."]
+```
+
+A prefix is compared with the start of the address as text. Thus `"10."`
+covers `10.0.0.0/8`, and `"198.51.100.7"` also covers `198.51.100.70` to
+`198.51.100.79`: end a prefix with a dot. Up to 7.32.13, an address of the
+list was still a visitor when it fetched a piece of the page.
 
 ## 7. What it computes
 
@@ -362,7 +374,15 @@ table shows the suite talking to itself.
   node: 1346 addresses claimed to be a browser, and 71 ever fetched a script.
   The yuno excludes a declared crawler, although Googlebot does run JavaScript.
   It also excludes a headless browser (`HeadlessChrome`): a program drives it,
-  for example a test run or a scraper, and never a person.
+  for example a test run or a scraper, and never a person. Only Chromium says
+  so in its user agent. A headless Firefox sends the user agent of a Firefox.
+  Thus the QA drivers of the SDK and of its applications add the mark
+  `Playwright` at the end of the user agent of the browser that they drive,
+  and `bot_agents` holds that mark. For example, a QA run with Firefox
+  fetches the page as
+  `Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0 Playwright`.
+  Up to 7.32.13, every QA run was a visitor. An address of `internal_networks`
+  is not a visitor either (§6).
   `full_page` counts the visitors that fetched five pieces or more, which is
   what it costs to draw a whole page.
   A new visitor is a visitor whose fingerprint is in none of the last
@@ -905,14 +925,15 @@ log_format vhost '$remote_addr - $remote_user [$time_local] "$request" '
 
 Rollout. The configurations are not in this repo. An operations repo owns each
 one, and its own `deploy-conf.sh` uploads it. Thus the next upload overwrites a
-configuration edited in place on a node. `artgins` and the `yuneta.io` root are
-in the artgins ops repo on branch `master`. The domains of each application are
-in the repo of that application, one for each node. To roll out:
+configuration edited in place on a node. The company server and the
+`yuneta.io` root are in the ops repo of the company, on branch `master`. The
+domains of each application are in the repo of that application, one for each
+node. To roll out:
 
 1. Patch the repo and the node in the same session, and `diff` them.
 2. Run `nginx -t` before the reload.
-3. On `artgins`, take a `curl` picture of the other domains before and after.
-   A reload there also touches Keycloak, code, doc, and www.
+3. On the company server, take a `curl` picture of the other domains before
+   and after. A reload there also touches Keycloak, code, doc, and www.
 
 Until a node is updated, its lines have 8 quotes, and the latency block of the
 report of that node is empty. That is expected. The report says it, and does

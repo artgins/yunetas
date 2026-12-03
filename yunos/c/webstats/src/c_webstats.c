@@ -102,11 +102,16 @@ PRIVATE const char *default_asset_extensions[] = {
  *  And a headless browser: a program drives it (a test run, a scraper),
  *  never a person. On 2026-12-02 the QA run of a deploy round was one of
  *  the three visitors of a node, and the only one that drew a whole page.
+ *  Only Chromium says so (HeadlessChrome): a headless Firefox sends the
+ *  user agent of a Firefox. So the QA drivers of the SDK and of its
+ *  applications add the mark "Playwright" to the user agent of the
+ *  browser they drive. Up to 7.32.13 their runs with Firefox were
+ *  visitors.
  */
 PRIVATE const char *default_bot_agents[] = {
     "bot", "Bot", "spider", "Spider", "crawl", "Crawl",
     "Bytespider", "PetalBot", "GPTBot", "ClaudeBot", "facebookexternal",
-    "HeadlessChrome", 0
+    "HeadlessChrome", "Playwright", 0
 };
 
 /*
@@ -293,9 +298,9 @@ SDATA (DTP_INTEGER, "top_n",            SDF_WR|SDF_PERSIST, "20",       "Rows pe
 SDATA (DTP_INTEGER, "max_distinct_keys",SDF_RD,             "200000",   "Cap of keys per counter map"),
 SDATA (DTP_INTEGER, "rotation_stall_minutes",SDF_WR|SDF_PERSIST,"120",  "A '<path>.1' newer than its '<path>' by more than this says the server never reopened. 0 disables the check"),
 SDATA (DTP_LIST,    "probe_patterns",   SDF_RD,             "[]",       "What counts as a probe. Empty: the same set as the fail2ban filter"),
-SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes not counted as clients"),
+SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes of our own: not counted as clients, nor as visitors"),
 SDATA (DTP_LIST,    "asset_extensions", SDF_RD,             "[]",       "What a browser fetches to render. Empty: js, css"),
-SDATA (DTP_LIST,    "bot_agents",       SDF_RD,             "[]",       "User agent marks of a declared crawler. Empty: the usual set"),
+SDATA (DTP_LIST,    "bot_agents",       SDF_RD,             "[]",       "User agent marks of a crawler, a headless browser or a test driver. Empty: the usual set"),
 SDATA (DTP_INTEGER, "new_visitor_days", SDF_WR|SDF_PERSIST, "30",       "Days of history that decide whether a visitor is new"),
 SDATA (DTP_STRING,  "visitor_salt",     SDF_RD|SDF_SECRET,  "",         "Salt of the visitor fingerprint. Empty: none, see README"),
 SDATA (DTP_INTEGER, "keep_days",        SDF_RD,             "400",      "Days of aggregates kept"),
@@ -2063,8 +2068,11 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
      *
      *  A declared crawler is not a visitor even though Googlebot does run
      *  the JavaScript.
+     *
+     *  Nor an address of internal_networks: it is ours, a node or a test
+     *  run, and it is no client either. Up to 7.32.13 it was a visitor.
      */
-    if(al.status >= 200 && al.status < 300) {
+    if(!internal && al.status >= 200 && al.status < 300) {
         char agent[512];
         snprintf(agent, sizeof(agent), "%.*s", (int)al.agent_len, al.agent);
 
