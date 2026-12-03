@@ -274,7 +274,7 @@ hgclass gclass_create(
 | `states` | [`states_t *`](#states_t) | A list of states defining the finite state machine of the `gclass`. |
 | `gmt` | [`const GMETHODS *`](#GMETHODS) | A pointer to the gclass methods table defining the behavior of the `gclass`. |
 | `lmt` | [`const LMETHOD *`](#LMETHOD) | A pointer to the local methods table for internal method handling. |
-| `attrs_table` | [`const sdata_desc_t *`](#sdata_desc_t) | A pointer to the attribute description table defining the attributes of the `gclass`. |
+| `attrs_table` | [`const sdata_desc_t *`](#sdata_desc_t) | A pointer to the attribute description table defining the attributes of the `gclass`. A `gclass` with no attributes passes a table that holds only `SDATA_END()`, never `NULL`. |
 | `priv_size` | `size_t` | The size of the private data structure allocated for each instance of the `gclass`. |
 | `authz_table` | [`const sdata_desc_t *`](#sdata_desc_t) | A pointer to the authorization table defining access control rules. |
 | `command_table` | [`const sdata_desc_t *`](#sdata_desc_t) | A pointer to the command table defining available commands for the `gclass`. |
@@ -289,6 +289,9 @@ Returns a handle to the newly created `gclass`, or `NULL` if an error occurs.
 
 The `gclass_name` must be unique and cannot contain the characters `.` or `^`.
 If the `gclass` already exists, an error is logged and `NULL` is returned.
+
+If `attrs_table` is `NULL`, an error (*"GClass without a table of attributes"*) is logged and `NULL` is returned. Up to 7.32.13 such a `gclass` was registered, and the first `gobj_create()` of it crashed.
+
 The function initializes the finite state machine (FSM) and event list for the `gclass`.
 If the FSM is invalid, the `gclass` is unregistered and `NULL` is returned.
 A command table where a required secret parameter (`SDF_SECRET`, or a
