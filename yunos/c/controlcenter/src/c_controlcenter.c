@@ -202,8 +202,11 @@
  *  It closes when its minutes (1-60) are over, when it has accepted
  *  max_nodes (1-256), with `close-enrollment`, or when the control center
  *  pauses: it lives in memory only, a restart does not open it again. Each
- *  node it accepts is decided by `enrollment:<who opened it>` and said with
- *  an INFO (its address and hostname); the opening is a WARNING, the
+ *  node it accepts is decided by `enrollment:<who opened it>`, takes the
+ *  hostname and address of the session that presents the key as its
+ *  accepted ones (`accepted_hostname`, `accepted_address`, what an
+ *  agent_url can use), and is said with an INFO (its address and
+ *  hostname); the opening is a WARNING, the
  *  closing an INFO with why. `list-nodes` says in its comment that it is
  *  open. While it is open, anybody who reaches the port with a uuid never
  *  accepted is accepted: open it only for the minutes it is needed.
@@ -2412,12 +2415,17 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
  *  with the reason in `comment`. A key accepted for another node is not
  *  accepted for this one. The sessions of the node that the decision does
  *  not let in any more are dropped (drop_sessions_not_accepted()).
+ *  `session_hostname` and `session_peername`: those of the session that
+ *  presents `spki` now (an enrollment, enroll_node()), NULL for an
+ *  operator's decision.
  ***************************************************************************/
 PRIVATE json_t *decide_node(
     hgobj gobj,
     const char *node_id,
     const char *state,
     const char *spki,       // the key to pin, accepted only
+    const char *session_hostname,   // NULL: no session presents the key now
+    const char *session_peername,
     json_t *kw,             // not owned: who asks
     hgobj src,
     json_t **comment
@@ -2505,14 +2513,24 @@ PRIVATE json_t *decide_node(
          *  a hostname names a node, so they are kept only when written by
          *  the key accepted (the record's last session presented it, or the
          *  node knocked with it). An accepted node's were written by its key.
+         *  An enrollment takes those of the session that presents the key
+         *  now, also for a node that never knocked (without them its
+         *  accepted hostname and address stay empty).
          */
         if(!node || strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
-            BOOL same_key = knock && strcmp(kw_get_str(gobj, knock, "spki_sha256", "", 0), spki)==0;
-            if(!node || strcmp(kw_get_str(gobj, node, "presented_spki", "", 0), spki)!=0) {
-                json_object_set_new(update, "hostname",
-                    json_string(same_key? kw_get_str(gobj, knock, "hostname", "", 0) : ""));
+            if(session_hostname) {
+                json_object_set_new(update, "hostname", json_string(session_hostname));
                 json_object_set_new(update, "peername",
-                    json_string(same_key? kw_get_str(gobj, knock, "peername", "", 0) : ""));
+                    json_string(session_peername? session_peername : ""));
+            } else {
+                BOOL same_key = knock &&
+                    strcmp(kw_get_str(gobj, knock, "spki_sha256", "", 0), spki)==0;
+                if(!node || strcmp(kw_get_str(gobj, node, "presented_spki", "", 0), spki)!=0) {
+                    json_object_set_new(update, "hostname",
+                        json_string(same_key? kw_get_str(gobj, knock, "hostname", "", 0) : ""));
+                    json_object_set_new(update, "peername",
+                        json_string(same_key? kw_get_str(gobj, knock, "peername", "", 0) : ""));
+                }
             }
             /*
              *  The hostname and the address an agent_url can use
@@ -2535,9 +2553,14 @@ PRIVATE json_t *decide_node(
         json_object_set_new(update, "spki_sha256", json_string(spki));
         json_object_set_new(update, "presented_spki", json_string(""));
         if(!node) {
+            json_int_t first_seen = 0;
+            if(knock) {
+                first_seen = kw_get_int(gobj, knock, "first_seen", 0, 0);
+            } else if(session_hostname) {
+                first_seen = (json_int_t)time(NULL);
+            }
             json_object_set_new(update, "state", json_string("accepted"));
-            json_object_set_new(update, "first_seen",
-                json_integer(knock? kw_get_int(gobj, knock, "first_seen", 0, 0) : 0));
+            json_object_set_new(update, "first_seen", json_integer(first_seen));
         }
         json_object_del(priv->knocking, node_id);
         json_object_del(priv->evicted, node_id);
@@ -2745,6 +2768,8 @@ PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         node_id,
         "accepted",
         spki,
+        NULL,
+        NULL,
         kw,
         src,
         &comment
@@ -2962,7 +2987,7 @@ PRIVATE json_t *cmd_refuse_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     json_t *comment = NULL;
-    json_t *written = decide_node(gobj, node_id, "refused", "", kw, src, &comment);
+    json_t *written = decide_node(gobj, node_id, "refused", "", NULL, NULL, kw, src, &comment);
     return msg_iev_build_response(
         gobj,
         written? 0 : -1,
@@ -3398,7 +3423,9 @@ PRIVATE void mark_evicted(hgobj gobj, const char *node_id, int cause)
  *  before never presents one: a key under its uuid is somebody else's), nor
  *  a uuid that came with another key (in its record, knocking, or evicted
  *  from the knocking table: which one is the node's?), nor a key accepted
- *  for another node (decide_node()).
+ *  for another node (decide_node()). The node is accepted with the
+ *  `hostname` and `peername` of this session, which presents the key: its
+ *  accepted hostname and address (accepted_hostname, accepted_address).
  *  TRUE: accepted, its agent logs in by it. FALSE: why not in `refusal`,
  *  and not said here: a refused node knocks again and again, so the caller
  *  says it under the pace of the knocking table (note_knocking_node()), or
@@ -3487,7 +3514,8 @@ PRIVATE BOOL enroll_node(
         kw_get_str(gobj, priv->enrollment, "opened_by", "", 0));
     json_t *kw_who = json_pack("{s:s}", "__username__", decided_by);
     json_t *comment = NULL;
-    json_t *written = decide_node(gobj, node_id, "accepted", spki, kw_who, NULL, &comment);
+    json_t *written = decide_node(gobj, node_id, "accepted", spki,
+        hostname? hostname : "", peername? peername : "", kw_who, NULL, &comment);
     JSON_DECREF(kw_who)
     if(!written) {
         snprintf(refusal, refusal_size, "%s", comment? json_string_value(comment) : "not written");

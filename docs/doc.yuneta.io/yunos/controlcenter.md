@@ -337,7 +337,10 @@ WARNING (*"Node enrollment open"*), each node accepted an INFO (*"Node
 accepted by the enrollment"*, with its address and hostname, after *"Node key
 decided"*), and the closing an INFO (*"Node enrollment closed"*, with why and
 the nodes accepted). The record of a node accepted so says `decided_by:
-enrollment:<who opened it>`. Both commands need `manage-nodes`.
+enrollment:<who opened it>`. Its `accepted_hostname` and `accepted_address`
+are the hostname and the address of the session that presented the key, so
+the `agent_url` of a scenario can name the node at once. Both commands need
+`manage-nodes`.
 
 While it is open, ANYBODY who reaches the port with a uuid that has no key
 accepted is accepted, so keep it open only for the minutes you need. Check
@@ -1427,12 +1430,13 @@ A host of an accepted node is one of these:
 
 - Its accepted hostname (`accepted_hostname` in `list-nodes`), in any case:
   `wss://WEB-01:1993/` is `web-01`. This is the hostname that the node had
-  when an operator accepted it, not the hostname that the node gives now.
+  when it was accepted (by `accept-node` or by an enrollment), not the
+  hostname that the node gives now.
   The node writes its own hostname at each session, so a node that is not
   honest can give the name of another computer.
 - Its accepted address (`accepted_address` in `list-nodes`), IPv4 or IPv6:
   `ws://10.0.0.5:1993` and `wss://[2001:db8::5]:1993`. This is the address
-  that its agent connected from when an operator accepted the node, not the
+  that its agent connected from when the node was accepted, not the
   address of its last session (`peername`). Each session that logs in by the
   key of the node writes `peername`, and a copy of that key can log in from
   another computer.

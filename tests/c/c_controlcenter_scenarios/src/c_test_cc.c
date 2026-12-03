@@ -3215,7 +3215,8 @@ PRIVATE int check_list_nodes_comment(hgobj gobj, hgobj client, const char *uuid_
  *  The control center authenticates the identity card `card` (owned) of an
  *  agent whose C_IEVENT_SRV holds `spki` as its transport's peer_cert (no
  *  token): the answer (yours), and in `username` the __username__ the
- *  session got
+ *  session got. Its transport has a peername, as C_TCP's: `peer_ip` and a
+ *  new port at every session
  ***************************************************************************/
 PRIVATE json_t *authenticate_card(
     hgobj gobj,
@@ -3228,7 +3229,13 @@ PRIVATE json_t *authenticate_card(
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    char wire_name[NAME_MAX];
+    snprintf(wire_name, sizeof(wire_name), "%s-wire", name);
     hgobj channel = create_peer(name, priv->input_side);
+    hgobj wire = create_peer(wire_name, channel);
+    char peername[NAME_MAX];
+    snprintf(peername, sizeof(peername), "%s:%u", peer_ip, peer_port++);
+    gobj_write_str_attr(wire, "peername", peername);
     hgobj srv = gobj_create(name, C_IEVENT_SRV, 0, channel);
     if(!srv) {
         fail(gobj, "authenticate_card", "cannot create the C_IEVENT_SRV");
@@ -3236,6 +3243,7 @@ PRIVATE json_t *authenticate_card(
         close_session(channel);
         return NULL;
     }
+    gobj_set_bottom_gobj(srv, wire);
     gobj_write_new_json_attr(srv, "peer_cert", json_pack("{s:s, s:b}", "spki_sha256", spki, "verified", 0));
     json_t *response = gobj_authenticate(priv->cc, card, srv);
     snprintf(username, username_size, "%s", gobj_read_str_attr(srv, "__username__"));
@@ -3837,8 +3845,27 @@ PRIVATE int test_node_enrollment(hgobj gobj, hgobj client)
         "the enrollment pins the key presented");
     ret += check_node_field(gobj, client, "uuid-en1", "decided_by", "enrollment:alice",
         "a node accepted by the enrollment is decided by who opened it");
-    if(!logs_in_by_key(gobj, "en-2", "uuid-en2", KEY_EN2)) {
+    ret += check_node_field(gobj, client, "uuid-en1", "accepted_hostname", "enrolled",
+        "the enrollment keeps the hostname of a node that knocked with the same key");
+    ret += check_node_field(gobj, client, "uuid-en1", "accepted_address", "10.0.0.1",
+        "the enrollment keeps the address of a node that knocked with the same key");
+    const char *ip_before = peer_ip;
+    peer_ip = "10.0.0.82";
+    BOOL en2_in = logs_in_by_key(gobj, "en-2", "uuid-en2", KEY_EN2);
+    peer_ip = ip_before;
+    if(!en2_in) {
         ret += fail(gobj, "the enrollment accepts a node never seen", "");
+    }
+    ret += check_node_field(gobj, client, "uuid-en2", "accepted_hostname", "enrolled",
+        "the enrollment keeps the hostname of a node never seen, from its session");
+    ret += check_node_field(gobj, client, "uuid-en2", "accepted_address", "10.0.0.82",
+        "the enrollment keeps the address of a node never seen, from its session");
+    {
+        json_t *en2 = node_record(gobj, client, "uuid-en2");
+        if(!en2 || kw_get_int(gobj, en2, "first_seen", 0, KW_WILD_NUMBER) <= 0) {
+            ret += fail(gobj, "the enrollment writes when a node never seen was first seen", "");
+        }
+        JSON_DECREF(en2)
     }
 
     /*

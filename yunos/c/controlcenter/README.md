@@ -118,6 +118,10 @@ key in these cases:
 - A uuid that came with two keys.
 - A key of another node.
 
+A node that the enrollment accepts keeps the hostname and the address of the
+session that presented its key as its accepted hostname and address. Thus the
+`agent_url` of a scenario can name it at once (see below).
+
 The enrollment closes after its minutes, at `max_nodes`, with
 `close-enrollment`, or when the control center pauses. It exists in memory
 only.
@@ -524,8 +528,8 @@ of a node is its accepted hostname (in any case) or its accepted address. The
 table of `list-nodes` shows both, in the columns *Accepted Hostname*
 (`accepted_hostname`) and *Accepted Address* (`accepted_address`). They are
 the hostname that the node had, and the address that its agent connected
-from, when an operator accepted it. The address has no port, and an IPv6
-address is in brackets (`[2001:db8::58]`). At each session the node writes its
+from, when it was accepted (by `accept-node` or by an enrollment). The
+address has no port, and an IPv6 address is in brackets (`[2001:db8::58]`). At each session the node writes its
 `hostname`, and the control center writes the address of the session in
 `peername` (column *Address*). A node that is not honest, or a copy of its
 key on another machine, can give another name and connect from another

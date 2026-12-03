@@ -268,7 +268,13 @@ still reported and fails the test.
     3 nodes, `list-nodes` says so in its comment, and:
     - A node that knocked before with the key it presents now, and a node
       never seen, are accepted by themselves (`decided_by:
-      enrollment:alice`) and log in by the key.
+      enrollment:alice`) and log in by the key. Each one keeps the hostname
+      and the address of its session as its `accepted_hostname` and
+      `accepted_address`: `enrolled` and `10.0.0.1` for the node that
+      knocked, `enrolled` and `10.0.0.82` for the node never seen. Without
+      the fix the node never seen kept both fields empty, so
+      `save-scenario` refused every `agent_url` with its host. Its
+      `first_seen` is the time of that login (up to 7.32.13 it was 0).
     - A node accepted with another key keeps its key and is not let in. A
       node let in with no key (pending, an agent of before), a uuid that
       knocked with two keys and a key accepted for another node are not
