@@ -379,7 +379,7 @@ msg_iev_push_stack(
 With a 46 MB `content64`, the stack keeps this line:
 
 ```text
-command-agent agent_id=deploycenter cmd2agent=<48646516 bytes>
+command-agent agent_id=node1 cmd2agent=<48646516 bytes>
 ```
 
 ---

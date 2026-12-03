@@ -227,7 +227,7 @@ The command does these steps:
 The answer comes before the main agent is back:
 
 ```text
-yuneta_agent22^deploycenter: yuneta_agent 7.31.26 -> 7.31.27, the one that
+yuneta_agent22^node1: yuneta_agent 7.31.26 -> 7.31.27, the one that
 runs kept as /yuneta/agent/yuneta_agent.bak-pre-7.31.27; restart of
 yuneta_agent.service queued
 ```
