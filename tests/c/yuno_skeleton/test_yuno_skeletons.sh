@@ -267,6 +267,61 @@ for kind in project project_commercial; do
     done
     python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["name"] == "sktapp_gui"' \
         "$A/gui/package.json" 2> /dev/null || fail "$kind: gui/package.json is not json naming sktapp_gui"
+
+    #   The Preferences page is the rule's (gobj-ui README, "Preferences"):
+    #   a route of shell.routes at /preferences with C_YUI_PREFERENCES, no
+    #   menu entry that leads to it, and the account menu of the toolbar
+    #   navigates to it. Up to 7.32.13 the template had it at
+    #   /account/preferences, as a tab of the account menu of the drawer
+    if ! python3 -I - "$A/gui/src/app_config.json" > "$WORK/preferences_$kind.log" 2>&1 <<'PY'
+import json
+import sys
+
+config = json.load(open(sys.argv[1]))
+errors = []
+
+route = ((config.get("shell") or {}).get("routes") or {}).get("/preferences")
+if not isinstance(route, dict) or route.get("gclass") != "C_YUI_PREFERENCES":
+    errors.append("no route /preferences of C_YUI_PREFERENCES in shell.routes")
+elif "target" in route:
+    errors.append("the route /preferences holds a 'target': the shell takes the target as it is")
+
+def menu_items(items):
+    for item in items or []:
+        if isinstance(item, dict):
+            yield item
+            yield from menu_items((item.get("submenu") or {}).get("items"))
+
+for name, menu in (config.get("menu") or {}).items():
+    if not isinstance(menu, dict):
+        continue
+    for item in menu_items(menu.get("items")):
+        target = item.get("target") or {}
+        if item.get("route") in ("/preferences", "/account/preferences") \
+                or target.get("gclass") == "C_YUI_PREFERENCES":
+            errors.append("menu.%s has an entry for the Preferences page: %s" % (name, item.get("id")))
+
+def toolbar_routes(items):
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        action = item.get("action") or {}
+        if action.get("type") == "navigate":
+            yield action.get("route")
+        if action.get("type") == "dropdown":
+            yield from toolbar_routes(action.get("items"))
+
+if "/preferences" not in set(toolbar_routes((config.get("toolbar") or {}).get("items"))):
+    errors.append("no item of the toolbar navigates to /preferences")
+
+for e in errors:
+    print(e)
+sys.exit(1 if errors else 0)
+PY
+    then
+        fail "$kind: the Preferences page of gui/ is not the rule's"
+        cat "$WORK/preferences_$kind.log"
+    fi
     LEFT="$(grep -rhoE '\{\{[A-Za-z_]+\}\}' "$A" | grep -vxE '\{\{(name|n)\}\}' | sort -u)"
     [ -z "$LEFT" ] || fail "$kind: markers left: $LEFT"
     grep -q '"{{name}}, {{n}}": "{{name}}, {{n}}"' "$A/gui/src/locales/en.js" \

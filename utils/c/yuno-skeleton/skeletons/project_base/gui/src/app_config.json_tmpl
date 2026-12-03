@@ -15,6 +15,15 @@
 
         "stages": {
             "main": { "zone": "center", "default_route": "/area1/sub1" }
+        },
+
+        "_routes_comment": "/preferences is a first-level route with NO menu entry: the account menu of the toolbar navigates to it. It stays a route and not a dialog, so it is linkable, survives an F5 and appears in the site map.",
+        "routes": {
+            "/preferences": {
+                "stage": "main",
+                "gclass": "C_YUI_PREFERENCES",
+                "lifecycle": "lazy_destroy"
+            }
         }
     },
 
@@ -43,7 +52,24 @@
                 "name": "",
                 "align": "end",
                 "aria_label": "account",
-                "action": { "type": "navigate", "route": "/account/profile" }
+                "action": {
+                    "type": "dropdown",
+                    "_items_comment": "The account menu: the profile, and the Preferences page (/preferences, a route with no menu entry).",
+                    "items": [
+                        {
+                            "id": "profile",
+                            "name": "my profile",
+                            "icon": "yi-user",
+                            "action": { "type": "navigate", "route": "/account/profile" }
+                        },
+                        {
+                            "id": "preferences",
+                            "name": "preferences",
+                            "icon": "yi-sliders",
+                            "action": { "type": "navigate", "route": "/preferences" }
+                        }
+                    ]
+                }
             },
             {
                 "id": "help",
@@ -190,7 +216,7 @@
                     "id": "account",
                     "name": "account",
                     "icon": "yi-user",
-                    "tooltip": "profile, sessions, preferences",
+                    "tooltip": "profile and sessions",
                     "route": "/account",
                     "submenu": {
                         "render": { "top-sub": "tabs", "right": "submenu" },
@@ -204,17 +230,6 @@
                                     "stage": "main",
                                     "gclass": "C_{{PROJECT}}_VIEW",
                                     "kw": { "title": "my profile", "subtitle": "personal data and preferences", "color": "#2E7CD6" }
-                                }
-                            },
-                            {
-                                "id": "preferences",
-                                "name": "preferences",
-                                "icon": "yi-sliders",
-                                "route": "/account/preferences",
-                                "target": {
-                                    "stage": "main",
-                                    "gclass": "C_YUI_PREFERENCES",
-                                    "lifecycle": "lazy_destroy"
                                 }
                             }
                         ]

@@ -84,8 +84,9 @@ function mt_create(gobj)
     gobj_subscribe_event(shell, "EV_TOGGLE_LANGUAGE", {}, gobj);
 
     /*
-     *  The Preferences page (C_YUI_PREFERENCES, at /account/preferences):
-     *  how this app reads and changes its theme and its language.
+     *  The Preferences page (C_YUI_PREFERENCES, the route /preferences,
+     *  which the account menu of the toolbar navigates to): how this app
+     *  reads and changes its theme and its language.
      */
     set_theme(current_theme());
     yui_preferences_setup({

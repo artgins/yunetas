@@ -64,7 +64,7 @@ const es = {
         "fourth primary area - rename me":  "Cuarta área principal — cámbiale el nombre",
         "fifth primary area - rename me":  "Quinta área principal — cámbiale el nombre",
         "sub 1":              "Sub 1",
-        "profile, sessions, preferences":  "Perfil, sesiones, preferencias",
+        "profile and sessions":  "Perfil y sesiones",
         "my profile":         "Mi perfil",
         "preferences":        "Preferencias",
         "appearance": "Apariencia",
