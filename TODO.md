@@ -725,6 +725,13 @@ be weighed again, not as settled.
 
 ---
 
+- **ncurses stays at 6.4** (checked before 7.33.0). It comes from the git
+  mirror `github.com/mirror/ncurses`, whose last tag is 6.4. Upstream has 6.5
+  and 6.6, as tarballs (ftp.gnu.org, invisible-island.net). The CVE of 6.4
+  (CVE-2023-29491) needs a setuid program, and no Yuneta tool is one. Moving
+  to 6.6 means a tarball with a pinned sha256 in `extrae.sh`, as openresty,
+  and a new `VERSION` of `configure-libs.sh`.
+
 ## 6. Operations and deployment
 
 - **The cert-sync tick of the agent is synchronous.** `cert_sync_tick` runs
