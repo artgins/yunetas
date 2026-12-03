@@ -88,6 +88,7 @@ list-nodes state=other-key   # accepted nodes whose agent presents another key (
 list-nodes hostname=^box- version=^7.31.   # uuid, version, hostname, os: regular expressions (PCRE2)
 list-nodes hostname='^web|^db-[0-9]{2}$'        # a PCRE2 pattern of 256 bytes at most, run with limits
 accept-node node_id=<uuid> spki_sha256=<the key read on the node>
+accept-hostname node_id=<uuid> hostname=<the hostname it gives now>   # the name an agent_url can use
 delete-node node_id=<uuid>    # a node refused or pending, not connected: a machine that is gone
 ```
 
@@ -469,7 +470,7 @@ already drops its sessions.
 ## Data model: scenarios and their runs
 
 `src/treedb_schema_controlcenter.c` declares `treedb_controlcenter`, the own
-treedb of the control center (`schema_version` 5). It has three topics,
+treedb of the control center (`schema_version` 6). It has three topics,
 `scenarios`, `scenario_runs` and `nodes` (the key of each node, see *Each
 node's key* above). A run is linked to its scenario (`scenarios.runs` hook,
 `scenario_runs.scenario_id` fkey). The connected agents are NOT in it. The control center discovers them live, when it scans
@@ -518,8 +519,24 @@ refuses it.
 The web console connects to the `agent_url` with the access token of the
 operator who opens the scenario. So `save-scenario` takes an `agent_url` only
 when its host is a host of a node that this control center accepted. The host
-of a node is its hostname (in any case), or the address that its agent
-connects from (`peername` in `list-nodes`). The loopback is never a host of a
+of a node is its accepted hostname (in any case), or the address that its
+agent connects from (`peername` in `list-nodes`). The accepted hostname
+(`accepted_hostname` in `list-nodes`) is the hostname that the node had when
+an operator accepted it. The node writes its `hostname` at each session, so
+`agent_url` does not use that one. When a node changes its hostname, accept
+the new one with `accept-hostname` (permission `manage-nodes`). Write the
+hostname again, as `list-nodes` shows it: the control center refuses any
+other name.
+
+```bash
+accept-hostname node_id=<uuid> hostname=web-02
+# -> 0 "controlcenter^cc: node '<uuid>' accepted as 'web-02'"
+```
+
+A node accepted by an earlier control center has no accepted hostname, and
+the control center does not fill it. Run `accept-hostname` once for each node
+whose hostname your direct scenarios use. Until then only its address works.
+The loopback is never a host of a
 node: a loopback address, `localhost`, a name that ends in `.localhost`, and
 the other names of the loopback in `/etc/hosts` (`localhost.localdomain`,
 `ip6-localhost`, `ip6-loopback`, ...). The address `0.0.0.0` is not a host of

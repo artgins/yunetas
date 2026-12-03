@@ -515,6 +515,11 @@ PRIVATE const char *expected_msgs[] = {
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0177.0.0.1
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0.0.0.0
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 60: uuid-urlf
+    "Node key decided",                                                              // 60: accept uuid-urlf as url-node-a
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname it gives now
+    "Node hostname accepted",                                                        // 60: accept-hostname url-node-evil
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname accepted before
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
     "answer of an agent for no requester of this control center, dropped",

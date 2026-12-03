@@ -3,7 +3,7 @@
     This file holds this comment and the literal, nothing else: replace
     it whole with an export of the schema editor.
 
-    treedb_controlcenter  (schema_version 5)
+    treedb_controlcenter  (schema_version 6)
 
     {}  dict hook   (N unique children)
     []  list hook   (n not-unique children)
@@ -56,6 +56,7 @@
             ┌───────────────────────────┐
             │* id                       │
             │  hostname                 │
+            │  accepted_hostname        │
             │  state                    │
             │  spki_sha256              │
             │  presented_spki           │
@@ -71,7 +72,7 @@
 static char treedb_schema_controlcenter[]= "\
 {                                                                   \n\
     'id': 'treedb_controlcenter',                                   \n\
-    'schema_version': '5',                                          \n\
+    'schema_version': '6',                                          \n\
     'topics': [                                                     \n\
         {                                                           \n\
             'id': 'scenarios',                                      \n\
@@ -322,7 +323,7 @@ static char treedb_schema_controlcenter[]= "\
             'id': 'nodes',                                          \n\
             'pkey': 'id',                                           \n\
             'system_flag': 'sf_string_key',                         \n\
-            'topic_version': '1',                                   \n\
+            'topic_version': '2',                                   \n\
             'cols': {                                               \n\
                 'id': {                                             \n\
                     'header': 'Node',                               \n\
@@ -335,6 +336,14 @@ static char treedb_schema_controlcenter[]= "\
                 },                                                  \n\
                 'hostname': {                                       \n\
                     'header': 'Hostname',                           \n\
+                    'type': 'string',                               \n\
+                    'fillspace': 10,                                \n\
+                    'flag': [                                       \n\
+                        'persistent'                                \n\
+                    ]                                               \n\
+                },                                                  \n\
+                'accepted_hostname': {                              \n\
+                    'header': 'Accepted Hostname',                  \n\
                     'type': 'string',                               \n\
                     'fillspace': 10,                                \n\
                     'flag': [                                       \n\

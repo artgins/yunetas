@@ -4321,6 +4321,94 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
 }
 
 /***************************************************************************
+ *  60. The hostname that agent_url takes is the one accepted, not the one
+ *      the node gives now. accept-node keeps the hostname of that moment
+ *      in `accepted_hostname`, which no session of the node writes.
+ *      "uuid-urlf" is accepted as "url-node-a", and its agent, logged in
+ *      by its key, then gives "url-node-evil" (its record's `hostname`):
+ *      wss://url-node-evil is refused and wss://url-node-a is saved.
+ *      `accept-hostname` (permission manage-nodes) takes the hostname the
+ *      node gives now, which the operator writes again (any case): refused
+ *      to "writer", without hostname, with a hostname the node does not
+ *      give, and for a node that is not accepted. Then wss://url-node-evil
+ *      is saved and wss://url-node-a is refused. Up to 7.32.13 there was
+ *      no agent_url rule; before this rule the name a node gave at each
+ *      session was enough.
+ ***************************************************************************/
+#define KEY_URLF    "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+
+/*  accept-hostname by `username`, its answer compared  */
+PRIVATE int accept_hostname(hgobj gobj, hgobj client, const char *username, const char *node_id,
+    const char *hostname, int expected_result, const char *comment_part, const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "__username__", json_string(username));
+    json_object_set_new(kw, "node_id", json_string(node_id));
+    if(hostname) {
+        json_object_set_new(kw, "hostname", json_string(hostname));
+    }
+    return check_response(gobj, gobj_command(priv->cc, "accept-hostname", kw, client),
+        expected_result, comment_part, what);
+}
+
+PRIVATE int test_agent_url_accepted_hostname(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    BOOL enforce = gobj_read_bool_attr(priv->cc, "enforce_node_keys");
+    gobj_write_bool_attr(priv->cc, "enforce_node_keys", FALSE);
+    ret += url_node(gobj, client, "url-f", "uuid-urlf", "url-node-a", "10.0.0.70", KEY_URLF, TRUE);
+    gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
+        "accept-node keeps the hostname of that moment");
+
+    const char *ip_before = peer_ip;
+    peer_ip = "10.0.0.70";
+    hgobj ch = open_key_login(gobj, "url-f2", "uuid-urlf", "url-node-evil", KEY_URLF);
+    peer_ip = ip_before;
+    if(!ch) {
+        return -1;  // Error already logged
+    }
+    close_session(ch);
+    ret += check_node_field(gobj, client, "uuid-urlf", "hostname", "url-node-evil",
+        "a session by the key writes the hostname the node gives");
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
+        "a session by the key does not write the accepted hostname");
+
+    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
+        -1, "saving it needs 'scenario-any-agent-url'", "the hostname the node gives now");
+    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
+        0, ": url", "the hostname accepted");
+
+    ret += accept_hostname(gobj, client, "writer", "uuid-urlf", "url-node-evil",
+        -1, "No permission to 'manage-nodes'", "accept-hostname needs manage-nodes");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL,
+        -1, "what hostname?", "accept-hostname without hostname");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "url-node-b",
+        -1, "its agent gives the hostname 'url-node-evil'", "accept-hostname of another hostname");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlp", "url-node-pending",
+        -1, "is not accepted", "accept-hostname of a node not accepted");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL",
+        0, "node 'uuid-urlf' accepted as 'url-node-evil'", "accept-hostname of the hostname given now");
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-evil",
+        "accept-hostname writes the hostname the node gives");
+
+    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
+        0, ": url", "the hostname accepted by accept-hostname");
+    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
+        -1, "saving it needs 'scenario-any-agent-url'", "the hostname accepted before");
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario_id", json_string("url"));
+    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
+        0, 0, "delete-scenario of url");
+    return ret;
+}
+
+/***************************************************************************
  *  23. A node is reached by its uuid, the identity its session was
  *      accepted for, and by a hostname only when one node has it: the
  *      hostname is what the agent writes in its card. Nodes A and B,
@@ -8078,6 +8166,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_answered_by(gobj);
     result += test_sent_to(gobj, client1);
     result += test_agent_url_of_a_node(gobj, client1);
+    result += test_agent_url_accepted_hostname(gobj, client1);
     result += test_client_that_does_not_take(gobj, client2);
     result += test_client_that_holds_bytes(gobj, client2);
     result += test_answer_to_local_requesters(gobj, client1);

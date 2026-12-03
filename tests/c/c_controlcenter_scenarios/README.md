@@ -684,6 +684,19 @@ still reported and fails the test.
     is not json. Up to 7.32.13 the keys were saved, the text with a NUL was
     read up to the NUL and saved with its keys, and the text that is not
     json got *"it must be a dict"* and no log.
+60. The hostname that `agent_url` takes is the accepted one, not the one
+    that the node gives now. The node `uuid-urlf` is accepted as
+    `url-node-a`. Then its agent, logged in by its key, gives
+    `url-node-evil`: its record has that `hostname`, and its
+    `accepted_hostname` stays `url-node-a`. `wss://url-node-evil` is
+    refused and `wss://url-node-a` is saved. The control center refuses
+    `accept-hostname` to "writer" (no `manage-nodes`), with no hostname,
+    with a hostname that the node does not give, and for a node that is
+    not accepted. With the hostname that the node gives, written as
+    `URL-NODE-EVIL`, it writes `url-node-evil` and logs an INFO (*"Node
+    hostname accepted"*). Then `wss://url-node-evil` is saved and
+    `wss://url-node-a` is refused. Before, the hostname that the node gave
+    at its last session was enough.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

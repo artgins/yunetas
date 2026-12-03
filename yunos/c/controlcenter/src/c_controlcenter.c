@@ -144,6 +144,12 @@
  *  key accepted for another node is refused) and `refuse-node`
  *  (permission `manage-nodes`). A decision drops the node's sessions it
  *  does not let in now (with `enforce_node_keys`, or logged in by the key).
+ *  The acceptance of a node keeps its hostname of that moment in
+ *  `accepted_hostname`, which no session of it writes: the name an
+ *  agent_url can use (host_of_accepted_node()), never the one it gives
+ *  now. `accept-hostname` (manage-nodes) takes the one it gives now, as
+ *  the operator writes it again. A node accepted before the field has
+ *  none until then (no migration).
  *  The keys are the listeners' business: a C_TCP_S with
  *  "ssl_verify_mode": "request" asks the client for its certificate.
  *  A node is reached (command-agent, stats-agent, write-tty, drop-agent,
@@ -409,6 +415,7 @@ PRIVATE json_t *cmd_stats_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_drop_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *presented_key_compared(
     hgobj gobj,
     const char *node_id,
@@ -720,6 +727,12 @@ SDATAPM (DTP_STRING,    "spki_sha256",  0,              0,          "The key to 
 SDATAPM (DTP_STRING,    "presented",    0,              0,          "The start of the key the node presented (list-nodes, a knocking or other-key row), at least 16 lowercase hex, as compared with the one the node gives (yuneta-agent-cert key): the whole key presented is pinned only if it starts so"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_accept_hostname[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
+SDATAPM (DTP_STRING,    "hostname",     0,              0,          "The hostname that the agent of the node gives now (list-nodes), written again: it is accepted only if it is that one"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_open_enrollment[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_INTEGER,   "minutes",      0,              "10",       "Minutes the enrollment stays open, 1 to 60"),
@@ -800,6 +813,7 @@ SDATACM2 (DTP_SCHEMA,   "drop-agent",       SDF_WILD_CMD,       0,              
 
 SDATACM2 (DTP_SCHEMA,   "list-nodes",       0,                  0,              pm_list_nodes,  cmd_list_nodes, "The nodes and the keys of their agents: pending, accepted, refused; filtered by state, and by uuid, version, hostname or os (regular expressions, as in list-agents)"),
 SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>)"),
+SDATACM2 (DTP_SCHEMA,   "accept-hostname",  0,                  0,              pm_accept_hostname,cmd_accept_hostname,"Accept the hostname that the agent of an accepted node gives now as its accepted_hostname, the name an agent_url can use"),
 SDATACM2 (DTP_SCHEMA,   "refuse-node",      0,                  0,              pm_refuse_node, cmd_refuse_node,"Refuse a node: its agent is dropped, and refused while enforce_node_keys"),
 SDATACM2 (DTP_SCHEMA,   "delete-node",      0,                  0,              pm_delete_node, cmd_delete_node,"Delete the record of a node refused or pending, not connected: its agent, if it comes back, is a node never seen"),
 SDATACM2 (DTP_SCHEMA,   "open-enrollment",  0,                  0,              pm_open_enrollment,cmd_open_enrollment,"For some minutes, accept by itself the key that the agent of a node with no key accepted presents (a migration, a batch of new boxes); in memory only"),
@@ -886,7 +900,7 @@ SDATAAUTHZ (DTP_SCHEMA, "command-agent",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "drop-agent",       0,      0,      0,      "Permission to drop connection to remote agent"),
 SDATAAUTHZ (DTP_SCHEMA, "logout-user",      0,      0,      0,      "Permission to logout users"),
 SDATAAUTHZ (DTP_SCHEMA, "write-tty",        0,      0,      0,      "Internal use. Feed remote consola from local keyboard"),
-SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission to accept or refuse the key of a node"),
+SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission to accept or refuse the key of a node, and its hostname"),
 
 SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario, "Permission to read the scenarios and their runs"),
 SDATAAUTHZ (DTP_SCHEMA, "write-scenarios",  0,      0,      pm_authz_scenario, "Permission to save and delete scenarios"),
@@ -2489,6 +2503,14 @@ PRIVATE json_t *decide_node(
                 json_object_set_new(update, "peername",
                     json_string(same_key? kw_get_str(gobj, knock, "peername", "", 0) : ""));
             }
+            /*
+             *  The hostname an agent_url can use (host_of_accepted_node()):
+             *  the one of the moment it is accepted. Its sessions write
+             *  `hostname`, never this; accept-hostname changes it
+             */
+            json_t *jn_hostname = json_object_get(update, "hostname");
+            json_object_set_new(update, "accepted_hostname", json_string(jn_hostname?
+                json_string_value(jn_hostname) : kw_get_str(gobj, node, "hostname", "", 0)));
         }
         json_object_set_new(update, "spki_sha256", json_string(spki));
         json_object_set_new(update, "presented_spki", json_string(""));
@@ -2713,6 +2735,128 @@ PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         comment,
         0,
         written? json_pack("[o]", written) : 0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Accept the hostname that the agent of an accepted node gives now as
+ *  the name an agent_url can use for it (`accepted_hostname`, see
+ *  host_of_accepted_node()): for a node that changed its hostname, or one
+ *  accepted before the field existed. The operator writes the hostname
+ *  again, as list-nodes shows it, and it is taken only if the node gives
+ *  that one now: what a node gives can change between the look and the
+ *  command, as its key can (accept-node presented=).
+ ***************************************************************************/
+PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "manage-nodes";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("No permission to '%s' in service '%s'", permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    if(!priv->gobj_treedb_controlcenter) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the treedb is not open", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    const char *hostname = kw_get_str(gobj, kw, "hostname", "", 0);
+    if(empty_string(node_id)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: what node_id?", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    if(empty_string(hostname)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: node '%s': what hostname? hostname= the one its agent gives now "
+                "(list-nodes)", gobj_yuno_role_plus_name(), node_id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_t *node = gobj_get_node(
+        priv->gobj_treedb_controlcenter,
+        "nodes",
+        json_pack("{s:s}", "id", node_id),
+        0,
+        gobj
+    );
+    json_t *jn_comment = NULL;
+    if(!node || strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
+        jn_comment = json_sprintf("%s: node '%s' is not accepted (accept-node keeps the "
+            "hostname it gives then)", gobj_yuno_role_plus_name(), node_id);
+    } else if(strcasecmp(kw_get_str(gobj, node, "hostname", "", 0), hostname)!=0) {
+        jn_comment = json_sprintf("%s: node '%s': its agent gives the hostname '%s', not '%s'",
+            gobj_yuno_role_plus_name(), node_id, kw_get_str(gobj, node, "hostname", "", 0), hostname);
+    }
+    if(jn_comment) {
+        JSON_DECREF(node)
+        return msg_iev_build_response(gobj, -1, jn_comment, 0, 0, kw);
+    }
+
+    json_t *update = json_pack("{s:s, s:s}",
+        "id", node_id,
+        "accepted_hostname", kw_get_str(gobj, node, "hostname", "", 0)
+    );
+    JSON_DECREF(node)
+    json_t *written = gobj_update_node(
+        priv->gobj_treedb_controlcenter,
+        "nodes",
+        update, // owned
+        0,
+        gobj
+    );
+    if(!written) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            // Error already logged
+            json_sprintf("%s: node '%s' cannot be written", gobj_yuno_role_plus_name(), node_id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "Node hostname accepted",
+        "node",         "%s", node_id,
+        "hostname",     "%s", kw_get_str(gobj, written, "accepted_hostname", "", 0),
+        "username",     "%s", username_of(gobj, kw, src),
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: node '%s' accepted as '%s'", gobj_yuno_role_plus_name(), node_id,
+            kw_get_str(gobj, written, "accepted_hostname", "", 0)),
+        0,
+        json_pack("[o]", written),
         kw  // owned
     );
 }
@@ -5073,9 +5217,11 @@ PRIVATE BOOL is_loopback_name(const char *host, size_t len)
 
 /***************************************************************************
  *  Is `host` (`len` bytes, as agent_url_host() reads it) a host of a node
- *  accepted here? Its hostname, in any case, or the address that the
- *  control center sees its agent connect from (the `peername` of its
- *  record, without the port). Never the machine of the browser, whatever
+ *  accepted here? Its accepted hostname (`accepted_hostname`: the hostname
+ *  it gave when it was accepted, or the one an operator accepted since with
+ *  accept-hostname; never what it gives now), in any case, or the address
+ *  that the control center sees its agent connect from (the `peername` of
+ *  its record, without the port). Never the machine of the browser, whatever
  *  a node gives: an agent on the box of the control center connects by
  *  the loopback, a box can be named `localhost`, and in a browser the
  *  loopback is the operator's own machine. So no loopback name, and no
@@ -5083,8 +5229,11 @@ PRIVATE BOOL is_loopback_name(const char *host, size_t len)
  *  address (in brackets, or ending in a number) only in the plain form
  *  that inet_pton() reads too: a dotted quad, or IPv6. A node writes its
  *  hostname, and `127.1` is 127.0.0.1 for a browser. The record of an
- *  accepted node gets both only from a session that logged in by the key
- *  of the node (record_node_key()), never from a session of a token.
+ *  accepted node gets its address only from a session that logged in by
+ *  the key of the node (record_node_key()), never from a session of a
+ *  token; and a node with no accepted hostname (accepted before the field
+ *  existed: no migration) has only its address until an operator runs
+ *  accept-hostname.
  ***************************************************************************/
 PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
 {
@@ -5110,7 +5259,7 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
     );
     size_t idx; json_t *node;
     json_array_foreach(nodes, idx, node) {
-        const char *hostname = kw_get_str(gobj, node, "hostname", "", 0);
+        const char *hostname = kw_get_str(gobj, node, "accepted_hostname", "", 0);
         if(strlen(hostname) == len && strncasecmp(hostname, host, len)==0) {
             found = TRUE;
             break;
