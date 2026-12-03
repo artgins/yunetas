@@ -256,11 +256,12 @@ each stream of an agent that it relays, to a web client or to a link. The
 value is the node uuid (`id`) and the `host` of the identity card of the
 session of that agent, as `list-agents` shows them. The control center writes
 the key over any value that the agent wrote there. A client that sends
-requests to several nodes asks each node by its uuid, and compares `id` with
-that uuid to know which node gave an answer. The `host` is for information
-only: it is what the agent writes in its own identity card, and two agents
-can give the same hostname. So never compare `host`. An answer looks as
-follows:
+requests to several nodes compares `id` with the uuid of the node that it
+asked, to know which node gave an answer. The client gets that uuid from the
+`data` of the first answer of its request (see the dispatch answer below),
+also when it asks by hostname. The `host` is for information only: it is
+what the agent writes in its own identity card, and two agents can give the
+same hostname. So never compare `host`. An answer looks as follows:
 
 ```json
 {
@@ -278,6 +279,15 @@ An agent writes back the route and the stamps of the request that it
 answers. So without this key, a node can send an answer with the route of a
 request to another node, and the client takes it as the answer of that node.
 Up to 7.32.13 an answer did not say which node gave it.
+
+The control center writes `cc_answered_by` in everything that it relays of an
+agent, also when the session of the agent has no identity card (then `id` is
+empty). It writes none in an answer that it makes itself. So an answer with
+no `cc_answered_by` is the answer of the control center. A client that waits
+for an answer of the control center itself (`list-agents`, `scenarios`,
+`my-permissions`) drops an answer with the key: a node gave it, with the keys
+of a request that the client sent to that node. A control center before
+7.33.0 writes no `cc_answered_by` at all.
 
 A web client can send an event that only an agent sends (an answer, the PTY,
 `EV_YUNO_STATS`). The control center drops it with the warning *"event of an
@@ -301,6 +311,24 @@ as a second answer along the same route. A non-interactive `ycommand` exits
 `--wait` seconds after an answer (`-w`, default 1). So it shows the answer of
 the node only if that answer arrives in that time. Give it room (`-w 10`, as
 in the second command of "Usage"), or stay interactive (`-i`).
+
+Since 7.33.0 the `data` of the first answer tells where the command went:
+`agent_id` as the client gave it, `id` (the node uuid) and `host` (the
+hostname of the session that got the command). The answers of the node carry
+the same uuid in `cc_answered_by.id`. `stats-agent`, `info-machine` and
+`watch-scenario` answer the same way. An answer -1 has no `data`. For
+example:
+
+```text
+command-agent agent_id=web-01 cmd2agent=list-yunos
+# -> 0 "Command sent to 1 nodes"
+#    data: {"agent_id": "web-01", "id": "6f1c2e4a-2b7d-4c1e-9a3f-5d8e7c6b4a21", "host": "web-01"}
+```
+
+A client learns from it which node a hostname names, as the control center
+decided it. Do not learn it from the lines of `list-agents`: a node writes its
+own role in its line, and the role can hold a text such as
+`HOSTNAME:'web-02'`.
 
 When the link of the agent is closing, the link refuses the request at once.
 The first answer is then the only one, -1 with its reason:

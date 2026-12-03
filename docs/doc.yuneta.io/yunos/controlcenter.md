@@ -783,6 +783,23 @@ itself target a specific yuno via its own `command-yuno` (`command=â€¦ service=â
 the control center's own, *"Command sent to 1 nodes"*. The node's answer comes
 later, as a second answer along the same route.
 
+(controlcenter-dispatch-answer)=
+Since 7.33.0 the `data` of that first answer tells where the command went.
+It has three keys: `agent_id` is the `agent_id` as the client gave it, `id`
+is the node uuid, and `host` is the hostname of the session that got the
+command. `stats-agent`, `info-machine` and `watch-scenario` answer the same.
+A command to a hostname answers as follows:
+
+```text
+command-agent agent_id=web-01 cmd2agent=list-yunos
+# -> 0 "Command sent to 1 nodes"
+#    data: {"agent_id": "web-01", "id": "6f1c2e4a-2b7d-4c1e-9a3f-5d8e7c6b4a21", "host": "web-01"}
+```
+
+The answer of the node carries the same uuid in `cc_answered_by.id` (see
+[Which node answered](#controlcenter-answered-by)). An answer -1
+sends nothing, and has no `data`.
+
 When no connected agent matches, the answer is -1 and says why (since
 7.31.19. Before, it said only *"Command sent to 0 nodes"*). A node of the
 store that is away is named with its hostname, its uuid, its state and when it
@@ -1030,11 +1047,15 @@ reaches the client as follows:
 }
 ```
 
-A client that sends requests to several nodes asks each node by its uuid
-(`agent_id=<uuid>`). It compares `cc_answered_by.id` with that uuid, then it
-takes the answer, or drops it. A client that knows a node by its hostname
-gets the uuid of the node from `list-agents` first. A client in C reads the
-key in the kw of the event that it gets:
+A client that sends requests to several nodes compares `cc_answered_by.id`
+with the uuid of the node that it asked, then it takes the answer, or drops
+it. The client gets that uuid from the `data` of the first answer of its
+request (*"Command sent to 1 nodes"*, see
+[its data](#controlcenter-dispatch-answer)). That answer arrives before any answer of
+the node, also when the client gives a hostname. Do not take the uuid of a
+hostname from the lines of `list-agents`: a node writes its own role in its
+line, and the role can hold a text such as `HOSTNAME:'web-02'`. A client in
+C reads the key in the kw of the event that it gets:
 
 ```C
 json_t *by = json_object_get(json_object_get(kw, "__md_iev__"), "cc_answered_by");
@@ -1051,7 +1072,25 @@ route of a request to another node is taken for that node. The
 node. Up to 7.32.13 nothing said which node gave an answer.
 
 The control center writes no `cc_answered_by` in an answer that it makes
-itself, as *"Command sent to 1 nodes"*: no node gave it.
+itself, as *"Command sent to 1 nodes"*: no node gave it. It writes one in each
+answer and each stream of an agent that it relays, also when the session of
+the agent has no identity card (then `id` is empty). So an answer with no
+`cc_answered_by` is the control center's own. A client that waits for an
+answer of the control center itself (`list-agents`, `scenarios`,
+`my-permissions`) takes it only with no `cc_answered_by`. Otherwise a node
+that the client asked something can send an answer with the keys of that
+request, and the client takes it as the list of the scenarios, or as its
+permissions. A client in C checks it as follows:
+
+```C
+json_t *md = json_object_get(kw, "__md_iev__");
+if(json_object_get(md, "cc_answered_by")) {
+    // A node gave it: not the answer of the control center. Drop it.
+}
+```
+
+A control center before 7.33.0 writes no `cc_answered_by` at all. Then a
+client cannot tell the two kinds of answer apart.
 
 ### Events pushed by a node, relayed to the web client
 

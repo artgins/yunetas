@@ -101,7 +101,9 @@
  *                link gets no stream;
  *              - what the control center relays of an agent names the node
  *                that gave it (`cc_answered_by`, written here over what the
- *                agent wrote), to a web client and to a link.
+ *                agent wrote), to a web client and to a link;
+ *              - the dispatch answer of a request sent to an agent says
+ *                where it went: `data` {agent_id, id, host}.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -2278,6 +2280,114 @@ PRIVATE json_t *viewer_kw(hgobj client)
     json_t *kw = client_kw(gobj_name(client));
     json_object_set_new(kw, "__username__", json_string("viewer"));
     return kw;
+}
+
+/***************************************************************************
+ *  The dispatch answer (owned) of a request sent to an agent: its `data`
+ *  is {agent_id, id, host}, nothing else, and its __md_iev__ has no
+ *  `cc_answered_by`: it is the control center's own
+ ***************************************************************************/
+PRIVATE int check_sent_to(
+    hgobj gobj,
+    json_t *response,   // owned
+    const char *agent_id,
+    const char *uuid,
+    const char *host,
+    const char *what
+)
+{
+    int ret = 0;
+    if(!response) {
+        return fail(gobj, what, "no answer");
+    }
+    json_t *data = json_object_get(response, "data");
+    const char *a = json_string_value(json_object_get(data, "agent_id"));
+    const char *id = json_string_value(json_object_get(data, "id"));
+    const char *h = json_string_value(json_object_get(data, "host"));
+    if(kw_get_int(gobj, response, "result", -99, KW_WILD_NUMBER) != 0 ||
+            !json_is_object(data) || json_object_size(data) != 3 ||
+            !a || strcmp(a, agent_id)!=0 || !id || strcmp(id, uuid)!=0 ||
+            !h || strcmp(h, host)!=0 ||
+            json_object_get(json_object_get(response, "__md_iev__"), "cc_answered_by")) {
+        char *s = json_dumps(response, JSON_COMPACT);
+        ret = fail(gobj, what, s);
+        gbmem_free(s);
+    }
+    JSON_DECREF(response)
+    return ret;
+}
+
+/***************************************************************************
+ *  57. The dispatch answer of a request that this control center sends to
+ *      an agent says where it went: its `data` is {agent_id, id, host},
+ *      the agent_id as the client gave it (a hostname or a uuid), and the
+ *      node uuid and the host of the session it went to, the ones that
+ *      `cc_answered_by` gives in its answers. For command-agent,
+ *      stats-agent, info-machine and watch-scenario. A dispatch that
+ *      sends nothing has no data. A client learns from it which node a
+ *      name reaches: up to 7.32.13 gui_agent learned it from the lines of
+ *      list-agents, where a node writes its own role, and a node that
+ *      wrote "HOSTNAME:'<another>'" there was taken for the other.
+ ***************************************************************************/
+PRIVATE int test_sent_to(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+    const char *uuid_a = "uuid-" AGENT_HOST;
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
+    json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
+    ret += check_sent_to(gobj, gobj_command(priv->cc, "command-agent", kw, client),
+        AGENT_HOST, uuid_a, AGENT_HOST, "command-agent by hostname says the node it went to");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "agent_id", json_string(uuid_a));
+    json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
+    ret += check_sent_to(gobj, gobj_command(priv->cc, "command-agent", kw, client),
+        uuid_a, uuid_a, AGENT_HOST, "command-agent by uuid says the node it went to");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
+    json_object_set_new(kw, "stats2agent", json_string("stats-yuno"));
+    ret += check_sent_to(gobj, gobj_command(priv->cc, "stats-agent", kw, client),
+        AGENT_HOST, uuid_a, AGENT_HOST, "stats-agent says the node it went to");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
+    ret += check_sent_to(gobj, gobj_command(priv->cc, "info-machine", kw, client),
+        AGENT_HOST, uuid_a, AGENT_HOST, "info-machine says the node it went to");
+
+    kw = viewer_kw(client);
+    json_object_set_new(kw, "scenario_id", json_string("scn"));
+    json_object_set_new(kw, "node", json_string(AGENT_HOST));
+    ret += check_sent_to(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
+        AGENT_HOST, uuid_a, AGENT_HOST, "watch-scenario says the node it went to");
+
+    json_t *sent = take_received(priv->agent_wire);
+    if(json_array_size(sent) != 5) {
+        char detail[64];
+        snprintf(detail, sizeof(detail), "%d requests, expected 5", (int)json_array_size(sent));
+        ret += fail(gobj, "each dispatch reached the agent", detail);
+    }
+    JSON_DECREF(sent)
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "agent_id", json_string("nobody-57"));
+    json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
+    json_t *response = gobj_command(priv->cc, "command-agent", kw, client);
+    if(kw_get_int(gobj, response, "result", -99, KW_WILD_NUMBER) != -1 ||
+            !json_is_null(json_object_get(response, "data"))) {
+        char *s = json_dumps(response, JSON_COMPACT);
+        ret += fail(gobj, "a dispatch to no node says no node", s? s : "no answer");
+        if(s) {
+            gbmem_free(s);
+        }
+    }
+    JSON_DECREF(response)
+
+    count_received(client, EV_MT_COMMAND_ANSWER, 0);
+    return ret;
 }
 
 /*  The line the agent got, compared; the request is taken  */
@@ -7709,6 +7819,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_streams_of_another_agent(gobj, client1);
     result += test_console_requests_bounded(gobj);
     result += test_answered_by(gobj);
+    result += test_sent_to(gobj, client1);
     result += test_client_that_does_not_take(gobj, client2);
     result += test_client_that_holds_bytes(gobj, client2);
     result += test_answer_to_local_requesters(gobj, client1);

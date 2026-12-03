@@ -628,6 +628,18 @@ still reported and fails the test.
     center (a `C_IEVENT_CLI` service) gets A's answer with A's stamp. Up
     to 7.32.13 nothing said which node answered, and the stamp that the
     agent wrote reached the client as it was.
+57. The dispatch answer of a request that the control center sends to an
+    agent tells where the request went. Its `data` is `agent_id` (as the
+    client gave it), `id` (the node uuid) and `host` (the host of the card
+    of the session), and its `__md_iev__` has no `cc_answered_by`. The
+    test asks `node1` by its hostname and by its uuid with `command-agent`,
+    and by its hostname with `stats-agent`, `info-machine` and
+    `watch-scenario`. Each dispatch answer has `id` `uuid-node1` and
+    `host` `node1`, and the agent gets 5 requests. A `command-agent` to a
+    name of no node answers -1 with no `data`. Up to 7.32.13 the dispatch
+    answer had no `data`. The only place for a client to learn which node
+    a hostname names was the text lines of `list-agents`, where a node
+    writes its own role.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

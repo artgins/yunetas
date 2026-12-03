@@ -102,7 +102,15 @@
  *  What it relays of an agent, to a web client or to a link, says which
  *  node gave it: `cc_answered_by` in its __md_iev__, the uuid and the host
  *  of the card of that agent's session, written here over whatever the
- *  agent wrote (stamp_answering_agent()).
+ *  agent wrote (stamp_answering_agent()). So an answer with no
+ *  `cc_answered_by` is this control center's own. And the dispatch answer
+ *  of a request it sends to an agent (command-agent, stats-agent,
+ *  info-machine, watch-scenario: "Command sent to 1 nodes") says where the
+ *  request went: its `data` is {agent_id, id, host}, the agent_id as the
+ *  client gave it and the node uuid and the host of the session it went to
+ *  (sent_to_node()). A client learns from it which node a name reaches,
+ *  as find_agent_channel() decided it, and takes for that name only the
+ *  answers stamped with that uuid.
  *
  *  Users are NOT kept here: who may use this yuno is its C_AUTHZ's store.
  *
@@ -623,6 +631,7 @@ PRIVATE hgobj requester_of_answer(
 );
 PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj requester);
 PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel);
+PRIVATE json_t *sent_to_node(hgobj gobj, const char *agent_id, hgobj agent_srv);
 PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE void say_pending_drops(hgobj gobj, const char *when, BOOL only_ended);
 PRIVATE void arm_drops_timer(hgobj gobj);
@@ -1966,7 +1975,7 @@ PRIVATE json_t *forward_to_agent(hgobj gobj, json_t *kw, hgobj src)
         some?0:-1,
         some? json_sprintf("Command sent to %d nodes", some) : say_why_no_agent(gobj, agent_id),
         0,
-        0,
+        some? sent_to_node(gobj, agent_id, child) : 0,
         kw  // owned
     );
 }
@@ -2082,7 +2091,7 @@ PRIVATE json_t *cmd_stats_agent(hgobj gobj, const char *cmd, json_t *kw_, hgobj 
         some?0:-1,
         some? json_sprintf("Stats sent to %d nodes", some) : say_why_no_agent(gobj, agent_id),
         0,
-        0,
+        some? sent_to_node(gobj, agent_id, child) : 0,
         kw  // owned
     );
 }
@@ -7823,10 +7832,17 @@ PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
  *  several nodes takes an answer as the one of the node it asked only when
  *  this says so. Up to 7.32.13 nothing said it, and a node that answered
  *  in the route of the request of another node was taken for it.
+ *  Every frame relayed gets one: an answer with none is this control
+ *  center's own, so a channel with no card (never, in session) gets a
+ *  stamp of no node (`id` ""), never none.
  ***************************************************************************/
 PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel)
 {
     json_t *jn_md = json_object_get(kw, "__md_iev__");
+    if(!json_is_object(jn_md)) {
+        jn_md = json_object();
+        json_object_set_new(kw, "__md_iev__", jn_md);
+    }
     json_t *card = NULL;
     for(hgobj child = agent_channel? gobj_first_child(agent_channel) : 0;
             child;
@@ -7836,23 +7852,50 @@ PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel)
             break;
         }
     }
-    if(!json_is_object(jn_md) || !json_is_object(card)) {
+    if(!json_is_object(card)) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "what an agent sends back has no route, or its channel no card: not stamped",
+            "msg",          "%s", "what an agent sends back has no card in its channel: stamped as of no node",
             "channel",      "%s", agent_channel? gobj_short_name(agent_channel) : "",
             NULL
         );
-        if(json_is_object(jn_md)) {
-            json_object_del(jn_md, "cc_answered_by");   // never what the agent wrote
-        }
-        return;
     }
     json_object_set_new(jn_md, "cc_answered_by", json_pack("{s:s, s:s}",
         "id", card_str(card, "id"),
         "host", card_host(card)
     ));
+}
+
+/***************************************************************************
+ *  The `data` of the dispatch answer of a request sent to the agent of
+ *  `agent_srv` (its C_IEVENT_SRV in session), yours: {agent_id, id, host},
+ *  the agent_id as the client gave it, and the node uuid and the host of
+ *  that session's identity card, as `cc_answered_by` says them in the
+ *  answers of the request. A client learns from it which node the name it
+ *  sends reaches, as find_agent_channel() decided it (the lines of
+ *  list-agents carry what the agents write: no name can be learned there).
+ *  The dispatch answer goes back before anything the agent sends, and it
+ *  carries no `cc_answered_by`: an answer of an agent that looks like it
+ *  carries one.
+ ***************************************************************************/
+PRIVATE json_t *sent_to_node(hgobj gobj, const char *agent_id, hgobj agent_srv)
+{
+    json_t *card = agent_srv? gobj_read_json_attr(agent_srv, "identity_card") : NULL;
+    if(!json_is_object(card)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "the session a request was sent to has no card: its dispatch names no node",
+            "agent_id",     "%s", agent_id? agent_id : "",
+            NULL
+        );
+    }
+    return json_pack("{s:s, s:s, s:s}",
+        "agent_id", agent_id? agent_id : "",
+        "id", card_str(card, "id"),
+        "host", card_host(card)
+    );
 }
 
 /***************************************************************************
