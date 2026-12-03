@@ -554,7 +554,7 @@ status when a person opens or refreshes a view, not in a loop on a timer.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `tag` | string | `build-package` only: the tag to build. Digits and dots, as `7.32.10`. |
+| `tag` | string | `build-package` only: the tag to build. Digits and dots, as `7.32.10`. It is the version of `agent22` or a newer one (see below). |
 | `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). |
 | `lines` | integer | `build-package-status` only: the lines of the end of the log, 1 to 1000 (default 40). The answer gives 16 KB of log at most. |
 
@@ -570,13 +570,37 @@ job, with a reason:
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
 | 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
 
-The job builds any tag of the repository, whatever `main` is at: an older
-tag too, with its own external libraries. It leaves the tree at the tag,
-with a detached HEAD. To work on the node again, run
+The job builds a tag of the repository, whatever `main` is at. It leaves
+the tree at the tag, with a detached HEAD. To work on the node again, run
 `git checkout main && git pull --recurse-submodules` there. Up to 7.32.11
 the job pulled `main`, and `main` had to be exactly at the tag. So any
 later commit, a documentation one too, stopped the job with
 `main-not-at-tag`.
+
+The tag that the job builds is the version that the node runs after its
+next restart. The build writes the agents in `/yuneta/agent`, and the
+external libraries of the tag install their web server (nginx, openresty)
+in `/yuneta/bin`. So `build-package` refuses a tag older than the version of
+the `agent22` that answers, with the reason `older-tag`, before the job
+starts. A tag equal to that version, or newer, builds:
+
+```bash
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="build-package tag=7.32.9"'
+```
+
+```json
+{
+    "result": -1,
+    "comment": "yuneta_agent22^node1: tag 7.32.9 is older than this agent22 (7.32.13): build-package takes the node to the version of agent22 or a newer one, never back",
+    "data": {"reason": "older-tag", "tag": "7.32.9", "running_version": "7.32.13"}
+}
+```
+
+The versions are compared number by number: `7.32.10` is newer than
+`7.32.9`. Up to 7.32.13 the job built any tag, an older one too, and the
+node went back to the agents and the web server of that tag at its next
+restart.
 
 `build-package-status` gives the last job. This is a job that ended well:
 
@@ -636,7 +660,8 @@ builds with 4 jobs.
 
 `build-package` refuses before the job starts, with these reasons:
 `development-machine`, `package-node`, `bad-tag` (a tag that is not digits
-and dots), `bad-parameter` (`jobs` out of range), and `busy` (a job runs).
+and dots), `older-tag` (a tag older than `agent22`), `bad-parameter` (`jobs`
+out of range), and `busy` (a job runs).
 While a job runs, `upgrade-agent` refuses with `busy` too: both write the
 main agent on disk.
 
@@ -666,6 +691,7 @@ change. A program reads `data.reason`:
 | `not-a-package` | `read-built-package` | The file is not one that `list-built-packages` gives. |
 | `read-failed` | `read-built-package` | The node cannot read the file. The log of `agent22` says why. |
 | `bad-tag` | `build-package` | The tag is not digits and dots. |
+| `older-tag` | `build-package` | The tag is older than the version of `agent22`. The data also has `tag` and `running_version`. |
 | `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
 | `busy` | `read-built-package` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
 | `launch-failed` | `build-package` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
@@ -702,7 +728,7 @@ deploys the nodes:
 | `agent22-install-package` | `install-package` (also `install-package-status`) | 7.32.5 |
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
-| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`) | 7.32.10 |
+| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
 
 A role grants nothing until a user is linked to it. The user belongs to the
 node, so the json file of the main agent names it:

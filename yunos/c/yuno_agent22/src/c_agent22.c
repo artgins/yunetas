@@ -223,7 +223,7 @@ SDATA_END()
 };
 PRIVATE sdata_desc_t pm_build_package[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.12: the job checks it out (a detached HEAD), whatever main is at"),
+SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.12: the version of this agent22 or a newer one. The job checks it out (a detached HEAD), whatever main is at"),
 SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256. 0: build_jobs of this agent22, or the default of yunetas"),
 SDATA_END()
 };
@@ -249,7 +249,7 @@ SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,              
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
-SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the external libraries when they changed, yunetas package, the registered projects. Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
+SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
 SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, and the end of its log"),
 
 SDATA_END()
@@ -297,7 +297,7 @@ SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, and to see how it went. Equivalent to root: the package is the one of the url and sha256 given, and its scripts run as root"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
-SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). The job runs as the owner of the agents: it pulls main, builds the external libraries, the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
+SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
 SDATA_END()
 };
 
@@ -1986,6 +1986,12 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
  *  with a reason in the data, on a development machine, on a node of
  *  packages, and while a job runs. So this answers at once:
  *  build-package-status says how it goes.
+ *  A tag is the version the node runs after its next restart (the agents,
+ *  and the web server of /yuneta/bin, that the external libraries of the
+ *  tag install), so a tag older than this agent22 (YUNETA_VERSION) is
+ *  refused, `older-tag`: build-package takes a node up or keeps it, never
+ *  back. Up to 7.32.13 any tag of the repository was built, an older one
+ *  too, and the node went back to its agents and its web server.
  ***************************************************************************/
 PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -2018,6 +2024,24 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
             json_sprintf(
                 "%s: '%.64s' is no release tag: digits and dots, as 7.32.10",
                 gobj_yuno_role_plus_name(), tag
+            ),
+            kw  // owned
+        );
+    }
+    if(version_cmp(tag, YUNETA_VERSION) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: tag %s is older than this agent22 (%s): build-package takes the node "
+                "to the version of agent22 or a newer one, never back",
+                gobj_yuno_role_plus_name(), tag, YUNETA_VERSION
+            ),
+            0,
+            json_pack("{s:s, s:s, s:s}",
+                "reason", "older-tag",
+                "tag", tag,
+                "running_version", YUNETA_VERSION
             ),
             kw  // owned
         );

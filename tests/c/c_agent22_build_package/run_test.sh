@@ -10,7 +10,8 @@
 #     1. Before any job, build-package-status says idle. A tag that is not
 #        digits and dots (none, "7..32", "v7.32.10") is refused (bad-tag),
 #        and so are jobs=300 and lines=0 (bad-parameter).
-#     2. build-package tag=7.32.10 starts the job as a daemon (`/bin/bash
+#     2. build-package tag=TAG_NEXT (a version newer than this agent22)
+#        starts the job as a daemon (`/bin/bash
 #        /yuneta/agent/build-package/job.sh`: no data of the operator in
 #        its command line) and answers at once with its job_id and pid. While it runs, build-package and
 #        upgrade-agent are refused (busy), and build-package-status says
@@ -24,8 +25,9 @@
 #        dirty-tree, config-not-release, step-failed (the package step); a
 #        job that says running, with no lock and no process, is job-lost.
 #        A commit on main after the tag does not stop a job (done, at the
-#        tag), and an older tag builds too (7.32.9, with its external
-#        libraries, 1.0, built again).
+#        tag). A tag older than this agent22 (TAG_OLD) is refused before
+#        any job (older-tag), and the tag of its own version (TAG_BASE)
+#        builds, with its external libraries (1.0) built again.
 #     4. The refusals of read-built-package carry their reason
 #        (not-a-package, bad-parameter). An operator with the role
 #        agent22-read-built-packages has no permission to build-package
@@ -73,8 +75,19 @@ if grep -aq "__asan_init" "$AGENT"; then
 fi
 export VMEM_LIMIT
 
+#
+#   The tags of the repository of the sandbox: TAG_BASE is the version of
+#   this agent22, TAG_OLD an older one (refused) and TAG_NEXT a newer one
+#
+RUNNING=$("$AGENT" --version 2>/dev/null | awk 'NR == 1 {print $2}')
+[[ "$RUNNING" =~ ^[0-9]+(\.[0-9]+)*$ ]] || skip "cannot read the version of '$AGENT' (--version)"
+TAG_BASE=$RUNNING
+TAG_NEXT=$(echo "$RUNNING" | awk -F. -v OFS=. '{$NF = $NF + 1; print}')
+TAG_OLD="1.0.0"
+export TAG_OLD TAG_BASE TAG_NEXT
+
 SRC=/yuneta/development/yunetas
-PKG="yuneta-agent-7.32.10-1-amd64-testos-1.0.deb"
+PKG="yuneta-agent-$TAG_NEXT-1-amd64-testos-1.0.deb"
 STATUS=/yuneta/agent/build-package/status
 WAIT_JOB="SH for i in \$(seq 1 200); do grep -qx state=running $STATUS || break; sleep 0.1; done"
 
@@ -92,7 +105,8 @@ printf 'NAME="Test OS"\nID=testos\nVERSION_ID="1.0"\nPRETTY_NAME="Test OS 1.0"\n
 MACHINE=$(uname -m | tr _ -)
 printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK/hosts"
 
-#   yunetas: `package` makes the package of 7.32.10 with its .sha256
+#   yunetas: `package` makes the package of the YUNETA_VERSION of the
+#   tree, with its .sha256
 #   (after /yuneta/package-secs seconds; it fails while
 #   /yuneta/package-fails is there), and writes the command line of the
 #   job that runs it in /yuneta/job.cmdline; `build` builds nothing
@@ -203,52 +217,53 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA build-package' \
     'DATA build-package tag=7..32' \
     'DATA build-package tag=v7.32.10' \
-    'DATA build-package tag=7.32.10 jobs=300' \
+    "DATA build-package tag=$TAG_NEXT jobs=300" \
     'DATA build-package-status lines=0' \
-    'DATA build-package tag=7.32.10' \
-    'DATA build-package tag=7.32.10 jobs=4' \
+    "DATA build-package tag=$TAG_NEXT" \
+    "DATA build-package tag=$TAG_NEXT jobs=4" \
     'DATA upgrade-agent' \
     'DATA build-package-status lines=11' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=60' \
     'DATA list-built-packages' \
-    "SH test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '7.32.10^{commit}')\" && ! git -C $SRC symbolic-ref -q HEAD" \
+    "SH test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '$TAG_NEXT^{commit}')\" && ! git -C $SRC symbolic-ref -q HEAD" \
     "SH grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt" \
     'SH rm /yuneta/package-secs' \
-    'DATA build-package tag=9.9.9' \
+    'DATA build-package tag=999.9.9' \
     "$WAIT_JOB" \
     'DATA build-package-status lines=12' \
     "SH touch $SRC/stray" \
-    'DATA build-package tag=7.32.10 jobs=5' \
+    "DATA build-package tag=$TAG_NEXT jobs=5" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=13' \
     "SH rm $SRC/stray && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
-    'DATA build-package tag=7.32.10 jobs=6' \
+    "DATA build-package tag=$TAG_NEXT jobs=6" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=14' \
     "SH echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
-    'DATA build-package tag=7.32.10 jobs=7' \
+    "DATA build-package tag=$TAG_NEXT jobs=7" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=15' \
     "SH cp /yuneta/release.config $SRC/.config && touch /yuneta/package-fails" \
-    'DATA build-package tag=7.32.10 jobs=8' \
+    "DATA build-package tag=$TAG_NEXT jobs=8" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=16' \
     "SH rm /yuneta/package-fails" \
-    'DATA build-package tag=7.32.9 jobs=9' \
+    "DATA build-package tag=$TAG_OLD jobs=9" \
+    "DATA build-package tag=$TAG_BASE jobs=9" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=17' \
-    "SH grep -qx 1.0 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt && test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '7.32.9^{commit}')\"" \
-    "SH printf 'job_id=20260101T000000Z\\ntag=7.32.10\\njobs=0\\nstate=running\\nstep=2\\nstep_name=git\\nreason=\\nexit_code=\\nstarted_at=2026-01-01T00:00:00Z\\nended_at=\\npackage=\\n' > $STATUS" \
+    "SH grep -qx 1.0 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt && test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '$TAG_BASE^{commit}')\"" \
+    "SH printf 'job_id=20260101T000000Z\\ntag=$TAG_NEXT\\njobs=0\\nstate=running\\nstep=2\\nstep_name=git\\nreason=\\nexit_code=\\nstarted_at=2026-01-01T00:00:00Z\\nended_at=\\npackage=\\n' > $STATUS" \
     'DATA build-package-status lines=18' \
     'DATA read-built-package file=nothere.deb' \
     "DATA read-built-package file=$PKG length=0" \
     "ASSERTION_KEY $WORK/as.key" \
-    'DATA AS reader@sandbox.test build-package tag=7.32.10' \
+    "DATA AS reader@sandbox.test build-package tag=$TAG_NEXT" \
     'DATA AS builder@sandbox.test build-package-status lines=19' \
     'DATA AS builder@sandbox.test list-built-packages' \
     "SH rm -rf $SRC/kernel" \
-    'DATA build-package tag=7.32.10 jobs=10' \
+    "DATA build-package tag=$TAG_NEXT jobs=10" \
     'DATA build-package-status lines=20' \
     'DATA upgrade-agent content64=AA' \
     'help'
@@ -259,7 +274,7 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
 timeout 120 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WORK" development \
     'DATA list-built-packages' \
     'DATA read-built-package file=x.deb' \
-    'DATA build-package tag=7.32.10' \
+    "DATA build-package tag=$TAG_NEXT" \
     'DATA build-package-status' \
     'help'
 
@@ -310,15 +325,15 @@ data_has "build-package-status lines=10" "d == {'state': 'idle'}"
 refused "build-package" bad-tag
 refused "build-package tag=7..32" bad-tag
 refused "build-package tag=v7.32.10" bad-tag
-refused "build-package tag=7.32.10 jobs=300" bad-parameter
+refused "build-package tag=$TAG_NEXT jobs=300" bad-parameter
 refused "build-package-status lines=0" bad-parameter
 #   2. the job
-[ "$(result_of "build-package tag=7.32.10")" = "0" ] || fail "build-package tag=7.32.10 did not start"
-data_has "build-package tag=7.32.10" "d['state'] == 'running' and d['tag'] == '7.32.10' and d['jobs'] == 3 and d['pid'] > 0"
-JOB_ID=$(data_of "build-package tag=7.32.10" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["job_id"])')
+[ "$(result_of "build-package tag=$TAG_NEXT")" = "0" ] || fail "build-package tag=$TAG_NEXT did not start"
+data_has "build-package tag=$TAG_NEXT" "d['state'] == 'running' and d['tag'] == '$TAG_NEXT' and d['jobs'] == 3 and d['pid'] > 0"
+JOB_ID=$(data_of "build-package tag=$TAG_NEXT" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["job_id"])')
 [ "$(head -1 "$WORK/job-source.cmdline" 2>/dev/null)" = "/bin/bash /yuneta/agent/build-package/job.sh " ] ||
     fail "the job does not run as '/bin/bash /yuneta/agent/build-package/job.sh', with nothing of the operator in its command line"
-refused "build-package tag=7.32.10 jobs=4" busy
+refused "build-package tag=$TAG_NEXT jobs=4" busy
 refused "upgrade-agent" busy
 data_has "build-package-status lines=11" "d['state'] == 'running' and d['step'] == 5 and d['step_name'] == 'package'"
 data_has "build-package-status lines=60" "d['state'] == 'done' and d['step'] == 6 and d['step_name'] == 'projects' and d['exit_code'] == 0 and d['file'] == '$PKG' and d['job_id'] == '$JOB_ID'"
@@ -328,9 +343,9 @@ STATUS_PKG=$(data_of "build-package-status lines=60" | python3 -I -c 'import jso
 LIST_PKG=$(data_of "list-built-packages" | python3 -I -c 'import json, sys; d = json.load(sys.stdin)[0]; print(d["size"], d["mtime"], d["sha256"])')
 [ -n "$STATUS_PKG" ] && [ "$STATUS_PKG" = "$LIST_PKG" ] || fail "the status does not give the package as list-built-packages does"
 grep -q "^SH 'grep -qx 1.1 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt': exit 0$" "$OUT" ||
-    fail "the external libraries of 7.32.10 (1.1) were not built"
-grep "^SH 'test " "$OUT" | grep -F "7.32.10^{commit}" | grep -q ": exit 0$" ||
-    fail "the job did not leave the tree at the tag 7.32.10 with a detached HEAD"
+    fail "the external libraries of $TAG_NEXT (1.1) were not built"
+grep "^SH 'test " "$OUT" | grep -F "$TAG_NEXT^{commit}" | grep -q ": exit 0$" ||
+    fail "the job did not leave the tree at the tag $TAG_NEXT with a detached HEAD"
 grep -qx "package -y -j 3" "$WORK/yunetas-source.calls" || fail "yunetas package did not run with -j 3 (build_jobs)"
 grep -qx "build proj1 proj2 -j 3" "$WORK/yunetas-source.calls" || fail "the registered projects were not built, in order, with -j 3"
 #   3. the failures
@@ -340,19 +355,21 @@ data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
 data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 8"
-data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-7.32.9-1-amd64-testos-1.0.deb'"
-grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "7.32.9^{commit}" | grep -q ": exit 0$" ||
-    fail "the job of the tag 7.32.9 did not leave the tree at 7.32.9 with its external libraries (1.0)"
+refused "build-package tag=$TAG_OLD jobs=9" older-tag
+data_has "build-package tag=$TAG_OLD jobs=9" "d.get('running_version') == '$TAG_BASE'"
+data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-$TAG_BASE-1-amd64-testos-1.0.deb' and d['tag'] == '$TAG_BASE'"
+grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "$TAG_BASE^{commit}" | grep -q ": exit 0$" ||
+    fail "the job of the tag $TAG_BASE (the version of this agent22) did not leave the tree at $TAG_BASE with its external libraries (1.0)"
 ended "build-package-status lines=18" failed job-lost 2
 #   4. reasons of read-built-package, the permission
 refused "read-built-package file=nothere.deb" not-a-package
 refused "read-built-package file=$PKG length=0" bad-parameter
-refused "AS reader@sandbox.test build-package tag=7.32.10" no-permission
+refused "AS reader@sandbox.test build-package tag=$TAG_NEXT" no-permission
 [ "$(result_of "AS builder@sandbox.test build-package-status lines=19")" = "0" ] ||
     fail "build-package-status of an operator with agent22-build-packages did not run"
 refused "AS builder@sandbox.test list-built-packages" no-permission
 #   5. a node of packages
-refused "build-package tag=7.32.10 jobs=10" package-node
+refused "build-package tag=$TAG_NEXT jobs=10" package-node
 refused "build-package-status lines=20" package-node
 refused "upgrade-agent content64=AA" package-node
 grep -q "^LINE 'help': \[\[\"EV_MT_COMMAND_ANSWER\", 0, null\]\]$" "$OUT" || fail "the help at the end was not answered"
@@ -364,7 +381,7 @@ grep -q "^control center exit code 0$" "$OUT" || fail "phase 2: the link to the 
 grep -q "^CARD development_machine true$" "$OUT" || fail "the card of a development machine does not say so"
 refused "list-built-packages" development-machine
 refused "read-built-package file=x.deb" development-machine
-refused "build-package tag=7.32.10" development-machine
+refused "build-package tag=$TAG_NEXT" development-machine
 refused "build-package-status" development-machine
 grep -q "^agent exit code 0$" "$OUT" || fail "phase 2: the agent did not end in order (it died?)"
 
@@ -380,5 +397,5 @@ if [ $failed -ne 0 ]; then
     done
     exit 1
 fi
-echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job checks out the tag (a detached HEAD, whatever main is at), builds the external libraries that changed, the package and the registered projects; each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
+echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job checks out the tag (a detached HEAD, whatever main is at), builds the external libraries that changed, the package and the registered projects; a tag older than this agent22 is refused (older-tag); each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
 exit 0

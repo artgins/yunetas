@@ -7,11 +7,14 @@
 #   agent22.
 #
 #   Phase "source": a node that builds from source with a real git
-#   repository: origin (a bare repository) has the tags 7.32.9 and 7.32.10,
-#   and the sources are a clone of it at 7.32.9. The tag 7.32.10 moves the
-#   VERSION of configure-libs.sh (1.0 to 1.1). The fake yunetas makes a
-#   package of the target testos-1.0 with its .sha256 and builds nothing
-#   else; the fake alldefconfig writes the release configuration.
+#   repository: origin (a bare repository) has the tags TAG_OLD and
+#   TAG_BASE on its first commit and TAG_NEXT on the second (run_test.sh
+#   exports them: TAG_BASE is the version of the agent22 that runs, TAG_OLD
+#   an older one, TAG_NEXT a newer one), and the sources are a clone of it
+#   at TAG_BASE. TAG_NEXT moves the VERSION of configure-libs.sh (1.0 to
+#   1.1). The fake yunetas makes a package of the target testos-1.0 with
+#   its .sha256 and builds nothing else; the fake alldefconfig writes the
+#   release configuration.
 #
 #   Phase "development": the same node marked as a development machine
 #   (Agent22.development_machine), with no repository.
@@ -60,16 +63,16 @@ if [ "$PHASE" = source ]; then
     printf '#!/bin/bash\necho extrae\n' > kernel/c/linux-ext-libs/extrae.sh
     chmod +x kernel/c/linux-ext-libs/extrae.sh
     write_configure 1.0
-    echo "YUNETA_VERSION=7.32.9" > YUNETA_VERSION
-    $G add -A && $G commit -qm 7.32.9 && $G tag 7.32.9 || exit 1
+    echo "YUNETA_VERSION=$TAG_BASE" > YUNETA_VERSION
+    $G add -A && $G commit -qm "$TAG_BASE" && $G tag "$TAG_BASE" && $G tag "$TAG_OLD" || exit 1
     $G init -q --bare /yuneta/origin.git || exit 1
     $G remote add origin /yuneta/origin.git && $G push -q origin main --tags || exit 1
     $G clone -q /yuneta/origin.git $SRC || exit 1
     cp /yuneta/release.config $SRC/.config
     echo 1.0 > $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt
     write_configure 1.1
-    echo "YUNETA_VERSION=7.32.10" > YUNETA_VERSION
-    $G commit -qam 7.32.10 && $G tag 7.32.10 && $G push -q origin main --tags || exit 1
+    echo "YUNETA_VERSION=$TAG_NEXT" > YUNETA_VERSION
+    $G commit -qam "$TAG_NEXT" && $G tag "$TAG_NEXT" && $G push -q origin main --tags || exit 1
     printf '{"projects": [{"name": "proj1", "path": "/x"}, {"name": "proj2", "path": "/y"}]}\n' \
         > /yuneta/.yuneta/projects.json
     echo 8 > /yuneta/package-secs

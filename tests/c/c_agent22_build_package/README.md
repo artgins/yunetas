@@ -13,10 +13,12 @@ and pid namespaces of its own:
 
 - A tmpfs on `/yuneta`, and the passwd, group, hosts and os-release of the
   test (`ID=testos`, `VERSION_ID="1.0"`).
-- A real git repository. `origin` is a bare repository with the tags
-  `7.32.9` and `7.32.10`, and the sources are a clone of it at `7.32.9`.
-  The tag `7.32.10` changes the `VERSION` of `configure-libs.sh` from 1.0
-  to 1.1.
+- A real git repository. `origin` is a bare repository with three tags,
+  made from the version of the `agent22` under test (`--version`, say
+  7.32.13): `TAG_BASE` is that version, `TAG_OLD` (`1.0.0`) is older, and
+  `TAG_NEXT` (7.32.14) is newer. `TAG_OLD` and `TAG_BASE` are on the first
+  commit, and the sources are a clone of it at `TAG_BASE`. `TAG_NEXT`
+  changes the `VERSION` of `configure-libs.sh` from 1.0 to 1.1.
 - A fake `yunetas`. Its `package` makes a package of the target
   `testos-1.0` with its `.sha256`, and writes the command line of the job
   that runs it. Its `build` builds nothing. A fake `alldefconfig` writes
@@ -32,7 +34,7 @@ node is a development machine (`"Agent22.development_machine": true`).
    refused with the reason `bad-tag`: no tag, `tag=7..32`,
    `tag=v7.32.10`. These lines are refused with `bad-parameter`:
    `jobs=300`, and `lines=0` of the status.
-2. `build-package tag=7.32.10` starts the job as a daemon and answers at
+2. `build-package tag=TAG_NEXT` starts the job as a daemon and answers at
    once, with its `job_id` and its `pid`. The command line of the job is
    `/bin/bash /yuneta/agent/build-package/job.sh`: nothing that the
    operator gave. While the job runs:
@@ -48,15 +50,20 @@ node is a development machine (`"Agent22.development_machine": true`).
 
    | Case | Reason | Step |
    |------|--------|------|
-   | `tag=9.9.9` | `unknown-tag` | 2 |
+   | `tag=999.9.9` | `unknown-tag` | 2 |
    | an untracked file in the tree | `dirty-tree` | 1 |
    | a `.config` that is not the release one | `config-not-release` | 3 |
    | `yunetas package` fails | `step-failed`, `exit_code` 1 | 5 |
    | a status that says `running`, with no lock and no process | `job-lost` | 2 |
 
-   A commit on main after the tag does not stop a job: `tag=7.32.10` ends
-   `done`, at the tag. An older tag builds too: `tag=7.32.9` ends `done`,
-   with the tree at 7.32.9 and its external libraries (1.0) built again.
+   A commit on main after the tag does not stop a job: `tag=TAG_NEXT` ends
+   `done`, at the tag. A tag older than `agent22` is refused before any job
+   starts: `tag=TAG_OLD` answers -1 with the reason `older-tag` and the
+   `running_version` of `agent22`. The tag of its own version builds:
+   `tag=TAG_BASE` ends `done`, with the tree at `TAG_BASE` and its external
+   libraries (1.0) built again. Up to 7.32.13 an older tag built too, and
+   the node went back to the agents and the web server of that tag at its
+   next restart.
 
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for
