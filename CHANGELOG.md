@@ -80,8 +80,9 @@
   writes `cc_answered_by` (`id`, the node uuid, and `host`) in the
   `__md_iev__` of each answer and each stream of an agent, to a web client or
   to a link, over any value that the agent wrote there. The control center's
-  own answers carry none. A client that asks several nodes compares it with
-  the node that it asked. Up to 7.32.13 an answer did not say which node gave
+  own answers carry none. A client that asks several nodes asks each one by
+  its uuid and compares `cc_answered_by.id` with it. `host` is what the agent
+  writes in its own identity card, for information only. Up to 7.32.13 an answer did not say which node gave
   it, so a compromised node was able to answer in the route of a request to
   another node. Test: case 56 of `test_c_controlcenter_scenarios`. Docs:
   "Which node answered" on the control center page.
@@ -102,11 +103,27 @@
     - A run keeps at most `max_vhosts` vhost names (a new attribute, 10000
       by default). A request for a new name past the cap is added to
       `other_vhosts` (`past_cap` counts it) and said in `truncated`.
+    - A run keeps at most `max_visitors` visitors (a new attribute, 5000 by
+      default), and as many pairs of a vhost and a visitor across all the
+      vhosts. A fetch past the cap adds to `visitors.past_cap`, `truncated`
+      says `visitors` or `visitors_by_vhost`, and the mail says "at least N
+      visitors".
+    - The default of `max_distinct_keys` is 50000 (it was 200000). A node
+      that sets it in its configuration keeps its value.
+    - The maps and the record of a run are freed when the run ends.
 
-  Up to 7.32.13 a key kept 4095 bytes, a map kept 200000 keys, and the
-  record kept every vhost name that anybody can invent with a Host header
-  for 400 days. On a synthetic attack day, the peak memory of the run went
-  from 1178 MB to 309 MB and the stored record from 867 KB to 41 KB.
+  Up to 7.32.13 a key kept 4095 bytes, a map kept 200000 keys, a run kept
+  200000 visitors and up to 200000 per vhost, and the record kept every
+  vhost name that anybody can invent with a Host header, and a fingerprint
+  of each visitor, for 400 days. The peak of a run stayed reserved until the
+  next run. Measured on synthetic days:
+    - an attack of long lines: from 1178 MB to 309 MB, and the stored record
+      from 867 KB to 41 KB.
+    - 2 million lines from distinct addresses: from 701 MB to 67 MB, and the
+      record from 3 MB to 83 KB. After 30 such days, the next run went from
+      1142 MB to 47 MB.
+    - one address that fills every map with keys of 512 bytes: from 1134 MB
+      to 322 MB.
 - **agent22 refuses a `read-built-package` with the reason `busy`** while its
   link to the control center holds 8 MiB or more that are not sent. It
   refuses before it reads the file, with one WARNING a minute. Up to 7.32.13
@@ -152,11 +169,19 @@
 - **webstats: a Basic user with `[` no longer hides the lines of a scanner
   from the report.** The date of a line was taken from its first `[`. It is
   now taken from the last `[` before the first `"`. Up to 7.32.13.
-- **webstats: a log line longer than 64 KB no longer loses the lines after
-  it.** A single request with long headers makes such a line with the
-  default buffers of nginx. The reader logged three ERRORs with a stack and
-  lost the rest of its 256 KB chunk. It now skips the long line, across
-  chunks if needed. Up to 7.32.13.
+- **webstats reads log lines of up to 256 KB, and a longer line no longer
+  loses the lines after it.** With the default buffers of nginx, a request
+  with padded headers writes a line of about 120 KB. Up to 7.32.13 a line
+  longer than 64 KB was skipped, so such a scanner was missing from the
+  probes, the clients and the 404s. The reader also logged three ERRORs with
+  a stack and lost the rest of its 256 KB chunk. It now skips a line longer
+  than 256 KB, across chunks if needed, and counts it.
+- **webstats: the time of an error line is read only where a time is.** A
+  request with a newline (`%0A`) in its path writes a second error line that
+  the visitor controls. Up to 7.32.13 such a line lost its signature, with an
+  ERROR and a stack for each request. Now the line has its signature and no
+  time. A line whose signature cannot be kept is counted in `unparsed`, with
+  one WARNING per run.
 - **webstats: a line that is not UTF-8 is repaired and counted.** Each
   invalid byte becomes U+FFFD. Up to 7.32.13 the line was dropped with no
   word, and with it the probes of a scanner that sends overlong UTF-8. The
@@ -174,14 +199,36 @@
 - **`build-package` never runs more jobs than `build_jobs`**, or than the
   cores when it is 0. A bigger `jobs` is cut, and the answer says so. The job
   takes an `oom_score_adj` of 1000, so the kernel ends the build first when
-  the memory runs out. Up to 7.32.13 `jobs=256` went past `build_jobs`. This
-  came in 7.32.10.
+  the memory runs out. The external libraries take the same number: the job
+  sets `OMP_NUM_THREADS` to the jobs, and the `nproc` of `configure-libs.sh`
+  gives it. Up to 7.32.13 `jobs=256` went past `build_jobs`, and step 4
+  (`configure-libs.sh`) used every core. This came in 7.32.10.
 - **Each network step of the `build-package` job ends**: `git fetch`,
   `git submodule update` and `extrae.sh` last `build_net_timeout` seconds at
   most (a new attribute of agent22, 7200 by default, 0 for no limit). Past
   it, the job fails with `step-failed`. Up to 7.32.13 a step that hung held
   the job, and `build-package` and `upgrade-agent` answered `busy` with no
-  end. This came in 7.32.10.
+  end. `configure-libs.sh` also uses the network (`git submodule update`,
+  `pip install`). It compiles for an hour or more on a board, so no timeout
+  covers it. There, and in every step, git stops an HTTP(S) transfer that
+  moves less than 1000 bytes per second for 120 s
+  (`GIT_HTTP_LOW_SPEED_LIMIT`, `GIT_HTTP_LOW_SPEED_TIME`). pip keeps its own
+  limit of 15 s for each read. This came in 7.32.10.
+- **A `build-package` job that stopped in its git step no longer blocks the
+  next one.** A stop after the checkout left the submodules at their old
+  commits, and step 1 took that for a dirty tree: every next `build-package`
+  failed with `dirty-tree` until a person came to the node. Step 1 now skips
+  a submodule that only points at another commit (step 2 moves it to the
+  commit of the tag). It still refuses a changed or new file inside a
+  submodule. Up to 7.32.13. This came in 7.32.10. Test:
+  `test_c_agent22_build_package`.
+- **`gclass_create()` refuses a gclass with no table of attributes** (a
+  NULL `attrs_table`), with the ERROR "GClass without a table of
+  attributes", so the yuno stops at its registration. Up to 7.32.13 such a
+  gclass was registered, and the first `gobj_create()` of it crashed in
+  `gobj_sdata_create()`, far from the cause. A gclass with no attributes
+  passes a table that holds only `SDATA_END()`. Test:
+  `register_refused_gclass`.
 - **Project templates (`project`, `project_commercial`): the gui puts the
   Preferences page at `/preferences`**, a route with no menu entry. The
   account menu of the toolbar (the user icon, now a menu with "my profile"
@@ -191,7 +238,8 @@
   it.
 - **Docs.** The page of agent22 no longer says that a seeded role cannot be
   changed by command: an `update-node` of the store of users changes it, and
-  only its deletion and the cut of its seed links are refused. The API page
+  only its deletion and the cut of its seed links are refused, and its
+  example reads a seeded role with `ycommand -S treedb_authzs`. The API page
   of `node_collapsed_view()` says that a view shares the values of its node
   (the code comment called it a copy). The page of the ievent gate says that
   each frame of `EV_REMOTE_LOG` writes one log line. The CHANGELOG and the
