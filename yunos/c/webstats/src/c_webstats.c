@@ -296,6 +296,7 @@ SDATA (DTP_STRING,  "email_from",       SDF_RD,             "",         "Sender 
 SDATA (DTP_STRING,  "email_service",    SDF_RD,             "emailsender", "Service that sends the report"),
 SDATA (DTP_INTEGER, "top_n",            SDF_WR|SDF_PERSIST, "20",       "Rows per top table"),
 SDATA (DTP_INTEGER, "max_distinct_keys",SDF_RD,             "200000",   "Cap of keys per counter map"),
+SDATA (DTP_INTEGER, "max_vhosts",       SDF_RD,             "10000",    "Cap of vhost names of a run. The requests of a new name past it are added up in other_vhosts"),
 SDATA (DTP_INTEGER, "rotation_stall_minutes",SDF_WR|SDF_PERSIST,"120",  "A '<path>.1' newer than its '<path>' by more than this says the server never reopened. 0 disables the check"),
 SDATA (DTP_LIST,    "probe_patterns",   SDF_RD,             "[]",       "What counts as a probe. Empty: the same set as the fail2ban filter"),
 SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes of our own: not counted as clients, nor as visitors"),
@@ -415,6 +416,7 @@ typedef struct _PRIVATE_DATA {
     int32_t report_minute;
     int32_t top_n;
     int32_t max_distinct_keys;
+    int32_t max_vhosts;
     BOOL send_email;
 } PRIVATE_DATA;
 
@@ -457,6 +459,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(report_minute,         gobj_read_integer_attr)
     SET_PRIV(top_n,                 gobj_read_integer_attr)
     SET_PRIV(max_distinct_keys,     gobj_read_integer_attr)
+    SET_PRIV(max_vhosts,            gobj_read_integer_attr)
     SET_PRIV(topic_daily,           gobj_read_str_attr)
     SET_PRIV(send_email,            gobj_read_bool_attr)
 }
@@ -2005,11 +2008,23 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
 
     /*
      *  By vhost. This is what $host was added to the format for.
+     *
+     *  The names of a run are capped by max_vhosts, not by
+     *  max_distinct_keys: a name is the Host header, anybody can invent
+     *  one, and each one costs a latency histogram. No node serves 10000
+     *  real names. A request of a new name past the cap is not dropped:
+     *  it adds to other_vhosts, so the figures of the day still add up.
+     *  Up to 7.32.13 a run kept up to 200000 names, some 300 MB.
      */
     json_t *jn_vhost = json_object_get(priv->jn_vhosts, host);
     if(!jn_vhost) {
-        if((int32_t)json_object_size(priv->jn_vhosts) >= priv->max_distinct_keys) {
+        if((int32_t)json_object_size(priv->jn_vhosts) >= priv->max_vhosts) {
             note_truncated(gobj, "by_vhost");
+            json_t *jn_other = kw_get_dict(gobj, priv->jn_report, "other_vhosts", 0, KW_REQUIRED);
+            add_to_int(gobj, jn_other, "past_cap", 1);
+            add_to_int(gobj, jn_other, "requests", 1);
+            add_to_int(gobj, jn_other, "bytes", al.bytes);
+            add_to_int(gobj, kw_get_dict(gobj, jn_other, "status", 0, KW_REQUIRED), klass, 1);
         } else {
             jn_vhost = json_pack("{s:I, s:I, s:{}, s:o}",
                 "requests", (json_int_t)0,
@@ -3024,19 +3039,22 @@ PRIVATE void close_report(hgobj gobj)
     }
     JSON_DECREF(jn_ranked)
 
-    json_int_t other_names = 0;
-    json_int_t other_requests = 0;
-    json_int_t other_bytes = 0;
-    json_t *jn_other_status = json_object();
+    /*
+     *  other_vhosts already holds the requests of the names past
+     *  max_vhosts (accumulate_access_line()): the names beyond top_n add
+     *  to it.
+     */
+    json_t *jn_other = kw_get_dict(gobj, priv->jn_report, "other_vhosts", 0, KW_REQUIRED);
+    json_t *jn_other_status = kw_get_dict(gobj, jn_other, "status", 0, KW_REQUIRED);
     const char *host;
     json_t *jn_vhost;
     json_object_foreach(priv->jn_vhosts, host, jn_vhost) {
         if(json_object_get(jn_by_vhost, host)) {
             continue;
         }
-        other_names++;
-        other_requests += json_integer_value(json_object_get(jn_vhost, "requests"));
-        other_bytes += json_integer_value(json_object_get(jn_vhost, "bytes"));
+        add_to_int(gobj, jn_other, "names", 1);
+        add_to_int(gobj, jn_other, "requests", json_integer_value(json_object_get(jn_vhost, "requests")));
+        add_to_int(gobj, jn_other, "bytes", json_integer_value(json_object_get(jn_vhost, "bytes")));
         const char *klass;
         json_t *jn_count;
         json_object_foreach(json_object_get(jn_vhost, "status"), klass, jn_count) {
@@ -3044,12 +3062,6 @@ PRIVATE void close_report(hgobj gobj)
         }
     }
     json_object_set_new(priv->jn_report, "by_vhost", jn_by_vhost);
-    json_object_set_new(priv->jn_report, "other_vhosts", json_pack("{s:I, s:I, s:I, s:o}",
-        "names", other_names,
-        "requests", other_requests,
-        "bytes", other_bytes,
-        "status", jn_other_status
-    ));
 
     json_object_set_new(priv->jn_report, "latency_summary",
         latency_percentiles(kw_get_dict(gobj, priv->jn_report, "latency", 0, KW_REQUIRED))
@@ -3921,6 +3933,13 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     json_object_set_new(priv->jn_report, "visitor_keys", json_array());
     json_object_set_new(priv->jn_report, "latency", new_latency());
     json_object_set_new(priv->jn_report, "by_vhost", json_object());
+    json_object_set_new(priv->jn_report, "other_vhosts", json_pack("{s:I, s:I, s:I, s:{}, s:I}",
+        "names", (json_int_t)0,
+        "requests", (json_int_t)0,
+        "bytes", (json_int_t)0,
+        "status",
+        "past_cap", (json_int_t)0
+    ));
 
     json_t *jn_by_hour = json_array();
     for(int h=0; h<24; h++) {
@@ -4883,11 +4902,20 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
         json_object_foreach(by_vhost, vkey, jn_v) {
             more_requests += json_integer_value(json_object_get(jn_v, "requests"));
         }
+        /*
+         *  The names past max_vhosts were not kept, so the number of names
+         *  is a floor then: at least one more.
+         */
+        BOOL past_cap = json_integer_value(json_object_get(jn_other, "past_cap")) > 0;
+        if(past_cap) {
+            more++;
+        }
         if(more > 0) {
             gbuffer_printf(gbuf,
                 "<div style=\"font-size:11px;color:#777;margin-top:4px\">"
-                "%lld more names answered, with %lld requests in all. A name is "
+                "%s%lld more names answered, with %lld requests in all. A name is "
                 "the Host header, which anybody can invent.</div>",
+                past_cap? "At least " : "",
                 (long long)more, (long long)more_requests
             );
         }

@@ -303,6 +303,7 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `email_service` | str | `emailsender` | service that sends |
 | `top_n` | int | 20 | rows in each top table, and the vhosts that the record keeps (§7.1) |
 | `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3). A key keeps 512 bytes at most |
+| `max_vhosts` | int | 10000 | cap of the vhost names of a run. The requests of a new name past it add to `other_vhosts` (§8.3) |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
 | `probe_patterns` | list | mirrors the fail2ban filter | what counts as a probe |
 | `internal_networks` | list | — | prefixes of our own addresses: not counted as clients, nor as visitors |
@@ -407,7 +408,8 @@ list was still a visitor when it fetched a piece of the page.
   digits.
   The record keeps the busiest `top_n` vhosts. `other_vhosts` adds up the
   rest: how many names, their requests, bytes, and status classes. Thus the
-  figures of the day still add up. The mail shows the same rows, and tells how
+  figures of the day still add up. A run keeps `max_vhosts` names at most
+  (§8.3). The mail shows the same rows, and tells how
   many more names answered. The name is the Host header, so anybody can invent
   one. The first mail from a staging node listed 52 rows, and half of them
   were forged names with one request each. Up to 7.32.13, the record kept
@@ -687,7 +689,8 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "by_hour": [0],
     "by_vhost": {"doc.yuneta.io": {"requests": 0, "bytes": 0, "status": {},
                                    "latency": {}, "latency_summary": {}}},
-    "other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}},
+    "other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2},
+                     "past_cap": 0},
     "latency": {"count": 0, "sum": 0.0, "max": 0.0, "buckets": [0]},
     "latency_summary": {"avg": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0},
     "top": {"paths": [], "not_found": [], "referrers": [], "agents": [],
@@ -748,6 +751,25 @@ a very large number of distinct paths. With an unbounded map, the report
 generator becomes the incident. When a map reaches the cap, it stops accepting
 new keys and continues to count the ones that it has. It also adds an entry to
 `truncated`.
+
+The vhost names have a cap of their own, `max_vhosts` (default 10000). A name
+is the Host header, so anybody can invent one, and each name of a run holds
+its own latency histogram. No node serves 10000 real names. When the run holds
+`max_vhosts` names, a request for a new name is not dropped: it adds to
+`other_vhosts` (requests, bytes, status), and `past_cap` counts those
+requests. `truncated` says the cut, as for the other maps. For example, with
+`"max_vhosts": 5` and seven names:
+
+```json
+"other_vhosts": {"names": 1, "requests": 3, "bytes": 30, "status": {"2xx": 3},
+                 "past_cap": 2},
+"truncated": [{"counter": "by_vhost", "dropped": 2}]
+```
+
+The two requests of the names past the cap, and the one of the name past
+`top_n`, add up to 3. The mail then says *"At least 2 more names answered"*:
+the names past the cap are not kept. Up to 7.32.13, the cap of a run was
+`max_distinct_keys`, 200000 names, which is about 300 MB.
 
 The visitor also chooses how long a key is. Thus a key keeps 512 bytes at
 most: a path, a referer, a user agent, and the path of a 5xx in

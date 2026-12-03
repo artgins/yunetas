@@ -19,9 +19,14 @@
  *                 most, cut between two characters and ended with the
  *                 mark CUT_MARK, and the record counts the cuts
  *                 (cut_keys). Up to 7.32.13 a key kept 4095 bytes.
- *               - the requests name five vhosts. The record keeps the
- *                 busiest TOP_N, and other_vhosts adds up the rest. Up to
- *                 7.32.13 it kept every name a Host header invented.
+ *               - the requests name seven vhosts, and the run keeps
+ *                 MAX_VHOSTS names (max_vhosts). The requests of the two
+ *                 names past it go to other_vhosts (past_cap), and the
+ *                 cut is in truncated. The record keeps the busiest TOP_N,
+ *                 and other_vhosts adds up the rest. All the vhosts add up
+ *                 to REQUESTS. Up to 7.32.13 the run kept up to
+ *                 max_distinct_keys (200000) names, and the record kept
+ *                 every name a Host header invented.
  *             What a visitor writes cannot take a line out of the report:
  *               - two probes of a scanner that sent a Basic user with a
  *                 '[' ("[" and "[31/Aug/2026"). The stamp is the field
@@ -78,11 +83,12 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    13
+#define REQUESTS    15
 #define VISITORS    1
 #define CLIENTS     7                   // the addresses not internal, of lines not skipped
 #define ERRORS      4
 #define TOP_N       4                   // as main_report_ready.c sets it
+#define MAX_VHOSTS  5                   // as main_report_ready.c sets it
 
 #define EURO        "\xe2\x82\xac"      // a character of three bytes
 #define CUT_MARK    "\xe2\x80\xa6"      // "…", the end of a key that was cut
@@ -248,11 +254,13 @@ PRIVATE int write_file(hgobj gobj, const char *name, const char *content)
  *  - Three for a path of 606 bytes, "/long-" and 200 characters of three
  *    bytes, as nginx writes it with escape=none: two 404 of a.example and
  *    one 502 of b.example.
- *  - One page of c.example and one of d.example.
+ *  - One page of each of c.example, d.example, e.example and f.example.
  *
- *  So the vhosts are "-" (the most), a.example (2) and three names of one
- *  request: the busiest TOP_N are "-", a.example, b.example and c.example,
- *  the first seen of the three, and d.example is the rest.
+ *  So the vhosts are "-" (the most), a.example (2) and five names of one
+ *  request. The run keeps the first MAX_VHOSTS names: "-", a, b, c and d;
+ *  e and f come past the cap, and their requests go to other_vhosts. The
+ *  busiest TOP_N are "-", a.example, b.example and c.example, the first
+ *  seen of the names of one request, and d.example is the rest.
  ***************************************************************************/
 PRIVATE int write_access_log(hgobj gobj)
 {
@@ -285,6 +293,8 @@ PRIVATE int write_access_log(hgobj gobj)
     gbuffer_printf(gbuf, "%s",
         "203.0.113.5 - - [01/Sep/2026:10:00:06 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"c.example\"\n"
         "203.0.113.5 - - [01/Sep/2026:10:00:07 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"d.example\"\n"
+        "203.0.113.5 - - [01/Sep/2026:10:00:14 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"e.example\"\n"
+        "203.0.113.5 - - [01/Sep/2026:10:00:15 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"f.example\"\n"
     );
 
     /*
@@ -485,8 +495,8 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     }
 
     /*
-     *  The busiest TOP_N vhosts, and the rest added up: the figures of the
-     *  day add up.
+     *  The run keeps MAX_VHOSTS names, the record the busiest TOP_N, and
+     *  the rest is added up: the figures of the day add up.
      */
     json_t *jn_by_vhost = kw_get_dict(gobj, kw, "by_vhost", 0, 0);
     if(json_object_size(jn_by_vhost) != TOP_N ||
@@ -506,12 +516,26 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         vhost_requests += kw_get_int(gobj, jn_vhost, "requests", 0, 0);
     }
     if(kw_get_int(gobj, kw, "other_vhosts`names", 0, 0) != 1 ||
-            kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0) != 1 ||
+            kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0) != 3 ||
+            kw_get_int(gobj, kw, "other_vhosts`past_cap", 0, 0) != 2 ||
             vhost_requests != REQUESTS) {
-        json_array_append_new(jn_wrong, json_sprintf("other_vhosts: %ld names, %ld requests; all vhosts %ld requests",
+        json_array_append_new(jn_wrong, json_sprintf(
+            "other_vhosts: %ld names, %ld requests, %ld past the cap; all vhosts %ld requests",
             (long)kw_get_int(gobj, kw, "other_vhosts`names", 0, 0),
             (long)kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0),
+            (long)kw_get_int(gobj, kw, "other_vhosts`past_cap", 0, 0),
             (long)vhost_requests
+        ));
+    }
+    json_int_t vhosts_dropped = -1;
+    json_array_foreach(kw_get_list(gobj, kw, "truncated", 0, 0), idx, jn_row) {
+        if(strcmp(kw_get_str(gobj, jn_row, "counter", "", 0), "by_vhost") == 0) {
+            vhosts_dropped = kw_get_int(gobj, jn_row, "dropped", 0, 0);
+        }
+    }
+    if(vhosts_dropped != 2) {
+        json_array_append_new(jn_wrong, json_sprintf("truncated by_vhost: %ld dropped, not 2",
+            (long)vhosts_dropped
         ));
     }
 

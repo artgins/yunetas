@@ -127,6 +127,7 @@ address.
 | `email_from` | — | Sender. `"(^^__hostname__^^)@domain"` names the node. Empty: the sender is left to the email service |
 | `email_service` | `emailsender` | Service that sends |
 | `top_n` | 20 | Rows per top table, and the vhosts the record keeps |
+| `max_vhosts` | 10000 | Vhost names a run keeps. A request for a new name past it adds to `other_vhosts` |
 | `internal_networks` | — | Address prefixes of our own: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["10.", "192.168.1."]` |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
 | `bot_agents` | the usual marks | A user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
@@ -150,10 +151,21 @@ counted:
   `"cut_keys": [{"counter": "not_found", "cut": 2}]`.
 - The record keeps the busiest `top_n` vhosts. `other_vhosts` adds up the rest,
   so the figures of the day still add up:
-  `"other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}}`.
+  `"other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}, "past_cap": 0}`.
+- A run keeps `max_vhosts` names (10000), since each name holds a latency
+  histogram. A request for a new name past the cap adds to `other_vhosts`, and
+  `past_cap` counts it. `truncated` says the cut:
+  `"truncated": [{"counter": "by_vhost", "dropped": 2}]`. To lower it in the
+  batch config of a node:
 
-Up to 7.32.13 a key kept 4095 bytes, and the record kept every vhost name for
-400 days.
+  ```json
+  "global": {
+      "C_WEBSTATS.max_vhosts": 2000
+  }
+  ```
+
+Up to 7.32.13 a key kept 4095 bytes, a run kept up to 200000 vhost names
+(about 300 MB), and the record kept every name for 400 days.
 
 A batch config that turns the lookups off, for a node that cannot reach the
 registries:
