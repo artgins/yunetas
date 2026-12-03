@@ -287,10 +287,35 @@ Returns a handle to the newly created `gclass`, or `NULL` if an error occurs.
 
 **Notes**
 
-The `gclass_name` must be unique and cannot contain the characters `.` or `^`.
+The `gclass_name` must be unique and cannot contain the characters `.`, `^`
+or `` ` `` (the backtick). A name with one of them is refused with an error,
+and `NULL` is returned. `C_MY_TIMER` is taken, and `C.MY_TIMER`, `C^MY_TIMER`
+and ``C`MY_TIMER`` are refused.
 If the `gclass` already exists, an error is logged and `NULL` is returned.
 
 If `attrs_table` is `NULL`, an error (*"GClass without a table of attributes"*) is logged and `NULL` is returned. Up to 7.32.13 such a `gclass` was registered, and the first `gobj_create()` of it crashed.
+A `gclass` with no attributes declares a table that holds only `SDATA_END()`,
+and gives that table to `gclass_create()`:
+
+```C
+PRIVATE const sdata_desc_t attrs_table[] = {
+SDATA_END()
+};
+
+__gclass__ = gclass_create(
+    gclass_name,
+    event_types,
+    states,
+    &gmt,
+    0,                      // lmt
+    attrs_table,            // no attributes: SDATA_END() only, never NULL
+    sizeof(PRIVATE_DATA),
+    0,                      // authz_table
+    0,                      // command_table
+    0,                      // s_user_trace_level
+    0                       // gclass_flag
+);
+```
 
 The function initializes the finite state machine (FSM) and event list for the `gclass`.
 If the FSM is invalid, the `gclass` is unregistered and `NULL` is returned.
