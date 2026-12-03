@@ -29,10 +29,18 @@
 #        any job (older-tag), and the tag of its own version (TAG_BASE)
 #        builds, with its external libraries (1.0) built again.
 #     3b. jobs is never more than build_jobs (3): jobs=6 runs with 3, and
-#        jobs=2 with 2. The job runs with an oom_score_adj of 1000 (what
-#        the fake yunetas reads of itself). With build_net_timeout 3, a git
-#        fetch that hangs (origin is an ext:: transport that sleeps) ends
-#        the job at step 2, step-failed, "did not end in 3 s".
+#        jobs=2 with 2, and configure-libs.sh compiles with -j3 (its
+#        MAKEFLAGS=-j$(nproc)). The job runs with an oom_score_adj of 1000
+#        (what the fake yunetas reads of itself), and configure-libs.sh
+#        with GIT_HTTP_LOW_SPEED_LIMIT 1000, GIT_HTTP_LOW_SPEED_TIME 120
+#        and PIP_DEFAULT_TIMEOUT 60. With build_net_timeout 3, a git fetch
+#        that hangs (origin is an ext:: transport that sleeps) ends the job
+#        at step 2, step-failed, "did not end in 3 s".
+#     3c. A submodule left at its old commit (a step 2 cut after the
+#        checkout) is no change: the job ends done, with the submodule at
+#        the commit of the tag. A changed file, or a new one, inside the
+#        submodule is dirty-tree, at step 1, with the path of the
+#        submodule in the log.
 #     4. The refusals of read-built-package carry their reason
 #        (not-a-package, bad-parameter). An operator with the role
 #        agent22-read-built-packages has no permission to build-package
@@ -248,6 +256,20 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "DATA build-package tag=$TAG_NEXT jobs=6" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=14' \
+    "SH git -C $SRC/sub checkout -q --detach HEAD~1" \
+    "DATA build-package tag=$TAG_NEXT jobs=11" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=22' \
+    "SH test \"\$(git -C $SRC/sub rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '$TAG_NEXT:sub')\"" \
+    "SH echo changed >> $SRC/sub/README" \
+    "DATA build-package tag=$TAG_NEXT jobs=12" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=23' \
+    "SH git -C $SRC/sub checkout -q -- README && touch $SRC/sub/stray" \
+    "DATA build-package tag=$TAG_NEXT jobs=13" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=24' \
+    "SH rm $SRC/sub/stray" \
     "SH echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
     "DATA build-package tag=$TAG_NEXT jobs=7" \
     "$WAIT_JOB" \
@@ -351,6 +373,8 @@ refused "upgrade-agent" busy
 data_has "build-package-status lines=11" "d['state'] == 'running' and d['step'] == 5 and d['step_name'] == 'package'"
 data_has "build-package-status lines=60" "d['state'] == 'done' and d['step'] == 6 and d['step_name'] == 'projects' and d['exit_code'] == 0 and d['file'] == '$PKG' and d['job_id'] == '$JOB_ID'"
 data_has "build-package-status lines=60" "'configure-libs 1.1' in d['log'] and any(l.startswith('=== done at step 6: projects') for l in d['log'])"
+data_has "build-package-status lines=60" "'configure-libs MAKEFLAGS=-j3' in d['log']"
+data_has "build-package-status lines=60" "'configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=120 PIP_DEFAULT_TIMEOUT=60' in d['log']"
 data_has "list-built-packages" "[p['file'] for p in d] == ['$PKG']"
 STATUS_PKG=$(data_of "build-package-status lines=60" | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["size"], d["mtime"], d["sha256"])')
 LIST_PKG=$(data_of "list-built-packages" | python3 -I -c 'import json, sys; d = json.load(sys.stdin)[0]; print(d["size"], d["mtime"], d["sha256"])')
@@ -366,6 +390,13 @@ ended "build-package-status lines=12" failed unknown-tag 2
 ended "build-package-status lines=13" failed dirty-tree 1
 data_has "build-package tag=$TAG_NEXT jobs=6" "d['jobs'] == 3"
 data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG' and d['jobs'] == 3"
+data_has "build-package-status lines=22" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG'"
+grep "^SH 'test " "$OUT" | grep -F "$TAG_NEXT:sub" | grep -q ": exit 0$" ||
+    fail "a job did not move the submodule that pointed at its old commit to the commit of the tag $TAG_NEXT"
+ended "build-package-status lines=23" failed dirty-tree 1
+data_has "build-package-status lines=23" "any(l.startswith('sub: ') and l.endswith(' README') for l in d['log'])"
+ended "build-package-status lines=24" failed dirty-tree 1
+data_has "build-package-status lines=24" "any(l == 'sub: ? stray' for l in d['log'])"
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
 data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 2"

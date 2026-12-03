@@ -18,7 +18,12 @@ and pid namespaces of its own:
   7.32.13): `TAG_BASE` is that version, `TAG_OLD` (`1.0.0`) is older, and
   `TAG_NEXT` (7.32.14) is newer. `TAG_OLD` and `TAG_BASE` are on the first
   commit, and the sources are a clone of it at `TAG_BASE`. `TAG_NEXT`
-  changes the `VERSION` of `configure-libs.sh` from 1.0 to 1.1.
+  changes the `VERSION` of `configure-libs.sh` from 1.0 to 1.1. The
+  repository has a submodule, `sub`: `TAG_BASE` has its commit `one`, and
+  `TAG_NEXT` its commit `two`.
+- A fake `configure-libs.sh`. Like the real one, it sets
+  `MAKEFLAGS=-j$(nproc)`. It writes `MAKEFLAGS` and the bounds of the
+  network that it gets from the job in the log.
 - A fake `yunetas`. Its `package` makes a package of the target
   `testos-1.0` with its `.sha256`, and writes the command line of the job
   that runs it. Its `build` builds nothing. A fake `alldefconfig` writes
@@ -68,12 +73,23 @@ node is a development machine (`"Agent22.development_machine": true`).
 
    `jobs=6` runs with 3 jobs (`build_jobs`), and `jobs=2` with 2. Up to
    7.32.13 a command was able to ask for more than `build_jobs`. The fake
+   `configure-libs.sh` compiles with `MAKEFLAGS=-j3`: the job sets
+   `OMP_NUM_THREADS` to the jobs, and `nproc` gives it. It gets
+   `GIT_HTTP_LOW_SPEED_LIMIT=1000`, `GIT_HTTP_LOW_SPEED_TIME=120` and
+   `PIP_DEFAULT_TIMEOUT=60`. Up to 7.32.13 `configure-libs.sh` used every
+   core, and its network had no bound. The fake
    `yunetas` reads its own `oom_score_adj`: 1000, the value that the job
    takes. A `git fetch` that hangs (the test points `origin` at an `ext::`
    transport that sleeps 60 s) ends the job in 3 s, `failed` at step 2 with
    `step-failed`, and its log says *"git fetch --tags did not end in 3 s
    (build_net_timeout of agent22)"*. Up to 7.32.13 the job waited for the
    fetch with no limit.
+
+   The test puts `sub` at its old commit, as a job that stopped in step 2
+   after the checkout leaves it. The next job ends `done`, and `sub` is at
+   the commit of the tag. Up to 7.32.13 that job stopped with `dirty-tree`.
+   A changed file in `sub` stops the job with `dirty-tree` at step 1, and
+   so does a new file (`sub: ? stray` in the log).
 
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for

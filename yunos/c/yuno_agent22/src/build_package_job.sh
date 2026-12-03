@@ -15,14 +15,27 @@
 #
 #   The job gives way to the yunos of the node: a niceness of 10, and an
 #   oom_score_adj of 1000, so that the kernel ends the build first when the
-#   memory runs out, never a yuno. Each network step (git fetch, git
-#   submodule update, extrae.sh) lasts net_timeout seconds at most
-#   (build_net_timeout of agent22, 0: no limit): a network that is down
-#   ends the job, step-failed, instead of holding it, and build-package and
-#   upgrade-agent with it, with no end (up to 7.32.13).
+#   memory runs out, never a yuno. It compiles with `jobs` jobs at most
+#   (when jobs is not 0), configure-libs.sh too: that script takes
+#   MAKEFLAGS=-j$(nproc), and nproc gives OMP_NUM_THREADS, which the job
+#   sets to jobs (up to 7.32.13 it took every core).
+#   Each network step that the job runs (git fetch, git submodule update,
+#   extrae.sh) lasts net_timeout seconds at most (build_net_timeout of
+#   agent22, 0: no limit): a network that is down ends the job,
+#   step-failed, instead of holding it, and build-package and upgrade-agent
+#   with it, with no end (up to 7.32.13). configure-libs.sh also uses the
+#   network (git submodule update, pip install), but it compiles for an
+#   hour or more on a board, so no timeout of the job can bound it. There,
+#   and in every git and pip of the job, a transfer that stalls ends: git
+#   stops an http(s) transfer that moves less than 1000 bytes per second
+#   for 120 s, and pip waits 60 s at most for each read.
 #
 #   The steps, each named in `status` (key=value lines, rewritten whole):
-#     1 check     the tree is clean
+#     1 check     the tree is clean: no file of the tree or of a submodule
+#                 changed. A submodule that only points at another commit
+#                 is no change (a step 2 cut after the checkout leaves
+#                 that): step 2 moves it to the commit of the tag. Up to
+#                 7.32.13 it was dirty-tree, until a person came
 #     2 git       git fetch --tags, then the tag checked out with its
 #                 submodules: a detached HEAD at the tag, whatever main is
 #                 at (up to 7.32.11 the job pulled main, and main had to be
@@ -161,6 +174,20 @@ net() {            # what it is (for the log), then the command: a network step
     fi
 }
 
+#   The changes of the work tree of a repository (its directory, and the
+#   prefix of its paths in the log), one line of git status --porcelain=v2
+#   each. The line of a submodule with nothing staged (".M", "S...") is not
+#   one: its commit is what step 2 moves, and its files are read in the
+#   submodule itself
+tree_changes() {   # directory, prefix
+    local status
+    if ! status=$(git -C "$1" status --porcelain=v2); then
+        return 1
+    fi
+    printf '%s\n' "$status" |
+        awk -v prefix="$2" 'NF && !($1 ~ /^[12]$/ && $2 == ".M" && $3 ~ /^S/) {print prefix $0}'
+}
+
 trap 'fail stopped "the job got a signal: it was stopped" 143' TERM INT HUP
 
 #
@@ -178,10 +205,21 @@ fi
 export PATH="$HOME/.local/bin:/yuneta/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 JOBS_OPTION=()
 JOBS_TEXT="the jobs of yunetas"
+unset OMP_NUM_THREADS
 if [ "$JOBS" -gt 0 ]; then
     JOBS_OPTION=(-j "$JOBS")
     JOBS_TEXT="jobs $JOBS"
+    export OMP_NUM_THREADS="$JOBS"     # what nproc gives: configure-libs.sh compiles with -j$(nproc)
 fi
+
+#
+#   A transfer that stalls ends, in the steps that no timeout of the job
+#   bounds too (configure-libs.sh): git over http(s) under 1000 bytes per
+#   second for 120 s, and a read of pip that waits 60 s
+#
+export GIT_HTTP_LOW_SPEED_LIMIT=1000
+export GIT_HTTP_LOW_SPEED_TIME=120
+export PIP_DEFAULT_TIMEOUT=60
 
 #
 #   1 check
@@ -194,12 +232,27 @@ fi
 if ! command -v yunetas > /dev/null; then
     fail step-failed "no yunetas CLI in the PATH ($PATH)"
 fi
-if ! changes=$(git status --porcelain); then
+if ! changes=$(tree_changes . ""); then
     fail step-failed "git cannot read the state of the tree"
 fi
+# shellcheck disable=SC2016 # $displaypath is of the shell of git submodule foreach
+if ! submodules=$(git submodule foreach --quiet --recursive 'echo "$displaypath"'); then
+    fail step-failed "git cannot list the submodules of the tree"
+fi
+while IFS= read -r path; do
+    if [ -z "$path" ]; then
+        continue
+    fi
+    if ! more=$(tree_changes "$path" "$path: "); then
+        fail step-failed "git cannot read the state of the submodule $path"
+    fi
+    if [ -n "$more" ]; then
+        changes+="${changes:+$'\n'}$more"
+    fi
+done <<< "$submodules"
 if [ -n "$changes" ]; then
     echo "$changes" | head -20
-    fail dirty-tree "the tree is not clean (git status --porcelain above)"
+    fail dirty-tree "the tree is not clean (git status --porcelain=v2 above, the lines of a submodule after its path)"
 fi
 
 #

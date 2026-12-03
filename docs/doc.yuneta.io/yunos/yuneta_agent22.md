@@ -555,7 +555,7 @@ status when a person opens or refreshes a view, not in a loop on a timer.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `tag` | string | `build-package` only: the tag to build. Digits and dots, as `7.32.10`. It is the version of `agent22` or a newer one (see below). |
-| `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). The job never runs more jobs than `build_jobs`, or than the cores when `build_jobs` is 0: a bigger value is cut to it, and the answer says so. |
+| `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256, in each step that compiles, the external libraries too. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). The job never runs more jobs than `build_jobs`, or than the cores when `build_jobs` is 0: a bigger value is cut to it, and the answer says so. |
 | `lines` | integer | `build-package-status` only: the lines of the end of the log, 1 to 1000 (default 40). The answer gives 16 KB of log at most. |
 
 The job runs these steps in `/yuneta/development/yunetas`. A failure ends the
@@ -563,10 +563,10 @@ job, with a reason:
 
 | Step | Name | What it does | Reason of a failure |
 |------|------|--------------|---------------------|
-| 1 | `check` | Makes sure that the tree is clean. | `dirty-tree` |
+| 1 | `check` | Makes sure that the tree is clean: no file of the tree or of a submodule changed. A submodule that only points at another commit is not a change, because step 2 moves it to the commit of the tag. | `dirty-tree` |
 | 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. The fetch and the update of the submodules each last `build_net_timeout` seconds at most. | `unknown-tag`, `step-failed` |
 | 3 | `config` | Makes sure that `.config` is the release configuration (`alldefconfig`). The job never changes `.config`. | `config-not-release`, `step-failed` |
-| 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. These scripts use every core: `jobs` does not apply to them. `./extrae.sh` clones the libraries, and lasts `build_net_timeout` seconds at most. | `step-failed` |
+| 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. `./extrae.sh` clones the libraries, and lasts `build_net_timeout` seconds at most. `./configure-libs.sh` compiles them with `jobs` jobs. It also uses the network, with the limits below. | `step-failed` |
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
 | 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
 
@@ -576,6 +576,15 @@ the tree at the tag, with a detached HEAD. To work on the node again, run
 the job pulled `main`, and `main` had to be exactly at the tag. So any
 later commit, a documentation one too, stopped the job with
 `main-not-at-tag`.
+
+A job that stops in step 2 after the checkout can leave a submodule at its
+old commit. Step 1 of the next job does not count that as a change, and its
+step 2 moves the submodule to the commit of its tag. A changed or new file
+inside a submodule is a change: the job stops with `dirty-tree`, and its log
+gives the line of `git status --porcelain=v2` after the path of the
+submodule. For example, `sub: ? stray` is a new file `stray` in the
+submodule `sub`. Up to 7.32.13 a submodule at another commit stopped every
+next job with `dirty-tree`, until a person came to the node.
 
 The tag that the job builds is the version that the node runs after its
 next restart. The build writes the agents in `/yuneta/agent`, and the
@@ -655,14 +664,36 @@ file of `agent22`. Fit it to the memory of the node: a board with 4 GB
 builds with 4 jobs. It is also the most jobs that a command can ask for.
 Up to 7.32.13 `jobs=256` went past it.
 
-Each network step of the job (`git fetch --tags`, `git submodule update`,
-and `./extrae.sh`, which clones the external libraries) lasts
-`build_net_timeout` seconds at most: 7200 (2 hours) by default, 0 for no
-limit. When a step goes past it, the job stops the step and fails with
-`step-failed`, and its log says *"git fetch --tags did not end in 7200 s
-(build_net_timeout of agent22)"*. So a network that is down ends the job,
-and `build-package` and `upgrade-agent` are free again. Up to 7.32.13 a step
-that hung kept the job running with no end, and both answered `busy`. A
+The jobs apply to the external libraries too. `./configure-libs.sh`
+compiles with `MAKEFLAGS=-j$(nproc)`, and the job sets the variable
+`OMP_NUM_THREADS` to the jobs, so `nproc` gives the jobs. With `jobs` 0
+and `build_jobs` 0, the job does not set it, and `nproc` gives the cores.
+Up to 7.32.13 step 4 used every core of the node.
+
+The job puts a limit on the network in two ways:
+
+- `git fetch --tags` and `git submodule update` (step 2), and
+  `./extrae.sh` (step 4, it clones the external libraries), each last
+  `build_net_timeout` seconds at most: 7200 (2 hours) by default, 0 for no
+  limit. When a step goes past it, the job stops the step and fails with
+  `step-failed`, and its log says *"git fetch --tags did not end in 7200 s
+  (build_net_timeout of agent22)"*.
+- `./configure-libs.sh` (step 4) also uses the network: `git submodule
+  update` for some libraries, and `pip install`. That script also
+  compiles, for an hour or more on a board, so `build_net_timeout` does
+  not apply to it. The job stops a transfer that stalls instead, in each
+  step: git stops a transfer over HTTP or HTTPS that moves less than 1000
+  bytes per second for 120 seconds (the variables
+  `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME`). pip stops a
+  read that waits more than 60 seconds (`PIP_DEFAULT_TIMEOUT`).
+  `./configure-libs.sh` tries a git step four times, with waits of 30, 90
+  and 180 seconds between them. Then the script fails, and the job fails
+  with `step-failed`.
+
+So a network that is down ends the job, and `build-package` and
+`upgrade-agent` are free again. Up to 7.32.13 a step that hung kept the job
+running with no end, and both answered `busy`. In `./configure-libs.sh`, a
+transfer that moves 1000 bytes per second or more has no limit of time. A
 board on a slow network can need more time for `./extrae.sh`:
 
 ```json

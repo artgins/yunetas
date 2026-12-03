@@ -12,9 +12,12 @@
 #   exports them: TAG_BASE is the version of the agent22 that runs, TAG_OLD
 #   an older one, TAG_NEXT a newer one), and the sources are a clone of it
 #   at TAG_BASE. TAG_NEXT moves the VERSION of configure-libs.sh (1.0 to
-#   1.1). The fake yunetas makes a package of the target testos-1.0 with
-#   its .sha256 and builds nothing else; the fake alldefconfig writes the
-#   release configuration.
+#   1.1). The repository has a submodule, sub: TAG_BASE has its commit
+#   "one" and TAG_NEXT its commit "two". The fake configure-libs.sh says
+#   its jobs (MAKEFLAGS=-j$(nproc), as the real one) and the bounds of the
+#   network in its environment. The fake yunetas makes a package of the
+#   target testos-1.0 with its .sha256 and builds nothing else; the fake
+#   alldefconfig writes the release configuration.
 #
 #   Phase "development": the same node marked as a development machine
 #   (Agent22.development_machine), with no repository.
@@ -49,14 +52,33 @@ printf 'CONFIG_RELEASE=y\n# CONFIG_DEBUG_TRACK_MEMORY is not set\n' > /yuneta/re
 #   The sources
 #
 if [ "$PHASE" = source ]; then
+    #   configure-libs.sh says the jobs of make that the real one takes
+    #   (MAKEFLAGS=-j$(nproc)), and the bounds of its network steps
     write_configure() {
-        printf '#!/bin/bash\nVERSION="%s"\necho "configure-libs $VERSION"\necho "$VERSION" > VERSION_INSTALLED.txt\n' "$1" \
+        printf '#!/bin/bash\nVERSION="%s"\necho "configure-libs $VERSION"\n' "$1" \
             > kernel/c/linux-ext-libs/configure-libs.sh
+        cat >> kernel/c/linux-ext-libs/configure-libs.sh <<'EOF'
+export MAKEFLAGS="-j$(nproc)"
+echo "configure-libs MAKEFLAGS=$MAKEFLAGS"
+echo "configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=$GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME=$GIT_HTTP_LOW_SPEED_TIME PIP_DEFAULT_TIMEOUT=$PIP_DEFAULT_TIMEOUT"
+echo "$VERSION" > VERSION_INSTALLED.txt
+EOF
         chmod +x kernel/c/linux-ext-libs/configure-libs.sh
     }
+    #   A submodule, sub: TAG_BASE has its commit "one", TAG_NEXT its
+    #   commit "two". The job fetches with the HOME of the passwd
+    #   (/yuneta): its .gitconfig lets git take a submodule of a local path
+    printf '[protocol "file"]\n\tallow = always\n' > /yuneta/.gitconfig
+    $G init -q --bare /yuneta/sub.git || exit 1
+    mkdir -p /yuneta/subwork || exit 1
+    (cd /yuneta/subwork && $G init -q && echo one > README && $G add README && $G commit -qm one &&
+        $G push -q /yuneta/sub.git main && echo two > README && $G commit -qam two &&
+        $G push -q /yuneta/sub.git main) || exit 1
     mkdir -p /yuneta/work/kernel/c/linux-ext-libs || exit 1
     cd /yuneta/work || exit 1
     $G init -q || exit 1
+    $G -c protocol.file.allow=always submodule add -q /yuneta/sub.git sub || exit 1
+    $G -C sub checkout -q --detach main~1 || exit 1
     echo kernel > kernel/README
     printf '.config\ndist/\nVERSION_INSTALLED.txt\n' > .gitignore
     printf 'YUNETAS_BASE=$(pwd)\nexport YUNETAS_BASE\n' > yunetas-env.sh
@@ -68,10 +90,13 @@ if [ "$PHASE" = source ]; then
     $G init -q --bare /yuneta/origin.git || exit 1
     $G remote add origin /yuneta/origin.git && $G push -q origin main --tags || exit 1
     $G clone -q /yuneta/origin.git $SRC || exit 1
+    $G -C $SRC -c protocol.file.allow=always submodule update -q --init || exit 1
     cp /yuneta/release.config $SRC/.config
     echo 1.0 > $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt
     write_configure 1.1
     echo "YUNETA_VERSION=$TAG_NEXT" > YUNETA_VERSION
+    $G -C sub checkout -q --detach main || exit 1
+    $G add sub || exit 1
     $G commit -qam "$TAG_NEXT" && $G tag "$TAG_NEXT" && $G push -q origin main --tags || exit 1
     printf '{"projects": [{"name": "proj1", "path": "/x"}, {"name": "proj2", "path": "/y"}]}\n' \
         > /yuneta/.yuneta/projects.json

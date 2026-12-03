@@ -32,9 +32,17 @@ package` and builds the registered projects. It runs as a daemon of `agent22` an
 The tag is the version that the node runs after its next restart, so a tag
 older than `agent22` is refused with the reason `older-tag`. The job gives
 way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. It runs
-`build_jobs` jobs at most, and each network step of it lasts
-`build_net_timeout` seconds at most (7200 by default), both set in the json
-file of `agent22`.
+`build_jobs` jobs at most in each step that compiles, the external libraries
+too: it sets `OMP_NUM_THREADS`, so the `nproc` of `configure-libs.sh` gives
+the jobs. The `git fetch` and the `git submodule update` of the job, and
+`extrae.sh`, each last `build_net_timeout` seconds at most (7200 by
+default). Both values are set
+in the json file of `agent22`. `configure-libs.sh` also uses the network,
+with no limit of time: there, and in each step, git stops a transfer that
+moves less than 1000 bytes per second for 120 seconds, and pip stops a read
+that waits more than 60 seconds. A submodule that only points at another
+commit (a job stopped in its `git` step leaves that) does not stop the next
+job with `dirty-tree`: the job moves it to the commit of the tag.
 `build-package-status` says how it goes. Their permission is
 `build-packages`. A node marked as a development machine
 (`"Agent22.development_machine": true` in the json file of `agent22`) gives
