@@ -640,6 +640,28 @@ still reported and fails the test.
     answer had no `data`. The only place for a client to learn which node
     a hostname names was the text lines of `list-agents`, where a node
     writes its own role.
+58. `save-scenario` takes as `agent_url` only a host of a node accepted by
+    the control center, unless the user has `scenario-any-agent-url`. The
+    web console connects to that url with the access token of the operator
+    who opens the scenario. Three nodes are accepted: `Url-Node-4` (its
+    agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`)
+    and `url-node-loop` (from 127.0.0.1). `url-node-pending` is pending.
+    "writer" can write the scenario "url" and has not the permission. The
+    control center saves its scenario with these `agent_url` values:
+    - The hostname of an accepted node in another case, with a port and a
+      path.
+    - The IPv4 address of a node.
+    - The IPv6 address of a node, written in another way.
+    - The hostname of the node that connects from the loopback.
+    - No `agent_url` (a `node`).
+
+    The control center refuses its save (-1, naming the host and the
+    permission, and a WARNING) with another host, the hostname of the
+    pending node, an accepted hostname before an `@` (with and without a
+    port), after a `\`, as a subdomain or split by a tab, a loopback
+    address, and another scheme.
+    "alice", who has every permission, saves another host. Up to 7.32.13
+    any url was saved.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

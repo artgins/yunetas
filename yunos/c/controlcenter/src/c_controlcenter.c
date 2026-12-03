@@ -32,6 +32,12 @@
  *  on, so a role whose `parameters` scope it (C_AUTHZ) grants it for some
  *  scenarios only: the list keeps them, save checks the id it saves, and
  *  such a user watches them with watch-scenario, never with command-agent.
+ *  The `agent_url` of a DIRECT scenario is where the web console connects,
+ *  with the access token of whoever opens the scenario, so save-scenario
+ *  takes only a host of a node accepted here (its hostname, or the address
+ *  its agent connects from), unless the user has `scenario-any-agent-url`
+ *  (up to 7.32.13 any url was saved). A scenario saved before keeps its
+ *  url until it is saved again.
  *  A scenario's `max_run` (seconds, 0 = none) is a SAFEGUARD against a test
  *  left running: a `start` that did any step schedules its `stop` max_run
  *  seconds after it; a `stop` that did any step cancels it; pause and resume
@@ -228,6 +234,8 @@
 #include <limits.h>
 #include <pwd.h>
 #include <time.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <jwt.h>
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
@@ -558,6 +566,9 @@ PRIVATE BOOL is_scenario_action(const char *action);
 PRIVATE BOOL is_switch_action(const char *action);
 PRIVATE BOOL in_comma_list(const char *list, const char *name);
 PRIVATE int check_scenario(hgobj gobj, json_t *scenario, char *err, size_t errsz);
+PRIVATE const char *str_member(json_t *jn, const char *key);
+PRIVATE const char *agent_url_host(const char *url, size_t *len);
+PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len);
 PRIVATE json_t *build_run_steps(
     hgobj gobj,
     json_t *scenario,
@@ -880,6 +891,7 @@ SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario, "Permission to read the scenarios and their runs"),
 SDATAAUTHZ (DTP_SCHEMA, "write-scenarios",  0,      0,      pm_authz_scenario, "Permission to save and delete scenarios"),
 SDATAAUTHZ (DTP_SCHEMA, "run-scenarios",    0,      0,      pm_authz_scenario, "Permission to run the actions of a scenario"),
+SDATAAUTHZ (DTP_SCHEMA, "scenario-any-agent-url",0, 0,      pm_authz_scenario, "Permission to save a scenario whose agent_url is any host, not only the hostname or the address of a node accepted here: the web console connects there with the access token of whoever opens the scenario"),
 
 SDATA_END()
 };
@@ -3524,6 +3536,40 @@ PRIVATE json_t *cmd_save_scenario(hgobj gobj, const char *cmd, json_t *kw, hgobj
     const char *username = username_of(gobj, kw, src);
     json_int_t now = (json_int_t)time_in_seconds();
 
+    /*
+     *  The web console connects to the agent_url of a DIRECT scenario with
+     *  the access token of whoever opens it: a host of a node accepted
+     *  here, or the permission of its own
+     */
+    const char *agent_url = str_member(jn_scenario, "agent_url");
+    if(!empty_string(agent_url)) {
+        size_t host_len;
+        const char *host = agent_url_host(agent_url, &host_len);
+        if(!(host && host_of_accepted_node(gobj, host, host_len)) &&
+                !user_may_scenario(gobj, "scenario-any-agent-url", scenario_id, kw, src)) {
+            json_t *jn_comment = host?
+                json_sprintf("%s: scenario '%s': agent_url host '%.*s' is no node accepted here "
+                    "(its hostname or its address): saving it needs '%s'",
+                    gobj_yuno_role_plus_name(), scenario_id, (int)host_len, host,
+                    "scenario-any-agent-url") :
+                json_sprintf("%s: scenario '%s': agent_url '%s' is not ws[s]://<host>[:<port>][/...] "
+                    "with a plain host: saving it needs '%s'",
+                    gobj_yuno_role_plus_name(), scenario_id, agent_url,
+                    "scenario-any-agent-url");
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "save-scenario refused: its agent_url is not the host of a node accepted here",
+                "scenario_id",  "%s", scenario_id,
+                "agent_url",    "%s", agent_url,
+                "username",     "%s", username,
+                NULL
+            );
+            JSON_DECREF(jn_parsed)
+            return msg_iev_build_response(gobj, -1, jn_comment, 0, 0, kw);
+        }
+    }
+
     json_t *record = json_object();
     json_object_set_new(record, "id", json_string(scenario_id));
     const char *text_cols[] = {"description", "group", "node", "agent_url", 0};
@@ -4213,9 +4259,10 @@ PRIVATE json_t *cmd_watch_scenario(hgobj gobj, const char *cmd, json_t *kw_, hgo
 
 /***************************************************************************
  *  What the user who asks may do here: every permission of this service,
- *  true or false; a scenario permission that a role grants only for some
- *  scenarios (C_AUTHZ `parameters`) is the list of those scenarios. A
- *  console shows what it can use, instead of controls that are refused.
+ *  true or false; a scenario permission (one that declares `scenario_id`,
+ *  pm_authz_scenario) that a role grants only for some scenarios (C_AUTHZ
+ *  `parameters`) is the list of those scenarios. A console shows what it
+ *  can use, instead of controls that are refused.
  ***************************************************************************/
 PRIVATE json_t *cmd_my_permissions(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -4228,7 +4275,7 @@ PRIVATE json_t *cmd_my_permissions(hgobj gobj, const char *cmd, json_t *kw, hgob
             json_object_set_new(jn_data, it->name, json_true());
             continue;
         }
-        if(strstr(it->name, "-scenarios") && priv->gobj_treedb_controlcenter) {
+        if(it->schema == pm_authz_scenario && priv->gobj_treedb_controlcenter) {
             if(!scenarios) {
                 scenarios = gobj_list_nodes(
                     priv->gobj_treedb_controlcenter, "scenarios", 0, 0, gobj
@@ -4826,6 +4873,155 @@ PRIVATE int check_scenario(hgobj gobj, json_t *scenario, char *err, size_t errsz
         return scenario_error(err, errsz, "max_run: seconds, 0 (none) to %d", MAX_RUN_LIMIT);
     }
     return 0;
+}
+
+/***************************************************************************
+ *  The host of an agent_url as a browser reads it (`*len` bytes of `url`),
+ *  or NULL when the url is not of the plain form of an agent's url, the
+ *  form where this reading and the browser's are the same:
+ *      `ws://` or `wss://` (any case), the host (letters, digits, `.` and
+ *      `-`, or an IPv6 address in brackets), an optional `:` and port
+ *      (digits), then the end, or `/`, `?` or `#` and anything after it.
+ *  Printable ASCII only, with no blank and no `\`. Each thing left out is a
+ *  way for a url to name a host other than the one that it seems to name:
+ *  a user part (the host of `wss://node@evil/` is evil), a `\` (a `/` for a
+ *  browser: `wss://evil\@node/`), a tab or a newline (a browser drops
+ *  them: `node<tab>.evil` is node.evil), a `%` (decoded).
+ ***************************************************************************/
+PRIVATE const char *agent_url_host(const char *url, size_t *len)
+{
+    *len = 0;
+    for(const char *p = url; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if(c <= ' ' || c > '~' || c == '\\') {
+            return NULL;
+        }
+    }
+    const char *host;
+    if(strncasecmp(url, "ws://", 5)==0) {
+        host = url + 5;
+    } else if(strncasecmp(url, "wss://", 6)==0) {
+        host = url + 6;
+    } else {
+        return NULL;
+    }
+
+    const char *p = host;
+    if(*p == '[') {
+        p++;
+        while(isxdigit((unsigned char)*p) || *p == ':' || *p == '.') {
+            p++;
+        }
+        if(*p != ']') {
+            return NULL;
+        }
+        p++;
+    } else {
+        while(isalnum((unsigned char)*p) || *p == '.' || *p == '-') {
+            p++;
+        }
+    }
+    size_t host_len = (size_t)(p - host);
+    if(*p == ':') {
+        p++;
+        if(!isdigit((unsigned char)*p)) {
+            return NULL;
+        }
+        while(isdigit((unsigned char)*p)) {
+            p++;
+        }
+    }
+    if(host_len == 0 || (*p && *p != '/' && *p != '?' && *p != '#')) {
+        return NULL;
+    }
+    *len = host_len;
+    return host;
+}
+
+/***************************************************************************
+ *  `text` (`len` bytes, no port) as an IPv6 address, an IPv4 address
+ *  mapped (::ffff:a.b.c.d): an IPv6 address in brackets (its zone, `%n`,
+ *  left out), an IPv4 address without them. FALSE when it is no address.
+ ***************************************************************************/
+PRIVATE BOOL address_of(const char *text, size_t len, struct in6_addr *addr)
+{
+    BOOL v6 = len >= 2 && text[0] == '[' && text[len-1] == ']';
+    if(v6) {
+        text++;
+        len -= 2;
+        const char *zone = memchr(text, '%', len);
+        if(zone) {
+            len = (size_t)(zone - text);
+        }
+    }
+    char buf[INET6_ADDRSTRLEN];
+    if(len == 0 || len >= sizeof(buf)) {
+        return FALSE;
+    }
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    if(v6) {
+        return inet_pton(AF_INET6, buf, addr)==1;
+    }
+    struct in_addr addr4;
+    if(inet_pton(AF_INET, buf, &addr4) != 1) {
+        return FALSE;
+    }
+    memset(addr, 0, sizeof(*addr));
+    addr->s6_addr[10] = 0xff;
+    addr->s6_addr[11] = 0xff;
+    memcpy(&addr->s6_addr[12], &addr4, sizeof(addr4));
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Is `host` (`len` bytes, as agent_url_host() reads it) a host of a node
+ *  accepted here? Its hostname, in any case, or the address that the
+ *  control center sees its agent connect from (the `peername` of its
+ *  record, without the port), when it is not a loopback address: an agent
+ *  on the box of the control center connects by the loopback, and in a
+ *  browser the loopback is the operator's own machine. The record of an
+ *  accepted node gets both only from a session that logged in by the key
+ *  of the node (record_node_key()), never from a session of a token.
+ ***************************************************************************/
+PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    struct in6_addr host_addr;
+    BOOL is_address = address_of(host, len, &host_addr);
+
+    BOOL found = FALSE;
+    json_t *nodes = gobj_list_nodes(
+        priv->gobj_treedb_controlcenter,
+        "nodes",
+        json_pack("{s:s}", "state", "accepted"),
+        0,
+        gobj
+    );
+    size_t idx; json_t *node;
+    json_array_foreach(nodes, idx, node) {
+        const char *hostname = kw_get_str(gobj, node, "hostname", "", 0);
+        if(strlen(hostname) == len && strncasecmp(hostname, host, len)==0) {
+            found = TRUE;
+            break;
+        }
+        if(!is_address) {
+            continue;
+        }
+        const char *peername = kw_get_str(gobj, node, "peername", "", 0);
+        const char *colon = strrchr(peername, ':');
+        struct in6_addr node_addr;
+        if(colon && address_of(peername, (size_t)(colon - peername), &node_addr) &&
+                !IN6_IS_ADDR_LOOPBACK(&node_addr) &&
+                !(IN6_IS_ADDR_V4MAPPED(&node_addr) && node_addr.s6_addr[12] == 127) &&
+                memcmp(&node_addr, &host_addr, sizeof(host_addr))==0) {
+            found = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(nodes)
+    return found;
 }
 
 /***************************************************************************

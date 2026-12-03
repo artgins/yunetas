@@ -441,7 +441,8 @@ names the user.
 ## Permissions scoped to scenarios
 
 Every scenario command asks for its permission (`read-scenarios`,
-`write-scenarios`, `run-scenarios`) with the `scenario_id` that it acts on. So
+`write-scenarios`, `run-scenarios`, `scenario-any-agent-url`) with the
+`scenario_id` that it acts on. So
 a role of the `authz` store can scope a permission with its `parameters`
 (`{"scenario_id": ["load-test"]}`, C_AUTHZ 7.27.15+). Such a role grants the
 permission for those scenarios only. Then `scenarios` lists only them, the
@@ -468,10 +469,10 @@ already drops its sessions.
 ## Data model: scenarios and their runs
 
 `src/treedb_schema_controlcenter.c` declares `treedb_controlcenter`, the own
-treedb of the control center (`schema_version` 3). It has two topics,
-`scenarios` and `scenario_runs`. A run is linked to its scenario
-(`scenarios.runs` hook, `scenario_runs.scenario_id` fkey). The connected
-agents are NOT in it. The control center discovers them live, when it scans
+treedb of the control center (`schema_version` 5). It has three topics,
+`scenarios`, `scenario_runs` and `nodes` (the key of each node, see *Each
+node's key* above). A run is linked to its scenario (`scenarios.runs` hook,
+`scenario_runs.scenario_id` fkey). The connected agents are NOT in it. The control center discovers them live, when it scans
 the `__input_side__` gate for sessions. The users are not in it either. The
 `authz` store (`C_AUTHZ`) of the control center holds who can use it.
 
@@ -514,6 +515,39 @@ and in a chart of its own.
 a DIRECT scenario through its own link to that agent, and `run-scenario`
 refuses it.
 
+The web console connects to the `agent_url` with the access token of the
+operator who opens the scenario. So `save-scenario` takes an `agent_url` only
+when its host is a host of a node that this control center accepted. The host
+of a node is its hostname (in any case), or the address that its agent
+connects from (`peername` in `list-nodes`) when that is not a loopback address.
+A user with the permission `scenario-any-agent-url` saves any url. No role has
+it by default, and the role `root` has every permission:
+
+```bash
+ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://web-01:1993","yunos":[{"id":"7301"}]}'
+# -> 0 "controlcenter^cc: scenario created: t2"     (web-01: an accepted node)
+ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://other.example.com:1993","yunos":[{"id":"7301"}]}'
+# -> -1 "controlcenter^cc: scenario 't2': agent_url host 'other.example.com' is no node accepted here
+#        (its hostname or its address): saving it needs 'scenario-any-agent-url'"
+```
+
+A role row that gives the permission:
+
+```json
+{"id": "direct-scenarios", "service": "controlcenter", "permission": "scenario-any-agent-url",
+ "realm_id": "<the realm of the control center>"}
+```
+
+The control center reads the host as a browser reads it. It takes only the
+plain form `ws[s]://<host>[:<port>][/...]`, with a host of letters, digits,
+`.` and `-`, or an IPv6 address in brackets. So it refuses a url such as
+`wss://web-01@other.example.com/`, where a browser connects to
+`other.example.com`. A refusal is also a WARNING in the log. A scenario saved
+before this rule keeps its `agent_url` until somebody saves it again. Up to
+7.32.13 a user with `write-scenarios` saved any url, and the token of each
+operator who opened the scenario went to that host. Details: doc.yuneta.io,
+*controlcenter* -> *"The host of a direct scenario"*.
+
 An action is `start`, `pause`, `resume`, `stop` or `report`, and each action
 is a list of steps. A step has a yuno of the scenario (its `key`, default its
 `id`), an optional service, and one command line with its `key=value`
@@ -552,7 +586,7 @@ with `run-scenarios` is as much as `command-agent`, because the steps run on
 the session of the control center.
 
 The commands themselves always ask for the permissions `read-scenarios`,
-`write-scenarios` and `run-scenarios`.
+`write-scenarios`, `run-scenarios` and `scenario-any-agent-url`.
 
 ```bash
 ycommand -c 'command-yuno id=<cc> service=controlcenter command=run-scenario scenario_id=stress-demo action=start'

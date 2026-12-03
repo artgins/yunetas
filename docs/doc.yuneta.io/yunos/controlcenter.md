@@ -67,6 +67,7 @@ Up to 7.30.3 the agents dialled **1994** / **1995** and trusted
 center keeps a listener on 1994 and 1995, with that certificate, for the
 agents of before.
 
+(controlcenter-node-keys)=
 ### Each node's key (7.30.10+)
 
 Each agent shows who it is with its own pair: the client certificate of its
@@ -1214,10 +1215,12 @@ answer or console frames of its making to any other client's channel.
 
 ## Scenarios (TreeDB)
 
-The control center's treedb, `treedb_controlcenter` (`schema_version` 3),
-keeps the **scenarios** of the fleet and the **runs** of their actions. It
-holds neither the connected nodes (discovered live, above) nor the users (who
-can use the control center is its `authz` store, [`C_AUTHZ`](#gclass-c-authz)).
+The control center's treedb, `treedb_controlcenter` (`schema_version` 5),
+keeps the **scenarios** of the fleet and the **runs** of their actions. Its
+third topic, `nodes`, keeps the key of each node
+([Each node's key](#controlcenter-node-keys)). It holds neither the connected
+agents (discovered live, above) nor the users (who can use the control center
+is its `authz` store, [`C_AUTHZ`](#gclass-c-authz)).
 
 ```
                       scenarios
@@ -1274,7 +1277,7 @@ watch, or just a group of yunos to watch. It is a document saved whole:
 |-----|---------|
 | `id` | The scenario's name: no blanks, no `^`, no `` ` ``. |
 | `node` | The node (agent hostname or UUID) of every yuno that does not say its own. |
-| `agent_url` | Instead of `node`: a DIRECT scenario, watched by the web console through its own link to that agent. `run-scenario` refuses it. |
+| `agent_url` | Instead of `node`: a DIRECT scenario, watched by the web console through its own link to that agent. `run-scenario` refuses it. Its host must be a host of a node accepted here, or the user needs `scenario-any-agent-url` (see [The host of a direct scenario](#controlcenter-agent-url)). |
 | `yunos` | `id` (the agent's yuno id) and optionally `key` (how the rest of the scenario names it, needed when two nodes carry the same id), `node`, `service`, `label`, `rate` (`rx` or `tx`), `queue_service` (the service that holds its output queue, when it is not `service`: `__output_side__` for a gate, 7.27.21+), `switch` (`{on: [steps], off: [steps]}`, turned by hand, 7.28.6+, below). |
 | `links` | `[from, to]` pairs of keys: how the messages flow. |
 | `actions` | `start`, `pause`, `resume`, `stop`, `report`: each a list of steps `{yuno, service?, command}`, one command line with its `key=value` parameters. |
@@ -1383,6 +1386,88 @@ as `command-agent`**: whoever can write a scenario and run it can send any
 command to any yuno of a connected node. Grant them as you grant
 `command-agent`.
 
+(controlcenter-agent-url)=
+### The host of a direct scenario: `agent_url`
+
+The web console connects to the `agent_url` of a DIRECT scenario with the
+access token of the operator who opens the scenario. So `save-scenario` takes
+an `agent_url` only when its host is a host of a node that this control center
+accepted (see [Each node's key](#controlcenter-node-keys)). A user with the
+permission `scenario-any-agent-url` saves any url:
+
+```bash
+ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://web-01:1993","yunos":[{"id":"7301"}]}'
+# -> 0 "controlcenter^cc: scenario created: t2"
+ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://other.example.com:1993","yunos":[{"id":"7301"}]}'
+# -> -1 "controlcenter^cc: scenario 't2': agent_url host 'other.example.com' is no node accepted here
+#        (its hostname or its address): saving it needs 'scenario-any-agent-url'"
+```
+
+The first save works because `web-01` is the hostname of an accepted node. The
+refusal is also a WARNING in the log of the control center (*"save-scenario
+refused: its agent_url is not the host of a node accepted here"*, with the
+scenario, the url and the user).
+
+A host of an accepted node is one of these:
+
+- Its hostname, in any case: `wss://WEB-01:1993/` is `web-01`.
+- The address that its agent connects from (`peername` in `list-nodes`,
+  without the port), IPv4 or IPv6: `ws://10.0.0.5:1993` and
+  `wss://[2001:db8::5]:1993`. A loopback address is not a host of a node.
+  An agent on the box of the control center connects from the loopback, and
+  for a browser the loopback is the computer of the operator.
+
+The record of an accepted node gets its hostname and its address only from a
+session that logged in by the key of the node. A session of a token does not
+change them. A pending or refused node has no host for this rule.
+
+The control center reads the host of the url as a browser reads it. So it
+takes only the plain form of the url of an agent: `ws://` or `wss://`, the
+host, an optional port, and an optional path. The host contains letters,
+digits, `.` and `-`, or it is an IPv6 address in brackets. In another form, a
+browser can connect to a host that the url does not seem to name. The control
+center also compares the whole host, not a part of it. Each url below seems
+to name the node `web-01`, and the control center refuses each one:
+
+| `agent_url` | The host that a browser connects to |
+|-------------|-------------------------------------|
+| `wss://web-01@other.example.com/` | `other.example.com`: `web-01` is a user name |
+| `wss://other.example.com\@web-01/` | `other.example.com`: a `\` is a `/` for a browser |
+| `wss://web-01<tab>.other.example.com/` | `web-01.other.example.com`: a browser deletes a tab |
+| `wss://web-01.other.example.com/` | `web-01.other.example.com`: a name in another domain |
+
+The refusal of a url that is not of the plain form names the url:
+
+```bash
+ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"https://web-01/","yunos":[{"id":"7301"}]}'
+# -> -1 "controlcenter^cc: scenario 't2': agent_url 'https://web-01/' is not ws[s]://<host>[:<port>][/...]
+#        with a plain host: saving it needs 'scenario-any-agent-url'"
+```
+
+`scenario-any-agent-url` is a scenario permission, like the three above. The
+control center asks it with the `scenario_id` of the scenario that it saves,
+so a role can grant it for some scenarios only. No role has it by default.
+The role `root` has every permission. A role row that gives it to its users,
+for every scenario:
+
+```json
+{
+    "id": "direct-scenarios",
+    "description": "Saves a scenario with the url of any agent",
+    "realm_id": "<the realm of the control center>",
+    "service": "controlcenter",
+    "permission": "scenario-any-agent-url"
+}
+```
+
+Give it only to users who can choose where the token of each operator goes.
+The rule applies when a scenario is saved. A scenario saved before it keeps
+its `agent_url` until somebody saves the scenario again. After an upgrade,
+read the `agent_url` column of `scenarios`. Change the `agent_url` of each
+scenario whose host is not one of your nodes, or delete that scenario. Up to
+7.32.13 a user with `write-scenarios` saved any url, and the token of each
+operator who opened the scenario went to that host.
+
 (controlcenter-one-scenario)=
 ### A user who may see one scenario (7.27.15+)
 
@@ -1391,7 +1476,7 @@ A role can grant a permission for some scenarios only: its `parameters`
 [*Scoped permissions*](#authz-scoped-permissions)). The control center asks
 every scenario permission with the `scenario_id` the command acts on -- a kw
 it builds, with the authenticated user and nothing else of the request, so a
-`scenario_id` put beside another scenario answers nothing. The three
+`scenario_id` put beside another scenario answers nothing. The scenario
 permissions declare `scenario_id` as the key they can be scoped on (7.27.15)
 -- and a
 role row like this one, in the control center's `authz` store, lets its users
@@ -1420,6 +1505,7 @@ What the scope does in each command:
 | `scenarios` | Lists only the scenarios in scope. Asked by `scenario_id` for another one, `-1` *"no permission to 'read-scenarios'"* |
 | `scenario-runs`, `watch-scenario` | Only for a scenario in scope |
 | `save-scenario`, `delete-scenario` | Need `write-scenarios` on that scenario (scoped the same way, on the id saved or deleted), and `run-scenarios` too while it runs |
+| `save-scenario` with an `agent_url` | Needs `scenario-any-agent-url` on that scenario too, when the host of the url is no node accepted here |
 | `run-scenario` | Needs `run-scenarios` on that scenario |
 | `command-agent`, `stats-agent`, `list-agents` | Refused: not granted |
 
@@ -1453,7 +1539,8 @@ Scenarios only:
 ycommand ... -c 'my-permissions'
 # -> {"list-agents": false, "command-agent": false, "drop-agent": false, "logout-user": false,
 #     "write-tty": false, "read-scenarios": ["load-test"],
-#     "write-scenarios": false, "run-scenarios": ["load-test"]}
+#     "write-scenarios": false, "run-scenarios": ["load-test"],
+#     "scenario-any-agent-url": false}
 ```
 
 **When the permissions change** (7.27.16+). The control center watches its
@@ -1784,7 +1871,7 @@ never armed: all six read 0.
 | `write-tty` | Write to the PTY console of one node (via `agent22`). `agent_id` is required. It is an event (`EV_WRITE_TTY`), not a command line. Without the permission `write-tty` it is answered as a command is, `EV_MT_COMMAND_ANSWER` with -1 *"No permission to 'write-tty' in service 'controlcenter'"* (in 7.30.17 the answer was an `EV_WRITE_TTY` that no client takes, and the refusal freed the request twice) |
 | `logout-user` | Log out a user (`username`, permission `logout-user`). `disabled=1` also disables the user and `disabled=0` enables it. Without `disabled` the user stays as it is |
 | `scenarios` | List the scenarios, or one (`scenario_id`) |
-| `save-scenario` | Create or replace a scenario (`scenario`) |
+| `save-scenario` | Create or replace a scenario (`scenario`). An `agent_url` needs the host of a node accepted here, or the permission `scenario-any-agent-url` |
 | `delete-scenario` | Delete a scenario and its runs (`scenario_id`) |
 | `run-scenario` | Run the steps of an action, in order (`scenario_id`, `action`) |
 | `scenario-runs` | The runs of a scenario, newest first (`scenario_id`) |

@@ -103,7 +103,10 @@
  *                that gave it (`cc_answered_by`, written here over what the
  *                agent wrote), to a web client and to a link;
  *              - the dispatch answer of a request sent to an agent says
- *                where it went: `data` {agent_id, id, host}.
+ *                where it went: `data` {agent_id, id, host};
+ *              - save-scenario takes as agent_url only the host of a node
+ *                accepted here (its hostname or its address), unless the
+ *                user has scenario-any-agent-url.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -2561,10 +2564,10 @@ PRIVATE int test_scoped_viewer(hgobj gobj, hgobj client)
         -1, "no permission to 'read-scenarios'", "the viewer may not watch another scenario");
 
     response = gobj_command(priv->cc, "my-permissions", viewer_kw(client), client);
-    json_t *expected = json_pack("{s:b, s:b, s:b, s:b, s:b, s:b, s:[s], s:b, s:b}",
+    json_t *expected = json_pack("{s:b, s:b, s:b, s:b, s:b, s:b, s:[s], s:b, s:b, s:b}",
         "list-agents", 0, "command-agent", 0, "drop-agent", 0, "logout-user", 0,
         "write-tty", 0, "manage-nodes", 0, "read-scenarios", "scn", "write-scenarios", 0,
-        "run-scenarios", 0
+        "run-scenarios", 0, "scenario-any-agent-url", 0
     );
     data = kw_get_dict(gobj, response, "data", 0, 0);
     if(!data || !json_equal(data, expected)) {
@@ -4062,6 +4065,132 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
     json_object_set_new(kw, "spki_sha256", json_string(spki));
     return check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
         expected_result, comment_part, what);
+}
+
+/***************************************************************************
+ *  58. The agent_url of a scenario is where the web console connects
+ *      DIRECTLY, with the access token of the operator who opens the
+ *      scenario. So save-scenario takes only the host of a node accepted
+ *      here -- its hostname (any case) or the address the control center
+ *      sees it connect from, not a loopback one -- unless the user has
+ *      `scenario-any-agent-url`. Accepted: "uuid-url4" (Url-Node-4, from
+ *      10.0.0.58), "uuid-url6" (url-node-6, from [2001:db8::58]) and
+ *      "uuid-urll" (url-node-loop, from 127.0.0.1). Pending: "uuid-urlp"
+ *      (url-node-pending). "writer" (who may write "url" and has not the
+ *      permission) saves "url":
+ *        - with the hostname of an accepted node in another case, a port
+ *          and a path; with its IPv4 address; with its IPv6 address
+ *          written in another way; with the hostname of the loopback
+ *          node; without agent_url (a node): saved;
+ *        - with another host, the hostname of a pending node, an accepted
+ *          hostname before an `@` (with and without a port), after a `\`,
+ *          as a subdomain, split by a tab, a loopback address, another
+ *          scheme: refused, -1 naming the host and the permission, and a
+ *          WARNING;
+ *      "alice" (who may do everything) saves another host. Up to 7.32.13
+ *      any url was saved, and the token of whoever opened the scenario
+ *      went to that host.
+ ***************************************************************************/
+#define KEY_URL4    "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4"
+#define KEY_URL6    "e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6"
+#define KEY_URLL    "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"
+#define KEY_URLP    "e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8"
+
+/*  A node whose agent opened a session from `ip`, with `spki`: accepted or pending  */
+PRIVATE int url_node(hgobj gobj, hgobj client, const char *name, const char *uuid,
+    const char *host, const char *ip, const char *spki, BOOL accept)
+{
+    const char *ip_before = peer_ip;
+    peer_ip = ip;
+    hgobj ch = open_keyed_session(gobj, name, uuid, host, spki);
+    peer_ip = ip_before;
+    if(!ch) {
+        return -1;  // Error already logged
+    }
+    close_session(ch);
+    if(!accept) {
+        return 0;
+    }
+    return accept_node_with(gobj, client, uuid, spki, 0, "accepted", "accept-node of a url node");
+}
+
+/*  save-scenario of "url" by `username`, with `agent_url` (NULL: none, a node)  */
+PRIVATE int save_url_scenario(hgobj gobj, hgobj client, const char *username,
+    const char *agent_url, int expected_result, const char *comment_part, const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *scenario = json_pack("{s:s, s:[{s:s}]}", "id", "url", "yunos", "id", "1234");
+    if(agent_url) {
+        json_object_set_new(scenario, "agent_url", json_string(agent_url));
+    } else {
+        json_object_set_new(scenario, "node", json_string(AGENT_HOST));
+    }
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "__username__", json_string(username));
+    json_object_set_new(kw, "scenario", scenario);
+    return check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
+        expected_result, comment_part, what);
+}
+
+PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    BOOL enforce = gobj_read_bool_attr(priv->cc, "enforce_node_keys");
+    gobj_write_bool_attr(priv->cc, "enforce_node_keys", FALSE);
+    ret += url_node(gobj, client, "url-4", "uuid-url4", "Url-Node-4", "10.0.0.58", KEY_URL4, TRUE);
+    ret += url_node(gobj, client, "url-6", "uuid-url6", "url-node-6", "[2001:db8::58]", KEY_URL6, TRUE);
+    ret += url_node(gobj, client, "url-l", "uuid-urll", "url-node-loop", "127.0.0.1", KEY_URLL, TRUE);
+    ret += url_node(gobj, client, "url-p", "uuid-urlp", "url-node-pending", "10.0.0.59", KEY_URLP, FALSE);
+    gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
+
+    struct {
+        const char *agent_url;
+        const char *what;
+    } taken[] = {
+        {"wss://URL-NODE-4:1993/agent",     "the hostname of an accepted node, in another case"},
+        {"ws://10.0.0.58:1993",             "the IPv4 address of an accepted node"},
+        {"wss://[2001:DB8:0:0::58]:1993/",  "the IPv6 address of an accepted node, written in another way"},
+        {"wss://url-node-loop",             "the hostname of an accepted node seen at a loopback address"},
+        {NULL,                              "no agent_url: a node"},
+    };
+    for(size_t i=0; i<ARRAY_SIZE(taken); i++) {
+        ret += save_url_scenario(gobj, client, "writer", taken[i].agent_url,
+            0, ": url", taken[i].what);
+    }
+
+    ret += save_url_scenario(gobj, client, "writer", "wss://evil.example.com:1993/",
+        -1, ": scenario 'url': agent_url host 'evil.example.com' is no node accepted here "
+        "(its hostname or its address): saving it needs 'scenario-any-agent-url'",
+        "another host is refused, naming the host and the permission");
+    struct {
+        const char *agent_url;
+        const char *what;
+    } refused[] = {
+        {"wss://url-node-pending:1993/",            "the hostname of a pending node"},
+        {"wss://url-node-6@evil.example.com/",      "an accepted hostname before an @"},
+        {"wss://url-node-6:1993@evil.example.com/", "an accepted hostname and a port before an @"},
+        {"wss://evil.example.com\\@url-node-6/",    "an accepted hostname after a backslash"},
+        {"wss://url-node-6.evil.example.com/",      "a subdomain of an accepted hostname"},
+        {"wss://url-node-6\t.evil.example.com/",    "an accepted hostname split by a tab"},
+        {"ws://127.0.0.1:1993",                     "a loopback address of an accepted node"},
+        {"https://url-node-6/",                     "another scheme"},
+    };
+    for(size_t i=0; i<ARRAY_SIZE(refused); i++) {
+        ret += save_url_scenario(gobj, client, "writer", refused[i].agent_url,
+            -1, "saving it needs 'scenario-any-agent-url'", refused[i].what);
+    }
+
+    ret += save_url_scenario(gobj, client, "alice", "wss://evil.example.com:1993/",
+        0, "scenario saved: url", "who has scenario-any-agent-url saves another host");
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario_id", json_string("url"));
+    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
+        0, 0, "delete-scenario of url");
+    return ret;
 }
 
 /***************************************************************************
@@ -7820,6 +7949,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_console_requests_bounded(gobj);
     result += test_answered_by(gobj);
     result += test_sent_to(gobj, client1);
+    result += test_agent_url_of_a_node(gobj, client1);
     result += test_client_that_does_not_take(gobj, client2);
     result += test_client_that_holds_bytes(gobj, client2);
     result += test_answer_to_local_requesters(gobj, client1);

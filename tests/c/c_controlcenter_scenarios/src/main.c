@@ -135,7 +135,7 @@ PRIVATE int write_assertion_key(void)
  *  run. This test is about what the commands do, not about who may ask:
  *  everybody may do everything, but "viewer", who may only read the
  *  scenario "scn", and "writer", who may read and write "scn", "mr", "wr",
- *  "mrw" and "mrc" but run nothing -- the
+ *  "mrw", "mrc" and "url" but run nothing (nor save any agent_url) -- the
  *  scope a role's `parameters` gives in C_AUTHZ
  *  (tests/c/authz_scoped_permissions), which is what the control center
  *  asks per scenario (case 14).
@@ -150,7 +150,7 @@ static BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj 
     } else if(strcmp(username, "writer")==0) {
         const char *id = kw_get_str(gobj, kw, "scenario_id", "", 0);
         BOOL on_mine = on_scn || strcmp(id, "mr")==0 || strcmp(id, "wr")==0 ||
-            strcmp(id, "mrw")==0 || strcmp(id, "mrc")==0;
+            strcmp(id, "mrw")==0 || strcmp(id, "mrc")==0 || strcmp(id, "url")==0;
         allow = (strcmp(authz, "read-scenarios")==0 || strcmp(authz, "write-scenarios")==0) &&
             on_mine;
     }
@@ -468,6 +468,22 @@ PRIVATE const char *expected_msgs[] = {
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sb, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sc, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sd, by a token (56)
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-url4
+    "Node key decided",                                                              // 58: accept uuid-url4
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-url6
+    "Node key decided",                                                              // 58: accept uuid-url6
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urll
+    "Node key decided",                                                              // 58: accept uuid-urll
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlp, pending
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another host
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a pending node
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @, a port
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: after a backslash
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a subdomain
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: split by a tab
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a loopback address
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
     "answer of an agent for no requester of this control center, dropped",
