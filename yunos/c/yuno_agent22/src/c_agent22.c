@@ -76,6 +76,7 @@
  */
 #define BUILT_PACKAGE_PREFIX    "yuneta-agent-"
 #define BUILT_PACKAGE_MAX_READ  8388608     // 8 MiB
+#define BUILT_PACKAGE_BUSY_LOG_MS   (60*1000)   // one WARNING of the busy reads per this window
 #define TEXT_OF(x)              TEXT_OF_(x)
 #define TEXT_OF_(x)             #x
 /*
@@ -127,6 +128,7 @@ PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char 
 PRIVATE json_t *command_output_lines(const char *command);
 PRIVATE json_t *refuse_command(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw);
 PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw);
+PRIVATE void say_read_busy(hgobj gobj, json_int_t tx_bytes);
 PRIVATE BOOL tag_names_a_release(const char *tag);
 PRIVATE json_t *read_build_package_status(hgobj gobj);
 PRIVATE int build_package_lock_held(hgobj gobj);
@@ -246,7 +248,7 @@ SDATACM2 (DTP_SCHEMA,    "install-package", 0,                  0,              
 SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
-SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time, and check its sha256 at the end"),
+SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
 SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the external libraries when they changed, yunetas package, the registered projects. Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
 SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, and the end of its log"),
 
@@ -310,6 +312,9 @@ typedef struct _PRIVATE_DATA {
 
     json_t *list_consoles; // Dictionary of console names
     json_t *console_transports; // the transports (C_TCP) agent22 takes EV_TX_READY of: {"<pointer>": true}
+
+    uint64_t t_read_busy_log;       // msectimer: the window of the last WARNING of a busy read-built-package
+    json_int_t read_busy_refused;   // the busy read-built-package refused since that WARNING
 
     hgobj resource;
 } PRIVATE_DATA;
@@ -1761,6 +1766,14 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
  *  drops a client that has 32 MB of answers waiting. A size or an mtime
  *  that changes between two chunks is a file made again: start over. The
  *  sha256 of the whole file says the rest.
+ *  One request at a time is held here too: while the link the request
+ *  came by holds BUILT_PACKAGE_MAX_READ bytes or more to send (the
+ *  cur_tx_bytes of its transport: an answer not taken yet), a read is
+ *  refused `busy` before anything is read, with one WARNING a window
+ *  (say_read_busy()). Up to 7.32.13 every read was answered: the control
+ *  center relays each request at once, so a reader that asked faster than
+ *  the link took the answers (the WAN of a board) made agent22 hold some
+ *  12 MB per answer, with no bound.
  ***************************************************************************/
 PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -1806,6 +1819,20 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
         return refuse_command(gobj, "bad-parameter",
             json_sprintf("%s: length must be 1 to %d, and offset 0 or more",
                 gobj_yuno_role_plus_name(), BUILT_PACKAGE_MAX_READ),
+            kw  // owned
+        );
+    }
+
+    json_int_t tx_bytes = (src && gobj_has_bottom_attr(src, "cur_tx_bytes"))?
+        gobj_read_integer_attr(src, "cur_tx_bytes") : 0;
+    if(tx_bytes >= BUILT_PACKAGE_MAX_READ) {
+        say_read_busy(gobj, tx_bytes);
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: busy, the link still holds %ld bytes of an answer to send: "
+                "ask for one chunk at a time, the next one after its answer",
+                gobj_yuno_role_plus_name(), (long)tx_bytes
+            ),
             kw  // owned
         );
     }
@@ -2651,6 +2678,31 @@ PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw)
         ),
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  A read-built-package refused busy (cmd_read_built_package()): one
+ *  WARNING a window of BUILT_PACKAGE_BUSY_LOG_MS, with the refusals counted
+ *  since the last one, not one per request
+ ***************************************************************************/
+PRIVATE void say_read_busy(hgobj gobj, json_int_t tx_bytes)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->read_busy_refused++;
+    if(priv->t_read_busy_log && !test_msectimer(priv->t_read_busy_log)) {
+        return;     // counted: said with the next WARNING
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "read-built-package refused (busy): the link holds an answer not taken yet, ask one chunk at a time",
+        "tx_bytes",     "%ld", (long)tx_bytes,
+        "refused",      "%ld", (long)priv->read_busy_refused,
+        NULL
+    );
+    priv->read_busy_refused = 0;
+    priv->t_read_busy_log = start_msectimer(BUILT_PACKAGE_BUSY_LOG_MS);
 }
 
 /***************************************************************************

@@ -19,9 +19,11 @@ it with `list-agents expand=1`.
 On a node that builds from source, `list-built-packages` and
 `read-built-package file=<name> offset=<n>` (7.32.9+) give a deploy center the
 packages that `yunetas package` made there, in chunks of 8 MiB at most,
-through the control center. Their permission is `read-built-packages`. The
-page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
-in *Taking a package of a source node*.
+through the control center. Their permission is `read-built-packages`. Ask
+for one chunk at a time: while the link to the control center holds 8 MiB
+or more of answers not sent, `read-built-package` refuses with the reason
+`busy`. The page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22)
+describes them in *Taking a package of a source node*.
 
 `build-package tag=<tag>` (7.32.10+) has such a node make that package. The
 job checks out the tag (a detached HEAD, whatever `main` is at, since

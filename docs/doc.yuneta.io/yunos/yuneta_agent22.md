@@ -443,6 +443,26 @@ Send one request at a time. The control center drops a client that has 32
 MB of answers waiting (`client_max_tx_bytes`), and a chunk of 8 MiB is
 about 11 MB of base64. A package of 400 MB is about 50 chunks.
 
+`agent22` holds this rule too. While the link to the control center holds
+8 MiB or more of answers not sent (the `cur_tx_bytes` of its transport), a
+`read-built-package` is refused with the reason `busy`, before `agent22`
+reads the file. Send the request again after the answer of the last one:
+
+```json
+{
+    "result": -1,
+    "comment": "yuneta_agent22^node1: busy, the link still holds 11184982 bytes of an answer to send: ask for one chunk at a time, the next one after its answer",
+    "data": {"reason": "busy"}
+}
+```
+
+The log of `agent22` says the refusals with one WARNING a minute,
+*"read-built-package refused (busy)"*, with the count of the refusals since
+the last one. Up to 7.32.13 `agent22` answered each read. The control center
+relays each request at once, so a reader that sent them faster than the link
+took the answers (the WAN of a board) made `agent22` hold some 12 MB for
+each answer, with no limit.
+
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `file` | string | `read-built-package` only: a name that `list-built-packages` gives. A name, not a path. |
@@ -647,6 +667,7 @@ change. A program reads `data.reason`:
 | `read-failed` | `read-built-package` | The node cannot read the file. The log of `agent22` says why. |
 | `bad-tag` | `build-package` | The tag is not digits and dots. |
 | `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
+| `busy` | `read-built-package` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
 | `launch-failed` | `build-package` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
 
 The steps of a job that failed have reasons of their own, in the table of

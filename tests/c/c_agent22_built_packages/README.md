@@ -29,7 +29,11 @@ The line `FETCH <file> <out>` of `control_center.py` takes a package as a
 deploy center does: `read-built-package` with the default length, one
 request at a time, until `eof`. Each chunk must start where the last one
 ended, and must give the size, mtime and sha256 of the first chunk. The line
-`DATA <command>` also prints the data of the answer.
+`DATA <command>` also prints the data of the answer. The line `READFLOOD <n>
+<file>` sends `n` requests `read-built-package` of the file at once, and
+then does not read the link for 3 s. It prints how many were answered and
+how many were refused `busy`, and the memory of `agent22` before and at its
+peak.
 
 ## What it pins
 
@@ -38,6 +42,13 @@ ended, and must give the size, mtime and sha256 of the first chunk. The line
    says `3 package(s) of testos-1.0` and that other files are there.
 2. `FETCH` of the package of 9 MiB takes 2 chunks, the biggest 8 MiB
    (8388608 bytes). The sha256 of the bytes is the sha256 of the file.
+   Before it, `READFLOOD 24` of that package: 24 reads of 8 MiB at once,
+   with the link not read. One to three are answered (what the sockets
+   take). The rest are refused `busy`, because the link holds an answer
+   that the control center did not take. `agent22` grows less than 120 MB,
+   and its log has one WARNING *"read-built-package refused (busy)"* for
+   all of them. Up to 7.32.13 the 24 reads were answered, and `agent22`
+   grew from 11 to 307 MB.
 3. A read from offset 10 with length 20 gives bytes 10 to 29 of the file,
    with `eof` false. A read at offset 1000 of the file of 1000 bytes gives 0
    bytes and `eof` true. These reads are refused:

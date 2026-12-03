@@ -21,7 +21,11 @@
 #        says that others are there.
 #     2. FETCH takes a package of 9 MiB with read-built-package, chunk by
 #        chunk, one request at a time, as a deploy center does: 2 chunks,
-#        the biggest 8 MiB, and the bytes are the file's.
+#        the biggest 8 MiB, and the bytes are the file's. Before it, 24
+#        reads of 8 MiB at once, with the link not read for 3 s: one to
+#        three are answered (what the sockets take), the rest are refused
+#        busy while the link holds an answer, agent22 grows less than
+#        120 MB, and the busy refusals are one WARNING.
 #     3. A chunk from an offset gives those bytes; at the end, 0 bytes and
 #        eof; past the end, a length over 8 MiB or of 0, a path, a link, a
 #        name of the builder, of another target, a .sha256 that names
@@ -229,6 +233,7 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
     ulimit -c 0
     python3 -I '$WORK/control_center.py' '$WORK/cc.crt' '$WORK/cc.key' 19899 \
         'DATA list-built-packages' \
+        'READFLOOD 24 $A' \
         'FETCH $A $WORK/fetched' \
         'DATA read-built-package file=$B offset=10 length=20' \
         'DATA read-built-package file=$B offset=1000' \
@@ -308,6 +313,22 @@ assert [p["file"] for p in got] == [w[0] for w in want], [p["file"] for p in got
 for p, w in zip(got, want):
     assert p["size"] == int(w[1]) and p["sha256"] == w[2] and p["mtime"] > 0, p
 PY
+#   2. many reads at once, the link not read: one goes, the rest are busy
+FLOOD=$(grep "^READFLOOD $A: " "$WORK/cc.out" | head -1 | sed -n \
+    's/^READFLOOD [^:]*: \([0-9]*\) answered, \([0-9]*\) busy, \([0-9]*\) other, agent22 from \(-\{0,1\}[0-9]*\) to \(-\{0,1\}[0-9]*\) MB (peak)$/\1 \2 \3 \4 \5/p')
+read -r F_ANSWERED F_BUSY F_OTHER F_RSS0 F_PEAK <<< "$FLOOD"
+if [ -z "$F_PEAK" ]; then
+    fail "the 24 reads at once gave no READFLOOD line"
+else
+    if [ "$F_ANSWERED" -lt 1 ] || [ "$F_ANSWERED" -gt 3 ] || [ "$((F_ANSWERED + F_BUSY))" != "24" ] || [ "$F_OTHER" != "0" ]; then
+        fail "24 reads at once: $F_ANSWERED answered, $F_BUSY busy, $F_OTHER other (1 to 3 answered, the rest busy)"
+    fi
+    if [ "$((F_PEAK - F_RSS0))" -ge 120 ]; then
+        fail "agent22 grew $((F_PEAK - F_RSS0)) MB with 24 reads at once and its link not read"
+    fi
+fi
+n=$(grep -ac "read-built-package refused (busy)" "$WORK/agent.log")
+[ "$n" = "1" ] || fail "$n WARNINGs of read-built-package refused busy, expected 1 (once a window)"
 #   2. the fetch
 SHA_A=$(sed -n 1p "$WORK/expected.txt" | cut -d' ' -f3)
 grep -qxF "FETCH $A: 2 chunks, 9437307 bytes, the biggest 8388608, sha256 $SHA_A" "$WORK/cc.out" ||
@@ -362,5 +383,5 @@ if [ $failed -ne 0 ]; then
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40
     exit 1
 fi
-echo "TEST PASSED: list-built-packages lists the packages of the target of the node with their .sha256, newest first; read-built-package gives them chunk by chunk (8 MiB at most) and refuses any other file; the permission is read-built-packages; a node of packages refuses both"
+echo "TEST PASSED: list-built-packages lists the packages of the target of the node with their .sha256, newest first; read-built-package gives them chunk by chunk (8 MiB at most), refuses a read while the link holds an answer (busy), and refuses any other file; the permission is read-built-packages; a node of packages refuses both"
 exit 0

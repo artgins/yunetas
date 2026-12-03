@@ -23,7 +23,11 @@
 #   "DATA <command>" also prints the data of the answer ("DATA <line>:
 #   <json>"). A line "FETCH <file> <out>" takes a package with
 #   read-built-package, chunk by chunk, one request at a time, as a deploy
-#   center does, into the file <out> (fetch()).
+#   center does, into the file <out> (fetch()). A line "READFLOOD <n>
+#   <file>" sends <n> read-built-package of <file> at once and does not read
+#   the link for 3 s, as a control center whose link to the node is slow
+#   (read_flood()): "READFLOOD <file>: <a> answered, <b> busy, <c> other,
+#   agent22 from <x> to <y> MB (peak)".
 #
 #   Usage: control_center.py <cert> <key> <port> <line>...
 #   Exit 0 when the link lived through every line, 2 when the agent closed
@@ -172,6 +176,47 @@ def fetch(s, name, out):
                 return
     print("FETCH %s: %d chunks, %d bytes, the biggest %d, sha256 %s" % (
         name, chunks, offset, biggest, first.get("sha256")))
+
+
+def read_flood(s, n, name):
+    """The control center sends `n` read-built-package of the package
+    `name` (8 MiB, the default length: an answer of 11 MB) at once, and does
+    not read its link for 3 s, as a control center whose link to the node
+    is slow. Then it reads the `n` answers: those with the chunk, those
+    refused `busy`, and any other. Prints "READFLOOD <name>: <a> answered,
+    <b> busy, <c> other, agent22 from <x> to <y> MB (peak)"."""
+    pid = agent_pid()
+    rss0 = rss_mb(pid)
+    for i in range(n):
+        send(s, "EV_MT_COMMAND", command("read-built-package file=%s offset=0" % name))
+    peak = rss0
+    t0 = time.time()
+    while time.time() - t0 < 3:
+        time.sleep(0.2)
+        rss = rss_mb(pid)
+        if rss < 0:
+            break
+        peak = max(peak, rss)
+    answered = 0
+    busy = 0
+    other = 0
+    end = time.time() + 60
+    try:
+        while answered + busy + other < n and time.time() < end:
+            g = recv(s, max(0.1, end - time.time()))
+            if g.get("event") != "EV_MT_COMMAND_ANSWER":
+                continue
+            kw = g.get("kw") or {}
+            if kw.get("result") == 0:
+                answered += 1
+            elif (kw.get("data") or {}).get("reason") == "busy":
+                busy += 1
+            else:
+                other += 1
+    except socket.timeout:
+        pass
+    print("READFLOOD %s: %d answered, %d busy, %d other, agent22 from %d to %d MB (peak)" % (
+        name, answered, busy, other, rss0, peak))
 
 
 def agent_pid():
@@ -377,6 +422,10 @@ def main():
             continue
         if line.startswith("FETCH "):
             fetch(s, *line.split()[1:3])
+            continue
+        if line.startswith("READFLOOD "):
+            n, name = line.split()[1:3]
+            read_flood(s, int(n), name)
             continue
         show_data = False
         if line.startswith("DATA "):
