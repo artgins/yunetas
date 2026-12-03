@@ -35,6 +35,25 @@ function ok(cond, msg) {
     }
 }
 
+/*  This Firefox's own user agent, with the mark "Playwright" at the end.
+ *  The daily report of the node (webstats) counts a user agent with that
+ *  mark as a program, not as a visitor: a headless Firefox sends the user
+ *  agent of a Firefox, and every run of this test was a visitor of the
+ *  site. A persistent context takes its user agent at the launch, so a
+ *  plain launch reads it first.
+ */
+async function marked_user_agent() {
+    const browser = await firefox.launch();
+    try {
+        const probe = await browser.newPage();
+        return `${await probe.evaluate(() => navigator.userAgent)} Playwright`;
+    } finally {
+        await browser.close();
+    }
+}
+
+const USER_AGENT = await marked_user_agent();
+
 async function cached_pages(page) {
     const all = await page.evaluate(async () => {
         const out = [];
@@ -52,7 +71,7 @@ async function cached_pages(page) {
 /*----------------------------------------------------------------*
  *      Phase 1 -- online
  *----------------------------------------------------------------*/
-let context = await firefox.launchPersistentContext(PROFILE, {});
+let context = await firefox.launchPersistentContext(PROFILE, {userAgent: USER_AGENT});
 let page = await context.newPage();
 
 await page.goto(`${SITE}/`, {waitUntil: "load"});
@@ -88,6 +107,7 @@ await context.close();
  *----------------------------------------------------------------*/
 context = await firefox.launchPersistentContext(PROFILE, {
     proxy: {server: "http://127.0.0.1:9"},
+    userAgent: USER_AGENT,
 });
 page = await context.newPage();
 

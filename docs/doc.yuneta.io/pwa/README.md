@@ -86,6 +86,11 @@ cd <a directory with playwright in node_modules>   # or set PLAYWRIGHT_DIR
 node /yuneta/development/yunetas/docs/doc.yuneta.io/pwa/offline-test.mjs
 ```
 
+The user agent of the browser that the test drives ends with `Playwright`.
+Thus the daily report of the node (webstats) does not count the run as a
+visitor. A headless Firefox sends the user agent of a Firefox, and up to
+7.32.13 each run was a visitor of the site.
+
 **`context.setOffline()` is a no-op in Playwright's Firefox.** With it on, a
 page that had never been fetched still loaded from the network — every
 assertion passed and proved nothing. The test goes offline by relaunching the
