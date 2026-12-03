@@ -215,6 +215,7 @@ PRIVATE void count_new_visitors(hgobj gobj);
 PRIVATE const char *visitor_key(hgobj gobj, const char *client, char *bf, size_t bfsize);
 PRIVATE json_t *headline_of(hgobj gobj, json_t *record);
 PRIVATE int complete_run(hgobj gobj);
+PRIVATE void drop_run_state(hgobj gobj);
 PRIVATE int start_lookups(hgobj gobj);
 PRIVATE int open_whois_client(hgobj gobj);
 PRIVATE void whois_done(hgobj gobj, json_t *jn_whois);
@@ -504,26 +505,9 @@ PRIVATE void mt_destroy(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    JSON_DECREF(priv->jn_files)
-    JSON_DECREF(priv->jn_report)
-    JSON_DECREF(priv->jn_clients)
-    JSON_DECREF(priv->jn_paths)
-    JSON_DECREF(priv->jn_not_found)
-    JSON_DECREF(priv->jn_referrers)
-    JSON_DECREF(priv->jn_agents)
-    JSON_DECREF(priv->jn_probe_clients)
-    JSON_DECREF(priv->jn_probe_patterns)
-    JSON_DECREF(priv->jn_signatures)
-    JSON_DECREF(priv->jn_vhosts)
-    JSON_DECREF(priv->jn_probe_list)
-    JSON_DECREF(priv->jn_asset_list)
-    JSON_DECREF(priv->jn_bot_list)
-    JSON_DECREF(priv->jn_visitors)
+    drop_run_state(gobj);
     JSON_DECREF(priv->jn_whois)
     JSON_DECREF(priv->jn_whois_pending)
-    JSON_DECREF(priv->jn_bans)
-    JSON_DECREF(priv->jn_jail_bans)
-    JSON_DECREF(priv->jn_fail2ban_error)
 }
 
 /***************************************************************************
@@ -3031,9 +3015,10 @@ PRIVATE void count_new_visitors(hgobj gobj)
 /***************************************************************************
  *  Fold the counter maps of the run into the record.
  *
- *  Only the top of each map goes in. The maps themselves are dropped with
- *  the next run: what a day of traffic holds does not belong in a mail, and
- *  the rotated files are still there for anyone who wants the detail.
+ *  Only the top of each map goes in. The maps themselves are dropped at
+ *  the end of the run (complete_run()): what a day of traffic holds does
+ *  not belong in a mail, and the rotated files are still there for anyone
+ *  who wants the detail.
  ***************************************************************************/
 PRIVATE void close_report(hgobj gobj)
 {
@@ -3968,6 +3953,8 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
         return -1;
     }
 
+    drop_run_state(gobj);      // complete_run() leaves nothing: a guard, not a cleanup
+
     snprintf(priv->target_date, sizeof(priv->target_date), "%s", date);
     priv->send_when_done = send;
     priv->run_too_long = 0;
@@ -3983,10 +3970,8 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
      */
     clear_timeout(priv->timer);
 
-    JSON_DECREF(priv->jn_files)
     priv->jn_files = build_file_list(gobj);
 
-    JSON_DECREF(priv->jn_report)
     priv->jn_report = json_pack("{s:s, s:i, s:s, s:I, s:[], s:[], s:[], s:[], s:[], s:{}}",
         "date", date,
         "version", 4,
@@ -4043,23 +4028,6 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     /*
      *  The counter maps of the run, empty.
      */
-    JSON_DECREF(priv->jn_clients)
-    JSON_DECREF(priv->jn_paths)
-    JSON_DECREF(priv->jn_not_found)
-    JSON_DECREF(priv->jn_referrers)
-    JSON_DECREF(priv->jn_agents)
-    JSON_DECREF(priv->jn_probe_clients)
-    JSON_DECREF(priv->jn_probe_patterns)
-    JSON_DECREF(priv->jn_signatures)
-    JSON_DECREF(priv->jn_vhosts)
-    JSON_DECREF(priv->jn_probe_list)
-    JSON_DECREF(priv->jn_asset_list)
-    JSON_DECREF(priv->jn_bot_list)
-    JSON_DECREF(priv->jn_visitors)
-
-    JSON_DECREF(priv->jn_bans)
-    JSON_DECREF(priv->jn_jail_bans)
-    JSON_DECREF(priv->jn_fail2ban_error)
     priv->jn_bans = json_object();
     priv->jn_jail_bans = json_object();
     priv->fail2ban_read = FALSE;
@@ -4284,11 +4252,47 @@ PRIVATE int complete_run(hgobj gobj)
 
     gobj_publish_event(gobj, EV_REPORT_READY, kw_incref(priv->jn_report));
 
+    /*
+     *  The record is in the store and in the event: nothing of the run is
+     *  read again (ST_IDLE takes only the schedule, and start_run() builds
+     *  all of it anew). The maps of a day under attack hold hundreds of
+     *  MB, and up to 7.32.13 they stayed reserved until the next run, a
+     *  day later.
+     */
+    drop_run_state(gobj);
+
     gobj_change_state(gobj, ST_IDLE);
 
     arm_schedule(gobj);
 
     return 0;
+}
+
+/***************************************************************************
+ *  Free what a run builds: its files, its record and its counter maps.
+ ***************************************************************************/
+PRIVATE void drop_run_state(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->jn_files)
+    JSON_DECREF(priv->jn_report)
+    JSON_DECREF(priv->jn_clients)
+    JSON_DECREF(priv->jn_paths)
+    JSON_DECREF(priv->jn_not_found)
+    JSON_DECREF(priv->jn_referrers)
+    JSON_DECREF(priv->jn_agents)
+    JSON_DECREF(priv->jn_probe_clients)
+    JSON_DECREF(priv->jn_probe_patterns)
+    JSON_DECREF(priv->jn_signatures)
+    JSON_DECREF(priv->jn_vhosts)
+    JSON_DECREF(priv->jn_probe_list)
+    JSON_DECREF(priv->jn_asset_list)
+    JSON_DECREF(priv->jn_bot_list)
+    JSON_DECREF(priv->jn_visitors)
+    JSON_DECREF(priv->jn_bans)
+    JSON_DECREF(priv->jn_jail_bans)
+    JSON_DECREF(priv->jn_fail2ban_error)
 }
 
 /***************************************************************************

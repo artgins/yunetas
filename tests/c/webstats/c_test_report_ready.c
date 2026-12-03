@@ -86,6 +86,10 @@
  *
  *          The second run is posted to ourselves: EV_REPORT_READY is
  *          published from inside the run, before webstats is idle again.
+ *          Between the two runs the memory of the first one is freed: what
+ *          is left is less than half of what the run held when it
+ *          published. Up to 7.32.13 the maps of a run stayed until the
+ *          next run.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -168,6 +172,8 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj webstats;
     int runs;
+    size_t mem_before;      // before the first run
+    size_t mem_held;        // while the first run publishes its report
 } PRIVATE_DATA;
 
 
@@ -216,6 +222,7 @@ PRIVATE int mt_play(hgobj gobj)
     priv->webstats = gobj_find_service("webstats", TRUE);
     gobj_subscribe_event(priv->webstats, EV_REPORT_READY, 0, gobj);
 
+    priv->mem_before = get_cur_system_memory();
     ask_report_day(gobj);
 
     return 0;
@@ -827,6 +834,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->runs++;
 
     if(priv->runs == 1) {
+        priv->mem_held = get_cur_system_memory();
         check_first_report(gobj, kw);
 
         /*
@@ -881,6 +889,28 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
  ***************************************************************************/
 PRIVATE int ac_second_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  The first run is over: its maps and its record are freed. What is
+     *  left is the store's (31 KB here), less than half of what the run
+     *  held when it published (143 KB). Up to 7.32.13 the run left all of
+     *  it until the next run, a day later: the peak of a day under attack
+     *  stayed reserved.
+     */
+    size_t left = get_cur_system_memory() - priv->mem_before;
+    size_t held = priv->mem_held - priv->mem_before;
+    if(left >= held / 2) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The run left its maps behind",
+            "left",         "%lu", (unsigned long)left,
+            "held",         "%lu", (unsigned long)held,
+            NULL
+        );
+    }
+
     ask_report_day(gobj);
 
     KW_DECREF(kw)

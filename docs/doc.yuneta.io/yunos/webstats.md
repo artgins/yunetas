@@ -198,6 +198,11 @@ Up to 7.32.13 a key kept 4095 bytes, a run kept up to 200000 vhost names
 701 MB, and its record to 3 MB), and the record kept every name for 400
 days.
 
+The maps and the record of a run are freed when the run ends: the record is
+in the store, and `get-report` and `preview-report` read it there. Up to
+7.32.13 the maps stayed until the next run, so the peak of a day under attack
+stayed reserved for a day.
+
 A batch config that turns the lookups off, for a node that cannot reach the
 registries:
 

@@ -860,6 +860,12 @@ map, a day of long paths and user agents held gigabytes in the run. To choose
 the top rows, the yuno also made a copy of every key, and sorted all of them.
 Now it keeps only the `top_n` rows while it reads the map one time.
 
+The maps and the record of a run live only while the run goes. When the run
+ends, the record is in the store and in `EV_REPORT_READY`, and the yuno frees
+the rest. No command reads them: `get-report` and `preview-report` read the
+store. Up to 7.32.13, the maps stayed until the next run, a day later. Thus
+the peak of a day under attack stayed reserved for a day.
+
 ## 9. The report
 
 The report is a mail that a busy person must read every day. Thus it is short,
