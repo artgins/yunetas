@@ -97,6 +97,39 @@
   it, so a compromised node was able to answer in the route of a request to
   another node. Test: case 56 of `test_c_controlcenter_scenarios`. Docs:
   "Which node answered" on the control center page.
+- **The control center saves an `agent_url` only of one of its nodes.** The
+  web console connects to the `agent_url` of a direct scenario with the access
+  token of the operator who opens it. Up to 7.32.13 `save-scenario` saved any
+  `agent_url`, so a user with only the right to write scenarios got the token of each
+  operator who opened the scenario, at a host of his own. Now `save-scenario`
+  saves an `agent_url` only when its host is the hostname of a node accepted
+  by the control center, or the address its agent connects from. It reads
+  the url as a browser does and refuses any other form, for example a user
+  part, a `\` or a tab. The loopback is never the host of a node, also when a
+  node gives it as its hostname: a loopback address, `localhost`, a name that
+  ends in `.localhost`, and the other loopback names of `/etc/hosts`. In a
+  browser, the loopback is the computer of the operator. A host that a
+  browser reads as an IPv4 address (its last label is a number) must be a
+  plain dotted quad, so `127.1`, `2130706433`, `0x7f.0.0.1` and `0177.0.0.1`
+  (each 127.0.0.1 for a browser) are refused, and so is `0.0.0.0`, also when
+  a node gives one of them as its hostname. The hostname that `agent_url` can
+  use is the one the node had when it was accepted (`accepted_hostname` in
+  `list-nodes`), not the one its agent gives at a later session. When a node
+  changes its hostname, an operator with `manage-nodes` accepts the new one
+  with `accept-hostname node_id=<uuid> hostname=<the hostname it gives now>`.
+  A node accepted by an earlier control center has no accepted hostname: an
+  `agent_url` names it only by its address until `accept-hostname` is run
+  for it. The treedb of the control center is `schema_version` 6. A user with the new
+  permission `scenario-any-agent-url` can save any url, and no role has it by
+  default. `my-permissions` lists it. A scenario saved before keeps its url
+  until it is saved again: after the upgrade, read the `agent_url` column of
+  `scenarios`. Tests: cases 58 and 60 of `test_c_controlcenter_scenarios`.
+- **`save-scenario` parses a scenario given as a json string as the json of a
+  peer.** It drops every `gbuffer` key at any depth with one WARNING, and it
+  refuses a text that is not json, or that holds a NUL, with "the scenario is
+  not valid json" and a WARNING. Up to 7.32.13 such keys were saved into the
+  scenario, a text was read up to its first NUL, and a text that is not json
+  got "it must be a dict" with no log. This came in 7.25.14. Test: case 59.
 - **webstats: a long path of multibyte text in the error log no longer
   corrupts memory.** nginx does not escape the error log, so a request for a
   long path with accented letters gave a signature that was cut inside a
