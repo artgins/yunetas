@@ -73,7 +73,9 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 2. Between the two runs, the memory of the first one is freed: what is left
    (the store's, 31 KB) is less than half of what the run held when it
    published (143 KB). Up to 7.32.13 the maps of a run stayed until the next
-   run, a day later.
+   run, a day later. This check runs only in a build with
+   `CONFIG_DEBUG_TRACK_MEMORY`, the only one where gbmem counts the memory
+   (`get_cur_system_memory()` is 0 in the others, as on the nodes).
 3. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the

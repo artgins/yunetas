@@ -289,7 +289,7 @@ Returns a handle to the newly created `gclass`, or `NULL` if an error occurs.
 
 The `gclass_name` must be unique and cannot contain the characters `.`, `^`
 or `` ` `` (the backtick). A name with one of them is refused with an error,
-and `NULL` is returned. `C_MY_TIMER` is taken, and `C.MY_TIMER`, `C^MY_TIMER`
+and `NULL` is returned. `C_MY_TIMER` is accepted, and `C.MY_TIMER`, `C^MY_TIMER`
 and ``C`MY_TIMER`` are refused.
 If the `gclass` already exists, an error is logged and `NULL` is returned.
 
