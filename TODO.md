@@ -219,6 +219,14 @@ application's gate (one application).
       `hostname` recorded) is kept: containers of such an image keep sharing
       it until the image is rebuilt with a later release or `set` by hand.
 
+- **A login to `C_AUTHZ` does not check `azp` or `aud`** (from V105). Any
+  client of the realm gives a token that a yuno accepts: the token of
+  another SPA of the same realm logs in to an agent or a control center.
+  The Yuneta roles of the user still decide what the session can do. Three
+  BFFs expose the access token to the browser (`expose_access_token`), so
+  the token of one application reaches the page. To decide: a list of the
+  clients (`azp`) that each yuno accepts, empty for any, as today.
+
 ---
 
 ## 4. Accepted limitations
@@ -391,6 +399,18 @@ application's gate (one application).
 
 ## 5. Future features and improvements
 
+- **A reader of a peer's json that does not log an ERROR with a stack**
+  (from V105). The typed readers of `kwid.c` (`kw_get_int()`,
+  `kw_get_str()`, `kw_get_dict()`, ...) log an ERROR with a stack and a
+  dump of the kw when a value has another type. On a json of a peer, that
+  is the peer's fault, not ours: a WARNING without a stack, capped, is the
+  rule for a peer's data. Today a yuno that reads a peer's json must check
+  each value with `json_is_*()` first. Proposed: a flag of the readers for
+  a peer's data.
+- **`install-package` of agent22 takes a package from any `https://`
+  host** (from V105). A list of the hosts it accepts (an attribute of
+  agent22, empty for any) is a second barrier when the deploy center that
+  gives the URL is compromised.
 - **`ycommand` takes a secret only on its command line.** A command that
   sets a secret (`set-kc-config kc_admin_client_secret=`, `set-user` of a
   client link, `set-email-user`) puts it in the argv of `ycommand` for the
