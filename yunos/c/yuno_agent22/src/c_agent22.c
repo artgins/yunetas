@@ -224,7 +224,7 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_build_package[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "tag",          0,              0,          "Tag to build, for example 7.32.12: the version of this agent22 or a newer one. The job checks it out (a detached HEAD), whatever main is at"),
-SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256. 0: build_jobs of this agent22, or the default of yunetas"),
+SDATAPM (DTP_INTEGER,   "jobs",         0,              "0",        "Jobs of make, 1 to 256, never more than build_jobs of this agent22 (or the cores, when build_jobs is 0): more are cut to it. 0: build_jobs, or the default of yunetas"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_build_package_status[] = {
@@ -267,7 +267,8 @@ SDATA (DTP_INTEGER,     "console_max_tx_queue",SDF_WR,          "8192",         
 SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      "Flow control of a console, in bytes: when the link has this many bytes or more waiting to be sent (its transport's cur_tx_bytes), the console pauses as with console_pause_tx_queue. A message of a console is about 2 KB, so 256 of them (console_pause_tx_queue) come first. 0: none"),
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
 SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and the card of the node says so. Set it in the json file of agent22"),
-SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none: fit them to the memory of the node. 0: the default of yunetas (the cores)"),
+SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
+SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "More user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "Subscriber of output-events. Not a child gobj"),
@@ -1980,6 +1981,12 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
  *  .config must be the release one; the external libraries when they
  *  changed; yunetas package; yunetas build of the registered projects.
  *  The build replaces the agents on disk and does not restart them.
+ *  `jobs` is never more than build_jobs (or the cores, when it is 0): the
+ *  memory of the node bounds it, and up to 7.32.13 a command could ask 256.
+ *  Each network step of the job (git fetch, git submodule update,
+ *  extrae.sh) lasts build_net_timeout seconds at most (its request carries
+ *  it): up to 7.32.13 a step that hung with the network down kept the job
+ *  running, and build-package and upgrade-agent busy, with no end.
  *
  *  Nothing of the operator's goes through a command line: the tag (digits
  *  and dots) goes in the request, and the job checks it again. Refused,
@@ -2048,17 +2055,23 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     json_int_t jobs = kw_get_int(gobj, kw, "jobs", 0, 0);
+    json_int_t build_jobs = gobj_read_integer_attr(gobj, "build_jobs");
     if(jobs == 0) {
-        jobs = gobj_read_integer_attr(gobj, "build_jobs");
+        jobs = build_jobs;
     }
     if(jobs < 0 || jobs > 256) {
         return refuse_command(gobj, "bad-parameter",
             json_sprintf(
                 "%s: jobs must be 0 to 256 (0: build_jobs of this agent22, %d)",
-                gobj_yuno_role_plus_name(), (int)gobj_read_integer_attr(gobj, "build_jobs")
+                gobj_yuno_role_plus_name(), (int)build_jobs
             ),
             kw  // owned
         );
+    }
+    json_int_t max_jobs = (build_jobs > 0)? build_jobs : (json_int_t)sysconf(_SC_NPROCESSORS_ONLN);
+    json_int_t jobs_asked = jobs;
+    if(max_jobs > 0 && jobs > max_jobs) {
+        jobs = max_jobs;
     }
 
     if(build_package_runs(gobj)) {
@@ -2088,7 +2101,8 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
     strftime(started_at, sizeof(started_at), "%Y-%m-%dT%H:%M:%SZ", &tm);
 
     char request[256];
-    snprintf(request, sizeof(request), "job_id=%s\ntag=%s\njobs=%d\n", job_id, tag, (int)jobs);
+    snprintf(request, sizeof(request), "job_id=%s\ntag=%s\njobs=%d\nnet_timeout=%d\n",
+        job_id, tag, (int)jobs, (int)gobj_read_integer_attr(gobj, "build_net_timeout"));
     char status[512];
     snprintf(status, sizeof(status),
         "job_id=%s\ntag=%s\njobs=%d\nstate=running\nstep=0\nstep_name=start\nreason=\n"
@@ -2176,9 +2190,10 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
         gobj,
         0,
         json_sprintf(
-            "%s: build-package %s started: job %s, pid %d. build-package-status "
+            "%s: build-package %s started: job %s, pid %d%s. build-package-status "
             "says how it goes, and list-built-packages gives the package when it is done",
-            gobj_yuno_role_plus_name(), tag, job_id, (int)pid
+            gobj_yuno_role_plus_name(), tag, job_id, (int)pid,
+            (jobs < jobs_asked)? ", with fewer jobs than asked: the most of this node" : ""
         ),
         0,
         json_pack("{s:s, s:i, s:s, s:i, s:s}",

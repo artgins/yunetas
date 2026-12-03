@@ -25,7 +25,8 @@ and pid namespaces of its own:
   the release configuration.
 
 The test runs two phases. In the first phase the node builds from source.
-The json of agent22 sets `"Agent22.build_jobs": 3`. In the second phase the
+The json of agent22 sets `"Agent22.build_jobs": 3` and
+`"Agent22.build_net_timeout": 3`. In the second phase the
 node is a development machine (`"Agent22.development_machine": true`).
 
 ## What it pins
@@ -64,6 +65,15 @@ node is a development machine (`"Agent22.development_machine": true`).
    libraries (1.0) built again. Up to 7.32.13 an older tag built too, and
    the node went back to the agents and the web server of that tag at its
    next restart.
+
+   `jobs=6` runs with 3 jobs (`build_jobs`), and `jobs=2` with 2. Up to
+   7.32.13 a command was able to ask for more than `build_jobs`. The fake
+   `yunetas` reads its own `oom_score_adj`: 1000, the value that the job
+   takes. A `git fetch` that hangs (the test points `origin` at an `ext::`
+   transport that sleeps 60 s) ends the job in 3 s, `failed` at step 2 with
+   `step-failed`, and its log says *"git fetch --tags did not end in 3 s
+   (build_net_timeout of agent22)"*. Up to 7.32.13 the job waited for the
+   fetch with no limit.
 
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for

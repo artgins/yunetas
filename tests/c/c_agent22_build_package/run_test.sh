@@ -28,6 +28,11 @@
 #        tag). A tag older than this agent22 (TAG_OLD) is refused before
 #        any job (older-tag), and the tag of its own version (TAG_BASE)
 #        builds, with its external libraries (1.0) built again.
+#     3b. jobs is never more than build_jobs (3): jobs=6 runs with 3, and
+#        jobs=2 with 2. The job runs with an oom_score_adj of 1000 (what
+#        the fake yunetas reads of itself). With build_net_timeout 3, a git
+#        fetch that hangs (origin is an ext:: transport that sleeps) ends
+#        the job at step 2, step-failed, "did not end in 3 s".
 #     4. The refusals of read-built-package carry their reason
 #        (not-a-package, bad-parameter). An operator with the role
 #        agent22-read-built-packages has no permission to build-package
@@ -117,6 +122,7 @@ case "$1" in
     package)
         tr '\0' ' ' < /proc/$PPID/cmdline >> /yuneta/job.cmdline
         echo >> /yuneta/job.cmdline
+        cat /proc/$$/oom_score_adj >> /yuneta/job.oom
         if [ -f /yuneta/package-fails ]; then
             echo "fake yunetas package: the builder failed"
             exit 1
@@ -198,12 +204,14 @@ config = {
             ],
         },
         "Agent22.build_jobs": 3,
+        "Agent22.build_net_timeout": 3,
     },
     "environment": {"node_owner": "sandbox"},
 }
 with open(f"{work}/yuneta_agent22-source.json", "w") as f:
     json.dump(config, f, indent=4)
 del config["global"]["Agent22.build_jobs"]
+del config["global"]["Agent22.build_net_timeout"]
 config["global"]["Agent22.development_machine"] = True
 with open(f"{work}/yuneta_agent22-development.json", "w") as f:
     json.dump(config, f, indent=4)
@@ -245,7 +253,7 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "$WAIT_JOB" \
     'DATA build-package-status lines=15' \
     "SH cp /yuneta/release.config $SRC/.config && touch /yuneta/package-fails" \
-    "DATA build-package tag=$TAG_NEXT jobs=8" \
+    "DATA build-package tag=$TAG_NEXT jobs=2" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=16' \
     "SH rm /yuneta/package-fails" \
@@ -254,6 +262,11 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "$WAIT_JOB" \
     'DATA build-package-status lines=17' \
     "SH grep -qx 1.0 $SRC/kernel/c/linux-ext-libs/VERSION_INSTALLED.txt && test \"\$(git -C $SRC rev-parse HEAD)\" = \"\$(git -C $SRC rev-parse '$TAG_BASE^{commit}')\"" \
+    "SH git -C $SRC config protocol.ext.allow always && git -C $SRC remote set-url origin 'ext::sleep 60'" \
+    "DATA build-package tag=$TAG_NEXT jobs=1" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=21' \
+    "SH git -C $SRC remote set-url origin /yuneta/origin.git" \
     "SH printf 'job_id=20260101T000000Z\\ntag=$TAG_NEXT\\njobs=0\\nstate=running\\nstep=2\\nstep_name=git\\nreason=\\nexit_code=\\nstarted_at=2026-01-01T00:00:00Z\\nended_at=\\npackage=\\n' > $STATUS" \
     'DATA build-package-status lines=18' \
     'DATA read-built-package file=nothere.deb' \
@@ -351,15 +364,20 @@ grep -qx "build proj1 proj2 -j 3" "$WORK/yunetas-source.calls" || fail "the regi
 #   3. the failures
 ended "build-package-status lines=12" failed unknown-tag 2
 ended "build-package-status lines=13" failed dirty-tree 1
-data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG' and d['jobs'] == 6"
+data_has "build-package tag=$TAG_NEXT jobs=6" "d['jobs'] == 3"
+data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG' and d['jobs'] == 3"
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
-data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 8"
+data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 2"
 refused "build-package tag=$TAG_OLD jobs=9" older-tag
 data_has "build-package tag=$TAG_OLD jobs=9" "d.get('running_version') == '$TAG_BASE'"
 data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-$TAG_BASE-1-amd64-testos-1.0.deb' and d['tag'] == '$TAG_BASE'"
 grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "$TAG_BASE^{commit}" | grep -q ": exit 0$" ||
     fail "the job of the tag $TAG_BASE (the version of this agent22) did not leave the tree at $TAG_BASE with its external libraries (1.0)"
+ended "build-package-status lines=21" failed step-failed 2
+data_has "build-package-status lines=21" "any('git fetch --tags did not end in 3 s (build_net_timeout of agent22)' in l for l in d['log'])"
+[ "$(head -1 "$WORK/job-source.oom" 2>/dev/null)" = "1000" ] ||
+    fail "the job does not run with an oom_score_adj of 1000 (the fake yunetas read '$(head -1 "$WORK/job-source.oom" 2>/dev/null)')"
 ended "build-package-status lines=18" failed job-lost 2
 #   4. reasons of read-built-package, the permission
 refused "read-built-package file=nothere.deb" not-a-package

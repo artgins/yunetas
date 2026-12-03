@@ -555,7 +555,7 @@ status when a person opens or refreshes a view, not in a loop on a timer.
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `tag` | string | `build-package` only: the tag to build. Digits and dots, as `7.32.10`. It is the version of `agent22` or a newer one (see below). |
-| `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). |
+| `jobs` | integer | `build-package` only: the jobs of `make`, 1 to 256. 0 or no value: `build_jobs` of the json file of `agent22` (below), or the default of `yunetas` (the cores). The job never runs more jobs than `build_jobs`, or than the cores when `build_jobs` is 0: a bigger value is cut to it, and the answer says so. |
 | `lines` | integer | `build-package-status` only: the lines of the end of the log, 1 to 1000 (default 40). The answer gives 16 KB of log at most. |
 
 The job runs these steps in `/yuneta/development/yunetas`. A failure ends the
@@ -564,9 +564,9 @@ job, with a reason:
 | Step | Name | What it does | Reason of a failure |
 |------|------|--------------|---------------------|
 | 1 | `check` | Makes sure that the tree is clean. | `dirty-tree` |
-| 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. | `unknown-tag`, `step-failed` |
+| 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. The fetch and the update of the submodules each last `build_net_timeout` seconds at most. | `unknown-tag`, `step-failed` |
 | 3 | `config` | Makes sure that `.config` is the release configuration (`alldefconfig`). The job never changes `.config`. | `config-not-release`, `step-failed` |
-| 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. These scripts use every core: `jobs` does not apply to them. | `step-failed` |
+| 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. These scripts use every core: `jobs` does not apply to them. `./extrae.sh` clones the libraries, and lasts `build_net_timeout` seconds at most. | `step-failed` |
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
 | 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
 
@@ -638,7 +638,9 @@ a signal says `failed`, with the reason `stopped`.
 
 The job runs as the owner of the agents, in a process of its own (a daemon
 of `agent22`), with a niceness of 10 so that the yunos of the node go first.
-It needs no `sudo`. A restart of the agents does not stop it: their units
+Its `oom_score_adj` is 1000, the highest: when the memory of the node runs
+out, the kernel ends a process of the build first, never a yuno. It needs no
+`sudo`. A restart of the agents does not stop it: their units
 stop the agent only (`KillMode=process`), and the yunos of the agent live on
 in the same way. The build writes the new agents on disk, but it does not
 restart them. To run them, use `upgrade-agent` for the main agent, or
@@ -650,11 +652,23 @@ restart them. To run them, use `upgrade-agent` for the main agent, or
 
 To give a node its own default number of jobs, put `build_jobs` in the json
 file of `agent22`. Fit it to the memory of the node: a board with 4 GB
-builds with 4 jobs.
+builds with 4 jobs. It is also the most jobs that a command can ask for.
+Up to 7.32.13 `jobs=256` went past it.
+
+Each network step of the job (`git fetch --tags`, `git submodule update`,
+and `./extrae.sh`, which clones the external libraries) lasts
+`build_net_timeout` seconds at most: 7200 (2 hours) by default, 0 for no
+limit. When a step goes past it, the job stops the step and fails with
+`step-failed`, and its log says *"git fetch --tags did not end in 7200 s
+(build_net_timeout of agent22)"*. So a network that is down ends the job,
+and `build-package` and `upgrade-agent` are free again. Up to 7.32.13 a step
+that hung kept the job running with no end, and both answered `busy`. A
+board on a slow network can need more time for `./extrae.sh`:
 
 ```json
 "global": {
-    "Agent22.build_jobs": 4
+    "Agent22.build_jobs": 4,
+    "Agent22.build_net_timeout": 14400
 }
 ```
 

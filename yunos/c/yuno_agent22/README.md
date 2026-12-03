@@ -30,7 +30,11 @@ job checks out the tag (a detached HEAD, whatever `main` is at, since
 7.32.12), builds the external libraries when they changed, runs `yunetas
 package` and builds the registered projects. It runs as a daemon of `agent22` and answers at once.
 The tag is the version that the node runs after its next restart, so a tag
-older than `agent22` is refused with the reason `older-tag`.
+older than `agent22` is refused with the reason `older-tag`. The job gives
+way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. It runs
+`build_jobs` jobs at most, and each network step of it lasts
+`build_net_timeout` seconds at most (7200 by default), both set in the json
+file of `agent22`.
 `build-package-status` says how it goes. Their permission is
 `build-packages`. A node marked as a development machine
 (`"Agent22.development_machine": true` in the json file of `agent22`) gives

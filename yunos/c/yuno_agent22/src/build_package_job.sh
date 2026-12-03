@@ -4,13 +4,22 @@
 #   tag, for a deploy center that takes it later with read-built-package.
 #
 #   agent22 carries this file in its binary (build_package_job.h, made from
-#   it by embed_text.cmake), so the job's own `git pull` cannot change it
-#   while it runs. At each build-package, agent22 writes it as job.sh in
-#   /yuneta/agent/build-package/, with the `request` (job_id, tag, jobs)
-#   and the first `status` beside it, runs it as a daemon (a session of its
-#   own, stdio on /dev/null), and writes its `pid` there. A restart of the
-#   agents does not stop the job: the units of the agents stop their agent
-#   only (KillMode=process), as the yunos that the agent runs live on.
+#   it by embed_text.cmake), so the job's own checkout of the tag cannot
+#   change it while it runs. At each build-package, agent22 writes it as
+#   job.sh in /yuneta/agent/build-package/, with the `request` (job_id, tag,
+#   jobs, net_timeout) and the first `status` beside it, runs it as a
+#   daemon (a session of its own, stdio on /dev/null), and writes its `pid`
+#   there. A restart of the agents does not stop the job: the units of the
+#   agents stop their agent only (KillMode=process), as the yunos that the
+#   agent runs live on.
+#
+#   The job gives way to the yunos of the node: a niceness of 10, and an
+#   oom_score_adj of 1000, so that the kernel ends the build first when the
+#   memory runs out, never a yuno. Each network step (git fetch, git
+#   submodule update, extrae.sh) lasts net_timeout seconds at most
+#   (build_net_timeout of agent22, 0: no limit): a network that is down
+#   ends the job, step-failed, instead of holding it, and build-package and
+#   upgrade-agent with it, with no end (up to 7.32.13).
 #
 #   The steps, each named in `status` (key=value lines, rewritten whole):
 #     1 check     the tree is clean
@@ -18,6 +27,7 @@
 #                 submodules: a detached HEAD at the tag, whatever main is
 #                 at (up to 7.32.11 the job pulled main, and main had to be
 #                 at the tag: any later commit, a doc one too, stopped it)
+#                 agent22 refuses a tag older than itself before the job
 #     3 config    .config is the release configuration (alldefconfig)
 #     4 ext-libs  ./extrae.sh && ./configure-libs.sh, only when the
 #                 installed external libraries are not those of
@@ -51,6 +61,9 @@ if ! flock -w 30 9; then
 fi
 exec >> "$DIR/job.log" 2>&1 < /dev/null
 renice -n 10 -p $$ > /dev/null     # the yunos of the node go first
+if ! echo 1000 > /proc/$$/oom_score_adj; then
+    echo "cannot raise the oom_score_adj of the job: the OOM killer may take a yuno before it"
+fi
 
 #
 #   The request
@@ -58,6 +71,7 @@ renice -n 10 -p $$ > /dev/null     # the yunos of the node go first
 JOB_ID=""
 TAG=""
 JOBS=""
+NET_TIMEOUT=""
 while IFS='=' read -r key value; do
     case "$key" in
         job_id)
@@ -69,10 +83,14 @@ while IFS='=' read -r key value; do
         jobs)
             JOBS="$value"
             ;;
+        net_timeout)
+            NET_TIMEOUT="$value"
+            ;;
     esac
 done < "$DIR/request"
-if ! [[ "$JOB_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ && "$TAG" =~ ^[0-9]+(\.[0-9]+)*$ && "$JOBS" =~ ^[0-9]+$ ]]; then
-    echo "bad request in $DIR/request: job_id '$JOB_ID', tag '$TAG', jobs '$JOBS'"
+if ! [[ "$JOB_ID" =~ ^[0-9]{8}T[0-9]{6}Z$ && "$TAG" =~ ^[0-9]+(\.[0-9]+)*$ && "$JOBS" =~ ^[0-9]+$ &&
+        "$NET_TIMEOUT" =~ ^[0-9]+$ ]]; then
+    echo "bad request in $DIR/request: job_id '$JOB_ID', tag '$TAG', jobs '$JOBS', net_timeout '$NET_TIMEOUT'"
     exit 1
 fi
 
@@ -132,6 +150,17 @@ fail() {           # reason, what happened, exit code (default 1)
     end_job failed "$1" "${3:-1}"
 }
 
+net() {            # what it is (for the log), then the command: a network step
+    timeout -k 60 "$NET_TIMEOUT" "${@:2}"
+    local rc=$?
+    if [ $rc -eq 124 ]; then
+        fail step-failed "$1 did not end in $NET_TIMEOUT s (build_net_timeout of agent22)"
+    fi
+    if [ $rc -ne 0 ]; then
+        fail step-failed "$1 failed (exit $rc)"
+    fi
+}
+
 trap 'fail stopped "the job got a signal: it was stopped" 143' TERM INT HUP
 
 #
@@ -177,18 +206,14 @@ fi
 #   2 git
 #
 start_step 2 git
-if ! git fetch --tags; then
-    fail step-failed "git fetch --tags failed"
-fi
+net "git fetch --tags" git fetch --tags
 if ! git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null; then
     fail unknown-tag "the repository has no tag $TAG"
 fi
 if ! git checkout -q --detach "refs/tags/$TAG"; then
     fail step-failed "git checkout --detach $TAG failed"
 fi
-if ! git submodule update --init --recursive; then
-    fail step-failed "git submodule update --init --recursive failed"
-fi
+net "git submodule update --init --recursive" git submodule update --init --recursive
 echo "the tree is at the tag $TAG ($(git rev-parse HEAD)), a detached HEAD:"
 echo "to work on main again, git checkout main && git pull --recurse-submodules"
 if [ -r ./yunetas-env.sh ]; then
@@ -265,8 +290,9 @@ if [ "$installed" = "$required" ]; then
     echo "the external libraries are those of configure-libs.sh ($required): nothing to do"
 else
     echo "the external libraries are ${installed:-not built}, configure-libs.sh wants $required"
-    if ! (cd "$EXT" && ./extrae.sh && ./configure-libs.sh); then
-        fail step-failed "./extrae.sh && ./configure-libs.sh failed"
+    net "./extrae.sh" env -C "$EXT" ./extrae.sh
+    if ! (cd "$EXT" && ./configure-libs.sh); then
+        fail step-failed "./configure-libs.sh failed"
     fi
 fi
 

@@ -120,5 +120,6 @@ for i in $(seq 1 100); do
     sleep 0.1
 done
 cp /yuneta/job.cmdline "$WORK/job-$PHASE.cmdline" 2>/dev/null
+cp /yuneta/job.oom "$WORK/job-$PHASE.oom" 2>/dev/null
 cp /yuneta/yunetas.calls "$WORK/yunetas-$PHASE.calls" 2>/dev/null
 exit 0
