@@ -70,16 +70,73 @@
   license is the same. After a clean rebuild of the SDK, the whole suite
   passed on the dev machine (477 of 477).
 
+- **webstats: the daily run is about 20% faster.** It chooses the top rows
+  in one pass with no copy of the keys, and it adds the counters in place.
+  Measured on a day of 1 million lines: 5540 ms before, 4416 ms after.
+
+### Security
+
+- **The control center says which node gave each answer that it relays.** It
+  writes `cc_answered_by` (`id`, the node uuid, and `host`) in the
+  `__md_iev__` of each answer and each stream of an agent, to a web client or
+  to a link, over any value that the agent wrote there. The control center's
+  own answers carry none. A client that asks several nodes compares it with
+  the node that it asked. Up to 7.32.13 an answer did not say which node gave
+  it, so a compromised node was able to answer in the route of a request to
+  another node. Test: case 56 of `test_c_controlcenter_scenarios`. Docs:
+  "Which node answered" on the control center page.
+- **webstats: a long path of multibyte text in the error log no longer
+  corrupts memory.** nginx does not escape the error log, so a request for a
+  long path with accented letters gave a signature that was cut inside a
+  character. jansson refused that key and freed the value, and webstats then
+  wrote to the freed value. Every cut now ends between two characters (the
+  signature, the sample, the host, the client, the jail, the escape of the
+  mail), and a key that jansson refuses is logged and never used again. Up to
+  7.32.13, also in 7.32.0 and earlier. Test: `tests/c/webstats`.
+- **webstats: a visitor no longer decides how much memory and disk a run
+  uses.**
+    - A key keeps 512 bytes at most, cut between two characters and ended
+      with `…`. `cut_keys` counts the cuts of each counter.
+    - The daily record keeps the busiest `top_n` vhosts, and `other_vhosts`
+      adds up the rest (record version 4), so the figures still add up.
+    - A run keeps at most `max_vhosts` vhost names (a new attribute, 10000
+      by default). A request for a new name past the cap is added to
+      `other_vhosts` (`past_cap` counts it) and said in `truncated`.
+
+  Up to 7.32.13 a key kept 4095 bytes, a map kept 200000 keys, and the
+  record kept every vhost name that anybody can invent with a Host header
+  for 400 days. On a synthetic attack day, the peak memory of the run went
+  from 1178 MB to 309 MB and the stored record from 867 KB to 41 KB.
+- **agent22 refuses a `read-built-package` with the reason `busy`** while its
+  link to the control center holds 8 MiB or more that are not sent. It
+  refuses before it reads the file, with one WARNING a minute. Up to 7.32.13
+  it answered every read, so a reader that asked faster than the link sent
+  made agent22 hold about 12 MB per answer (24 reads: from 11 MB to 307 MB).
+  This came in 7.32.9.
+- **`build-package` refuses a tag older than the version of agent22**, with
+  the reason `older-tag` (data `tag` and `running_version`). The tag is the
+  version that the node runs after its next restart: its agents, and the web
+  server that the external libraries install in `/yuneta/bin`. Up to 7.32.13
+  any tag built, and an older tag took the node back to an older nginx and
+  older agents. This came in 7.32.12. In 7.32.10 and 7.32.11 only the newest
+  tag built.
+
 ### Fixed
 
-- **webstats does not count a headless browser as a visitor.** A user agent
-  with `HeadlessChrome` is a program, for example a test run or a scraper, and
-  never a person. Until 7.32.13 it counted as a visitor: on 2026-12-02 the QA
-  run of a deploy round was one of the three visitors of a node, and the only
-  one that drew a whole page. `HeadlessChrome` is now one of the default marks
-  of `bot_agents`. A node that sets `bot_agents` in its configuration replaces
-  the defaults, so that node must add the mark itself. Test:
-  `tests/c/webstats` (`report_ready`).
+- **webstats does not count a headless browser or a QA run as a visitor.** A
+  user agent with `HeadlessChrome` is a program, for example a test run or a
+  scraper, and never a person. Until 7.32.13 it counted as a visitor: on
+  2026-12-02 the QA run of a deploy round was one of the three visitors of a
+  node, and the only one that drew a whole page. A headless Firefox sends the
+  user agent of a plain Firefox, so the QA drivers of the SDK and of the apps
+  now add `Playwright` to the user agent of their browser. `HeadlessChrome` and
+  `Playwright` are now default marks of `bot_agents`. A node that sets
+  `bot_agents` in its configuration replaces the defaults, so that node must
+  add the marks itself. Test: `tests/c/webstats` (`report_ready`).
+- **webstats: an address of `internal_networks` is no visitor.** The docs
+  said that these addresses are not counted as clients, and up to 7.32.13
+  they still counted as visitors. A probe from one of them still counts as a
+  probe.
 - **webstats counts only the error log lines at `[warn]` and above.** Every
   `nginx -s reload` writes a `[notice]` (`signal process started`), whatever
   the level of the `error_log`. Until 7.32.13 each reload was an error of the
@@ -87,6 +144,59 @@
   notices were the only errors of a month, and on another they were 30 of 94
   lines in 15 days. A line at `[notice]`, `[info]` or `[debug]` is skipped. A
   line with no level counts. Test: `tests/c/webstats` (`report_ready`).
+
+- **webstats: a path of quotes and accented letters no longer stops the
+  daily mail.** The escape of the mail cut a character in two, the body was
+  not valid UTF-8, and the mail was not sent. `preview-report` now answers an
+  error for a body that is not UTF-8. Up to 7.32.13.
+- **webstats: a Basic user with `[` no longer hides the lines of a scanner
+  from the report.** The date of a line was taken from its first `[`. It is
+  now taken from the last `[` before the first `"`. Up to 7.32.13.
+- **webstats: a log line longer than 64 KB no longer loses the lines after
+  it.** A single request with long headers makes such a line with the
+  default buffers of nginx. The reader logged three ERRORs with a stack and
+  lost the rest of its 256 KB chunk. It now skips the long line, across
+  chunks if needed. Up to 7.32.13.
+- **webstats: a line that is not UTF-8 is repaired and counted.** Each
+  invalid byte becomes U+FFFD. Up to 7.32.13 the line was dropped with no
+  word, and with it the probes of a scanner that sends overlong UTF-8. The
+  lines that are too long and the lines that are not UTF-8 are counted per
+  file in `sources` (`too_long`, `not_utf8`), shown in the mail, and logged
+  with one WARNING per run.
+- **webstats: an RDAP answer that cannot be kept is a lookup failure**, and
+  is counted as one. Up to 7.32.13 it was lost with no word.
+- **The cert-sync of the agent keeps the snapshot of its last check** when a
+  `write-attr` of `cert_sync_enabled` or `cert_sync_interval_sec` arms its
+  timer again. A change of the store since the last check, or while the sync
+  was off, is reloaded at the next check. Up to 7.32.13 each `write-attr`
+  took a new snapshot, and such a change was never reloaded. Test: case 13
+  of `test_c_agent_sandbox`.
+- **`build-package` never runs more jobs than `build_jobs`**, or than the
+  cores when it is 0. A bigger `jobs` is cut, and the answer says so. The job
+  takes an `oom_score_adj` of 1000, so the kernel ends the build first when
+  the memory runs out. Up to 7.32.13 `jobs=256` went past `build_jobs`. This
+  came in 7.32.10.
+- **Each network step of the `build-package` job ends**: `git fetch`,
+  `git submodule update` and `extrae.sh` last `build_net_timeout` seconds at
+  most (a new attribute of agent22, 7200 by default, 0 for no limit). Past
+  it, the job fails with `step-failed`. Up to 7.32.13 a step that hung held
+  the job, and `build-package` and `upgrade-agent` answered `busy` with no
+  end. This came in 7.32.10.
+- **Project templates (`project`, `project_commercial`): the gui puts the
+  Preferences page at `/preferences`**, a route with no menu entry. The
+  account menu of the toolbar (the user icon, now a menu with "my profile"
+  and "preferences") goes to it, as in gui_agent and gui_treedb. Up to
+  7.32.13 the template put it at `/account/preferences`, as a tab of the
+  account entry of the drawer. This came in 7.32.4. The template test checks
+  it.
+- **Docs.** The page of agent22 no longer says that a seeded role cannot be
+  changed by command: an `update-node` of the store of users changes it, and
+  only its deletion and the cut of its seed links are refused. The API page
+  of `node_collapsed_view()` says that a view shares the values of its node
+  (the code comment called it a copy). The page of the ievent gate says that
+  each frame of `EV_REMOTE_LOG` writes one log line. The CHANGELOG and the
+  docs no longer name private applications, nodes or boards.
+
 
 ## v7.32.13 (2026-12-02)
 
