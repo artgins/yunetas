@@ -77,6 +77,7 @@ SET(SRCS
     broker_stop_dropped
     broker_treedb_src
     empty_property
+    truncated_utf8
 )
 
 ##############################################

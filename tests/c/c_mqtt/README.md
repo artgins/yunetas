@@ -495,6 +495,16 @@ it; nothing is logged. Red on 7.33.0: the broker read the empty string as
 NULL, kept the property with no value and died in `mqtt_write_string()`
 (`strlen(NULL)`), SIGSEGV of the test.
 
+`test_mqtt_truncated_utf8` (`main_truncated_utf8.c` + `c_truncated_utf8.c`,
+port 18129): the same client writes a raw QoS 0 PUBLISH whose Content Type is
+one byte, a 3-byte UTF-8 lead (`03 00 01 E1`), with a payload that begins
+with its two continuation bytes (`80 80`). The broker refuses the packet with
+the one WARNING *"malformed utf8"*, no message comes back, and a timer of
+700 ms proves it lives. Red on 7.33.0: `mqtt_validate_utf8()` read the
+continuation bytes past the string and accepted it, jansson refused it, and
+the broker died in `mqtt_write_string()` (SIGSEGV of the test, as
+`empty_property`).
+
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
