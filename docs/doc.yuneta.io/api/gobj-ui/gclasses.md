@@ -616,6 +616,32 @@ the view is in session does not read. For example:
 //                           -> one `nodes` read of `users` and one of `roles`
 ```
 
+**The view takes what the backend says from its own transport.** The treedb
+views (`C_YUI_TREEDB_TOPICS`, `C_YUI_TREEDB_GRAPH` and `C_YUI_SCHEMA_EDITOR`)
+are named services, and their answer and the node events are public events.
+`C_IEVENT_CLI` gives a frame to the service that the frame names, and the peer
+writes that name. Thus a frame of another backend can get to a view: a control
+center gives the browser the answer of a node with the name that the node
+wrote, and an application with two backends has two transports. A view takes
+`EV_MT_COMMAND_ANSWER` and the `EV_TREEDB_NODE_*` events only when their `src`
+is its `gobj_remote_yuno`. It drops the other events, with one WARNING a minute
+for each view, which gives the count:
+
+```js
+// The view of backend A. Its transport is the C_IEVENT_CLI of backend A.
+gobj_create_service("treedb_view_a", "C_YUI_TREEDB_TOPICS", {
+    treedb_name: "treedb_test", gobj_remote_yuno: backend_a
+}, host);
+// A frame of backend B that names "treedb_view_a" -> dropped:
+//   EV_MT_COMMAND_ANSWER from 'C_IEVENT_CLI^backend_b', which is not the
+//   transport of this view: dropped (1 since the last warning)
+// The same frame of backend A -> taken
+```
+
+A routing adapter as the transport sends the answers and publishes the node
+events as itself (`src` is the adapter). Up to gobj-ui 7.32.17 the views took
+these events from all gobjs.
+
 (js_register_c_yui_treedb_graph)=
 ### [`register_c_yui_treedb_graph()`](https://github.com/artgins/gobj-ui.js/blob/7.32.17/src/c_yui_treedb_graph.js#L3899)
 
