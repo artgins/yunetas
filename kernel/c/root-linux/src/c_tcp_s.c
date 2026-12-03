@@ -53,7 +53,8 @@
  *  tries again at each timeout of its C_TIMER, the wait doubling from
  *  RETRY_FIRST_MSEC up to RETRY_MAX_MSEC (tls_again_later()). A try loads
  *  nothing while the files and `crypto` are as at the last refusal. A
- *  listen that fails (listen_failed()) is tried again with the same waits.
+ *  listen that fails (listen_failed()) is tried again with the same waits,
+ *  and so is an accept that fails (accept_failed()).
  */
 #define RETRY_FIRST_MSEC        1000
 #define RETRY_MAX_MSEC          60000
@@ -79,6 +80,9 @@ PRIVATE BOOL listen_again_later(hgobj gobj);
 PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int err, BOOL retry);
 PRIVATE void tls_again_later(hgobj gobj);
 PRIVATE int try_tls_again(hgobj gobj);
+PRIVATE void accept_failed(hgobj gobj, yev_event_h yev_event);
+PRIVATE void accept_again_later(hgobj gobj);
+PRIVATE void accept_again(hgobj gobj);
 PRIVATE void stop_clisrvs(hgobj gobj);
 PRIVATE BOOL stop_is_pending(hgobj gobj);
 PRIVATE void end_of_stop(hgobj gobj);
@@ -140,7 +144,7 @@ SDATA (DTP_DICT,        "crypto",               SDF_WR|SDF_PERSIST, "{}",       
 SDATA (DTP_BOOLEAN,     "only_allowed_ips",     SDF_WR|SDF_PERSIST, 0,              "Only allowed ips"),
 SDATA (DTP_BOOLEAN,     "trace_tls",            SDF_WR|SDF_PERSIST, 0,              "Trace TLS"),
 SDATA (DTP_BOOLEAN,     "use_ssl",              SDF_RD,             "FALSE",        "True if schema is secure. Set internally"),
-SDATA (DTP_BOOLEAN,     "listening",            SDF_RD|SDF_STATS,   0,              "Listening now. False while stopped, while an address in use is tried again (listen_retry_msec), and with exitOnError 0 while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context (tls_ready). Running and not listening: the yuno goes on, one ERROR said why"),
+SDATA (DTP_BOOLEAN,     "listening",            SDF_RD|SDF_STATS,   0,              "Listening now. False while stopped, while an address in use is tried again (listen_retry_msec), and with exitOnError 0 while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context (tls_ready), and (child_tree_filter) from an accept that failed until a connection is accepted again: its port stays open meanwhile. Running and not listening: the yuno goes on, one ERROR said why"),
 SDATA (DTP_BOOLEAN,     "tls_ready",            SDF_RD|SDF_STATS,   0,              "A TLS url (use_ssl) with its TLS context loaded. use_ssl and not tls_ready (exitOnError 0): the certificate, key or trusted certificate of 'crypto' cannot be loaded; the server does not listen and tries again (from 1 s up to each 60 s, and at reload-certs), the yuno goes on"),
 SDATA (DTP_STRING,      "lHost",                SDF_RD,             0,              "Listening ip, got internally from url"),
 SDATA (DTP_STRING,      "lPort",                SDF_RD,             0,              "Listening port, got internally from url"),
@@ -203,6 +207,9 @@ typedef struct _PRIVATE_DATA {
     BOOL listen_down;               // its listen failed, and it was said: until it listens, or stops
     json_int_t listen_backoff_msec; // the wait of the next try of a failed listen; 0: no try armed
     json_t *certs_refused;          // certs_fingerprint() of the last TLS context refused
+    BOOL accept_down;               // an accept failed, and it was said: until one is accepted, or it stops
+    BOOL accept_retry_armed;        // the timer runs for the accepts that failed
+    json_int_t accept_backoff_msec; // the wait of that timer; 0: no accept failed since the last one accepted
 
     yev_event_h yev_server_accept;
     int use_dups;
@@ -285,7 +292,7 @@ PRIVATE SData_Value_t mt_reading(hgobj gobj, const char *name)
         v.v.i = tconnxs;
     } else if(strcmp(name, "listening")==0) {
         v.found = 1;
-        v.v.b = gobj_in_this_state(gobj, ST_IDLE);
+        v.v.b = gobj_in_this_state(gobj, ST_IDLE) && !priv->accept_down;
     } else if(strcmp(name, "tls_ready")==0) {
         v.found = 1;
         v.v.b = priv->use_ssl && priv->ytls;
@@ -784,6 +791,9 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->tls_retry_msec = 0;
     priv->listen_down = FALSE;
     priv->listen_backoff_msec = 0;
+    priv->accept_down = FALSE;
+    priv->accept_retry_armed = FALSE;
+    priv->accept_backoff_msec = 0;
     clear_timeout(priv->gobj_timer);
 
     if(priv->yev_server_accept) {
@@ -1029,6 +1039,108 @@ PRIVATE int try_tls_again(hgobj gobj)
         return 0;
     }
     return start_listening(gobj);
+}
+
+/***************************************************************************
+ *  An accept of the legacy method failed by itself, with no stop asked:
+ *  the process or the system is out of files (EMFILE, ENFILE) or of memory
+ *  (ENOBUFS, ENOMEM). The loop leaves such an event stopped and does not
+ *  arm it again (callback_cqe()); its socket stays open, so the port stays
+ *  bound and the kernel keeps taking connections into its backlog.
+ *
+ *  The event is kept, and started again at the next timeout of the timer
+ *  (accept_again()), the wait doubling from RETRY_FIRST_MSEC up to
+ *  RETRY_MAX_MSEC. Never at once: an accept that gets no socket number
+ *  fails the moment it is submitted, and the connection it failed for is
+ *  still in the backlog. Said on the transition: ONE error at the first
+ *  failure, one info at the first connection accepted with every accept
+ *  started again (yev_callback()).
+ *
+ *  exitOnError is not asked: it is of a listen that fails, and this one
+ *  listens. A yuno that exits for want of a file drops every connection it
+ *  holds, for a cause that may pass by itself.
+ *
+ *  Up to 7.33.0 the failure was taken for the end of a stop: the event
+ *  destroyed, its socket closed, ST_STOPPED, nothing said and nothing
+ *  tried. The port of a running yuno was closed until its restart.
+ ***************************************************************************/
+PRIVATE void accept_failed(hgobj gobj, yev_event_h yev_event)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->accept_down) {
+        int err = -yev_get_result(yev_event);
+        priv->accept_down = TRUE;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Accept failed: not accepting, trying again",
+            "url",          "%s", priv->url,
+            "errno",        "%d", err,
+            "strerror",     "%s", strerror(err),
+            "then",         "%s", "the port stays open, the yuno goes on: tried again from 1 s up to each 60 s",
+            NULL
+        );
+    }
+    accept_again_later(gobj);
+}
+
+/***************************************************************************
+ *  Arm the timer for the accepts that failed. With use_dups several can
+ *  fail before it fires: one timer starts them all again.
+ ***************************************************************************/
+PRIVATE void accept_again_later(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->accept_retry_armed) {
+        return;
+    }
+    priv->accept_retry_armed = TRUE;
+    if(priv->accept_backoff_msec == 0) {
+        priv->accept_backoff_msec = RETRY_FIRST_MSEC;
+    } else {
+        priv->accept_backoff_msec *= 2;
+        if(priv->accept_backoff_msec > RETRY_MAX_MSEC) {
+            priv->accept_backoff_msec = RETRY_MAX_MSEC;
+        }
+    }
+    set_timeout(priv->gobj_timer, priv->accept_backoff_msec);
+}
+
+/***************************************************************************
+ *  Start again the accepts that failed (accept_failed()). One that fails
+ *  again comes back through yev_callback(), and waits longer. So does one
+ *  the loop did not start: yev_start_event() answers 0 and submits nothing
+ *  when the number is not a TCP socket any more, and says nothing.
+ ***************************************************************************/
+PRIVATE void accept_again(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    BOOL not_started = FALSE;
+
+    priv->accept_retry_armed = FALSE;
+
+    if(priv->yev_server_accept && yev_event_is_stopped(priv->yev_server_accept)) {
+        if(yev_start_event(priv->yev_server_accept) < 0 ||
+                yev_event_is_stopped(priv->yev_server_accept)) {
+            not_started = TRUE; // logged, or the ERROR of accept_failed() stands
+        }
+    }
+    if(priv->yev_dups) {
+        for(int dup_idx=1; dup_idx<=priv->use_dups; dup_idx++) {
+            if(priv->yev_dups[dup_idx] && yev_event_is_stopped(priv->yev_dups[dup_idx])) {
+                if(yev_start_event(priv->yev_dups[dup_idx]) < 0 ||
+                        yev_event_is_stopped(priv->yev_dups[dup_idx])) {
+                    not_started = TRUE; // logged, or the ERROR of accept_failed() stands
+                }
+            }
+        }
+    }
+
+    if(not_started) {
+        accept_again_later(gobj);
+    }
 }
 
 /***************************************************************************
@@ -1317,7 +1429,19 @@ PRIVATE int yev_callback(yev_event_h yev_event)
     }
 
     if(yev_event_is_stopped(yev_event)) {
+        /*
+         *  A stop of this server leaves ST_IDLE before any of its accepts
+         *  ends (mt_stop), and a loop that ends cancels them (ECANCELED):
+         *  an accept that ends any other way failed by itself.
+         */
+        BOOL failed = gobj_is_running(gobj) && gobj_in_this_state(gobj, ST_IDLE) &&
+            yev_get_result(yev_event) != -ECANCELED;
+
         if(priv->yev_server_accept == yev_event) {
+            if(failed) {
+                accept_failed(gobj, yev_event);
+                return 0;
+            }
             yev_destroy_event(yev_event);
             priv->yev_server_accept = 0;
             end_of_stop(gobj);
@@ -1325,6 +1449,10 @@ PRIVATE int yev_callback(yev_event_h yev_event)
             int dup_idx = yev_get_dup_idx(yev_event);
             if(priv->yev_dups && dup_idx > 0 && dup_idx <= priv->use_dups &&
                     yev_event == priv->yev_dups[dup_idx]) {
+                if(failed) {
+                    accept_failed(gobj, yev_event);
+                    return 0;
+                }
                 yev_destroy_event(yev_event);
                 priv->yev_dups[dup_idx] = 0;
                 end_of_stop(gobj);
@@ -1370,6 +1498,22 @@ PRIVATE int yev_callback(yev_event_h yev_event)
     }
 
     set_cloexec(fd_clisrv);
+
+    /*
+     *  With use_dups another accept can take a connection while the one
+     *  that failed still waits for its retry: not accepting again yet.
+     */
+    if(priv->accept_down && !priv->accept_retry_armed) {
+        priv->accept_down = FALSE;
+        priv->accept_backoff_msec = 0;
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",          "%s", "Accepting again after a failed accept",
+            "url",          "%s", priv->url,
+            NULL
+        );
+    }
 
     /*
      *  The yuno's ip lists, before anything is spent on the peer.
@@ -1798,14 +1942,17 @@ PRIVATE int ac_listen_again(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 
 /***************************************************************************
  *  A retry of a listen whose address was in use (listen_again_later()), of
- *  a TLS context (tls_again_later()), or of a listen that failed
- *  (listen_failed()). A stop in between took it back.
+ *  a TLS context (tls_again_later()), of a listen that failed
+ *  (listen_failed()), or, listening, of an accept that failed
+ *  (accept_failed()). A stop in between took it back.
  ***************************************************************************/
 PRIVATE int ac_listen_retry(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->listen_retries > 0 && gobj_is_running(gobj) && gobj_in_this_state(gobj, ST_STOPPED)) {
+    if(priv->accept_retry_armed && gobj_is_running(gobj) && gobj_in_this_state(gobj, ST_IDLE)) {
+        accept_again(gobj);
+    } else if(priv->listen_retries > 0 && gobj_is_running(gobj) && gobj_in_this_state(gobj, ST_STOPPED)) {
         if(start_listening(gobj) < 0) {
             // Error already logged
         }

@@ -29,6 +29,7 @@
 #define ROTATORY_BUFFER_SIZE    "10"       /* multiply by 1024L*1024L */
 #define MIN_FREE_DISK           "20"       /* % percent */
 #define MIN_FREE_MEM            "20"       /* % percent */
+#define BAD_PRIORITY_WARN_MSEC  60000      /* at most one warning of bad priorities in this time */
 
 /***************************************************************************
  *              Structures
@@ -47,6 +48,7 @@ PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *ne
 PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw);
+PRIVATE void note_bad_priority(hgobj gobj, int priority_byte, const char *peername, int len);
 PRIVATE void run_restart_yuneta_command(hgobj gobj);
 PRIVATE int reset_counters(hgobj gobj);
 PRIVATE int truncate_data_log_file(hgobj gobj);
@@ -175,6 +177,9 @@ typedef struct _PRIVATE_DATA {
     uint32_t timeout_restart_yuneta;
     uint32_t queue_restart_limit;
     time_t t_restart;
+
+    uint64_t t_bad_priority_warn;       // msectimer of the next warning of a bad priority, 0 none said yet
+    uint64_t bad_priority_since_warn;   // records with a bad priority since the last warning
 } PRIVATE_DATA;
 
 
@@ -857,6 +862,38 @@ PRIVATE int write2logs(hgobj gobj, int priority, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  A record whose first byte is not '0'..'9' (LOG_EMERG..LOG_MONITOR): it
+ *  is counted in no stat and no log handler takes it. Said on the
+ *  transition: the first one is a WARNING, then at most one each
+ *  BAD_PRIORITY_WARN_MSEC, with the records since the last one (`records`,
+ *  this one included). `len` is the whole frame, as it arrived.
+ ***************************************************************************/
+PRIVATE void note_bad_priority(hgobj gobj, int priority_byte, const char *peername, int len)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->bad_priority_since_warn++;
+
+    if(priv->t_bad_priority_warn != 0 && !test_msectimer(priv->t_bad_priority_warn)) {
+        return; // counted, said at the next warning
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "Log record with an invalid priority, not written",
+        "peername",     "%s", peername?peername:"",
+        "priority_byte", "%d", priority_byte,
+        "len",          "%d", len,
+        "records",      "%ld", (long)priv->bad_priority_since_warn,
+        "next_warning_in_ms", "%d", BAD_PRIORITY_WARN_MSEC,
+        NULL
+    );
+    priv->bad_priority_since_warn = 0;
+    priv->t_bad_priority_warn = start_msectimer(BAD_PRIORITY_WARN_MSEC);
+}
+
+/***************************************************************************
  *  The stats dict of `key` inside `dict`, created when missing. A key, not
  *  a path: the names come from the log records peers send.
  ***************************************************************************/
@@ -1489,8 +1526,10 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*---------------------------------------*
      *  Save msg in log
      *---------------------------------------*/
-    int priority = *spriority - '0';
-    if(priority < MAX_PRIORITY_COUNTER) {
+    int priority = (unsigned char)*spriority - '0';
+    if(priority < 0 || priority > LOG_MONITOR) {
+        note_bad_priority(gobj, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
+    } else {
         priority_counter[priority]++;
     }
     write2logs(

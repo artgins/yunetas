@@ -526,7 +526,7 @@ Creates a child C_TCP (inside a C_CHANNEL) for each accepted client.
 | `only_allowed_ips` | `bool` | Accept only the peers in the yuno's `allowed_ips` list (whitelist mode). The `denied_ips` list applies with or without it. |
 | `exitOnError` | `integer` | What a listen that fails does to the yuno (default `-1`). Not `0`: the yuno exits with this code (`-1`: its watcher launches it again), and with code `0` when it is the TLS context (not launched again). `0`: the server degrades and the yuno goes on. Set `0` where the listener is secondary for the yuno, as the agent does. See *A listen that fails*. 7.30.18 ignored it and degraded every yuno. |
 | `listen_retry_msec` | `integer` | How long a listen whose address is in use (`EADDRINUSE`) is tried again, at each tick, before it fails as any other listen (default `5000`, `0`: no fast retry). See *Address in use at the start*. |
-| `listening` | `bool` | Listening now (stat). False while stopped, while an address in use is tried again, and with `exitOnError` `0` while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context. Running and `listening` false: the yuno goes on, and one ERROR said why. |
+| `listening` | `bool` | Listening now (stat). False while stopped, while an address in use is tried again, and with `exitOnError` `0` while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context, and, with `child_tree_filter`, from an accept that failed until a connection is accepted again (the port stays open, see *An accept that fails*). Running and `listening` false: the yuno goes on, and one ERROR said why. |
 | `tls_ready` | `bool` | A TLS url (`use_ssl`) with its TLS context loaded (stat). `use_ssl` true and `tls_ready` false (`exitOnError` `0`): the certificates of `crypto` cannot be loaded, and the server does not listen. See *A TLS server without its TLS context*. |
 | `connxs` | `integer` | Connections held now (stat): the connected clisrv `C_TCP`s of the channels this server serves whose `tcp_s` is this server, read when asked (up to 7.25.20 it read 0). |
 | `tconnxs` | `integer` | Connections accepted since the gobj was created (stat, and a stop and a start do not reset it, as `connxs` of `C_TCP` is not): counted at the accept with `child_tree_filter`, or, with the new method, where each clisrv accepts by itself, the sum of the own `connxs` of the clisrvs whose `tcp_s` is this server (up to 7.25.20 it read 0). |
@@ -712,6 +712,40 @@ A log watcher alerts on the ERROR, or on a server that runs with `listening`
 false: with `exitOnError` `0` the process does not exit for it.
 `tests/c/c_tcp_s_addr_in_use` (`exitOnError` `0`) and its
 `test_exit_on_error` (the default exits, with its code).
+
+(tcp_s_accept_fails)=
+### An accept that fails
+
+With `child_tree_filter` the server holds the accept of its port. An accept
+that fails by itself -- the process or the system is out of files (`EMFILE`,
+`ENFILE`) or of memory (`ENOBUFS`, `ENOMEM`) -- does not stop the server:
+
+- The server stays in `ST_IDLE` with its socket open. The port stays bound,
+  and the kernel keeps taking connections into its backlog (`backlog`).
+- ONE ERROR, *"Accept failed: not accepting, trying again"* (`url`, `errno`,
+  `strerror`, `then`). `listening` reads false.
+- The accept is started again at each timeout of the server's timer, the
+  wait doubling from 1 s up to 60 s. A try that fails again says nothing.
+  It is never started again at once: an accept that gets no socket number
+  fails the moment it is submitted.
+- One INFO when a connection is accepted, *"Accepting again after a failed
+  accept"*. `listening` reads true. The connection that the accept failed
+  for waited in the backlog, and is the first one accepted. With `use_dups`
+  another accept can take connections meanwhile: the INFO comes at the first
+  one accepted after every accept was started again.
+
+`exitOnError` is not asked: it is the choice for a listen that fails, and
+this server listens. A stop takes the tries back.
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=view-attrs gobj=<full name of the C_TCP_S> attribute=listening'
+# false: its accept failed, see the ERROR "Accept failed: not accepting, trying again"
+```
+
+Up to 7.33.0 the failed accept was taken for the end of a stop: the socket
+closed, `ST_STOPPED`, no log and no retry. The port of a running yuno (the
+1991 and 1993 of the agent) was closed until its restart.
+`tests/c/c_tcp_s_accept_fails`.
 
 (tcp_s_no_tls_context)=
 ### A TLS server without its TLS context

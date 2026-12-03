@@ -27,9 +27,27 @@ Each UDP datagram from the `to_udp` handler is:
 <priority:1 char><sequence:8 hex><message bytes...><crc:8 hex>
 ```
 
-`logcenter` verifies the trailing CRC, tracks the sequence (gaps are only
-logged under the `debug` trace), strips both, then files the message. If the
-message body is JSON (`{...}`) it is also folded into the summary tree.
+`logcenter` computes the trailing CRC and tracks the sequence (a mismatch or
+a gap is only logged under the `debug` trace; the record is filed all the
+same), strips both, then files the message. If the message body is JSON
+(`{...}`) it is also folded into the summary tree.
+
+The priority is one character, `'0'` to `'9'` (`LOG_EMERG` to `LOG_MONITOR`),
+the sequence is 8 hex digits in upper case, and the CRC is the sum of every
+byte before it (priority, sequence and message), in 8 hex digits too. An INFO
+record (priority `6`) with sequence 161:
+
+```
+6000000A1{"msgset":"Info","msg":"hello"}00000BEA
+```
+
+A record whose first byte is anything else is counted in no stat and written
+to no log, and `logcenter` says it with the WARNING *"Log record with an
+invalid priority, not written"* (`peername`, `priority_byte`, `len`,
+`records`): the first one, then at most one per minute with the records
+since. A yuno whose `to_udp` handler is not in the Yuneta output format
+shows up this way. Up to 7.33.0 nothing was said, and a first byte below
+`'0'` added 1 to a word of memory before the counters of the priorities.
 
 A record longer than one datagram (1500 bytes) is sent in PIECES, a NUL after
 the last one. [`C_GSS_UDP_S`](#gclass-c-gss-udp-s) joins the pieces per PEER,
