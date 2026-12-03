@@ -23,6 +23,11 @@
  *          second call answered -1 with no log at all, and the only line
  *          was the entry point's, naming no cause.
  *
+ *          A third child registers a gclass with no table of attributes
+ *          (NULL): refused, with an ERROR that says why, and the yuno stops.
+ *          Up to 7.32.13 gclass_create() took it, and the first gobj_create()
+ *          of that gclass crashed in gobj_sdata_create(), far from the cause.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -58,7 +63,12 @@ GOBJ_DEFINE_GCLASS(C_TEST_REGISTER_DRIVER);
 GOBJ_DEFINE_GCLASS(C_TEST_REGISTER_REFUSED);
 
 PRIVATE BOOL yuno_played = FALSE;
-PRIVATE BOOL register_core_again = FALSE;   // the second child
+typedef enum {
+    CHILD_REFUSED_ATTR,     // a gclass with a refused attribute
+    CHILD_CORE_AGAIN,       // the core gclasses registered twice
+    CHILD_NO_ATTRS_TABLE,   // a gclass with no table of attributes
+} child_mode_t;
+PRIVATE child_mode_t child_mode = CHILD_REFUSED_ATTR;
 PRIVATE char child_output[OUTPUT_MAX];      // the stdout of a child
 
 /***************************************************************
@@ -168,10 +178,17 @@ PRIVATE int register_yuno_and_more(void)
 {
     int result = 0;
     result += register_gclass(C_TEST_REGISTER_DRIVER, driver_attrs_table);
-    if(register_core_again) {
-        result += yunetas_register_c_core();
-    } else {
-        result += register_gclass(C_TEST_REGISTER_REFUSED, refused_attrs_table);
+    switch(child_mode) {
+        case CHILD_CORE_AGAIN:
+            result += yunetas_register_c_core();
+            break;
+        case CHILD_NO_ATTRS_TABLE:
+            result += register_gclass(C_TEST_REGISTER_REFUSED, NULL);
+            break;
+        case CHILD_REFUSED_ATTR:
+        default:
+            result += register_gclass(C_TEST_REGISTER_REFUSED, refused_attrs_table);
+            break;
     }
     return result;
 }
@@ -216,7 +233,7 @@ PRIVATE int run_the_yuno(int argc, char *argv[])
  *  Fork the yuno, with its stdout into `output` (NUL-terminated, capped).
  *  Return its wait status, or -1.
  ***************************************************************************/
-PRIVATE int run_child(int argc, char *argv[], BOOL core_again, char *output, size_t output_size)
+PRIVATE int run_child(int argc, char *argv[], child_mode_t mode, char *output, size_t output_size)
 {
     int fds[2];
     if(pipe(fds) < 0) {
@@ -235,7 +252,7 @@ PRIVATE int run_child(int argc, char *argv[], BOOL core_again, char *output, siz
         close(fds[0]);
         dup2(fds[1], STDOUT_FILENO);
         close(fds[1]);
-        register_core_again = core_again;
+        child_mode = mode;
         exit(run_the_yuno(argc, argv));
     }
 
@@ -294,17 +311,27 @@ int main(int argc, char *argv[])
 {
     int result = 0;
 
-    int status = run_child(argc, argv, FALSE, child_output, sizeof(child_output));
+    int status = run_child(argc, argv, CHILD_REFUSED_ATTR, child_output, sizeof(child_output));
     fputs(child_output, stdout);
     result += check_exit(status, "a yuno whose gclass is refused");
 
-    status = run_child(argc, argv, TRUE, child_output, sizeof(child_output));
+    status = run_child(argc, argv, CHILD_CORE_AGAIN, child_output, sizeof(child_output));
     fputs(child_output, stdout);
     result += check_exit(status, "a yuno that registers the core gclasses again");
     if(strstr(child_output, "yunetas_register_c_core() called twice")) {
         printf("ok   the second registration of the core gclasses says why it is refused\n");
     } else {
         printf("FAIL the second registration of the core gclasses was refused with no log of why\n");
+        result = -1;
+    }
+
+    status = run_child(argc, argv, CHILD_NO_ATTRS_TABLE, child_output, sizeof(child_output));
+    fputs(child_output, stdout);
+    result += check_exit(status, "a yuno whose gclass has no table of attributes");
+    if(strstr(child_output, "GClass without a table of attributes")) {
+        printf("ok   a gclass with no table of attributes is refused, and the ERROR says why\n");
+    } else {
+        printf("FAIL a gclass with no table of attributes was not refused with its ERROR\n");
         result = -1;
     }
 

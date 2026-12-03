@@ -1036,6 +1036,22 @@ PUBLIC hgclass gclass_create( // create and register gclass
         return NULL;
     }
 
+    /*
+     *  Every reader of the table walks it to its SDATA_END() with no NULL
+     *  guard. Up to 7.32.13 a NULL table was taken here, and the first
+     *  gobj_create() of the gclass crashed in gobj_sdata_create().
+     */
+    if(!attrs_table) {
+        gobj_log_error(NULL, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "GClass without a table of attributes: a gclass with no attributes still needs a table holding SDATA_END()",
+            "gclass_name",  "%s", gclass_name,
+            NULL
+        );
+        return NULL;
+    }
+
     if(check_secret_positional_params(gclass_name, command_table) < 0) {
         return NULL;    // Error already logged
     }

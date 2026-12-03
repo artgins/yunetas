@@ -374,14 +374,14 @@ Corollaries:
 
 ### C API footguns
 
-- **`gclass_create()` with a NULL `attrs_table` segfaults at the first
-  instance.** A gclass with no attributes still needs a table holding
-  `SDATA_END()`. Passing `0` compiles and registers fine, and then
-  `gobj_sdata_create()` (`gobj.c`) walks it with `while(it->name != 0)` and no
-  NULL guard, so the crash lands on the first `gobj_create` of that gclass —
-  far from the call that caused it, and with a stack that blames the framework.
-  Every gclass in the tree passes a real table. Keep it that way, especially in
-  the throwaway driver gclasses that tests define.
+- **A gclass with no attributes still needs a table holding `SDATA_END()`.**
+  `gclass_create()` refuses a NULL `attrs_table` with an ERROR (*"GClass
+  without a table of attributes"*), so the yuno stops at its registration.
+  Up to 7.32.13 it took it, and the first `gobj_create()` of that gclass
+  crashed in `gobj_sdata_create()` (`gobj.c`), far from the call that caused
+  it and with a stack that blamed the framework. Every reader of the table
+  walks it to its `SDATA_END()` with no NULL guard. Test:
+  `register_refused_gclass`.
 
 - **A json as a TABLE: `json2flat()` / `flat2json()`** (`kwid.h`, and the same
   grammar in `gobj-js`'s `helpers.js`). One row per leaf, the id being the path
