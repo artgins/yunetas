@@ -3398,8 +3398,14 @@ PRIVATE json_t *registrant_of(json_t *jn_rdap)
  ***************************************************************************/
 PRIVATE json_t *whois_of_rdap(json_t *jn_rdap, const char *source)
 {
+    /*
+     *  The strings of the answer are cut between two characters: one cut
+     *  inside a character is no UTF-8, json_pack() refuses it, and up to
+     *  7.32.13 the row lost its answer with no word.
+     */
     char country[NAME_MAX];
-    snprintf(country, sizeof(country), "%s", str_or_empty(json_object_get(jn_rdap, "country")));
+    const char *text = str_or_empty(json_object_get(jn_rdap, "country"));
+    snprintf(country, sizeof(country), "%.*s", utf8_prefix_len(text, NAME_MAX-1), text);
 
     const char *org = "";
     json_t *jn_registrant = registrant_of(jn_rdap);
@@ -3408,15 +3414,15 @@ PRIVATE json_t *whois_of_rdap(json_t *jn_rdap, const char *source)
 
         if(empty_string(country)) {
             json_t *jn_adr = vcard_item(jn_registrant, "adr");
-            snprintf(country, sizeof(country), "%s",
-                str_or_empty(json_array_get(json_array_get(jn_adr, 3), 6))
-            );
+            text = str_or_empty(json_array_get(json_array_get(jn_adr, 3), 6));
+            snprintf(country, sizeof(country), "%.*s", utf8_prefix_len(text, NAME_MAX-1), text);
             if(empty_string(country)) {
                 const char *label = str_or_empty(
                     json_object_get(json_array_get(jn_adr, 1), "label")
                 );
                 const char *last = strrchr(label, '\n');
-                snprintf(country, sizeof(country), "%s", last? last+1 : "");
+                text = last? last+1 : "";
+                snprintf(country, sizeof(country), "%.*s", utf8_prefix_len(text, NAME_MAX-1), text);
             }
         }
     }
@@ -3425,9 +3431,13 @@ PRIVATE json_t *whois_of_rdap(json_t *jn_rdap, const char *source)
     const char *start = str_or_empty(json_object_get(jn_rdap, "startAddress"));
     const char *end = str_or_empty(json_object_get(jn_rdap, "endAddress"));
     if(!empty_string(start) && !empty_string(end)) {
-        snprintf(range, sizeof(range), "%s - %s", start, end);
+        snprintf(range, sizeof(range), "%.*s - %.*s",
+            utf8_prefix_len(start, NAME_MAX-2), start,
+            utf8_prefix_len(end, NAME_MAX-2), end
+        );
     } else {
-        snprintf(range, sizeof(range), "%s", str_or_empty(json_object_get(jn_rdap, "handle")));
+        text = str_or_empty(json_object_get(jn_rdap, "handle"));
+        snprintf(range, sizeof(range), "%.*s", utf8_prefix_len(text, 2*NAME_MAX-1), text);
     }
 
     return json_pack("{s:s, s:s, s:s, s:s, s:s, s:I}",
@@ -5507,9 +5517,14 @@ PRIVATE int ac_whois_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
                     0, 0, 0, 0, 0, 0, FALSE) < 0) {
                 host[0] = 0;    // Error already logged
             }
-            priv->whois_looked_up++;
-            whois_done(gobj, whois_of_rdap(jn_rdap, host));
+            json_t *jn_whois = whois_of_rdap(jn_rdap, host);
             JSON_DECREF(jn_rdap)
+            if(!jn_whois) {
+                whois_failed(gobj, "the answer cannot be kept");    // a WARNING, peer data
+            } else {
+                priv->whois_looked_up++;
+                whois_done(gobj, jn_whois);
+            }
         }
 
     } else {
