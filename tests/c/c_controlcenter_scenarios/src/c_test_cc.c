@@ -98,7 +98,10 @@
  *                while it can be used (refused, closed, client gone: it
  *                is forgotten), its name bounded, and so many of them per
  *                client; a reading names the node the client watched; a
- *                link gets no stream.
+ *                link gets no stream;
+ *              - what the control center relays of an agent names the node
+ *                that gave it (`cc_answered_by`, written here over what the
+ *                agent wrote), to a web client and to a link.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -2079,6 +2082,190 @@ PRIVATE int test_console_requests_bounded(hgobj gobj)
 
     agent_channel_closes(gobj, c);
     close_session(c);
+    return ret;
+}
+
+/***************************************************************************
+ *  What reached `peer` (taken): `expected` frames, each with the
+ *  `cc_answered_by` of the node `uuid` of `host`, and nothing else in it
+ ***************************************************************************/
+PRIVATE int check_answered_by(
+    hgobj gobj,
+    hgobj peer,
+    const char *uuid,
+    const char *host,
+    int expected,
+    const char *what
+)
+{
+    int ret = 0;
+    int n = 0;
+    json_t *received = take_received(peer);
+    size_t idx; json_t *jn;
+    json_array_foreach(received, idx, jn) {
+        n++;
+        json_t *stamp = json_object_get(
+            json_object_get(json_object_get(jn, "kw"), "__md_iev__"),
+            "cc_answered_by"
+        );
+        const char *id = json_string_value(json_object_get(stamp, "id"));
+        const char *stamp_host = json_string_value(json_object_get(stamp, "host"));
+        if(!json_is_object(stamp) || json_object_size(stamp) != 2 ||
+                !id || strcmp(id, uuid)!=0 || !stamp_host || strcmp(stamp_host, host)!=0) {
+            char *s = json_dumps(jn, JSON_COMPACT);
+            ret += fail(gobj, what, s);
+            gbmem_free(s);
+        }
+    }
+    JSON_DECREF(received)
+    if(n != expected) {
+        char detail[64];
+        snprintf(detail, sizeof(detail), "%d frames, expected %d", n, expected);
+        ret += fail(gobj, what, detail);
+    }
+    return ret;
+}
+
+/*  The request (not owned) as an agent writes it back: with a
+ *  `cc_answered_by` of its own, that names another node  */
+PRIVATE void forge_answered_by(hgobj gobj, json_t *request)
+{
+    kw_set_subdict_value(gobj, request, "__md_iev__", "cc_answered_by", json_pack("{s:s, s:s, s:i}",
+        "id", "uuid-sd",
+        "host", "host-sd",
+        "forged", 1
+    ));
+}
+
+/***************************************************************************
+ *  56. What this control center relays of an agent names the node that
+ *      gave it: `cc_answered_by` in its __md_iev__, the node uuid (`id`)
+ *      and the host of the card of the agent's session, written here over
+ *      what the agent wrote. A client asks node1 (A) and a node D. A
+ *      sends, each with a `cc_answered_by` of its own that names D: the
+ *      answer of a command (EV_MT_COMMAND_ANSWER), of a stats
+ *      (EV_MT_STATS_ANSWER) and of its own request (EV_READ_FILE), a
+ *      console (EV_TTY_OPEN, EV_TTY_DATA, EV_TTY_CLOSE) and a reading of a
+ *      watch (EV_YUNO_STATS): all reach the client naming A, and nothing
+ *      of the forged stamp. D's answer, with no stamp of its own, names D.
+ *      A link of this control center gets A's answer naming A.
+ *      Up to 7.32.13 nothing said which node answered, and what an agent
+ *      wrote there reached the client: a node that answered in the route
+ *      of another's request was taken for it.
+ ***************************************************************************/
+PRIVATE int test_answered_by(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+    hgobj a = priv->agent_channel;
+    const char *uuid_a = "uuid-" AGENT_HOST;
+
+    hgobj d = open_keyed_session(gobj, "sd-1", "uuid-sd", "host-sd", NULL);
+    if(!d) {
+        return -1;  // Error already logged
+    }
+    hgobj client = create_peer("client-56", priv->top_side);
+    client_opens(gobj, client);
+
+    /*
+     *  A's answers, of a command, of a stats and of its own request
+     */
+    json_t *request = ask_agent_of(gobj, client, a, AGENT_HOST, "list-yunos", FALSE);
+    if(!request) {
+        ret--;
+    } else {
+        forge_answered_by(gobj, request);
+        agent_of_answers(gobj, a, request, 0, "answer of A");
+        agent_of_sends_data(gobj, a, EV_MT_STATS_ANSWER, request, "stats of A", NULL);
+        agent_of_sends_data(gobj, a, EV_READ_FILE, request, "file of A",
+            json_pack("{s:s}", "name", "yuneta_agent.json"));
+        JSON_DECREF(request)
+        ret += check_answered_by(gobj, client, uuid_a, AGENT_HOST, 3,
+            "an answer of A names A, whatever A wrote");
+    }
+
+    /*
+     *  A's console and a reading of its watch
+     */
+    if(ask_open_console(gobj, client, a, AGENT_HOST, "tty_56", &request) < 0 || !request) {
+        ret += fail(gobj, "a console is asked of an agent", "tty_56");
+    } else {
+        forge_answered_by(gobj, request);
+        agent_of_sends_data(gobj, a, EV_TTY_OPEN, request, "tty open of A",
+            json_pack("{s:s}", "name", "tty_56"));
+        agent_of_sends_data(gobj, a, EV_TTY_DATA, request, "output of A",
+            json_pack("{s:s}", "name", "tty_56"));
+        agent_of_sends_data(gobj, a, EV_TTY_CLOSE, request, "tty close of A",
+            json_pack("{s:s}", "name", "tty_56"));
+        ret += check_answered_by(gobj, client, uuid_a, AGENT_HOST, 3,
+            "a console of A names A, whatever A wrote");
+    }
+    JSON_DECREF(request)
+    request = ask_agent_of(gobj, client, a, AGENT_HOST, "watch-yuno-stats ids=1234", TRUE);
+    if(!request) {
+        ret--;
+    } else {
+        forge_answered_by(gobj, request);
+        agent_of_sends_data(gobj, a, EV_YUNO_STATS, request, "reading of A",
+            json_pack("{s:s}", "yuno_id", "1234"));
+        JSON_DECREF(request)
+        ret += check_answered_by(gobj, client, uuid_a, AGENT_HOST, 1,
+            "a reading of A names A, whatever A wrote");
+    }
+
+    /*
+     *  D's answer, with no stamp of its own
+     */
+    request = ask_agent_of(gobj, client, d, "host-sd", "help", FALSE);
+    if(!request) {
+        ret--;
+    } else {
+        agent_of_answers(gobj, d, request, 0, "answer of D");
+        JSON_DECREF(request)
+        ret += check_answered_by(gobj, client, "uuid-sd", "host-sd", 1,
+            "an answer of D names D");
+    }
+
+    /*
+     *  A link of this control center: A's answer names A
+     */
+    hgobj uplink = gobj_create_service("cc_uplink56", C_IEVENT_CLI, 0, gobj);
+    hgobj uplink_wire = create_peer("cc_uplink56_wire", uplink);
+    gobj_set_bottom_gobj(uplink, uplink_wire);
+    gobj_change_state(uplink, ST_SESSION);
+    json_t *kw = json_pack("{s:s, s:s, s:s, s:{s:[{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s}]}}",
+        "__username__", "yuneta",
+        "agent_id", AGENT_HOST,
+        "cmd2agent", "help",
+        "__md_iev__",
+            "ievent_gate_stack",
+                "dst_yuno", "",
+                "dst_role", "controlcenter",
+                "dst_service", "controlcenter",
+                "src_yuno", "",
+                "src_role", "yuneta_agent",
+                "src_service", "input-1",
+                "user", "yuneta",
+                "host", "cc-node"
+    );
+    ret += check_response(gobj, gobj_command(priv->cc, "command-agent", kw, uplink),
+        0, "Command sent to 1 nodes", "command-agent by a link");
+    request = agent_request(gobj, "a link's command-agent reaches the agent");
+    if(!request) {
+        ret--;
+    } else {
+        forge_answered_by(gobj, request);
+        agent_of_answers(gobj, a, request, 0, "answer of A for a link");
+        JSON_DECREF(request)
+        ret += check_answered_by(gobj, uplink_wire, uuid_a, AGENT_HOST, 1,
+            "an answer of A for a link names A, whatever A wrote");
+    }
+    gobj_stop(uplink_wire);
+    gobj_destroy(uplink);
+
+    client_closes(gobj, client);
+    agent_channel_closes(gobj, d);
+    close_session(d);
     return ret;
 }
 
@@ -7521,6 +7708,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_agent_request_answers_unasked(gobj, client1, client2);
     result += test_streams_of_another_agent(gobj, client1);
     result += test_console_requests_bounded(gobj);
+    result += test_answered_by(gobj);
     result += test_client_that_does_not_take(gobj, client2);
     result += test_client_that_holds_bytes(gobj, client2);
     result += test_answer_to_local_requesters(gobj, client1);

@@ -99,6 +99,10 @@
  *  And only from the agent it asked: a console's events only for a console
  *  it asked THAT agent to open, a watch's readings only from the agent it
  *  asked the watch of (record_stream_request(), stream_not_asked()).
+ *  What it relays of an agent, to a web client or to a link, says which
+ *  node gave it: `cc_answered_by` in its __md_iev__, the uuid and the host
+ *  of the card of that agent's session, written here over whatever the
+ *  agent wrote (stamp_answering_agent()).
  *
  *  Users are NOT kept here: who may use this yuno is its C_AUTHZ's store.
  *
@@ -618,6 +622,7 @@ PRIVATE hgobj requester_of_answer(
     size_t dst_service_size
 );
 PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj requester);
+PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel);
 PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE void say_pending_drops(hgobj gobj, const char *when, BOOL only_ended);
 PRIVATE void arm_drops_timer(hgobj gobj);
@@ -7788,8 +7793,10 @@ PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
         }
     }
 
+    hgobj agent_channel = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
     KW_INCREF(kw);
     json_t *kw_redirect = msg_iev_set_back_metadata(gobj, kw, kw, TRUE);
+    stamp_answering_agent(gobj, kw_redirect, agent_channel);
 
     json_t *iev = iev_create(
         gobj,
@@ -7804,6 +7811,48 @@ PRIVATE int relay_to_requester(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
         iev,
         gobj
     );
+}
+
+/***************************************************************************
+ *  Which node gave what is relayed (kw not owned, its __md_iev__ already
+ *  the requester's copy): `cc_answered_by`, {id, host}, the node uuid and
+ *  the host of the identity card of the session of `agent_channel`, as
+ *  list-agents says them. Written here over whatever the agent wrote there:
+ *  an agent echoes the route and the stamps of a request, so only this
+ *  control center can say which agent answered. A client that asked
+ *  several nodes takes an answer as the one of the node it asked only when
+ *  this says so. Up to 7.32.13 nothing said it, and a node that answered
+ *  in the route of the request of another node was taken for it.
+ ***************************************************************************/
+PRIVATE void stamp_answering_agent(hgobj gobj, json_t *kw, hgobj agent_channel)
+{
+    json_t *jn_md = json_object_get(kw, "__md_iev__");
+    json_t *card = NULL;
+    for(hgobj child = agent_channel? gobj_first_child(agent_channel) : 0;
+            child;
+            child = gobj_next_child(child)) {
+        if(gobj_typeof_gclass(child, C_IEVENT_SRV)) {
+            card = gobj_read_json_attr(child, "identity_card");
+            break;
+        }
+    }
+    if(!json_is_object(jn_md) || !json_is_object(card)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "what an agent sends back has no route, or its channel no card: not stamped",
+            "channel",      "%s", agent_channel? gobj_short_name(agent_channel) : "",
+            NULL
+        );
+        if(json_is_object(jn_md)) {
+            json_object_del(jn_md, "cc_answered_by");   // never what the agent wrote
+        }
+        return;
+    }
+    json_object_set_new(jn_md, "cc_answered_by", json_pack("{s:s, s:s}",
+        "id", card_str(card, "id"),
+        "host", card_host(card)
+    ));
 }
 
 /***************************************************************************

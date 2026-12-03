@@ -992,6 +992,62 @@ Up to 7.30.26 a browser that did not take its console's output grew the
 control center with all of it. The agent's own flow control (see the agent's
 page, *Consoles*) paces a console to the link, not to each browser behind it.
 
+(controlcenter-answered-by)=
+### Which node answered: `cc_answered_by`
+
+Each answer and each stream of an agent that the control center relays says
+which node gave it. The control center writes the key `cc_answered_by` in the
+`__md_iev__` of what it relays, to a web client and to a link. The value has
+two keys, from the identity card of the session of that agent:
+
+| Key | Value |
+|-----|-------|
+| `id` | The node uuid (`identity_card.id`), the uuid that `list-agents` shows. |
+| `host` | The hostname of the card, the one that `list-agents` shows. |
+
+The control center writes the key over any value that the agent wrote there.
+The answer of a `command-agent agent_id=web-01 cmd2agent="list-yunos"`
+reaches the client as follows:
+
+```json
+{
+    "result": 0,
+    "comment": "...",
+    "schema": null,
+    "data": [],
+    "__md_iev__": {
+        "ievent_gate_stack": [
+            {"dst_service": "gui", "src_service": "controlcenter", "...": "..."}
+        ],
+        "cc_answered_by": {
+            "id": "6f1c2e4a-2b7d-4c1e-9a3f-5d8e7c6b4a21",
+            "host": "web-01"
+        }
+    }
+}
+```
+
+A client that sends requests to several nodes compares `cc_answered_by.id`
+with the uuid of the node that it asked. Then it takes the answer, or drops
+it. A client in C reads it in the kw of the event that it gets:
+
+```C
+json_t *by = json_object_get(json_object_get(kw, "__md_iev__"), "cc_answered_by");
+const char *node = json_string_value(json_object_get(by, "id"));
+if(!node || strcmp(node, asked_node_uuid)!=0) {
+    // An answer of another node: drop it
+}
+```
+
+An agent writes back the route and the stamps of the request that it
+answers. So with no `cc_answered_by`, a node that sends an answer with the
+route of a request to another node is taken for that node. The
+`cc_connection` of a request names the connection of the client, not the
+node. Up to 7.32.13 nothing said which node gave an answer.
+
+The control center writes no `cc_answered_by` in an answer that it makes
+itself, as *"Command sent to 1 nodes"*: no node gave it.
+
 ### Events pushed by a node, relayed to the web client
 
 Some of what a node's agent sends is not an answer but a stream, pushed along
@@ -1677,7 +1733,7 @@ never armed: all six read 0.
 | `stats-agent` | Fetch stats from a node |
 | `info-machine` | The machine of a node (`agent_id`: uuid or hostname): os, cpu, memory, disks, network interfaces, uptime, as its agent's yuno answers `info-machine` (permission `list-agents`, 7.31.23+) |
 | `drop-agent` | Drop every session of a node (`agent_id`: its uuid, or a hostname that one node has, or empty: every agent) |
-| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `refused`, `knocking` or `other-key`, or empty: all; an `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, state, connected, version, os, address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
+| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, state, connected, version, os, address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
 | `accept-node` | Pin a node's uuid to its key (`node_id`, and `spki_sha256`: the key the node gives, or `presented`: the start of it, at least 16 hex, to pin the key the node presented if it starts so. Permission `manage-nodes`) |
 | `refuse-node` | Refuse a node. Its sessions are dropped (`node_id`, permission `manage-nodes`) |
 | `delete-node` | Delete the record of a node refused or pending, with no agent connected (`node_id`, permission `manage-nodes`). An accepted node is refused first (7.31.22+) |

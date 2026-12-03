@@ -204,7 +204,7 @@ The commands are in the `command_table` of `src/c_controlcenter.c`:
 | `help`           | List commands.                                                                |
 | `authzs`         | Authz help for this service.                                                  |
 | `logout-user`    | Force a user to log out (`username=`, permission `logout-user`). `disabled=1` also disables the user, and `disabled=0` enables it. Without `disabled`, the user stays as it is. |
-| `list-agents`    | List the connected nodes (UUID, hostname, status). `uuid=`, `version=`, `hostname=`, `os=` are regular expressions (PCRE2, 256 bytes, run with a match limit and a budget of 50 ms per command: a filter that hits its limit is named in the answer, and a spent budget is said; `(*UCP)`, a back-reference, `\G`, `(*COMMIT)`, `(*SKIP)`, `(*NOTEMPTY_ATSTART)` and a newline other than LF are refused), and the agent must match all of them (`list-agents hostname=^box- version=^7.31.`, `list-agents os=^Rocky`). For the hardware of a node, use `command-agent agent_id=<node> agent_service=__yuno__ cmd2agent=info-machine`. |
+| `list-agents`    | List the connected nodes (UUID, hostname, status). `uuid=`, `version=`, `hostname=`, `os=` are regular expressions (PCRE2, 256 bytes, run with a match limit and a budget of 50 ms per command: a filter that hits its limit is named in the answer, and a spent budget is said. `(*UCP)`, a back-reference, `\G`, `(*COMMIT)`, `(*SKIP)`, `(*NOTEMPTY_ATSTART)` and a newline other than LF are refused), and the agent must match all of them (`list-agents hostname=^box- version=^7.31.`, `list-agents os=^Rocky`). For the hardware of a node, use `command-agent agent_id=<node> agent_service=__yuno__ cmd2agent=info-machine`. |
 | `command-agent`  | Forward any command to one node (`SDF_WILD_CMD`). `agent_id` is a UUID, or a hostname that one node has. |
 | `stats-agent`    | Get stats from a specific node.                                               |
 | `info-machine`   | Show the machine of a node: os, cpu, memory, disks, network interfaces, uptime (`info-machine agent_id=<uuid or hostname>`, permission `list-agents`). Give `ycommand` a `-w`. |
@@ -249,6 +249,31 @@ warning a route that names any other local service, or a link that did not ask
 that agent. Up to 7.25.20 the control center used a service named by the own
 hop of the client in the route instead. So the answers of the request through
 the local agent went nowhere.
+
+What the control center relays of an agent says which node gave it. The
+control center writes `cc_answered_by` in the `__md_iev__` of each answer and
+each stream of an agent that it relays, to a web client or to a link. The
+value is the node uuid (`id`) and the `host` of the identity card of the
+session of that agent, as `list-agents` shows them. The control center writes
+the key over any value that the agent wrote there. A client that sends
+requests to several nodes reads this key to know which node gave an answer:
+
+```json
+{
+    "result": 0,
+    "comment": "...",
+    "data": [],
+    "__md_iev__": {
+        "ievent_gate_stack": ["..."],
+        "cc_answered_by": {"id": "6f1c2e4a-...", "host": "web-01"}
+    }
+}
+```
+
+An agent writes back the route and the stamps of the request that it
+answers. So without this key, a node can send an answer with the route of a
+request to another node, and the client takes it as the answer of that node.
+Up to 7.32.13 an answer did not say which node gave it.
 
 A web client can send an event that only an agent sends (an answer, the PTY,
 `EV_YUNO_STATS`). The control center drops it with the warning *"event of an

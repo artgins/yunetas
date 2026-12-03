@@ -615,6 +615,19 @@ still reported and fails the test.
     mirror is recorded. Up to 7.30.26 every name was kept, refused ones
     too, with no bound, until the agent's channel closed. A reading went
     with the node the agent wrote. And a link got any stream.
+56. What the control center relays of an agent names the node that gave
+    it: `cc_answered_by` in its `__md_iev__`, the node uuid (`id`) and the
+    `host` of the card of the agent's session. A client asks `node1` (A)
+    and a new node D (`uuid-sd`, `host-sd`). A writes in each of its
+    frames a `cc_answered_by` of its own that names D, with a key more. A
+    sends the answer of a command (`EV_MT_COMMAND_ANSWER`), of a stats
+    (`EV_MT_STATS_ANSWER`) and of its own request (`EV_READ_FILE`), the
+    three events of a console and a reading of a watch. Each one reaches
+    the client with A's `id` and `host` and nothing else in the stamp. D's
+    answer, with no stamp of its own, names D. A link of the control
+    center (a `C_IEVENT_CLI` service) gets A's answer with A's stamp. Up
+    to 7.32.13 nothing said which node answered, and the stamp that the
+    agent wrote reached the client as it was.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

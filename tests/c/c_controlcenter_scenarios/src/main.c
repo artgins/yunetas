@@ -467,6 +467,7 @@ PRIVATE const char *expected_msgs[] = {
     "answer of an agent for a web client that did not ask that agent, dropped",  // 49: 39 forged, said once
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sb, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sc, by a token
+    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sd, by a token (56)
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
     "answer of an agent for no requester of this control center, dropped",
