@@ -8,19 +8,32 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 8 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (8 requests). `top_n` is 3. What a visitor writes must be
-   bounded:
+1. The access log holds 10 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (11 requests, all of them at 10h). `top_n` is 4. What a
+   visitor writes must be bounded:
    - Three requests ask for a path of 606 bytes. The top paths, the top 404
      and `server_errors` keep it as a key of at most 512 bytes, cut between
      two characters and ended with `…`. `cut_keys` counts 3, 2 and 1 cuts.
      Up to 7.32.13 a key kept 4095 bytes.
-   - The requests name five vhosts. `by_vhost` keeps the busiest 3, and
-     `other_vhosts` adds up the other 2 names, so all the vhosts add up to
-     the 8 requests. Up to 7.32.13 the record kept every name.
-   - The top paths are in the order of their counts, 3 rows at most.
+   - The requests name five vhosts. `by_vhost` keeps the busiest 4, and
+     `other_vhosts` adds up the other name, so all the vhosts add up to the
+     11 requests. Up to 7.32.13 the record kept every name.
+   - The top paths are in the order of their counts, 4 rows at most.
 
-   The error log holds three errors that must
+   What a visitor writes must not take a line out of the report:
+   - Two probes of a scanner that sent a Basic user with a `[` (`[` and
+     `[31/Aug/2026`, as nginx writes them). The stamp is the field before the
+     request, so both are of the day: 2 probes. Up to 7.32.13 they were of no
+     day.
+   - Two access lines of 70000 bytes are skipped (`too_long` 2), and the
+     line after them is read. An error line that is not UTF-8 (an overlong
+     `/%C0%AE`) is repaired (`not_utf8` 1, its signature holds U+FFFD). The
+     run logs ONE warning for both, *"Log lines skipped as too long, or
+     repaired as not UTF-8"*. Up to 7.32.13 a long line overflowed the buffer
+     of the reader (three ERRORs), the lines after it in its chunk were lost,
+     and the error line was dropped with no word.
+
+   The error log holds four errors that must
    each have their signature and their sample in the day, and the mail of the
    day must build (`preview-report`). nginx writes the error log with no
    escaping, so two of the errors carry text as a visitor asked for it:

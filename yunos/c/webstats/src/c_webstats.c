@@ -157,6 +157,7 @@ PRIVATE int arm_schedule(hgobj gobj);
 PRIVATE const char *read_webserver_choice(hgobj gobj);
 PRIVATE json_t *build_file_list(hgobj gobj);
 PRIVATE json_t *check_log_rotation(hgobj gobj);
+PRIVATE const char *access_line_stamp(const char *line);
 PRIVATE BOOL access_line_is_of_day(const char *line, const char *date);
 PRIVATE BOOL error_line_is_of_day(const char *line, const char *date);
 PRIVATE BOOL error_line_is_warn_or_above(const char *line);
@@ -402,6 +403,8 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t cur_kept;              // lines of the target day that the report uses ([warn]+ of an error log)
     uint64_t cur_unparsed;          // lines of the file the parser did not understand
+    json_int_t run_too_long;        // lines of the run's files skipped as too long (C_LOG_READER)
+    json_int_t run_not_utf8;        // lines of the run's files repaired, not UTF-8 (C_LOG_READER)
 
     int32_t report_hour;
     int32_t report_minute;
@@ -1280,6 +1283,32 @@ PRIVATE json_t *build_file_list(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The time stamp of an access line, "[05/Aug/2026:00:12:34 +0200]": the
+ *  last '[' before the request, which is the first '"' of the line.
+ *
+ *  Not the first '[' of the line. `$remote_user` comes before the stamp,
+ *  and it is the user of a Basic authorization, whatever the visitor
+ *  sends: a scanner that sends the user "[" writes `1.2.3.4 - [ [05/Aug/
+ *  ...`. Up to 7.32.13 such a line was of no day, and the scanner's lines
+ *  were out of the report. The access log escapes a '"' of a field, so the
+ *  first one is the request's. A line with no '"' has no request, and its
+ *  first '[' is taken.
+ ***************************************************************************/
+PRIVATE const char *access_line_stamp(const char *line)
+{
+    const char *q = strchr(line, '"');
+    if(!q) {
+        return strchr(line, '[');
+    }
+    for(const char *p = q; p > line; p--) {
+        if(p[-1] == '[') {
+            return p - 1;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  Is this access line of the wanted day?
  *
  *  The stamp is "[05/Aug/2026:00:12:34 +0200]", in the offset the line
@@ -1294,7 +1323,7 @@ PRIVATE BOOL access_line_is_of_day(const char *line, const char *date)
         "01","02","03","04","05","06","07","08","09","10","11","12"
     };
 
-    const char *p = strchr(line, '[');
+    const char *p = access_line_stamp(line);
     if(!p || strlen(p) < 21) {
         return FALSE;
     }
@@ -1822,7 +1851,7 @@ PRIVATE int parse_access_line(const char *line, ACCESS_LINE *al)
     /*
      *  Hour, from the stamp the line carries: "[05/Aug/2026:00:12:34 +0200]"
      */
-    const char *br = strchr(line, '[');
+    const char *br = access_line_stamp(line);
     if(br && strlen(br) > 14 && br[12] == ':') {
         al->hour = (br[13]-'0')*10 + (br[14]-'0');
         if(al->hour < 0 || al->hour > 23) {
@@ -3821,6 +3850,8 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
 
     snprintf(priv->target_date, sizeof(priv->target_date), "%s", date);
     priv->send_when_done = send;
+    priv->run_too_long = 0;
+    priv->run_not_utf8 = 0;
 
     /*
      *  The schedule is disarmed while a run goes, and armed again when it
@@ -4009,6 +4040,26 @@ PRIVATE int start_next_file(hgobj gobj)
  ***************************************************************************/
 PRIVATE int finish_run(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  Once for the pass, with the counts: a visitor makes both kinds of
+     *  line with one request each. Up to 7.32.13 each long line made
+     *  three ERRORs and a WARNING, and a line that is not UTF-8 was
+     *  dropped with no word. Each file says its own counts in `sources`.
+     */
+    if(priv->run_too_long > 0 || priv->run_not_utf8 > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Log lines skipped as too long, or repaired as not UTF-8",
+            "date",         "%s", priv->target_date,
+            "too_long",     "%ld", (long)priv->run_too_long,
+            "not_utf8",     "%ld", (long)priv->run_not_utf8,
+            NULL
+        );
+    }
+
     close_report(gobj);
     apply_fail2ban(gobj);
     count_new_visitors(gobj);
@@ -4952,12 +5003,25 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
             error? "not read":"read"
         );
         if(!error) {
+            /*
+             *  What the reader did not take as it was, when there is any:
+             *  a line too long, skipped, and a line not UTF-8, repaired.
+             */
+            char skipped[64] = "";
+            json_int_t too_long = json_integer_value(json_object_get(jn_source, "too_long"));
+            json_int_t not_utf8 = json_integer_value(json_object_get(jn_source, "not_utf8"));
+            if(too_long > 0 || not_utf8 > 0) {
+                snprintf(skipped, sizeof(skipped), ", %lld too long, %lld not UTF-8",
+                    (long long)too_long, (long long)not_utf8
+                );
+            }
             gbuffer_printf(gbuf,
                 "<tr><td></td><td style=\"padding:0 0 3px;color:#888\">"
-                "%lld lines, %lld of this day, %lld unparsed</td></tr>",
+                "%lld lines, %lld of this day, %lld unparsed%s</td></tr>",
                 (long long)json_integer_value(json_object_get(jn_source, "lines")),
                 (long long)json_integer_value(json_object_get(jn_source, "kept")),
-                (long long)json_integer_value(json_object_get(jn_source, "unparsed"))
+                (long long)json_integer_value(json_object_get(jn_source, "unparsed")),
+                skipped
             );
         }
     }
@@ -5216,14 +5280,20 @@ PRIVATE int ac_log_eof(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_int_t too_long = kw_get_int(gobj, kw, "too_long", 0, 0);
+    json_int_t not_utf8 = kw_get_int(gobj, kw, "not_utf8", 0, 0);
+    priv->run_too_long += too_long;
+    priv->run_not_utf8 += not_utf8;
+
     json_t *jn_sources = kw_get_list(gobj, priv->jn_report, "sources", 0, KW_REQUIRED);
-    json_array_append_new(jn_sources, json_pack("{s:s, s:I, s:I, s:I, s:I, s:I}",
+    json_array_append_new(jn_sources, json_pack("{s:s, s:I, s:I, s:I, s:I, s:I, s:I}",
         "file", kw_get_str(gobj, kw, "path", "", 0),
         "lines", kw_get_int(gobj, kw, "lines", 0, 0),
         "kept", (json_int_t)priv->cur_kept,
         "unparsed", (json_int_t)priv->cur_unparsed,
         "bytes", kw_get_int(gobj, kw, "bytes", 0, 0),
-        "too_long", kw_get_int(gobj, kw, "too_long", 0, 0)
+        "too_long", too_long,
+        "not_utf8", not_utf8
     ));
 
     json_t *jn_file = json_array_get(priv->jn_files, 0);

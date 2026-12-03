@@ -47,6 +47,23 @@ day D it reads `access.log` and `access.log.1` and keeps the lines whose own
 So it is idempotent (`report-day` can be run again), it survives being down for
 a day, and it does not care when `logrotate.timer` fires.
 
+The stamp of an access line is the field just before the request, not the
+first `[` of the line: `$remote_user` comes before it, and the visitor writes
+it. A scanner that sends the Basic user `[` gets this line:
+`198.51.100.7 - [ [05/Aug/2026:10:00:08 +0200] "GET /.env HTTP/1.1" ...`. Up to
+7.32.13 such a line was of no day, and the scanner's probes were not in the
+report.
+
+The reader skips a line longer than 64 KB, and repairs a line that is not UTF-8
+(each byte that is not part of a character becomes U+FFFD). One request makes
+either kind: long headers give an access line of 100 KB, and a probe for
+`/%C0%AE` writes the bytes `C0 AE` into the error log. Each file of the record
+counts them (`"too_long": 2, "not_utf8": 1` in `sources`), and the yuno logs
+one warning for the whole run. The lines after a long line are read. Up to
+7.32.13 a long line overflowed the buffer of the reader (three errors in the
+log), and the lines after it in the same chunk of 256 KB were lost. A line that
+is not UTF-8 was dropped with no word.
+
 ## What it measures
 
 **Visitors** lead the report. A visitor is an address that asked for a piece of

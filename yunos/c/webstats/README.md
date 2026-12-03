@@ -136,6 +136,20 @@ To make the report of day D, it opens `access.log` and `access.log.1`. It reads
 the `[$time_local]` of every line. It keeps the lines whose time is inside
 `[D 00:00, D+1 00:00)`, in the time zone offset that the line itself carries.
 
+⚠️ **The stamp is the field just before the request, not the first `[` of the
+line.** `$remote_user` comes before the stamp, and it is the user of a Basic
+authorization: the visitor writes it. A scanner that sends the user `[` (base64
+`Wzp4`, for `[:x`) makes nginx write this line:
+
+```
+198.51.100.7 - [ [05/Aug/2026:10:00:08 +0200] "GET /.env HTTP/1.1" 404 154 "-" "-"
+```
+
+The yuno takes the last `[` before the first `"`. The access log escapes a `"`
+in a field, so the first `"` opens the request. Up to 7.32.13, the yuno took the
+first `[`. Then such a line was of no day, and a scanner hid its probes from
+the report with one header.
+
 What this gives:
 
 - No state. No offset file, no inode tracking, nothing to repair.
@@ -228,6 +242,28 @@ Turns one file into events. It knows nothing about nginx.
   is a small and stable percentage, so the numbers look plausible and are
   wrong.
 - Ends with `EV_LOG_EOF` (with the line count) or `EV_LOG_ERROR`.
+- Two kinds of line do not go out as they are. A line longer than
+  `max_line_size` (64 KB) is skipped. A line that is not UTF-8 is repaired:
+  each byte that is not part of a character becomes U+FFFD (`�`), and the
+  line goes out. A json string must be UTF-8, and nginx does not escape the
+  error log. For example, a probe for `/%C0%AE%C0%AE/etc/passwd` (an overlong
+  `.`) writes the bytes `C0 AE` into the error line. The reader logs neither
+  kind. `EV_LOG_EOF` counts them (`too_long`, `not_utf8`), and `C_WEBSTATS`
+  logs one warning for its whole run:
+
+  ```
+  "msg": "Log lines skipped as too long, or repaired as not UTF-8", "too_long": 2, "not_utf8": 1
+  ```
+
+  A visitor makes each kind with one request. One request with long headers
+  gives an access line of 100 KB, because nginx escapes each byte above 126
+  as 4 bytes (tested with nginx 1.31 and its default buffers). The reader
+  never gives the istream more than it can hold, and it skips a long line up
+  to its newline, in this chunk or in the next ones. The lines after it are
+  read. Up to 7.32.13, a long line filled the buffer of the istream: the
+  buffer logged three errors, and the reader lost the rest of its chunk
+  (256 KB of lines) and the first line of the next chunk. The yuno also
+  dropped a line that is not UTF-8, with no word.
 - If it cannot open the file, it logs the warning *"Cannot open log file"*
   and publishes `EV_LOG_ERROR`. The attribute `missing_ok` (default `false`)
   removes the warning for a file that does not exist, and only for that
@@ -624,7 +660,7 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "generated_at": 1754400000,
     "sources": [
         {"file": ".../access.log", "lines": 14321, "kept": 9812,
-         "unparsed": 3, "bytes": 3500000, "too_long": 0}
+         "unparsed": 3, "bytes": 3500000, "too_long": 0, "not_utf8": 0}
     ],
     "totals": {"requests": 0, "bytes": 0, "clients": 0,
                "status": {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0}},
@@ -677,6 +713,9 @@ version that it does not know says so. It does not guess.
 - `sources[].unparsed` counts, for each file, the lines that the parser did
   not understand. A parser that quietly skips what it cannot read reports a
   quiet day.
+- `sources[].too_long` counts the lines that the reader skipped, and
+  `sources[].not_utf8` the lines that it repaired (§5.2). The mail prints both
+  on the line of the file, when they are not zero.
 - `truncated` lists every cap that the yuno hit, with the counter and the
   number of keys dropped. A cap that is not reported reads as full coverage.
 - `cut_keys` tells, for each counter, how many values the yuno cut to the

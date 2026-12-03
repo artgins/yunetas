@@ -18,11 +18,23 @@
  *               - the requests name five vhosts. The record keeps the
  *                 busiest TOP_N, and other_vhosts adds up the rest. Up to
  *                 7.32.13 it kept every name a Host header invented.
- *             The error log holds the [notice] of a reload and three
+ *             What a visitor writes cannot take a line out of the report:
+ *               - two probes of a scanner that sent a Basic user with a
+ *                 '[' ("[" and "[31/Aug/2026"). The stamp is the field
+ *                 before the request, not the first '['. Up to 7.32.13
+ *                 they were of no day.
+ *               - two lines of 70000 bytes are skipped (too_long), and
+ *                 the line after them is read. An error line that is not
+ *                 UTF-8 (an overlong "/%C0%AE") is repaired (not_utf8):
+ *                 ONE warning for the pass. Up to 7.32.13 a long line
+ *                 overflowed the reader's buffer (ERRORs) and the lines
+ *                 after it in its chunk were lost, and the error line was
+ *                 dropped with no word.
+ *             The error log holds the [notice] of a reload and four
  *             [error]: a reload is no fault, so the day has ERRORS errors.
- *             Up to 7.32.13 the notice was one more. Two of the errors are
- *             written by nginx without escaping, as a visitor asks for
- *             them:
+ *             Up to 7.32.13 the notice was one more. Three of the errors
+ *             are written by nginx without escaping, as a visitor asks for
+ *             them (the third one is the line that is not UTF-8, above):
  *               - a long path of characters of three bytes. Its signature
  *                 (511 bytes) and its sample (512 bytes) end inside a
  *                 character. Up to 7.32.13 jansson refused the signature
@@ -62,16 +74,18 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    8
+#define REQUESTS    11
 #define VISITORS    1
-#define ERRORS      3
-#define TOP_N       3                   // as main_report_ready.c sets it
+#define ERRORS      4
+#define TOP_N       4                   // as main_report_ready.c sets it
 
 #define EURO        "\xe2\x82\xac"      // a character of three bytes
 #define CUT_MARK    "\xe2\x80\xa6"      // "…", the end of a key that was cut
 #define MAX_SIGNATURE   511             // bytes of a signature, webstats' cap
 #define MAX_SAMPLE      512             // bytes of a sample, webstats' cap
 #define MAX_KEY         512             // bytes of a key, webstats' cap
+#define LONG_LINE       70000           // bytes of a line, above max_line_size
+#define REPLACEMENT     "\xef\xbf\xbd"   // U+FFFD, for a byte that is no character
 
 #define BROWSER     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -229,13 +243,13 @@ PRIVATE int write_file(hgobj gobj, const char *name, const char *content)
  *    one 502 of b.example.
  *  - One page of c.example and one of d.example.
  *
- *  So the vhosts are "-" (3 requests), a.example (2) and three names of
- *  one request: the busiest TOP_N are "-", a.example and b.example, the
- *  first seen of the three, and two names of 1 request each are the rest.
+ *  So the vhosts are "-" (the most), a.example (2) and three names of one
+ *  request: the busiest TOP_N are "-", a.example, b.example and c.example,
+ *  the first seen of the three, and d.example is the rest.
  ***************************************************************************/
 PRIVATE int write_access_log(hgobj gobj)
 {
-    gbuffer_t *gbuf = gbuffer_create(8*1024, 64*1024);
+    gbuffer_t *gbuf = gbuffer_create(8*1024, 1024*1024);
     if(!gbuf) {
         // Error already logged
         return -1;
@@ -264,6 +278,35 @@ PRIVATE int write_access_log(hgobj gobj)
     gbuffer_printf(gbuf, "%s",
         "203.0.113.5 - - [01/Sep/2026:10:00:06 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"c.example\"\n"
         "203.0.113.5 - - [01/Sep/2026:10:00:07 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"d.example\"\n"
+    );
+
+    /*
+     *  A scanner that sends a Basic user with a '[', as nginx 1.31 writes
+     *  it (the user ends at the first ':').
+     */
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.6 - [ [01/Sep/2026:10:00:08 +0200] \"GET /.env HTTP/1.1\" 404 0 \"-\" \"scanner\"\n"
+        "203.0.113.6 - [31/Aug/2026 [01/Sep/2026:10:00:09 +0200] \"GET /.git/config HTTP/1.1\" 404 0 \"-\" \"scanner\"\n"
+    );
+
+    /*
+     *  Two lines longer than max_line_size (65536): skipped.
+     */
+    for(int l = 0; l < 2; l++) {
+        gbuffer_printf(gbuf, "%s",
+            "203.0.113.7 - - [01/Sep/2026:10:00:10 +0200] \"GET / HTTP/1.1\" 200 0 \"-\" \""
+        );
+        for(int i = 0; i < LONG_LINE; i++) {
+            gbuffer_append_char(gbuf, 'A');
+        }
+        gbuffer_printf(gbuf, "%s", "\"\n");
+    }
+
+    /*
+     *  And a line after them, in the same chunk: it must be read.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.5 - - [01/Sep/2026:10:00:11 +0200] \"GET /after HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\"\n"
     );
 
     gbuffer_append_char(gbuf, 0);
@@ -321,6 +364,16 @@ PRIVATE int write_error_log(hgobj gobj)
     gbuffer_printf(gbuf, "%s",
         "\" failed (2: No such file or directory), client: 203.0.113.2, server: example.com, "
         "request: \"GET /q HTTP/1.1\", host: \"example.com\"\n"
+    );
+
+    /*
+     *  An overlong '.' (C0 AE) of a traversal probe, decoded by nginx: no
+     *  UTF-8.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "2026/09/01 10:00:04 [error] 1234#1234: *8 open() \"/srv/www/\xc0\xae\xc0\xae/etc/passwd\" "
+        "failed (2: No such file or directory), client: 203.0.113.6, server: example.com, "
+        "request: \"GET /%C0%AE%C0%AE/etc/passwd HTTP/1.1\", host: \"example.com\"\n"
     );
 
     gbuffer_append_char(gbuf, 0);
@@ -418,8 +471,10 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     if(json_object_size(jn_by_vhost) != TOP_N ||
             !json_object_get(jn_by_vhost, "-") ||
             !json_object_get(jn_by_vhost, "a.example") ||
-            !json_object_get(jn_by_vhost, "b.example")) {
-        json_array_append_new(jn_wrong, json_sprintf("by_vhost holds %d names, not '-', a.example, b.example",
+            !json_object_get(jn_by_vhost, "b.example") ||
+            !json_object_get(jn_by_vhost, "c.example")) {
+        json_array_append_new(jn_wrong, json_sprintf(
+            "by_vhost holds %d names, not '-', a.example, b.example, c.example",
             (int)json_object_size(jn_by_vhost)
         ));
     }
@@ -429,8 +484,8 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     json_object_foreach(jn_by_vhost, host, jn_vhost) {
         vhost_requests += kw_get_int(gobj, jn_vhost, "requests", 0, 0);
     }
-    if(kw_get_int(gobj, kw, "other_vhosts`names", 0, 0) != 2 ||
-            kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0) != 2 ||
+    if(kw_get_int(gobj, kw, "other_vhosts`names", 0, 0) != 1 ||
+            kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0) != 1 ||
             vhost_requests != REQUESTS) {
         json_array_append_new(jn_wrong, json_sprintf("other_vhosts: %ld names, %ld requests; all vhosts %ld requests",
             (long)kw_get_int(gobj, kw, "other_vhosts`names", 0, 0),
@@ -455,6 +510,44 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         json_array_append_new(jn_wrong, json_sprintf("top paths has %d rows, not %d",
             (int)json_array_size(jn_top_paths), TOP_N
         ));
+    }
+
+    /*
+     *  The scanner with a '[' in its user: its two probes are of the day,
+     *  at their own hour.
+     */
+    if(kw_get_int(gobj, kw, "probes`requests", 0, 0) != 2) {
+        json_array_append_new(jn_wrong, json_sprintf("probes %ld, not 2",
+            (long)kw_get_int(gobj, kw, "probes`requests", 0, 0)
+        ));
+    }
+    json_int_t at_ten = json_integer_value(json_array_get(kw_get_list(gobj, kw, "by_hour", 0, 0), 10));
+    if(at_ten != REQUESTS) {
+        json_array_append_new(jn_wrong, json_sprintf("requests at 10h %ld, not %d", (long)at_ten, REQUESTS));
+    }
+
+    /*
+     *  The lines the reader did not take as they were: counted per file.
+     */
+    json_int_t too_long = 0;
+    json_int_t not_utf8 = 0;
+    json_array_foreach(kw_get_list(gobj, kw, "sources", 0, 0), idx, jn_row) {
+        too_long += kw_get_int(gobj, jn_row, "too_long", 0, 0);
+        not_utf8 += kw_get_int(gobj, jn_row, "not_utf8", 0, 0);
+    }
+    if(too_long != 2 || not_utf8 != 1) {
+        json_array_append_new(jn_wrong, json_sprintf("too_long %ld (not 2), not_utf8 %ld (not 1)",
+            (long)too_long, (long)not_utf8
+        ));
+    }
+    BOOL repaired = FALSE;
+    json_array_foreach(jn_by_signature, idx, jn_row) {
+        if(strstr(kw_get_str(gobj, jn_row, "signature", "", 0), REPLACEMENT)) {
+            repaired = TRUE;
+        }
+    }
+    if(!repaired) {
+        json_array_append_new(jn_wrong, json_string("no signature of the line that is not UTF-8"));
     }
 
     /*

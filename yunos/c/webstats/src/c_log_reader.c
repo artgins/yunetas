@@ -27,6 +27,23 @@
  *          head of the file again. When yev learns a read offset this
  *          gclass can change, and the events it publishes do not.
  *
+ *          Two kinds of line are not published as they are, and neither
+ *          is logged here: EV_LOG_EOF counts them, and the parent says it
+ *          once for its whole pass. A visitor makes both, so a log line
+ *          for each one is a log that a visitor writes.
+ *            - too_long: a line longer than max_line_size is skipped, up
+ *              to its newline, and the lines after it are read. One
+ *              request with long headers makes an access line of 100 KB
+ *              (nginx escapes each byte above 126 as 4). Up to 7.32.13 the
+ *              buffer overflowed: three ERRORs (and a WARNING), and the
+ *              lines after it in its chunk (256 KB) were lost, as was the
+ *              first line of the next chunk.
+ *            - not_utf8: a line that is not UTF-8 cannot be a json string.
+ *              Each byte that is not part of a character becomes U+FFFD,
+ *              and the line is published. nginx does not escape the error
+ *              log, so a request for "/%C0%AE" writes such a line there.
+ *              Up to 7.32.13 it was dropped with no word.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -52,6 +69,9 @@
  ***************************************************************************/
 PRIVATE int read_chunk(hgobj gobj);
 PRIVATE int publish_error(hgobj gobj, const char *error);
+PRIVATE void append_line(hgobj gobj, json_t *jn_lines, const char *line, size_t len);
+PRIVATE size_t utf8_char_at(const unsigned char *s, size_t len);
+PRIVATE json_t *repaired_line(hgobj gobj, const char *line, size_t len);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -98,6 +118,8 @@ typedef struct _PRIVATE_DATA {
     uint64_t lines;
     uint64_t bytes;
     uint64_t too_long;
+    uint64_t not_utf8;
+    BOOL skipping;          // inside a line too long, up to its newline
     BOOL eof_published;
 } PRIVATE_DATA;
 
@@ -280,6 +302,113 @@ PRIVATE int publish_error(hgobj gobj, const char *error)
 }
 
 /***************************************************************************
+ *  The bytes of the UTF-8 character at s (len bytes are left), or 0 when
+ *  what is there is no character. The rules are jansson's, which refuses
+ *  a string that breaks any of them: a continuation byte with no first
+ *  byte, an overlong form, a UTF-16 surrogate, a code point past U+10FFFF.
+ ***************************************************************************/
+PRIVATE size_t utf8_char_at(const unsigned char *s, size_t len)
+{
+    unsigned char c = s[0];
+    size_t count;
+    uint32_t value;
+
+    if(c < 0x80) {
+        return 1;
+    } else if(c >= 0xC2 && c <= 0xDF) {
+        count = 2;
+        value = c & 0x1F;
+    } else if(c >= 0xE0 && c <= 0xEF) {
+        count = 3;
+        value = c & 0x0F;
+    } else if(c >= 0xF0 && c <= 0xF4) {
+        count = 4;
+        value = c & 0x07;
+    } else {
+        return 0;       // a continuation byte, C0 or C1 (overlong), or F5 and up
+    }
+
+    if(count > len) {
+        return 0;
+    }
+    for(size_t i = 1; i < count; i++) {
+        if((s[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+        value = (value << 6) | (s[i] & 0x3F);
+    }
+
+    if(value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
+        return 0;
+    }
+    if((count == 3 && value < 0x800) || (count == 4 && value < 0x10000)) {
+        return 0;       // overlong
+    }
+    return count;
+}
+
+/***************************************************************************
+ *  A line that is not UTF-8, as a json string: each byte that is not part
+ *  of a character becomes U+FFFD, the replacement character, and the rest
+ *  stays as it is. A line is text with any bytes in it, and json wants
+ *  UTF-8; dropping the line hides what a visitor asked for.
+ ***************************************************************************/
+PRIVATE json_t *repaired_line(hgobj gobj, const char *line, size_t len)
+{
+    char *bf = gbmem_malloc(len * 3 + 1);      // U+FFFD is 3 bytes
+    if(!bf) {
+        // Error already logged
+        return NULL;
+    }
+
+    size_t out = 0;
+    size_t i = 0;
+    while(i < len) {
+        size_t n = utf8_char_at((const unsigned char *)line + i, len - i);
+        if(n == 0) {
+            memcpy(bf + out, "\xEF\xBF\xBD", 3);
+            out += 3;
+            i++;
+            continue;
+        }
+        memcpy(bf + out, line + i, n);
+        out += n;
+        i += n;
+    }
+
+    json_t *jn_line = json_stringn(bf, out);
+    GBMEM_FREE(bf)
+    if(!jn_line) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "A repaired line is still not UTF-8, dropped",
+            "path",         "%s", gobj_read_str_attr(gobj, "path"),
+            NULL
+        );
+    }
+    return jn_line;
+}
+
+/***************************************************************************
+ *  Add one line to the batch, repaired when it is not UTF-8.
+ ***************************************************************************/
+PRIVATE void append_line(hgobj gobj, json_t *jn_lines, const char *line, size_t len)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_line = json_stringn(line, len);
+    if(!jn_line) {
+        priv->not_utf8++;
+        jn_line = repaired_line(gobj, line, len);
+        if(!jn_line) {
+            return;     // Error already logged
+        }
+    }
+    json_array_append_new(jn_lines, jn_line);
+}
+
+/***************************************************************************
  *  Read one chunk, publish the complete lines it closes.
  *
  *  Returns 0 when there is more to read, 1 at the end of the file, -1 on
@@ -322,37 +451,51 @@ PRIVATE int read_chunk(hgobj gobj)
     size_t len = (size_t)nread;
 
     while(len > 0) {
-        size_t consumed = istream_consume(priv->istream, bf, len);
+        if(priv->skipping) {
+            /*
+             *  The rest of a line too long, up to its newline, in this
+             *  chunk or in the next ones.
+             */
+            char *nl = memchr(bf, '\n', len);
+            if(!nl) {
+                break;          // all of this chunk is the line too long
+            }
+            len -= (size_t)(nl - bf) + 1;
+            bf = nl + 1;
+            priv->skipping = FALSE;
+            continue;
+        }
+
+        /*
+         *  Never more than the istream can hold (max_line_size - 1 bytes,
+         *  the newline included). Past it, gbuffer and the istream log
+         *  three ERRORs, and up to 7.32.13 read_chunk() then left the rest
+         *  of the chunk unread: the lines that followed a line too long
+         *  were lost, and the first line of the next chunk with them.
+         */
+        size_t room = (size_t)priv->max_line_size - 1 - istream_length(priv->istream);
+        size_t consumed = istream_consume(priv->istream, bf, len < room? len : room);
         bf += consumed;
         len -= consumed;
 
         if(!istream_is_completed(priv->istream)) {
-            if(consumed == 0) {
+            if(istream_length(priv->istream) + 1 >= (size_t)priv->max_line_size) {
                 /*
-                 *  The istream is full and found no newline: the line is
-                 *  longer than max_line_size. A local log with a line that
-                 *  long is corrupted input, not a broken invariant here, so
-                 *  it is a warning. Drop what is held and resume at the next
-                 *  newline of this chunk.
+                 *  Full, and no newline: the line is longer than
+                 *  max_line_size. Drop what is held and skip up to the
+                 *  newline. Counted, and said once for the whole pass by
+                 *  the parent (see the header): a visitor makes such a
+                 *  line with one request.
                  */
-                gobj_log_warning(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_PARAMETER,
-                    "msg",          "%s", "Line longer than max_line_size, skipped",
-                    "path",         "%s", priv->path,
-                    "max_line_size","%d", priv->max_line_size,
-                    NULL
-                );
+                if(gobj_trace_level(gobj) & TRACE_READ) {
+                    gobj_trace_msg(gobj, "log_reader: line longer than %d bytes skipped, '%s'",
+                        priv->max_line_size, priv->path
+                    );
+                }
                 priv->too_long++;
                 istream_clear(priv->istream);
                 istream_read_until_delimiter(priv->istream, "\n", 1, 0);
-
-                char *nl = memchr(bf, '\n', len);
-                if(!nl) {
-                    break;      // the rest of this chunk belongs to the bad line
-                }
-                len -= (size_t)(nl - bf) + 1;
-                bf = nl + 1;
+                priv->skipping = TRUE;
                 continue;
             }
             break;              // the tail waits for the next chunk
@@ -367,7 +510,7 @@ PRIVATE int read_chunk(hgobj gobj)
             if(line_len > 0 && line[line_len-1] == '\r') {
                 line_len--;
             }
-            json_array_append_new(jn_lines, json_stringn(line, line_len));
+            append_line(gobj, jn_lines, line, line_len);
             priv->lines++;
         }
         istream_reset_wr(priv->istream);
@@ -392,7 +535,7 @@ PRIVATE int read_chunk(hgobj gobj)
         if(pending > 0) {
             char *p = istream_cur_rd_pointer(priv->istream);
             if(p) {
-                json_array_append_new(jn_lines, json_stringn(p, pending));
+                append_line(gobj, jn_lines, p, pending);
                 priv->lines++;
             }
         }
@@ -455,11 +598,12 @@ PRIVATE int ac_read_chunk(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             );
         }
 
-        gobj_publish_event(gobj, EV_LOG_EOF, json_pack("{s:s, s:I, s:I, s:I}",
+        gobj_publish_event(gobj, EV_LOG_EOF, json_pack("{s:s, s:I, s:I, s:I, s:I}",
             "path", priv->path,
             "lines", (json_int_t)priv->lines,
             "bytes", (json_int_t)priv->bytes,
-            "too_long", (json_int_t)priv->too_long
+            "too_long", (json_int_t)priv->too_long,
+            "not_utf8", (json_int_t)priv->not_utf8
         ));
     }
 

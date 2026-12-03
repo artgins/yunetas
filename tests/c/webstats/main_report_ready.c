@@ -72,7 +72,7 @@ PRIVATE char variable_config[]= "\
                 'fail2ban_log_path': '',                            \n\
                 'whois_enabled': false,                             \n\
                 'send_email': false,                                \n\
-                'top_n': 3,                                         \n\
+                'top_n': 4,                                         \n\
                 'tranger_path': '"BASE"/store'                      \n\
             }                                                       \n\
         },                                                          \n\
@@ -143,11 +143,12 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
+        "msg", "Log lines skipped as too long, or repaired as not UTF-8",
         "msg", "First run published the day",
         "msg", "A stored report with a 'gbuffer' key, a binary field name: dropped",
         "msg", "Read nothing for a day already stored with data, keeping the stored one",
