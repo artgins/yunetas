@@ -83,6 +83,11 @@
  *             second run drops it, says it with a WARNING, and publishes
  *             the day. Up to 7.30.17 the publish took the integer for a
  *             gbuffer: SIGSEGV.
+ *          3) The live access log is set three hours older than its '.1',
+ *             a rotation that the web server never followed: the WARNING
+ *             of the stalled rotation, and list-sources answers -1 with a
+ *             comment that names both files and the gap, in English. Up
+ *             to 7.32.13 the comment was in Spanish.
  *
  *          The second run is posted to ourselves: EV_REPORT_READY is
  *          published from inside the run, before webstats is idle again.
@@ -95,8 +100,11 @@
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
+#include <sys/time.h>
 
 #include <c_webstats.h>
 #include "c_test_report_ready.h"
@@ -140,6 +148,7 @@ PRIVATE int write_file(hgobj gobj, const char *name, const char *content);
 PRIVATE int write_access_log(hgobj gobj);
 PRIVATE int write_error_log(hgobj gobj);
 PRIVATE int ask_report_day(hgobj gobj);
+PRIVATE int check_stalled_rotation(hgobj gobj);
 PRIVATE void check_first_report(hgobj gobj, json_t *kw);
 PRIVATE BOOL is_cut_key(const char *key);
 PRIVATE BOOL is_time_or_empty(const char *at);
@@ -814,6 +823,74 @@ PRIVATE int ask_report_day(hgobj gobj)
     return 0;
 }
 
+/***************************************************************************
+ *  A stalled rotation: the live access log three hours older than its
+ *  '.1', as when the web server never reopened its log. list-sources
+ *  answers an error that names both files and the gap, in English.
+ *  Up to 7.32.13 that answer was in Spanish.
+ ***************************************************************************/
+PRIVATE int check_stalled_rotation(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char live[PATH_MAX];
+    char rotated[PATH_MAX];
+    if(!build_path(live, sizeof(live), BASE, "logs", "access.log", NULL)) {
+        return -1;  // Error already logged
+    }
+    if(!build_path(rotated, sizeof(rotated), BASE, "logs", "access.log.1", NULL)) {
+        return -1;  // Error already logged
+    }
+
+    time_t now = time(NULL);
+    struct timeval tv_live[2] = {{now - 3*3600, 0}, {now - 3*3600, 0}};
+    struct timeval tv_rotated[2] = {{now, 0}, {now, 0}};
+    if(utimes(live, tv_live) < 0 || utimes(rotated, tv_rotated) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot set the times of the access log of the test",
+            "errno",        "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+
+    char expected[2*PATH_MAX + 512];
+    snprintf(expected, sizeof(expected),
+        "%s: 1 stalled log rotation(s). '%s' is 3 hours newer than '%s': "
+        "the web server never reopened its log, it still writes to the rotated file",
+        gobj_yuno_role_plus_name(),
+        rotated,
+        live
+    );
+
+    json_t *jn_resp = gobj_command(priv->webstats, "list-sources", 0, gobj);
+    int result = (int)kw_get_int(gobj, jn_resp, "result", 0, KW_REQUIRED);
+    const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+    int ret = 0;
+    if(result != -1 || strcmp(comment, expected) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "list-sources did not answer the stalled rotation as expected",
+            "result",       "%d", result,
+            "comment",      "%s", comment,
+            "expected",     "%s", expected,
+            NULL
+        );
+        ret = -1;
+    } else {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "list-sources answered the stalled rotation",
+            NULL
+        );
+    }
+    JSON_DECREF(jn_resp)
+    return ret;
+}
+
 
 
 
@@ -869,6 +946,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                 "msg",          "%s", "Second run published the stored day",
                 NULL
             );
+            check_stalled_rotation(gobj);   // Error already logged
         } else {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,

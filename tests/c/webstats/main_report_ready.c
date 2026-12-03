@@ -146,7 +146,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -156,6 +156,8 @@ static int register_yuno_and_more(void)
         "msg", "A stored report with a 'gbuffer' key, a binary field name: dropped",
         "msg", "Read nothing for a day already stored with data, keeping the stored one",
         "msg", "Second run published the stored day",
+        "msg", "Log rotation STALLED: the server never reopened, it still writes to the rotated file",
+        "msg", "list-sources answered the stalled rotation",
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"

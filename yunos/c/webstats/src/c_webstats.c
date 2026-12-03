@@ -948,8 +948,8 @@ PRIVATE json_t *cmd_list_sources(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     if(stalled > 0) {
         json_t *jn_first = json_array_get(jn_stalled, 0);
         jn_comment = json_sprintf(
-            "%s: %d rotacion(es) atascada(s). '%s' lleva %d horas mas nuevo que "
-            "'%s': el servidor web nunca reabrio y sigue escribiendo en el fichero rotado",
+            "%s: %d stalled log rotation(s). '%s' is %d hours newer than '%s': "
+            "the web server never reopened its log, it still writes to the rotated file",
             gobj_yuno_role_plus_name(),
             (int)stalled,
             kw_get_str(gobj, jn_first, "rotated", "", 0),
