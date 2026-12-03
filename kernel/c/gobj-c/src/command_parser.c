@@ -94,6 +94,8 @@ PRIVATE json_t *refuse_parameter(
     data_type_t type,
     const char *got
 );
+PRIVATE BOOL is_framework_key(const char *key);
+PRIVATE json_t *refuse_framework_key(hgobj gobj, BOOL peer, const char *command, const char *key);
 PRIVATE void append_masked_parameters(
     shown_line_t *sl,
     const char *line,
@@ -890,6 +892,72 @@ PRIVATE json_t *refuse_parameter(
         name,
         shape_of_type(type),
         got
+    );
+}
+
+/***************************************************************************
+ *  The keys the framework writes in the kw of a command: who asks
+ *  (`__username__`, stamped by c_ievent_srv; `__operator_assertion__`),
+ *  where the answer goes (`__md_iev__`, `__md_command__`), the channel
+ *  (`__temp__`) and the binary field (`gbuffer`). The LINE never gives
+ *  them: the keys of the line are written before those of kw, so a free
+ *  key of a SDF_WILD_CMD command named like one of them took its place --
+ *  `command-agent ... __username__=<somebody>` ran as somebody, up to
+ *  7.33.0. Any other key with underscores stays free (`__t__` of
+ *  add-record through command-yuno).
+ ***************************************************************************/
+PRIVATE const char *framework_keys[] = {
+    "__username__",
+    "__operator_assertion__",
+    "__md_iev__",
+    "__md_command__",
+    "__temp__",
+    "gbuffer",
+    NULL
+};
+
+PRIVATE BOOL is_framework_key(const char *key)
+{
+    for(int i=0; framework_keys[i]; i++) {
+        if(strcmp(key, framework_keys[i])==0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The refusal of a framework key given on the line. From a peer, a
+ *  WARNING: it is an attempt to take a place that is not its own, and the
+ *  log names the user the framework stamped. From C code, an ERROR with a
+ *  stack. The key is one of framework_keys, so it is safe to echo.
+ ***************************************************************************/
+PRIVATE json_t *refuse_framework_key(hgobj gobj, BOOL peer, const char *command, const char *key)
+{
+    if(peer) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Command line with a key of the framework, refused",
+            "command",      "%s", command,
+            "key",          "%s", key,
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Command line with a key of the framework, refused",
+            "command",      "%s", command,
+            "key",          "%s", key,
+            NULL
+        );
+    }
+    return json_sprintf(
+        "%s: command '%s': '%s' is a key of the framework, not a parameter",
+        gobj_short_name(gobj),
+        command,
+        key
     );
 }
 
@@ -1753,6 +1821,12 @@ PRIVATE json_t *build_cmd_kw(
             json_object_del(jn_refused, ip2->name);    // the line gives it
         } else {
             if(wild_command) {
+                if(is_framework_key(key)) {
+                    *result = -1;
+                    JSON_DECREF(kw_cmd);
+                    JSON_DECREF(jn_refused);
+                    return refuse_framework_key(gobj, peer, command, key);
+                }
                 jn_param = json_string(value);
             } else {
                 /*

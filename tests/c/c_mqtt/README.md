@@ -487,6 +487,14 @@ Then a QoS 1 PUBLISH of the client, and PUBREC of it: *"QoS mismatch"*, a
 WARNING that must name the client (`client_id`, checked in the log), and
 DISCONNECT 0x82.
 
+`test_mqtt_empty_property` (`main_empty_property.c` + `c_empty_property.c`,
+port 18128): a v5 client subscribes to `test/topic` and writes, below the
+protocol, a raw QoS 0 PUBLISH to it with an EMPTY Content Type (the property
+`03 00 00`, legal). The broker writes the message back and the client gets
+it; nothing is logged. Red on 7.33.0: the broker read the empty string as
+NULL, kept the property with no value and died in `mqtt_write_string()`
+(`strlen(NULL)`), SIGSEGV of the test.
+
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,

@@ -389,7 +389,7 @@ PUBLIC int mqtt_validate_utf8(const char *str, int len)
         }
 
         /* Reconstruct full code point */
-        if(i == len-codelen+1) {
+        if(i + codelen > len) {
             /* Not enough data */
             return -1;
         }
