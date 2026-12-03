@@ -17,7 +17,8 @@
 #       each one's timer fires;
 #     - project and project_commercial, with a citizen yuno in yunos/,
 #       built from the project root, and their gui/ (json, markers, the
-#       .js parse; check_project_gui.sh installs and builds it);
+#       shell a pure child, the .js parse; check_project_gui.sh installs
+#       and builds it);
 #     - a REQUIRED answer missing is an error, not a prompt for ever; an
 #       answer missing that has a default takes it;
 #     - no template holds a {{marker}} that nothing fills.
@@ -321,6 +322,28 @@ PY
     then
         fail "$kind: the Preferences page of gui/ is not the rule's"
         cat "$WORK/preferences_$kind.log"
+    fi
+
+    #   The shell is a pure child, as in every app, never a service: a
+    #   frame of a peer can name a service in its dst_service, and the
+    #   shell has public events. Up to 7.32.13 the template created it as
+    #   the default service "shell"
+    if ! python3 -I - "$A/gui/src/main.js" > "$WORK/shell_$kind.log" 2>&1 <<'PY'
+import re
+import sys
+
+src = open(sys.argv[1]).read()
+calls = re.findall(r'(\w+)\(\s*(?:"[^"]*"|\'[^\']*\'|\w+)\s*,\s*["\']C_YUI_SHELL["\']', src)
+if not calls:
+    print("no C_YUI_SHELL created in main.js")
+for fn in calls:
+    if fn != "gobj_create_pure_child":
+        print("C_YUI_SHELL created by %s(), not gobj_create_pure_child()" % fn)
+sys.exit(1 if not calls or any(fn != "gobj_create_pure_child" for fn in calls) else 0)
+PY
+    then
+        fail "$kind: the shell of gui/ is not a pure child"
+        cat "$WORK/shell_$kind.log"
     fi
     LEFT="$(grep -rhoE '\{\{[A-Za-z_]+\}\}' "$A" | grep -vxE '\{\{(name|n)\}\}' | sort -u)"
     [ -z "$LEFT" ] || fail "$kind: markers left: $LEFT"

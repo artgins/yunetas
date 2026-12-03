@@ -1,8 +1,8 @@
 /***********************************************************************
  *          c_{{project}}_app.js
  *
- *          C_{{PROJECT}}_APP — the app's own service: what the shell's
- *          toolbar asks of the app. Today, the language: the toolbar
+ *          C_{{PROJECT}}_APP — the app's default service: what the
+ *          shell's toolbar asks of the app. Today, the language: the toolbar
  *          button publishes EV_TOGGLE_LANGUAGE and this switches es <-> en
  *          and tells the shell, which repaints the page with the
  *          translator it was given and publishes EV_LANGUAGE_CHANGED to
@@ -72,8 +72,8 @@ function mt_create(gobj)
     /*
      *  Only the events this app acts on: subscribed to the whole shell
      *  it would have to declare every event the shell publishes. Done
-     *  here and not in mt_start: a service other than the default one
-     *  is not started by the yuno's play. gobj_destroy() takes the
+     *  here, before main.js starts the shell (a pure child of the yuno,
+     *  started after the yuno's play). gobj_destroy() takes the
      *  subscription back by itself.
      */
     const shell = gobj_read_pointer_attr(gobj, "shell");

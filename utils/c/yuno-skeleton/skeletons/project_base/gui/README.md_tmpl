@@ -47,7 +47,7 @@ gui/
 │   └── site.webmanifest
 └── src/
     ├── app_config.json  — declarative shell + menu tree
-    ├── c_{{project}}_app.js  — the app's service: handles the toolbar's events (language)
+    ├── c_{{project}}_app.js  — the app's default service: handles the toolbar's events (language)
     ├── c_{{project}}_view.js — placeholder view gclass (title/subtitle are i18n keys)
     ├── main.js          — registers gclasses, sets up i18n, starts the yuno
     └── locales/

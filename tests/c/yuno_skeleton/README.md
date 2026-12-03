@@ -31,8 +31,11 @@ them) and builds it against the SDK in `outputs/`:
   proprietary) and the README says the license asked for. Their `gui/`
   without a network: `package.json` is json naming `sktapp_gui`, no marker
   is left but i18next's `{{name}}` and `{{n}}` (kept, not emptied), and every
-  `.js` parses. `utils/c/yuno-skeleton/check_project_gui.sh` installs and
-  builds it (npm and the registry, so not under ctest).
+  `.js` parses. Its `main.js` creates the shell (`C_YUI_SHELL`) with
+  `gobj_create_pure_child()` only, as every app does, so no peer can name
+  it in a `dst_service`. Red with the template of 7.32.13, which created it
+  as the default service `shell`. `utils/c/yuno-skeleton/check_project_gui.sh`
+  installs and builds it (npm and the registry, so not under ctest).
 - A required answer missing is an error, not the same prompt for ever (it
   looped up to 7.28.6). Answers missing that have a default take it (7.28.7
   made every end of input an error).

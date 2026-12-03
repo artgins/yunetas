@@ -18,7 +18,8 @@ import {
     gobj_create_yuno,
     gobj_create_default_service,
     gobj_create_service,
-    gobj_start, gobj_play,
+    gobj_create_pure_child,
+    gobj_start, gobj_start_tree, gobj_play,
     register_c_yuno,
     register_c_timer,
     gobj_set_gclass_no_trace,
@@ -149,10 +150,13 @@ function main()
     setup_locale();
 
     /*------------------------------------------------*
-     *      The shell IS the default service.
-     *      It builds the whole UI from app_config.
+     *      The shell builds the whole UI from app_config.
+     *      A pure child, as in every app, never a service:
+     *      the frame of a peer (once the app has a backend)
+     *      can name a service in its dst_service, and the
+     *      shell has public events.
      *------------------------------------------------*/
-    let shell = gobj_create_default_service(
+    let shell = gobj_create_pure_child(
         "shell",
         "C_YUI_SHELL",
         {
@@ -163,10 +167,10 @@ function main()
     );
 
     /*------------------------------------------------*
-     *      The app's own service: what the toolbar
-     *      asks of the app (the language button).
+     *      The app IS the default service: what the
+     *      toolbar asks of the app (the language button).
      *------------------------------------------------*/
-    gobj_create_service(
+    gobj_create_default_service(
         "app",
         "C_{{PROJECT}}_APP",
         {
@@ -192,6 +196,9 @@ function main()
      *------------------------------------------------*/
     gobj_start(yuno);
     gobj_play(yuno);
+
+    /*  The yuno's play starts only its default service  */
+    gobj_start_tree(shell);
 
     /*------------------------------------------------*
      *      The shell renders with i18n KEYS: translate
