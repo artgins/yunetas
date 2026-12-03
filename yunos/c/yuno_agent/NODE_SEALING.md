@@ -397,6 +397,20 @@ here is a candidate for promotion to Tier 1:
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
   so they take it: all five nodes went from UTC to `Europe/Madrid` this way on
   2026-10-27).
+- **A daemon that kept the old time zone** (2026-12-03). After a change of
+  the time zone, each daemon that writes the local time must restart, and
+  not only `rsyslog` and `crond`. A daemon can keep the zone that it loaded
+  when it started. On one node `fail2ban` did not restart on 2026-10-27, so
+  its log stayed in UTC for five weeks while nginx wrote in `Europe/Madrid`.
+  The daily `webstats` report then showed each ban one hour before the
+  requests that caused it. The diagnosis took three reads over SSH:
+    - The zone of the node (`/etc/localtime`).
+    - The start time of each daemon (`ps -o lstart`).
+    - The last lines of `/var/log/fail2ban.log`.
+
+  No agent command gives the first two, and `read-file` reads only under
+  `/yuneta`. The fix is a restart of `fail2ban`, which is `systemctl` (the
+  item above).
 - **Turning a node that builds from source into a package node**
   (2026-11-28). On a package node, `install-package` of `agent22` (7.31.27+)
   installs and upgrades the `.deb`/`.rpm` through the control center, so
