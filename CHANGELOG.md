@@ -117,7 +117,8 @@
   (`xn--localhost-` is `localhost`). The hostname and the address that
   `agent_url` can use are the ones the node had when it was accepted
   (`accepted_hostname` and `accepted_address`, two columns of the table of
-  `list-nodes`), not the ones of a later session: a copy of the key of a node
+  `list-nodes`), by `accept-node` or by an enrollment, not the ones of a later
+  session: a copy of the key of a node
   can log in with another name and from another machine. When a node changes
   its hostname or its address, an operator with `manage-nodes` accepts the
   new one with `accept-hostname node_id=<uuid> hostname=<the hostname it
@@ -130,7 +131,10 @@
   permission `scenario-any-agent-url` can save any url, and no role has it by
   default. `my-permissions` lists it. A scenario saved before keeps its url
   until it is saved again: after the upgrade, read the `agent_url` column of
-  `scenarios`. Tests: cases 58 and 60 of `test_c_controlcenter_scenarios`.
+  `scenarios`. An enrollment takes the hostname and the address from the
+  session of the node that presents the key, also for a node that never
+  knocked before. Tests: cases 22b, 58 and 60 of
+  `test_c_controlcenter_scenarios`.
 - **`save-scenario` parses a scenario given as a json string as the json of a
   peer.** It drops every `gbuffer` key at any depth with one WARNING, and it
   refuses a text that is not json, or that holds a NUL, with "the scenario is
@@ -295,6 +299,20 @@
   7.32.13 the template put it at `/account/preferences`, as a tab of the
   account entry of the drawer. This came in 7.32.4. The template test checks
   it.
+- **A node that an enrollment accepts at its first login gets its
+  `first_seen`.** Up to 7.32.13 such a node had `first_seen` 0, because it
+  never knocked. Now it is the time of that login. Test: case 22b of
+  `test_c_controlcenter_scenarios`.
+- **The `gui/` of the project templates creates its shell as a pure child,
+  not as a service.** Up to 7.32.13 `yuno-skeleton project` and
+  `project_commercial` created `C_YUI_SHELL` as the default service `shell`.
+  The shell has public events, so in an app made from the template that
+  talks to a backend, a frame of a peer with `dst_service: "shell"` reached
+  them (`EV_NAV_ITEM_CLOSE` republishes what it carries). Now the shell is a
+  pure child of the yuno, started after the play of the yuno, as in every
+  app, and the app gclass (`C_<PROJECT>_APP`) is the default service. An app
+  made from an earlier template keeps its shell as a service: change its
+  `main.js` the same way. Test: `yuno_skeleton/templates`.
 - **Docs.** The page of agent22 no longer says that a seeded role cannot be
   changed by command: an `update-node` of the store of users changes it, and
   only its deletion and the cut of its seed links are refused, and its
