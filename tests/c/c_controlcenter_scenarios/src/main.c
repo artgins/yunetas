@@ -486,6 +486,16 @@ PRIVATE const char *expected_msgs[] = {
     "Node key decided",                                                              // 58: accept uuid-urlh3
     "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh4
     "Node key decided",                                                              // 58: accept uuid-urlh4
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln1
+    "Node key decided",                                                              // 58: accept uuid-urln1
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln2
+    "Node key decided",                                                              // 58: accept uuid-urln2
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln3
+    "Node key decided",                                                              // 58: accept uuid-urln3
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln4
+    "Node key decided",                                                              // 58: accept uuid-urln4
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln5
+    "Node key decided",                                                              // 58: accept uuid-urln5
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another host
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a pending node
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @
@@ -499,6 +509,11 @@ PRIVATE const char *expected_msgs[] = {
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: under localhost
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: ip6-loopback
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 127.0.0.2 as a hostname
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 127.1
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 2130706433
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0x7f.0.0.1
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0177.0.0.1
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0.0.0.0
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes

@@ -643,11 +643,14 @@ still reported and fails the test.
 58. `save-scenario` takes as `agent_url` only a host of a node accepted by
     the control center, unless the user has `scenario-any-agent-url`. The
     web console connects to that url with the access token of the operator
-    who opens the scenario. Seven nodes are accepted: `Url-Node-4` (its
+    who opens the scenario. Twelve nodes are accepted: `Url-Node-4` (its
     agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`),
-    `url-node-loop` (from 127.0.0.1), and four nodes whose hostname is a
-    name or an address of the loopback: `localhost`, `app.localhost`,
-    `ip6-loopback` and `127.0.0.2`. `url-node-pending` is pending.
+    `url-node-loop` (from 127.0.0.1), four nodes whose hostname is a
+    name or an address of the loopback (`localhost`, `app.localhost`,
+    `ip6-loopback` and `127.0.0.2`), and five nodes whose hostname a
+    browser reads as an address of its own computer (`127.1`,
+    `2130706433`, `0x7f.0.0.1`, `0177.0.0.1` and `0.0.0.0`).
+    `url-node-pending` is pending.
     "writer" can write the scenario "url" and has not the permission. The
     control center saves its scenario with these `agent_url` values:
     - The hostname of an accepted node in another case, with a port and a
@@ -662,9 +665,9 @@ still reported and fails the test.
     pending node, an accepted hostname before an `@` (with and without a
     port), after a `\`, as a subdomain or split by a tab, a loopback
     address, and another scheme. It also refuses the hostname of each of
-    the four loopback nodes (`localhost` also as `LocalHost`). In a
-    browser, the loopback is the computer of the operator, whatever name
-    a node gives.
+    the nine nodes of the loopback and of the address forms (`localhost`
+    also as `LocalHost`). In a browser, the loopback is the computer of
+    the operator, whatever name a node gives.
     "alice", who has every permission, saves another host. Up to 7.32.13
     any url was saved.
 59. A scenario given as a json string is the json of a peer. As in case 1,

@@ -522,9 +522,12 @@ of a node is its hostname (in any case), or the address that its agent
 connects from (`peername` in `list-nodes`). The loopback is never a host of a
 node: a loopback address, `localhost`, a name that ends in `.localhost`, and
 the other names of the loopback in `/etc/hosts` (`localhost.localdomain`,
-`ip6-localhost`, `ip6-loopback`, ...). The control center refuses
-`wss://localhost:1993/` also when a node has the hostname `localhost`. For a
-browser, the loopback is the computer of the operator.
+`ip6-localhost`, `ip6-loopback`, ...). The address `0.0.0.0` is not a host of
+a node either. A host that a browser reads as an IPv4 address (its last
+label is a number) must be a plain dotted quad: `127.1`, `2130706433` and
+`0x7f.0.0.1` are each `127.0.0.1` for a browser. The control center refuses
+`wss://localhost:1993/` and `wss://127.1/` also when a node has that
+hostname. For a browser, the loopback is the computer of the operator.
 A user with the permission `scenario-any-agent-url` saves any url. No role has
 it by default, and the role `root` has every permission:
 

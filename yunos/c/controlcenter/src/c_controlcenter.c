@@ -4993,12 +4993,49 @@ PRIVATE BOOL address_of(const char *text, size_t len, struct in6_addr *addr)
 }
 
 /***************************************************************************
- *  Is `addr` a loopback address: ::1, or 127.0.0.0/8 (mapped)?
+ *  Is `addr` an address of no remote machine: the loopback (::1,
+ *  127.0.0.0/8) or the unspecified address (::, 0.0.0.0/8)? A browser
+ *  connects to its own machine at them (at 0.0.0.0 too, on Linux and
+ *  macOS).
  ***************************************************************************/
-PRIVATE BOOL is_loopback_address(const struct in6_addr *addr)
+PRIVATE BOOL is_local_address(const struct in6_addr *addr)
 {
-    return IN6_IS_ADDR_LOOPBACK(addr) ||
-        (IN6_IS_ADDR_V4MAPPED(addr) && addr->s6_addr[12] == 127);
+    if(IN6_IS_ADDR_LOOPBACK(addr) || IN6_IS_ADDR_UNSPECIFIED(addr)) {
+        return TRUE;
+    }
+    return IN6_IS_ADDR_V4MAPPED(addr) &&
+        (addr->s6_addr[12] == 127 || addr->s6_addr[12] == 0);
+}
+
+/***************************************************************************
+ *  Does a browser read `host` (`len` bytes, no port) as an IPv4 address?
+ *  It does, as the WHATWG url parser does, when the last label (one dot at
+ *  the end left out) is a number: decimal digits, or 0x and hex digits.
+ *  So `127.1`, `2130706433`, `0x7f.0.0.1` and `0177.0.0.1` are all
+ *  127.0.0.1 for a browser, and with another label that is not a number
+ *  the url fails.
+ ***************************************************************************/
+PRIVATE BOOL ends_in_a_number(const char *host, size_t len)
+{
+    if(len > 0 && host[len-1] == '.') {
+        len--;
+    }
+    size_t start = len;
+    while(start > 0 && host[start-1] != '.') {
+        start--;
+    }
+    const char *label = host + start;
+    size_t label_len = len - start;
+    if(label_len == 0) {
+        return FALSE;
+    }
+    BOOL hex = label_len >= 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X');
+    for(size_t i = hex? 2 : 0; i < label_len; i++) {
+        if(hex? !isxdigit((unsigned char)label[i]) : !isdigit((unsigned char)label[i])) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /***************************************************************************
@@ -5038,10 +5075,14 @@ PRIVATE BOOL is_loopback_name(const char *host, size_t len)
  *  Is `host` (`len` bytes, as agent_url_host() reads it) a host of a node
  *  accepted here? Its hostname, in any case, or the address that the
  *  control center sees its agent connect from (the `peername` of its
- *  record, without the port). Never the loopback, by address or by name,
- *  whatever a node gives: an agent on the box of the control center
- *  connects by the loopback, a box can be named `localhost`, and in a
- *  browser the loopback is the operator's own machine. The record of an
+ *  record, without the port). Never the machine of the browser, whatever
+ *  a node gives: an agent on the box of the control center connects by
+ *  the loopback, a box can be named `localhost`, and in a browser the
+ *  loopback is the operator's own machine. So no loopback name, and no
+ *  loopback or unspecified address; and a host that a browser reads as an
+ *  address (in brackets, or ending in a number) only in the plain form
+ *  that inet_pton() reads too: a dotted quad, or IPv6. A node writes its
+ *  hostname, and `127.1` is 127.0.0.1 for a browser. The record of an
  *  accepted node gets both only from a session that logged in by the key
  *  of the node (record_node_key()), never from a session of a token.
  ***************************************************************************/
@@ -5051,7 +5092,11 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
 
     struct in6_addr host_addr;
     BOOL is_address = address_of(host, len, &host_addr);
-    if(is_address? is_loopback_address(&host_addr) : is_loopback_name(host, len)) {
+    if(is_address) {
+        if(is_local_address(&host_addr)) {
+            return FALSE;
+        }
+    } else if(host[0] == '[' || ends_in_a_number(host, len) || is_loopback_name(host, len)) {
         return FALSE;
     }
 

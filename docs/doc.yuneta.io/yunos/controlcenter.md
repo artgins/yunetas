@@ -1422,6 +1422,15 @@ the control center connects from the loopback, and a box can have the name
 gives one of them as its hostname:
 
 - A loopback address: `127.0.0.0/8` and `[::1]`.
+- The unspecified address: `0.0.0.0/8` and `[::]`. On Linux and macOS a
+  browser connects to its own computer at `0.0.0.0`.
+- A host that a browser reads as an IPv4 address, and that is not a plain
+  dotted quad. A browser reads a host as an IPv4 address when its last
+  label is a number: decimal digits, or `0x` and hex digits. So `127.1`,
+  `2130706433`, `0x7f.0.0.1` and `0177.0.0.1` are each `127.0.0.1` for a
+  browser. The control center takes such a host only when it is four
+  decimal numbers with no leading zero (`10.0.0.5`), and refuses an IPv6
+  host in brackets that is not an IPv6 address.
 - `localhost`, and each name that ends in `.localhost`
   (`wss://app.localhost:1993/`).
 - The other names of the loopback in `/etc/hosts` on Debian and on Red Hat:
@@ -1451,6 +1460,10 @@ to name the node `web-01`, and the control center refuses each one:
 | `wss://web-01<tab>.other.example.com/` | `web-01.other.example.com`: a browser deletes a tab |
 | `wss://web-01.other.example.com/` | `web-01.other.example.com`: a name in another domain |
 | `wss://localhost:1993/` | The computer of the operator, also when a node has the hostname `localhost` |
+| `wss://127.1/` | `127.0.0.1`, the computer of the operator, also when a node has the hostname `127.1` |
+| `wss://2130706433/` | `127.0.0.1`: one number is a whole IPv4 address |
+| `wss://0x7f.0.0.1/` | `127.0.0.1`: `0x7f` is a hex number |
+| `wss://0.0.0.0/` | The computer of the operator, on Linux and macOS |
 
 The refusal of a url that is not of the plain form names the url:
 

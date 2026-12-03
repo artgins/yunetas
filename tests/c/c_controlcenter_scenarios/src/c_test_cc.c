@@ -4167,9 +4167,12 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *      sees it connect from, not a loopback one -- unless the user has
  *      `scenario-any-agent-url`. Accepted: "uuid-url4" (Url-Node-4, from
  *      10.0.0.58), "uuid-url6" (url-node-6, from [2001:db8::58]) and
- *      "uuid-urll" (url-node-loop, from 127.0.0.1), and four nodes whose
+ *      "uuid-urll" (url-node-loop, from 127.0.0.1), four nodes whose
  *      hostname is the loopback, from 10.0.0.61-64: "localhost",
- *      "app.localhost", "ip6-loopback" and "127.0.0.2". Pending:
+ *      "app.localhost", "ip6-loopback" and "127.0.0.2", and five whose
+ *      hostname a browser reads as an address of its own machine, from
+ *      10.0.0.65-69: "127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1"
+ *      (each one 127.0.0.1) and "0.0.0.0". Pending:
  *      "uuid-urlp" (url-node-pending). "writer" (who may write "url" and
  *      has not the permission) saves "url":
  *        - with the hostname of an accepted node in another case, a port
@@ -4179,8 +4182,8 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *        - with another host, the hostname of a pending node, an accepted
  *          hostname before an `@` (with and without a port), after a `\`,
  *          as a subdomain, split by a tab, a loopback address, another
- *          scheme, and each hostname of the loopback nodes (localhost
- *          also in another case): refused, -1 naming the host and the
+ *          scheme, and each hostname of the loopback nodes and of the
+ *          address nodes (localhost also in another case): refused, -1 naming the host and the
  *          permission, and a WARNING. In a browser the loopback is the
  *          machine of the operator, whatever name a node gives;
  *      "alice" (who may do everything) saves another host. Up to 7.32.13
@@ -4195,6 +4198,11 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
 #define KEY_URLH2   "eaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaea"
 #define KEY_URLH3   "ebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebeb"
 #define KEY_URLH4   "ecececececececececececececececececececececececececececececececec"
+#define KEY_URLN1   "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+#define KEY_URLN2   "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+#define KEY_URLN3   "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
+#define KEY_URLN4   "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"
+#define KEY_URLN5   "f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5"
 
 /*  A node whose agent opened a session from `ip`, with `spki`: accepted or pending  */
 PRIVATE int url_node(hgobj gobj, hgobj client, const char *name, const char *uuid,
@@ -4248,6 +4256,11 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
     ret += url_node(gobj, client, "url-h2", "uuid-urlh2", "app.localhost", "10.0.0.62", KEY_URLH2, TRUE);
     ret += url_node(gobj, client, "url-h3", "uuid-urlh3", "ip6-loopback", "10.0.0.63", KEY_URLH3, TRUE);
     ret += url_node(gobj, client, "url-h4", "uuid-urlh4", "127.0.0.2", "10.0.0.64", KEY_URLH4, TRUE);
+    ret += url_node(gobj, client, "url-n1", "uuid-urln1", "127.1", "10.0.0.65", KEY_URLN1, TRUE);
+    ret += url_node(gobj, client, "url-n2", "uuid-urln2", "2130706433", "10.0.0.66", KEY_URLN2, TRUE);
+    ret += url_node(gobj, client, "url-n3", "uuid-urln3", "0x7f.0.0.1", "10.0.0.67", KEY_URLN3, TRUE);
+    ret += url_node(gobj, client, "url-n4", "uuid-urln4", "0177.0.0.1", "10.0.0.68", KEY_URLN4, TRUE);
+    ret += url_node(gobj, client, "url-n5", "uuid-urln5", "0.0.0.0", "10.0.0.69", KEY_URLN5, TRUE);
     gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
 
     struct {
@@ -4285,6 +4298,11 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
         {"wss://app.localhost:1993/",               "the hostname of an accepted node under localhost"},
         {"wss://ip6-loopback:1993/",                "the hostname of an accepted node, ip6-loopback"},
         {"ws://127.0.0.2:1993",                     "the hostname of an accepted node, a loopback address"},
+        {"wss://127.1/",                            "the hostname of an accepted node, 127.0.0.1 for a browser"},
+        {"wss://2130706433/",                       "the hostname of an accepted node, 127.0.0.1 as one number"},
+        {"wss://0x7f.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in hex"},
+        {"wss://0177.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in octal"},
+        {"wss://0.0.0.0/",                          "the hostname of an accepted node, the unspecified address"},
         {"https://url-node-6/",                     "another scheme"},
     };
     for(size_t i=0; i<ARRAY_SIZE(refused); i++) {
