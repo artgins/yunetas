@@ -63,6 +63,17 @@
 #define WHOIS_MAX_REDIRECTS 3       // RIPE sends one hop to the right registry
 
 /*
+ *  The bytes the reader reads per turn, and the longest line it takes.
+ *  With the default buffers of nginx an access line reaches some 120 KB
+ *  (a byte above 126 of the request, the referer or the user agent is
+ *  written as 4), and a line skipped as too long is out of the probes,
+ *  the clients and the 404. Up to 7.32.13 the longest line was the 64 KB
+ *  of C_LOG_READER: one request with padded headers left its scanner out
+ *  of the report, and only `too_long` counted it.
+ */
+#define READ_CHUNK_SIZE     (256*1024)
+
+/*
  *  The bucket edges of the latency histogram, in seconds. A histogram and
  *  not a list of samples: the memory is the same whatever the traffic, and
  *  the buckets of two days add up, so a weekly view costs nothing.
@@ -4058,9 +4069,11 @@ PRIVATE int start_next_file(hgobj gobj)
 
     priv->cur_kept = 0;
     priv->cur_unparsed = 0;
-    priv->reader = gobj_create("reader", C_LOG_READER, json_pack("{s:s, s:b}",
+    priv->reader = gobj_create("reader", C_LOG_READER, json_pack("{s:s, s:b, s:i, s:i}",
         "path", path,
-        "missing_ok", kw_get_bool(gobj, jn_file, "missing_ok", 0, 0)
+        "missing_ok", kw_get_bool(gobj, jn_file, "missing_ok", 0, 0),
+        "chunk_size", READ_CHUNK_SIZE,
+        "max_line_size", READ_CHUNK_SIZE
     ), gobj);
     if(!priv->reader) {
         /*

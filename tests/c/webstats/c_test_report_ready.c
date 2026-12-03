@@ -32,7 +32,11 @@
  *                 '[' ("[" and "[31/Aug/2026"). The stamp is the field
  *                 before the request, not the first '['. Up to 7.32.13
  *                 they were of no day.
- *               - two lines of 70000 bytes are skipped (too_long), and
+ *               - a probe whose user agent is padded to 120 KB is read
+ *                 (webstats takes lines of 256 KB). Up to 7.32.13 a line
+ *                 longer than 64 KB was skipped, and the scanner was out
+ *                 of the probes.
+ *               - two lines of 300000 bytes are skipped (too_long), and
  *                 the line after them is read. An error line that is not
  *                 UTF-8 (an overlong "/%C0%AE") is repaired (not_utf8):
  *                 ONE warning for the pass. Up to 7.32.13 a long line
@@ -90,9 +94,9 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    15
+#define REQUESTS    16
 #define VISITORS    1
-#define CLIENTS     7                   // the addresses not internal, of lines not skipped
+#define CLIENTS     8                   // the addresses not internal, of lines not skipped
 #define ERRORS      6
 #define TOP_N       4                   // as main_report_ready.c sets it
 #define MAX_VHOSTS  5                   // as main_report_ready.c sets it
@@ -102,7 +106,8 @@
 #define MAX_SIGNATURE   511             // bytes of a signature, webstats' cap
 #define MAX_SAMPLE      512             // bytes of a sample, webstats' cap
 #define MAX_KEY         512             // bytes of a key, webstats' cap
-#define LONG_LINE       70000           // bytes of a line, above max_line_size
+#define LONG_LINE       300000          // bytes of a line, above max_line_size (256 KB)
+#define PADDED_LINE     120000          // bytes of the user agent of a probe, as nginx can write it
 #define REPLACEMENT     "\xef\xbf\xbd"   // U+FFFD, for a byte that is no character
 
 #define BROWSER     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
@@ -272,7 +277,7 @@ PRIVATE int write_file(hgobj gobj, const char *name, const char *content)
  ***************************************************************************/
 PRIVATE int write_access_log(hgobj gobj)
 {
-    gbuffer_t *gbuf = gbuffer_create(8*1024, 1024*1024);
+    gbuffer_t *gbuf = gbuffer_create(8*1024, 2*1024*1024);
     if(!gbuf) {
         // Error already logged
         return -1;
@@ -315,7 +320,21 @@ PRIVATE int write_access_log(hgobj gobj)
     );
 
     /*
-     *  Two lines longer than max_line_size (65536): skipped.
+     *  A probe with a padded user agent. With the default buffers of nginx
+     *  a line reaches some 120 KB (a byte above 126 is written as 4). Up to
+     *  7.32.13 a line longer than 64 KB was skipped, so the scanner was not
+     *  in the probes.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.9 - - [01/Sep/2026:10:00:16 +0200] \"GET /.aws/credentials HTTP/1.1\" 404 0 \"-\" \""
+    );
+    for(int i = 0; i < PADDED_LINE; i++) {
+        gbuffer_append_char(gbuf, 'B');
+    }
+    gbuffer_printf(gbuf, "%s", "\"\n");
+
+    /*
+     *  Two lines longer than max_line_size (256 KB): skipped.
      */
     for(int l = 0; l < 2; l++) {
         gbuffer_printf(gbuf, "%s",
@@ -589,11 +608,14 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
 
     /*
      *  The scanner with a '[' in its user: its two probes are of the day,
-     *  at their own hour.
+     *  at their own hour. And the probe of 120 KB is read: 3 probes from 2
+     *  clients.
      */
-    if(kw_get_int(gobj, kw, "probes`requests", 0, 0) != 2) {
-        json_array_append_new(jn_wrong, json_sprintf("probes %ld, not 2",
-            (long)kw_get_int(gobj, kw, "probes`requests", 0, 0)
+    if(kw_get_int(gobj, kw, "probes`requests", 0, 0) != 3 ||
+            kw_get_int(gobj, kw, "probes`clients", 0, 0) != 2) {
+        json_array_append_new(jn_wrong, json_sprintf("probes %ld from %ld clients, not 3 from 2",
+            (long)kw_get_int(gobj, kw, "probes`requests", 0, 0),
+            (long)kw_get_int(gobj, kw, "probes`clients", 0, 0)
         ));
     }
     json_int_t at_ten = json_integer_value(json_array_get(kw_get_list(gobj, kw, "by_hour", 0, 0), 10));

@@ -54,15 +54,17 @@ it. A scanner that sends the Basic user `[` gets this line:
 7.32.13 such a line was of no day, and the scanner's probes were not in the
 report.
 
-The reader skips a line longer than 64 KB, and repairs a line that is not UTF-8
-(each byte that is not part of a character becomes U+FFFD). One request makes
-either kind: long headers give an access line of 100 KB, and a probe for
-`/%C0%AE` writes the bytes `C0 AE` into the error log. Each file of the record
-counts them (`"too_long": 2, "not_utf8": 1` in `sources`), and the yuno logs
-one warning for the whole run. The lines after a long line are read. Up to
-7.32.13 a long line overflowed the buffer of the reader (three errors in the
-log), and the lines after it in the same chunk of 256 KB were lost. A line that
-is not UTF-8 was dropped with no word.
+The reader skips a line longer than 256 KB, and repairs a line that is not
+UTF-8 (each byte that is not part of a character becomes U+FFFD). One request
+makes either kind: long headers give an access line of 100 KB to 120 KB, and a
+probe for `/%C0%AE` writes the bytes `C0 AE` into the error log. Each file of
+the record counts them (`"too_long": 2, "not_utf8": 1` in `sources`), and the
+yuno logs one warning for the whole run. The lines after a long line are read.
+Up to 7.32.13 the reader skipped a line longer than 64 KB, so a scanner that
+padded its headers was out of the probes, the clients and the 404. A long
+line also overflowed the buffer of the reader (three errors in the log), and
+the lines after it in the same chunk of 256 KB were lost. A line that is not
+UTF-8 was dropped with no word.
 
 ## What it measures
 

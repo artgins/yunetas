@@ -243,7 +243,7 @@ Turns one file into events. It knows nothing about nginx.
   wrong.
 - Ends with `EV_LOG_EOF` (with the line count) or `EV_LOG_ERROR`.
 - Two kinds of line do not go out as they are. A line longer than
-  `max_line_size` (64 KB) is skipped. A line that is not UTF-8 is repaired:
+  `max_line_size` is skipped. A line that is not UTF-8 is repaired:
   each byte that is not part of a character becomes U+FFFD (`�`), and the
   line goes out. A json string must be UTF-8, and nginx does not escape the
   error log. For example, a probe for `/%C0%AE%C0%AE/etc/passwd` (an overlong
@@ -256,14 +256,21 @@ Turns one file into events. It knows nothing about nginx.
   ```
 
   A visitor makes each kind with one request. One request with long headers
-  gives an access line of 100 KB, because nginx escapes each byte above 126
-  as 4 bytes (tested with nginx 1.31 and its default buffers). The reader
-  never gives the istream more than it can hold, and it skips a long line up
-  to its newline, in this chunk or in the next ones. The lines after it are
-  read. Up to 7.32.13, a long line filled the buffer of the istream: the
-  buffer logged three errors, and the reader lost the rest of its chunk
-  (256 KB of lines) and the first line of the next chunk. The yuno also
-  dropped a line that is not UTF-8, with no word.
+  gives an access line of 100 KB to 120 KB, because nginx escapes each byte
+  above 126 as 4 bytes (tested with nginx 1.31 and its default buffers). Thus
+  `C_WEBSTATS` sets `max_line_size` of its readers to 256 KB, the same as
+  their `chunk_size`. The default of the gclass is 64 KB. A probe whose line
+  is 120 KB is in the probes, the clients and the 404 of the report. A line
+  longer than 256 KB is skipped and counted. Up to 7.32.13, the reader of the
+  yuno skipped a line longer than 64 KB. Then one request with padded headers
+  took its scanner out of the report, and only `too_long` counted it.
+
+  The reader never gives the istream more than it can hold, and it skips a
+  long line up to its newline, in this chunk or in the next ones. The lines
+  after it are read. Up to 7.32.13, a long line filled the buffer of the
+  istream: the buffer logged three errors, and the reader lost the rest of
+  its chunk (256 KB of lines) and the first line of the next chunk. The yuno
+  also dropped a line that is not UTF-8, with no word.
 - If it cannot open the file, it logs the warning *"Cannot open log file"*
   and publishes `EV_LOG_ERROR`. The attribute `missing_ok` (default `false`)
   removes the warning for a file that does not exist, and only for that

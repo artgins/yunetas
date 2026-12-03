@@ -8,13 +8,13 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 15 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (15 requests, all of them at 10h). `top_n` is 4. Four
+1. The access log holds 16 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (16 requests, all of them at 10h). `top_n` is 4. Four
    requests get a piece of the page (a script, a style): from a browser, from
    a headless Chromium, from a Firefox driven by Playwright (its user agent
    ends with the mark `Playwright`), and from a browser at an address of
    `internal_networks`. A program and an address of ours are no person: the
-   day has 1 visitor and 7 clients. Up to 7.32.13 it had 4 visitors. What a
+   day has 1 visitor and 8 clients. Up to 7.32.13 it had 4 visitors. What a
    visitor writes must be bounded:
    - Three requests ask for a path of 606 bytes. The top paths, the top 404
      and `server_errors` keep it as a key of at most 512 bytes, cut between
@@ -24,7 +24,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      five names, and the requests of the other two add to `other_vhosts`
      (`past_cap` 2, and `truncated` says `by_vhost`, 2). `by_vhost` keeps the
      busiest 4, and `other_vhosts` adds up the fifth name too: 3 requests.
-     All the vhosts add up to the 15 requests. Up to 7.32.13 a run kept up
+     All the vhosts add up to the 16 requests. Up to 7.32.13 a run kept up
      to 200000 names, and the record kept every name.
    - The top paths are in the order of their counts, 4 rows at most.
 
@@ -33,7 +33,10 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      `[31/Aug/2026`, as nginx writes them). The stamp is the field before the
      request, so both are of the day: 2 probes. Up to 7.32.13 they were of no
      day.
-   - Two access lines of 70000 bytes are skipped (`too_long` 2), and the
+   - A probe whose user agent is padded to 120 KB is read: 3 probes from 2
+     clients. Up to 7.32.13 the reader of webstats skipped a line longer than
+     64 KB, and the scanner was out of the probes.
+   - Two access lines of 300000 bytes are skipped (`too_long` 2), and the
      line after them is read. An error line that is not UTF-8 (an overlong
      `/%C0%AE`) is repaired (`not_utf8` 1, its signature holds U+FFFD). The
      run logs ONE warning for both, *"Log lines skipped as too long, or
@@ -62,7 +65,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 2. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the
-   stored one"*) and must publish THAT one, 15 requests. Up to 7.25.20 the run
+   stored one"*) and must publish THAT one, 16 requests. Up to 7.25.20 the run
    mailed the stored report and published the empty one it read.
    Between the two runs the day is stored again with a top-level `"gbuffer"`
    key, as a foreign or tampered record has it: the second run drops
