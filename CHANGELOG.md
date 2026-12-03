@@ -80,7 +80,18 @@
   writes `cc_answered_by` (`id`, the node uuid, and `host`) in the
   `__md_iev__` of each answer and each stream of an agent, to a web client or
   to a link, over any value that the agent wrote there. The control center's
-  own answers carry none. A client that asks several nodes asks each one by
+  own answers carry none, and an answer with no `cc_answered_by` is the
+  control center's own: an agent's answer whose session has no identity card
+  is relayed with an empty `cc_answered_by.id`, never with no stamp. The
+  first answer of `command-agent`, `stats-agent`, `info-machine` and
+  `watch-scenario` ("Command sent to 1 nodes") says where the request went:
+  its `data` is `{agent_id, id, host}`, the `agent_id` as the client gave it
+  and the uuid and host of the node that got the request. So a client knows
+  which node a hostname reaches, as the control center decided it, and
+  compares the `cc_answered_by.id` of the answers with that uuid. Up to
+  7.32.13 the first answer had no `data`, and a client learned it only from
+  the text lines of `list-agents`, where a node writes its own role. A client
+  that asks several nodes asks each one by
   its uuid and compares `cc_answered_by.id` with it. `host` is what the agent
   writes in its own identity card, for information only. Up to 7.32.13 an answer did not say which node gave
   it, so a compromised node was able to answer in the route of a request to
@@ -110,7 +121,12 @@
       visitors".
     - The default of `max_distinct_keys` is 50000 (it was 200000). A node
       that sets it in its configuration keeps its value.
-    - The maps and the record of a run are freed when the run ends.
+    - The maps and the record of a run are freed when the run ends, and the
+      yuno gives the free memory back to the system (`malloc_trim()` of
+      glibc), so its RSS goes back to about its size before the run. On a
+      day where one address fills every map with keys of 512 bytes, in a
+      build as on the nodes: 6 MB before the run, 248 MB at the peak, 6 MB
+      after it.
 
   Up to 7.32.13 a key kept 4095 bytes, a map kept 200000 keys, a run kept
   200000 visitors and up to 200000 per vhost, and the record kept every
@@ -220,15 +236,18 @@
   failed with `dirty-tree` until a person came to the node. Step 1 now skips
   a submodule that only points at another commit (step 2 moves it to the
   commit of the tag). It still refuses a changed or new file inside a
-  submodule. Up to 7.32.13. This came in 7.32.10. Test:
-  `test_c_agent22_build_package`.
+  submodule. A stash is no change, also with `status.showStash`. Up to
+  7.32.13. This came in 7.32.10. Test: `test_c_agent22_build_package`.
+- **webstats: `list-sources` answers a stalled log rotation in English.** Up
+  to 7.32.13 its comment was in Spanish. It names the same two files and the
+  same gap. This came in 7.16.3. Test: `tests/c/webstats`.
 - **`gclass_create()` refuses a gclass with no table of attributes** (a
   NULL `attrs_table`), with the ERROR "GClass without a table of
   attributes", so the yuno stops at its registration. Up to 7.32.13 such a
   gclass was registered, and the first `gobj_create()` of it crashed in
   `gobj_sdata_create()`, far from the cause. A gclass with no attributes
-  passes a table that holds only `SDATA_END()`. Test:
-  `register_refused_gclass`.
+  passes a table that holds only `SDATA_END()`, and the API page shows one.
+  Test: `register_refused_gclass`.
 - **Project templates (`project`, `project_commercial`): the gui puts the
   Preferences page at `/preferences`**, a route with no menu entry. The
   account menu of the toolbar (the user icon, now a menu with "my profile"
