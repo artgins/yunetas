@@ -299,6 +299,16 @@
   7.32.13 the template put it at `/account/preferences`, as a tab of the
   account entry of the drawer. This came in 7.32.4. The template test checks
   it.
+- **The control center keeps the hostname and the address of the last knock
+  of a node.** Up to 7.32.13, when a node knocked again with the same key,
+  the control center kept the hostname and the address of its first knock:
+  `list-nodes` showed them, and `accept-node` wrote them into its record. With
+  the `accepted_hostname` and `accepted_address` of this release they became
+  the accepted ones, so a node that got another address from DHCP between
+  two knocks was accepted at its old address. Now each knock with the key
+  that the table keeps writes its hostname and its address, and
+  `accept-node` takes those of the last knock. Test: case 22 of
+  `test_c_controlcenter_scenarios`.
 - **A node that an enrollment accepts at its first login gets its
   `first_seen`.** Up to 7.32.13 such a node had `first_seen` 0, because it
   never knocked. Now it is the time of that login. Test: case 22b of
