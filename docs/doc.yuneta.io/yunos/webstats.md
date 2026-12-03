@@ -211,9 +211,14 @@ Up to 7.32.13 a key kept 4095 bytes, a run kept up to 200000 vhost names
 days.
 
 The maps and the record of a run are freed when the run ends: the record is
-in the store, and `get-report` and `preview-report` read it there. Up to
-7.32.13 the maps stayed until the next run, so the peak of a day under attack
-stayed reserved for a day.
+in the store, and `get-report` and `preview-report` read it there. Then the
+yuno gives the free memory back to the system (`malloc_trim()` of glibc), so
+its resident memory (RSS) goes back to about its size before the run. For
+example, on a synthetic day where one address fills every map with keys of
+512 bytes, the RSS is 6 MB before the run, 248 MB at the peak and 6 MB after
+the run. Without the trim it stays at 243 MB, because a free gives the memory
+back to malloc only. Up to 7.32.13 the maps stayed until the next run, so the
+peak of a day under attack stayed reserved for a day.
 
 A batch config that turns the lookups off, for a node that cannot reach the
 registries:

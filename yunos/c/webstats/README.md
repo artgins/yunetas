@@ -882,8 +882,20 @@ Now it keeps only the `top_n` rows while it reads the map one time.
 The maps and the record of a run live only while the run goes. When the run
 ends, the record is in the store and in `EV_REPORT_READY`, and the yuno frees
 the rest. No command reads them: `get-report` and `preview-report` read the
-store. Up to 7.32.13, the maps stayed until the next run, a day later. Thus
-the peak of a day under attack stayed reserved for a day.
+store. Then the yuno gives the free memory back to the system
+(`malloc_trim()` of glibc). A free alone gives it back to malloc only, and
+the resident memory (RSS) of the process stays at the peak. For example, a
+synthetic day where one address fills every map with keys of 512 bytes, in a
+build as on the nodes:
+
+| RSS of the yuno | Before the run | At the peak | After the run |
+|---|---|---|---|
+| Without `malloc_trim()` | 6 MB | 248 MB | 243 MB |
+| With `malloc_trim()` | 6 MB | 248 MB | 6 MB |
+
+The trim takes about 10 ms, one time each run. Up to 7.32.13, the maps
+stayed until the next run, a day later. Thus the peak of a day under attack
+stayed reserved for a day.
 
 ## 9. The report
 

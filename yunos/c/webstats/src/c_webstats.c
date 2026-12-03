@@ -37,6 +37,9 @@
 #include <sys/stat.h>
 #include <arpa/inet.h>  /* inet_pton() */
 #include <glob.h>
+#ifdef __GLIBC__
+#include <malloc.h>     /* malloc_trim() */
+#endif
 
 #include "c_log_reader.h"
 #include "ip_literals.h"
@@ -4264,8 +4267,15 @@ PRIVATE int complete_run(hgobj gobj)
      *  all of it anew). The maps of a day under attack hold hundreds of
      *  MB, and up to 7.32.13 they stayed reserved until the next run, a
      *  day later.
+     *  Freed, they go back to malloc, not to the system: glibc gives back
+     *  by itself only free memory at the top of its heap, and the RSS of
+     *  the worst day stayed at 243 MB. malloc_trim() gives back every free
+     *  page of the heap, once a run: 6 MB, in about 10 ms.
      */
     drop_run_state(gobj);
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
 
     gobj_change_state(gobj, ST_IDLE);
 
