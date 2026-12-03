@@ -58,7 +58,7 @@ set (SRCS
     src/g_ev_kernel.c
     src/g_st_kernel.c
 
-    # https://github.com/nodejs/llhttp v9.3.1, clone and built and get:
+    # llhttp 9.5.0, verbatim from the release/v9.5.0 tag of github.com/nodejs/llhttp
     src/llhttp.c
     src/llhttp_api.c
     src/llhttp_http.c
@@ -85,7 +85,7 @@ set (HDRS
     src/g_ev_kernel.h
     src/g_st_kernel.h
 
-    # https://github.com/nodejs/llhttp v9.3.1, clone and built and get:
+    # llhttp 9.5.0, verbatim from the release/v9.5.0 tag of github.com/nodejs/llhttp
     src/llhttp.h
 )
 

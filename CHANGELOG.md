@@ -39,6 +39,36 @@
   modal.
 - **`yunos/js`: gui_treedb 1.5.2, gui_agent 1.5.9** take gobj-ui 7.32.17, and
   so does the GUI of the project templates. No code change in them. Deployed.
+- **llhttp 9.5.0** (vendored, `kernel/c/gobj-c/src/llhttp*`). No security
+  fix. The four vendored files were pristine 9.4.4, and 9.5.0 replaces them
+  verbatim. Three changes of behavior reach the flags that `ghttp_parser.c`
+  sets (`LENIENT_HEADERS` and `LENIENT_DATA_AFTER_CLOSE`). The same messages,
+  parsed by both versions with those flags, show them:
+    - `Transfer-Encoding: chunked` with a tab after the value is chunked
+      (nodejs/llhttp#875). Up to 9.4.4 a request with it was refused
+      (`HPE_INVALID_TRANSFER_ENCODING`). A response with it was not
+      decoded: its body was the raw chunks, and it ended only at the close.
+      Test: `test_c_llhttp_parser`, which fails 5 times with 9.4.4.
+    - `Connection: close` followed by white space and another token keeps
+      the close (nodejs/llhttp#899). Up to 9.4.4 the close was lost, and the
+      parser read the next request of the connection. Now it drops the bytes
+      after that message, because of `LENIENT_DATA_AFTER_CLOSE`.
+    - An HTTP/0.9 request line that ends in a bare LF is refused with
+      `HPE_CR_EXPECTED` (nodejs/llhttp#878). Only scanners send HTTP/0.9.
+
+  `llhttp_method_name()` returns NULL for an unknown method, and it called
+  `abort()` before. No Yuneta code calls it. `llhttp_status_name()` still
+  aborts on an unknown status. `HTTP_STATUS_TIMEOUT_OCCURRED` is a new alias
+  of 524, and `HTTP_ALL_METHOD_COUNT` is new.
+  9.5.0 can also choose at run time a second copy of the parser with SSE4.2
+  scanners, on x86-64. Yuneta does not use it. It needs the build flag
+  `LLHTTP_SSE42_DISPATCH` and a second object compiled with `-msse4.2`. In a
+  benchmark of the parser alone, it saves about 70 ns of 440 ns for each
+  request. An HTTP round trip takes 13 µs (7.32.0 study), so the gain is
+  0.5%. The same benchmark measured the parser of 9.5.0 about 6% faster
+  than 9.4.4. `THIRD-PARTY-NOTICES` and `LICENSE-llhttp.txt` name 9.5.0. The
+  license is the same. After a clean rebuild of the SDK, the whole suite
+  passed on the dev machine (477 of 477).
 
 ### Fixed
 

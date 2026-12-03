@@ -834,6 +834,41 @@ PRIVATE void test_ghttp_parser_stop(void)
     ghttp_parser_destroy(parser);
 }
 
+/***************************************************************************
+ *  `Transfer-Encoding: chunked` with a tab after the value is chunked
+ *  (llhttp 9.5.0, nodejs/llhttp#875). Up to llhttp 9.4.4 a request with
+ *  it was refused, and a response with it was not decoded: its body was
+ *  the raw chunks, and it ended only at the close.
+ ***************************************************************************/
+PRIVATE void test_ghttp_parser_chunked_with_tab(void)
+{
+    fprintf(stderr, "\n== ghttp_parser: Transfer-Encoding chunked with a tab after it ==\n");
+
+    struct {
+        llhttp_type_t type;
+        const char *bytes;
+        const char *what;
+    } cases[] = {
+        {HTTP_RESPONSE,
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\t\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+            "a response"},
+        {HTTP_REQUEST,
+            "POST /x HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\t\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+            "a request"},
+    };
+    for(size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        GHTTP_PARSER *parser = ghttp_parser_create(NULL, cases[i].type, NULL, NULL, NULL, FALSE);
+        char buf[256];
+        size_t n = (size_t)snprintf(buf, sizeof(buf), "%s", cases[i].bytes);
+        int rc = ghttp_parser_received(parser, buf, n);
+        fprintf(stderr, "  %s:\n", cases[i].what);
+        EXPECT(rc == (int)n, "received consumed all bytes");
+        EXPECT(parser->message_completed == 1, "the message ends at its last chunk");
+        EXPECT(parser->body_size == 5, "the body is the decoded chunk, 5 bytes");
+        ghttp_parser_destroy(parser);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     setlocale(LC_ALL, "");
@@ -888,6 +923,7 @@ int main(int argc, char *argv[])
     test_ghttp_parser_invalid_utf8_warns_once();
     test_ghttp_parser_response_begun();
     test_ghttp_parser_header_time_linear();
+    test_ghttp_parser_chunked_with_tab();
 
     gobj_end();
 
