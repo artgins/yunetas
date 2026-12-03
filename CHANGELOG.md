@@ -40,6 +40,17 @@
 - **`yunos/js`: gui_treedb 1.5.2, gui_agent 1.5.9** take gobj-ui 7.32.17, and
   so does the GUI of the project templates. No code change in them. Deployed.
 
+### Fixed
+
+- **webstats does not count a headless browser as a visitor.** A user agent
+  with `HeadlessChrome` is a program, for example a test run or a scraper, and
+  never a person. Until 7.32.13 it counted as a visitor: on 2026-12-02 the QA
+  run of a deploy round was one of the three visitors of a node, and the only
+  one that drew a whole page. `HeadlessChrome` is now one of the default marks
+  of `bot_agents`. A node that sets `bot_agents` in its configuration replaces
+  the defaults, so that node must add the mark itself. Test:
+  `tests/c/webstats` (`report_ready`).
+
 ## v7.32.13 (2026-12-02)
 
 Two fixes, and one of them is in the kernel. `C_IEVENT_SRV` logs a warning of

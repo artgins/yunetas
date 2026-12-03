@@ -96,10 +96,15 @@ PRIVATE const char *default_asset_extensions[] = {
 /*
  *  A crawler that says so. Googlebot renders JavaScript, so without this
  *  the search engines would be counted as visitors.
+ *
+ *  And a headless browser: a program drives it (a test run, a scraper),
+ *  never a person. On 2026-12-02 the QA run of a deploy round was one of
+ *  the three visitors of a node, and the only one that drew a whole page.
  */
 PRIVATE const char *default_bot_agents[] = {
     "bot", "Bot", "spider", "Spider", "crawl", "Crawl",
-    "Bytespider", "PetalBot", "GPTBot", "ClaudeBot", "facebookexternal", 0
+    "Bytespider", "PetalBot", "GPTBot", "ClaudeBot", "facebookexternal",
+    "HeadlessChrome", 0
 };
 
 /***************************************************************************

@@ -5,7 +5,10 @@
  *          the report each run publishes (EV_REPORT_READY).
  *
  *          1) The access log holds REQUESTS lines of DAY: report-day DAY
- *             stores the day and publishes it (REQUESTS requests).
+ *             stores the day and publishes it (REQUESTS requests). Two
+ *             of the lines fetch a script, one from a browser and one
+ *             from a headless browser. A headless browser is a program,
+ *             so the day has VISITORS visitor. Up to 7.32.13 it had two.
  *          2) The access log is emptied (as when the day has rotated
  *             away) and report-day DAY runs again: it reads nothing, keeps
  *             the stored day, and must publish THAT one. Up to 7.25.20 it
@@ -34,6 +37,12 @@
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
 #define REQUESTS    3
+#define VISITORS    1
+
+#define BROWSER     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+#define HEADLESS    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " \
+                    "(KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36"
 
 /***************************************************************************
  *              Structures
@@ -114,14 +123,14 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    char line[512];
+    const char *lines[REQUESTS] = {
+        "203.0.113.1 - - [01/Sep/2026:10:00:00 +0200] \"GET / HTTP/1.1\" 200 123 \"-\" \"Mozilla/5.0\"\n",
+        "203.0.113.2 - - [01/Sep/2026:10:00:01 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" BROWSER "\"\n",
+        "203.0.113.3 - - [01/Sep/2026:10:00:02 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" HEADLESS "\"\n"
+    };
     char content[4*512] = "";
     for(int i = 0; i < REQUESTS; i++) {
-        snprintf(line, sizeof(line),
-            "203.0.113.%d - - [01/Sep/2026:10:00:0%d +0200] \"GET / HTTP/1.1\" 200 123 \"-\" \"Mozilla/5.0\"\n",
-            i + 1, i
-        );
-        strncat(content, line, sizeof(content) - strlen(content) - 1);
+        strncat(content, lines[i], sizeof(content) - strlen(content) - 1);
     }
     write_file(gobj, "access.log", content);
 
@@ -220,10 +229,11 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_int_t requests = kw_get_int(gobj, kw, "totals`requests", -1, 0);
+    json_int_t visitors = kw_get_int(gobj, kw, "visitors`count", -1, 0);
     priv->runs++;
 
     if(priv->runs == 1) {
-        if(requests == REQUESTS) {
+        if(requests == REQUESTS && visitors == VISITORS) {
             gobj_log_info(gobj, 0,
                 "msgset",       "%s", MSGSET_INFO,
                 "msg",          "%s", "First run published the day",
@@ -235,6 +245,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                 "msgset",       "%s", MSGSET_INTERNAL,
                 "msg",          "%s", "First run published a wrong report",
                 "requests",     "%ld", (long)requests,
+                "visitors",     "%ld", (long)visitors,
                 NULL
             );
         }

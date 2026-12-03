@@ -272,7 +272,7 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `internal_networks` | list | — | prefixes not counted as clients |
 | `keep_days` | int | 400 | days of aggregates kept |
 | `asset_extensions` | list | `.js`, `.css` | what a browser fetches to draw a page |
-| `bot_agents` | list | the usual marks | a user agent that says it is a crawler |
+| `bot_agents` | list | the usual marks | a user agent that says it is a crawler or a headless browser |
 | `new_visitor_days` | int | 30 | days of history that decide whether a visitor is new |
 | `visitor_salt` | str | — | salt of the visitor fingerprint (§8.5) |
 | `fail2ban_log_path` | str | `/var/log/fail2ban.log` | the log of fail2ban (§7.4). The yuno also reads its last rotation. Empty: not read |
@@ -325,6 +325,8 @@ table shows the suite talking to itself.
   user agent asks for one URL and leaves. Measured on 2026-08-06 on a staging
   node: 1346 addresses claimed to be a browser, and 71 ever fetched a script.
   The yuno excludes a declared crawler, although Googlebot does run JavaScript.
+  It also excludes a headless browser (`HeadlessChrome`): a program drives it,
+  for example a test run or a scraper, and never a person.
   `full_page` counts the visitors that fetched five pieces or more, which is
   what it costs to draw a whole page.
   A new visitor is a visitor whose fingerprint is in none of the last
@@ -333,8 +335,11 @@ table shows the suite talking to itself.
   somebody was there, so on a fresh install everybody is new.
   ⚠️ **It is a floor, not a census.** Several people behind one NAT count as
   one. A returning reader with a warm cache fetches no asset at all. A site
-  with no JavaScript or CSS has no visitors by this measure. It answers "did
-  anybody use this today", and it does not answer "how many people".
+  with no JavaScript or CSS has no visitors by this measure. A vhost that
+  turns its log off for `/assets/` hides the bundle from this measure too: a
+  page load then leaves only the small scripts of the root in the log, and no
+  single load reaches `full_page`. It answers "did anybody use this today",
+  and it does not answer "how many people".
 - Totals: requests, bytes, distinct clients, status classes 2xx/3xx/4xx/5xx.
 - For each hour: 24 counters.
 - For each vhost (`$host`): requests, the 2xx / 4xx / 5xx split, bytes, and its

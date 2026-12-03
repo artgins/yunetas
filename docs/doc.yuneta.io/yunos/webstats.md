@@ -51,10 +51,12 @@ a day, and it does not care when `logrotate.timer` fires.
 
 **Visitors** lead the report. A visitor is an address that asked for a piece of
 the page (`.js` or `.css`) **and got it** (2xx), and whose user agent carries no
-crawler mark. A browser fetches the page and its sub-resources. A scanner
+mark of a crawler or of a headless browser (`HeadlessChrome`, a program such as
+a test run). A browser fetches the page and its sub-resources. A scanner
 wearing a browser user agent asks for one URL and leaves. Measured on one node
 on 2026-08-06: 1346 addresses claimed to be a browser and 71 ever fetched a
-script.
+script. A vhost that turns its log off for `/assets/` hides most pieces of a
+page from this count.
 
 **New visitors** are the ones whose fingerprint appears in none of the last
 `new_visitor_days` stored days. The record keeps fingerprints, never addresses.
@@ -96,7 +98,7 @@ address.
 | `top_n` | 20 | Rows per top table |
 | `internal_networks` | — | Address prefixes not counted as clients |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
-| `bot_agents` | the usual marks | A user agent that says it is a crawler |
+| `bot_agents` | the usual marks | A user agent that says it is a crawler or a headless browser |
 | `new_visitor_days` | 30 | History that decides whether a visitor is new |
 | `visitor_salt` | — | Salt of the visitor fingerprint |
 | `keep_days` | 400 | Days of aggregates kept |
