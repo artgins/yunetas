@@ -309,7 +309,7 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `email_from` | str | — | sender. `"(^^__hostname__^^)@domain"` names the node. Empty leaves it to the email service |
 | `email_service` | str | `emailsender` | service that sends |
 | `top_n` | int | 20 | rows in each top table, and the vhosts that the record keeps (§7.1) |
-| `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3). A key keeps 512 bytes at most |
+| `max_distinct_keys` | int | 50000 | cap for each counter map (§8.3). A key keeps 512 bytes at most. A node that sets it keeps its value |
 | `max_vhosts` | int | 10000 | cap of the vhost names of a run. The requests of a new name past it add to `other_vhosts` (§8.3) |
 | `max_visitors` | int | 5000 | cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` (§8.3) |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
@@ -786,6 +786,25 @@ a very large number of distinct paths. With an unbounded map, the report
 generator becomes the incident. When a map reaches the cap, it stops accepting
 new keys and continues to count the ones that it has. It also adds an entry to
 `truncated`.
+
+The default is 50000. One address is enough to fill the maps, because the
+visitor chooses the path, the referer, the user agent, and the path that the
+error log writes. For example, on a test day of 210000 lines from one
+address, each line with its own path, referer, user agent, and error
+signature of 512 bytes, the peak memory of the run was 322 MB. With 200000,
+the default up to 7.32.13, it was 1134 MB. (The yuno was built with
+`CONFIG_DEBUG_TRACK_MEMORY`, so a node uses a little less.) A table of the
+mail shows `top_n` rows, and 50000 keys are many more than that needs.
+
+A node that sets `max_distinct_keys` in its configuration keeps its value.
+The new default changes nothing there. For example, this batch configuration
+keeps the cap of 7.32.13:
+
+```json
+"global": {
+    "C_WEBSTATS.max_distinct_keys": 200000
+}
+```
 
 The vhost names have a cap of their own, `max_vhosts` (default 10000). A name
 is the Host header, so anybody can invent one, and each name of a run holds

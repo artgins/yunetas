@@ -138,6 +138,7 @@ address.
 | `email_from` | — | Sender. `"(^^__hostname__^^)@domain"` names the node. Empty: the sender is left to the email service |
 | `email_service` | `emailsender` | Service that sends |
 | `top_n` | 20 | Rows per top table, and the vhosts the record keeps |
+| `max_distinct_keys` | 50000 | Keys of each counter map (paths, 404s, referrers, agents, clients, error signatures). A node that sets it keeps its value |
 | `max_vhosts` | 10000 | Vhost names a run keeps. A request for a new name past it adds to `other_vhosts` |
 | `max_visitors` | 5000 | Visitors a run keeps, and pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` |
 | `internal_networks` | — | Address prefixes of our own: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["10.", "192.168.1."]` |
@@ -161,6 +162,17 @@ counted:
   is cut between two characters and ends with `…`, and `cut_keys` in the
   record counts the cut values of each counter:
   `"cut_keys": [{"counter": "not_found", "cut": 2}]`.
+- A counter map keeps `max_distinct_keys` keys (50000). One address can fill
+  every map with keys of 512 bytes: on a test day of 210000 such lines, the
+  peak memory of the run was 322 MB, and 1134 MB with 200000, the default up
+  to 7.32.13. A node that sets the attribute keeps its value, for example the
+  cap of 7.32.13:
+
+  ```json
+  "global": {
+      "C_WEBSTATS.max_distinct_keys": 200000
+  }
+  ```
 - The record keeps the busiest `top_n` vhosts. `other_vhosts` adds up the rest,
   so the figures of the day still add up:
   `"other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}, "past_cap": 0}`.

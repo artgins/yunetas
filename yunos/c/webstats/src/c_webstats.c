@@ -308,7 +308,7 @@ SDATA (DTP_STRING,  "email_to",         SDF_WR|SDF_PERSIST, "",         "Destina
 SDATA (DTP_STRING,  "email_from",       SDF_RD,             "",         "Sender of the report, '(^^__hostname__^^)@domain' names the node. Empty: the default of the email service"),
 SDATA (DTP_STRING,  "email_service",    SDF_RD,             "emailsender", "Service that sends the report"),
 SDATA (DTP_INTEGER, "top_n",            SDF_WR|SDF_PERSIST, "20",       "Rows per top table"),
-SDATA (DTP_INTEGER, "max_distinct_keys",SDF_RD,             "200000",   "Cap of keys per counter map"),
+SDATA (DTP_INTEGER, "max_distinct_keys",SDF_RD,             "50000",    "Cap of keys per counter map"),
 SDATA (DTP_INTEGER, "max_vhosts",       SDF_RD,             "10000",    "Cap of vhost names of a run. The requests of a new name past it are added up in other_vhosts"),
 SDATA (DTP_INTEGER, "max_visitors",     SDF_RD,             "5000",     "Cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to visitors.past_cap"),
 SDATA (DTP_INTEGER, "rotation_stall_minutes",SDF_WR|SDF_PERSIST,"120",  "A '<path>.1' newer than its '<path>' by more than this says the server never reopened. 0 disables the check"),
@@ -1559,6 +1559,12 @@ PRIVATE void add_to_item(json_t *jn_list, size_t idx, json_int_t n)
  *  unbounded map is how a report generator becomes the incident. Reaching
  *  the cap is written into the record: a cap nobody is told about reads as
  *  full coverage.
+ *
+ *  The default of max_distinct_keys is 50000. One address that fills the
+ *  maps with keys of 512 bytes (paths, referers, agents, signatures with
+ *  their sample) took a run to 1.1 GB with 200000 keys, the default up to
+ *  7.32.13, and takes it to some 320 MB with 50000. A top of 20 rows needs
+ *  nothing near either.
  ***************************************************************************/
 PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, json_int_t cap, const char *map_name)
 {
