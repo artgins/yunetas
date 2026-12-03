@@ -643,9 +643,11 @@ still reported and fails the test.
 58. `save-scenario` takes as `agent_url` only a host of a node accepted by
     the control center, unless the user has `scenario-any-agent-url`. The
     web console connects to that url with the access token of the operator
-    who opens the scenario. Three nodes are accepted: `Url-Node-4` (its
-    agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`)
-    and `url-node-loop` (from 127.0.0.1). `url-node-pending` is pending.
+    who opens the scenario. Seven nodes are accepted: `Url-Node-4` (its
+    agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`),
+    `url-node-loop` (from 127.0.0.1), and four nodes whose hostname is a
+    name or an address of the loopback: `localhost`, `app.localhost`,
+    `ip6-loopback` and `127.0.0.2`. `url-node-pending` is pending.
     "writer" can write the scenario "url" and has not the permission. The
     control center saves its scenario with these `agent_url` values:
     - The hostname of an accepted node in another case, with a port and a
@@ -659,9 +661,26 @@ still reported and fails the test.
     permission, and a WARNING) with another host, the hostname of the
     pending node, an accepted hostname before an `@` (with and without a
     port), after a `\`, as a subdomain or split by a tab, a loopback
-    address, and another scheme.
+    address, and another scheme. It also refuses the hostname of each of
+    the four loopback nodes (`localhost` also as `LocalHost`). In a
+    browser, the loopback is the computer of the operator, whatever name
+    a node gives.
     "alice", who has every permission, saves another host. Up to 7.32.13
     any url was saved.
+59. A scenario given as a json string is the json of a peer. As in case 1,
+    it is encoded twice, because the command parser parses the text of a
+    `DTP_JSON` once. The scenario "gbk" has a `gbuffer` key at the top, in
+    a yuno, in a step, and two levels down in its view. The control center
+    saves it without them, with one WARNING (*"Json of a peer with
+    'gbuffer' keys, a binary field name: dropped"*). `gbuffer` is the name
+    of the binary field of a kw, and `kw_incref()`, `kw_decref()` and the
+    copies of a kw read a number under it as a `gbuffer_t` pointer. The
+    control center refuses two texts with -1 *"the scenario is not valid
+    json"* and the WARNING of the parser (*"data of a peer is not json"*):
+    the text of "gbk", encoded once, then a NUL and more, and a text that
+    is not json. Up to 7.32.13 the keys were saved, the text with a NUL was
+    read up to the NUL and saved with its keys, and the text that is not
+    json got *"it must be a dict"* and no log.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

@@ -630,6 +630,98 @@ PRIVATE int test_save_scenario_as_string(hgobj gobj, hgobj client)
 }
 
 /***************************************************************************
+ *  59. A scenario given as a json STRING is a peer's json: as in case 1,
+ *      encoded twice, because the command parser parses a DTP_JSON given
+ *      as text once (and drops the "gbuffer" keys of THAT text). Its
+ *      "gbuffer" keys are dropped at any depth, with ONE WARNING.
+ *      "gbuffer" is the name of the binary field of a kw
+ *      (kw_add_binary_type()), and kw_incref(), kw_decref() and the copies
+ *      of a kw take a peer's integer under it for a gbuffer_t pointer. The
+ *      scenario "gbk" carries one at the top, in a yuno, in a step and two
+ *      levels down its view: it is saved without any. Its text encoded
+ *      once and followed by a NUL and more (the command parser hands a
+ *      string with a NUL on as it came), and a text that is not json, are
+ *      refused: -1 "the scenario is not valid json", with the WARNING of
+ *      the parser. Up to 7.32.13 the keys were saved, a text with a NUL was
+ *      read up to the NUL (and saved with its keys), and a text that was
+ *      not json was answered "it must be a dict" with no log.
+ ***************************************************************************/
+PRIVATE int save_scenario_text(hgobj gobj, hgobj client, const char *text, size_t len,
+    int expected_result, const char *comment_part, const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario", json_stringn(text, len));
+    return check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
+        expected_result, comment_part, what);
+}
+
+PRIVATE int test_save_scenario_gbuffer_keys(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    const char *raw =
+        "{\"id\": \"gbk\", \"node\": \"" AGENT_HOST "\", \"gbuffer\": 1094795585,"
+        " \"yunos\": [{\"id\": \"1234\", \"gbuffer\": 1094795585}],"
+        " \"actions\": {\"start\": [{\"yuno\": \"1234\", \"command\": \"resume-load\","
+        " \"gbuffer\": 1094795585}]},"
+        " \"view\": {\"layout\": {\"gbuffer\": 1094795585, \"x\": 1}}}";
+    json_t *jn_text = json_string(raw);
+    char *encoded = json_dumps(jn_text, JSON_ENCODE_ANY);
+    JSON_DECREF(jn_text)
+    if(!encoded) {
+        return fail(gobj, "save-scenario with gbuffer keys", "cannot encode it");
+    }
+    ret += save_scenario_text(gobj, client, encoded, strlen(encoded),
+        0, "scenario created: gbk", "save-scenario of a json string with gbuffer keys");
+    gbmem_free(encoded);
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario_id", json_string("gbk"));
+    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
+    json_t *saved = kw_get_list_value(gobj, kw_get_list(gobj, response, "data", 0, 0), 0, 0);
+    char *dump = saved? json_dumps(saved, JSON_COMPACT) : NULL;
+    if(!dump) {
+        ret += fail(gobj, "the scenario gbk read back", "not found");
+    } else if(strstr(dump, "\"gbuffer\"")) {
+        ret += fail(gobj, "the scenario gbk is saved without its gbuffer keys", dump);
+    } else if(!strstr(dump, "\"layout\":{\"x\":1}")) {
+        ret += fail(gobj, "the scenario gbk keeps the rest of its view", dump);
+    }
+    if(dump) {
+        gbmem_free(dump);
+    }
+    JSON_DECREF(response)
+
+    /*
+     *  The text once, then a NUL and more: the command parser hands a
+     *  string with a NUL on as it came, and C read it up to the NUL
+     */
+    size_t len = strlen(raw);
+    char *with_nul = gbmem_malloc(len + sizeof("\0junk"));
+    if(!with_nul) {
+        return fail(gobj, "save-scenario with a NUL", "no memory");
+    }
+    memcpy(with_nul, raw, len);
+    memcpy(with_nul + len, "\0junk", sizeof("\0junk"));
+    ret += save_scenario_text(gobj, client, with_nul, len + sizeof("\0junk") - 1,
+        -1, ": the scenario is not valid json", "save-scenario of a json text with a NUL inside");
+    gbmem_free(with_nul);
+
+    const char *broken = "{\"id\": \"gbk\", \"yunos\": [";
+    ret += save_scenario_text(gobj, client, broken, strlen(broken),
+        -1, ": the scenario is not valid json", "save-scenario of a text that is not json");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario_id", json_string("gbk"));
+    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
+        0, 0, "delete-scenario of gbk");
+    return ret;
+}
+
+/***************************************************************************
  *  A scenario whose start is one step of `command`, to save (yours)
  ***************************************************************************/
 PRIVATE json_t *scenario_with_step(const char *id, const char *command)
@@ -4075,9 +4167,11 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *      sees it connect from, not a loopback one -- unless the user has
  *      `scenario-any-agent-url`. Accepted: "uuid-url4" (Url-Node-4, from
  *      10.0.0.58), "uuid-url6" (url-node-6, from [2001:db8::58]) and
- *      "uuid-urll" (url-node-loop, from 127.0.0.1). Pending: "uuid-urlp"
- *      (url-node-pending). "writer" (who may write "url" and has not the
- *      permission) saves "url":
+ *      "uuid-urll" (url-node-loop, from 127.0.0.1), and four nodes whose
+ *      hostname is the loopback, from 10.0.0.61-64: "localhost",
+ *      "app.localhost", "ip6-loopback" and "127.0.0.2". Pending:
+ *      "uuid-urlp" (url-node-pending). "writer" (who may write "url" and
+ *      has not the permission) saves "url":
  *        - with the hostname of an accepted node in another case, a port
  *          and a path; with its IPv4 address; with its IPv6 address
  *          written in another way; with the hostname of the loopback
@@ -4085,8 +4179,10 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *        - with another host, the hostname of a pending node, an accepted
  *          hostname before an `@` (with and without a port), after a `\`,
  *          as a subdomain, split by a tab, a loopback address, another
- *          scheme: refused, -1 naming the host and the permission, and a
- *          WARNING;
+ *          scheme, and each hostname of the loopback nodes (localhost
+ *          also in another case): refused, -1 naming the host and the
+ *          permission, and a WARNING. In a browser the loopback is the
+ *          machine of the operator, whatever name a node gives;
  *      "alice" (who may do everything) saves another host. Up to 7.32.13
  *      any url was saved, and the token of whoever opened the scenario
  *      went to that host.
@@ -4095,6 +4191,10 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
 #define KEY_URL6    "e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6"
 #define KEY_URLL    "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"
 #define KEY_URLP    "e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8"
+#define KEY_URLH1   "e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9"
+#define KEY_URLH2   "eaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaea"
+#define KEY_URLH3   "ebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebeb"
+#define KEY_URLH4   "ecececececececececececececececececececececececececececececececec"
 
 /*  A node whose agent opened a session from `ip`, with `spki`: accepted or pending  */
 PRIVATE int url_node(hgobj gobj, hgobj client, const char *name, const char *uuid,
@@ -4144,6 +4244,10 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
     ret += url_node(gobj, client, "url-6", "uuid-url6", "url-node-6", "[2001:db8::58]", KEY_URL6, TRUE);
     ret += url_node(gobj, client, "url-l", "uuid-urll", "url-node-loop", "127.0.0.1", KEY_URLL, TRUE);
     ret += url_node(gobj, client, "url-p", "uuid-urlp", "url-node-pending", "10.0.0.59", KEY_URLP, FALSE);
+    ret += url_node(gobj, client, "url-h1", "uuid-urlh1", "localhost", "10.0.0.61", KEY_URLH1, TRUE);
+    ret += url_node(gobj, client, "url-h2", "uuid-urlh2", "app.localhost", "10.0.0.62", KEY_URLH2, TRUE);
+    ret += url_node(gobj, client, "url-h3", "uuid-urlh3", "ip6-loopback", "10.0.0.63", KEY_URLH3, TRUE);
+    ret += url_node(gobj, client, "url-h4", "uuid-urlh4", "127.0.0.2", "10.0.0.64", KEY_URLH4, TRUE);
     gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
 
     struct {
@@ -4176,6 +4280,11 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
         {"wss://url-node-6.evil.example.com/",      "a subdomain of an accepted hostname"},
         {"wss://url-node-6\t.evil.example.com/",    "an accepted hostname split by a tab"},
         {"ws://127.0.0.1:1993",                     "a loopback address of an accepted node"},
+        {"wss://localhost:1993/",                   "the hostname of an accepted node, localhost"},
+        {"wss://LocalHost/",                        "the hostname localhost, in another case"},
+        {"wss://app.localhost:1993/",               "the hostname of an accepted node under localhost"},
+        {"wss://ip6-loopback:1993/",                "the hostname of an accepted node, ip6-loopback"},
+        {"ws://127.0.0.2:1993",                     "the hostname of an accepted node, a loopback address"},
         {"https://url-node-6/",                     "another scheme"},
     };
     for(size_t i=0; i<ARRAY_SIZE(refused); i++) {
@@ -7934,6 +8043,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_gates_keep_a_shared_kw(gobj);
     result += test_agent_link_closing(gobj, client1);
     result += test_save_scenario_as_string(gobj, client1);
+    result += test_save_scenario_gbuffer_keys(gobj, client1);
     result += test_save_refuses_framework_keys(gobj, client1);
     result += test_run_checks_old_scenarios(gobj, client1);
     result += test_forged_step_answers(gobj, client1, client2);

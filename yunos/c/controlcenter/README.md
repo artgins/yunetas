@@ -519,7 +519,12 @@ The web console connects to the `agent_url` with the access token of the
 operator who opens the scenario. So `save-scenario` takes an `agent_url` only
 when its host is a host of a node that this control center accepted. The host
 of a node is its hostname (in any case), or the address that its agent
-connects from (`peername` in `list-nodes`) when that is not a loopback address.
+connects from (`peername` in `list-nodes`). The loopback is never a host of a
+node: a loopback address, `localhost`, a name that ends in `.localhost`, and
+the other names of the loopback in `/etc/hosts` (`localhost.localdomain`,
+`ip6-localhost`, `ip6-loopback`, ...). The control center refuses
+`wss://localhost:1993/` also when a node has the hostname `localhost`. For a
+browser, the loopback is the computer of the operator.
 A user with the permission `scenario-any-agent-url` saves any url. No role has
 it by default, and the role `root` has every permission:
 

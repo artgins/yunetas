@@ -455,6 +455,9 @@ PRIVATE const char *expected_msgs[] = {
     "Not in session||||WARNING",                            // 47: the stop's first step
     "Not in session||||WARNING",                            // 47: the stop's second step
     "Not in session||||WARNING",                            // 47: write-tty
+    "Json of a peer with 'gbuffer' keys, a binary field name: dropped||||WARNING", // 59: the scenario as a json string, its four keys
+    "data of a peer is not json||||WARNING",                // 59: its text with a NUL inside
+    "data of a peer is not json||||WARNING",                // 59: a text that is not json
     "event of an agent not from the agents' side, dropped",   // once a minute: the other seven counted
     "answer for a web client that is gone, dropped: its channel holds another connection now",
     "answer for a web client that is gone, dropped: its channel holds another connection now",
@@ -475,6 +478,14 @@ PRIVATE const char *expected_msgs[] = {
     "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urll
     "Node key decided",                                                              // 58: accept uuid-urll
     "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlp, pending
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh1
+    "Node key decided",                                                              // 58: accept uuid-urlh1
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh2
+    "Node key decided",                                                              // 58: accept uuid-urlh2
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh3
+    "Node key decided",                                                              // 58: accept uuid-urlh3
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh4
+    "Node key decided",                                                              // 58: accept uuid-urlh4
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another host
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a pending node
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @
@@ -483,6 +494,11 @@ PRIVATE const char *expected_msgs[] = {
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a subdomain
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: split by a tab
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a loopback address
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: localhost
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: localhost, another case
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: under localhost
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: ip6-loopback
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 127.0.0.2 as a hostname
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes

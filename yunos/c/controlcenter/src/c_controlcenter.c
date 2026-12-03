@@ -3468,13 +3468,31 @@ PRIVATE json_t *cmd_save_scenario(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     /*
-     *  A json from the command line arrives as a string
+     *  A string here is json text of a client (the command parser parses
+     *  the text of a DTP_JSON once: a string is one encoded twice, or one
+     *  with a NUL inside, handed on as it came). Parsed as a peer's json:
+     *  every byte of it, and its "gbuffer" keys dropped
      */
     json_t *jn_parsed = 0;
     json_t *jn_scenario = kw_get_dict_value(gobj, kw, "scenario", 0, 0);
     if(json_is_string(jn_scenario)) {
-        const char *s = json_string_value(jn_scenario);
-        jn_parsed = anystring2json(s, strlen(s), FALSE);
+        jn_parsed = anystring2json_from_peer(
+            gobj,
+            json_string_value(jn_scenario),
+            json_string_length(jn_scenario),
+            src
+        );
+        if(!jn_parsed) {
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                // Error already logged
+                json_sprintf("%s: the scenario is not valid json", gobj_yuno_role_plus_name()),
+                0,
+                0,
+                kw  // owned
+            );
+        }
         jn_scenario = jn_parsed;
     }
 
@@ -4975,11 +4993,54 @@ PRIVATE BOOL address_of(const char *text, size_t len, struct in6_addr *addr)
 }
 
 /***************************************************************************
+ *  Is `addr` a loopback address: ::1, or 127.0.0.0/8 (mapped)?
+ ***************************************************************************/
+PRIVATE BOOL is_loopback_address(const struct in6_addr *addr)
+{
+    return IN6_IS_ADDR_LOOPBACK(addr) ||
+        (IN6_IS_ADDR_V4MAPPED(addr) && addr->s6_addr[12] == 127);
+}
+
+/***************************************************************************
+ *  Is `host` (`len` bytes, no port) a name of the loopback? `localhost`
+ *  and every name that ends in `.localhost` (a browser takes them for the
+ *  loopback by itself), and the other names that /etc/hosts gives the
+ *  loopback on Debian and on Red Hat. Compared whole, in any case, with
+ *  or without one dot at the end.
+ ***************************************************************************/
+PRIVATE BOOL is_loopback_name(const char *host, size_t len)
+{
+    const char *names[] = {
+        "localhost",
+        "localhost.localdomain",
+        "localhost4",
+        "localhost4.localdomain4",
+        "localhost6",
+        "localhost6.localdomain6",
+        "ip6-localhost",
+        "ip6-loopback",
+        0
+    };
+    if(len > 0 && host[len-1] == '.') {
+        len--;
+    }
+    for(int i=0; names[i]; i++) {
+        if(strlen(names[i]) == len && strncasecmp(names[i], host, len)==0) {
+            return TRUE;
+        }
+    }
+    const char *suffix = ".localhost";
+    size_t suffix_len = strlen(suffix);
+    return len >= suffix_len && strncasecmp(host + len - suffix_len, suffix, suffix_len)==0;
+}
+
+/***************************************************************************
  *  Is `host` (`len` bytes, as agent_url_host() reads it) a host of a node
  *  accepted here? Its hostname, in any case, or the address that the
  *  control center sees its agent connect from (the `peername` of its
- *  record, without the port), when it is not a loopback address: an agent
- *  on the box of the control center connects by the loopback, and in a
+ *  record, without the port). Never the loopback, by address or by name,
+ *  whatever a node gives: an agent on the box of the control center
+ *  connects by the loopback, a box can be named `localhost`, and in a
  *  browser the loopback is the operator's own machine. The record of an
  *  accepted node gets both only from a session that logged in by the key
  *  of the node (record_node_key()), never from a session of a token.
@@ -4990,6 +5051,9 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
 
     struct in6_addr host_addr;
     BOOL is_address = address_of(host, len, &host_addr);
+    if(is_address? is_loopback_address(&host_addr) : is_loopback_name(host, len)) {
+        return FALSE;
+    }
 
     BOOL found = FALSE;
     json_t *nodes = gobj_list_nodes(
@@ -5013,8 +5077,6 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
         const char *colon = strrchr(peername, ':');
         struct in6_addr node_addr;
         if(colon && address_of(peername, (size_t)(colon - peername), &node_addr) &&
-                !IN6_IS_ADDR_LOOPBACK(&node_addr) &&
-                !(IN6_IS_ADDR_V4MAPPED(&node_addr) && node_addr.s6_addr[12] == 127) &&
                 memcmp(&node_addr, &host_addr, sizeof(host_addr))==0) {
             found = TRUE;
             break;

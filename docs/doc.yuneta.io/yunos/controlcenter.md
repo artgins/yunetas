@@ -1413,9 +1413,24 @@ A host of an accepted node is one of these:
 - Its hostname, in any case: `wss://WEB-01:1993/` is `web-01`.
 - The address that its agent connects from (`peername` in `list-nodes`,
   without the port), IPv4 or IPv6: `ws://10.0.0.5:1993` and
-  `wss://[2001:db8::5]:1993`. A loopback address is not a host of a node.
-  An agent on the box of the control center connects from the loopback, and
-  for a browser the loopback is the computer of the operator.
+  `wss://[2001:db8::5]:1993`.
+
+The loopback is never a host of a node, by address or by name. For a
+browser, the loopback is the computer of the operator. An agent on the box of
+the control center connects from the loopback, and a box can have the name
+`localhost`. So the control center refuses these hosts, also when a node
+gives one of them as its hostname:
+
+- A loopback address: `127.0.0.0/8` and `[::1]`.
+- `localhost`, and each name that ends in `.localhost`
+  (`wss://app.localhost:1993/`).
+- The other names of the loopback in `/etc/hosts` on Debian and on Red Hat:
+  `localhost.localdomain`, `localhost4`, `localhost4.localdomain4`,
+  `localhost6`, `localhost6.localdomain6`, `ip6-localhost` and
+  `ip6-loopback`.
+
+The control center compares each name in any case, with or without a dot at
+the end.
 
 The record of an accepted node gets its hostname and its address only from a
 session that logged in by the key of the node. A session of a token does not
@@ -1435,6 +1450,7 @@ to name the node `web-01`, and the control center refuses each one:
 | `wss://other.example.com\@web-01/` | `other.example.com`: a `\` is a `/` for a browser |
 | `wss://web-01<tab>.other.example.com/` | `web-01.other.example.com`: a browser deletes a tab |
 | `wss://web-01.other.example.com/` | `web-01.other.example.com`: a name in another domain |
+| `wss://localhost:1993/` | The computer of the operator, also when a node has the hostname `localhost` |
 
 The refusal of a url that is not of the plain form names the url:
 
