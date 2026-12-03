@@ -399,6 +399,14 @@ application's gate (one application).
 
 ## 5. Future features and improvements
 
+- **A peer can make the browser log "Event NOT DEFINED in state"** (from V108).
+  `C_IEVENT_CLI` (gobj-js, and the C transport the same way) publishes a peer's
+  event with an EMPTY `dst_service` to its subscribers, and the transport has
+  `gcflag_no_check_output_events`. So a node that names any public event of any
+  gclass makes a subscriber that does not declare it log the ERROR, once per
+  frame. Nothing breaks, but it is a peer's bytes as an ERROR. Proposed: the
+  transport publishes only the events that it declares as its own output, and
+  drops the others with a WARNING per window.
 - **A reader of a peer's json that does not log an ERROR with a stack**
   (from V105). The typed readers of `kwid.c` (`kw_get_int()`,
   `kw_get_str()`, `kw_get_dict()`, ...) log an ERROR with a stack and a

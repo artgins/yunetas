@@ -102,8 +102,8 @@
   token of the operator who opens it. Up to 7.32.13 `save-scenario` saved any
   `agent_url`, so a user with only the right to write scenarios got the token of each
   operator who opened the scenario, at a host of his own. Now `save-scenario`
-  saves an `agent_url` only when its host is the hostname of a node accepted
-  by the control center, or the address its agent connects from. It reads
+  saves an `agent_url` only when its host is the hostname or the address that
+  a node accepted by the control center had when it was accepted. It reads
   the url as a browser does and refuses any other form, for example a user
   part, a `\` or a tab. The loopback is never the host of a node, also when a
   node gives it as its hostname: a loopback address, `localhost`, a name that
@@ -112,14 +112,21 @@
   browser reads as an IPv4 address (its last label is a number) must be a
   plain dotted quad, so `127.1`, `2130706433`, `0x7f.0.0.1` and `0177.0.0.1`
   (each 127.0.0.1 for a browser) are refused, and so is `0.0.0.0`, also when
-  a node gives one of them as its hostname. The hostname that `agent_url` can
-  use is the one the node had when it was accepted (`accepted_hostname` in
-  `list-nodes`), not the one its agent gives at a later session. When a node
-  changes its hostname, an operator with `manage-nodes` accepts the new one
-  with `accept-hostname node_id=<uuid> hostname=<the hostname it gives now>`.
-  A node accepted by an earlier control center has no accepted hostname: an
-  `agent_url` names it only by its address until `accept-hostname` is run
-  for it. The treedb of the control center is `schema_version` 6. A user with the new
+  a node gives one of them as its hostname. So is a host with a label that
+  starts with `xn--`, in any case: it is punycode, and a browser decodes it
+  (`xn--localhost-` is `localhost`). The hostname and the address that
+  `agent_url` can use are the ones the node had when it was accepted
+  (`accepted_hostname` and `accepted_address`, two columns of the table of
+  `list-nodes`), not the ones of a later session: a copy of the key of a node
+  can log in with another name and from another machine. When a node changes
+  its hostname or its address, an operator with `manage-nodes` accepts the
+  new one with `accept-hostname node_id=<uuid> hostname=<the hostname it
+  gives now>` or `address=<the address it connects from now>`, and each
+  change is an INFO that names the `previous` value. A node accepted by an
+  earlier control center has neither, so no `agent_url` names it until
+  `accept-hostname` is run for it (`list-nodes state=accepted` shows these
+  nodes with empty columns). The treedb of the control center is
+  `schema_version` 7. A user with the new
   permission `scenario-any-agent-url` can save any url, and no role has it by
   default. `my-permissions` lists it. A scenario saved before keeps its url
   until it is saved again: after the upgrade, read the `agent_url` column of
