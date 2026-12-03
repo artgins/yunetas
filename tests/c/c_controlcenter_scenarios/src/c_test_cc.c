@@ -3500,7 +3500,7 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
         json_t *response = gobj_command(priv->cc, "list-nodes", client_kw(gobj_name(client)), client);
         json_t *schema = kw_get_list(gobj, response, "schema", 0, 0);
         json_t *col0 = json_array_get(schema, 0);
-        if(json_array_size(schema) != 9 ||
+        if(json_array_size(schema) != 11 ||
                 strcmp(kw_get_str(gobj, col0, "id", "", 0), "id")!=0 ||
                 kw_get_int(gobj, col0, "fillspace", 0, 0) < 38) {
             ret += fail(gobj, "list-nodes answers with the schema of its table view", "");
@@ -4172,7 +4172,9 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *      "app.localhost", "ip6-loopback" and "127.0.0.2", and five whose
  *      hostname a browser reads as an address of its own machine, from
  *      10.0.0.65-69: "127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1"
- *      (each one 127.0.0.1) and "0.0.0.0". Pending:
+ *      (each one 127.0.0.1) and "0.0.0.0", and two whose hostname has a
+ *      punycode label, from 10.0.0.71-72: "xn--localhost-" (localhost,
+ *      decoded) and "app.XN--nxasmq6b". Pending:
  *      "uuid-urlp" (url-node-pending). "writer" (who may write "url" and
  *      has not the permission) saves "url":
  *        - with the hostname of an accepted node in another case, a port
@@ -4183,7 +4185,8 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
  *          hostname before an `@` (with and without a port), after a `\`,
  *          as a subdomain, split by a tab, a loopback address, another
  *          scheme, and each hostname of the loopback nodes and of the
- *          address nodes (localhost also in another case): refused, -1 naming the host and the
+ *          address nodes (localhost also in another case), and of the
+ *          punycode nodes (also in another case): refused, -1 naming the host and the
  *          permission, and a WARNING. In a browser the loopback is the
  *          machine of the operator, whatever name a node gives;
  *      "alice" (who may do everything) saves another host. Up to 7.32.13
@@ -4203,6 +4206,8 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
 #define KEY_URLN3   "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
 #define KEY_URLN4   "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"
 #define KEY_URLN5   "f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5"
+#define KEY_URLX1   "f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7"
+#define KEY_URLX2   "f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8"
 
 /*  A node whose agent opened a session from `ip`, with `spki`: accepted or pending  */
 PRIVATE int url_node(hgobj gobj, hgobj client, const char *name, const char *uuid,
@@ -4261,6 +4266,8 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
     ret += url_node(gobj, client, "url-n3", "uuid-urln3", "0x7f.0.0.1", "10.0.0.67", KEY_URLN3, TRUE);
     ret += url_node(gobj, client, "url-n4", "uuid-urln4", "0177.0.0.1", "10.0.0.68", KEY_URLN4, TRUE);
     ret += url_node(gobj, client, "url-n5", "uuid-urln5", "0.0.0.0", "10.0.0.69", KEY_URLN5, TRUE);
+    ret += url_node(gobj, client, "url-x1", "uuid-urlx1", "xn--localhost-", "10.0.0.71", KEY_URLX1, TRUE);
+    ret += url_node(gobj, client, "url-x2", "uuid-urlx2", "app.XN--nxasmq6b", "10.0.0.72", KEY_URLX2, TRUE);
     gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
 
     struct {
@@ -4303,6 +4310,8 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
         {"wss://0x7f.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in hex"},
         {"wss://0177.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in octal"},
         {"wss://0.0.0.0/",                          "the hostname of an accepted node, the unspecified address"},
+        {"wss://xn--localhost-:1993/",              "the hostname of an accepted node, a punycode label"},
+        {"wss://APP.xn--NXASMQ6B/",                 "the hostname of an accepted node, its punycode label in another case"},
         {"https://url-node-6/",                     "another scheme"},
     };
     for(size_t i=0; i<ARRAY_SIZE(refused); i++) {
@@ -4321,25 +4330,34 @@ PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
 }
 
 /***************************************************************************
- *  60. The hostname that agent_url takes is the one accepted, not the one
- *      the node gives now. accept-node keeps the hostname of that moment
- *      in `accepted_hostname`, which no session of the node writes.
- *      "uuid-urlf" is accepted as "url-node-a", and its agent, logged in
- *      by its key, then gives "url-node-evil" (its record's `hostname`):
- *      wss://url-node-evil is refused and wss://url-node-a is saved.
- *      `accept-hostname` (permission manage-nodes) takes the hostname the
- *      node gives now, which the operator writes again (any case): refused
- *      to "writer", without hostname, with a hostname the node does not
- *      give, and for a node that is not accepted. Then wss://url-node-evil
- *      is saved and wss://url-node-a is refused. Up to 7.32.13 there was
- *      no agent_url rule; before this rule the name a node gave at each
- *      session was enough.
+ *  60. The hostname and the address that agent_url takes are the ones
+ *      accepted, not the ones the node gives now. accept-node keeps the
+ *      hostname and the address of that moment in `accepted_hostname` and
+ *      `accepted_address`, which no session of the node writes, and
+ *      list-nodes shows them in its table. "uuid-urlf" is accepted as
+ *      "url-node-a" from 10.0.0.70, and its agent, logged in by its key,
+ *      then gives "url-node-evil" (its record's `hostname`) and connects
+ *      from 203.0.113.66 (its `peername`): wss://url-node-evil and
+ *      wss://203.0.113.66 are refused, wss://url-node-a and ws://10.0.0.70
+ *      are saved. `accept-hostname` (permission manage-nodes) takes the
+ *      hostname the node gives now (hostname=, any case) and the address
+ *      it connects from now (address=, an IPv6 one with or without its
+ *      brackets), which the operator writes again: refused to "writer",
+ *      with neither, with a hostname or an address the node does not
+ *      give, with an address that is none, and for a node that is not
+ *      accepted. Each one taken is an INFO that names the one it replaces
+ *      (`previous`, checked in main.c). Then wss://url-node-evil and
+ *      wss://203.0.113.66 are saved, wss://url-node-a and ws://10.0.0.70
+ *      refused. Up to 7.32.13 there was no agent_url rule; before this
+ *      rule the name a node gave at each session was enough, and the
+ *      address it connected from at its last session.
  ***************************************************************************/
 #define KEY_URLF    "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
 
-/*  accept-hostname by `username`, its answer compared  */
+/*  accept-hostname by `username` (hostname= and address=, NULL: not given), its answer compared  */
 PRIVATE int accept_hostname(hgobj gobj, hgobj client, const char *username, const char *node_id,
-    const char *hostname, int expected_result, const char *comment_part, const char *what)
+    const char *hostname, const char *address, int expected_result, const char *comment_part,
+    const char *what)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -4349,8 +4367,29 @@ PRIVATE int accept_hostname(hgobj gobj, hgobj client, const char *username, cons
     if(hostname) {
         json_object_set_new(kw, "hostname", json_string(hostname));
     }
+    if(address) {
+        json_object_set_new(kw, "address", json_string(address));
+    }
     return check_response(gobj, gobj_command(priv->cc, "accept-hostname", kw, client),
         expected_result, comment_part, what);
+}
+
+/*  The table of list-nodes has the column `id`  */
+PRIVATE int check_list_nodes_column(hgobj gobj, hgobj client, const char *id, const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *response = gobj_command(priv->cc, "list-nodes", client_kw(gobj_name(client)), client);
+    BOOL found = FALSE;
+    size_t idx; json_t *jn;
+    json_array_foreach(kw_get_list(gobj, response, "schema", 0, 0), idx, jn) {
+        if(strcmp(kw_get_str(gobj, jn, "id", "", 0), id)==0) {
+            found = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(response)
+    return found? 0 : fail(gobj, what, id);
 }
 
 PRIVATE int test_agent_url_accepted_hostname(hgobj gobj, hgobj client)
@@ -4364,6 +4403,14 @@ PRIVATE int test_agent_url_accepted_hostname(hgobj gobj, hgobj client)
     gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
     ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
         "accept-node keeps the hostname of that moment");
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
+        "accept-node keeps the address of that moment, without the port");
+    ret += check_node_field(gobj, client, "uuid-url6", "accepted_address", "[2001:db8::58]",
+        "accept-node keeps an IPv6 address in brackets");
+    ret += check_list_nodes_column(gobj, client, "accepted_hostname",
+        "list-nodes shows the accepted hostname in its table");
+    ret += check_list_nodes_column(gobj, client, "accepted_address",
+        "list-nodes shows the accepted address in its table");
 
     const char *ip_before = peer_ip;
     peer_ip = "10.0.0.70";
@@ -4378,28 +4425,67 @@ PRIVATE int test_agent_url_accepted_hostname(hgobj gobj, hgobj client)
     ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
         "a session by the key does not write the accepted hostname");
 
+    peer_ip = "203.0.113.66";
+    ch = open_key_login(gobj, "url-f3", "uuid-urlf", "url-node-evil", KEY_URLF);
+    peer_ip = ip_before;
+    if(!ch) {
+        return -1;  // Error already logged
+    }
+    close_session(ch);
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
+        "a session by the key does not write the accepted address");
+
     ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
         -1, "saving it needs 'scenario-any-agent-url'", "the hostname the node gives now");
     ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
         0, ": url", "the hostname accepted");
+    ret += save_url_scenario(gobj, client, "writer", "wss://203.0.113.66:1993/",
+        -1, "saving it needs 'scenario-any-agent-url'", "the address the node connects from now");
+    ret += save_url_scenario(gobj, client, "writer", "ws://10.0.0.70:1993",
+        0, ": url", "the address accepted");
 
-    ret += accept_hostname(gobj, client, "writer", "uuid-urlf", "url-node-evil",
+    ret += accept_hostname(gobj, client, "writer", "uuid-urlf", "url-node-evil", NULL,
         -1, "No permission to 'manage-nodes'", "accept-hostname needs manage-nodes");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL,
-        -1, "what hostname?", "accept-hostname without hostname");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "url-node-b",
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, NULL,
+        -1, "what hostname or address?", "accept-hostname with neither hostname nor address");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "url-node-b", NULL,
         -1, "its agent gives the hostname 'url-node-evil'", "accept-hostname of another hostname");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlp", "url-node-pending",
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "10.0.0.70",
+        -1, "its agent connects from '203.0.113.66', not '10.0.0.70'",
+        "accept-hostname of another address");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "203.0.113.66:40001",
+        -1, "is no IPv4 or IPv6 address", "accept-hostname of an address with a port");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL", "10.0.0.70",
+        -1, "its agent connects from '203.0.113.66'",
+        "accept-hostname of the hostname given now and another address: nothing taken");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlp", "url-node-pending", NULL,
         -1, "is not accepted", "accept-hostname of a node not accepted");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL",
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
+        "a refused accept-hostname writes nothing");
+
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL", NULL,
         0, "node 'uuid-urlf' accepted as 'url-node-evil'", "accept-hostname of the hostname given now");
     ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-evil",
         "accept-hostname writes the hostname the node gives");
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
+        "accept-hostname of a hostname leaves the address");
+    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "203.0.113.66",
+        0, "node 'uuid-urlf' accepted at '203.0.113.66'", "accept-hostname of the address given now");
+    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "203.0.113.66",
+        "accept-hostname writes the address the node connects from");
 
     ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
         0, ": url", "the hostname accepted by accept-hostname");
     ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
         -1, "saving it needs 'scenario-any-agent-url'", "the hostname accepted before");
+    ret += save_url_scenario(gobj, client, "writer", "wss://203.0.113.66:1993/",
+        0, ": url", "the address accepted by accept-hostname");
+    ret += save_url_scenario(gobj, client, "writer", "ws://10.0.0.70:1993",
+        -1, "saving it needs 'scenario-any-agent-url'", "the address accepted before");
+
+    ret += accept_hostname(gobj, client, "alice", "uuid-url6", "url-node-6", "2001:DB8:0::58",
+        0, "node 'uuid-url6' accepted as 'url-node-6' at '[2001:db8::58]'",
+        "accept-hostname of both, an IPv6 address without brackets in another way");
 
     json_t *kw = client_kw(gobj_name(client));
     json_object_set_new(kw, "scenario_id", json_string("url"));

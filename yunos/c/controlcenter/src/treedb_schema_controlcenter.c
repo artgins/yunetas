@@ -3,7 +3,7 @@
     This file holds this comment and the literal, nothing else: replace
     it whole with an export of the schema editor.
 
-    treedb_controlcenter  (schema_version 6)
+    treedb_controlcenter  (schema_version 7)
 
     {}  dict hook   (N unique children)
     []  list hook   (n not-unique children)
@@ -61,6 +61,7 @@
             │  spki_sha256              │
             │  presented_spki           │
             │  peername                 │
+            │  accepted_address         │
             │  first_seen               │
             │  last_seen                │
             │  decided_by               │
@@ -72,7 +73,7 @@
 static char treedb_schema_controlcenter[]= "\
 {                                                                   \n\
     'id': 'treedb_controlcenter',                                   \n\
-    'schema_version': '6',                                          \n\
+    'schema_version': '7',                                          \n\
     'topics': [                                                     \n\
         {                                                           \n\
             'id': 'scenarios',                                      \n\
@@ -323,7 +324,7 @@ static char treedb_schema_controlcenter[]= "\
             'id': 'nodes',                                          \n\
             'pkey': 'id',                                           \n\
             'system_flag': 'sf_string_key',                         \n\
-            'topic_version': '2',                                   \n\
+            'topic_version': '3',                                   \n\
             'cols': {                                               \n\
                 'id': {                                             \n\
                     'header': 'Node',                               \n\
@@ -376,6 +377,14 @@ static char treedb_schema_controlcenter[]= "\
                 },                                                  \n\
                 'peername': {                                       \n\
                     'header': 'Address',                            \n\
+                    'type': 'string',                               \n\
+                    'fillspace': 10,                                \n\
+                    'flag': [                                       \n\
+                        'persistent'                                \n\
+                    ]                                               \n\
+                },                                                  \n\
+                'accepted_address': {                               \n\
+                    'header': 'Accepted Address',                   \n\
                     'type': 'string',                               \n\
                     'fillspace': 10,                                \n\
                     'flag': [                                       \n\

@@ -89,6 +89,7 @@ list-nodes hostname=^box- version=^7.31.   # uuid, version, hostname, os: regula
 list-nodes hostname='^web|^db-[0-9]{2}$'        # a PCRE2 pattern of 256 bytes at most, run with limits
 accept-node node_id=<uuid> spki_sha256=<the key read on the node>
 accept-hostname node_id=<uuid> hostname=<the hostname it gives now>   # the name an agent_url can use
+accept-hostname node_id=<uuid> address=<the address it connects from now>   # the address an agent_url can use
 delete-node node_id=<uuid>    # a node refused or pending, not connected: a machine that is gone
 ```
 
@@ -470,7 +471,7 @@ already drops its sessions.
 ## Data model: scenarios and their runs
 
 `src/treedb_schema_controlcenter.c` declares `treedb_controlcenter`, the own
-treedb of the control center (`schema_version` 6). It has three topics,
+treedb of the control center (`schema_version` 7). It has three topics,
 `scenarios`, `scenario_runs` and `nodes` (the key of each node, see *Each
 node's key* above). A run is linked to its scenario (`scenarios.runs` hook,
 `scenario_runs.scenario_id` fkey). The connected agents are NOT in it. The control center discovers them live, when it scans
@@ -519,23 +520,39 @@ refuses it.
 The web console connects to the `agent_url` with the access token of the
 operator who opens the scenario. So `save-scenario` takes an `agent_url` only
 when its host is a host of a node that this control center accepted. The host
-of a node is its accepted hostname (in any case), or the address that its
-agent connects from (`peername` in `list-nodes`). The accepted hostname
-(`accepted_hostname` in `list-nodes`) is the hostname that the node had when
-an operator accepted it. The node writes its `hostname` at each session, so
-`agent_url` does not use that one. When a node changes its hostname, accept
-the new one with `accept-hostname` (permission `manage-nodes`). Write the
-hostname again, as `list-nodes` shows it: the control center refuses any
-other name.
+of a node is its accepted hostname (in any case) or its accepted address. The
+table of `list-nodes` shows both, in the columns *Accepted Hostname*
+(`accepted_hostname`) and *Accepted Address* (`accepted_address`). They are
+the hostname that the node had, and the address that its agent connected
+from, when an operator accepted it. The address has no port, and an IPv6
+address is in brackets (`[2001:db8::58]`). At each session the node writes its
+`hostname`, and the control center writes the address of the session in
+`peername` (column *Address*). A node that is not honest, or a copy of its
+key on another machine, can give another name and connect from another
+address. So `agent_url` does not use those two fields. When a node changes its hostname or its address, accept the
+new one with `accept-hostname` (permission `manage-nodes`). Write the hostname
+again, as `list-nodes` shows it, or the address, without the port. The control
+center refuses any other one. Each change is an INFO in the log, *"Node
+hostname accepted"* or *"Node address accepted"*, with the value before it in
+`previous`.
 
 ```bash
 accept-hostname node_id=<uuid> hostname=web-02
 # -> 0 "controlcenter^cc: node '<uuid>' accepted as 'web-02'"
+accept-hostname node_id=<uuid> address=203.0.113.20
+# -> 0 "controlcenter^cc: node '<uuid>' accepted at '203.0.113.20'"
+accept-hostname node_id=<uuid> hostname=web-02 address=2001:db8::20
+# -> 0 "controlcenter^cc: node '<uuid>' accepted as 'web-02' at '[2001:db8::20]'"
+accept-hostname node_id=<uuid> address=198.51.100.7
+# -> -1 "controlcenter^cc: node '<uuid>': its agent connects from '203.0.113.20', not '198.51.100.7'"
 ```
 
-A node accepted by an earlier control center has no accepted hostname, and
-the control center does not fill it. Run `accept-hostname` once for each node
-whose hostname your direct scenarios use. Until then only its address works.
+A node accepted by an earlier control center has no accepted hostname and no
+accepted address, and the control center does not fill them. So no
+`agent_url` names that node. Find these nodes with `list-nodes
+state=accepted`: their columns *Accepted Hostname* and *Accepted Address* are
+empty. Run `accept-hostname` once for each node that your direct scenarios
+use.
 The loopback is never a host of a
 node: a loopback address, `localhost`, a name that ends in `.localhost`, and
 the other names of the loopback in `/etc/hosts` (`localhost.localdomain`,
@@ -545,6 +562,10 @@ label is a number) must be a plain dotted quad: `127.1`, `2130706433` and
 `0x7f.0.0.1` are each `127.0.0.1` for a browser. The control center refuses
 `wss://localhost:1993/` and `wss://127.1/` also when a node has that
 hostname. For a browser, the loopback is the computer of the operator.
+A host with a label that starts with `xn--` (in any case) is not a host of a
+node either. Such a label is punycode, and a browser decodes it:
+`xn--localhost-` is `localhost`. So the control center refuses
+`wss://xn--localhost-:1993/` also when a node has that hostname.
 A user with the permission `scenario-any-agent-url` saves any url. No role has
 it by default, and the role `root` has every permission:
 

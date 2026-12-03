@@ -643,13 +643,15 @@ still reported and fails the test.
 58. `save-scenario` takes as `agent_url` only a host of a node accepted by
     the control center, unless the user has `scenario-any-agent-url`. The
     web console connects to that url with the access token of the operator
-    who opens the scenario. Twelve nodes are accepted: `Url-Node-4` (its
+    who opens the scenario. Fourteen nodes are accepted: `Url-Node-4` (its
     agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`),
     `url-node-loop` (from 127.0.0.1), four nodes whose hostname is a
     name or an address of the loopback (`localhost`, `app.localhost`,
-    `ip6-loopback` and `127.0.0.2`), and five nodes whose hostname a
+    `ip6-loopback` and `127.0.0.2`), five nodes whose hostname a
     browser reads as an address of its own computer (`127.1`,
-    `2130706433`, `0x7f.0.0.1`, `0177.0.0.1` and `0.0.0.0`).
+    `2130706433`, `0x7f.0.0.1`, `0177.0.0.1` and `0.0.0.0`), and two
+    nodes whose hostname has a punycode label (`xn--localhost-`, which is
+    `localhost` decoded, and `app.XN--nxasmq6b`).
     `url-node-pending` is pending.
     "writer" can write the scenario "url" and has not the permission. The
     control center saves its scenario with these `agent_url` values:
@@ -666,7 +668,8 @@ still reported and fails the test.
     port), after a `\`, as a subdomain or split by a tab, a loopback
     address, and another scheme. It also refuses the hostname of each of
     the nine nodes of the loopback and of the address forms (`localhost`
-    also as `LocalHost`). In a browser, the loopback is the computer of
+    also as `LocalHost`), and of the two punycode nodes (the second as
+    `APP.xn--NXASMQ6B`). In a browser, the loopback is the computer of
     the operator, whatever name a node gives.
     "alice", who has every permission, saves another host. Up to 7.32.13
     any url was saved.
@@ -684,19 +687,33 @@ still reported and fails the test.
     is not json. Up to 7.32.13 the keys were saved, the text with a NUL was
     read up to the NUL and saved with its keys, and the text that is not
     json got *"it must be a dict"* and no log.
-60. The hostname that `agent_url` takes is the accepted one, not the one
-    that the node gives now. The node `uuid-urlf` is accepted as
-    `url-node-a`. Then its agent, logged in by its key, gives
-    `url-node-evil`: its record has that `hostname`, and its
-    `accepted_hostname` stays `url-node-a`. `wss://url-node-evil` is
-    refused and `wss://url-node-a` is saved. The control center refuses
-    `accept-hostname` to "writer" (no `manage-nodes`), with no hostname,
-    with a hostname that the node does not give, and for a node that is
-    not accepted. With the hostname that the node gives, written as
-    `URL-NODE-EVIL`, it writes `url-node-evil` and logs an INFO (*"Node
-    hostname accepted"*). Then `wss://url-node-evil` is saved and
-    `wss://url-node-a` is refused. Before, the hostname that the node gave
-    at its last session was enough.
+60. The hostname and the address that `agent_url` takes are the accepted
+    ones, not the ones that the node gives now. The node `uuid-urlf` is
+    accepted as `url-node-a`, from 10.0.0.70: its `accepted_hostname` is
+    `url-node-a` and its `accepted_address` is `10.0.0.70` (no port).
+    `url-node-6` of case 58 has `[2001:db8::58]`. The table of
+    `list-nodes` has the columns `accepted_hostname` and
+    `accepted_address`. Then its agent, logged in by its key, gives
+    `url-node-evil`, and connects again from 203.0.113.66: its record has
+    that `hostname` and that `peername`, and the two accepted fields do not
+    change. `wss://url-node-evil` and `wss://203.0.113.66` are refused,
+    `wss://url-node-a` and `ws://10.0.0.70` are saved. The control center
+    refuses `accept-hostname` to "writer" (no `manage-nodes`), with neither
+    `hostname` nor `address`, with a hostname or an address that the node
+    does not give, with an address that has a port, with a good hostname
+    and an address that the node does not give (it takes neither), and for
+    a node that is not accepted. With the hostname that the node gives,
+    written as `URL-NODE-EVIL`, it writes `url-node-evil` and logs an INFO
+    (*"Node hostname accepted"*, `previous` `url-node-a`). With
+    `address=203.0.113.66` it writes that address and logs an INFO (*"Node
+    address accepted"*, `previous` `10.0.0.70`). Then
+    `wss://url-node-evil` and `wss://203.0.113.66` are saved, and
+    `wss://url-node-a` and `ws://10.0.0.70` are refused. Last, both at
+    once for `url-node-6`, its address written without brackets and in
+    another way (`2001:DB8:0::58`): two INFOs, and the answer says
+    `[2001:db8::58]`. `main.c` checks the `previous` of each INFO. Before,
+    the hostname that the node gave at its last session was enough, and so
+    was the address of that session.
 
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match

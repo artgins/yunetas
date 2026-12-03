@@ -496,6 +496,10 @@ PRIVATE const char *expected_msgs[] = {
     "Node key decided",                                                              // 58: accept uuid-urln4
     "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln5
     "Node key decided",                                                              // 58: accept uuid-urln5
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlx1
+    "Node key decided",                                                              // 58: accept uuid-urlx1
+    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlx2
+    "Node key decided",                                                              // 58: accept uuid-urlx2
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another host
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a pending node
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @
@@ -514,12 +518,19 @@ PRIVATE const char *expected_msgs[] = {
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0x7f.0.0.1
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0177.0.0.1
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0.0.0.0
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a punycode label
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a punycode label, another case
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
     "A node to accept: its agent presents a key never accepted (accept-node)",       // 60: uuid-urlf
     "Node key decided",                                                              // 60: accept uuid-urlf as url-node-a
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname it gives now
-    "Node hostname accepted",                                                        // 60: accept-hostname url-node-evil
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the address it connects from now
+    "Node hostname accepted|||||url-node-a",                                         // 60: accept-hostname url-node-evil
+    "Node address accepted|||||10.0.0.70",                                           // 60: accept-hostname 203.0.113.66
     "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname accepted before
+    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the address accepted before
+    "Node hostname accepted|||||url-node-6",                                         // 60: uuid-url6, both
+    "Node address accepted|||||[2001:db8::58]",                                      // 60: uuid-url6, both
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
     "answer of an agent for no requester of this control center, dropped",
@@ -642,8 +653,8 @@ static int register_yuno_and_more(void)
     json_t *jn_expected = json_array();
     for(int i=0; expected_msgs[i]; i++) {
         /*
-         *  "msg" alone, or "msg|when|dropped|refusal|priority": an empty
-         *  field is not checked
+         *  "msg" alone, or "msg|when|dropped|refusal|priority|previous":
+         *  an empty field is not checked
          */
         int n = 0;
         const char **parts = split3(expected_msgs[i], "|", &n);
@@ -659,6 +670,9 @@ static int register_yuno_and_more(void)
         }
         if(n > 4 && !empty_string(parts[4])) {
             json_object_set_new(jn_msg, "__priority__", json_string(parts[4]));
+        }
+        if(n > 5 && !empty_string(parts[5])) {
+            json_object_set_new(jn_msg, "previous", json_string(parts[5]));
         }
         split_free3(parts);
         json_array_append_new(jn_expected, jn_msg);

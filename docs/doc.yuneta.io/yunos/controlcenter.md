@@ -107,11 +107,16 @@ uuid. Each record holds:
   gave them. For an `accepted` node only a session that logged in by its key
   writes them: the hostname names the node, so a session of a token cannot
   rename it.
-- `accepted_hostname`: the hostname that the node had when it was accepted
-  (by `accept-node` or by an enrollment), or the one that an operator
-  accepted later with `accept-hostname`. No session of the node writes it.
-  The `agent_url` of a scenario can use this name, not `hostname` (see
-  [The host of a direct scenario](#controlcenter-agent-url)).
+- `accepted_hostname` and `accepted_address`: the hostname that the node
+  had, and the address that its agent connected from, when it was accepted
+  (by `accept-node` or by an enrollment), or the ones that an operator
+  accepted later with `accept-hostname`. The address has no port, and an
+  IPv6 address is in brackets: `10.0.0.5`, `[2001:db8::5]`. No session of the
+  node writes them. The `agent_url` of a scenario can use these two, not
+  `hostname` and `peername` (see
+  [The host of a direct scenario](#controlcenter-agent-url)). The table of
+  `list-nodes` shows them in the columns *Accepted Hostname* and *Accepted
+  Address*.
 - `first_seen`, `last_seen`, `decided_by` and `decided_at`. An agent that
   opens a session again with the same hostname, address and key writes
   nothing, unless `last_seen` is an hour old: a link that comes and goes does
@@ -611,10 +616,10 @@ command-agent agent_id=board-b cmd2agent=list-yunos
 # -> 0 "Command sent to 1 nodes"    (board-b: the node that has that name)
 ```
 
-The `accepted_hostname` of P is the hostname that its record keeps at the
-acceptance, so it is empty in this example. P gets its `hostname` back at its
-next login by its key, but an `agent_url` can use that name only after
-`accept-hostname`.
+The `accepted_hostname` and the `accepted_address` of P are the hostname and
+the address that its record keeps at the acceptance, so they are empty in this
+example. P gets its `hostname` and its `peername` back at its next login by
+its key, but an `agent_url` can use them only after `accept-hostname`.
 
 In 7.30.16 and before, P was accepted with the name `board-b`. `board-b`
 then named two nodes, and nothing was sent to `board-b` until P logged in by
@@ -1225,7 +1230,7 @@ answer or console frames of its making to any other client's channel.
 
 ## Scenarios (TreeDB)
 
-The control center's treedb, `treedb_controlcenter` (`schema_version` 6),
+The control center's treedb, `treedb_controlcenter` (`schema_version` 7),
 keeps the **scenarios** of the fleet and the **runs** of their actions. Its
 third topic, `nodes`, keeps the key of each node
 ([Each node's key](#controlcenter-node-keys)). It holds neither the connected
@@ -1425,9 +1430,12 @@ A host of an accepted node is one of these:
   when an operator accepted it, not the hostname that the node gives now.
   The node writes its own hostname at each session, so a node that is not
   honest can give the name of another computer.
-- The address that its agent connects from (`peername` in `list-nodes`,
-  without the port), IPv4 or IPv6: `ws://10.0.0.5:1993` and
-  `wss://[2001:db8::5]:1993`.
+- Its accepted address (`accepted_address` in `list-nodes`), IPv4 or IPv6:
+  `ws://10.0.0.5:1993` and `wss://[2001:db8::5]:1993`. This is the address
+  that its agent connected from when an operator accepted the node, not the
+  address of its last session (`peername`). Each session that logs in by the
+  key of the node writes `peername`, and a copy of that key can log in from
+  another computer.
 
 The loopback is never a host of a node, by address or by name. For a
 browser, the loopback is the computer of the operator. An agent on the box of
@@ -1451,39 +1459,58 @@ gives one of them as its hostname:
   `localhost.localdomain`, `localhost4`, `localhost4.localdomain4`,
   `localhost6`, `localhost6.localdomain6`, `ip6-localhost` and
   `ip6-loopback`.
+- A host with a label that starts with `xn--`, in any case
+  (`wss://xn--localhost-:1993/`, `wss://app.XN--nxasmq6b/`). Such a label is
+  punycode. A browser decodes it to check it, and the control center does
+  not: `xn--localhost-` is `localhost`.
 
 The control center compares each name in any case, with or without a dot at
 the end.
 
-The record of an accepted node gets its address only from a session that
-logged in by the key of the node. A session of a token does not change it. A
-pending or refused node has no host for this rule.
+A pending or refused node has no host for this rule.
 
-When a node changes its hostname, `agent_url` cannot use the new name until
-an operator accepts it. `accept-hostname` (permission `manage-nodes`) takes
-the hostname that the agent of an accepted node gives now. Write that
-hostname again, as `list-nodes` shows it. The control center refuses any
-other name, because the node can change its name between your
-`list-nodes` and your command:
+When a node changes its hostname or its address, `agent_url` cannot use the
+new one until an operator accepts it. `accept-hostname` (permission
+`manage-nodes`) takes the hostname that the agent of an accepted node gives
+now (`hostname=`), the address that it connects from now (`address=`), or
+both. Write the hostname again, as `list-nodes` shows it (any case). Write
+the address without the port: an IPv4 address, or an IPv6 address with or
+without its brackets. The control center refuses any other one, because the
+node can change its name or its address between your `list-nodes` and your
+command. When it refuses one of the two, it takes neither:
 
 ```bash
-*list-nodes uuid=^0f1e2d3c       # hostname: web-02   accepted_hostname: web-01 (the form view)
+*list-nodes uuid=^0f1e2d3c       # hostname: web-02   accepted_hostname: web-01
+                                 # peername: 203.0.113.20:40122   accepted_address: 198.51.100.7
 accept-hostname node_id=0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b hostname=web-02
 # -> 0 "controlcenter^cc: node '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b' accepted as 'web-02'"
 accept-hostname node_id=0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b hostname=web-03
 # -> -1 "controlcenter^cc: node '0f1e2d3c-...': its agent gives the hostname 'web-02', not 'web-03'"
+accept-hostname node_id=0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b address=203.0.113.20
+# -> 0 "controlcenter^cc: node '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b' accepted at '203.0.113.20'"
+accept-hostname node_id=0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b address=203.0.113.20:40122
+# -> -1 "controlcenter^cc: node '0f1e2d3c-...': address '203.0.113.20:40122' is no IPv4 or IPv6
+#        address (write it without the port)"
 ```
 
-The control center logs each change with an INFO (*"Node hostname
-accepted"*, with the node, the hostname and the user). `accept-node` of a
-node that is already accepted (a new key) does not change its
-`accepted_hostname`.
+The control center logs each change with an INFO: *"Node hostname
+accepted"* (with the node, the `hostname`, the `previous` one and the user)
+or *"Node address accepted"* (with the node, the `address`, the `previous`
+one and the user). `accept-node` of a node that is already accepted (a new
+key) does not change its `accepted_hostname` or its `accepted_address`.
 
 **Upgrade.** A node accepted by an earlier control center has no
-`accepted_hostname`. The control center does not fill it, so an `agent_url`
-that names such a node by its hostname is refused. The address of the node
-still works. For each node whose hostname your direct scenarios use, read its
-hostname in `list-nodes` and run `accept-hostname` once.
+`accepted_hostname` and no `accepted_address`. The control center does not
+fill them, so no `agent_url` names such a node, by its hostname or by its
+address. Find these nodes with `list-nodes state=accepted`: their columns
+*Accepted Hostname* and *Accepted Address* are empty. For each one that your
+direct scenarios use, read its hostname and its address in `list-nodes`, and
+run `accept-hostname` once:
+
+```bash
+accept-hostname node_id=0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b hostname=web-02 address=2001:db8::20
+# -> 0 "controlcenter^cc: node '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b' accepted as 'web-02' at '[2001:db8::20]'"
+```
 
 The control center reads the host of the url as a browser reads it. So it
 takes only the plain form of the url of an agent: `ws://` or `wss://`, the
@@ -1933,9 +1960,9 @@ never armed: all six read 0.
 | `stats-agent` | Fetch stats from a node |
 | `info-machine` | The machine of a node (`agent_id`: uuid or hostname): os, cpu, memory, disks, network interfaces, uptime, as its agent's yuno answers `info-machine` (permission `list-agents`, 7.31.23+) |
 | `drop-agent` | Drop every session of a node (`agent_id`: its uuid, or a hostname that one node has, or empty: every agent) |
-| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, state, connected, version, os, address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
+| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, accepted hostname, state, connected, version, os, address, accepted address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
 | `accept-node` | Pin a node's uuid to its key (`node_id`, and `spki_sha256`: the key the node gives, or `presented`: the start of it, at least 16 hex, to pin the key the node presented if it starts so. Permission `manage-nodes`) |
-| `accept-hostname` | Accept the hostname that the agent of an accepted node gives now as its `accepted_hostname`, the name that an `agent_url` can use (`node_id`, `hostname`: that hostname, written again. Permission `manage-nodes`) |
+| `accept-hostname` | Accept the hostname that the agent of an accepted node gives now, or the address that it connects from now, as its `accepted_hostname` or `accepted_address`: the hosts that an `agent_url` can use (`node_id`, and `hostname` or `address` or both, each written again. Permission `manage-nodes`) |
 | `refuse-node` | Refuse a node. Its sessions are dropped (`node_id`, permission `manage-nodes`) |
 | `delete-node` | Delete the record of a node refused or pending, with no agent connected (`node_id`, permission `manage-nodes`). An accepted node is refused first (7.31.22+) |
 | `write-tty` | Write to the PTY console of one node (via `agent22`). `agent_id` is required. It is an event (`EV_WRITE_TTY`), not a command line. Without the permission `write-tty` it is answered as a command is, `EV_MT_COMMAND_ANSWER` with -1 *"No permission to 'write-tty' in service 'controlcenter'"* (in 7.30.17 the answer was an `EV_WRITE_TTY` that no client takes, and the refusal freed the request twice) |

@@ -144,12 +144,13 @@
  *  key accepted for another node is refused) and `refuse-node`
  *  (permission `manage-nodes`). A decision drops the node's sessions it
  *  does not let in now (with `enforce_node_keys`, or logged in by the key).
- *  The acceptance of a node keeps its hostname of that moment in
- *  `accepted_hostname`, which no session of it writes: the name an
- *  agent_url can use (host_of_accepted_node()), never the one it gives
- *  now. `accept-hostname` (manage-nodes) takes the one it gives now, as
- *  the operator writes it again. A node accepted before the field has
- *  none until then (no migration).
+ *  The acceptance of a node keeps its hostname and its address of that
+ *  moment in `accepted_hostname` and `accepted_address`, which no session
+ *  of it writes: the hosts an agent_url can use (host_of_accepted_node()),
+ *  never the ones it gives now. `accept-hostname` (manage-nodes) takes the
+ *  hostname it gives now (hostname=) or the address it connects from now
+ *  (address=), as the operator writes them again. A node accepted before
+ *  a field has none until then (no migration).
  *  The keys are the listeners' business: a C_TCP_S with
  *  "ssl_verify_mode": "request" asks the client for its certificate.
  *  A node is reached (command-agent, stats-agent, write-tty, drop-agent,
@@ -254,6 +255,9 @@
  ***************************************************************************/
 /*  A run id is `<scenario id>.<ms>` and must fit in NAME_MAX.  */
 #define SCENARIO_ID_MAX 200
+
+/*  An address as address_text() writes it: IPv6 in brackets  */
+#define ADDRESS_TEXT_MAX (INET6_ADDRSTRLEN + 2)
 
 /*
  *  The filters of list-agents/list-nodes are PCRE2 patterns run with limits
@@ -575,6 +579,10 @@ PRIVATE BOOL in_comma_list(const char *list, const char *name);
 PRIVATE int check_scenario(hgobj gobj, json_t *scenario, char *err, size_t errsz);
 PRIVATE const char *str_member(json_t *jn, const char *key);
 PRIVATE const char *agent_url_host(const char *url, size_t *len);
+PRIVATE BOOL address_of(const char *text, size_t len, struct in6_addr *addr);
+PRIVATE BOOL address_of_peername(const char *peername, struct in6_addr *addr);
+PRIVATE BOOL address_of_operator(const char *text, struct in6_addr *addr);
+PRIVATE const char *address_text(hgobj gobj, const struct in6_addr *addr, char *bf, size_t bfsize);
 PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len);
 PRIVATE json_t *build_run_steps(
     hgobj gobj,
@@ -731,6 +739,7 @@ PRIVATE sdata_desc_t pm_accept_hostname[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
 SDATAPM (DTP_STRING,    "hostname",     0,              0,          "The hostname that the agent of the node gives now (list-nodes), written again: it is accepted only if it is that one"),
+SDATAPM (DTP_STRING,    "address",      0,              0,          "The address that the agent of the node connects from now (list-nodes, column Address, without the port), written again: it is accepted only if it is that one"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_open_enrollment[] = {
@@ -813,7 +822,7 @@ SDATACM2 (DTP_SCHEMA,   "drop-agent",       SDF_WILD_CMD,       0,              
 
 SDATACM2 (DTP_SCHEMA,   "list-nodes",       0,                  0,              pm_list_nodes,  cmd_list_nodes, "The nodes and the keys of their agents: pending, accepted, refused; filtered by state, and by uuid, version, hostname or os (regular expressions, as in list-agents)"),
 SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>)"),
-SDATACM2 (DTP_SCHEMA,   "accept-hostname",  0,                  0,              pm_accept_hostname,cmd_accept_hostname,"Accept the hostname that the agent of an accepted node gives now as its accepted_hostname, the name an agent_url can use"),
+SDATACM2 (DTP_SCHEMA,   "accept-hostname",  0,                  0,              pm_accept_hostname,cmd_accept_hostname,"Accept the hostname that the agent of an accepted node gives now (hostname=), or the address it connects from now (address=), as its accepted_hostname or accepted_address: the hosts an agent_url can use"),
 SDATACM2 (DTP_SCHEMA,   "refuse-node",      0,                  0,              pm_refuse_node, cmd_refuse_node,"Refuse a node: its agent is dropped, and refused while enforce_node_keys"),
 SDATACM2 (DTP_SCHEMA,   "delete-node",      0,                  0,              pm_delete_node, cmd_delete_node,"Delete the record of a node refused or pending, not connected: its agent, if it comes back, is a node never seen"),
 SDATACM2 (DTP_SCHEMA,   "open-enrollment",  0,                  0,              pm_open_enrollment,cmd_open_enrollment,"For some minutes, accept by itself the key that the agent of a node with no key accepted presents (a migration, a batch of new boxes); in memory only"),
@@ -900,7 +909,7 @@ SDATAAUTHZ (DTP_SCHEMA, "command-agent",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "drop-agent",       0,      0,      0,      "Permission to drop connection to remote agent"),
 SDATAAUTHZ (DTP_SCHEMA, "logout-user",      0,      0,      0,      "Permission to logout users"),
 SDATAAUTHZ (DTP_SCHEMA, "write-tty",        0,      0,      0,      "Internal use. Feed remote consola from local keyboard"),
-SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission to accept or refuse the key of a node, and its hostname"),
+SDATAAUTHZ (DTP_SCHEMA, "manage-nodes",     0,      0,      0,      "Permission to accept or refuse the key of a node, and its hostname and address"),
 
 SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario, "Permission to read the scenarios and their runs"),
 SDATAAUTHZ (DTP_SCHEMA, "write-scenarios",  0,      0,      pm_authz_scenario, "Permission to save and delete scenarios"),
@@ -2373,16 +2382,18 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     json_t *jn_schema = json_pack("[{s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
         " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
         " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
-        " {s:s, s:s, s:s, s:i}]",
-        "id", "id",         "header", "Node",       "type", "string",   "fillspace", 38,
-        "id", "hostname",   "header", "Hostname",   "type", "string",   "fillspace", 24,
-        "id", "state",      "header", "State",      "type", "string",   "fillspace", 10,
-        "id", "connected",  "header", "Connected",  "type", "boolean",  "fillspace", 9,
-        "id", "version",    "header", "Version",    "type", "string",   "fillspace", 9,
-        "id", "os",         "header", "OS",         "type", "string",   "fillspace", 30,
-        "id", "peername",   "header", "Address",    "type", "string",   "fillspace", 23,
-        "id", "last_seen",  "header", "Last Seen",  "type", "time",     "fillspace", 24,
-        "id", "key",        "header", "Key",        "type", "string",   "fillspace", 18
+        " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}]",
+        "id", "id",                 "header", "Node",               "type", "string",   "fillspace", 38,
+        "id", "hostname",           "header", "Hostname",           "type", "string",   "fillspace", 24,
+        "id", "accepted_hostname",  "header", "Accepted Hostname",  "type", "string",   "fillspace", 24,
+        "id", "state",              "header", "State",              "type", "string",   "fillspace", 10,
+        "id", "connected",          "header", "Connected",          "type", "boolean",  "fillspace", 9,
+        "id", "version",            "header", "Version",            "type", "string",   "fillspace", 9,
+        "id", "os",                 "header", "OS",                 "type", "string",   "fillspace", 30,
+        "id", "peername",           "header", "Address",            "type", "string",   "fillspace", 23,
+        "id", "accepted_address",   "header", "Accepted Address",   "type", "string",   "fillspace", 23,
+        "id", "last_seen",          "header", "Last Seen",          "type", "time",     "fillspace", 24,
+        "id", "key",                "header", "Key",                "type", "string",   "fillspace", 18
     );
 
     return msg_iev_build_response(
@@ -2504,13 +2515,22 @@ PRIVATE json_t *decide_node(
                     json_string(same_key? kw_get_str(gobj, knock, "peername", "", 0) : ""));
             }
             /*
-             *  The hostname an agent_url can use (host_of_accepted_node()):
-             *  the one of the moment it is accepted. Its sessions write
-             *  `hostname`, never this; accept-hostname changes it
+             *  The hostname and the address an agent_url can use
+             *  (host_of_accepted_node()): the ones of the moment it is
+             *  accepted. Its sessions write `hostname` and `peername`, never
+             *  these; accept-hostname changes them
              */
             json_t *jn_hostname = json_object_get(update, "hostname");
             json_object_set_new(update, "accepted_hostname", json_string(jn_hostname?
                 json_string_value(jn_hostname) : kw_get_str(gobj, node, "hostname", "", 0)));
+            json_t *jn_peername = json_object_get(update, "peername");
+            struct in6_addr addr;
+            char address[ADDRESS_TEXT_MAX] = "";
+            if(address_of_peername(jn_peername?
+                    json_string_value(jn_peername) : kw_get_str(gobj, node, "peername", "", 0), &addr)) {
+                address_text(gobj, &addr, address, sizeof(address));
+            }
+            json_object_set_new(update, "accepted_address", json_string(address));
         }
         json_object_set_new(update, "spki_sha256", json_string(spki));
         json_object_set_new(update, "presented_spki", json_string(""));
@@ -2740,13 +2760,16 @@ PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 }
 
 /***************************************************************************
- *  Accept the hostname that the agent of an accepted node gives now as
- *  the name an agent_url can use for it (`accepted_hostname`, see
- *  host_of_accepted_node()): for a node that changed its hostname, or one
- *  accepted before the field existed. The operator writes the hostname
- *  again, as list-nodes shows it, and it is taken only if the node gives
- *  that one now: what a node gives can change between the look and the
- *  command, as its key can (accept-node presented=).
+ *  Accept the hostname that the agent of an accepted node gives now
+ *  (hostname=), or the address it connects from now (address=), as the
+ *  host an agent_url can use for it (`accepted_hostname`,
+ *  `accepted_address`, see host_of_accepted_node()): for a node that
+ *  changed its hostname or its address, or one accepted before the field
+ *  existed. The operator writes each one again, as list-nodes shows it,
+ *  and it is taken only if the node gives that one now: what a node gives
+ *  can change between the look and the command, as its key can
+ *  (accept-node presented=). Each one taken is an INFO that names the one
+ *  it replaces.
  ***************************************************************************/
 PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -2776,6 +2799,7 @@ PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgo
 
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *hostname = kw_get_str(gobj, kw, "hostname", "", 0);
+    const char *address = kw_get_str(gobj, kw, "address", "", 0);
     if(empty_string(node_id)) {
         return msg_iev_build_response(
             gobj,
@@ -2786,12 +2810,25 @@ PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgo
             kw  // owned
         );
     }
-    if(empty_string(hostname)) {
+    if(empty_string(hostname) && empty_string(address)) {
         return msg_iev_build_response(
             gobj,
             -1,
-            json_sprintf("%s: node '%s': what hostname? hostname= the one its agent gives now "
-                "(list-nodes)", gobj_yuno_role_plus_name(), node_id),
+            json_sprintf("%s: node '%s': what hostname or address? hostname= the one its agent "
+                "gives now, address= the one it connects from now (list-nodes)",
+                gobj_yuno_role_plus_name(), node_id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    struct in6_addr addr_given;
+    if(!empty_string(address) && !address_of_operator(address, &addr_given)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: node '%s': address '%s' is no IPv4 or IPv6 address (write it "
+                "without the port)", gobj_yuno_role_plus_name(), node_id, address),
             0,
             0,
             kw  // owned
@@ -2805,24 +2842,38 @@ PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgo
         0,
         gobj
     );
+    struct in6_addr addr_now;
+    char address_now[ADDRESS_TEXT_MAX] = "";
+    if(node && address_of_peername(kw_get_str(gobj, node, "peername", "", 0), &addr_now)) {
+        address_text(gobj, &addr_now, address_now, sizeof(address_now));
+    }
     json_t *jn_comment = NULL;
     if(!node || strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
         jn_comment = json_sprintf("%s: node '%s' is not accepted (accept-node keeps the "
-            "hostname it gives then)", gobj_yuno_role_plus_name(), node_id);
-    } else if(strcasecmp(kw_get_str(gobj, node, "hostname", "", 0), hostname)!=0) {
+            "hostname and the address it gives then)", gobj_yuno_role_plus_name(), node_id);
+    } else if(!empty_string(hostname) &&
+            strcasecmp(kw_get_str(gobj, node, "hostname", "", 0), hostname)!=0) {
         jn_comment = json_sprintf("%s: node '%s': its agent gives the hostname '%s', not '%s'",
             gobj_yuno_role_plus_name(), node_id, kw_get_str(gobj, node, "hostname", "", 0), hostname);
+    } else if(!empty_string(address) &&
+            (empty_string(address_now) || memcmp(&addr_now, &addr_given, sizeof(addr_now))!=0)) {
+        jn_comment = json_sprintf("%s: node '%s': its agent connects from '%s', not '%s'",
+            gobj_yuno_role_plus_name(), node_id,
+            empty_string(address_now)? "(no address)" : address_now, address);
     }
     if(jn_comment) {
         JSON_DECREF(node)
         return msg_iev_build_response(gobj, -1, jn_comment, 0, 0, kw);
     }
 
-    json_t *update = json_pack("{s:s, s:s}",
-        "id", node_id,
-        "accepted_hostname", kw_get_str(gobj, node, "hostname", "", 0)
-    );
-    JSON_DECREF(node)
+    json_t *update = json_pack("{s:s}", "id", node_id);
+    if(!empty_string(hostname)) {
+        json_object_set_new(update, "accepted_hostname",
+            json_string(kw_get_str(gobj, node, "hostname", "", 0)));
+    }
+    if(!empty_string(address)) {
+        json_object_set_new(update, "accepted_address", json_string(address_now));
+    }
     json_t *written = gobj_update_node(
         priv->gobj_treedb_controlcenter,
         "nodes",
@@ -2831,6 +2882,7 @@ PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgo
         gobj
     );
     if(!written) {
+        JSON_DECREF(node)
         return msg_iev_build_response(
             gobj,
             -1,
@@ -2841,20 +2893,48 @@ PRIVATE json_t *cmd_accept_hostname(hgobj gobj, const char *cmd, json_t *kw, hgo
             kw  // owned
         );
     }
-    gobj_log_info(gobj, 0,
-        "function",     "%s", __FUNCTION__,
-        "msgset",       "%s", MSGSET_AUTH,
-        "msg",          "%s", "Node hostname accepted",
-        "node",         "%s", node_id,
-        "hostname",     "%s", kw_get_str(gobj, written, "accepted_hostname", "", 0),
-        "username",     "%s", username_of(gobj, kw, src),
-        NULL
-    );
+    const char *accepted_hostname = kw_get_str(gobj, written, "accepted_hostname", "", 0);
+    const char *accepted_address = kw_get_str(gobj, written, "accepted_address", "", 0);
+    if(!empty_string(hostname)) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Node hostname accepted",
+            "node",         "%s", node_id,
+            "hostname",     "%s", accepted_hostname,
+            "previous",     "%s", kw_get_str(gobj, node, "accepted_hostname", "", 0),
+            "username",     "%s", username_of(gobj, kw, src),
+            NULL
+        );
+    }
+    if(!empty_string(address)) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Node address accepted",
+            "node",         "%s", node_id,
+            "address",      "%s", accepted_address,
+            "previous",     "%s", kw_get_str(gobj, node, "accepted_address", "", 0),
+            "username",     "%s", username_of(gobj, kw, src),
+            NULL
+        );
+    }
+    JSON_DECREF(node)
+
+    if(empty_string(address)) {
+        jn_comment = json_sprintf("%s: node '%s' accepted as '%s'",
+            gobj_yuno_role_plus_name(), node_id, accepted_hostname);
+    } else if(empty_string(hostname)) {
+        jn_comment = json_sprintf("%s: node '%s' accepted at '%s'",
+            gobj_yuno_role_plus_name(), node_id, accepted_address);
+    } else {
+        jn_comment = json_sprintf("%s: node '%s' accepted as '%s' at '%s'",
+            gobj_yuno_role_plus_name(), node_id, accepted_hostname, accepted_address);
+    }
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: node '%s' accepted as '%s'", gobj_yuno_role_plus_name(), node_id,
-            kw_get_str(gobj, written, "accepted_hostname", "", 0)),
+        jn_comment,
         0,
         json_pack("[o]", written),
         kw  // owned
@@ -5137,6 +5217,61 @@ PRIVATE BOOL address_of(const char *text, size_t len, struct in6_addr *addr)
 }
 
 /***************************************************************************
+ *  The address of a peername (address:port or [address]:port, as C_TCP
+ *  writes it), the port left out. FALSE when it holds none: an empty
+ *  peername, a node accepted before its agent connected.
+ ***************************************************************************/
+PRIVATE BOOL address_of_peername(const char *peername, struct in6_addr *addr)
+{
+    const char *colon = strrchr(peername, ':');
+    return colon && address_of(peername, (size_t)(colon - peername), addr);
+}
+
+/***************************************************************************
+ *  The address an operator writes (accept-hostname address=), with no
+ *  port: an IPv4 address, or an IPv6 one with or without its brackets.
+ ***************************************************************************/
+PRIVATE BOOL address_of_operator(const char *text, struct in6_addr *addr)
+{
+    size_t len = strlen(text);
+    if(address_of(text, len, addr)) {
+        return TRUE;
+    }
+    char bracketed[ADDRESS_TEXT_MAX];
+    if(text[0] == '[' || !memchr(text, ':', len) || len + 2 > sizeof(bracketed)) {
+        return FALSE;
+    }
+    bracketed[0] = '[';
+    memcpy(bracketed + 1, text, len);
+    bracketed[len + 1] = ']';
+    return address_of(bracketed, len + 2, addr);
+}
+
+/***************************************************************************
+ *  `addr` as an agent_url writes it, in the form `accepted_address`
+ *  keeps (address_of() reads it back): a dotted quad for an IPv4 address,
+ *  mapped or not, an IPv6 address in brackets. `bf` is ADDRESS_TEXT_MAX.
+ ***************************************************************************/
+PRIVATE const char *address_text(hgobj gobj, const struct in6_addr *addr, char *bf, size_t bfsize)
+{
+    char text[INET6_ADDRSTRLEN];
+    BOOL v4 = IN6_IS_ADDR_V4MAPPED(addr);
+    if(!inet_ntop(v4? AF_INET : AF_INET6, v4? (const void *)&addr->s6_addr[12] : (const void *)addr,
+            text, sizeof(text))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "inet_ntop() failed",
+            NULL
+        );
+        snprintf(bf, bfsize, "%s", "");
+        return bf;
+    }
+    snprintf(bf, bfsize, v4? "%s" : "[%s]", text);
+    return bf;
+}
+
+/***************************************************************************
  *  Is `addr` an address of no remote machine: the loopback (::1,
  *  127.0.0.0/8) or the unspecified address (::, 0.0.0.0/8)? A browser
  *  connects to its own machine at them (at 0.0.0.0 too, on Linux and
@@ -5216,24 +5351,46 @@ PRIVATE BOOL is_loopback_name(const char *host, size_t len)
 }
 
 /***************************************************************************
+ *  Has `host` (`len` bytes, no port) a label that starts with `xn--`, in
+ *  any case? Such a label is punycode: a browser decodes it to check it,
+ *  and what it decodes to is not what this code reads (`xn--localhost-`
+ *  is `localhost`).
+ ***************************************************************************/
+PRIVATE BOOL has_punycode_label(const char *host, size_t len)
+{
+    const char *prefix = "xn--";
+    size_t prefix_len = strlen(prefix);
+    size_t start = 0;
+    for(size_t i = 0; i <= len; i++) {
+        if(i == len || host[i] == '.') {
+            if(i - start >= prefix_len && strncasecmp(host + start, prefix, prefix_len)==0) {
+                return TRUE;
+            }
+            start = i + 1;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  Is `host` (`len` bytes, as agent_url_host() reads it) a host of a node
- *  accepted here? Its accepted hostname (`accepted_hostname`: the hostname
- *  it gave when it was accepted, or the one an operator accepted since with
- *  accept-hostname; never what it gives now), in any case, or the address
- *  that the control center sees its agent connect from (the `peername` of
- *  its record, without the port). Never the machine of the browser, whatever
- *  a node gives: an agent on the box of the control center connects by
- *  the loopback, a box can be named `localhost`, and in a browser the
- *  loopback is the operator's own machine. So no loopback name, and no
- *  loopback or unspecified address; and a host that a browser reads as an
- *  address (in brackets, or ending in a number) only in the plain form
- *  that inet_pton() reads too: a dotted quad, or IPv6. A node writes its
- *  hostname, and `127.1` is 127.0.0.1 for a browser. The record of an
- *  accepted node gets its address only from a session that logged in by
- *  the key of the node (record_node_key()), never from a session of a
- *  token; and a node with no accepted hostname (accepted before the field
- *  existed: no migration) has only its address until an operator runs
- *  accept-hostname.
+ *  accepted here? Its accepted hostname (`accepted_hostname`), in any
+ *  case, or its accepted address (`accepted_address`): the hostname it
+ *  gave and the address its agent connected from when it was accepted, or
+ *  the ones an operator accepted since with accept-hostname. Never what it
+ *  gives now: the record's `hostname` and `peername` are written by every
+ *  session that logs in by the key of the node (record_node_key()), and
+ *  that key can be on another machine. Never the machine of the browser,
+ *  whatever a node gives: an agent on the box of the control center
+ *  connects by the loopback, a box can be named `localhost`, and in a
+ *  browser the loopback is the operator's own machine. So no loopback
+ *  name, and no loopback or unspecified address; a host that a browser
+ *  reads as an address (in brackets, or ending in a number) only in the
+ *  plain form that inet_pton() reads too: a dotted quad, or IPv6 (a node
+ *  writes its hostname, and `127.1` is 127.0.0.1 for a browser); and no
+ *  punycode label (has_punycode_label()). A node with no accepted hostname
+ *  or address (accepted before the field existed: no migration) is named
+ *  by neither until an operator runs accept-hostname.
  ***************************************************************************/
 PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
 {
@@ -5245,7 +5402,8 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
         if(is_local_address(&host_addr)) {
             return FALSE;
         }
-    } else if(host[0] == '[' || ends_in_a_number(host, len) || is_loopback_name(host, len)) {
+    } else if(host[0] == '[' || ends_in_a_number(host, len) || is_loopback_name(host, len) ||
+            has_punycode_label(host, len)) {
         return FALSE;
     }
 
@@ -5267,10 +5425,9 @@ PRIVATE BOOL host_of_accepted_node(hgobj gobj, const char *host, size_t len)
         if(!is_address) {
             continue;
         }
-        const char *peername = kw_get_str(gobj, node, "peername", "", 0);
-        const char *colon = strrchr(peername, ':');
+        const char *accepted_address = kw_get_str(gobj, node, "accepted_address", "", 0);
         struct in6_addr node_addr;
-        if(colon && address_of(peername, (size_t)(colon - peername), &node_addr) &&
+        if(address_of(accepted_address, strlen(accepted_address), &node_addr) &&
                 memcmp(&node_addr, &host_addr, sizeof(host_addr))==0) {
             found = TRUE;
             break;
