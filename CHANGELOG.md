@@ -1,6 +1,74 @@
 # **Changelog**
 
-## Unreleased
+## v7.33.0 (2026-12-03)
+
+A release that closes a cycle of six review rounds (V105 to V110 of an
+outside review, each answered with tests). The last round found no high and
+no medium defect. It carries llhttp 9.5.0, the fixes of the rounds in the
+control center, agent22, webstats and the kernel, and gobj-ui 7.33.0.
+
+- **Security, first:**
+    - The control center stamps each answer and stream of an agent that it
+      relays with the node that gave it (`cc_answered_by`), and its first
+      answer to a command for a node says where the command went. A client
+      that asks several nodes checks both. gui_agent 1.6.0 does: up to
+      gui_agent 1.5.9 a compromised node was able to paint in the panel of
+      another node, or answer as the control center and take the access
+      token of the operator through a direct scenario.
+    - `save-scenario` saves an `agent_url` only of a node that the control
+      center accepted, by the hostname and the address that the node had
+      when it was accepted (`accepted_hostname`, `accepted_address`,
+      `accept-hostname`). The treedb of the control center is
+      `schema_version` 7.
+    - gobj-ui 7.33.0: the treedb views take what the backend says only from
+      their own transport.
+    - webstats: no more use after free from a long multibyte path in the
+      error log, and a visitor no longer decides how much memory and disk a
+      run uses.
+- **Deploy notes:**
+    - The control center: after the upgrade, a node accepted before has no
+      accepted hostname or address. To name it in the `agent_url` of a
+      direct scenario, an operator runs `accept-hostname` once for it. No
+      control center holds a scenario today.
+    - agent22: `build-package` refuses a tag older than the agent22 that
+      answers (`older-tag`), and has a new attribute, `build_net_timeout`.
+    - webstats: new attributes `max_vhosts` and `max_visitors`, and
+      `max_distinct_keys` is 50000 by default (it was 200000). The daily
+      record is version 4.
+    - The SPAs take gobj-ui 7.33.0: gui_agent 1.6.0 and gui_treedb 1.5.3.
+- **Performance**, against 7.32.3, the last release with a study. The
+  releases 7.32.4 to 7.32.13 have no study of their own, and this one covers
+  them. Of the 69 figures, 58 are inside their noise. Only four objects of
+  the SDK have other machine code: `llhttp.c.o`, `llhttp_api.c.o`,
+  `gobj.c.o` (`gclass_create()`) and `c_ievent_srv.c.o` (`ac_remote_log()`).
+  The 11 figures that left their noise were measured again with 10 more
+  rounds, in one rotation with 7.32.13 and `ca340d57e` (llhttp 9.5.0):
+    - Three are the price of llhttp 9.5.0, and they appear at `ca340d57e`.
+      The parse of an HTTP request is 1.7% slower, in one read and in pieces
+      of 16 bytes. The HTTP round trip is 0.9% slower (about 0.12 µs of
+      13.3 µs). The parser alone, as `ghttp_parser.c` drives it, takes 9 ns
+      more for each request (+3.2%) and 21 ns more in pieces of 16 bytes
+      (+5.1%). With only an `on_header_value` callback it is 7% faster, so
+      the set of callbacks decides the result. The price buys the three
+      changes of behavior in the llhttp 9.5.0 entry below.
+    - Three are slower because their code moved in the binary, with no
+      instruction of their path changed. The inter-yuno events (-2.1%) and
+      the TLS echo (-1.4%) appear with 7.32.13, whose only other
+      instructions are in `ac_remote_log()`, and no benchmark calls it. A
+      date read with TZ set (+1.4%) appears with `ca340d57e`. Five figures
+      are faster for the same reason, and the release does not claim them.
+
+  The stripped yunos are 0 to 9.9 KB larger (under 0.1%). There is no
+  report page
+  ([performance](https://doc.yuneta.io/performance),
+  [raw figures](performance/reports/7.33.0.json)).
+- **Test suite**, on the dev machine only (`ulimit -Sn 1024`): after a clean
+  SDK rebuild, 477 of 477.
+- **External libraries**: every one of `linux-ext-libs` checked against its
+  upstream before the release, and each is at its latest version except
+  ncurses. ncurses stays at 6.4, the last tag of the git mirror that the
+  build takes it from. Its CVE (CVE-2023-29491) needs a setuid program, and
+  no Yuneta tool is one (`TODO.md`).
 
 ### Changed
 
@@ -39,6 +107,21 @@
   modal.
 - **`yunos/js`: gui_treedb 1.5.2, gui_agent 1.5.9** take gobj-ui 7.32.17, and
   so does the GUI of the project templates. No code change in them. Deployed.
+- **`kernel/js/gobj-ui` 7.33.0** (on npm). New: `default_child` of
+  `C_YUI_NODE` (a route that ends at a node opens the child that the node
+  names), `from_history` in `EV_ROUTE_CHANGED` (`true` for a Back, a Forward
+  or a reload), and three icons (`yi-cubes`, `yi-hammer`, `yi-laptop-code`).
+  `remember_position` in a child spec now reaches the node. The row count of
+  the standard table counts the rows that the table holds, and keeps one
+  language binding per table. The scroll arrows of `yui_toolbar()` move at
+  once. `validate-locales` reads a marker of several lines. The treedb views
+  take answers only from their own transport (see Security). The detail is
+  in its `CHANGELOG.md`.
+- **`yunos/js`: gui_treedb 1.5.3, gui_agent 1.6.0** take gobj-ui 7.33.0, and
+  so does the GUI of the project templates. gui_agent checks which node gave
+  each answer (see Security), and a node no longer shows its data or answers
+  a control step in the live view of another node. The tranger view of
+  gui_treedb takes answers only from its own connection. Deployed.
 - **llhttp 9.5.0** (vendored, `kernel/c/gobj-c/src/llhttp*`). No security
   fix. The four vendored files were pristine 9.4.4, and 9.5.0 replaces them
   verbatim. Three changes of behavior reach the flags that `ghttp_parser.c`
@@ -65,8 +148,10 @@
   `LLHTTP_SSE42_DISPATCH` and a second object compiled with `-msse4.2`. In a
   benchmark of the parser alone, it saves about 70 ns of 440 ns for each
   request. An HTTP round trip takes 13 µs (7.32.0 study), so the gain is
-  0.5%. The same benchmark measured the parser of 9.5.0 about 6% faster
-  than 9.4.4. `THIRD-PARTY-NOTICES` and `LICENSE-llhttp.txt` name 9.5.0. The
+  0.5%. That benchmark (`bench.c` of llhttp) sets only an
+  `on_header_value` callback, and there 9.5.0 is about 7% faster than 9.4.4.
+  With the callbacks that `ghttp_parser.c` sets, it is about 3% slower (see
+  the performance study of 7.33.0). `THIRD-PARTY-NOTICES` and `LICENSE-llhttp.txt` name 9.5.0. The
   license is the same. After a clean rebuild of the SDK, the whole suite
   passed on the dev machine (477 of 477).
 
