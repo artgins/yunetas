@@ -173,6 +173,8 @@ PRIVATE int parse_access_line(const char *line, ACCESS_LINE *al);
 PRIVATE size_t utf8_char_len(unsigned char c);
 PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len);
 PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *value, const char *map_name);
+PRIVATE void add_to_int(hgobj gobj, json_t *jn_dict, const char *key, json_int_t n);
+PRIVATE void add_to_item(json_t *jn_list, size_t idx, json_int_t n);
 PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *map_name);
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name);
 PRIVATE json_t *top_of(json_t *jn_map, int top_n, const char *count_field);
@@ -1370,8 +1372,7 @@ PRIVATE void note_truncated(hgobj gobj, const char *map_name)
     json_t *jn_entry;
     json_array_foreach(jn_truncated, idx, jn_entry) {
         if(strcmp(kw_get_str(gobj, jn_entry, "counter", "", 0), map_name)==0) {
-            json_int_t dropped = kw_get_int(gobj, jn_entry, "dropped", 0, 0);
-            json_object_set_new(jn_entry, "dropped", json_integer(dropped+1));
+            add_to_int(gobj, jn_entry, "dropped", 1);
             return;
         }
     }
@@ -1397,8 +1398,7 @@ PRIVATE void note_cut(hgobj gobj, const char *map_name)
     json_t *jn_entry;
     json_array_foreach(jn_cut_keys, idx, jn_entry) {
         if(strcmp(kw_get_str(gobj, jn_entry, "counter", "", 0), map_name)==0) {
-            json_int_t cut = kw_get_int(gobj, jn_entry, "cut", 0, 0);
-            json_object_set_new(jn_entry, "cut", json_integer(cut+1));
+            add_to_int(gobj, jn_entry, "cut", 1);
             return;
         }
     }
@@ -1482,6 +1482,37 @@ PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *val
 }
 
 /***************************************************************************
+ *  Add n to the integer under key, in place, or make it n when there is
+ *  none. A line of the log adds to 15 or 20 counters, and a new json
+ *  integer for each addition is an allocation and a free of the old one.
+ *  The counters of a run belong to nobody else, so they can change in
+ *  place.
+ ***************************************************************************/
+PRIVATE void add_to_int(hgobj gobj, json_t *jn_dict, const char *key, json_int_t n)
+{
+    json_t *jn = json_object_get(jn_dict, key);
+    if(json_is_integer(jn)) {
+        json_integer_set(jn, json_integer_value(jn) + n);
+        return;
+    }
+    set_new_key(gobj, jn_dict, key, json_integer(n), key);  // Error already logged
+}
+
+/***************************************************************************
+ *  Same, for the item idx of a list made with its integers (by_hour, the
+ *  buckets of a histogram).
+ ***************************************************************************/
+PRIVATE void add_to_item(json_t *jn_list, size_t idx, json_int_t n)
+{
+    json_t *jn = json_array_get(jn_list, idx);
+    if(json_is_integer(jn)) {
+        json_integer_set(jn, json_integer_value(jn) + n);
+        return;
+    }
+    json_array_set_new(jn_list, idx, json_integer(n));
+}
+
+/***************************************************************************
  *  Add one to key. A new key is refused once the map is full.
  *
  *  A day under attack makes a very large number of distinct paths, and an
@@ -1499,7 +1530,7 @@ PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *m
 
     json_t *jn_count = json_object_get(jn_map, key);
     if(jn_count) {
-        json_object_set_new(jn_map, key, json_integer(json_integer_value(jn_count)+1));
+        json_integer_set(jn_count, json_integer_value(jn_count)+1);
         return 0;
     }
 
@@ -1672,19 +1703,21 @@ PRIVATE void add_latency(json_t *jn_latency, double seconds)
         }
     }
 
-    json_t *jn_buckets = json_object_get(jn_latency, "buckets");
-    json_t *jn_bucket = json_array_get(jn_buckets, bucket);
-    json_array_set_new(jn_buckets, bucket, json_integer(json_integer_value(jn_bucket)+1));
+    add_to_item(json_object_get(jn_latency, "buckets"), bucket, 1);
 
-    json_int_t count = json_integer_value(json_object_get(jn_latency, "count"));
-    json_object_set_new(jn_latency, "count", json_integer(count+1));
+    json_t *jn_count = json_object_get(jn_latency, "count");
+    json_integer_set(jn_count, json_integer_value(jn_count) + 1);
 
-    double sum = json_number_value(json_object_get(jn_latency, "sum"));
-    json_object_set_new(jn_latency, "sum", json_real(sum + seconds));
+    /*
+     *  In place, as the counters (add_to_int()). new_latency() makes the
+     *  sum and the max reals: json_real_set() refuses anything else.
+     */
+    json_t *jn_sum = json_object_get(jn_latency, "sum");
+    json_real_set(jn_sum, json_real_value(jn_sum) + seconds);
 
-    double max = json_number_value(json_object_get(jn_latency, "max"));
-    if(seconds > max) {
-        json_object_set_new(jn_latency, "max", json_real(seconds));
+    json_t *jn_max = json_object_get(jn_latency, "max");
+    if(seconds > json_real_value(jn_max)) {
+        json_real_set(jn_max, seconds);
     }
 }
 
@@ -1922,29 +1955,18 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
      *  Totals
      */
     json_t *jn_totals = kw_get_dict(gobj, priv->jn_report, "totals", 0, KW_REQUIRED);
-    json_object_set_new(jn_totals, "requests",
-        json_integer(kw_get_int(gobj, jn_totals, "requests", 0, 0) + 1)
-    );
-    json_object_set_new(jn_totals, "bytes",
-        json_integer(kw_get_int(gobj, jn_totals, "bytes", 0, 0) + al.bytes)
-    );
+    add_to_int(gobj, jn_totals, "requests", 1);
+    add_to_int(gobj, jn_totals, "bytes", al.bytes);
 
     char klass[8];
     snprintf(klass, sizeof(klass), "%dxx", (int)(al.status/100));
-    json_t *jn_status = kw_get_dict(gobj, jn_totals, "status", 0, KW_REQUIRED);
-    json_object_set_new(jn_status, klass,
-        json_integer(kw_get_int(gobj, jn_status, klass, 0, 0) + 1)
-    );
+    add_to_int(gobj, kw_get_dict(gobj, jn_totals, "status", 0, KW_REQUIRED), klass, 1);
 
     /*
      *  By hour
      */
     if(al.hour >= 0) {
-        json_t *jn_by_hour = kw_get_list(gobj, priv->jn_report, "by_hour", 0, KW_REQUIRED);
-        json_t *jn_h = json_array_get(jn_by_hour, (size_t)al.hour);
-        json_array_set_new(jn_by_hour, (size_t)al.hour,
-            json_integer(json_integer_value(jn_h) + 1)
-        );
+        add_to_item(kw_get_list(gobj, priv->jn_report, "by_hour", 0, KW_REQUIRED), (size_t)al.hour, 1);
     }
 
     /*
@@ -1967,16 +1989,9 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
         }
     }
     if(jn_vhost) {
-        json_object_set_new(jn_vhost, "requests",
-            json_integer(kw_get_int(gobj, jn_vhost, "requests", 0, 0) + 1)
-        );
-        json_object_set_new(jn_vhost, "bytes",
-            json_integer(kw_get_int(gobj, jn_vhost, "bytes", 0, 0) + al.bytes)
-        );
-        json_t *jn_vstatus = kw_get_dict(gobj, jn_vhost, "status", 0, KW_REQUIRED);
-        json_object_set_new(jn_vstatus, klass,
-            json_integer(kw_get_int(gobj, jn_vstatus, klass, 0, 0) + 1)
-        );
+        add_to_int(gobj, jn_vhost, "requests", 1);
+        add_to_int(gobj, jn_vhost, "bytes", al.bytes);
+        add_to_int(gobj, kw_get_dict(gobj, jn_vhost, "status", 0, KW_REQUIRED), klass, 1);
         if(al.has_request_time) {
             add_latency(json_object_get(jn_vhost, "latency"), al.request_time);
         }
@@ -2105,10 +2120,7 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
             continue;
         }
         if(strcasestr(path, pattern)) {
-            json_t *jn_probes = kw_get_dict(gobj, priv->jn_report, "probes", 0, KW_REQUIRED);
-            json_object_set_new(jn_probes, "requests",
-                json_integer(kw_get_int(gobj, jn_probes, "requests", 0, 0) + 1)
-            );
+            add_to_int(gobj, kw_get_dict(gobj, priv->jn_report, "probes", 0, KW_REQUIRED), "requests", 1);
             count_key(gobj, priv->jn_probe_patterns, pattern, "probe_patterns");
             count_key(gobj, priv->jn_probe_clients, client, "probe_clients");
             break;
@@ -2232,10 +2244,7 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *jn_errors = kw_get_dict(gobj, priv->jn_report, "errors", 0, KW_REQUIRED);
-    json_object_set_new(jn_errors, "total",
-        json_integer(kw_get_int(gobj, jn_errors, "total", 0, 0) + 1)
-    );
+    add_to_int(gobj, kw_get_dict(gobj, priv->jn_report, "errors", 0, KW_REQUIRED), "total", 1);
 
     char signature[MAX_SAMPLE_LEN];
     if(error_signature(line, signature, sizeof(signature)) < 0) {
@@ -2286,9 +2295,7 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
         }
     }
 
-    json_object_set_new(jn_signature, "count",
-        json_integer(kw_get_int(gobj, jn_signature, "count", 0, 0) + 1)
-    );
+    add_to_int(gobj, jn_signature, "count", 1);
     if(!empty_string(at)) {
         json_object_set_new(jn_signature, "last", json_string(at));
     }
@@ -2996,10 +3003,7 @@ PRIVATE void close_report(hgobj gobj)
         const char *klass;
         json_t *jn_count;
         json_object_foreach(json_object_get(jn_vhost, "status"), klass, jn_count) {
-            json_object_set_new(jn_other_status, klass, json_integer(
-                json_integer_value(json_object_get(jn_other_status, klass)) +
-                json_integer_value(jn_count)
-            ));
+            add_to_int(gobj, jn_other_status, klass, json_integer_value(jn_count));
         }
     }
     json_object_set_new(priv->jn_report, "by_vhost", jn_by_vhost);
@@ -3138,9 +3142,7 @@ PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line)
         return 0;
     }
 
-    json_object_set_new(jn_ban, "bans",
-        json_integer(json_integer_value(json_object_get(jn_ban, "bans")) + 1)
-    );
+    add_to_int(gobj, jn_ban, "bans", 1);
 
     json_t *jn_jails = json_object_get(jn_ban, "jails");
     BOOL listed = FALSE;
@@ -3156,9 +3158,7 @@ PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line)
         json_array_append_new(jn_jails, json_string(jail));
     }
 
-    json_object_set_new(priv->jn_jail_bans, jail,
-        json_integer(json_integer_value(json_object_get(priv->jn_jail_bans, jail)) + 1)
-    );
+    add_to_int(gobj, priv->jn_jail_bans, jail, 1);
 
     return 0;
 }
