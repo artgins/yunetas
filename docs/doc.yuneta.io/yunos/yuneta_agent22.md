@@ -784,9 +784,21 @@ yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json --print-config | grep
 ```
 
 The lists of the json file are added to the lists of the `main.c`, as a
-set, so the file does not repeat the roles. A seed is immutable: nobody
-can delete these roles or change their permission by command. Each command
-refuses the node that it is not for: `install-package` refuses a node that
+set, so the file does not repeat the roles. A seed is protected in two
+ways only: nobody can delete these roles, and nobody can cut a link that a
+seed declares. A command can change the other fields of a role: an
+`update-node` of the store of users (`treedb_authzs`) changes its
+`permission` too. The change stays after a restart, because the agent
+creates a seed that is not in the store, and never writes again a seed that
+is there. So when you need to know that a role is as the seed made it, read
+it on the node:
+
+```bash
+ycommand -c 'get-node service=treedb_authzs topic_name=roles node_id=agent22-build-packages'
+#   "service": "agent22", "permission": "build-packages"
+```
+
+Each command refuses the node that it is not for: `install-package` refuses a node that
 builds from source, and `upgrade-agent`, `list-built-packages`,
 `read-built-package` and `build-package` refuse a node of packages. The
 commands of the packages refuse a development machine too. So you can link
