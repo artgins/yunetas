@@ -2326,6 +2326,10 @@ PRIVATE int mqtt_write_varint(gbuffer_t *gbuf, uint32_t word)
  ***************************************************************************/
 PRIVATE int mqtt_write_bytes(gbuffer_t *gbuf, const void *bytes, uint32_t count)
 {
+    if(count == 0) {
+        // Nothing to write: an empty string or empty binary data (legal)
+        return 0;
+    }
     if(gbuffer_append(gbuf, (void *)bytes, count)!=count) {
         return -1;
     }
