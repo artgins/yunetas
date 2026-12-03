@@ -9,6 +9,9 @@
  *             of the lines fetch a script, one from a browser and one
  *             from a headless browser. A headless browser is a program,
  *             so the day has VISITORS visitor. Up to 7.32.13 it had two.
+ *             The error log holds the [notice] of a reload and one
+ *             [error]: a reload is no fault, so the day has ERRORS error.
+ *             Up to 7.32.13 it had two.
  *          2) The access log is emptied (as when the day has rotated
  *             away) and report-day DAY runs again: it reads nothing, keeps
  *             the stored day, and must publish THAT one. Up to 7.25.20 it
@@ -38,6 +41,7 @@
 #define DAY         "2026-09-01"
 #define REQUESTS    3
 #define VISITORS    1
+#define ERRORS      1
 
 #define BROWSER     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -133,6 +137,13 @@ PRIVATE int mt_play(hgobj gobj)
         strncat(content, lines[i], sizeof(content) - strlen(content) - 1);
     }
     write_file(gobj, "access.log", content);
+
+    write_file(gobj, "error.log",
+        "2026/09/01 10:00:00 [notice] 1234#1234: signal process started\n"
+        "2026/09/01 10:00:01 [error] 1234#1234: *5 open() \"/srv/www/missing.png\" failed "
+        "(2: No such file or directory), client: 203.0.113.2, server: example.com, "
+        "request: \"GET /missing.png HTTP/1.1\", host: \"example.com\"\n"
+    );
 
     priv->webstats = gobj_find_service("webstats", TRUE);
     gobj_subscribe_event(priv->webstats, EV_REPORT_READY, 0, gobj);
@@ -230,10 +241,11 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 
     json_int_t requests = kw_get_int(gobj, kw, "totals`requests", -1, 0);
     json_int_t visitors = kw_get_int(gobj, kw, "visitors`count", -1, 0);
+    json_int_t errors = kw_get_int(gobj, kw, "errors`total", -1, 0);
     priv->runs++;
 
     if(priv->runs == 1) {
-        if(requests == REQUESTS && visitors == VISITORS) {
+        if(requests == REQUESTS && visitors == VISITORS && errors == ERRORS) {
             gobj_log_info(gobj, 0,
                 "msgset",       "%s", MSGSET_INFO,
                 "msg",          "%s", "First run published the day",
@@ -246,6 +258,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                 "msg",          "%s", "First run published a wrong report",
                 "requests",     "%ld", (long)requests,
                 "visitors",     "%ld", (long)visitors,
+                "errors",       "%ld", (long)errors,
                 NULL
             );
         }
@@ -270,6 +283,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         }
 
         write_file(gobj, "access.log", "");
+        write_file(gobj, "error.log", "");
         gobj_post_event(gobj, EV_SECOND_RUN, 0, gobj);
 
     } else {

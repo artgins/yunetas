@@ -107,6 +107,16 @@ PRIVATE const char *default_bot_agents[] = {
     "HeadlessChrome", 0
 };
 
+/*
+ *  The levels of the error log that are no error. Every `nginx -s reload`
+ *  writes a [notice] ("signal process started"), whatever the level of the
+ *  error_log, and a reload is not a fault. Up to 7.32.13 each one was an
+ *  error of the report: on one node, the only errors of a month.
+ */
+PRIVATE const char *quiet_error_levels[] = {
+    "[debug]", "[info]", "[notice]", 0
+};
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -139,6 +149,7 @@ PRIVATE json_t *build_file_list(hgobj gobj);
 PRIVATE json_t *check_log_rotation(hgobj gobj);
 PRIVATE BOOL access_line_is_of_day(const char *line, const char *date);
 PRIVATE BOOL error_line_is_of_day(const char *line, const char *date);
+PRIVATE BOOL error_line_is_warn_or_above(const char *line);
 PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line);
 PRIVATE void apply_fail2ban(hgobj gobj);
 PRIVATE int accumulate_access_line(hgobj gobj, const char *line);
@@ -373,7 +384,7 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_fail2ban_error;      // why the live fail2ban log was not read, or NULL
     BOOL fail2ban_read;
 
-    uint64_t cur_kept;              // lines of the target day in the file being read
+    uint64_t cur_kept;              // lines of the target day that the report uses ([warn]+ of an error log)
     uint64_t cur_unparsed;          // lines of the file the parser did not understand
 
     int32_t report_hour;
@@ -1292,6 +1303,25 @@ PRIVATE BOOL error_line_is_of_day(const char *line, const char *date)
     snprintf(stamp, sizeof(stamp), "%.4s-%.2s-%.2s", line, line+5, line+8);
 
     return strcmp(stamp, date)==0;
+}
+
+/***************************************************************************
+ *  A line of the error log at [warn] or above: an error of the report.
+ *  The level follows the stamp: "YYYY/MM/DD HH:MM:SS [level] ". A line
+ *  with no level there counts, so that it is shown and not hidden.
+ ***************************************************************************/
+PRIVATE BOOL error_line_is_warn_or_above(const char *line)
+{
+    if(strlen(line) < 21 || line[19] != ' ' || line[20] != '[') {
+        return TRUE;
+    }
+    for(int i=0; quiet_error_levels[i]; i++) {
+        const char *level = quiet_error_levels[i];
+        if(strncmp(line + 20, level, strlen(level))==0) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /***************************************************************************
@@ -4923,7 +4953,8 @@ PRIVATE int ac_log_lines(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 accumulate_fail2ban_line(gobj, line);
             }
         } else {
-            if(error_line_is_of_day(line, priv->target_date)) {
+            if(error_line_is_of_day(line, priv->target_date) &&
+                    error_line_is_warn_or_above(line)) {
                 priv->cur_kept++;
                 accumulate_error_line(gobj, line);       // counts its own failures
             }

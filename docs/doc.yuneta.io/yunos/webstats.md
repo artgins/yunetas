@@ -64,7 +64,8 @@ page from this count.
 Also: totals and status classes, per hour, per vhost, the top paths / 404s /
 clients / agents / referrers, every 5xx whole, probes (counted, never banned —
 that is `fail2ban`'s job), a latency histogram, and the error log grouped by
-signature.
+signature. Only a line at `[warn]` or above is an error: the `[notice]` that
+each `nginx -s reload` writes is not.
 
 **Who the top clients are.** The first rows of *Top clients* and *Top
 offenders* carry the country, the organization that holds the network, and

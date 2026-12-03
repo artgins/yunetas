@@ -50,6 +50,13 @@
   of `bot_agents`. A node that sets `bot_agents` in its configuration replaces
   the defaults, so that node must add the mark itself. Test:
   `tests/c/webstats` (`report_ready`).
+- **webstats counts only the error log lines at `[warn]` and above.** Every
+  `nginx -s reload` writes a `[notice]` (`signal process started`), whatever
+  the level of the `error_log`. Until 7.32.13 each reload was an error of the
+  report, and a new one raised "Needs attention". On one node the reload
+  notices were the only errors of a month, and on another they were 30 of 94
+  lines in 15 days. A line at `[notice]`, `[info]` or `[debug]` is skipped. A
+  line with no level counts. Test: `tests/c/webstats` (`report_ready`).
 
 ## v7.32.13 (2026-12-02)
 

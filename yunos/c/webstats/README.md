@@ -414,6 +414,13 @@ The yuno groups the lines by signature: the message without its variable parts
 `host:`, and any number). For each signature, the record keeps the count, the
 first and last time, and one full sample line.
 
+Only the lines at `[warn]` and above are errors. The yuno skips a line at
+`[notice]`, `[info]` or `[debug]`. Every `nginx -s reload` writes a `[notice]`
+(`signal process started`), whatever the level of the `error_log`, and a reload
+is not a fault. Up to 7.32.13 each reload was an error of the report. On one
+node, those notices were the only errors of a month. A line with no level after
+its time stamp counts, so that the report shows it.
+
 ⚠️ **Count it as one event, not two.** An `error_page 404 /404.html` that points
 at a file that does not exist writes one error line, the one for the failing
 `404.html`. That line names the original request.
