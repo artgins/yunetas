@@ -8,8 +8,19 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 3 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (3 requests). The error log holds three errors that must
+1. The access log holds 8 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (8 requests). `top_n` is 3. What a visitor writes must be
+   bounded:
+   - Three requests ask for a path of 606 bytes. The top paths, the top 404
+     and `server_errors` keep it as a key of at most 512 bytes, cut between
+     two characters and ended with `…`. `cut_keys` counts 3, 2 and 1 cuts.
+     Up to 7.32.13 a key kept 4095 bytes.
+   - The requests name five vhosts. `by_vhost` keeps the busiest 3, and
+     `other_vhosts` adds up the other 2 names, so all the vhosts add up to
+     the 8 requests. Up to 7.32.13 the record kept every name.
+   - The top paths are in the order of their counts, 3 rows at most.
+
+   The error log holds three errors that must
    each have their signature and their sample in the day, and the mail of the
    day must build (`preview-report`). nginx writes the error log with no
    escaping, so two of the errors carry text as a visitor asked for it:

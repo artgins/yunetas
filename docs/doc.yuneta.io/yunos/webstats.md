@@ -103,7 +103,7 @@ address.
 | `email_to` | — | Destination |
 | `email_from` | — | Sender. `"(^^__hostname__^^)@domain"` names the node. Empty: the sender is left to the email service |
 | `email_service` | `emailsender` | Service that sends |
-| `top_n` | 20 | Rows per top table |
+| `top_n` | 20 | Rows per top table, and the vhosts the record keeps |
 | `internal_networks` | — | Address prefixes not counted as clients |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
 | `bot_agents` | the usual marks | A user agent that says it is a crawler or a headless browser |
@@ -116,6 +116,21 @@ address.
 | `whois_rows` | 10 | Rows of each table of clients that are looked up |
 | `whois_cache_days` | 30 | An answer younger than this is taken from the stored days |
 | `whois_timeout` | 15000 | Milliseconds one lookup can take |
+
+**What a visitor writes is capped.** A visitor chooses the path, the referer,
+the user agent and the Host header, so each one is bounded before it is
+counted:
+
+- A key keeps 512 bytes at most (a vhost name or a client 254). A longer value
+  is cut between two characters and ends with `…`, and `cut_keys` in the
+  record counts the cut values of each counter:
+  `"cut_keys": [{"counter": "not_found", "cut": 2}]`.
+- The record keeps the busiest `top_n` vhosts. `other_vhosts` adds up the rest,
+  so the figures of the day still add up:
+  `"other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}}`.
+
+Up to 7.32.13 a key kept 4095 bytes, and the record kept every vhost name for
+400 days.
 
 A batch config that turns the lookups off, for a node that cannot reach the
 registries:

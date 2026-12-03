@@ -9,6 +9,15 @@
  *             of the lines fetch a script, one from a browser and one
  *             from a headless browser. A headless browser is a program,
  *             so the day has VISITORS visitor. Up to 7.32.13 it had two.
+ *             What a visitor writes is bounded (top_n is TOP_N here):
+ *               - three requests ask for a path of 606 bytes (as nginx
+ *                 writes it with escape=none). A key keeps 512 bytes at
+ *                 most, cut between two characters and ended with the
+ *                 mark CUT_MARK, and the record counts the cuts
+ *                 (cut_keys). Up to 7.32.13 a key kept 4095 bytes.
+ *               - the requests name five vhosts. The record keeps the
+ *                 busiest TOP_N, and other_vhosts adds up the rest. Up to
+ *                 7.32.13 it kept every name a Host header invented.
  *             The error log holds the [notice] of a reload and three
  *             [error]: a reload is no fault, so the day has ERRORS errors.
  *             Up to 7.32.13 the notice was one more. Two of the errors are
@@ -53,13 +62,16 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    3
+#define REQUESTS    8
 #define VISITORS    1
 #define ERRORS      3
+#define TOP_N       3                   // as main_report_ready.c sets it
 
 #define EURO        "\xe2\x82\xac"      // a character of three bytes
+#define CUT_MARK    "\xe2\x80\xa6"      // "…", the end of a key that was cut
 #define MAX_SIGNATURE   511             // bytes of a signature, webstats' cap
 #define MAX_SAMPLE      512             // bytes of a sample, webstats' cap
+#define MAX_KEY         512             // bytes of a key, webstats' cap
 
 #define BROWSER     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " \
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -74,9 +86,12 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE int write_file(hgobj gobj, const char *name, const char *content);
+PRIVATE int write_access_log(hgobj gobj);
 PRIVATE int write_error_log(hgobj gobj);
 PRIVATE int ask_report_day(hgobj gobj);
 PRIVATE void check_first_report(hgobj gobj, json_t *kw);
+PRIVATE BOOL is_cut_key(const char *key);
+PRIVATE json_int_t cuts_of(hgobj gobj, json_t *kw, const char *counter);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -147,17 +162,7 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *lines[REQUESTS] = {
-        "203.0.113.1 - - [01/Sep/2026:10:00:00 +0200] \"GET / HTTP/1.1\" 200 123 \"-\" \"Mozilla/5.0\"\n",
-        "203.0.113.2 - - [01/Sep/2026:10:00:01 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" BROWSER "\"\n",
-        "203.0.113.3 - - [01/Sep/2026:10:00:02 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" HEADLESS "\"\n"
-    };
-    char content[4*512] = "";
-    for(int i = 0; i < REQUESTS; i++) {
-        strncat(content, lines[i], sizeof(content) - strlen(content) - 1);
-    }
-    write_file(gobj, "access.log", content);
-
+    write_access_log(gobj);
     write_error_log(gobj);
 
     priv->webstats = gobj_find_service("webstats", TRUE);
@@ -212,6 +217,59 @@ PRIVATE int write_file(hgobj gobj, const char *name, const char *content)
     fputs(content, file);
     fclose(file);
     return 0;
+}
+
+/***************************************************************************
+ *  The access log of the day: REQUESTS requests.
+ *
+ *  - Three of the combined format (no $host, so the vhost "-"): a page,
+ *    and a script fetched by a browser and by a headless browser.
+ *  - Three for a path of 606 bytes, "/long-" and 200 characters of three
+ *    bytes, as nginx writes it with escape=none: two 404 of a.example and
+ *    one 502 of b.example.
+ *  - One page of c.example and one of d.example.
+ *
+ *  So the vhosts are "-" (3 requests), a.example (2) and three names of
+ *  one request: the busiest TOP_N are "-", a.example and b.example, the
+ *  first seen of the three, and two names of 1 request each are the rest.
+ ***************************************************************************/
+PRIVATE int write_access_log(hgobj gobj)
+{
+    gbuffer_t *gbuf = gbuffer_create(8*1024, 64*1024);
+    if(!gbuf) {
+        // Error already logged
+        return -1;
+    }
+
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.1 - - [01/Sep/2026:10:00:00 +0200] \"GET / HTTP/1.1\" 200 123 \"-\" \"Mozilla/5.0\"\n"
+        "203.0.113.2 - - [01/Sep/2026:10:00:01 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" BROWSER "\"\n"
+        "203.0.113.3 - - [01/Sep/2026:10:00:02 +0200] \"GET /app.js HTTP/1.1\" 200 123 \"-\" \"" HEADLESS "\"\n"
+    );
+
+    const char *long_lines[] = {
+        "404 0 \"-\" \"Mozilla/5.0\" \"a.example\"",
+        "404 0 \"-\" \"Mozilla/5.0\" \"a.example\"",
+        "502 0 \"-\" \"Mozilla/5.0\" \"b.example\"",
+        0
+    };
+    for(int l = 0; long_lines[l]; l++) {
+        gbuffer_printf(gbuf, "203.0.113.4 - - [01/Sep/2026:10:00:0%d +0200] \"GET /long-", 3 + l);
+        for(int i = 0; i < 200; i++) {
+            gbuffer_printf(gbuf, "%s", EURO);
+        }
+        gbuffer_printf(gbuf, " HTTP/1.1\" %s\n", long_lines[l]);
+    }
+
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.5 - - [01/Sep/2026:10:00:06 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"c.example\"\n"
+        "203.0.113.5 - - [01/Sep/2026:10:00:07 +0200] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\" \"d.example\"\n"
+    );
+
+    gbuffer_append_char(gbuf, 0);
+    int ret = write_file(gobj, "access.log", gbuffer_cur_rd_pointer(gbuf));
+    GBUFFER_DECREF(gbuf)
+    return ret;
 }
 
 /***************************************************************************
@@ -325,6 +383,81 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     }
 
     /*
+     *  What a visitor writes is bounded: the long path is a key of MAX_KEY
+     *  bytes at most, ended with the mark, and the record counts the cuts.
+     */
+    json_t *jn_first_404 = json_array_get(kw_get_list(gobj, kw, "top`not_found", 0, 0), 0);
+    const char *key_404 = kw_get_str(gobj, jn_first_404, "key", "", 0);
+    if(!is_cut_key(key_404) || kw_get_int(gobj, jn_first_404, "count", 0, 0) != 2) {
+        json_array_append_new(jn_wrong, json_sprintf("the long 404 path: %d bytes, %ld requests, %s",
+            (int)strlen(key_404), (long)kw_get_int(gobj, jn_first_404, "count", 0, 0),
+            is_cut_key(key_404)? "cut" : "not cut"
+        ));
+    }
+    const char *path_5xx = kw_get_str(gobj,
+        json_array_get(kw_get_list(gobj, kw, "server_errors", 0, 0), 0), "path", "", 0
+    );
+    if(!is_cut_key(path_5xx)) {
+        json_array_append_new(jn_wrong, json_sprintf("the path of the 5xx: %d bytes, not cut",
+            (int)strlen(path_5xx)
+        ));
+    }
+    if(cuts_of(gobj, kw, "paths") != 3 || cuts_of(gobj, kw, "not_found") != 2 ||
+            cuts_of(gobj, kw, "server_errors") != 1) {
+        json_array_append_new(jn_wrong, json_sprintf("cut_keys: paths %ld, not_found %ld, server_errors %ld",
+            (long)cuts_of(gobj, kw, "paths"), (long)cuts_of(gobj, kw, "not_found"),
+            (long)cuts_of(gobj, kw, "server_errors")
+        ));
+    }
+
+    /*
+     *  The busiest TOP_N vhosts, and the rest added up: the figures of the
+     *  day add up.
+     */
+    json_t *jn_by_vhost = kw_get_dict(gobj, kw, "by_vhost", 0, 0);
+    if(json_object_size(jn_by_vhost) != TOP_N ||
+            !json_object_get(jn_by_vhost, "-") ||
+            !json_object_get(jn_by_vhost, "a.example") ||
+            !json_object_get(jn_by_vhost, "b.example")) {
+        json_array_append_new(jn_wrong, json_sprintf("by_vhost holds %d names, not '-', a.example, b.example",
+            (int)json_object_size(jn_by_vhost)
+        ));
+    }
+    json_int_t vhost_requests = kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0);
+    const char *host;
+    json_t *jn_vhost;
+    json_object_foreach(jn_by_vhost, host, jn_vhost) {
+        vhost_requests += kw_get_int(gobj, jn_vhost, "requests", 0, 0);
+    }
+    if(kw_get_int(gobj, kw, "other_vhosts`names", 0, 0) != 2 ||
+            kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0) != 2 ||
+            vhost_requests != REQUESTS) {
+        json_array_append_new(jn_wrong, json_sprintf("other_vhosts: %ld names, %ld requests; all vhosts %ld requests",
+            (long)kw_get_int(gobj, kw, "other_vhosts`names", 0, 0),
+            (long)kw_get_int(gobj, kw, "other_vhosts`requests", 0, 0),
+            (long)vhost_requests
+        ));
+    }
+
+    /*
+     *  The top rows, most seen first, TOP_N at most.
+     */
+    json_t *jn_top_paths = kw_get_list(gobj, kw, "top`paths", 0, 0);
+    json_int_t previous = -1;
+    json_array_foreach(jn_top_paths, idx, jn_row) {
+        json_int_t count = kw_get_int(gobj, jn_row, "count", 0, 0);
+        if(previous >= 0 && count > previous) {
+            json_array_append_new(jn_wrong, json_sprintf("top paths out of order at row %d", (int)idx));
+        }
+        previous = count;
+    }
+    if(json_array_size(jn_top_paths) != TOP_N) {
+        json_array_append_new(jn_wrong, json_sprintf("top paths has %d rows, not %d",
+            (int)json_array_size(jn_top_paths), TOP_N
+        ));
+    }
+
+    /*
      *  The mail of the day, as it would be sent.
      */
     json_t *jn_resp = gobj_command(priv->webstats, "preview-report report_date=" DAY, 0, gobj);
@@ -353,6 +486,32 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         );
     }
     JSON_DECREF(jn_wrong)
+}
+
+/***************************************************************************
+ *  A key that webstats cut: MAX_KEY bytes at most, ended with the mark.
+ ***************************************************************************/
+PRIVATE BOOL is_cut_key(const char *key)
+{
+    size_t len = strlen(key);
+    size_t mark = strlen(CUT_MARK);
+
+    return len <= MAX_KEY && len > mark && strcmp(key + len - mark, CUT_MARK) == 0;
+}
+
+/***************************************************************************
+ *  How many keys of a counter the record says were cut.
+ ***************************************************************************/
+PRIVATE json_int_t cuts_of(hgobj gobj, json_t *kw, const char *counter)
+{
+    size_t idx;
+    json_t *jn_entry;
+    json_array_foreach(kw_get_list(gobj, kw, "cut_keys", 0, 0), idx, jn_entry) {
+        if(strcmp(kw_get_str(gobj, jn_entry, "counter", "", 0), counter) == 0) {
+            return kw_get_int(gobj, jn_entry, "cut", 0, 0);
+        }
+    }
+    return 0;
 }
 
 /***************************************************************************

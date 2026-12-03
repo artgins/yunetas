@@ -57,6 +57,8 @@
 
 #define MAX_SERVER_ERRORS   500     // 5xx lines kept whole
 #define MAX_SAMPLE_LEN      512     // of an error line kept as the sample
+#define MAX_KEY_LEN         512     // of a key taken from a line: a path, a referer, an agent
+#define CUT_MARK            "\xE2\x80\xA6"  // U+2026, the ellipsis: the end of a key that was cut
 #define MAX_QUOTES          16      // more than the widest generation needs
 #define WHOIS_MAX_REDIRECTS 3       // RIPE sends one hop to the right registry
 
@@ -137,6 +139,14 @@ typedef struct {
     int hour;
 } ACCESS_LINE;
 
+/*
+ *  A row of top_of(), while the top rows are chosen.
+ */
+typedef struct {
+    const char *key;        // the key in the map, which is not changed meanwhile
+    json_int_t count;
+} TOP_ROW;
+
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
@@ -165,9 +175,10 @@ PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len);
 PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *value, const char *map_name);
 PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *map_name);
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name);
-PRIVATE json_t *top_of(json_t *jn_map, int top_n);
+PRIVATE json_t *top_of(json_t *jn_map, int top_n, const char *count_field);
 PRIVATE json_t *sorted_strings(json_t *jn_list);
 PRIVATE void note_truncated(hgobj gobj, const char *map_name);
+PRIVATE void note_cut(hgobj gobj, const char *map_name);
 PRIVATE json_t *new_latency(void);
 PRIVATE void add_latency(json_t *jn_latency, double seconds);
 PRIVATE json_t *latency_percentiles(json_t *jn_latency);
@@ -1372,6 +1383,33 @@ PRIVATE void note_truncated(hgobj gobj, const char *map_name)
 }
 
 /***************************************************************************
+ *  Note that a value of a counter was cut to its cap (copy_slice()).
+ *  The key itself ends with CUT_MARK, so a table that shows it shows the
+ *  cut; this tells how many values of each counter were cut.
+ ***************************************************************************/
+PRIVATE void note_cut(hgobj gobj, const char *map_name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_cut_keys = kw_get_list(gobj, priv->jn_report, "cut_keys", 0, KW_REQUIRED);
+
+    size_t idx;
+    json_t *jn_entry;
+    json_array_foreach(jn_cut_keys, idx, jn_entry) {
+        if(strcmp(kw_get_str(gobj, jn_entry, "counter", "", 0), map_name)==0) {
+            json_int_t cut = kw_get_int(gobj, jn_entry, "cut", 0, 0);
+            json_object_set_new(jn_entry, "cut", json_integer(cut+1));
+            return;
+        }
+    }
+
+    json_array_append_new(jn_cut_keys, json_pack("{s:s, s:I}",
+        "counter", map_name,
+        "cut", (json_int_t)1
+    ));
+}
+
+/***************************************************************************
  *  The bytes of the UTF-8 character whose first byte is `c`. A line of a
  *  log reaches here as UTF-8 (C_LOG_READER makes it so), so the first byte
  *  says how many follow.
@@ -1391,25 +1429,32 @@ PRIVATE size_t utf8_char_len(unsigned char c)
 }
 
 /***************************************************************************
- *  Copy a piece of a log line into bf, cut on a character boundary when it
- *  does not fit. Return TRUE when it was cut.
+ *  Copy a piece of a log line into bf. One that does not fit is cut on a
+ *  character boundary and ends with CUT_MARK, all of it in bf. Return TRUE
+ *  when it was cut.
  *
  *  A cut in the middle of a character is no UTF-8, and jansson refuses a
  *  key or a string that is no UTF-8. The error log is written without
  *  escaping, so a path there is text in any script.
+ *
+ *  The size of bf is the cap of what a visitor writes into the record: a
+ *  key is kept for the whole run, and the top keys for keep_days.
  ***************************************************************************/
 PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len)
 {
-    BOOL cut = FALSE;
-
-    if(len >= bfsize) {
-        len = (size_t)utf8_prefix_len(s, (int)(bfsize - 1));
-        cut = TRUE;
+    if(len < bfsize) {
+        memcpy(bf, s, len);
+        bf[len] = 0;
+        return FALSE;
     }
-    memcpy(bf, s, len);
-    bf[len] = 0;
 
-    return cut;
+    size_t mark = sizeof(CUT_MARK) - 1;
+    size_t keep = (size_t)utf8_prefix_len(s, (int)(bfsize - 1 - mark));
+    memcpy(bf, s, keep);
+    memcpy(bf + keep, CUT_MARK, mark);
+    bf[keep + mark] = 0;
+
+    return TRUE;
 }
 
 /***************************************************************************
@@ -1468,44 +1513,44 @@ PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *m
 
 /***************************************************************************
  *  Same, for a key that is a slice of the line and has no terminator.
+ *
+ *  The key keeps MAX_KEY_LEN bytes at most. A map holds up to
+ *  max_distinct_keys keys, and the visitor chooses the path, the referer
+ *  and the agent: up to 7.32.13 a key kept 4095 bytes.
  ***************************************************************************/
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name)
 {
-    char bf[PATH_MAX];
+    char bf[MAX_KEY_LEN + 1];
 
-    copy_slice(bf, sizeof(bf), key, len);
+    if(copy_slice(bf, sizeof(bf), key, len)) {
+        note_cut(gobj, map_name);
+    }
 
     return count_key(gobj, jn_map, bf, map_name);
 }
 
 /***************************************************************************
- *  The top rows of a counter map, most seen first.
+ *  The top rows of a map, most seen first: [{"key", "count"}, ...].
+ *
+ *  The count of a key is its value, or the `count_field` of its value when
+ *  the value is an object (a signature, a vhost).
+ *
+ *  The top_n are chosen in one pass that holds top_n rows. The map of a
+ *  day under attack holds max_distinct_keys keys, and up to 7.32.13 a copy
+ *  of every key was made and sorted to keep 20 of them. A tie keeps the
+ *  key seen first.
  ***************************************************************************/
-PRIVATE int cmp_by_count(const void *a, const void *b)
-{
-    json_int_t ca = json_integer_value(json_object_get(*(json_t * const *)a, "count"));
-    json_int_t cb = json_integer_value(json_object_get(*(json_t * const *)b, "count"));
-
-    if(ca < cb) {
-        return 1;
-    }
-    if(ca > cb) {
-        return -1;
-    }
-
-    return 0;
-}
-
-PRIVATE json_t *top_of(json_t *jn_map, int top_n)
+PRIVATE json_t *top_of(json_t *jn_map, int top_n, const char *count_field)
 {
     json_t *jn_top = json_array();
 
     size_t size = json_object_size(jn_map);
-    if(size == 0) {
+    if(size == 0 || top_n <= 0) {
         return jn_top;
     }
 
-    json_t **rows = gbmem_malloc(size * sizeof(json_t *));
+    size_t room = (size_t)top_n < size? (size_t)top_n : size;
+    TOP_ROW *rows = gbmem_malloc(room * sizeof(TOP_ROW));
     if(!rows) {
         // Error already logged
         return jn_top;
@@ -1515,20 +1560,35 @@ PRIVATE json_t *top_of(json_t *jn_map, int top_n)
     const char *key;
     json_t *jn_value;
     json_object_foreach(jn_map, key, jn_value) {
-        rows[n++] = json_pack("{s:s, s:I}",
-            "key", key,
-            "count", (json_int_t)json_integer_value(jn_value)
-        );
+        json_int_t count = count_field?
+            json_integer_value(json_object_get(jn_value, count_field)) :
+            json_integer_value(jn_value);
+
+        if(n == room && count <= rows[n-1].count) {
+            continue;
+        }
+
+        /*
+         *  In after every row that counts as much or more. When the rows
+         *  are full, the last one gives up its place.
+         */
+        size_t i = (n < room)? n : n-1;
+        while(i > 0 && rows[i-1].count < count) {
+            rows[i] = rows[i-1];
+            i--;
+        }
+        rows[i].key = key;
+        rows[i].count = count;
+        if(n < room) {
+            n++;
+        }
     }
 
-    qsort(rows, n, sizeof(json_t *), cmp_by_count);
-
     for(size_t i=0; i<n; i++) {
-        if(i < (size_t)top_n) {
-            json_array_append_new(jn_top, rows[i]);
-        } else {
-            json_decref(rows[i]);
-        }
+        json_array_append_new(jn_top, json_pack("{s:s, s:I}",
+            "key", rows[i].key,
+            "count", rows[i].count
+        ));
     }
 
     GBMEM_FREE(rows)
@@ -1851,7 +1911,9 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
     }
 
     char host[NAME_MAX];
-    copy_slice(host, sizeof(host), al.host? al.host:"", al.host_len);
+    if(copy_slice(host, sizeof(host), al.host? al.host:"", al.host_len)) {
+        note_cut(gobj, "by_vhost");     // no DNS name is that long: an invented Host
+    }
     if(empty_string(host)) {
         snprintf(host, sizeof(host), "%s", "-");    // before the $host generation
     }
@@ -1931,7 +1993,9 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
      *  of a node are the suite talking to itself.
      */
     char client[NAME_MAX];
-    copy_slice(client, sizeof(client), al.client, al.client_len);
+    if(copy_slice(client, sizeof(client), al.client, al.client_len)) {
+        note_cut(gobj, "clients");
+    }
 
     BOOL internal = FALSE;
     size_t idx;
@@ -2008,15 +2072,21 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
     if(al.status >= 500 && al.status < 600) {
         json_t *jn_server_errors = kw_get_list(gobj, priv->jn_report, "server_errors", 0, KW_REQUIRED);
         if(json_array_size(jn_server_errors) < MAX_SERVER_ERRORS) {
+            /*
+             *  The path is the visitor's, and the record keeps it for
+             *  keep_days: up to 7.32.13 it was kept whole.
+             */
+            char path_5xx[MAX_KEY_LEN + 1];
+            if(copy_slice(path_5xx, sizeof(path_5xx), al.path, al.path_len)) {
+                note_cut(gobj, "server_errors");
+            }
             json_array_append_new(jn_server_errors, json_pack("{s:s, s:s, s:I, s:s, s:i}",
                 "host", host,
                 "client", client,
                 "status", al.status,
-                "path", "",
+                "path", path_5xx,
                 "hour", al.hour
             ));
-            json_t *jn_last = json_array_get(jn_server_errors, json_array_size(jn_server_errors)-1);
-            json_object_set_new(jn_last, "path", json_stringn(al.path, al.path_len));
         } else {
             note_truncated(gobj, "server_errors");
         }
@@ -2863,30 +2933,40 @@ PRIVATE void close_report(hgobj gobj)
     json_object_set_new(priv->jn_report, "stalled_rotations", check_log_rotation(gobj));
 
     json_t *jn_top = kw_get_dict(gobj, priv->jn_report, "top", 0, KW_REQUIRED);
-    json_object_set_new(jn_top, "paths", top_of(priv->jn_paths, priv->top_n));
-    json_object_set_new(jn_top, "not_found", top_of(priv->jn_not_found, priv->top_n));
-    json_object_set_new(jn_top, "referrers", top_of(priv->jn_referrers, priv->top_n));
-    json_object_set_new(jn_top, "agents", top_of(priv->jn_agents, priv->top_n));
-    json_object_set_new(jn_top, "clients", top_of(priv->jn_clients, priv->top_n));
+    json_object_set_new(jn_top, "paths", top_of(priv->jn_paths, priv->top_n, NULL));
+    json_object_set_new(jn_top, "not_found", top_of(priv->jn_not_found, priv->top_n, NULL));
+    json_object_set_new(jn_top, "referrers", top_of(priv->jn_referrers, priv->top_n, NULL));
+    json_object_set_new(jn_top, "agents", top_of(priv->jn_agents, priv->top_n, NULL));
+    json_object_set_new(jn_top, "clients", top_of(priv->jn_clients, priv->top_n, NULL));
 
     json_t *jn_probes = kw_get_dict(gobj, priv->jn_report, "probes", 0, KW_REQUIRED);
     json_object_set_new(jn_probes, "clients",
         json_integer((json_int_t)json_object_size(priv->jn_probe_clients))
     );
     json_object_set_new(jn_probes, "top_patterns",
-        top_of(priv->jn_probe_patterns, priv->top_n)
+        top_of(priv->jn_probe_patterns, priv->top_n, NULL)
     );
     json_object_set_new(jn_probes, "top_clients",
-        top_of(priv->jn_probe_clients, priv->top_n)
+        top_of(priv->jn_probe_clients, priv->top_n, NULL)
     );
 
     /*
-     *  Per vhost, with the percentiles read off its own histogram.
+     *  Per vhost: the busiest top_n, with the percentiles read off each
+     *  histogram, and the rest added up in other_vhosts, so the figures of
+     *  the day still add up. A name is the Host header, so anybody can
+     *  invent one, and the record is kept for keep_days and read again by
+     *  every run: up to 7.32.13 it held every name.
      */
     json_t *jn_by_vhost = json_object();
-    const char *host;
-    json_t *jn_vhost;
-    json_object_foreach(priv->jn_vhosts, host, jn_vhost) {
+    json_t *jn_ranked = top_of(priv->jn_vhosts, priv->top_n, "requests");
+    size_t idx;
+    json_t *jn_row;
+    json_array_foreach(jn_ranked, idx, jn_row) {
+        const char *host = kw_get_str(gobj, jn_row, "key", "", 0);
+        json_t *jn_vhost = json_object_get(priv->jn_vhosts, host);
+        if(!jn_vhost) {
+            continue;
+        }
         json_t *jn_latency = json_object_get(jn_vhost, "latency");
         json_object_set_new(jn_vhost, "latency_summary", latency_percentiles(jn_latency));
 
@@ -2898,7 +2978,37 @@ PRIVATE void close_report(hgobj gobj)
 
         json_object_set(jn_by_vhost, host, jn_vhost);
     }
+    JSON_DECREF(jn_ranked)
+
+    json_int_t other_names = 0;
+    json_int_t other_requests = 0;
+    json_int_t other_bytes = 0;
+    json_t *jn_other_status = json_object();
+    const char *host;
+    json_t *jn_vhost;
+    json_object_foreach(priv->jn_vhosts, host, jn_vhost) {
+        if(json_object_get(jn_by_vhost, host)) {
+            continue;
+        }
+        other_names++;
+        other_requests += json_integer_value(json_object_get(jn_vhost, "requests"));
+        other_bytes += json_integer_value(json_object_get(jn_vhost, "bytes"));
+        const char *klass;
+        json_t *jn_count;
+        json_object_foreach(json_object_get(jn_vhost, "status"), klass, jn_count) {
+            json_object_set_new(jn_other_status, klass, json_integer(
+                json_integer_value(json_object_get(jn_other_status, klass)) +
+                json_integer_value(jn_count)
+            ));
+        }
+    }
     json_object_set_new(priv->jn_report, "by_vhost", jn_by_vhost);
+    json_object_set_new(priv->jn_report, "other_vhosts", json_pack("{s:I, s:I, s:I, s:o}",
+        "names", other_names,
+        "requests", other_requests,
+        "bytes", other_bytes,
+        "status", jn_other_status
+    ));
 
     json_object_set_new(priv->jn_report, "latency_summary",
         latency_percentiles(kw_get_dict(gobj, priv->jn_report, "latency", 0, KW_REQUIRED))
@@ -2908,19 +3018,9 @@ PRIVATE void close_report(hgobj gobj)
      *  Error signatures, most seen first. The sample is one whole line, so
      *  the reader sees the real thing and not only the shape of it.
      */
-    json_t *jn_counts = json_object();
-    const char *signature;
-    json_t *jn_signature;
-    json_object_foreach(priv->jn_signatures, signature, jn_signature) {
-        json_object_set(jn_counts, signature, json_object_get(jn_signature, "count"));
-    }
-
-    json_t *jn_ranked = top_of(jn_counts, priv->top_n);
-    JSON_DECREF(jn_counts)
+    jn_ranked = top_of(priv->jn_signatures, priv->top_n, "count");
 
     json_t *jn_by_signature = json_array();
-    size_t idx;
-    json_t *jn_row;
     json_array_foreach(jn_ranked, idx, jn_row) {
         const char *key = kw_get_str(gobj, jn_row, "key", "", 0);
         json_t *jn_detail = json_object_get(priv->jn_signatures, key);
@@ -3734,13 +3834,14 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     priv->jn_files = build_file_list(gobj);
 
     JSON_DECREF(priv->jn_report)
-    priv->jn_report = json_pack("{s:s, s:i, s:s, s:I, s:[], s:[], s:[], s:[], s:{}}",
+    priv->jn_report = json_pack("{s:s, s:i, s:s, s:I, s:[], s:[], s:[], s:[], s:[], s:{}}",
         "date", date,
-        "version", 3,
+        "version", 4,
         "node", get_hostname(),
         "generated_at", (json_int_t)time(NULL),
         "sources",
         "truncated",
+        "cut_keys",
         "stalled_rotations",
         "server_errors",
         "top"
@@ -4655,25 +4756,20 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
          *  request each, and the vhosts that matter were scattered among
          *  them.
          */
-        json_t *jn_order = json_object();
-        const char *host;
-        json_t *jn_vhost;
-        json_object_foreach(by_vhost, host, jn_vhost) {
-            json_object_set(jn_order, host, json_object_get(jn_vhost, "requests"));
-        }
-        json_t *jn_ranked = top_of(jn_order, priv_top_n);
-        JSON_DECREF(jn_order)
+        json_t *jn_ranked = top_of(by_vhost, priv_top_n, "requests");
 
         char vp95[32];
         char vbytes[32];
         size_t shown = 0;
+        json_int_t shown_requests = 0;
         json_t *jn_rank;
         json_array_foreach(jn_ranked, shown, jn_rank) {
-            host = json_string_value(json_object_get(jn_rank, "key"));
-            jn_vhost = json_object_get(by_vhost, host);
+            const char *host = json_string_value(json_object_get(jn_rank, "key"));
+            json_t *jn_vhost = json_object_get(by_vhost, host);
             if(!jn_vhost) {
                 continue;
             }
+            shown_requests += json_integer_value(json_object_get(jn_vhost, "requests"));
             json_t *vstatus = json_object_get(jn_vhost, "status");
             json_t *vsummary = json_object_get(jn_vhost, "latency_summary");
             gbuffer_printf(gbuf,
@@ -4703,13 +4799,27 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
         }
         gbuffer_printf(gbuf, "%s", "</table>");
 
-        size_t total_vhosts = json_object_size(by_vhost);
-        if(total_vhosts > json_array_size(jn_ranked)) {
+        /*
+         *  The rest: the names of the record that are not shown (a record
+         *  of version 3 or older keeps every name), and the ones a newer
+         *  record adds up in other_vhosts.
+         */
+        json_t *jn_other = json_object_get(report, "other_vhosts");
+        json_int_t more = (json_int_t)(json_object_size(by_vhost) - json_array_size(jn_ranked)) +
+            json_integer_value(json_object_get(jn_other, "names"));
+        json_int_t more_requests = json_integer_value(json_object_get(jn_other, "requests")) -
+            shown_requests;
+        const char *vkey;
+        json_t *jn_v;
+        json_object_foreach(by_vhost, vkey, jn_v) {
+            more_requests += json_integer_value(json_object_get(jn_v, "requests"));
+        }
+        if(more > 0) {
             gbuffer_printf(gbuf,
                 "<div style=\"font-size:11px;color:#777;margin-top:4px\">"
-                "%d more names answered, each with less traffic. The whole list "
-                "is in the record.</div>",
-                (int)(total_vhosts - json_array_size(jn_ranked))
+                "%lld more names answered, with %lld requests in all. A name is "
+                "the Host header, which anybody can invent.</div>",
+                (long long)more, (long long)more_requests
             );
         }
         JSON_DECREF(jn_ranked)

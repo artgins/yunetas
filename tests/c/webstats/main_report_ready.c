@@ -72,6 +72,7 @@ PRIVATE char variable_config[]= "\
                 'fail2ban_log_path': '',                            \n\
                 'whois_enabled': false,                             \n\
                 'send_email': false,                                \n\
+                'top_n': 3,                                         \n\
                 'tranger_path': '"BASE"/store'                      \n\
             }                                                       \n\
         },                                                          \n\

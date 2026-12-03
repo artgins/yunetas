@@ -265,8 +265,8 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `email_to` | str | — | destination |
 | `email_from` | str | — | sender. `"(^^__hostname__^^)@domain"` names the node. Empty leaves it to the email service |
 | `email_service` | str | `emailsender` | service that sends |
-| `top_n` | int | 20 | rows in each top table |
-| `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3) |
+| `top_n` | int | 20 | rows in each top table, and the vhosts that the record keeps (§7.1) |
+| `max_distinct_keys` | int | 200000 | cap for each counter map (§8.3). A key keeps 512 bytes at most |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
 | `probe_patterns` | list | mirrors the fail2ban filter | what counts as a probe |
 | `internal_networks` | list | — | prefixes not counted as clients |
@@ -349,9 +349,13 @@ table shows the suite talking to itself.
   is not a site with visitors. It is a name that somebody scans.
   Byte counts print in KB/MB/GB. On `145695002`, the reader has to count the
   digits.
-  The mail shows the busiest `top_n` and tells how many more answered. The name
-  is the Host header, so anybody can invent one. The first mail from a staging
-  node listed 52 rows, and half of them were forged names with one request each.
+  The record keeps the busiest `top_n` vhosts. `other_vhosts` adds up the
+  rest: how many names, their requests, bytes, and status classes. Thus the
+  figures of the day still add up. The mail shows the same rows, and tells how
+  many more names answered. The name is the Host header, so anybody can invent
+  one. The first mail from a staging node listed 52 rows, and half of them
+  were forged names with one request each. Up to 7.32.13, the record kept
+  every name for 400 days, and every run read it again.
   The yuno counts distinct clients one time, globally, and not for each vhost.
   A set of addresses for each name multiplies the worst case by the number of
   vhosts, and the number that people read is the total.
@@ -610,7 +614,7 @@ no information.
 A day with no history says `days_of_history: 0`, and does not compare with
 zero. Compared with zero, the first morning reads as *everything doubled*.
 
-### 8.1 Record shape (version 3)
+### 8.1 Record shape (version 4)
 
 ```json
 {
@@ -627,6 +631,7 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "by_hour": [0],
     "by_vhost": {"doc.yuneta.io": {"requests": 0, "bytes": 0, "status": {},
                                    "latency": {}, "latency_summary": {}}},
+    "other_vhosts": {"names": 2, "requests": 2, "bytes": 20, "status": {"2xx": 2}},
     "latency": {"count": 0, "sum": 0.0, "max": 0.0, "buckets": [0]},
     "latency_summary": {"avg": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0},
     "top": {"paths": [], "not_found": [], "referrers": [], "agents": [],
@@ -644,7 +649,8 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "errors": {"total": 0, "distinct": 0, "by_signature": [
         {"signature": "", "count": 0, "first": "", "last": "", "sample": ""}
     ]},
-    "truncated": [{"counter": "paths", "dropped": 0}]
+    "truncated": [{"counter": "paths", "dropped": 0}],
+    "cut_keys": [{"counter": "not_found", "cut": 2}]
 }
 ```
 
@@ -652,7 +658,9 @@ Every `top` row is `{"key": …, "count": …}`. The first `whois_rows` rows of
 `top.clients` and `probes.top_clients` also carry `whois` (§7.3), unless the
 address is private. Every row of those two tables carries `banned` when the
 yuno read the log of fail2ban (§7.4). Version 2 added `whois`. Version 3 added
-`banned` and `fail2ban`. An older record is the same without them. `latency`
+`banned` and `fail2ban`. Version 4 keeps only the busiest `top_n` vhosts in
+`by_vhost`, and added `other_vhosts` and `cut_keys`. An older record is the
+same without them. `latency`
 keeps the raw buckets, so that two days can be added. `latency_summary` is what
 a reader looks at. `sources[].lines` is what the file holds, `kept` is what
 fell inside the day, and `unparsed` is what the parser did not understand. A
@@ -671,6 +679,8 @@ version that it does not know says so. It does not guess.
   quiet day.
 - `truncated` lists every cap that the yuno hit, with the counter and the
   number of keys dropped. A cap that is not reported reads as full coverage.
+- `cut_keys` tells, for each counter, how many values the yuno cut to the
+  length cap of a key (§8.3).
 
 ### 8.3 Caps
 
@@ -679,6 +689,24 @@ a very large number of distinct paths. With an unbounded map, the report
 generator becomes the incident. When a map reaches the cap, it stops accepting
 new keys and continues to count the ones that it has. It also adds an entry to
 `truncated`.
+
+The visitor also chooses how long a key is. Thus a key keeps 512 bytes at
+most: a path, a referer, a user agent, and the path of a 5xx in
+`server_errors`. A vhost name and a client keep 254 bytes. The yuno cuts a
+longer value between two characters and ends it with `…` (U+2026), so a table
+that shows the key also shows the cut. `cut_keys` counts the cut values of
+each counter. For example, two requests for a path of 606 bytes give:
+
+```json
+"top": {"not_found": [{"key": "<the first 507 bytes of the path>…", "count": 2}]},
+"cut_keys": [{"counter": "not_found", "cut": 2}]
+```
+
+The key is 510 bytes: the path up to the last whole character that fits,
+and the mark. Up to 7.32.13, a key kept 4095 bytes. With 200000 keys in each
+map, a day of long paths and user agents held gigabytes in the run. To choose
+the top rows, the yuno also made a copy of every key, and sorted all of them.
+Now it keeps only the `top_n` rows while it reads the map one time.
 
 ## 9. The report
 
