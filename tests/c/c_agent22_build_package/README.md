@@ -89,7 +89,10 @@ node is a development machine (`"Agent22.development_machine": true`).
    after the checkout leaves it. The next job ends `done`, and `sub` is at
    the commit of the tag. Up to 7.32.13 that job stopped with `dirty-tree`.
    A changed file in `sub` stops the job with `dirty-tree` at step 1, and
-   so does a new file (`sub: ? stray` in the log).
+   so does a new file (`sub: ? stray` in the log). A stash in the tree and
+   in `sub`, with `status.showStash` in the git configuration of the job,
+   is no change: `git status --porcelain=v2` writes `# stash 1`, and the
+   job ends `done`.
 
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for

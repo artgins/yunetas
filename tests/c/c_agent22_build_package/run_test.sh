@@ -40,7 +40,9 @@
 #        checkout) is no change: the job ends done, with the submodule at
 #        the commit of the tag. A changed file, or a new one, inside the
 #        submodule is dirty-tree, at step 1, with the path of the
-#        submodule in the log.
+#        submodule in the log. A stash is no change either, also when
+#        git status writes it (status.showStash, "# stash 1"): the job
+#        ends done.
 #     4. The refusals of read-built-package carry their reason
 #        (not-a-package, bad-parameter). An operator with the role
 #        agent22-read-built-packages has no permission to build-package
@@ -270,6 +272,11 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "$WAIT_JOB" \
     'DATA build-package-status lines=24' \
     "SH rm $SRC/sub/stray" \
+    "SH git config --file /yuneta/.gitconfig status.showStash true && echo stashed >> $SRC/kernel/README && git -C $SRC -c user.name=t -c user.email=t@t stash -q && echo stashed >> $SRC/sub/README && git -C $SRC/sub -c user.name=t -c user.email=t@t stash -q" \
+    "DATA build-package tag=$TAG_NEXT jobs=14" \
+    "$WAIT_JOB" \
+    'DATA build-package-status lines=25' \
+    "SH git -C $SRC stash drop -q && git -C $SRC/sub stash drop -q && git config --file /yuneta/.gitconfig --unset status.showStash" \
     "SH echo CONFIG_DEBUG_TRACK_MEMORY=y >> $SRC/.config" \
     "DATA build-package tag=$TAG_NEXT jobs=7" \
     "$WAIT_JOB" \
@@ -397,6 +404,9 @@ ended "build-package-status lines=23" failed dirty-tree 1
 data_has "build-package-status lines=23" "any(l.startswith('sub: ') and l.endswith(' README') for l in d['log'])"
 ended "build-package-status lines=24" failed dirty-tree 1
 data_has "build-package-status lines=24" "any(l == 'sub: ? stray' for l in d['log'])"
+data_has "build-package-status lines=25" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG'"
+grep -F "SH 'git -C $SRC stash drop" "$OUT" | grep -q ": exit 0$" ||
+    fail "the job of lines=25 did not run with a stash in the tree and in sub"
 ended "build-package-status lines=15" failed config-not-release 3
 ended "build-package-status lines=16" failed step-failed 5
 data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 2"

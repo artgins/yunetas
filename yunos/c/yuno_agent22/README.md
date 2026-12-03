@@ -42,7 +42,9 @@ with no limit of time: there, and in each step, git stops a transfer that
 moves less than 1000 bytes per second for 120 seconds, and pip keeps its own
 limit (it stops a read that waits more than 15 seconds). A submodule that only points at another
 commit (a job stopped in its `git` step leaves that) does not stop the next
-job with `dirty-tree`: the job moves it to the commit of the tag.
+job with `dirty-tree`: the job moves it to the commit of the tag. A stash
+does not stop it either, also when `status.showStash` makes `git status`
+write it (`# stash 1`).
 `build-package-status` says how it goes. Their permission is
 `build-packages`. A node marked as a development machine
 (`"Agent22.development_machine": true` in the json file of `agent22`) gives

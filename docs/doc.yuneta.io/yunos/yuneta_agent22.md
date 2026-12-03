@@ -586,6 +586,16 @@ submodule. For example, `sub: ? stray` is a new file `stray` in the
 submodule `sub`. Up to 7.32.13 a submodule at another commit stopped every
 next job with `dirty-tree`, until a person came to the node.
 
+A stash is not a change. When the git configuration of the node sets
+`status.showStash`, `git status --porcelain=v2` writes a header line for the
+stash, and step 1 does not count it. For example, with this setting and one
+stash in the tree, `git status --porcelain=v2` writes `# stash 1`, and the
+job goes on to step 2:
+
+```bash
+git config --global status.showStash true
+```
+
 The tag that the job builds is the version that the node runs after its
 next restart. The build writes the agents in `/yuneta/agent`, and the
 external libraries of the tag install their web server (nginx, openresty)

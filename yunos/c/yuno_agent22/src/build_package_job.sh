@@ -178,14 +178,16 @@ net() {            # what it is (for the log), then the command: a network step
 #   prefix of its paths in the log), one line of git status --porcelain=v2
 #   each. The line of a submodule with nothing staged (".M", "S...") is not
 #   one: its commit is what step 2 moves, and its files are read in the
-#   submodule itself
+#   submodule itself. A header line ("# ...") is not one either: with
+#   status.showStash git writes "# stash N", and a stash changes nothing
+#   in the tree
 tree_changes() {   # directory, prefix
     local status
     if ! status=$(git -C "$1" status --porcelain=v2); then
         return 1
     fi
     printf '%s\n' "$status" |
-        awk -v prefix="$2" 'NF && !($1 ~ /^[12]$/ && $2 == ".M" && $3 ~ /^S/) {print prefix $0}'
+        awk -v prefix="$2" 'NF && $1 != "#" && !($1 ~ /^[12]$/ && $2 == ".M" && $3 ~ /^S/) {print prefix $0}'
 }
 
 trap 'fail stopped "the job got a signal: it was stopped" 143' TERM INT HUP
