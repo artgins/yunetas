@@ -30,6 +30,7 @@
           in the bytes of the packet that follow, and accept a string that
           jansson refuses. It now refuses every truncated sequence, for
           every string of a packet (topics, filters, client ids).
+          Test: `c_mqtt/truncated_utf8`.
       A property whose string jansson refuses is a malformed packet
       (WARNING *"Mqtt property with a string that is no json string"*).
       And `mqtt_write_string()` writes a NULL as an empty string, with an
