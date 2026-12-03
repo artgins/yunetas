@@ -751,7 +751,15 @@ PRIVATE int on_read_cb(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
- *
+ *  Not used, on purpose (since 2025-09-26): a ^C, ^Z or ^\ written to the
+ *  master is a signal already, sent by the line discipline (ISIG) to the
+ *  foreground process group of the terminal, and a program in raw mode (an
+ *  editor) wants the byte, which this took away to killpg() instead.
+ *  Nor is a killpg() missing at the close: the close kills the child, as
+ *  the C_PTY before v7 did, and when that session leader dies the kernel
+ *  sends SIGHUP to the foreground group of its terminal. What the shell
+ *  runs in the background is in groups of its own: it lives on (as nohup
+ *  asks), and a killpg() of the child's group would not reach it either.
  ***************************************************************************/
 // PRIVATE int tty_send_signal(hgobj gobj, int sig)
 // {
