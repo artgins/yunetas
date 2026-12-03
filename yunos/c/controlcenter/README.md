@@ -256,7 +256,11 @@ each stream of an agent that it relays, to a web client or to a link. The
 value is the node uuid (`id`) and the `host` of the identity card of the
 session of that agent, as `list-agents` shows them. The control center writes
 the key over any value that the agent wrote there. A client that sends
-requests to several nodes reads this key to know which node gave an answer:
+requests to several nodes asks each node by its uuid, and compares `id` with
+that uuid to know which node gave an answer. The `host` is for information
+only: it is what the agent writes in its own identity card, and two agents
+can give the same hostname. So never compare `host`. An answer looks as
+follows:
 
 ```json
 {

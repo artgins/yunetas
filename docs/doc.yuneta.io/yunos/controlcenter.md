@@ -1002,11 +1002,14 @@ two keys, from the identity card of the session of that agent:
 
 | Key | Value |
 |-----|-------|
-| `id` | The node uuid (`identity_card.id`), the uuid that `list-agents` shows. |
-| `host` | The hostname of the card, the one that `list-agents` shows. |
+| `id` | The node uuid (`identity_card.id`), the uuid that `list-agents` shows. Only this key tells which node answered. |
+| `host` | The hostname of the card, the one that `list-agents` shows. It is for information only, for a log or a view. |
 
 The control center writes the key over any value that the agent wrote there.
-The answer of a `command-agent agent_id=web-01 cmd2agent="list-yunos"`
+The `host` is what the agent writes in its own identity card, and two agents
+can give the same hostname. So never compare `host` to know which node
+answered. The answer of a
+`command-agent agent_id=6f1c2e4a-2b7d-4c1e-9a3f-5d8e7c6b4a21 cmd2agent="list-yunos"`
 reaches the client as follows:
 
 ```json
@@ -1027,9 +1030,11 @@ reaches the client as follows:
 }
 ```
 
-A client that sends requests to several nodes compares `cc_answered_by.id`
-with the uuid of the node that it asked. Then it takes the answer, or drops
-it. A client in C reads it in the kw of the event that it gets:
+A client that sends requests to several nodes asks each node by its uuid
+(`agent_id=<uuid>`). It compares `cc_answered_by.id` with that uuid, then it
+takes the answer, or drops it. A client that knows a node by its hostname
+gets the uuid of the node from `list-agents` first. A client in C reads the
+key in the kw of the event that it gets:
 
 ```C
 json_t *by = json_object_get(json_object_get(kw, "__md_iev__"), "cc_answered_by");
