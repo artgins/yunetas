@@ -39,11 +39,11 @@
  *                 overflowed the reader's buffer (ERRORs) and the lines
  *                 after it in its chunk were lost, and the error line was
  *                 dropped with no word.
- *             The error log holds the [notice] of a reload and four
- *             [error]: a reload is no fault, so the day has ERRORS errors.
- *             Up to 7.32.13 the notice was one more. Three of the errors
+ *             The error log holds the [notice] of a reload and six
+ *             errors: a reload is no fault, so the day has ERRORS errors.
+ *             Up to 7.32.13 the notice was one more. Five of the errors
  *             are written by nginx without escaping, as a visitor asks for
- *             them (the third one is the line that is not UTF-8, above):
+ *             them (one is the line that is not UTF-8, above):
  *               - a long path of characters of three bytes. Its signature
  *                 (511 bytes) and its sample (512 bytes) end inside a
  *                 character. Up to 7.32.13 jansson refused the signature
@@ -54,7 +54,14 @@
  *                 signature, escaped for the mail, is cut inside a
  *                 character. Up to 7.32.13 the mail was no UTF-8: it was
  *                 not sent, and preview-report answered no body.
- *             Each signature must be in the day with its sample, and
+ *               - a path with a newline (%0A), which splits its line in
+ *                 two: the visitor writes the second one, a date of the
+ *                 day and characters of three bytes where the time goes.
+ *                 It is an error with no time, and it has its signature.
+ *                 Up to 7.32.13 the time was taken from byte 11, inside a
+ *                 character: no signature, and an ERROR for the line.
+ *             Each error must have its signature (the top TOP_N rows,
+ *             each with its sample and a time or none), and
  *             preview-report must answer the body.
  *          2) The access log is emptied (as when the day has rotated
  *             away) and report-day DAY runs again: it reads nothing, keeps
@@ -86,7 +93,7 @@
 #define REQUESTS    15
 #define VISITORS    1
 #define CLIENTS     7                   // the addresses not internal, of lines not skipped
-#define ERRORS      4
+#define ERRORS      6
 #define TOP_N       4                   // as main_report_ready.c sets it
 #define MAX_VHOSTS  5                   // as main_report_ready.c sets it
 
@@ -118,6 +125,7 @@ PRIVATE int write_error_log(hgobj gobj);
 PRIVATE int ask_report_day(hgobj gobj);
 PRIVATE void check_first_report(hgobj gobj, json_t *kw);
 PRIVATE BOOL is_cut_key(const char *key);
+PRIVATE BOOL is_time_or_empty(const char *at);
 PRIVATE json_int_t cuts_of(hgobj gobj, json_t *kw, const char *counter);
 
 /***************************************************************************
@@ -343,7 +351,7 @@ PRIVATE int write_access_log(hgobj gobj)
 }
 
 /***************************************************************************
- *  The error log of the day: a reload, and the three errors.
+ *  The error log of the day: a reload, and the six errors.
  *
  *  nginx writes the error log as it is, with no escaping: the path of a
  *  request for "/x%E2%82%AC..." is written as text of three-byte
@@ -403,6 +411,22 @@ PRIVATE int write_error_log(hgobj gobj)
         "request: \"GET /%C0%AE%C0%AE/etc/passwd HTTP/1.1\", host: \"example.com\"\n"
     );
 
+    /*
+     *  A request with a newline (%0A) in its path splits its error line in
+     *  two, and the visitor writes the second one: a date of the day, then
+     *  text of three-byte characters where the time goes. Byte 11 is inside
+     *  a character. Up to 7.32.13 the time was taken from there: no UTF-8,
+     *  so the signature was not built, with an ERROR of 512 bytes of the
+     *  line for each such request.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "2026/09/01 10:00:05 [error] 1234#1234: *9 open() \"/srv/www/x\n"
+        "2026/09/01" EURO ":" EURO EURO EURO "\" failed (2: No such file or directory), "
+        "client: 203.0.113.6, server: example.com, "
+        "request: \"GET /x%0A2026/09/01%E2%82%AC:%E2%82%AC%E2%82%AC%E2%82%AC HTTP/1.1\", "
+        "host: \"example.com\"\n"
+    );
+
     gbuffer_append_char(gbuf, 0);
     int ret = write_file(gobj, "error.log", gbuffer_cur_rd_pointer(gbuf));
     GBUFFER_DECREF(gbuf)
@@ -444,9 +468,9 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         json_array_append_new(jn_wrong, json_sprintf("signatures %ld, not %d", (long)distinct, ERRORS));
     }
     json_t *jn_by_signature = kw_get_list(gobj, kw, "errors`by_signature", 0, 0);
-    if((json_int_t)json_array_size(jn_by_signature) != ERRORS) {
+    if((json_int_t)json_array_size(jn_by_signature) != TOP_N) {
         json_array_append_new(jn_wrong, json_sprintf("rows of signatures %d, not %d",
-            (int)json_array_size(jn_by_signature), ERRORS
+            (int)json_array_size(jn_by_signature), TOP_N
         ));
     }
     size_t idx;
@@ -462,6 +486,12 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         if(empty_string(sample) || strlen(sample) > MAX_SAMPLE) {
             json_array_append_new(jn_wrong, json_sprintf("a sample of %d bytes, signature '%.40s'",
                 (int)strlen(sample), signature
+            ));
+        }
+        const char *first = kw_get_str(gobj, jn_row, "first", "", 0);
+        if(!is_time_or_empty(first) || !is_time_or_empty(kw_get_str(gobj, jn_row, "last", "", 0))) {
+            json_array_append_new(jn_wrong, json_sprintf("a time '%s', signature '%.40s'",
+                first, signature
             ));
         }
     }
@@ -635,6 +665,25 @@ PRIVATE BOOL is_cut_key(const char *key)
     size_t mark = strlen(CUT_MARK);
 
     return len <= MAX_KEY && len > mark && strcmp(key + len - mark, CUT_MARK) == 0;
+}
+
+/***************************************************************************
+ *  The time of a signature: "HH:MM:SS", or empty when the line had none.
+ ***************************************************************************/
+PRIVATE BOOL is_time_or_empty(const char *at)
+{
+    if(empty_string(at)) {
+        return TRUE;
+    }
+    if(strlen(at) != 8 || at[2] != ':' || at[5] != ':') {
+        return FALSE;
+    }
+    for(int i = 0; i < 8; i++) {
+        if(i != 2 && i != 5 && (at[i] < '0' || at[i] > '9')) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /***************************************************************************

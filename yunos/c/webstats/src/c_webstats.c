@@ -411,6 +411,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t cur_unparsed;          // lines of the file the parser did not understand
     json_int_t run_too_long;        // lines of the run's files skipped as too long (C_LOG_READER)
     json_int_t run_not_utf8;        // lines of the run's files repaired, not UTF-8 (C_LOG_READER)
+    json_int_t run_not_grouped;     // error lines of the run left out of every signature
 
     int32_t report_hour;
     int32_t report_minute;
@@ -2308,11 +2309,25 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
     }
 
     /*
-     *  The time of the line: "YYYY/MM/DD HH:MM:SS"
+     *  The time of the line: "YYYY/MM/DD HH:MM:SS". Taken only when the
+     *  bytes have its shape. A request with a newline (%0A) in its path
+     *  splits its error line, and the visitor writes the next one: a date,
+     *  then any text. Up to 7.32.13 the time was taken from byte 11, inside
+     *  a character of that text: no UTF-8, so the signature was not built,
+     *  with an ERROR of 512 bytes of the line for each such request.
      */
     char at[9] = "";
-    if(strlen(line) > 19 && line[13] == ':') {
-        snprintf(at, sizeof(at), "%.*s", utf8_prefix_len(line+11, 8), line+11);
+    static const char time_shape[] = " NN:NN:NN";
+    size_t pos;
+    for(pos = 0; pos < sizeof(time_shape) - 1; pos++) {
+        char c = line[10 + pos];    // the date (10 bytes) is of the day, so it is there
+        if(time_shape[pos] == 'N'? !isdigit((unsigned char)c) : c != time_shape[pos]) {
+            break;                  // a short line stops at its end, which is no digit
+        }
+    }
+    if(pos == sizeof(time_shape) - 1) {
+        memcpy(at, line + 11, 8);
+        at[8] = 0;
     }
 
     json_t *jn_signature = json_object_get(priv->jn_signatures, signature);
@@ -2333,13 +2348,16 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
             "sample", line, (size_t)utf8_prefix_len(line, MAX_SAMPLE_LEN)
         );
         if(!jn_signature) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_JSON,
-                "msg",          "%s", "Cannot build the signature of an error line",
-                "line",         "%.*s", utf8_prefix_len(line, MAX_SAMPLE_LEN), line,
-                NULL
-            );
+            /*
+             *  Counted, and said once for the pass (finish_run()): the line
+             *  is a visitor's, and a log line for each one is a log that a
+             *  visitor writes. Up to 7.32.13 it was an ERROR for each line.
+             */
+            priv->cur_unparsed++;
+            priv->run_not_grouped++;
+            if(gobj_trace_level(gobj) & TRACE_PARSE) {
+                gobj_trace_msg(gobj, "webstats: error line not grouped: %s", line);
+            }
             return -1;
         }
         if(set_new_key(gobj, priv->jn_signatures, signature, jn_signature, "error_signatures") < 0) {
@@ -3882,6 +3900,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     priv->send_when_done = send;
     priv->run_too_long = 0;
     priv->run_not_utf8 = 0;
+    priv->run_not_grouped = 0;
 
     /*
      *  The schedule is disarmed while a run goes, and armed again when it
@@ -4093,6 +4112,16 @@ PRIVATE int finish_run(hgobj gobj)
             "date",         "%s", priv->target_date,
             "too_long",     "%ld", (long)priv->run_too_long,
             "not_utf8",     "%ld", (long)priv->run_not_utf8,
+            NULL
+        );
+    }
+    if(priv->run_not_grouped > 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "Error lines left out of every signature",
+            "date",         "%s", priv->target_date,
+            "not_grouped",  "%ld", (long)priv->run_not_grouped,
             NULL
         );
     }

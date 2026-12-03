@@ -97,6 +97,15 @@ The mail cuts a long string the same way. Up to 7.32.13, such a request
 removed its signature from the day and made the run write to freed memory. A
 path of quotes and accented letters stopped the mail of the day.
 
+The yuno reads the time of an error line from the bytes ` HH:MM:SS` after
+the date, when they are there. A request with a newline (`%0A`) in its path
+splits its error line, and the visitor writes the second line, for example
+`2026/09/01€:€€€" failed ...`. That line is an error with no time. Up to
+7.32.13 the yuno took the time from byte 11, inside a character, did not
+build the signature, and logged an ERROR for each such request. A line whose
+signature the yuno cannot keep is counted in `unparsed`, with one warning for
+the run (*"Error lines left out of every signature"*).
+
 **Who the top clients are.** The first rows of *Top clients* and *Top
 offenders* carry the country, the organization that holds the network, and
 the network name, looked up in the registries over RDAP (the JSON successor of

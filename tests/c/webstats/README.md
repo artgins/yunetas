@@ -41,8 +41,8 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      of the reader (three ERRORs), the lines after it in its chunk were lost,
      and the error line was dropped with no word.
 
-   The error log holds four errors that must
-   each have their signature and their sample in the day, and the mail of the
+   The error log holds six errors that must
+   each have their signature in the day (`top_n` rows, each with its sample), and the mail of the
    day must build (`preview-report`). nginx writes the error log with no
    escaping, so two of the errors carry text as a visitor asked for it:
    - A long path of three-byte characters. Its signature (511 bytes) and its
@@ -53,6 +53,12 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      its signature reaches the end of the cell inside a character. Up to
      7.32.13 the mail was not valid UTF-8, was not sent, and
      `preview-report` answered success with no body.
+   - A path with a newline (`%0A`), which splits its error line in two. The
+     visitor writes the second line: the date of the day, then three-byte
+     characters where the time goes. The line is an error with no time, and
+     it has its signature: 6 errors, 6 signatures. Up to 7.32.13 the time
+     was taken from byte 11, inside a character, the signature was not
+     built, and the run logged an ERROR with 512 bytes of the line.
 2. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the

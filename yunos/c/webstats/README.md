@@ -484,6 +484,27 @@ A signature or a sample cut inside a character is not UTF-8, and jansson
 refuses it. Up to 7.32.13, such a request removed its signature from the
 day, and the run then wrote to memory that it had freed.
 
+⚠️ **The yuno reads the time from the bytes of a time, not from a position.** A
+request with a newline (`%0A`) in its path splits its error line in two, and
+the visitor writes the second line. For example, a request for
+`/x%0A2026/09/01%E2%82%AC:…` gives this line:
+
+```
+2026/09/01€:€€€" failed (2: No such file or directory), client: 198.51.100.7, ...
+```
+
+The yuno takes the time only when the bytes after the date are ` HH:MM:SS`.
+This line is an error of the day with no time, and its signature is
+`N/N/N€:€€€" failed (N: No such file or directory)`. Up to 7.32.13, the yuno
+took the time from byte 11, inside a character. Then it did not build the
+signature, and it logged an ERROR with 512 bytes of the line for each such
+request. When the yuno cannot keep the signature of a line, it counts the line
+in `sources[].unparsed`, and it logs one warning for the run:
+
+```
+"msg": "Error lines left out of every signature", "not_grouped": 1
+```
+
 Only the lines at `[warn]` and above are errors. The yuno skips a line at
 `[notice]`, `[info]` or `[debug]`. Every `nginx -s reload` writes a `[notice]`
 (`signal process started`), whatever the level of the `error_log`, and a reload
