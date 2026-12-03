@@ -222,10 +222,11 @@ application's gate (one application).
 - **A login to `C_AUTHZ` does not check `azp` or `aud`** (from V105). Any
   client of the realm gives a token that a yuno accepts: the token of
   another SPA of the same realm logs in to an agent or a control center.
-  The Yuneta roles of the user still decide what the session can do. Three
-  BFFs expose the access token to the browser (`expose_access_token`), so
-  the token of one application reaches the page. To decide: a list of the
-  clients (`azp`) that each yuno accepts, empty for any, as today.
+  The Yuneta roles of the user still decide what the session can do. A BFF
+  with `expose_access_token` gives the access token to the page: since
+  2026-12-03 only the one of gui_treedb does, because that SPA forwards the
+  token to each backend that it browses. To decide: a list of the clients
+  (`azp`) that each yuno accepts, empty for any, as today.
 
 ---
 
