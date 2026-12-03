@@ -60,7 +60,7 @@ if [ "$PHASE" = source ]; then
         cat >> kernel/c/linux-ext-libs/configure-libs.sh <<'EOF'
 export MAKEFLAGS="-j$(nproc)"
 echo "configure-libs MAKEFLAGS=$MAKEFLAGS"
-echo "configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=$GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME=$GIT_HTTP_LOW_SPEED_TIME PIP_DEFAULT_TIMEOUT=$PIP_DEFAULT_TIMEOUT"
+echo "configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=$GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME=$GIT_HTTP_LOW_SPEED_TIME"
 echo "$VERSION" > VERSION_INSTALLED.txt
 EOF
         chmod +x kernel/c/linux-ext-libs/configure-libs.sh

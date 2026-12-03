@@ -39,8 +39,8 @@ the jobs. The `git fetch` and the `git submodule update` of the job, and
 default). Both values are set
 in the json file of `agent22`. `configure-libs.sh` also uses the network,
 with no limit of time: there, and in each step, git stops a transfer that
-moves less than 1000 bytes per second for 120 seconds, and pip stops a read
-that waits more than 60 seconds. A submodule that only points at another
+moves less than 1000 bytes per second for 120 seconds, and pip keeps its own
+limit (it stops a read that waits more than 15 seconds). A submodule that only points at another
 commit (a job stopped in its `git` step leaves that) does not stop the next
 job with `dirty-tree`: the job moves it to the commit of the tag.
 `build-package-status` says how it goes. Their permission is

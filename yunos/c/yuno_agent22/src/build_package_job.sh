@@ -26,9 +26,9 @@
 #   with it, with no end (up to 7.32.13). configure-libs.sh also uses the
 #   network (git submodule update, pip install), but it compiles for an
 #   hour or more on a board, so no timeout of the job can bound it. There,
-#   and in every git and pip of the job, a transfer that stalls ends: git
-#   stops an http(s) transfer that moves less than 1000 bytes per second
-#   for 120 s, and pip waits 60 s at most for each read.
+#   and in every git of the job, a transfer that stalls ends: git stops an
+#   http(s) transfer that moves less than 1000 bytes per second for 120 s.
+#   pip keeps its own limit: a read waits 15 s at most (its --timeout).
 #
 #   The steps, each named in `status` (key=value lines, rewritten whole):
 #     1 check     the tree is clean: no file of the tree or of a submodule
@@ -213,13 +213,12 @@ if [ "$JOBS" -gt 0 ]; then
 fi
 
 #
-#   A transfer that stalls ends, in the steps that no timeout of the job
-#   bounds too (configure-libs.sh): git over http(s) under 1000 bytes per
-#   second for 120 s, and a read of pip that waits 60 s
+#   A git transfer that stalls ends, in the steps that no timeout of the
+#   job bounds too (configure-libs.sh): over http(s), under 1000 bytes per
+#   second for 120 s. pip needs nothing: a read of it waits 15 s at most
 #
 export GIT_HTTP_LOW_SPEED_LIMIT=1000
 export GIT_HTTP_LOW_SPEED_TIME=120
-export PIP_DEFAULT_TIMEOUT=60
 
 #
 #   1 check

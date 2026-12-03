@@ -32,8 +32,8 @@
 #        jobs=2 with 2, and configure-libs.sh compiles with -j3 (its
 #        MAKEFLAGS=-j$(nproc)). The job runs with an oom_score_adj of 1000
 #        (what the fake yunetas reads of itself), and configure-libs.sh
-#        with GIT_HTTP_LOW_SPEED_LIMIT 1000, GIT_HTTP_LOW_SPEED_TIME 120
-#        and PIP_DEFAULT_TIMEOUT 60. With build_net_timeout 3, a git fetch
+#        with GIT_HTTP_LOW_SPEED_LIMIT 1000 and GIT_HTTP_LOW_SPEED_TIME 120
+#        (pip keeps its own limit). With build_net_timeout 3, a git fetch
 #        that hangs (origin is an ext:: transport that sleeps) ends the job
 #        at step 2, step-failed, "did not end in 3 s".
 #     3c. A submodule left at its old commit (a step 2 cut after the
@@ -374,7 +374,7 @@ data_has "build-package-status lines=11" "d['state'] == 'running' and d['step'] 
 data_has "build-package-status lines=60" "d['state'] == 'done' and d['step'] == 6 and d['step_name'] == 'projects' and d['exit_code'] == 0 and d['file'] == '$PKG' and d['job_id'] == '$JOB_ID'"
 data_has "build-package-status lines=60" "'configure-libs 1.1' in d['log'] and any(l.startswith('=== done at step 6: projects') for l in d['log'])"
 data_has "build-package-status lines=60" "'configure-libs MAKEFLAGS=-j3' in d['log']"
-data_has "build-package-status lines=60" "'configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=120 PIP_DEFAULT_TIMEOUT=60' in d['log']"
+data_has "build-package-status lines=60" "'configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=120' in d['log']"
 data_has "list-built-packages" "[p['file'] for p in d] == ['$PKG']"
 STATUS_PKG=$(data_of "build-package-status lines=60" | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["size"], d["mtime"], d["sha256"])')
 LIST_PKG=$(data_of "list-built-packages" | python3 -I -c 'import json, sys; d = json.load(sys.stdin)[0]; print(d["size"], d["mtime"], d["sha256"])')

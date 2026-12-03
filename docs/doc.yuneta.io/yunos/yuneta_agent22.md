@@ -681,11 +681,11 @@ The job puts a limit on the network in two ways:
 - `./configure-libs.sh` (step 4) also uses the network: `git submodule
   update` for some libraries, and `pip install`. That script also
   compiles, for an hour or more on a board, so `build_net_timeout` does
-  not apply to it. The job stops a transfer that stalls instead, in each
-  step: git stops a transfer over HTTP or HTTPS that moves less than 1000
-  bytes per second for 120 seconds (the variables
-  `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME`). pip stops a
-  read that waits more than 60 seconds (`PIP_DEFAULT_TIMEOUT`).
+  not apply to it. A transfer that stalls ends instead, in each step:
+  git stops a transfer over HTTP or HTTPS that moves less than 1000 bytes
+  per second for 120 seconds (the job sets the variables
+  `GIT_HTTP_LOW_SPEED_LIMIT` and `GIT_HTTP_LOW_SPEED_TIME`). pip keeps its
+  own limit: it stops a read that waits more than 15 seconds.
   `./configure-libs.sh` tries a git step four times, with waits of 30, 90
   and 180 seconds between them. Then the script fails, and the job fails
   with `step-failed`.

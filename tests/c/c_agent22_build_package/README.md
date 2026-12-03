@@ -75,9 +75,9 @@ node is a development machine (`"Agent22.development_machine": true`).
    7.32.13 a command was able to ask for more than `build_jobs`. The fake
    `configure-libs.sh` compiles with `MAKEFLAGS=-j3`: the job sets
    `OMP_NUM_THREADS` to the jobs, and `nproc` gives it. It gets
-   `GIT_HTTP_LOW_SPEED_LIMIT=1000`, `GIT_HTTP_LOW_SPEED_TIME=120` and
-   `PIP_DEFAULT_TIMEOUT=60`. Up to 7.32.13 `configure-libs.sh` used every
-   core, and its network had no bound. The fake
+   `GIT_HTTP_LOW_SPEED_LIMIT=1000` and `GIT_HTTP_LOW_SPEED_TIME=120`. pip
+   keeps its own limit of 15 s for each read. Up to 7.32.13
+   `configure-libs.sh` used every core, and its git had no bound. The fake
    `yunetas` reads its own `oom_score_adj`: 1000, the value that the job
    takes. A `git fetch` that hangs (the test points `origin` at an `ext::`
    transport that sleeps 60 s) ends the job in 3 s, `failed` at step 2 with
