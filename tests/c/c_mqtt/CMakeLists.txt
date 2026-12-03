@@ -76,6 +76,7 @@ SET(SRCS
     broker_session_subs
     broker_stop_dropped
     broker_treedb_src
+    empty_property
 )
 
 ##############################################

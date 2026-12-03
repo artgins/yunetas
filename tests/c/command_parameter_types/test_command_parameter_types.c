@@ -57,6 +57,12 @@
  *              up to 7.30.26; a command without secrets still names it;
  *              a SDF_WILD_CMD command does not name the key of a value
  *              with no closing quote;
+ *            - the line of a SDF_WILD_CMD command never gives a key of the
+ *              framework (`__username__`, `__operator_assertion__`,
+ *              `__md_iev__`, `__md_command__`, `__temp__`, `gbuffer`): up
+ *              to 7.33.0 `wild x=1 __username__=root` reached the handler
+ *              with root in the place of the user c_ievent_srv stamped;
+ *              any other free key with underscores (`__t__`) still passes;
  *            - a word with a '=' in the place of a required positional,
  *              which the parser refuses, is <...> in the mask of the line
  *              and the `commands` trace when the command has a secret
@@ -701,6 +707,38 @@ int main(int argc, char *argv[])
         if(!strstr(comment, "'<...>'") || strstr(comment, "wqsec-hunter2")) {
             printf("     comment: %s\n", comment);
         }
+    }
+
+    /*
+     *  The line of a SDF_WILD_CMD command never gives a key of the
+     *  framework: the keys of the line are written before those of kw, so
+     *  `__username__=root` on the line took the place of the user that
+     *  c_ievent_srv stamped in kw, up to 7.33.0. Refused, from a peer (a
+     *  WARNING) and from C code (an ERROR). Any other free key passes.
+     */
+    {
+        static const char *keys[] = {
+            "__username__", "__operator_assertion__", "__md_iev__",
+            "__md_command__", "__temp__", "gbuffer",
+        };
+        for(size_t i=0; i<sizeof(keys)/sizeof(keys[0]); i++) {
+            char command[128];
+            char needle[128];
+            snprintf(command, sizeof(command), "wild x=1 %s=root", keys[i]);
+            snprintf(needle, sizeof(needle), "'%s' is a key of the framework", keys[i]);
+            expect_refused(yuno, command, command,
+                json_pack("{s:s}", "__username__", "someone"), needle, TRUE);
+            expect_refused(yuno, command, command, 0, needle, FALSE);
+        }
+        expect_value(yuno, "wild x=1, kw __username__", "wild x=1",
+            json_pack("{s:s}", "__username__", "someone"),
+            "__username__", json_string("someone"));
+        expect_value(yuno, "wild x=1 __t__=5", "wild x=1 __t__=5",
+            json_pack("{s:s}", "__username__", "someone"),
+            "__t__", json_string("5"));
+        expect_value(yuno, "wild x=1 username=root", "wild x=1 username=root",
+            json_pack("{s:s}", "__username__", "someone"),
+            "__username__", json_string("someone"));
     }
 
     /*

@@ -1,5 +1,42 @@
 # **Changelog**
 
+## Unreleased
+
+- **Security:**
+    - The line of a `SDF_WILD_CMD` command (`command-agent`, `command-yuno`,
+      `stats-agent`, ...) never gives a key of the framework:
+      `__username__`, `__operator_assertion__`, `__md_iev__`,
+      `__md_command__`, `__temp__` or `gbuffer`. The keys of the line are
+      written before those of kw, so `command-agent agent_id=<node>
+      cmd2agent='run-yuno' __username__=<an admin>` took the place of the
+      user that `C_IEVENT_SRV` stamped: an authenticated user of the
+      control center ran commands on the nodes, and was audited, as
+      another one. The line is now refused, `-1` *"\<gobj>: command
+      '\<cmd>': '__username__' is a key of the framework, not a
+      parameter"*, with the WARNING *"Command line with a key of the
+      framework, refused"* (an ERROR with a stack from C code). Any other
+      free key passes as before (`add-record __t__=...` through
+      `command-yuno`). Test: `test_command_parameter_types`.
+    - MQTT: one PUBLISH of an admitted v5 client no longer kills the
+      broker. Two ways led to a string property kept with no value, and the
+      broker died (`strlen(NULL)` in `mqtt_write_string()`) when it wrote
+      the message to a v5 subscriber -- again at every restart when the
+      message was retained or queued:
+        - an EMPTY string property (a Content Type `03 00 00`, legal) was
+          read as NULL. It is kept as `""`. Test: `c_mqtt/empty_property`.
+        - `mqtt_validate_utf8()` only saw a sequence short of exactly ONE
+          byte: a 3-byte lead as the last byte (or a 4-byte lead in the
+          last two) made it read its continuation bytes past the string,
+          in the bytes of the packet that follow, and accept a string that
+          jansson refuses. It now refuses every truncated sequence, for
+          every string of a packet (topics, filters, client ids).
+      A property whose string jansson refuses is a malformed packet
+      (WARNING *"Mqtt property with a string that is no json string"*).
+      And `mqtt_write_string()` writes a NULL as an empty string, with an
+      ERROR, as the binary properties do without their base64: the
+      messages already stored with such a property no longer kill the
+      broker.
+
 ## v7.33.0 (2026-12-03)
 
 A release that closes a cycle of six review rounds (V105 to V110 of an

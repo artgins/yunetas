@@ -2338,6 +2338,21 @@ PRIVATE int mqtt_write_bytes(gbuffer_t *gbuf, const void *bytes, uint32_t count)
 PRIVATE int mqtt_write_string(gbuffer_t *gbuf, const char *str)
 {
     size_t ret = 0;
+    if(!str) {
+        /*
+         *  Written as an empty string, never skipped: the lengths of the
+         *  packet already count it. A stored message (retained, queue)
+         *  whose property has no value killed the broker here (strlen
+         *  of NULL), again at every restart, up to 7.33.0.
+         */
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt string NULL, written as an empty string",
+            NULL
+        );
+        str = "";
+    }
     uint16_t length = strlen(str);
     ret += mqtt_write_uint16(gbuf, length);
     ret += mqtt_write_bytes(gbuf, str, length);
@@ -2434,7 +2449,25 @@ PRIVATE int property__write(hgobj gobj, gbuffer_t *gbuf, const char *property_na
         case MQTT_PROP_CORRELATION_DATA:
             {
                 const char *b64 = json_string_value(value);
-                gbuffer_t *gbuf_binary_data = gbuffer_base64_to_binary(b64, strlen(b64));
+                gbuffer_t *gbuf_binary_data = NULL;
+                if(b64) {
+                    gbuf_binary_data = gbuffer_base64_to_binary(b64, strlen(b64));
+                }
+                if(!gbuf_binary_data) {
+                    /*
+                     *  Written as empty binary data, never skipped: the
+                     *  lengths of the packet already count it
+                     */
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_MQTT,
+                        "msg",          "%s", "Mqtt binary property without its base64, written empty",
+                        "identifier",   "%d", identifier,
+                        NULL
+                    );
+                    mqtt_write_uint16(gbuf, 0);
+                    break;
+                }
                 void *p = gbuffer_cur_rd_pointer(gbuf_binary_data);
                 uint16_t len = gbuffer_leftbytes(gbuf_binary_data);
                 mqtt_write_uint16(gbuf, len);
@@ -3160,7 +3193,28 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 JSON_DECREF(property);
                 return MQTT_ERR_MALFORMED_PACKET;
             }
-            json_object_set_new(property, "value", json_stringn(str1, slen1));
+            /*
+             *  An empty string is legal and is read as NULL, 0: kept as "".
+             *  Up to 7.33.0 json_stringn(NULL, 0) answered NULL, the
+             *  property was kept with no value, and the broker died
+             *  (strlen of NULL) when it wrote it to a subscriber.
+             */
+            {
+                json_t *jn_str = json_stringn(str1? str1 : "", slen1);
+                if(!jn_str) {
+                    gobj_log_warning(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_MQTT,
+                        "msg",          "%s", "Mqtt property with a string that is no json string",
+                        "property",     "%s", property_name,
+                        "peername",     "%s", peer_of(gobj),
+                        NULL
+                    );
+                    JSON_DECREF(property);
+                    return MQTT_ERR_MALFORMED_PACKET;
+                }
+                json_object_set_new(property, "value", jn_str);
+            }
             break;
 
         case MQTT_PROP_AUTHENTICATION_DATA:
@@ -3205,8 +3259,26 @@ PRIVATE int property_read(hgobj gobj, gbuffer_t *gbuf, uint32_t *len, json_t *al
                 return MQTT_ERR_MALFORMED_PACKET;
             }
 
-            json_object_set_new(property, "name", json_stringn(str1, slen1));
-            json_object_set_new(property, "value", json_stringn(str2, slen2));
+            {
+                json_t *jn_name = json_stringn(str1? str1 : "", slen1);
+                json_t *jn_value = json_stringn(str2? str2 : "", slen2);
+                if(!jn_name || !jn_value) {
+                    JSON_DECREF(jn_name);
+                    JSON_DECREF(jn_value);
+                    gobj_log_warning(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_MQTT,
+                        "msg",          "%s", "Mqtt property with a string that is no json string",
+                        "property",     "%s", property_name,
+                        "peername",     "%s", peer_of(gobj),
+                        NULL
+                    );
+                    JSON_DECREF(property);
+                    return MQTT_ERR_MALFORMED_PACKET;
+                }
+                json_object_set_new(property, "name", jn_name);
+                json_object_set_new(property, "value", jn_value);
+            }
             {
                 /*
                  *  Store all user-properties as an array under the fixed key
