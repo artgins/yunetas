@@ -454,7 +454,10 @@ and how:
 | `EV_REMOTE_LOG`: a log line of the peer's app (gobj-js `set_remote_log_functions()`), in session, as `{"msg": "<time> WARNING: ...", "level": "warning"}` | Logged. | *"Remote Warning"*, WARNING, when `level` is `"warning"`. Any other `level`, or none: *"Remote Error"*, ERROR. Both with `MSGSET_APP`, the `remote msg` capped to 1 KB and masked ([`mask_secrets_inline()`](#mask_secrets_inline)), its whole size and the `username`. The kw is not dumped. Up to 7.26.9 the text was written whole, and the kw traced raw. Up to 7.32.12 every line was an ERROR (gobj-js gives the level since 7.32.0). |
 
 Each of these is the peer's to repeat, frame after frame, so none writes a
-line per frame, none carries a stack trace, and none dumps the whole kw. Up
+line per frame, none carries a stack trace, and none dumps the whole kw.
+`EV_REMOTE_LOG` is the exception to the first rule. Its frame is a log line
+of the peer's app, so each frame writes one line. Only a peer in session can
+send it, and nothing limits its rate. Up
 to 7.25.4 a frame without routing logged an error with a stack and the whole
 kw (the lookup was verbose, "TODO check") and was processed all the same. A
 command to a service the channel is not allowed to reach logged an error, the whole
