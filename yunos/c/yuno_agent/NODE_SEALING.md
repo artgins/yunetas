@@ -323,9 +323,9 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
        it over `https://`.
     3. The package node installs it from that URL with `install-package`.
 
-  Verified 2026-12-02: the deploy center took the 7.32.9 package off
-  `orangepi-bfm2`, and `orangepi-em235` installed it with `install-package`
-  (`done 0` in 4.5 minutes, version `7.32.9-1`). Step 1 did not run on the
+  Verified 2026-12-02: the deploy center took the 7.32.9 package off one
+  board, and a second board installed it with `install-package` (`done 0`
+  in 4.5 minutes, version `7.32.9-1`). Step 1 did not run on the
   board yet: its `agent22` was 7.32.9, so the package was made through the
   PTY.
 

@@ -662,9 +662,8 @@ or to nobody.
 
 - **Security, first:** when a page reloaded while a `list-idp-users` (or
   another account command) was in flight, its answer, the accounts of the
-  IdP, went to the next client of the yuno that took the same channel. Deploy the yunos that run `C_IDP_KEYCLOAK`: `deploycenter`
-  (yunetadeploy), `db_history_wz` (wattyzer), `db_history_co` and
-  `db_history_ce` (yunovatios).
+  IdP, went to the next client of the yuno that took the same channel.
+  Deploy every yuno of an application that runs `C_IDP_KEYCLOAK`.
 - **Deploy notes:** no other yuno uses the fix. The other yunos take the new
   attribute of `C_CHANNEL` with their next build.
 - **Performance**, against 7.32.0 (the last release with a study): all 69
@@ -698,8 +697,8 @@ or to nobody.
   answer. Now the request keeps the `connection` number of its channel. The
   answer is dropped when the channel is closed or holds another connection,
   with the WARNING *"Requester is gone, answer dropped"* and the reason in
-  `detail`. Found by the session that moves the yunetadeploy GUI to the table
-  rule: a reload of the page during `list-idp-users`. Test:
+  `detail`. Found while the GUI of an application moved to the table rule:
+  a reload of the page during `list-idp-users`. Test:
   `c_task_authenticate/test18_idp_keycloak`, steps 15 (the channel closes)
   and 16 (another connection takes it). The test fails without each of the
   two checks.
@@ -720,8 +719,8 @@ or to nobody.
 Lite release: one packaging change, the short command `ylabel`. No C
 change. The packaging tests ran on the dev machine. There is no full suite
 and no performance study, because no library changed. Deployed only on
-orangepi-em235, which prints the label of its box, and linked from the tree
-on orangepi-bfm2.
+one board, which prints the label of its box, and linked from the tree on
+another board.
 
 ### Added
 
@@ -741,10 +740,9 @@ on orangepi-bfm2.
 
 Lite release: packaging and the JavaScript layer. No library and no yuno
 changes. The one C change is in a test. The packaging tests ran on the dev
-machine, and the label test with `qrencode` ran on orangepi-bfm2
-(riscv64). There is no full suite and no performance study, because no
-library changed. Deployed only on orangepi-em235, which prints the label of
-its box.
+machine, and the label test with `qrencode` ran on a riscv64 board. There
+is no full suite and no performance study, because no library changed.
+Deployed only on one board, which prints the label of its box.
 
 - **Deploy notes:** an openresty node that builds from source takes the
   new `/etc/logrotate.d/yuneta` by hand (see Fixed). A package node gets it
