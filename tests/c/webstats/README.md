@@ -86,6 +86,11 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
    the key with the warning *"A stored report with a 'gbuffer' key, a binary
    field name: dropped"* and publishes the day. Up to 7.30.17 the publish
    took the integer for a gbuffer (`kw_incref()`, SIGSEGV).
+4. The live access log is set three hours older than its `.1`, as when the
+   web server never followed a rotation. Webstats logs the WARNING of the
+   stalled rotation, and `list-sources` answers -1 with a comment in English
+   that names both files and the gap. Up to 7.32.13 the comment was in
+   Spanish.
 
 No mail is sent (`send_email: false`, `send=0`), no registry is asked
 (`whois_enabled: false`). The logs and the store live under
