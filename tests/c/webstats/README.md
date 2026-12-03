@@ -9,7 +9,18 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
 1. The access log holds 3 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (3 requests).
+   and publishes it (3 requests). The error log holds three errors that must
+   each have their signature and their sample in the day, and the mail of the
+   day must build (`preview-report`). nginx writes the error log with no
+   escaping, so two of the errors carry text as a visitor asked for it:
+   - A long path of three-byte characters. Its signature (511 bytes) and its
+     sample (512 bytes) end inside a character. Up to 7.32.13 the day lost
+     the signature, the run wrote to the freed signature (the log said
+     *"json refcount 0"*), and the sample stayed empty.
+   - A path of 330 quotes and three-byte characters. Escaped for the mail,
+     its signature reaches the end of the cell inside a character. Up to
+     7.32.13 the mail was not valid UTF-8, was not sent, and
+     `preview-report` answered success with no body.
 2. The access log is emptied, as when the day rotated away, and
    `report-day` runs again: it reads nothing, keeps the stored day (the
    warning *"Read nothing for a day already stored with data, keeping the

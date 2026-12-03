@@ -412,7 +412,15 @@ was in the access log.
 The yuno groups the lines by signature: the message without its variable parts
 (`pid#tid`, `*connection`, `client:`, `server:`, `request:`, `upstream:`,
 `host:`, and any number). For each signature, the record keeps the count, the
-first and last time, and one full sample line.
+first and last time, and a sample: the first 512 bytes of one line. A
+signature keeps at most 511 bytes.
+
+⚠️ **A cut goes between two characters, never inside one.** nginx does not
+escape the error log, so a path there can be text in any script. For example,
+a request for `/x%E2%82%AC%E2%82%AC…` writes the path `/x€€…` into the line.
+A signature or a sample cut inside a character is not UTF-8, and jansson
+refuses it. Up to 7.32.13, such a request removed its signature from the
+day, and the run then wrote to memory that it had freed.
 
 Only the lines at `[warn]` and above are errors. The yuno skips a line at
 `[notice]`, `[info]` or `[debug]`. Every `nginx -s reload` writes a `[notice]`
@@ -726,6 +734,13 @@ as live markup inside our own mailbox: the scanned node runs a script on the
 reader of the report about the scan. Tested with exactly that request and a
 `<script>` user agent through a real run: both come out as `&lt;img` and
 `&lt;script`.
+
+A string that is too long for its cell is cut between two characters. Up to
+7.32.13, the escape sometimes cut a character in two. Then the body was not valid
+UTF-8, and the yuno did not send the mail. A request for a path of quotes
+(`/%22%22…`, 6 bytes each when escaped) and accented letters was enough to
+stop the mail of the day. `preview-report` answers an error when a body is
+not valid UTF-8. Before, it answered success with no body.
 
 The subject carries the verdict of the day, never the same text two times in a
 row: `NO DATA`, or `N 5xx, M requests`, or `M requests, N errors`. A subject

@@ -67,6 +67,13 @@ that is `fail2ban`'s job), a latency histogram, and the error log grouped by
 signature. Only a line at `[warn]` or above is an error: the `[notice]` that
 each `nginx -s reload` writes is not.
 
+A signature (at most 511 bytes) and its sample (the first 512 bytes of the
+line) are cut between two characters, never inside one. nginx does not escape
+the error log, so a request for `/x%E2%82%AC…` writes the path `/x€…` there.
+The mail cuts a long string the same way. Up to 7.32.13, such a request
+removed its signature from the day and made the run write to freed memory. A
+path of quotes and accented letters stopped the mail of the day.
+
 **Who the top clients are.** The first rows of *Top clients* and *Top
 offenders* carry the country, the organization that holds the network, and
 the network name, looked up in the registries over RDAP (the JSON successor of

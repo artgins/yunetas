@@ -160,6 +160,9 @@ PRIVATE gbuffer_t *break_tag_lines(gbuffer_t *src);
 PRIVATE const char *latency_str(double v, char *bf, size_t bfsize);
 PRIVATE const char *human_bytes(json_int_t n, char *bf, size_t bfsize);
 PRIVATE int parse_access_line(const char *line, ACCESS_LINE *al);
+PRIVATE size_t utf8_char_len(unsigned char c);
+PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len);
+PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *value, const char *map_name);
 PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *map_name);
 PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, const char *map_name);
 PRIVATE json_t *top_of(json_t *jn_map, int top_n);
@@ -989,6 +992,25 @@ PRIVATE json_t *cmd_preview_report(hgobj gobj, const char *cmd, json_t *kw, hgob
 
     json_t *jn_html = json_stringn(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf));
     GBUFFER_DECREF(gbuf)
+    if(!jn_html) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "The report is not valid UTF-8",
+            "date",         "%s", date,
+            NULL
+        );
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the report of '%s' is not valid UTF-8",
+                gobj_yuno_role_plus_name(), date
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     return msg_iev_build_response(
         gobj,
@@ -1350,6 +1372,71 @@ PRIVATE void note_truncated(hgobj gobj, const char *map_name)
 }
 
 /***************************************************************************
+ *  The bytes of the UTF-8 character whose first byte is `c`. A line of a
+ *  log reaches here as UTF-8 (C_LOG_READER makes it so), so the first byte
+ *  says how many follow.
+ ***************************************************************************/
+PRIVATE size_t utf8_char_len(unsigned char c)
+{
+    if(c < 0xC0) {
+        return 1;       // ASCII, or a continuation byte, which starts nothing
+    }
+    if(c < 0xE0) {
+        return 2;
+    }
+    if(c < 0xF0) {
+        return 3;
+    }
+    return 4;
+}
+
+/***************************************************************************
+ *  Copy a piece of a log line into bf, cut on a character boundary when it
+ *  does not fit. Return TRUE when it was cut.
+ *
+ *  A cut in the middle of a character is no UTF-8, and jansson refuses a
+ *  key or a string that is no UTF-8. The error log is written without
+ *  escaping, so a path there is text in any script.
+ ***************************************************************************/
+PRIVATE BOOL copy_slice(char *bf, size_t bfsize, const char *s, size_t len)
+{
+    BOOL cut = FALSE;
+
+    if(len >= bfsize) {
+        len = (size_t)utf8_prefix_len(s, (int)(bfsize - 1));
+        cut = TRUE;
+    }
+    memcpy(bf, s, len);
+    bf[len] = 0;
+
+    return cut;
+}
+
+/***************************************************************************
+ *  Put a new key in a map, saying it when jansson refuses it.
+ *
+ *  json_object_set_new() FREES the value when it refuses the key, so the
+ *  caller must not use the value after a failure. Up to 7.32.13 a signature
+ *  cut in the middle of a character was refused, and the run went on
+ *  writing the freed signature.
+ ***************************************************************************/
+PRIVATE int set_new_key(hgobj gobj, json_t *jn_map, const char *key, json_t *value, const char *map_name)
+{
+    if(json_object_set_new(jn_map, key, value) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "A key of the log refused by jansson, not counted",
+            "map",          "%s", map_name,
+            "key_len",      "%d", (int)strlen(key),
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Add one to key. A new key is refused once the map is full.
  *
  *  A day under attack makes a very large number of distinct paths, and an
@@ -1376,9 +1463,7 @@ PRIVATE int count_key(hgobj gobj, json_t *jn_map, const char *key, const char *m
         return -1;
     }
 
-    json_object_set_new(jn_map, key, json_integer(1));
-
-    return 0;
+    return set_new_key(gobj, jn_map, key, json_integer(1), map_name);
 }
 
 /***************************************************************************
@@ -1388,11 +1473,7 @@ PRIVATE int count_keyn(hgobj gobj, json_t *jn_map, const char *key, size_t len, 
 {
     char bf[PATH_MAX];
 
-    if(len >= sizeof(bf)) {
-        len = sizeof(bf)-1;
-    }
-    memcpy(bf, key, len);
-    bf[len] = 0;
+    copy_slice(bf, sizeof(bf), key, len);
 
     return count_key(gobj, jn_map, bf, map_name);
 }
@@ -1770,7 +1851,7 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
     }
 
     char host[NAME_MAX];
-    snprintf(host, sizeof(host), "%.*s", (int)al.host_len, al.host? al.host:"");
+    copy_slice(host, sizeof(host), al.host? al.host:"", al.host_len);
     if(empty_string(host)) {
         snprintf(host, sizeof(host), "%s", "-");    // before the $host generation
     }
@@ -1818,7 +1899,9 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
                 "status",
                 "latency", new_latency()
             );
-            json_object_set_new(priv->jn_vhosts, host, jn_vhost);
+            if(set_new_key(gobj, priv->jn_vhosts, host, jn_vhost, "by_vhost") < 0) {
+                jn_vhost = NULL;    // Error already logged, and the value is freed
+            }
         }
     }
     if(jn_vhost) {
@@ -1848,7 +1931,7 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
      *  of a node are the suite talking to itself.
      */
     char client[NAME_MAX];
-    snprintf(client, sizeof(client), "%.*s", (int)al.client_len, al.client);
+    copy_slice(client, sizeof(client), al.client, al.client_len);
 
     BOOL internal = FALSE;
     size_t idx;
@@ -2031,16 +2114,33 @@ PRIVATE int error_signature(const char *line, char *bf, size_t bfsize)
     }
 
     BOOL in_number = FALSE;
-    for(size_t i=0; i<body_len && out < bfsize-1; i++) {
+    size_t i = 0;
+    while(i < body_len && out < bfsize-1) {
         if(body[i] >= '0' && body[i] <= '9') {
             if(!in_number) {
                 bf[out++] = 'N';
                 in_number = TRUE;
             }
+            i++;
             continue;
         }
         in_number = FALSE;
-        bf[out++] = body[i];
+
+        /*
+         *  A character goes in whole or not at all. The error log is not
+         *  escaped, so a path in it is text in any script, and a signature
+         *  cut inside a character is no UTF-8: jansson refuses it as a key.
+         */
+        size_t n = utf8_char_len((unsigned char)body[i]);
+        if(n > body_len - i) {
+            n = body_len - i;
+        }
+        if(out + n > bfsize-1) {
+            break;
+        }
+        memcpy(bf + out, body + i, n);
+        out += n;
+        i += n;
     }
     bf[out] = 0;
 
@@ -2081,7 +2181,7 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
      */
     char at[9] = "";
     if(strlen(line) > 19 && line[13] == ':') {
-        snprintf(at, sizeof(at), "%.8s", line+11);
+        snprintf(at, sizeof(at), "%.*s", utf8_prefix_len(line+11, 8), line+11);
     }
 
     json_t *jn_signature = json_object_get(priv->jn_signatures, signature);
@@ -2090,16 +2190,30 @@ PRIVATE int accumulate_error_line(hgobj gobj, const char *line)
             note_truncated(gobj, "error_signatures");
             return 0;
         }
-        jn_signature = json_pack("{s:I, s:s, s:s, s:s}",
+        /*
+         *  The sample is the head of the line, cut on a character boundary:
+         *  cut inside a character it is no UTF-8, and it was left empty up
+         *  to 7.32.13.
+         */
+        jn_signature = json_pack("{s:I, s:s, s:s, s:s%}",
             "count", (json_int_t)0,
             "first", at,
             "last", at,
-            "sample", ""
+            "sample", line, (size_t)utf8_prefix_len(line, MAX_SAMPLE_LEN)
         );
-        json_object_set_new(jn_signature, "sample",
-            json_stringn(line, strnlen(line, MAX_SAMPLE_LEN))
-        );
-        json_object_set_new(priv->jn_signatures, signature, jn_signature);
+        if(!jn_signature) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_JSON,
+                "msg",          "%s", "Cannot build the signature of an error line",
+                "line",         "%.*s", utf8_prefix_len(line, MAX_SAMPLE_LEN), line,
+                NULL
+            );
+            return -1;
+        }
+        if(set_new_key(gobj, priv->jn_signatures, signature, jn_signature, "error_signatures") < 0) {
+            return -1;      // Error already logged, and the value is freed
+        }
     }
 
     json_object_set_new(jn_signature, "count",
@@ -2857,7 +2971,7 @@ PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line)
     }
 
     char jail[NAME_MAX];
-    snprintf(jail, sizeof(jail), "%.*s", (int)(jail_end - p - 1), p + 1);
+    copy_slice(jail, sizeof(jail), p + 1, (size_t)(jail_end - p - 1));
 
     const char *what = jail_end + 1;
     while(*what == ' ') {
@@ -2891,14 +3005,18 @@ PRIVATE int accumulate_fail2ban_line(hgobj gobj, const char *line)
             note_truncated(gobj, "bans");
             return 0;
         }
-        char at[6];
-        snprintf(at, sizeof(at), "%.5s", strlen(line) > 16? line + 11 : "");
+        char at[6] = "";
+        if(strlen(line) > 16) {
+            snprintf(at, sizeof(at), "%.*s", utf8_prefix_len(line + 11, 5), line + 11);
+        }
         jn_ban = json_pack("{s:I, s:s, s:[]}",
             "bans", (json_int_t)0,
             "at", at,
             "jails"
         );
-        json_object_set_new(priv->jn_bans, ip, jn_ban);
+        if(set_new_key(gobj, priv->jn_bans, ip, jn_ban, "bans") < 0) {
+            return -1;      // Error already logged, and the value is freed
+        }
     }
 
     if(increase) {
@@ -3957,7 +4075,20 @@ PRIVATE const char *html_escape(const char *s, char *bf, size_t bfsize)
                 if((unsigned char)*s < 0x20) {
                     bf[out++] = ' ';        // a control byte is not text
                 } else {
-                    bf[out++] = *s;
+                    /*
+                     *  A character whole or not at all: a body cut inside
+                     *  a character is no UTF-8, and up to 7.32.13 such a
+                     *  mail was not sent (a signature of quotes, 6 bytes
+                     *  each once escaped, reached the end of bf).
+                     */
+                    size_t n = utf8_char_len((unsigned char)*s);
+                    if(strnlen(s, n) < n || out + n > bfsize-7) {
+                        bf[out] = 0;
+                        return bf;
+                    }
+                    memcpy(bf + out, s, n);
+                    out += n;
+                    s += n - 1;
                 }
                 break;
         }
