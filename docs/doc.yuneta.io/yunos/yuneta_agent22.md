@@ -791,12 +791,19 @@ seed declares. A command can change the other fields of a role: an
 `permission` too. The change stays after a restart, because the agent
 creates a seed that is not in the store, and never writes again a seed that
 is there. So when you need to know that a role is as the seed made it, read
-it on the node:
+it on the node. The store is the service `treedb_authzs` of the main agent.
+Give the service with `-S`:
 
 ```bash
-ycommand -c 'get-node service=treedb_authzs topic_name=roles node_id=agent22-build-packages'
+ycommand -S treedb_authzs -c 'get-node topic_name=roles node_id=agent22-build-packages'
 #   "service": "agent22", "permission": "build-packages"
 ```
+
+A `service=` inside `-c` does not choose the service. The command goes to
+the main agent itself, and it answers *"command not available:
+'get-node'"*. The section *Addressing a command* of
+[IPC](../../../yunos/c/yuno_agent/IPC.md) tells how a command finds its
+service.
 
 Each command refuses the node that it is not for: `install-package` refuses a node that
 builds from source, and `upgrade-agent`, `list-built-packages`,
