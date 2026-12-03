@@ -3670,6 +3670,36 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
     ret += check_row_in_state(gobj, client, "uuid-pres", "other-key", "key", NULL,
         "the other-key row goes when the node logs in by its accepted key");
 
+    /*
+     *  A node that knocks, gets another address (DHCP) and knocks again with
+     *  the same key: accept-node takes the hostname and the address of its
+     *  last knock. Up to 7.32.13 it took those of the first one, and an
+     *  agent_url to the old address passed the rule
+     */
+#define KEY_MV  "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a"
+#define KEY_MV_START "9a9a9a9a9a9a9a9a"
+    {
+        const char *ip_before = peer_ip;
+        peer_ip = "10.0.0.5";
+        auth = authenticate_by_key(gobj, "auth-mv1", "uuid-moved", "movedhost-a", KEY_MV,
+            username, sizeof(username));
+        JSON_DECREF(auth)
+        peer_ip = "10.0.0.9";
+        auth = authenticate_by_key(gobj, "auth-mv2", "uuid-moved", "movedhost-b", KEY_MV,
+            username, sizeof(username));
+        JSON_DECREF(auth)
+        peer_ip = ip_before;
+    }
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-moved"));
+    json_object_set_new(kw, "presented", json_string(KEY_MV_START));
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        0, "node 'uuid-moved' accepted", "accept-node presented=<start> of a node that moved");
+    ret += check_node_field(gobj, client, "uuid-moved", "accepted_address", "10.0.0.9",
+        "accept-node takes the address of the last knock with the same key");
+    ret += check_node_field(gobj, client, "uuid-moved", "accepted_hostname", "movedhost-b",
+        "accept-node takes the hostname of the last knock with the same key");
+
     gobj_write_integer_attr(priv->cc, "max_knocking_nodes", 2);
     const char *flood[] = {"uuid-k1", "uuid-k2", "uuid-k3", 0};
     for(int i=0; flood[i]; i++) {

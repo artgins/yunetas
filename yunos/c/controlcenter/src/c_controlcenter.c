@@ -6526,7 +6526,8 @@ PRIVATE BOOL knock_is_contested(hgobj gobj, json_t *knock)
  *  An agent that presents a key not accepted and no token: not
  *  authenticated, so nothing of it goes to the store. It is kept in memory
  *  (`knocking`, the first key of a uuid kept: a later one does not replace
- *  it), said with a WARNING the first time and again every
+ *  it, and each knock with that key writes its hostname and address, the
+ *  ones accept-node takes), said with a WARNING the first time and again every
  *  `knocking_warning_period` while it goes on knocking (a WARNING per knock
  *  would let anyone flood the log), and shown by list-nodes. At most
  *  `max_knocking_nodes`: a new one evicts the one knocked least recently, so
@@ -6615,6 +6616,9 @@ PRIVATE const char *note_knocking_node(
         if(strcmp(kw_get_str(gobj, entry, "spki_sha256", "", 0), spki)==0) {
             json_object_set_new(entry, "last_seen", json_integer(now));
             json_object_set_new(entry, "seq", json_integer(++priv->knock_seq));
+            // what accept-node takes: the last knock's, a node changes its address
+            json_object_set_new(entry, "hostname", json_string(hostname? hostname : ""));
+            json_object_set_new(entry, "peername", json_string(peername? peername : ""));
         } else {
             json_object_set_new(entry, "other_keys", json_true());
         }

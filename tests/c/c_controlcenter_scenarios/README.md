@@ -259,6 +259,13 @@ still reported and fails the test.
       (`knocking` in `list-nodes`). A second key for it does not replace the
       first. `accept-node` with the key creates its record, and it logs in.
       `accept-node` without `spki_sha256` is refused.
+    - `uuid-moved` knocks with one key from 10.0.0.5 as `movedhost-a`, then
+      with the same key from 10.0.0.9 as `movedhost-b` (a new DHCP lease).
+      `accept-node presented=<start>` gives it the `accepted_address`
+      `10.0.0.9` and the `accepted_hostname` `movedhost-b`, the ones of its
+      last knock. Up to 7.32.13 it got `10.0.0.5` and `movedhost-a`, the
+      ones of its first knock, and an `agent_url` to the old address passed
+      the rule of case 58.
     - `refuse-node` drops the agent in session with an INFO (*"A session of
       the node dropped"*).
 

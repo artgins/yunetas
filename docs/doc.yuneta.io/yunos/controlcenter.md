@@ -110,7 +110,8 @@ uuid. Each record holds:
 - `accepted_hostname` and `accepted_address`: the hostname that the node
   had, and the address that its agent connected from, when it was accepted
   (by `accept-node` or by an enrollment), or the ones that an operator
-  accepted later with `accept-hostname`. The address has no port, and an
+  accepted later with `accept-hostname`. For a knocking node they are the
+  ones of its last knock with the key accepted. The address has no port, and an
   IPv6 address is in brackets: `10.0.0.5`, `[2001:db8::5]`. No session of the
   node writes them. The `agent_url` of a scenario can use these two, not
   `hostname` and `peername` (see
@@ -396,7 +397,12 @@ to the store. The control center keeps it in memory (at most
 recently, and the first key of a uuid is kept), logs a WARNING (*"A node
 knocking"*) the first time and again every `knocking_warning_period` (600 s)
 while it goes on knocking, with the count of its `knocks`, and `list-nodes`
-shows it with the state `knocking`. What it says there (its hostname) is not authenticated: it is only a hint. A new box
+shows it with the state `knocking`. What it says there (its hostname) is not authenticated: it is only a hint.
+Each knock with the key that the table keeps writes the hostname and the
+address of that knock, so `list-nodes` and `accept-node` have the ones of the
+last knock: a node that gets another address from DHCP while it knocks is
+accepted at its new address (up to 7.32.13, at the address of its first
+knock). A new box
 therefore connects with nothing but its key, and an operator accepts it with
 the key read on the box. `accept-node` creates the record of a node that has
 none, whether it is knocking or not. When the key is

@@ -528,7 +528,9 @@ of a node is its accepted hostname (in any case) or its accepted address. The
 table of `list-nodes` shows both, in the columns *Accepted Hostname*
 (`accepted_hostname`) and *Accepted Address* (`accepted_address`). They are
 the hostname that the node had, and the address that its agent connected
-from, when it was accepted (by `accept-node` or by an enrollment). The
+from, when it was accepted (by `accept-node` or by an enrollment). For a
+knocking node they are the ones of its last knock with the key accepted (up
+to 7.32.13, of its first knock). The
 address has no port, and an IPv6 address is in brackets (`[2001:db8::58]`). At each session the node writes its
 `hostname`, and the control center writes the address of the session in
 `peername` (column *Address*). A node that is not honest, or a copy of its

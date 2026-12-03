@@ -309,6 +309,8 @@ PRIVATE const char *expected_msgs[] = {
     "Node key not changed: the key it presents is not the one compared||||WARNING", // 22: uuid-pres, presented= of another start
     "Node key decided",                                                             // 22: uuid-pres re-keyed to KEY_Q, presented=<start>
     "An accepted node knocking with another key (reinstalled? compare it with the one the node gives, yuneta-agent-cert key, then accept-node presented=<its start>)", // 22: uuid-pres, KEY_R knocks
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-moved, its first knock (the second is not said)
+    "Node key decided",                                                             // 22: accept uuid-moved, presented=<start>
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-k1
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-k2
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-k3
