@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`C_TCP_S`: an accept that fails no longer closes the port of a running
+  yuno.** With `child_tree_filter` (the listeners of the agent, auth_bff,
+  sgateway, emailsender) an accept that failed by itself -- `EMFILE`,
+  `ENFILE`, `ENOBUFS`, `ENOMEM` -- was taken for the end of a stop: the
+  listen socket closed, `ST_STOPPED`, no log and no retry, until the yuno
+  was restarted. The server now keeps its socket and stays in `ST_IDLE`,
+  says it with ONE ERROR, *"Accept failed: not accepting, trying again"*
+  (`errno`), starts the accept again from 1 s up to each 60 s, and says one
+  INFO, *"Accepting again after a failed accept"*, when a connection is
+  accepted. `listening` reads false in between. `exitOnError` is not asked:
+  the yuno goes on with any value. Test: `test_c_tcp_s_accept_fails`.
 - **Security:**
     - The line of a `SDF_WILD_CMD` command (`command-agent`, `command-yuno`,
       `stats-agent`, ...) never gives a key of the framework:
@@ -37,6 +48,19 @@
       ERROR, as the binary properties do without their base64: the
       messages already stored with such a property no longer kill the
       broker.
+    - logcenter: the first byte of a datagram no longer indexes
+      `priority_counter[]` out of bounds. Only the upper bound was checked,
+      so a byte below `'0'` (any process that reaches the UDP port, default
+      `udp://127.0.0.1:1992`; the CRC is not enforced) added 1 to a word up
+      to 376 bytes before the array, once per datagram. A record whose
+      first byte is not `'0'`..`'9'` is now said: WARNING *"Log record with
+      an invalid priority, not written"* (`peername`, `priority_byte` as a
+      number, `len`, `records`), the first one and then at most one per
+      minute. As before, such a record is written to no log and counted in
+      no stat. A yuno whose `to_udp` handler does not use the Yuneta output
+      format (raw: first byte `{`; lumberjack: `<`) gets this warning too:
+      its records were already not written, in silence.
+      Test: `test_logcenter_bad_priority`.
 
 ## v7.33.0 (2026-12-03)
 
