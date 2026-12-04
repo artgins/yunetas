@@ -406,6 +406,44 @@ read them from the environment and log in once. The `ycommand` calls of the
 CLI itself, for example in `upgrade-yunos`, also log in once and send only the
 token.
 
+### A node reached over SSH
+
+A node registered with `--ssh` needs no OAuth2. The agent listens on the
+loopback of the node (`ws://127.0.0.1:1991`) and takes whoever connects there
+for the local user `yuneta`, so the SSH login is the credential. The CLI
+forwards a local port to it for the time of the command:
+
+```bash
+yunetas register-node edge --ssh yuneta@myhost    # --agent-port N if it is not 1991
+yunetas sync -n --node edge
+# Tunnelling yuneta@myhost:1991 -> 127.0.0.1:41873
+#   (ssh -N -L 127.0.0.1:41873:127.0.0.1:1991 -- yuneta@myhost)
+
+# A node registered with --url AND --ssh uses the url; --tunnel forces the SSH way:
+yunetas upgrade-yunos --node prod --tunnel
+```
+
+The target is `host` or `user@host` (a `Host` of your `ssh_config` works). One
+that starts with `-`, or has a blank or a control character, is refused, at
+`register-node` and each time the tunnel opens (since CLI 1.1.1; before, `ssh`
+read such a target as an option). The forward names `127.0.0.1` as its bind
+address, so `GatewayPorts` of your `ssh_config` cannot open it to the network.
+
+:::{warning}
+Use `--ssh` only on a machine that is yours alone. The tunnel brings the
+loopback of the node to a TCP port of your machine, with no credential on it.
+While a command runs:
+
+- any local account of your machine can connect to that port (it shows in
+  `ps`) and command the agent of the node as `yuneta`;
+- the port is chosen and released before `ssh` binds it, so another local
+  account can bind it first and receive the configs and binaries the CLI
+  sends.
+
+On a workstation shared with other accounts, register the node with
+`--url wss://...` and log in with OAuth2.
+:::
+
 A credential that a yuno needs, such as the SMTP password of an emailsender,
 goes in its config file like any other value, and `sync-configs` pushes the file
 as it is. (CLI 0.16.0-0.19.x kept such values out of the file, as

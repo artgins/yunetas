@@ -857,6 +857,21 @@
       older SDK) still leaves its feed deaf with no log. Tests:
       `timeranger2/test_rt_disk_id_in_use` (two trangers of a process, and
       a second process), `c_tranger/test_c_tranger_feed_ids`.
+    - **The SSH tunnel of the `yunetas` CLI (`register-node --ssh`,
+      `--tunnel`) checks its target and says its bind address (CLI 1.1.1).**
+      The target is `host` or `user@host`: one that starts with `-` (ssh
+      read `-oProxyCommand=...` as an option and ran it), or has a blank or
+      a control character, is refused at `register-node` and at use, and
+      ssh gets `--` before it. The forward is now `-L
+      127.0.0.1:<port>:127.0.0.1:1991`, so `GatewayPorts yes` of the
+      operator's `ssh_config` cannot open it to the network. **What stays
+      open:** the agent takes a peer of its loopback for the local user
+      `yuneta`, and the tunnel brings that loopback to a TCP port of the
+      operator's machine: while a command runs, any local account there can
+      use the port to command the node, and one that binds the port before
+      ssh does receives what the CLI sends. On a shared workstation use
+      `--url wss://...`. See
+      [Deploy targets](docs/doc.yuneta.io/yunetas-cli.md).
 
 ## v7.33.0 (2026-12-03)
 
