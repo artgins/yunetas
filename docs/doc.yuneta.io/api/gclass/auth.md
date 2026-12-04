@@ -308,6 +308,109 @@ Up to 7.30.14 that `status` was *"What JWT_CLAIM_???"*.
 ---
 
 
+### The sessions of a user (`__sessions`)
+
+Every login that `C_AUTHZ` lets in (with a users store) is one **session**:
+an entry of the `__sessions` of its user, kept in memory only. A session is
+one CONNECTION. Its id is a uuid made at the login, written in the
+`__session_id__` of the channel that logged in (`C_IEVENT_SRV`,
+`C_PROT_MQTT2`), answered as `session_id`, and published in the `session` of
+`EV_AUTHZ_USER_LOGIN`:
+
+```json
+"__sessions": {
+    "48d81f30-ead2-4368-9834-cef82bf60bc0": {
+        "id": "48d81f30-ead2-4368-9834-cef82bf60bc0",
+        "channel_gobj": 343148672,
+        "sid": "aa4fb7ce-2c11-4e7f-8f4e-0d1c6f3b9a55"
+    }
+}
+```
+
+`sid` is the session of the identity provider, the `sid` of the login token
+(`session_state` when the token has no `sid`); a login without a token, or
+with a token that has neither, has no `sid`. Two tabs of a browser, a
+reconnection or a copied token are several sessions with one `sid`.
+
+`max_sessions` (of the user, else `max_sessions_per_user`), `disable-user`,
+`delete-user` and `EV_REJECT_USER` walk these entries, and each one names a
+channel: every connection of the user is counted and dropped.
+
+```bash
+ycommand -c 'command-yuno id=<yuno> service=authz command=set-max-sessions username=alice@example.com max_sessions=2'
+ycommand -c 'command-yuno id=<yuno> service=authz command=disable-user username=alice@example.com'
+```
+
+Up to 7.33.0 the `sid` of the token was the id of the session, so the
+connections of one token shared one entry: the close of any of them removed
+it, and the others stayed in session where `disable-user`, `delete-user`
+and `max_sessions` did not reach them.
+
+### The brake of the password logins (`max_password_failures`)
+
+A login by password (an identity card or an MQTT CONNECT with `username` and
+`password`) is checked with a PBKDF2 inside the loop of the yuno: some 4.5 ms
+of a 2.1 GHz core for the 27500 rounds of a password set with the defaults.
+`C_AUTHZ` counts the failed ones of each **user from each address**, and
+makes the next ones wait:
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `max_password_failures` | `5` | Failed password logins of one user from one address that are checked with no wait between them. `0`: nothing is counted. |
+| `password_failure_wait` | `1000` | Milliseconds of the wait the failure number `max_password_failures` starts. Each failure after it starts a wait twice as long. |
+| `password_failure_max_wait` | `60000` | Milliseconds of the longest wait. The failures of a pair are forgotten ten times this after the last one. |
+| `max_password_failure_records` | `10000` | Pairs (user, address) kept in memory, some 900 bytes each (9 MB when full). `0`: no limit. A full table forgets the pair whose last failure is the oldest. |
+
+All four are set in the config only:
+
+```json
+"global": {
+    "Authz.max_password_failures": 5,
+    "Authz.password_failure_wait": 1000,
+    "Authz.password_failure_max_wait": 60000,
+    "Authz.max_password_failure_records": 10000
+}
+```
+
+- Until a wait ends, a password login of that user from that address is
+  refused and **not checked**, the right password too: `result` -1,
+  *"Too many failed logins, try again later."* When the wait is over ONE
+  login is checked; if it fails, the next wait starts.
+- With the defaults a pair gets 5 checks, then one after 1, 2, 4, 8, 16 and
+  32 s, then one a minute: some 70 in the first hour and 1440 a day.
+- A login that passes forgets the failures of its pair.
+- A name that is no user is counted as a user is.
+- The address is the peer's without its port; an ipv6 is its /64.
+- A login with a token, and the login by the peer's address
+  (`trust_peer_ip`), are neither counted nor refused.
+
+It is by user AND address so that who fails from one address does not keep
+the user out from another one. Behind a proxy on the same host every peer has
+the address of the proxy: there the failures of anybody make that user wait,
+`password_failure_max_wait` at most after the last one.
+
+Each wait is said once, and so is the first login refused in it (`Auth`,
+WARNING):
+
+```text
+"msg": "Too many failed password logins of a user from an address: its next one is not checked until a wait ends",
+"username": "DVES_USER", "peername": "203.0.113.7:51234", "failures": 5, "wait_ms": 1000, "not_checked": 0
+
+"msg": "Password login refused and not checked: too many failed logins of this user from this address",
+"username": "DVES_USER", "peername": "203.0.113.7:51240", "failures": 5, "wait_ms": 1000
+```
+
+`not_checked` is how many logins of the pair were refused in the wait before.
+A device with a wrong password ends at one check a minute: after
+`set-user-pwd`, it can take that long to log in. A full table is said at most
+once a minute, *"Table of failed password logins full: the oldest failures
+are forgotten"*.
+
+What it does not stop: guesses of one user from many addresses, and the first
+checks of many users. A name that is no user is answered without a PBKDF2, so
+the time of the answer still tells it from a user with a password. And
+`C_IEVENT_SRV` takes [one identity card per connection](#ievent-one-card).
+
 ### The age of a login token (`max_token_age`, 7.30.14+)
 
 The identity provider decides how long its tokens live. A Keycloak access

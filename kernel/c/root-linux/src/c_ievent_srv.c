@@ -286,6 +286,8 @@ typedef struct _PRIVATE_DATA {
     BOOL subscriptions_capped;      // max_subscriptions was logged, until the peer is under it again
     peer_log_t peer_log[PEER_LOG_KINDS];
     BOOL closing_logged;            // "Transport closing" was logged in this session
+    BOOL card_refused;              // the card of this connection was refused: it takes no other
+    BOOL card_after_refused_logged; // a card after the refused one was logged in this connection
 } PRIVATE_DATA;
 
 
@@ -957,6 +959,8 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->subscriptions_capped = FALSE;
     memset(priv->peer_log, 0, sizeof(priv->peer_log));
     priv->closing_logged = FALSE;
+    priv->card_refused = FALSE;
+    priv->card_after_refused_logged = FALSE;
 
     /*
      *  Route (channel) close.
@@ -1006,10 +1010,33 @@ PRIVATE int ac_timeout_wait_idGot(hgobj gobj, gobj_event_t event, json_t *kw, hg
  *  What the card carries is the peer's: its routing is read with
  *  peer_frame_routing() (plain json calls, no log), and a card this yuno
  *  cannot serve is refused with log_identity_card_refused().
+ *
+ *  ONE card per connection. A card the authentication refuses (or whose
+ *  cookie comes from an Origin not allowed) is answered with its negative
+ *  ACK, and the connection is closed timeout_idgot later, when the ACK has
+ *  gone: a client (C_IEVENT_CLI, gobj-js) closes it itself when it reads
+ *  the ACK, and logs in again on a new connection. A card that follows a
+ *  refused one closes the connection at once, not authenticated. Up to
+ *  7.33.0 each card was authenticated and the wait started again, so one
+ *  connection tried passwords without end (a PBKDF2 of the loop each) and
+ *  a peer with no credentials held its channel for ever with a card every
+ *  few seconds.
  ***************************************************************************/
 PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->card_refused) {
+        if(!priv->card_after_refused_logged) {
+            priv->card_after_refused_logged = TRUE;
+            log_identity_card_refused(gobj, kw,
+                "Identity card after a refused one, channel closed",
+                "event", EV_IDENTITY_CARD
+            );
+        }
+        KW_DECREF(kw)
+        return -1;  // Warning already logged, once per connection
+    }
 
     /*
      *      __MESSAGE__
@@ -1232,6 +1259,11 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
             src
         );
 
+        /*
+         *  The connection takes no other card (see above): this wait is
+         *  its last one
+         */
+        priv->card_refused = TRUE;
         set_timeout(priv->timer, gobj_read_integer_attr(gobj, "timeout_idgot"));
 
         KW_DECREF(kw)

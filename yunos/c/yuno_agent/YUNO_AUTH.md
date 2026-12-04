@@ -665,9 +665,30 @@ as the default `authz` service in the `yuno_citizen` template, see
 
 | Topic           | pkey        | Notable columns                                                       |
 |-----------------|-------------|-----------------------------------------------------------------------|
-| `users`         | `id`        | `disabled`, `max_sessions`, `credentials`, `properties`, `__sessions__`, `roles[]` (fkey to roles) |
+| `users`         | `id`        | `disabled`, `max_sessions`, `credentials`, `properties`, `__sessions`, `roles[]` (fkey to roles) |
 | `roles`         | `id`        | `parent_role_id` (fkey for inheritance), `service`, `permission`, `permissions[]`, `deny`, `parameters`, `users{}` (dict hook back to users) |
 | `users_accesses`| `id`+`tm`   | login audit: `ev`, `ip`, `jwt_payload`                                |
+
+`__sessions` is not persistent: it holds the live sessions of the user, **one
+entry per connection**, keyed by an id made at the login (a uuid). Each entry
+names its channel (`channel_gobj`) and, for a login with a token, the session
+of the IdP (`sid`, the token's `sid` or `session_state`):
+
+```json
+"__sessions": {
+    "48d81f30-ead2-4368-9834-cef82bf60bc0": {
+        "id": "48d81f30-ead2-4368-9834-cef82bf60bc0",
+        "channel_gobj": 343148672,
+        "sid": "aa4fb7ce-2c11-4e7f-8f4e-0d1c6f3b9a55"
+    }
+}
+```
+
+It is what `max_sessions`, `disable-user`, `delete-user` and `EV_REJECT_USER`
+walk, so every connection of the user is counted and dropped. Up to 7.33.0
+the `sid` was the key: two tabs, a reconnection or a copied token shared one
+entry, the close of any of them removed it, and the others stayed in session
+out of reach of all four.
 
 Roles can inherit from a parent (`parent_role_id`) — [`get_user_roles()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c#L4219)
 at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c) walks the chain and accumulates effective
@@ -1162,7 +1183,40 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 | `authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
 | `authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
 | `authz.allow_anonymous_in_localhost` | bool, default `false` | With it `true`, a peer logged in by its address can name ANY user, with no password. Leave it `false`. See [§4.2](#yuno-auth-login-by-address). |
+| `authz.max_password_failures` | int, default `5` | Failed password logins of one user from one address checked with no wait; then each next one waits. `0`: no brake. See below. |
+| `authz.password_failure_wait` | int, default `1000` | Milliseconds of the first wait; each failure after it waits twice the one before. |
+| `authz.password_failure_max_wait` | int, default `60000` | Milliseconds of the longest wait. The failures of a pair are forgotten ten times this after the last one. |
+| `authz.max_password_failure_records` | int, default `10000` | Pairs (user, address) kept in memory; a full table forgets the oldest failure. `0`: no limit. |
 | `authz.on_critical_error` | int, default `2` (`LOG_OPT_EXIT_ZERO`) | What a failure of the authz store does to the yuno. `2`: a write the store refuses (a full disk) exits with code 0, and so does a store that is there and does not open at start up. `0`: a refused write is ONE ERROR and the logins go on, and a store that does not open puts the yuno in the *local access only* mode (below). The agent and agent22 set `0` in their `main.c` (`'Authz.on_critical_error': 0`): their store is secondary to their role. Set in the config only. |
+
+**The brake of the password logins.** A password is for an MQTT device (a
+human account logs in with a token), and each check of one is a PBKDF2 inside
+the loop of the yuno, some 4.5 ms. `C_AUTHZ` counts the failed password
+logins of each user from each address (an ipv6 by its /64). The first
+`max_password_failures` are checked at once; from then on a login of that
+pair is checked only when a wait has ended (1 s, 2 s, 4 s ... up to a
+minute), and refused without a check in between, the right password too
+(*"Too many failed logins, try again later."*). A login that passes forgets
+the failures. A login with a token and the login by the peer's address are
+not counted. To change the defaults, in the config of the yuno:
+
+```json
+"global": {
+    "Authz.max_password_failures": 5,
+    "Authz.password_failure_wait": 1000,
+    "Authz.password_failure_max_wait": 60000,
+    "Authz.max_password_failure_records": 10000
+}
+```
+
+It is by user AND address so that the failures of an attacker do not keep
+out a device that logs in from elsewhere; behind a proxy on the same host all
+the peers have one address, and there they do, for a minute at most after the
+last one. A device with a wrong password ends at one check a minute, so after
+`set-user-pwd` it can take a minute to log in. And a connection of
+`C_IEVENT_SRV` takes ONE identity card: after a refused one, the next closes
+it. The detail is in the page of the gclass (`C_AUTHZ`, *The brake of the
+password logins*).
 
 **A store that is there and does not open** (its `__timeranger2__.json`
 corrupt, or empty or missing in a replica) is decided by
@@ -1243,6 +1297,10 @@ Two keys are not always there:
 - **`session`** of `EV_AUTHZ_USER_LOGOUT` is left out when the session was
   dropped before its channel closed (`max_sessions` reached, `logout-user`).
   Up to 7.30.26 that close also published an EMPTY kw.
+- **`session`** is `{"id", "channel_gobj"}`, with `"sid"` (the session of the
+  IdP) when the login token has one. Its `id` is the session of ONE
+  connection, the `__session_id__` of its channel, not the `sid` (it was the
+  `sid` up to 7.33.0, for a login with a token).
 
 So read `username` (always there) and test the optional ones:
 
