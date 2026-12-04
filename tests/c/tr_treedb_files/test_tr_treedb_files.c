@@ -2128,7 +2128,7 @@ PRIVATE int test_gc_guard_that_cannot_read_refuses(const char *path_root)
         "on_critical_error", LOG_OPT_TRACE_STACK), 0);
     helper_quote2doublequote(schema_sample);
     treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
-    test_json(NULL);    // the setup logs are the other cases'
+    discard_expected_results();    // the setup logs are the other cases'
 
     set_expected_results(test, NULL, NULL, NULL, 1);
     char id_e[SHA256_HEX_LEN + 1];
@@ -2218,7 +2218,7 @@ PRIVATE int test_gc_guard_that_cannot_read_refuses(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
 
     return result;
 }
@@ -2250,7 +2250,7 @@ PRIVATE int test_gc_guard_reads_a_partial_walk(const char *path_root)
         "on_critical_error", LOG_OPT_TRACE_STACK), 0);
     helper_quote2doublequote(schema_sample);
     treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
-    test_json(NULL);    // the setup logs are the other cases'
+    discard_expected_results();    // the setup logs are the other cases'
 
     set_expected_results(test, NULL, NULL, NULL, 1);
     char id_e[SHA256_HEX_LEN + 1];
@@ -2396,7 +2396,7 @@ PRIVATE int test_gc_guard_reads_a_partial_walk(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
 
     return result;
 }
@@ -2497,7 +2497,7 @@ PRIVATE int test_gc_with_a_node_that_did_not_load(const char *path_root)
     json_t *tranger = reopen_with_a_key_cut(
         path_root, "tr_files_gc_node_not_loaded", "item-23", PNG_B, sizeof(PNG_B)-1, "items", "item-23"
     );
-    test_json(NULL);    // the setup logs, and the load of item-23, are case 1 of tr_treedb_load_failed
+    discard_expected_results();    // the setup logs, and the load of item-23, are case 1 of tr_treedb_load_failed
 
     char id_b[SHA256_HEX_LEN + 1];
     snprintf(id_b, sizeof(id_b), "%s", sha(PNG_B, sizeof(PNG_B)-1));
@@ -2533,7 +2533,7 @@ PRIVATE int test_gc_with_a_node_that_did_not_load(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
     return result;
 }
 
@@ -2556,7 +2556,7 @@ PRIVATE int test_sweep_with_a_row_that_did_not_load(const char *path_root)
         path_root, "tr_files_sweep_row_not_loaded", "item-24", PNG_C, sizeof(PNG_C)-1,
         TREEDB_ASSETS_TOPIC, id_c
     );
-    test_json(NULL);    // the setup logs, and the load of the row, are case 1 of tr_treedb_load_failed
+    discard_expected_results();    // the setup logs, and the load of the row, are case 1 of tr_treedb_load_failed
 
     set_expected_results_unordered(test,
         json_pack("[{s:s},{s:s},{s:s}]",
@@ -2589,7 +2589,7 @@ PRIVATE int test_sweep_with_a_row_that_did_not_load(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
     return result;
 }
 
@@ -2617,7 +2617,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
         path_root, "tr_files_gc_restart_node", "item-25", PNG_B, sizeof(PNG_B)-1,
         "items", "item-25", TRUE
     );
-    test_json(NULL);    // the load of item-25 is case 5 of tr_treedb_load_failed
+    discard_expected_results();    // the load of item-25 is case 5 of tr_treedb_load_failed
 
     set_expected_results_unordered(test,
         json_pack("[{s:s},{s:s}]",
@@ -2650,7 +2650,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
 
     test = "26. after a restart: the sweep does not take the bytes of an asset row that did not load";
     char id_c[SHA256_HEX_LEN + 1];
@@ -2661,7 +2661,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
         path_root, "tr_files_gc_restart_row", "item-26", PNG_C, sizeof(PNG_C)-1,
         TREEDB_ASSETS_TOPIC, id_c, TRUE
     );
-    test_json(NULL);
+    discard_expected_results();
 
     set_expected_results_unordered(test,
         json_pack("[{s:s},{s:s},{s:s}]",
@@ -2694,7 +2694,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
     return result;
 }
 
@@ -2736,7 +2736,7 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
         printf("%s  FAIL: cannot set up the active snap%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
-    test_json(NULL);    // the setup logs are the other cases'
+    discard_expected_results();    // the setup logs are the other cases'
 
     set_expected_results_unordered(test,
         json_pack("[{s:s}]",
@@ -2780,7 +2780,7 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
     treedb_activate_snap(tranger, TREEDB_NAME, "__clear__");
     treedb_close_db(tranger, TREEDB_NAME);
     treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
-    test_json(NULL);
+    discard_expected_results();
     set_expected_results(test, NULL, NULL, NULL, 1);
     json_t *dev_b = treedb_get_node(tranger, TREEDB_NAME, "items", "item-27b");
     if(!dev_b || strcmp(fkey_id(dev_b, "image"), id_b) != 0 ||
@@ -2794,7 +2794,7 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);
+    discard_expected_results();
     return result;
 }
 
@@ -2981,7 +2981,7 @@ int main(int argc, char *argv[])
     } else {
         printf("%sTEST PASSED%s\n", On_Green BWhite, Color_Off);
     }
-    return result < 0 ? -1 : 0;
+    return test_exit_code(result);
 }
 
 /***************************************************************************

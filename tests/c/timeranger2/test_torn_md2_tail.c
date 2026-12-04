@@ -230,7 +230,7 @@ PRIVATE int build_store(void)
     append(tranger, "A", 1, 4);
     append(tranger, "B", 0, 1);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return 0;
 }
 
@@ -358,7 +358,7 @@ PRIVATE int test_master_cuts(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -405,7 +405,7 @@ PRIVATE int test_replica_reads(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += expect_size("2. the replica writes nothing", md2_size("2000-01-02"), 3*ROW + TORN);
@@ -485,7 +485,7 @@ PRIVATE int test_running_master_append(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     if(append(tranger, "A", 1, 5) < 0) {
@@ -567,7 +567,7 @@ PRIVATE int test_flagged_and_torn(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -625,7 +625,7 @@ PRIVATE int test_delete_key_reload(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -685,7 +685,7 @@ PRIVATE int test_replica_feed_converges(void)
         if(replica) {
             tranger2_shutdown(replica);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     got[0] = 0;
@@ -792,7 +792,7 @@ PRIVATE int test_replica_feed_half_written(void)
         if(master) {
             tranger2_shutdown(master);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     json_t *rt = tranger2_open_rt_disk(
@@ -874,7 +874,7 @@ PRIVATE int test_replica_only_row_torn(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -911,7 +911,7 @@ PRIVATE int check_list_flagged(json_t *tranger, const char *what)
     json_t *list = tranger2_open_list(tranger, TOPIC_NAME, match_cond, json_object(), "", FALSE, "");
     if(!list) {
         printf("%sERROR%s --> %s: list REFUSED\n", On_Red BWhite, Color_Off, what);
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += expect(what, got, "A@1 B@1");
@@ -1012,7 +1012,7 @@ PRIVATE int build_store_6_rows(void)
     append(tranger, "A", 1, 6);
     append(tranger, "A", 1, 7);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return 0;
 }
 
@@ -1054,7 +1054,7 @@ PRIVATE int test_725_shape(BOOL master)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -1133,7 +1133,7 @@ PRIVATE int test_last_row_not_valid(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -1165,7 +1165,7 @@ PRIVATE int test_725_shape_at_append(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += check_rows(tranger, "13. the range", 7);
@@ -1276,13 +1276,13 @@ PRIVATE json_t *build_store_nt(char *rows)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return NULL;
     }
     for(int v = 1; v <= 6; v++) {
         append_nt(tranger, v);
     }
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     char path[PATH_MAX];
     file_of_nt(path, sizeof(path), "md2");
@@ -1453,7 +1453,7 @@ PRIVATE int test_725_shape_trailing_content(void)
             );
             tranger = open_nt(TRUE);
             if(!tranger) {
-                test_json(NULL);
+                discard_expected_results();
                 return -1;
             }
             result += check_list_nt(tranger, test, "", TRUE);
@@ -1580,7 +1580,7 @@ PRIVATE int test_torn_row_trailing_content(void)
         );
         tranger = open_nt(TRUE);
         if(!tranger) {
-            test_json(NULL);
+            discard_expected_results();
             return -1;
         }
         result += check_list_nt(tranger, test, "A@1 A@2 A@3 A@4 A@5", FALSE);
@@ -1648,7 +1648,7 @@ PRIVATE int expect_last_bad(const char *what, const char *cause, off_t row_at)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -1729,7 +1729,7 @@ PRIVATE int test_last_row_zeroed_instance(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     tranger2_shutdown(tranger);
@@ -1753,7 +1753,7 @@ PRIVATE int test_last_row_zeroed_instance(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += check_list(tranger, "19. the list", "A@1 A@2 A@3 B@1");
@@ -1838,5 +1838,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

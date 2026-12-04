@@ -414,5 +414,5 @@ int main(int argc, char *argv[])
         result += -1;
     }
 
-    return result;
+    return test_exit_code(result);
 }

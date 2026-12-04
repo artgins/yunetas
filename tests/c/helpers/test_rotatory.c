@@ -1687,7 +1687,7 @@ PRIVATE void run_in_child(void (*fn)(void), BOOL exit_expected, const char *name
         global_result = 0;
         fn();
         fflush(stdout);
-        _exit(global_result < 0? 1: 0);
+        _exit(test_exit_code(global_result) < 0? 1 : 0);
     }
     int status = 0;
     if(waitpid(pid, &status, 0) < 0) {
@@ -2075,5 +2075,5 @@ int main(int argc, char *argv[])
     } else {
         printf("\n%s: PASS\n", APP);
     }
-    return result<0?-1:0;
+    return test_exit_code(result);
 }

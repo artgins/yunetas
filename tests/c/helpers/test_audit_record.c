@@ -3237,5 +3237,5 @@ int main(int argc, char *argv[])
     } else {
         printf("\n%s: PASS\n", APP);
     }
-    return result<0?-1:0;
+    return test_exit_code(result);
 }

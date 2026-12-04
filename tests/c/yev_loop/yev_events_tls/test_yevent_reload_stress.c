@@ -498,7 +498,7 @@ int main(int argc, char *argv[])
     } else {
         printf("%s: PASS (%d reloads + %d messages)\n", APP, RELOAD_ITERS, messages_matched);
     }
-    return result < 0 ? -1 : 0;
+    return test_exit_code(result);
 }
 
 /***************************************************************************

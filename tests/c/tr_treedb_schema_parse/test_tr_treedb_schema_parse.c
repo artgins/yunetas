@@ -742,5 +742,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

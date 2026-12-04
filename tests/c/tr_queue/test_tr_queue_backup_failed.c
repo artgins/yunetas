@@ -199,7 +199,7 @@ PRIVATE int test_trq(void)
     q_msg_t *msg = trq_append2(trq, 946684801, json_pack("{s:i, s:I}", "n", 1, "tm", (json_int_t)946684801), 0);
     trq_unload_msg(msg, 0);
     take_backup_name(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     set_expected_results("trq: the backup fails", expected_backup_failure(), NULL, NULL, 1);
     int ret = trq_check_backup(trq);
@@ -253,7 +253,7 @@ PRIVATE int test_tr2q(void)
     tr2q_load(trq);
     tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     take_backup_name(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     set_expected_results("tr2q: the backup fails", expected_backup_failure(), NULL, NULL, 1);
     int ret = tr2q_check_backup(trq);
@@ -298,7 +298,7 @@ PRIVATE int test_trq_create_fails(void)
     trq_load(trq);
     q_msg_t *msg = trq_append2(trq, 946684801, json_pack("{s:i, s:I}", "n", 1, "tm", (json_int_t)946684801), 0);
     trq_unload_msg(msg, 0);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     char topic_dir[PATH_MAX];
     char backup_dir[PATH_MAX];
@@ -367,7 +367,7 @@ PRIVATE int test_create_keys_fails(void)
 
     set_expected_results("keys: setup", NULL, NULL, NULL, 0);
     json_t *tranger = startup();
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*
      *  1. The create itself
@@ -418,7 +418,7 @@ PRIVATE int test_create_keys_fails(void)
     trq_load(trq);
     q_msg_t *msg = trq_append2(trq, 946684801, json_pack("{s:i, s:I}", "n", 1, "tm", (json_int_t)946684801), 0);
     trq_unload_msg(msg, 0);
-    test_json(NULL);
+    discard_expected_results();
 
     char bak_name[NAME_MAX];
     char backup_dir[PATH_MAX];
@@ -525,7 +525,7 @@ PRIVATE int test_trq_topic_taken_again(void)
     q_msg_t *msg = trq_append2(trq, 946684801, json_pack("{s:i, s:I}", "n", 1, "tm", (json_int_t)946684801), 0);
     trq_unload_msg(msg, 0);
     msg = trq_append2(trq, 946684802, json_pack("{s:i, s:I}", "n", 2, "tm", (json_int_t)946684802), 0);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*
      *  1. The backup fails, and the topic cannot be opened again
@@ -605,7 +605,7 @@ PRIVATE int test_tr2q_topic_taken_again(void)
     tr2q_load(trq);
     q2_msg_t *msg = tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     tr2q_unload_msg(msg, 0);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     make_topic_unreadable(topic_name, TRUE);
     set_expected_results("tr2q_retake: the queue loses its topic", expected_topic_lost(), NULL, NULL, 1);
@@ -754,7 +754,7 @@ PRIVATE int test_trq_topic_desc_broken(void)
     trq_unload_msg(msg, 0);
     msg = trq_append2(trq, 946684802, json_pack("{s:i, s:I}", "n", 2, "tm", (json_int_t)946684802), 0);
     result += keep_good_topic_desc(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     make_topic_unreadable(topic_name, TRUE);
     set_expected_results("trq_broken: the queue loses its topic", expected_topic_lost(), NULL, NULL, 1);
@@ -826,7 +826,7 @@ PRIVATE int test_tr2q_topic_desc_broken(void)
     q2_msg_t *msg = tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     tr2q_unload_msg(msg, 0);
     result += keep_good_topic_desc(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     make_topic_unreadable(topic_name, TRUE);
     set_expected_results("tr2q_broken: the queue loses its topic", expected_topic_lost(), NULL, NULL, 1);
@@ -942,7 +942,7 @@ PRIVATE int test_trq_keys_unlistable(void)
     trq_unload_msg(msg, 0);
     msg = trq_append2(trq, 946684802, json_pack("{s:i, s:I}", "n", 2, "tm", (json_int_t)946684802), 0);
     take_backup_name(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*
      *  1. The backup fails, and keys/ cannot be listed: no topic
@@ -1023,7 +1023,7 @@ PRIVATE int test_tr2q_keys_unlistable(void)
     q2_msg_t *msg = tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     tr2q_unload_msg(msg, 0);
     take_backup_name(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     make_keys_unlistable(topic_name, TRUE);
     set_expected_results("tr2q_keys: the queue loses its topic", expected_keys_lost(), NULL, NULL, 1);
@@ -1135,7 +1135,7 @@ PRIVATE int test_create_exit_zero(void)
     }
     int status = 0;
     waitpid(pid, &status, 0);
-    test_json(NULL);    // the logs of the child are not in this process
+    discard_expected_results();    // the logs of the child are not in this process
 
     result += expect_int("create_exit_zero: the child exited(0) on the CRITICAL",
         WIFEXITED(status)? WEXITSTATUS(status): -1, 0);
@@ -1190,7 +1190,7 @@ PRIVATE int test_exit_zero_create_fails(void)
     tr2q_load(trq);
     q2_msg_t *msg = tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     tr2q_unload_msg(msg, 0);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     char topic_dir[PATH_MAX];
     char backup_dir[PATH_MAX];
@@ -1308,5 +1308,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

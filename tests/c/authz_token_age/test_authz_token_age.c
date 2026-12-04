@@ -579,5 +579,5 @@ int main(int argc, char *argv[])
     check_int("no memory leak", (int)leaked, 0);
 
     printf("\n%s: %s\n", APP, (s_result == 0 && result == 0) ? "PASS" : "FAIL");
-    return s_result + result;
+    return (s_result != 0 || result != 0)? -1 : 0;
 }

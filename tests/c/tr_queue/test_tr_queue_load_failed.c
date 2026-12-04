@@ -146,7 +146,7 @@ PRIVATE int test_trq(void)
     }
     trq_close(trq);
     gbuffer_t *saved = save_md2(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*-------------------------------------*
      *  The load fails: first_rowid is not
@@ -232,7 +232,7 @@ PRIVATE int test_tr2q(void)
     }
     tr2q_close(trq);
     gbuffer_t *saved = save_md2(topic_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     set_expected_results("tr2q: a load that fails moves nothing",
         json_pack("[{s:s},{s:s},{s:s}]",
@@ -345,5 +345,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

@@ -358,5 +358,5 @@ PUBLIC int run_task_authenticate_test(
         result += -1;
     }
 
-    return result + s_extra_result;
+    return test_exit_code(result + s_extra_result);
 }

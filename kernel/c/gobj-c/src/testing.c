@@ -44,6 +44,12 @@ PRIVATE json_t *seen_log_messages = 0;
 PRIVATE json_t *expected = 0;
 PRIVATE int verbose = FALSE;
 PRIVATE const char **ignore_keys = NULL;
+/*
+ *  Failed test_json(), test_json_file() and test_list() of the process.
+ *  Only ever incremented, and read by test_exit_code(): the verdict of a
+ *  test must not hang on the sum its main keeps.
+ */
+PRIVATE int test_failures_count = 0;
 
 PUBLIC time_measure_t yev_time_measure;
 
@@ -290,6 +296,9 @@ PUBLIC int test_json_file(const char *file)
     JSON_DECREF(seen_log_messages)
     JSON_DECREF(expected)
 
+    if(result < 0) {
+        test_failures_count++;
+    }
     return result;
 }
 
@@ -331,7 +340,59 @@ PUBLIC int test_json(
     JSON_DECREF(seen_log_messages)
     JSON_DECREF(expected)
 
+    if(result < 0) {
+        test_failures_count++;
+    }
     return result;
+}
+
+/***************************************************************************
+ *  Free the captured logs and the expected JSONs, with no verdict
+ ***************************************************************************/
+PUBLIC void discard_expected_results(void)
+{
+    JSON_DECREF(expected_log_messages)
+    JSON_DECREF(unexpected_log_messages)
+    JSON_DECREF(seen_log_messages)
+    JSON_DECREF(expected)
+}
+
+/***************************************************************************
+ *  The verdict of the process: 0 if ok, -1 if error
+ ***************************************************************************/
+PUBLIC int test_exit_code(int result)
+{
+    int exit_code = 0;
+
+    if(result > 0) {
+        printf("<-- %sTEST FAILED%s: result %d, and no check adds a positive number\n",
+            On_Red BWhite, Color_Off, result
+        );
+        exit_code = -1;
+    } else if(result < 0) {
+        exit_code = -1;
+    }
+
+    if(test_failures_count != 0) {
+        if(result == 0) {
+            printf("<-- %sTEST FAILED%s: %d failed check(s) of testing.c, and result 0\n",
+                On_Red BWhite, Color_Off, test_failures_count
+            );
+        }
+        exit_code = -1;
+    }
+
+    fflush(stdout);     // a forked child ends with _exit(), that flushes nothing
+
+    return exit_code;
+}
+
+/***************************************************************************
+ *  Failed test_json(), test_json_file() and test_list() of the process
+ ***************************************************************************/
+PUBLIC int test_failures(void)
+{
+    return test_failures_count;
 }
 
 /***************************************************************************
@@ -444,6 +505,9 @@ PUBLIC int test_list(json_t *list_found, json_t *list_expected, const char *msg,
         }
     }
 
+    if(ret < 0) {
+        test_failures_count++;
+    }
     return ret;
 }
 

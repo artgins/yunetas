@@ -1199,6 +1199,9 @@ void set_expected_results(const char *name, json_t *errors_list, json_t *expecte
 int  test_json(json_t *jn_found);
 int  test_json_file(const char *file);
 int  test_list(json_t *found, json_t *expected, const char *msg, ...);
+void discard_expected_results(void);    // logs of a setup: freed, no verdict
+int  test_failures(void);               // failed test_json/test_json_file/test_list of the process
+int  test_exit_code(int result);        // main(): return test_exit_code(result);
 int  test_directory_permission(const char *path, mode_t permission);
 int  test_file_permission_and_size(const char *path, mode_t permission, off_t size);
 int  capture_log_write(void *v, int priority, const char *bf, size_t len);

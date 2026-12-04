@@ -197,7 +197,7 @@ PRIVATE int test_read_back(void)
 
     set_expected_results("1. setup", NULL, NULL, NULL, 0);
     json_t *tranger = build_store();
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     if(!tranger) {
         return -1;
     }
@@ -229,7 +229,7 @@ PRIVATE int test_torn_after_nul(void)
     if(tranger) {
         tranger2_shutdown(tranger);
     }
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     if(!tranger) {
         return -1;
     }
@@ -329,5 +329,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

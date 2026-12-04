@@ -4,6 +4,7 @@
  *          Auxiliary functions to do testing
  *
  *          Copyright (c) 2019, Niyamaka.
+ *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #pragma once
@@ -78,6 +79,46 @@ PUBLIC int test_json_file( // Compare JSON of the file with JSON in expected
 PUBLIC int test_json( // Compare JSON in jn_found with JSON in expected
     json_t *jn_found  // owned
 );
+
+/*
+ *  The logs captured since set_expected_results() are NOT what is tested:
+ *  free them and the expected JSONs, with no verdict. For the setup of a
+ *  case, whose logs are only noise. Up to 7.33.0 this was written as a
+ *  test_json(NULL) whose answer was thrown away; a failed test_json() now
+ *  counts for the process (see test_exit_code()), so say it with this one.
+ */
+PUBLIC void discard_expected_results(void);
+
+/*
+ *  The verdict of the PROCESS, for the `return` of main():
+ *
+ *      return test_exit_code(result);
+ *
+ *  Return 0 only if `result` is 0 AND no test_json(), test_json_file() or
+ *  test_list() has failed in this process; else -1, saying which of the two
+ *  it was.
+ *
+ *  The mains add every check to one int (`result += test_json(NULL)`) and
+ *  used to end with `return result<0? -1 : 0`. A sum cancels: a failure (-1)
+ *  met a +1 that an out-of-bounds write of the code under test had left in
+ *  `result`, and the failed test exited 0 (c_logcenter, 7.33.0). So the
+ *  failures are also counted here, where no sum reaches them, and a
+ *  `result` above 0 is a failure too: no check adds a positive number.
+ *
+ *  Only those three functions are counted. A failure a test adds by hand
+ *  (`result += -1`, its own check helpers) still reaches the verdict through
+ *  `result` alone.
+ *
+ *  It flushes stdout, so a forked child can end with
+ *      _exit(test_exit_code(result) < 0? 1 : 0);
+ */
+PUBLIC int test_exit_code(int result);
+
+/*
+ *  How many test_json(), test_json_file() and test_list() have failed in
+ *  this process. It never goes down.
+ */
+PUBLIC int test_failures(void);
 
 /*
  *  These functions don't use expected JSONs
