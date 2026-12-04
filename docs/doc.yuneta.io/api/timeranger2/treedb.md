@@ -2729,7 +2729,17 @@ Returns a JSON array containing the child nodes that match the specified criteri
 
 **Notes**
 
-If the `recursive` option is enabled in `jn_options`, [`treedb_node_children()`](<#treedb_node_children>) will traverse the hierarchy recursively.
+If the `recursive` option is enabled in `jn_options`, [`treedb_node_children()`](<#treedb_node_children>) will traverse the hierarchy recursively: each node after its parent, depth first. The walk is a loop with a stack of its own, so the depth of the hook bounds nothing (up to 7.33.0 it was a recursion, and a chain of some 15000 nodes overflowed the stack of the process).
+
+```C
+// departments: top -> dev -> backend (the self hook "departments")
+json_t *top = treedb_get_node(tranger, "treedb_x", "departments", "top");
+json_t *children = treedb_node_children(
+    tranger, "departments", top, 0, json_pack("{s:b}", "recursive", 1)
+);
+// children: [dev, backend] -- the nodes themselves, NOT yours; the list is
+json_decref(children);
+```
 
 ---
 
@@ -2766,7 +2776,7 @@ A JSON object representing the hierarchical tree of child nodes. The caller must
 
 **Notes**
 
-The function recursively traverses child nodes using the specified `hook`. Each node of the tree is its collapsed view, with its `__path__` (the ids from the root, joined by `` ` ``). The children of a node go, whole, in its `hook` -- or in `rename_hook` when given, the `hook` itself then left out. Each child appears ONCE: up to 7.25.22, without `rename_hook`, the hook kept the refs of the collapsed view and the children were appended after them, so every child was there twice.
+The function recursively traverses child nodes using the specified `hook`. Each node of the tree is its collapsed view, with its `__path__` (the ids from the root, joined by `` ` ``). The children of a node go, whole, in its `hook` -- or in `rename_hook` when given, the `hook` itself then left out. Each child appears ONCE: up to 7.25.22, without `rename_hook`, the hook kept the refs of the collapsed view and the children were appended after them, so every child was there twice. **The tree holds `TREEDB_JTREE_MAX_LEVELS` (1000) levels of nodes below its root**: a node at that level stays a leaf (its hook an empty list), and the cut is said once for the whole tree, an ERROR, *"Tree too deep, cut: the nodes of its last level stay leaves"*. A level of nodes is two levels of json (the node, the list of its hook) and jansson writes, copies and compares no json deeper than `JSON_PARSER_MAX_DEPTH` (2048), so a deeper tree could not be answered; up to 7.33.0 the recursion had no limit, and a chain of some 12000 nodes overflowed the stack.
 
 ```C
 // departments: top -> dev, ops (the self hook "departments")

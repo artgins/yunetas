@@ -2395,15 +2395,17 @@ it by hand, run the script.
 
 16. [**`trace_inter_event2`**](runtime/msg_ievent.md#trace_inter_event2) — `PUBLIC void trace_inter_event2(hgobj gobj, const char *prefix, const char *event, json_t *kw)`
 
-### `run_command.h` — 3 functions
+### `run_command.h` — 4 functions
 
 **Source:** `kernel/c/root-linux/src/run_command.h`
 
 1. [**`run_command`**](runtime/run_command.md#run_command) — `PUBLIC gbuffer_t *run_command(const char *command)`
 
-2. [**`run_process2`**](runtime/run_command.md#run_process2) — `PUBLIC int run_process2( const char *path, char *const argv[] )`
+2. [**`run_command_timeout`**](runtime/run_command.md#run_command_timeout) — `PUBLIC gbuffer_t *run_command_timeout( const char *command, int timeout_ms )`
 
-3. [**`pty_sync_spawn`**](runtime/run_command.md#pty_sync_spawn) — `PUBLIC int pty_sync_spawn( const char *command )`
+3. [**`run_process2`**](runtime/run_command.md#run_process2) — `PUBLIC int run_process2( const char *path, char *const argv[] )`
+
+4. [**`pty_sync_spawn`**](runtime/run_command.md#pty_sync_spawn) — `PUBLIC int pty_sync_spawn( const char *command )`
 
 ### `ydaemon.h` — 9 functions
 
@@ -2465,12 +2467,12 @@ it by hand, run the script.
 
 1. [**`yunetas_register_c_core`**](runtime/runtime_entry_point.md#yunetas_register_c_core) — `PUBLIC int yunetas_register_c_core(void)`
 
-**Total: 122 functions**
+**Total: 123 functions**
 
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1077 functions** sorted alphabetically with their source header.
+All **1078 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3230,6 +3232,7 @@ All **1077 functions** sorted alphabetically with their source header.
 | [**`rotatory_truncate`**](logging/rotatory.md#rotatory_truncate) | `rotatory.h` | gobj-c (Core Framework) |
 | [**`rotatory_write`**](logging/rotatory.md#rotatory_write) | `rotatory.h` | gobj-c (Core Framework) |
 | [**`run_command`**](runtime/run_command.md#run_command) | `run_command.h` | root-linux (Runtime GClasses) |
+| [**`run_command_timeout`**](runtime/run_command.md#run_command_timeout) | `run_command.h` | root-linux (Runtime GClasses) |
 | [**`run_process2`**](runtime/run_command.md#run_process2) | `run_command.h` | root-linux (Runtime GClasses) |
 | [**`run_services`**](runtime/runtime_entry_point.md#run_services) | `manage_services.h` | root-linux (Runtime GClasses) |
 | [**`save_json_to_file`**](helpers/json_helper.md#save_json_to_file) | `helpers.h` | gobj-c (Core Framework) |

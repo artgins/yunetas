@@ -530,8 +530,49 @@ In the yuno's config JSON, under `environment.daemon_log_handlers` (or
 which severities the handler accepts. `255` accepts all of them. If you clear
 bits, the handler drops DEBUG, INFO, AUDIT and the other severities.
 
+**A log file is for the user and the group of the yuno: mode `0660`.** A
+`file` handler makes its files with the `rpermission` of the environment
+(`0664` by default) without the bits of the other users, and a log file that
+is already there with a wider mode is narrowed when the yuno opens it. So
+the operators of group `yuneta` read the logs, and another account of the
+machine does not. Up to 7.33.0 the files were `0664`: readable by every
+user. A reader that is not in group `yuneta` (a log shipper with its own
+account) must be added to the group, or the handler says another mode with
+its own `rpermission`, a decimal number (json has no octal: `436` is
+`0664`, `416` is `0640`, `384` is `0600`):
+
+```json
+"to_file": {
+    "handler_type": "file",
+    "filename_mask": "mqtt_broker-W.log",
+    "handler_options": 255,
+    "rpermission": 436
+}
+```
+
+The `logs` directory keeps the `xpermission` of the environment (`02775`),
+and the handler's `rpermission` only narrows a file that is already there,
+it never widens it (`chmod` the old files by hand).
+
 To add or remove handlers at run time, use the `add-log-handler` and
 `del-log-handler` commands of [`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_yuno.c).
+
+Only the `udp` type can be added. `bf_size` (the longest record, in bytes; 0
+is the default, 256 KB; the limit is 64 MB), `udp_frame_size` (the largest
+datagram; 0 is the default, 1500; the limit is 65507), `output_format` and
+`bindip` are optional:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=add-log-handler name=to_lab type=udp url=udp://10.0.0.7:1992 bf_size=65536 udp_frame_size=1400'
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=del-log-handler name=to_lab'
+```
+
+A `bf_size` or an `udp_frame_size` that is negative or above its limit is
+refused: `-1`, *"bf_size (0..67108864) or udp_frame_size (0..65507) out of
+range"*, and no handler is added. Up to 7.33.0 the command did not declare
+these parameters (given on the line they were refused, given in kw they were
+not checked), and `bf_size=-1` added a handler with a buffer of 0 bytes: the
+next record of the yuno was written past it.
 
 (agent-audit-files)=
 ### 5.5 The agent's audit files

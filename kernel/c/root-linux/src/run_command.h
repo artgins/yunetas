@@ -19,6 +19,11 @@ extern "C"{
 
 PUBLIC gbuffer_t *run_command(const char *command); // posix_spawn() of sh -c, synchronous
 
+PUBLIC gbuffer_t *run_command_timeout( // run_command() that kills a command not ended in timeout_ms
+    const char *command,
+    int timeout_ms      // <= 0: no limit
+);
+
 PUBLIC int run_process2(  // use posix_spawn(), synchronous
     const char *path, char *const argv[]
 );

@@ -161,6 +161,26 @@ master (the yuno):
   with a WARNING, nothing opened; one that just fits is opened. The same id
   from C code is used as it is.
 
+`test_c_tranger_owner_handles` is a `C_TRANGER` with `max_owner_handles=3`
+and two users of one channel (the owner of a handle is the channel its
+command came by and its user):
+
+- alice opens an iterator, a feed and a live list. Her fourth -- an
+  iterator, a feed, a live list -- is refused (`-1`, the comment names the
+  attribute) with a WARNING each, and nothing of it is left in the topic.
+- Her one-shot list (`return_data`) is answered: it leaves nothing open.
+- bob, another owner, opens his own.
+- alice closes one handle and opens another, and no more.
+- Only the handles that are alive count: bob holds three, two of them on a
+  second topic; the topic is closed (its handles go with it) and bob opens
+  two more.
+- C code of the yuno (no `__username__`) opens twice the maximum.
+
+And in `test_c_tranger`: `open-topic` and `create-topic` of a topic that is
+there answer its description (what `desc` answers), not the topic the
+tranger works with (no `cache`, `lists`, `disks`, `iterators`, `wr_fd_files`
+or `directory` in the data; up to 7.33.0, all of them).
+
 ## Run
 
 ```bash

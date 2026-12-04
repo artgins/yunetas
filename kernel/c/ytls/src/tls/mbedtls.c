@@ -518,6 +518,32 @@ PRIVATE mbedtls_state_t *build_state(
     }
 
     /*
+     *  "optional" is of a server. In a client it verifies and then accepts
+     *  whatever the server shows: no more than "none", so it is refused as
+     *  "none" is below, unless ssl_allow_insecure_client says the risk is
+     *  taken; then it is said here, once per context (mirrors the openssl
+     *  backend).
+     */
+    if(!server && authmode == MBEDTLS_SSL_VERIFY_OPTIONAL) {
+        if(!kw_get_bool(gobj, jn_config, "ssl_allow_insecure_client", 0, 0)) {
+            gobj_log_error(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_MBEDTLS,
+                "msg",              "%s", "TLS client refused: ssl_verify_mode 'optional' accepts a server certificate that does not verify. Set 'required' (recommended), or ssl_allow_insecure_client=true to accept the MITM risk",
+                NULL
+            );
+            state_decref(s);
+            return NULL;
+        }
+        gobj_log_warning(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_MBEDTLS,
+            "msg",              "%s", "TLS client with ssl_verify_mode 'optional': a server certificate that does not verify is ACCEPTED (MITM surface): set 'required'",
+            NULL
+        );
+    }
+
+    /*
      *  Fail-closed for an unverified CLIENT (mirrors the openssl backend).
      *  A client whose EFFECTIVE authmode is NONE cannot validate the server
      *  certificate = a standing MITM hole. Gate on the effective authmode, not

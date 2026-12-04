@@ -32,6 +32,15 @@
  *          was opened, and ends with its command, not with a process left in
  *          the background.
  *
+ *          run_command_timeout(): a command that ends in its time gives
+ *          its output, as run_command(); one that does not (it writes for
+ *          ever, it keeps its output open, it closes its output and stays,
+ *          it leaves a process in the background with the pipe) is killed
+ *          with its whole process group, and the answer is NULL in about
+ *          that time, with no zombie left. 0 is no limit. Up to 7.33.0 the
+ *          agent ran `<binary> --print-role` of an uploaded binary with
+ *          run_command(), and a binary that did not end held it for ever.
+ *
  *          syscall() is wrapped (--wrap=syscall, CMakeLists.txt): with
  *          `wait_for_end_before_pidfd` set, a pidfd_open() waits until its
  *          process is gone, so the command is always reaped before its
@@ -475,6 +484,130 @@ PRIVATE void test_run_command_stdin(void)
 }
 
 /***************************************************************************
+ *  How many processes of the process group `pgid` are alive (not zombies:
+ *  one killed is a zombie until its new parent reaps it)
+ ***************************************************************************/
+PRIVATE int alive_in_group(pid_t pgid)
+{
+    int alive = 0;
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    while(d && (e = readdir(d))) {
+        char path[PATH_MAX];
+        char bf[512];
+        snprintf(path, sizeof(path), "/proc/%s/stat", e->d_name);
+        FILE *f = fopen(path, "r");
+        if(!f) {
+            continue;
+        }
+        size_t r = fread(bf, 1, sizeof(bf) - 1, f);
+        fclose(f);
+        bf[r] = 0;
+        char *p = strrchr(bf, ')');
+        char state;
+        int ppid;
+        int pgrp;
+        if(p && sscanf(p + 1, " %c %d %d", &state, &ppid, &pgrp) == 3 && pgrp == (int)pgid && state != 'Z') {
+            alive++;
+        }
+    }
+    if(d) {
+        closedir(d);
+    }
+    return alive;
+}
+
+/***************************************************************************
+ *  run_command_timeout() of `command`, which writes the pid of its shell
+ *  (the leader of its process group) to `file` and does not end: NULL in
+ *  about `timeout_ms`, and nothing left of the group
+ ***************************************************************************/
+PRIVATE void check_command_killed(const char *what, const char *command, const char *file, int timeout_ms)
+{
+    char name[256];
+    unlink(file);
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    gbuffer_t *gbuf = run_command_timeout(command, timeout_ms);
+    uint64_t elapsed = time_in_milliseconds_monotonic() - t0;
+
+    snprintf(name, sizeof(name), "run_command_timeout(): %s: NULL", what);
+    ok_or_fail(gbuf == NULL, name);
+    GBUFFER_DECREF(gbuf)
+
+    snprintf(name, sizeof(name), "run_command_timeout(): %s: in its time (%d ms, took %d)",
+        what, timeout_ms, (int)elapsed);
+    ok_or_fail(elapsed >= (uint64_t)timeout_ms && elapsed < (uint64_t)timeout_ms + 5000, name);
+
+    char text[64] = "";
+    read_whole(file, text, sizeof(text));
+    unlink(file);
+    pid_t pgid = (pid_t)atoi(text);
+    BOOL gone = FALSE;
+    uint64_t limit = start_msectimer(5*1000);
+    while(pgid > 1 && !gone && !test_msectimer(limit)) {
+        if(alive_in_group(pgid) == 0) {
+            gone = TRUE;
+        } else {
+            usleep(10*1000);
+        }
+    }
+    snprintf(name, sizeof(name), "run_command_timeout(): %s: its process group is gone", what);
+    ok_or_fail(gone, name);
+}
+
+/***************************************************************************
+ *  run_command_timeout(): see the header
+ ***************************************************************************/
+PRIVATE void test_run_command_timeout(void)
+{
+    gbuffer_t *gbuf = run_command_timeout("echo in-time; echo to-stderr >&2", 10*1000);
+    char text[256] = "";
+    if(gbuf) {
+        snprintf(text, sizeof(text), "%.*s",
+            (int)gbuffer_leftbytes(gbuf), (char *)gbuffer_cur_rd_pointer(gbuf));
+    }
+    GBUFFER_DECREF(gbuf)
+    ok_or_fail(strstr(text, "in-time\n") && strstr(text, "to-stderr\n"),
+        "run_command_timeout(): a command that ends in its time gives its output");
+
+    gbuf = run_command_timeout("echo before; exec >/dev/null 2>&1; sleep 0.3", 10*1000);
+    text[0] = 0;
+    if(gbuf) {
+        snprintf(text, sizeof(text), "%.*s",
+            (int)gbuffer_leftbytes(gbuf), (char *)gbuffer_cur_rd_pointer(gbuf));
+    }
+    GBUFFER_DECREF(gbuf)
+    ok_or_fail(strcmp(text, "before\n") == 0,
+        "run_command_timeout(): a command that closes its output and exits in its time gives its output");
+
+    uint64_t t0 = time_in_milliseconds_monotonic();
+    gbuf = run_command_timeout("sleep 0.3; echo no-limit", 0);
+    ok_or_fail(gbuf && gbuffer_leftbytes(gbuf) == strlen("no-limit\n") &&
+            time_in_milliseconds_monotonic() - t0 >= 300,
+        "run_command_timeout(): 0 is no limit, as run_command()");
+    GBUFFER_DECREF(gbuf)
+
+    printf("     (four ERRORs \"Command killed: it did not end in its time\" follow, on purpose)\n");
+    char file[PATH_MAX];
+    snprintf(file, sizeof(file), "/tmp/%s.%d.pgid", APP, (int)getpid());
+    char cmd[2*PATH_MAX];
+
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; sleep 300", file);
+    check_command_killed("a command that does not end", cmd, file, 300);
+
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; while :; do echo more; done", file);
+    check_command_killed("a command that writes for ever", cmd, file, 300);
+
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; exec >/dev/null 2>&1; sleep 300", file);
+    check_command_killed("a command that closes its output and stays", cmd, file, 300);
+
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; sleep 300 & exit 0", file);
+    check_command_killed("a process left in the background with the pipe", cmd, file, 300);
+
+    ok_or_fail(my_zombies() == 0, "run_command_timeout(): no zombie left");
+}
+
+/***************************************************************************
  *  launch_daemon() with SIGCHLD at SIG_IGN: the kernel reaps the first
  *  child, waitpid() answers ECHILD, and that is no error. Up to this fix
  *  it said "waitpid() failed ... errno 10".
@@ -820,6 +953,7 @@ int main(int argc, char *argv[])
     test_launch_daemon();
     test_no_inherited_fds();
     test_run_command_stdin();
+    test_run_command_timeout();
     test_launch_daemon_sigchld_ignored();
     test_launch_daemon_stdio_closed();
     test_pty_sync_spawn();

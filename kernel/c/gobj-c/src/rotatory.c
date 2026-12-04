@@ -124,6 +124,7 @@ PRIVATE void empty_the_old_file_of_the_open(rotatory_log_t *hr);
 PRIVATE void check_write_again(rotatory_log_t *hr);
 PRIVATE BOOL _rotatory_size_rotation(rotatory_log_t *hr, BOOL *empty_it);
 PRIVATE int path_of_the_name(rotatory_log_t *hr, char *bf, size_t bfsize, pe_flag_t pe_flag);
+PRIVATE void narrow_file_mode(rotatory_log_t *hr);
 
 
 /*****************************************************************
@@ -374,6 +375,7 @@ PUBLIC hrotatory_h rotatory_open(
 
     int fd = fileno(hr->flog);
     set_cloexec(fd);
+    narrow_file_mode(hr);
 
     /*-------------------------------------*
      *  Add to list and create rotatory
@@ -962,6 +964,48 @@ PRIVATE void empty_the_old_file_of_the_open(rotatory_log_t *hr)
 }
 
 /*****************************************************************
+ *  A file that was already there keeps the mode it was made with: one
+ *  made by an older version, or by a handle with a wider rpermission.
+ *  And a name that recurs (W, DD) is emptied, never made again, so that
+ *  mode would stay for good. At each open the bits that rpermission does
+ *  not give are taken from the file. None is added: a file that the
+ *  operator narrowed stays as it is. One line when it cannot be done
+ *  (the file is of another user).
+ *****************************************************************/
+PRIVATE void narrow_file_mode(rotatory_log_t *hr)
+{
+#ifdef __linux__
+    struct stat st;
+    int fd = fileno(hr->flog);
+
+    if(fstat(fd, &st) < 0) {
+        print_error(
+            PEF_SYSLOG,
+            "rotatory(): Cannot read the mode of '%s', %s",
+            hr->path,
+            strerror(errno)
+        );
+        return;
+    }
+    mode_t mode = st.st_mode & 07777;
+    mode_t narrowed = mode & (mode_t)hr->rpermission;
+    if(narrowed == mode) {
+        return;
+    }
+    if(fchmod(fd, narrowed) < 0) {
+        print_error(
+            PEF_SYSLOG,
+            "rotatory(): Cannot change the mode of '%s' from %04o to %04o, %s",
+            hr->path,
+            (unsigned)mode,
+            (unsigned)narrowed,
+            strerror(errno)
+        );
+    }
+#endif
+}
+
+/*****************************************************************
  *  An open of the handle's file that failed after rotatory_open() (a new
  *  name, a size rotation, the same file again, a truncate): printed
  *  (stdout and syslog), never an exit, whatever exit_on_fail was (it is
@@ -1056,6 +1100,7 @@ PRIVATE int _rotatory_open_file(rotatory_log_t *hr, BOOL empty_it, BOOL new_file
 
     int fd = fileno(hr->flog);
     set_cloexec(fd);
+    narrow_file_mode(hr);
 
     if(hr->open_failed) {
         hr->open_failed = FALSE;

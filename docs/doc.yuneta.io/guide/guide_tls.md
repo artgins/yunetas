@@ -239,6 +239,37 @@ deliberately left IoT-tolerant (`optional`, surfaced) — raise it per gate with
 | `required` | yes, must be present (server) | yes | refused in the handshake | `true` |
 | `request` | yes, can be absent | **no** (a CA given is not used) | let in, nothing logged | always `false` |
 
+`optional` is a mode of a **server**. A **client** given it verifies the
+certificate of the server and then accepts it whatever the result: it is
+open to a man in the middle as much as a client with `none`, and it is
+refused as that one is (`ytls_init()` fails, with an ERROR: *"TLS client
+refused: ssl_verify_mode 'optional' accepts a server certificate that does
+not verify..."*) unless `ssl_allow_insecure_client` is `true`; then it is
+made with ONE warning (*"TLS client with ssl_verify_mode 'optional': a
+server certificate that does not verify is ACCEPTED (MITM surface): set
+'required'"*), besides the warning of each handshake that tolerates a
+failure. Up to 7.33.0 it was made with no opt-in and no warning. Give a
+client `required`, the default with a CA:
+
+```json
+"crypto": {
+    "ssl_trusted_certificate": "/yuneta/store/certs/ca.crt",
+    "ssl_verify_mode": "required"
+}
+```
+
+A server that verifies its clients (`optional`, `required` or `request`)
+**resumes no TLS session** (OpenSSL backend): it sends no session
+ticket and keeps no session, so every connection is a full handshake and
+the certificate of the client is verified in each one. Up to 7.33.0 such a
+server sent tickets and then aborted the handshake of the client that came
+back with one (*"session id context uninitialized"*, logged as *"TLS
+handshake rejected"*): a browser, Python, curl or another OpenSSL client
+could connect once, and failed for as long as it offered the ticket. `C_TCP`
+keeps no session, so a link between yunos never met it. A server that does
+not verify resumes as always. The mbed-TLS backend never resumed: it sets
+no session cache and no ticket key.
+
 `request` (since 7.30.10) is for a **server** only: a client with it is
 refused (`ytls_init()` fails). It takes the client's certificate as it
 comes, so that the owner PINS the key of each client by the `spki_sha256`
@@ -296,6 +327,8 @@ ClientHello is rejected by the default floor.
 [`test_tls_verify_openssl.c`](https://github.com/artgins/yunetas/blob/7.33.0/tests/c/ytls/test_tls_verify_openssl.c)
 drives a real client/server handshake and asserts that a trusted cert with a
 matching host connects, while a hostname mismatch or an unknown CA is rejected.
+`tests/c/ytls/test_verifying_server_resume.c` connects twice, with a client
+that keeps its session, to a server that verifies.
 
 ### Deployment — gate profiles & rollout
 

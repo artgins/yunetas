@@ -298,6 +298,27 @@ ycommand -c 'stats-yuno id=<id> service=__output_side__'
 # {"output-qiogate-sensors": {"msgs_in_queue": 12, "pending_acks": 3, "dropped_msgs": 0, ...}, ...}
 ```
 
+**An ack is the peer's data.** The gate sends each message with its
+`__md_trq__` (`__msg_rowid__`, `__msg_t__`), and the peer answers it back
+with a `result` ([`trq_answer()`](<#trq_answer>)):
+
+```json
+{"__md_trq__": {"__msg_rowid__": 12, "__msg_md_rowid__": 12, "__msg_t__": 1764856800, "result": 0}}
+```
+
+An ack that names no message of the queue is refused with a WARNING,
+*"Ack of a peer refused: it names no message of the queue"* (`why`,
+`peername`, `rowid`, `t`), at most one a minute, with the acks refused since
+the last one (`acks`): a frame with no `__md_trq__`, one whose rowid or time
+is 0 or is not a number, and one that names a message that is not in the
+queue and that the disk does not know as acked. An ack of a message acked
+before (sent again, and acked twice) is nothing, as always. Up to 7.33.0 a
+frame without metadata was nine ERRORs, eight with a stack. **What stays:**
+for an ack with a rowid and a time that are not 0 and are no record's, the
+gate asks the disk, and timeranger2 says its own ERROR or critical of them
+(*"Cannot read record metadata, short read"*, *"__t__ not match"*), with a
+stack, for each frame.
+
 ### A full disk
 
 A gate whose queue cannot save a message **refuses** it and goes on. The

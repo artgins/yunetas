@@ -2,6 +2,14 @@
 
 Functions for running external processes synchronously.
 
+**Synchronous means that the yuno does nothing else meanwhile**: no event,
+no timer, no answer to anybody. `run_command()`, `run_process2()` and
+`pty_sync_spawn()` wait for as long as the program takes, so they are for
+programs that the operator of the node chose (a startup command, a
+certificate copy). A program that somebody else gave (a binary uploaded to
+the agent) is run with [`run_command_timeout()`](#run_command_timeout),
+which gives it a time and kills it.
+
 Every program run by them starts with **no signal blocked and every signal
 at its default**, whatever the caller has. A yuno keeps SIGPIPE, SIGTERM,
 SIGALRM, SIGQUIT, SIGINT, SIGUSR1 and SIGUSR2 blocked for its `signalfd`,
@@ -94,6 +102,74 @@ if(gbuf) {
     // ...
     JSON_DECREF(jn)
 }
+```
+
+---
+
+(run_command_timeout)=
+## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/run_command.c#L431)
+
+[`run_command()`](#run_command) for a command that may not end: the command
+has `timeout_ms` to end its output **and** to exit. When it has not, it is
+killed and nothing of its output is returned.
+
+```C
+gbuffer_t *run_command_timeout(
+    const char *command,
+    int timeout_ms
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `command` | `const char *` | Shell command string to execute. |
+| `timeout_ms` | `int` | Milliseconds the command has to end. `0` or less: no limit, the same as `run_command()`. |
+
+**Returns**
+
+`gbuffer_t` containing the command output, or `NULL` (logged) when the
+command cannot be run or did not end in its time.
+
+**Notes**
+
+- It is still synchronous: the caller waits, up to `timeout_ms`. Give it
+  the time a healthy program needs, not more.
+- With a limit, the command is the leader of a process group of its own
+  (`POSIX_SPAWN_SETPGROUP`). At the limit the whole group gets `SIGKILL`:
+  the shell, the program and what they started. The ERROR is *"Command
+  killed: it did not end in its time"*, with the `command`, its `pid` and
+  the `timeout_ms`.
+- The limit covers both ends of [`run_command()`](#run_command)'s wait: a
+  command that writes for ever or keeps its output open, and one that
+  closes its output and stays (which `run_command()` waits for in
+  `waitpid()`).
+- A process that left the group (`setsid()`, a daemon) is not killed. It is
+  not waited for either: the pipe is closed and the call returns.
+- Everything else is as in `run_command()`: `sh -c`, stdout and stderr in
+  one, stdin on `/dev/null`, no signal blocked, no fd of the caller.
+- It was added after 7.33.0 for the agents: `install-binary`,
+  `update-binary` and `upgrade-agent` run `<binary> --print-role` of a
+  binary that a peer uploaded, and a binary that did not answer held the
+  agent for as long as it ran.
+
+**Example**
+
+```C
+/*
+ *  What does this binary say it is? It has 10 s to say it.
+ */
+gbuffer_t *gbuf = run_command_timeout(
+    "'/yuneta/realms/agent/agent/temp/mqtt_broker' --print-role",
+    10*1000
+);
+if(!gbuf) {
+    return -1;  // Error already logged: not run, or killed at 10 s
+}
+char *output = gbuffer_cur_rd_pointer(gbuf);
+// ...
+gbuffer_decref(gbuf);
 ```
 
 ---

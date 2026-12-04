@@ -536,7 +536,23 @@ PRIVATE int export_and_import(hgobj gobj)
     result += expect_str(gobj, "export-db: its file", resp, "filename", "roundtrip.trdb.json");
     JSON_DECREF(resp)
 
+    /*
+     *  A filename that does not fit in a file name with its ".trdb.json"
+     *  is refused: it was cut and written, a file of 254 'a' and no
+     *  extension
+     */
+    char long_name[NAME_MAX];
+    memset(long_name, 'a', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = 0;
+    resp = ask(gobj, "export-db", json_pack("{s:s}", "filename", long_name));
+    result += expect_refused(gobj, "export-db: a filename too long", resp, "Filename too long");
+    JSON_DECREF(resp)
     char path[PATH_MAX];
+    yuneta_realm_file(path, sizeof(path), "temp", long_name, FALSE);
+    if(access(path, 0) == 0) {
+        result += fail(gobj, "export-db: a filename too long wrote a file under a cut name", NULL);
+    }
+
     yuneta_realm_file(path, sizeof(path), "temp", "roundtrip.trdb.json", FALSE);
     gbuffer_t *gbuf64 = gbuffer_file2base64(path);
     if(!gbuf64) {

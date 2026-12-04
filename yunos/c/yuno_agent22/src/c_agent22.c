@@ -269,6 +269,7 @@ SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     
 SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and the card of the node says so. Set it in the json file of agent22"),
 SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
 SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "More user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "Subscriber of output-events. Not a child gobj"),
@@ -2414,7 +2415,10 @@ PRIVATE json_t *binary_role_info(hgobj gobj, const char *path)
         return NULL;
     }
 
-    gbuffer_t *gbuf = run_command(command);
+    gbuffer_t *gbuf = run_command_timeout(
+        command,
+        (int)gobj_read_integer_attr(gobj, "timeout_print_role")
+    );
     if(!gbuf) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

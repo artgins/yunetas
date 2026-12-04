@@ -480,7 +480,7 @@ yev_event_h yev_create_accept_event(
 | `callback` | `yev_callback_t` | The callback function to be invoked when the event is triggered. If it returns -1, the loop in [`yev_loop_run()`](<#yev_loop_run>) will break. |
 | `listen_url` | `const char *` | The URL to listen on (for example `"tcp://0.0.0.0:7000"`). |
 | `backlog` | `int` | Queue size of pending connections for socket listening. |
-| `shared` | `BOOL` | Whether to open the socket as shared (`SO_REUSEPORT`). |
+| `shared` | `BOOL` | TCP: whether to open the socket as shared (`SO_REUSEPORT`). Not used for UDP, see below. |
 | `ai_family` | `int` | Address family (for example `AF_UNSPEC`, `AF_INET`, `AF_INET6`). |
 | `ai_flags` | `int` | Address info flags (for example `AI_V4MAPPED \| AI_ADDRCONFIG`). |
 | `gobj` | `hgobj` | The associated `hgobj` object for event handling. |
@@ -494,6 +494,35 @@ the address taken, is logged as a WARNING with no stack and every other
 failure as an ERROR: whether a taken address is an error is the caller's to
 say ([`C_TCP_S`](#gclass-c-tcp-s) tries again for `listen_retry_msec`). Up to
 7.27.3 `errno` was sometimes the one of the log written on the way out.
+
+The options of the socket: a TCP listener gets `SO_REUSEADDR`, and
+`SO_REUSEPORT` with `shared`. A **UDP** listener gets `SO_REUSEPORT` always
+and never `SO_REUSEADDR`: beside a UDP socket with `SO_REUSEADDR` the kernel
+lets any user bind the same address with the same option, and the last
+socket bound gets the datagrams. `SO_REUSEPORT` is checked against the uid,
+so only a socket of the same user binds beside the listener: a yuno launched
+again at once, while the socket of the dead one is still there (its io_uring
+ring holds it some milliseconds after the process is gone). Up to 7.33.0 a
+UDP listener had `SO_REUSEADDR`, and a local account could take the
+datagrams of `udp://127.0.0.1:1992` (logcenter) and of every
+[`C_UDP_S`](#gclass-c-udp-s).
+
+```C
+yev_event_h yev_server = yev_create_accept_event(
+    yev_loop, callback, "udp://127.0.0.1:1992",
+    0,      // backlog: not used for UDP
+    FALSE,  // shared: not used for UDP
+    0, 0, gobj
+);
+int reuseaddr = 0;
+socklen_t len = sizeof(reuseaddr);
+getsockopt(yev_get_fd(yev_server), SOL_SOCKET, SO_REUSEADDR, &reuseaddr, &len);  // 0
+```
+
+Two listeners of the same user on one UDP address both bind, and the kernel
+shares the datagrams between them by the address of the sender (up to 7.33.0
+the last one bound got them all): give each listener its own port.
+`tests/c/yev_loop/yev_events/test_yevent_udp_other_user`.
 
 ---
 

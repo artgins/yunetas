@@ -92,6 +92,8 @@ SET(TESTS
     test34_idp_silent
     test35_late_discovery
     test36_early_hints
+    test37_login_brake
+    test38_long_claim
 )
 
 foreach(test ${TESTS})
@@ -123,6 +125,11 @@ foreach(test ${TESTS})
     if(test STREQUAL "test27_rfc850_year")
         # The clock of this test is its own: see c_test27_rfc850_year.c
         set_property(TARGET ${binary} APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--wrap=gmtime_r")
+    endif()
+
+    if(test STREQUAL "test37_login_brake")
+        # Its waits are wall clock: see c_test37_login_brake.c
+        set_tests_properties("${current_directory_name}/${test}" PROPERTIES RUN_SERIAL TRUE)
     endif()
 
 endforeach()

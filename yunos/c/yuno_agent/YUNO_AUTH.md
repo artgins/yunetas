@@ -458,6 +458,103 @@ browser keeps up to six connections to a host), and limit the connections per
 address in front of a BFF open to the Internet. Test:
 `tests/c/c_auth_bff_browser_limits`.
 
+**The brake of `/auth/login`, and the address of the browser.** A login is
+a password grant at the IdP, and the BFF sends it from its own address: to
+the IdP every login of every browser comes from one client. Keycloak counts
+failed logins per user, not per address (its brute force detection locks the
+account, and is off by default), so what tells clients apart is a limit per
+address in front of it (a proxy, a WAF, Fail2Ban on its events), and that
+limit sees the BFF only: one attacker makes it refuse everybody. And the BFF
+itself took as many logins as came. Both answers are opt-in:
+
+| Attribute of `C_AUTH_BFF` | Default | Effect |
+|---|---|---|
+| `max_login_failures` | `0` (no brake) | Over 0: the logins of one user from one address that did not pass are counted. So many go to the IdP with no wait. From the one that reaches it, the next login of that pair goes only after a wait. Until then it gets `429 auth_rate_limited` with a `Retry-After`, and the IdP is not asked. |
+| `login_failure_wait` | `1000` ms | The first wait. Each login after it waits twice the one before. |
+| `login_failure_max_wait` | `60000` ms | The longest wait. A pair is forgotten when the IdP accepts one of its logins, or 10 times this after its last one. |
+| `max_login_failure_records` | `10000` | Pairs kept in memory, for all the channels of the yuno. A full table forgets the oldest (a WARNING, at most one per minute). |
+| `idp_forward_client_address` | `false` | The requests to the IdP carry `X-Forwarded-For: <address of the browser>`. |
+| `client_address_header` | empty | Behind a proxy: the header in which the proxy writes the address of the browser. Empty: the address is the peer's of the connection. |
+| `trusted_proxies` | `["127.0.0.1", "::1"]` | The peers whose `client_address_header` is read. |
+
+```json
+"gclass": "C_AUTH_BFF",
+"kw": {
+    "issuer": "https://auth.artgins.com/realms/artgins/",
+    "client_id": "treedb.yunetas.com",
+    "max_login_failures": 5,
+    "idp_forward_client_address": true
+}
+```
+
+With these values the sixth login of `alice` from `198.51.100.7` within a
+second of the fifth gets:
+
+```
+HTTP/1.1 429 Too Many Requests
+Retry-After: 1
+
+{"success": false, "error_code": "auth_rate_limited", "error": "Too many login attempts, please try again later"}
+```
+
+How it counts:
+
+- A login is counted when the BFF takes it, not when the IdP answers, so the
+  logins in flight on other channels count too. A login that the IdP accepts
+  forgets its pair. A login that got no answer (the IdP down, a timeout, the
+  browser gone) stays counted until the next accepted one.
+- By user AND address, so the logins of an attacker do not keep out the user
+  who logs in from another address. The username is compared in lower case
+  (an IdP takes `Alice` and `alice` for one user). An ipv6 is its /64.
+- The first refused login of each wait logs a WARNING (*"👤BFF login refused
+  and not sent to the IdP ..."*), the others are counted in the next log of
+  the pair. The `logins_braked` stat of each channel counts them.
+- It does not stop a spray of one password over many users, nor an attacker
+  with many addresses: the lockout of the IdP and a limit of connections per
+  address in front of the BFF are still needed.
+
+**Behind a proxy on the same host** every browser has the address of the
+proxy, `127.0.0.1`: with `max_login_failures` alone, five wrong logins of
+`alice` by anybody keep `alice` out (for `login_failure_max_wait` at most
+after the last one), and `X-Forwarded-For` would say `127.0.0.1`. Tell the
+BFF which header the proxy writes:
+
+```nginx
+location /auth/ {
+    proxy_pass http://127.0.0.1:1801;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+```
+
+```json
+"client_address_header": "X-Real-IP",
+"trusted_proxies": ["127.0.0.1", "::1"]
+```
+
+The header is read only on a connection whose peer is one of
+`trusted_proxies`: a browser that reaches the BFF directly cannot give itself
+an address. And the proxy must WRITE it: nginx passes on the headers of the
+browser it does not set, so a `client_address_header` the proxy does not set
+is whatever the browser sent. `proxy_set_header X-Real-IP $remote_addr`
+replaces it. With `X-Forwarded-For $proxy_add_x_forwarded_for` nginx adds
+the address at the end of what the browser sent, and the BFF takes the LAST
+address of the header. A trusted proxy whose header is missing or is no
+address logs a WARNING (*"👤BFF a trusted proxy did not write the address of
+the browser in client_address_header ..."*, at most one per minute) and the
+address is the proxy's.
+
+**What the IdP needs to believe `X-Forwarded-For`.** The BFF sends ONE
+address, the one it found, and nothing a browser sent. Keycloak reads it only
+with `--proxy-headers xforwarded`, and then from anybody unless
+`--proxy-trusted-addresses` names the BFF (and its own proxy): set both, or
+whoever reaches Keycloak directly writes its own address into the events.
+When a proxy stands in front of Keycloak it must pass the header of the BFF
+on, and only of the BFF (nginx: `set_real_ip_from <address of the BFF>;
+real_ip_header X-Forwarded-For;` and `proxy_set_header X-Forwarded-For
+$remote_addr;`). A proxy that replaces `X-Forwarded-For` with its own peer
+shows the BFF again. Test: `tests/c/c_auth_bff/test37_login_brake`.
+
 ### 2.9 Diagnose a failure of the IdP
 
 The browser never sees the cause: the BFF maps every IdP failure to a stable
@@ -786,6 +883,27 @@ for its scenario permissions ([*A user who may see one
 scenario*](#controlcenter-one-scenario)). A service that checks with a kw that
 does not carry the key refuses every scoped grant. Pinned by
 `tests/c/authz_scoped_permissions`.
+
+**A deny against a grant: the order decides, unless `deny_wins`.** The
+grants and the denies of all the roles of a user go into one table in the
+order the roles are read: for one permission the last entry weighed stays,
+and between `*` and the permission asked the first one weighed answers. So
+the deny above holds because it comes AFTER the plain `run-scenarios` of its
+role; a grant after it (or in a role read later) lifts it, and a role
+`"permission": "*"` with an entry `{"permission": "delete", "deny": true}`
+still grants `delete`. A check allowed over a deny logs a WARNING (*"A deny
+of the user's roles is not applied"*, at most one a minute). With
+`"Authz.deny_wins": true` (off by default, new after 7.33.0) a deny in whose
+scope the check falls, of the permission asked or of `*`, refuses it
+wherever it is:
+
+```json
+"global": {
+    "Authz.deny_wins": true
+}
+```
+
+Pinned by `tests/c/authz_scoped_permissions` (case 10, both ways).
 
 ### 4.2 The `yuneta` super-user
 
@@ -1143,6 +1261,31 @@ against a real `C_NODE` (`EV_TREEDB_NODE_UPDATED`) and against a real
 `C_TRANGER` (`EV_TRANGER_RECORD_ADDED`). The feed then reaches only the
 accepted subscriptions.
 
+**The stats check, gated opt-in (`enable_stats_authz`).** The global authzs
+`__read_stats__` and `__reset_stats__` were declared and asked by nothing
+up to 7.33.0: any session of a service read its stats and reset them
+(`EV_MT_STATS` with the stats name `__reset__`), also with
+`enable_command_authz` on. `C_IEVENT_SRV` asks them now, at the entry of a
+peer's stats request (`stats_permission_refused()`), when the yuno sets
+`enable_stats_authz` -- an `SDF_RD` boolean of `c_yuno`, default `"0"`, like
+the other two gates:
+
+```json
+{
+    "yuno": {
+        "enable_stats_authz": true
+    }
+}
+```
+
+A read needs `__read_stats__` in the service; a reset needs it and
+`__reset_stats__`. Without them the request is answered `-403` and logged
+(WARNING, `MSGSET_AUTH`, one per channel and 10 s). The yuno's own
+`gobj_stats()` is never gated. It is a gate of its own, and not
+`enable_command_authz`, so that turning it on is a decision: a role that
+holds only `__execute_command__` loses its stats. The regression test is
+`tests/c/c_ievent_srv_stats_authz`.
+
 ### 4.7 Where authz **is** enforced today
 
 Two paths, in priority order:
@@ -1154,6 +1297,9 @@ Two paths, in priority order:
 2. **The subscription gate** — when the yuno sets `enable_subscription_authz`
    TRUE (§4.6), every external subscription to an `EVF_AUTHZ_SUBSCRIBE` event
    asks the publisher's permission aliased `__subscribe_event__`.
+   **The stats gate** is the same for a peer's stats request: with
+   `enable_stats_authz` TRUE (§4.6) it asks `__read_stats__`, and
+   `__reset_stats__` for a reset.
 3. **Custom code inside specific gclasses** that calls `gobj_user_has_authz`
    directly. Examples worth knowing about:
    - Inside `C_AUTHZ`'s own commands (you cannot list users without
@@ -1187,6 +1333,7 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 | `authz.password_failure_wait` | int, default `1000` | Milliseconds of the first wait; each failure after it waits twice the one before. |
 | `authz.password_failure_max_wait` | int, default `60000` | Milliseconds of the longest wait. The failures of a pair are forgotten ten times this after the last one. |
 | `authz.max_password_failure_records` | int, default `10000` | Pairs (user, address) kept in memory; a full table forgets the oldest failure. `0`: no limit. |
+| `authz.deny_wins` | bool, default `false` | `true`: a `deny` of a role (of the permission asked, or of `*`) refuses the check whatever grant the user holds. `false`: the order of the roles decides, and a deny not applied is said in a WARNING. See [§4.1](#authz-scoped-permissions). |
 | `authz.on_critical_error` | int, default `2` (`LOG_OPT_EXIT_ZERO`) | What a failure of the authz store does to the yuno. `2`: a write the store refuses (a full disk) exits with code 0, and so does a store that is there and does not open at start up. `0`: a refused write is ONE ERROR and the logins go on, and a store that does not open puts the yuno in the *local access only* mode (below). The agent and agent22 set `0` in their `main.c` (`'Authz.on_critical_error': 0`): their store is secondary to their role. Set in the config only. |
 
 **The brake of the password logins.** A password is for an MQTT device (a

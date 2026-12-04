@@ -13,6 +13,12 @@
  *          The server is raw (C_PROT_RAW) and writes tcp4h by hand:
  *          - a frame of BIG_LEN bytes (past the first 4 KB of the buffer),
  *            sent in three parts: it must arrive whole;
+ *          - then BURST_FRAMES frames of one byte in ONE write: the
+ *            client delivers them all, and every one at the same depth of
+ *            the stack (the test compares the address of a local variable
+ *            over all the deliveries). Up to 7.33.0 each frame cost two
+ *            nested gobj_send_event(), so the frames of one read were some
+ *            hundreds of KB deep;
  *          - then the header of a frame of HUGE_LEN bytes, with no
  *            payload: the memory of the yuno must not grow by its length
  *            (MEM_CHECK_DELAY_MS later, measured with mallinfo2(): the
@@ -41,6 +47,8 @@
 #define BIG_LEN         60000   // a frame past the first 4 KB of the buffer
 #define PART_LEN        20000   // sent in three parts
 #define HUGE_LEN        (10*1024*1024)  // only its header is sent
+#define BURST_FRAMES    2000    // frames of one byte, in one write
+#define MAX_STACK_SPAN  (64*1024)   // the deliveries of the burst are no farther apart than this
 #define HEADER_DELAY_MS 300     // the frame, after the client connects
 #define PART_DELAY_MS   100     // between the parts
 #define MEM_CHECK_DELAY_MS 300  // the memory, after the huge header
@@ -96,7 +104,9 @@ typedef struct _PRIVATE_DATA {
     BOOL huge_sent;
     size_t mem_before_huge;     // the yuno's memory before the huge header
     BOOL max_sent;              // the header of a packet of the max block, after reconnecting
-    int client_messages;        // messages the client delivered: must be 1, the big frame
+    int client_messages;        // messages the client delivered: the big frame, then the burst
+    uintptr_t stack_min;        // where the stack was at the deliveries of the burst
+    uintptr_t stack_max;
 } PRIVATE_DATA;
 
 
@@ -281,8 +291,57 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  The client got the big frame: it must be whole. Then the header of a
- *  huge frame, with no payload.
+ *  The client got a frame of the burst: all of them at the same depth of
+ *  the stack. After the last one, the header of a huge frame, with no
+ *  payload.
+ ***************************************************************************/
+PRIVATE void client_burst_message(hgobj gobj, char *p, size_t len)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    volatile char here = 0;     // its address: where the stack is now
+    uintptr_t stack = (uintptr_t)&here;
+
+    if(len != 1 || !p || p[0] != 'b') {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "A frame of the burst was not delivered as sent",
+            "len",          "%lu", (unsigned long)len,
+            "messages",     "%d", priv->client_messages,
+            NULL
+        );
+    }
+    if(priv->client_messages == 2) {
+        priv->stack_min = priv->stack_max = stack;
+    }
+    priv->stack_min = MIN(priv->stack_min, stack);
+    priv->stack_max = MAX(priv->stack_max, stack);
+    if(priv->client_messages < 1 + BURST_FRAMES) {
+        return;
+    }
+
+    if(priv->stack_max - priv->stack_min > MAX_STACK_SPAN) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "The depth of the stack grows with the frames of a read",
+            "span",         "%lu", (unsigned long)(priv->stack_max - priv->stack_min),
+            NULL
+        );
+    }
+
+    priv->huge_sent = TRUE;
+    priv->mem_before_huge = allocated_memory();
+    gbuffer_t *huge = gbuffer_create(4, 4);
+    uint32_t huge_len = htonl(HUGE_LEN + 4);
+    gbuffer_append(huge, &huge_len, sizeof(huge_len));
+    server_send(gobj, huge);
+    set_timeout(priv->timer, MEM_CHECK_DELAY_MS);
+}
+
+/***************************************************************************
+ *  The client got the big frame: it must be whole. Then a burst of small
+ *  frames, in one write.
  ***************************************************************************/
 PRIVATE void client_message(hgobj gobj, json_t *kw)
 {
@@ -292,6 +351,10 @@ PRIVATE void client_message(hgobj gobj, json_t *kw)
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
     size_t len = gbuf? gbuffer_leftbytes(gbuf) : 0;
     char *p = gbuf? gbuffer_cur_rd_pointer(gbuf) : NULL;
+    if(priv->client_messages > 1 && priv->client_messages <= 1 + BURST_FRAMES) {
+        client_burst_message(gobj, p, len);
+        return;
+    }
     BOOL whole = (len == BIG_LEN && p && p[0] == 'y' && p[len-1] == 'y')? TRUE : FALSE;
     if(!whole || priv->client_messages != 1) {
         gobj_log_error(0, 0,
@@ -305,13 +368,13 @@ PRIVATE void client_message(hgobj gobj, json_t *kw)
         return;
     }
 
-    priv->huge_sent = TRUE;
-    priv->mem_before_huge = allocated_memory();
-    gbuffer_t *huge = gbuffer_create(4, 4);
-    uint32_t huge_len = htonl(HUGE_LEN + 4);
-    gbuffer_append(huge, &huge_len, sizeof(huge_len));
-    server_send(gobj, huge);
-    set_timeout(priv->timer, MEM_CHECK_DELAY_MS);
+    static const char frame[] = "\0\0\0\5" "b";     // the header counts itself
+    size_t frame_len = sizeof(frame) - 1;
+    gbuffer_t *burst = gbuffer_create(BURST_FRAMES * frame_len, BURST_FRAMES * frame_len);
+    for(int i = 0; i < BURST_FRAMES; i++) {
+        gbuffer_append(burst, (void *)frame, frame_len);
+    }
+    server_send(gobj, burst);
 }
 
 /***************************************************************************

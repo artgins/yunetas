@@ -891,6 +891,434 @@
       ssh does receives what the CLI sends. On a shared workstation use
       `--url wss://...`. See
       [Deploy targets](docs/doc.yuneta.io/yunetas-cli.md).
+    - **The agents no longer wait without limit for a binary, a FIFO or a
+      command that is not there.** Three ways an authorized requester (or a
+      file planted under `/yuneta`) held an agent, which answers nobody
+      while it waits:
+      `install-binary`, `update-binary` (agent) and `upgrade-agent`
+      (agent22) run `<binary> --print-role` of the uploaded binary, and
+      waited for it as long as it ran. The binary now has
+      `timeout_print_role` milliseconds (new attribute of both agents,
+      default 10000, 0 for no limit as before): over it, it is killed with
+      its whole process group, the command answers `-1` and the log says
+      *"Command killed: it did not end in its time"*. New
+      `run_command_timeout(command, timeout_ms)` in `run_command.h`;
+      `run_command()` is not changed. The agent still waits for the binary,
+      up to that time.
+      `read-file`, `read-json` and `read-binary-file` opened whatever the
+      path was: a FIFO with no writer under `/yuneta` held the agent in
+      `open()`. They now open with `O_NONBLOCK` and read regular files only
+      (those of `/proc` are): anything else answers *"not a regular file"*
+      at once. A directory given to `read-binary-file` answers `-202` and
+      no longer `-204`.
+      `replicate-node`, `upgrade-node` and `replicate-binaries`, whose v6
+      code is commented out, answered nothing and freed nothing: the
+      requester waited for its own timeout and each call left its kw in
+      memory. They answer `-1` *"…: <command> is not implemented"*.
+      **What stays open:** `run-yuno` starts a yuno with `run_process2()`
+      and waits for its `--start` to return, and the startup command and
+      the certificate copy command are run the same way: a program that an
+      administrator installed or configured and that does not return still
+      holds the agent. `C_OTA` (SEC-28 of the audit) is not changed: no
+      yuno of the Linux tree registers it. Tests:
+      `tests/c/helpers/test_spawn_copy`, `test_c_agent_file_content`,
+      `test_c_agent_command_loop`.
+    - **`jtree` and `children recursive` of a treedb end on any depth of a
+      hook.** Both walks (`treedb_node_jtree()`, `treedb_node_children()`)
+      were recursions with no limit, some 600 bytes of stack a level, and
+      the depth of a hook is data: a link makes a chain one node longer,
+      and the chain is persistent. With the stack of 8 MB, a `jtree` on a
+      chain of about 12000 nodes and a `children` with `recursive` on one
+      of about 15000 ended the yuno with a SIGSEGV, asked by a peer with
+      `read`, at each restart again. `children recursive` is a loop now,
+      with a stack of its own: the same flat list in the same order,
+      whatever the depth. A `jtree` holds 1000 levels of nodes below its
+      root (`TREEDB_JTREE_MAX_LEVELS`): a node at that level stays a leaf,
+      with ONE ERROR for the whole tree, *"Tree too deep, cut: the nodes of
+      its last level stay leaves"*. A level of nodes is two levels of json
+      and jansson writes no json deeper than 2048, so a tree of 1023 levels
+      or more was already one no answer could carry; a C caller that read
+      a deeper tree in memory gets it cut. Test: `test_tr_treedb_relink`
+      (a chain of 4000 nodes with a stack of 1 MB).
+    - **`export-db` of `C_NODE` refuses a `filename` that does not fit in
+      a file name.** The name is the `filename` and `.trdb.json`, and one
+      longer than 254 bytes was cut and the file written under the cut
+      name, with no extension. Now `-1` *"\<role^name>: Filename too long:
+      with '.trdb.json' it is longer than 254 bytes"*, and nothing is
+      written. Test: `test_c_node_commands`.
+    - **BREAKING: `export-db` of `C_NODE` asks `create` besides `read`.**
+      It writes a whole dump of the treedb under the realm's `temp/`, under
+      the name the caller gives, as many times as it is asked, and nothing
+      removes the files: with `read` alone a reader filled the disk of the
+      node. A role that exported with `read` alone gets `-403` *"No
+      permission to 'create' in service '\<treedb>'"*. C callers are not
+      asked.
+    - **`C_TRANGER` can bound the handles one owner holds open** (opt-in:
+      nothing changes until it is set). A peer with `read` opened as many
+      lists, iterators and realtime feeds as it wanted: an iterator keeps
+      its row index, a live list every record it collects, a feed is asked
+      at every append of its topic, and on a replica each feed is a
+      directory of the store and an inotify instance of the yuno's user
+      (4000 of them spend `fs.inotify.max_user_instances` for all its
+      processes). And the handles of a `command-yuno` relayed by the agent
+      are closed by nobody when the operator's session ends. New attribute
+      `max_owner_handles`, 0 by default (no limit, as up to 7.33.0),
+      applied to peers only: an `open-list` (live), `open-iterator` or
+      `open-rt` of an owner -- the channel the command came by and its
+      user, as for a handle refused to another session -- that already
+      holds that many is refused before anything is opened, `-1` *"cannot
+      open iterator 'it4': you hold 3 handles open (lists, iterators and
+      realtime feeds) and max_owner_handles is 3: close one first"*, with
+      the WARNING *"owner with max_owner_handles handles open, one more
+      refused"*. Only the handles that are alive count; a one-shot
+      `open-list` and C code of the yuno are not bounded. It bounds one
+      owner, not the yuno. Set it in the `kw` of the service
+      (`"max_owner_handles": 100`). Test: `test_c_tranger_owner_handles`.
+    - **`open-topic` and `create-topic` of `C_TRANGER` answer the
+      description of the topic.** Their `data` was the topic the tranger
+      works with (`json_incref(topic)`): its `cache` of every key and file,
+      its open files, and its `lists`, `disks` and `iterators` with their
+      pointers and the ids every session gave its handles, to any peer
+      with `read` (`open-topic`) or `create` (`create-topic`); and to a C
+      caller, a json of the tranger to write on. Now it is what `desc`
+      answers (`tranger2_topic_desc()`: `topic_name`, `pkey`, `pkey2s`,
+      `tkey`, `system_flag`, `topic_version`, `cols`). A caller that read
+      another key of that `data` no longer finds it: none does in the SDK,
+      the yunos and the GUIs. Test: `test_c_tranger`.
+    - **`C_QIOGATE`: an ack that names no message of the queue is one
+      WARNING.** The ack is the peer's: the `__md_trq__` the gate sent,
+      answered back. It was read as a contract of this yuno: a frame
+      without it logged nine ERRORs, eight with a stack (the metadata and
+      each of its keys *"path NOT FOUND"*, *"rowid 0"*, *"Message not found
+      in the queue"*), at each frame. Now a frame with no `__md_trq__`, one
+      whose rowid or time is 0 or is not a number, and one that names a
+      message that is not in the queue and that the disk does not know as
+      acked, is refused with the WARNING *"Ack of a peer refused: it names
+      no message of the queue"* (`why`, `peername`, `rowid`, `t`), at most
+      one a minute, with the acks refused since the last one. A well made
+      ack does what it did, a missing `result` is 0 as before, and an ack
+      of a message acked before is still nothing. **What stays:** for an
+      ack with a rowid and a time that are not 0 and are no record's the
+      gate still asks the disk, and timeranger2 says its own ERROR or
+      critical with a stack for each frame (*"Cannot read record metadata,
+      short read"*, *"__t__ not match"*); `tranger2_read_user_flag()` still
+      answers `0xFFFF` when the record cannot be read. Test:
+      `test_c_qiogate_alert`.
+    - **`C_AUTH_BFF`: `/auth/login` can be braked, and can tell the IdP
+      the address of the browser (both opt-in).** Each login was a password
+      grant at the IdP with nothing counting them, and all of them left
+      from the address of the BFF: the IdP's events, and any limit per
+      address in front of it, saw one client. New attributes, all with the
+      behaviour of before as their default, so **the hole stays open until
+      a batch sets them**:
+      `max_login_failures` (0: none). Over 0, the logins of one user from
+      one address (the username in lower case, an ipv6 by its /64) that
+      the IdP has not accepted are counted when they are taken; so many go
+      with no wait, and from the one that reaches it the next goes only
+      after `login_failure_wait` (1000 ms), twice the one before each time
+      up to `login_failure_max_wait` (60000 ms). In between a login of the
+      pair is answered `429 auth_rate_limited` with `Retry-After`, the IdP
+      not asked, the right password too. A login the IdP accepts forgets
+      the pair. The table is one for all the channels of the yuno, in
+      memory, of `max_login_failure_records` (10000) pairs. One WARNING per
+      wait, and the `logins_braked` stat.
+      `idp_forward_client_address` (false): the requests to the IdP carry
+      `X-Forwarded-For` with ONE address, the one the BFF found; nothing a
+      browser sent is passed on. Keycloak needs `--proxy-headers
+      xforwarded` and `--proxy-trusted-addresses` with the BFF.
+      `client_address_header` (empty) and `trusted_proxies`
+      (`["127.0.0.1", "::1"]`): behind a proxy every browser has the
+      address of the proxy, so the brake alone would let anybody keep a
+      user out, and count all the browsers as one. With the header set
+      (`X-Real-IP`, `X-Forwarded-For`) the address is its LAST one, read
+      only on a connection whose peer is a trusted proxy; the proxy must
+      write it (nginx: `proxy_set_header X-Real-IP $remote_addr;`), a
+      header it only passes on is the browser's. Not covered: one password
+      tried over many users, and an attacker with many addresses.
+      Test: `c_auth_bff/test37_login_brake` (ports 7965-7967, `RUN_SERIAL`).
+    - **`C_AUTH_BFF`: a username or email claim of more than 255 bytes no
+      longer turns a login into a `500`.** The claims of the access_token
+      were copied into buffers of 256 bytes, cut at a byte: with multibyte
+      characters the cut left half a character, the answer could not be
+      built, and a login, callback or refresh that the IdP had accepted was
+      answered `500` with no `Set-Cookie` (the tokens lost, for that
+      account every time). The claims are now answered whole, with no
+      copy. Test: `c_auth_bff/test38_long_claim` (ports 7968-7969).
+    - **`C_IEVENT_CLI`: a link can refuse the commands and the stats
+      requests of its server (opt-in).** The client side serves
+      `EV_MT_COMMAND` and `EV_MT_STATS` of the server of ANY link, in the
+      service the frame names: the central a gate links to can send
+      `{"service": "__yuno__", "__command__": "shutdown"}` to the gate
+      (exit code 0: the watcher does not launch it again), or `write-attr`,
+      the traces, the commands of a treedb, a reset of the stats. The
+      play/pause of 7.30.27 was closed; this goes round it. It cannot be
+      closed for every link: the agent commands its yunos over the link they
+      open to it, and the control center commands the agent over the link
+      the agent opens (`wanted_yuno_role` `controlcenter`). So it is a new
+      attribute of the link, `refuse_server_requests` (false): with it true
+      both requests are answered `result` -1, *"this link serves no command
+      and no stats of its server"*, whatever service they name, the channel
+      kept, with ONE WARNING per session (*"command or stats of the server
+      refused: this link serves none (refuse_server_requests)"*,
+      `MSGSET_AUTH`). **The default changes nothing: a link is closed only
+      where its config says so.** Set it in the `kw` of every link to a
+      yuno that must not command this one:
+
+      ```json
+      {"name": "central_client", "gclass": "C_IEVENT_CLI",
+       "kw": {"remote_yuno_role": "central", "refuse_server_requests": true}}
+      ```
+
+      Never on the link to the agent, nor on the agent's link to its control
+      center. The events a server sends to a public event of a service are
+      not touched (an answer, a publication). gobj-js needs nothing: its
+      `C_IEVENT_CLI` never served them. Test: new
+      `c_ievent_cli_server_requests`.
+    - **`C_AUTHZ`: a `deny` can be made to win (`deny_wins`, opt-in), and
+      a deny that is not applied is said.** The grants and the denies of a
+      user's roles are weighed into ONE dict in the order the roles are
+      read: for one permission the last entry stays, and between `*` and
+      the permission asked the first one weighed answers. So a role "all
+      but delete" (`"permission": "*"` and an entry `{"permission":
+      "delete", "deny": true}`) lets delete, a grant after a deny in the
+      same list lifts it, and of two roles the last one linked decides.
+      Nothing said so. Now a check allowed over a deny in whose scope it
+      falls logs a WARNING, at most one a minute with the count of the
+      others (*"A deny of the user's roles is not applied: a grant weighed
+      before or after it wins (see deny_wins)"*, `MSGSET_AUTH`: `username`,
+      `service`, `authz`), and `"Authz.deny_wins": true` makes such a deny,
+      of the permission asked or of `*`, refuse the check whatever grants
+      it and wherever it is. **The default keeps the order, so the role
+      "all but delete" still lets delete until `deny_wins` is set**: a
+      store may count on a later grant to lift a deny, and with `deny_wins`
+      that user loses the permission. No role of the SDK uses `deny`. Test:
+      `test_authz_scoped_permissions` (case 10) and its new twin
+      `test_authz_scoped_permissions_deny_wins`.
+    - **`C_AUTHZ`: a PBKDF2 that fails is a failure.** In the OpenSSL
+      build `pbkdf2_any()` set its error and then overwrote it with the
+      size of the digest, and its callers hashed into a buffer of the
+      stack they never cleared. `set-user-pwd username=bob password=...
+      hashIterations=-1` (an operator with `update`; -1 is 4294967295 as
+      the unsigned it was read into, which OpenSSL refuses) answered
+      `result` 0 and saved what the stack held as the hash: bob was locked
+      out, with no word, and `create-user` did the same to a new user. With
+      mbedTLS the same -1 ran 4294967295 rounds inside the loop of the
+      yuno. And a number over 2147483647 was cut to an int: 4294967297
+      was 1, a hash of ONE round, answered 0 by both builds.
+      Now the iterations are read with their sign and must be 1 to
+      2147483647, in a new hash and in a login (`hashIterations` 0 is
+      still the default, 27500): out of it, and on any failure of the
+      PBKDF2, the command answers -1 (*"cannot hash the password of
+      user"*) with an ERROR (*"PBKDF2 iterations out of range"*) and the
+      user keeps the password he had; both buffers start at zero. That
+      refusal of `set-user-pwd` (a bad `algorithm` reached it too) leaked
+      the user's node: freed. Test: `test_authz_login` (case 17).
+    - **A stats request of a peer can be authorized
+      (`enable_stats_authz`, opt-in).** `__read_stats__` and
+      `__reset_stats__` are declared and documented, and nothing asked
+      them (two TODO in `stats_parser.c`): any session of a service read
+      its stats and RESET them (`"__stats__": "__reset__"` in an
+      `EV_MT_STATS`), also with `enable_command_authz` on, which gates
+      commands only. `C_IEVENT_SRV` now asks them at the entry of a peer's
+      request when the yuno sets `enable_stats_authz` (a new attribute of
+      `C_YUNO`, false, config only): `__read_stats__` of the service to
+      read, and `__reset_stats__` too to reset; the checker gets the
+      `stats` name and the kw of the request, what the two permissions
+      declare. A refusal is answered `result` -403 (*"No permission to
+      read stats"* / *"... reset stats"*) with a WARNING (`MSGSET_AUTH`:
+      `service`, `permission`, `username`), at most one per channel and 10
+      s. The yuno's own `gobj_stats()` is never asked, nor the stats the
+      agent asks its yunos (`stats-yuno` is a command of the agent, and
+      the request goes down the yuno's link). **Off by default, so the
+      hole stays open until the yuno sets it**: `enable_command_authz` was
+      not reused, because a role that holds only `__execute_command__`
+      would lose its stats. Like the other two gates it needs a `C_AUTHZ`
+      role model:
+
+      ```json
+      {"yuno": {"enable_stats_authz": true}}
+      ```
+
+      Test: new `c_ievent_srv_stats_authz`.
+    - **`C_IDP_KEYCLOAK`: a queued request keeps the gbuffer of its
+      kw.** `queue_request()` kept the request with `json_incref()` and
+      gave the caller's reference back with `KW_DECREF`, which also gives
+      back the gbuffer of a kw that carries one (a peer writes it with
+      `"__gbuffer___"`): the gbuffer was freed when the command returned,
+      and the answer, later, gave it back once more (*"BAD
+      gbuf_decref()"*, a freed block read and written). Only a user with
+      `manage-idp-users` reaches the queue. The request is now kept as the
+      kw it is, and given back with `kw_incref` / `KW_DECREF`. Test:
+      `test18_idp_keycloak` (step 17).
+    - **Transports and TLS: a UDP port is its user's, a verifying server
+      resumes no session, websocket and tcp4h decode a read at a constant
+      depth of the stack.** Six findings of low severity.
+        - **A UDP listener is opened with `SO_REUSEPORT`, never
+          `SO_REUSEADDR`** (`yev_create_accept_event()`). Beside a UDP
+          socket with `SO_REUSEADDR` Linux lets ANY user bind the same
+          address with the same option, and the last socket bound gets the
+          datagrams: a local account with no privilege bound
+          `127.0.0.1:1992` and took the log lines of every yuno (logcenter
+          logged nothing more), and the same for every `C_UDP_S` /
+          `C_GSS_UDP_S` gate. `SO_REUSEPORT` is checked against the uid:
+          another user gets `EADDRINUSE` whatever options it sets. It is
+          set with or without `shared` (now not used for UDP), because the
+          socket of a dead yuno stays bound for some milliseconds after the
+          process is gone (its io_uring ring holds it: 10 to 15 ms measured
+          here, every time), and with no option a yuno launched again at
+          once would get `EADDRINUSE` and, with the default `exitOnError`
+          of `C_UDP_S`, exit with code 0. What changes for one user: two
+          listeners on one UDP address still both bind, and the kernel now
+          shares the datagrams between them by sender (before, the last one
+          bound got them all), also during those milliseconds of a
+          relaunch. A third-party program of ANOTHER user that shared a
+          UDP port with a yuno through `SO_REUSEADDR` (a broadcast port)
+          no longer binds it. TCP listeners are as they were. Test:
+          `test_yevent_udp_other_user`.
+        - **An OpenSSL server that verifies its clients resumes no TLS
+          session.** A context with `ssl_verify_mode` `"required"`,
+          `"optional"` (the default with a CA) or `"request"` had no
+          session id context: OpenSSL went on sending session tickets, and
+          aborted with a fatal alert the handshake of the client that came
+          back with one (*"session id context uninitialized"*, logged as
+          *"TLS handshake rejected"*), in TLS 1.2 and 1.3 (reproduced with
+          the OpenSSL 3.6.5 of the SDK). `C_TCP` keeps no session, so no
+          link between yunos met it; a browser, Python, curl or another
+          OpenSSL client connected once and then failed for as long as it
+          offered the ticket. Such a context now has no session cache and
+          sends no ticket (`SSL_SESS_CACHE_OFF`, `SSL_OP_NO_TICKET`, 0
+          tickets): every connection is a full handshake, and the
+          certificate of the client is verified in each one. Setting a
+          session id context instead would resume, and a resumed handshake
+          runs no verify callback. A server that does not verify resumes as
+          always. The mbedTLS backend never resumed. Test:
+          `test_verifying_server_resume`.
+        - **BREAKING: a TLS client with `ssl_verify_mode` `"optional"` is
+          refused without `ssl_allow_insecure_client`.** The fail-closed
+          gate of 7.6.0 refuses a client that verifies nothing (`"none"`,
+          or no CA); `"optional"`, a mode of a server, passed it, and such
+          a client ends the handshake with any certificate (another host
+          name, self-signed, expired) with only the warning of that
+          handshake. Now `ytls_init()` answers NULL for it, in both
+          backends, with an ERROR (*"TLS client refused: ssl_verify_mode
+          'optional' accepts a server certificate that does not verify. Set
+          'required' (recommended), or ssl_allow_insecure_client=true to
+          accept the MITM risk"*): its connection fails, the yuno goes on.
+          With `"ssl_allow_insecure_client": true` it is made as before,
+          with ONE warning (*"TLS client with ssl_verify_mode 'optional': a
+          server certificate that does not verify is ACCEPTED (MITM
+          surface): set 'required'"*). A client configured with
+          `"optional"` must move to `"required"` or add the opt-in; no
+          client and no batch of the tree uses it. Servers are not
+          touched. Test: `test_tls_verify_openssl` (5, 5b, 5c).
+        - **`C_WEBSOCKET` and `C_PROT_TCP4H` decode the frames of a read in
+          one loop.** Each frame with payload cost two nested
+          `gobj_send_event()` (the header's action sent the rest of the
+          read to the payload's, which sent it back), with nothing to bound
+          the depth: it was the peer's to choose, before any
+          authentication. Measured here: 320 bytes of stack per frame, so
+          180 KB for a 4 KB read of 7-byte websocket frames and 260 KB of
+          5-byte tcp4h frames; a server takes frames with no mask, of 3
+          bytes, and a TLS record of 16 KB of them is 5461 frames. The
+          default stack of 8 MB held; a larger `rx_buffer_size` or a
+          smaller stack did not. The payload that came in the read is now
+          taken in the loop of the header, at a constant depth; the timers
+          are armed as before, and what is left of a read after a frame
+          closes the session goes to the state it left, as before. The
+          `machine` trace shows the `EV_RX_DATA` of the read, no longer one
+          per frame. Tests: `c_websocket/test9`, `c_prot_tcp4h/test1`.
+        - **`C_WEBSOCKET` refuses a fragmented message that does not fit,
+          instead of delivering it cut.** The frames of a message are put
+          together in a gbuffer of the max block of the yuno, and
+          `max_payload_size` is of one frame. The append was not checked:
+          each frame past the max wrote three errors with a stack, and the
+          final frame published the message cut at the max as if it were
+          whole. Now the frame that would pass the max (the max block less
+          one byte) is refused before it is added: ONE warning
+          (*"Websocket fragmented message bigger than the max message,
+          connection closed"*, with `peername`, `message_length`,
+          `frame_length`, `max_message`), the frames kept are freed and the
+          connection is closed with `1009`. No new limit: a message can
+          still be as big as the max block (16 MB by default, 200 MB in the
+          agent) whatever `max_payload_size` says, and nothing times out a
+          message left half sent. Test: `c_websocket/test9`.
+        - **`C_UART` opens its tty with `O_NONBLOCK`.** The open of a line
+          that is not `CLOCAL` yet waits for its carrier (DCD), and with it
+          the whole yuno; `set_nonblocking()` came after the open. Not
+          reproduced here (it needs a serial line without carrier). The
+          pty tests of `c_prot_modbus_m` and `c_prot_mbus_m` pass.
+    - **`add-log-handler` and `udpc_open()` refuse a size out of range; a
+      failed send of the UDP log no longer closes the descriptor 0.** (1)
+      `add-log-handler` (of `__yuno__`, every yuno) read `bf_size`,
+      `udp_frame_size`, `output_format` and `bindip` from kw without
+      declaring them, into `size_t`: `bf_size: -1` became `SIZE_MAX`, and
+      `udpc_open()` reserved `bf_size + 1` = 0 bytes. The answer was `0`,
+      and every record the yuno logged after it was written past that
+      block of the heap (reproduced: *"1 handlers added"*). The command now
+      declares the four parameters (so the parser types them, and they can
+      be given on the line: `bf_size=65536`), reads the sizes as signed and
+      answers `-1`, *"bf_size (0..67108864) or udp_frame_size (0..65507)
+      out of range"*; and `udpc_open()` itself answers NULL, with one line
+      in syslog, above `UDPC_MAX_BUFFER_SIZE` (64 MB) or
+      `UDPC_MAX_UDP_FRAME_SIZE` (65507), for its three callers (the command,
+      the `udp` handlers of a yuno's config, and a direct caller). A yuno
+      whose config has such a size starts without that handler. (2)
+      `udpc_write()` closed its socket a second time after a `sendto()`
+      that failed, when `_udpc_write()` had already closed it and set it to
+      0: a `close(0)`. In a yuno the descriptor 0 was then free, and the
+      next thing opened (a socket, a file of a store) took it and was
+      closed by the next failed send. A send fails with no attacker: a
+      logcenter with no route, a firewall that refuses the datagram,
+      `ENOBUFS`. Who sees it: an operator who gave an out-of-range size
+      (refused now), nobody else. `root-esp32` has its own copy of the
+      command and is not changed; `log_udp_handler.c` is shared with it.
+      Tests: `helpers/test_log_udp_handler` and
+      `c_yuno_log_handlers/test1`, new, red before.
+    - **BREAKING for a reader outside group `yuneta`: the log files of a
+      yuno are `0660`, not `0664`.** The `file` log handler of a yuno made
+      its files with the `rpermission` of the environment, `0664`, in
+      directories `02775`: every account of the machine read every log, and
+      a log carries what the yunos trace (peers, users, commands, the kw of
+      events with `ev_kw`). A log is now made with that `rpermission`
+      without the bits of the other users (`0660`), and a file that is
+      already there loses the bits its handle does not give when it is
+      opened (`rotatory_open()` and every later open: a `W` or `DD` name is
+      emptied, never made again, so it would have stayed `0664` for good).
+      No bit is ever added. Who sees it: the user and the group of the
+      yuno read as before (the operators of group `yuneta`, the agent, a
+      `tail`); the logcenter gets the records by UDP and is not affected;
+      an account that is NOT in group `yuneta` (a log shipper of its own)
+      no longer reads them: add it to the group, or give the handler its
+      own mode, `"rpermission": 436` (`0664`, in decimal) in the handler of
+      `daemon_log_handlers`. **What stays as it was:** the `logs`
+      directories (`02775`: the names of the files can be listed), the
+      `rpermission` of the environment (`0664`: it is also the mode of what
+      a yuno writes elsewhere), the global file of the `logcenter` yuno
+      (it copies the records of every yuno, with `yuneta_rpermission()`),
+      and the old files that no yuno opens again (`chmod o-r` them by
+      hand). The agent's audit files, `0660` since they exist, are narrowed
+      too if one was made wider. Tests: `c_yuno_log_file_mode/test1`, new,
+      and `helpers/test_rotatory` (`test_file_mode`), red before. See
+      [Where to configure handlers](yunos/c/yuno_agent/DEBUGGING.md).
+    - **The logger: a record with a NaN or an infinite is json, and a
+      buffer that cannot grow is not written past its end.** (1) A `"%f"`
+      of a NaN or an infinite was written as the bare token (`"v": nan`):
+      the line was not json, the logcenter refused the whole record (one
+      rate-limited WARNING) and a reader of the log file with a json parser
+      stopped at it. It is now text: `"v": "nan"`, `"inf"`, `"-inf"`. Two
+      logs of `tr_treedb.c` and `tr_msg2db.c` write a real that comes from
+      a record. (2) The buffers of the logger grow with `realloc()`; the
+      size was raised BEFORE the call and, for the buffer where a key or a
+      value is escaped, its failure was not read: the text was escaped
+      into the block that had not grown, past its end, and so was every
+      later record that long (reproduced with a wrapped `realloc()`:
+      *"malloc(): unaligned tcache chunk detected"*, abort). The size now
+      changes only when the block did; a record that finds no memory goes
+      without the key that did not fit (never a key without its value),
+      and with no memory for the first record of the process none is
+      written (before: a write to NULL). It takes a `realloc()` of a few KB
+      that fails, so a process already out of memory. Tests:
+      `glogger_utf8/test_glogger_utf8` (`--wrap=realloc`), red before.
 
 ## v7.33.0 (2026-12-03)
 

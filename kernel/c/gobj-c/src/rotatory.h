@@ -63,6 +63,9 @@ PUBLIC void rotatory_end(void); // close all
 // fixed name (no date letter: "logcenter.log"), or a handle that keeps all
 // old files (rotatory_keep_all_old_files(), called right after the open),
 // never empties a file.
+// rpermission is the mode of a file the handle makes. A file that is
+// already there loses, at each open, the bits that rpermission does not
+// give (a log made 0664 and opened with 0660 becomes 0660); none is added.
 // exit_on_fail is for THIS open only: TRUE exits the process (exit(-1))
 // when the directory or the file cannot be created or opened now; FALSE
 // prints one line and returns NULL. Once the handle is open, a file that

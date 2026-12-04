@@ -644,6 +644,55 @@ PRIVATE SSL_CTX *build_ssl_ctx(
             vmode = has_ca ? (server ? 1 : 2) : 0;
         }
 
+        if(server && vmode != 0) {
+            /*
+             *  A server that verifies its clients resumes no session: no
+             *  session cache, no tickets. OpenSSL refuses to resume a
+             *  session of a context that verifies and has no session id
+             *  context (a fatal alert: "session id context uninitialized"),
+             *  while it goes on sending the tickets: up to 7.33.0 a client
+             *  that kept one (a browser, Python, curl, another OpenSSL)
+             *  had its next connection aborted, and each one after it
+             *  while it kept offering the ticket. Setting a session id
+             *  context would resume instead, and a resumed handshake runs
+             *  no verify callback: a client certificate that expired, or
+             *  whose CA was replaced at a reload, would go on entering
+             *  until its ticket expires. So each connection of a verifying
+             *  server is a full handshake. A server that does not verify
+             *  resumes as always.
+             */
+            SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+            SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
+            SSL_CTX_set_num_tickets(ctx, 0);
+        }
+
+        if(!server && vmode == 1) {
+            /*
+             *  "optional" is of a server (ask for the certificate of the
+             *  client, take a client without one). In a client it verifies
+             *  and then accepts whatever the server shows: no more than
+             *  "none", so it is refused as "none" is below, unless
+             *  ssl_allow_insecure_client says the risk is taken; then it
+             *  is said here, once per context.
+             */
+            if(!kw_get_bool(gobj, jn_config, "ssl_allow_insecure_client", 0, 0)) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_OPENSSL,
+                    "msg",          "%s", "TLS client refused: ssl_verify_mode 'optional' accepts a server certificate that does not verify. Set 'required' (recommended), or ssl_allow_insecure_client=true to accept the MITM risk",
+                    NULL
+                );
+                SSL_CTX_free(ctx);
+                return NULL;
+            }
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPENSSL,
+                "msg",          "%s", "TLS client with ssl_verify_mode 'optional': a server certificate that does not verify is ACCEPTED (MITM surface): set 'required'",
+                NULL
+            );
+        }
+
         if(vmode == 3) {
             SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, verify_cb_request);
         } else if(vmode != 0) {

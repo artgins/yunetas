@@ -951,10 +951,11 @@ with an authz checker (`C_AUTHZ`). Without one, every permission is granted.
 
 | Permission | Commands |
 |---|---|
-| `read` | `nodes`, `node`, `instances`, `pkey2s`, `parents`, `children`, `jtree`, `hooks`, `links`, `snaps`, `snap-content`, `print-tranger`, `export-db`, `treedbs`, `treedb-info`, `topics`, `desc`, `descs`, `schema-file`, `system-schema`, `set-link-events` (shown) |
+| `read` | `nodes`, `node`, `instances`, `pkey2s`, `parents`, `children`, `jtree`, `hooks`, `links`, `snaps`, `snap-content`, `print-tranger`, `treedbs`, `treedb-info`, `topics`, `desc`, `descs`, `schema-file`, `system-schema`, `set-link-events` (shown) |
 | `create` | `create-node`, `import-assets`, `shoot-snap` |
 | `update` | `update-node`, `link-nodes`, `unlink-nodes`, `set-link-events` (changed), `trace`, `activate-snap`, `deactivate-snap` |
 | `delete` | `delete-node`, `gc-assets` |
+| `read` and `create` | `export-db` (it writes a file on the node) |
 | `create` and `update` | `import-db` |
 | `delete` and `create` | `remove-snap`, `delete-node` on `__snaps__` |
 | none | `help`, `authzs` |

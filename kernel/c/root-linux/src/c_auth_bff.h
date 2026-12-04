@@ -98,7 +98,11 @@ GOBJ_DECLARE_GCLASS(C_AUTH_BFF);
  *  auth_rate_limited         429  Too many login attempts (the IdP's
  *                                 Retry-After passed on when it is
  *                                 delay-seconds of 1 to 10 digits or a
- *                                 real HTTP-date, as IMF-fixdate)
+ *                                 real HTTP-date, as IMF-fixdate); also
+ *                                 the BFF's own brake of /auth/login
+ *                                 (max_login_failures), before talking
+ *                                 to the IdP, with the seconds of its
+ *                                 wait as Retry-After
  *  auth_service_unavailable  502  IdP unreachable or 5xx; also an IdP
  *                                 that closed the connection before
  *                                 answering (the request is not sent

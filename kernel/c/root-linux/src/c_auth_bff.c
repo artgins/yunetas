@@ -152,6 +152,40 @@
  *                                  wait for an IdP (idp_connect_timeout_ms
  *                                  plus idp_timeout_ms).
  *
+ *  The brake of /auth/login, and the address of the browser:
+ *  ========================================
+ *    A login is a password grant at the IdP, and to the IdP every login
+ *    comes from the BFF: its events name one address, and what stands in
+ *    front of it cannot count by client. Both are opt-in:
+ *      max_login_failures          0 (the default): no brake, every login
+ *                                  goes to the IdP. Over 0: the logins of
+ *                                  ONE user from ONE address (an ipv6 by
+ *                                  its /64) that did not pass are counted,
+ *                                  when they are taken; so many go with no
+ *                                  wait, and from the one that reaches it
+ *                                  the next login of that pair goes only
+ *                                  after a wait (login_failure_wait, twice
+ *                                  the one before each time, up to
+ *                                  login_failure_max_wait). In between it
+ *                                  is answered 429 auth_rate_limited with
+ *                                  a Retry-After, and the IdP is not asked
+ *                                  (the right password too). A login the
+ *                                  IdP accepts forgets its pair, and so
+ *                                  does time. The table is one for all the
+ *                                  channels of the process, in memory, of
+ *                                  max_login_failure_records pairs.
+ *      idp_forward_client_address  the requests to the IdP carry
+ *                                  "X-Forwarded-For: <address of the
+ *                                  browser>". The IdP must be told to
+ *                                  trust it from the BFF only.
+ *    The address of the browser is the peer's of its connection. Behind a
+ *    proxy every peer is the proxy: with `client_address_header` set, and
+ *    only on a connection whose peer is one of `trusted_proxies`, it is
+ *    the last address of that header, the one the proxy wrote (what comes
+ *    before it in the header is what the browser sent, and anybody writes
+ *    that). A header a trusted proxy did not write well is said with a
+ *    WARNING, and the address is the proxy's.
+ *
  *  Failover between IdPs (`issuers`):
  *  ========================================
  *    Two IdPs that serve the same realm (one imported from the other,
@@ -232,6 +266,8 @@
 #include <stdio.h>
 #include <limits.h>
 #include <time.h>
+#include <ctype.h>
+#include <arpa/inet.h>
 
 #include <gobj.h>
 #include <g_ev_kernel.h>
@@ -345,6 +381,16 @@
  *  tell the browser to delete the cookie on arrival.
  */
 #define BFF_SESSION_COOKIE  (-1)
+
+/*
+ *  The brake of /auth/login (see the header): the logins of a user from an
+ *  address are forgotten when none came for this many times
+ *  `login_failure_max_wait` (ten minutes with its default), and a full
+ *  table, like a header a trusted proxy did not write, is said at most
+ *  once per BFF_LOGIN_BRAKE_LOG_MS.
+ */
+#define BFF_LOGIN_FAILURES_FORGET_WAITS 10
+#define BFF_LOGIN_BRAKE_LOG_MS          60000
 
 /*
  *  http-parser method codes (from llhttp / http_parser).
@@ -467,6 +513,19 @@ PRIVATE void answer_logout_without_refresh_token(
 PRIVATE void answer_request_failed(hgobj gobj, hgobj browser, json_t *request,
     int status_code, const char *error_code, const char *error_msg
 );
+PRIVATE void get_browser_address(hgobj gobj, hgobj browser, json_t *jn_headers,
+    char *address, size_t address_size
+);
+PRIVATE void login_failures_key(char *key, size_t key_size,
+    const char *address, const char *username
+);
+PRIVATE json_int_t login_waits(hgobj gobj, hgobj browser, const char *key,
+    const char *username, const char *address
+);
+PRIVATE void login_taken(hgobj gobj, hgobj browser, const char *key,
+    const char *username, const char *address
+);
+PRIVATE void login_passed(const char *key);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -517,6 +576,13 @@ SDATA (DTP_INTEGER,     "idp_logout_timeout_ms", SDF_RD,            "10000","The
 SDATA (DTP_INTEGER,     "browser_max_body_size", SDF_RD,            BFF_TEXT_OF(DEFAULT_BROWSER_MAX_BODY_SIZE), "Largest body of a browser's request, in bytes: the max_body_size the BFF gives to the C_PROT_HTTP_SR below it at its start, whatever that gobj's configuration says. A longer one is answered 413, with ONE warning, and never reaches the BFF. 0 or less is the default, 16384 (a browser's body is always bounded: the bodies of the endpoints are a few hundred bytes)"),
 SDATA (DTP_INTEGER,     "browser_timeout_request", SDF_RD,          BFF_TEXT_OF(DEFAULT_BROWSER_TIMEOUT_REQUEST), "Milliseconds a browser's request has to arrive whole, the first one from the open of the connection: the timeout_request the BFF gives to the C_PROT_HTTP_SR below it. A late request is answered 408, with ONE warning; a connection with no byte of a request is dropped in silence. A connection is a channel of the pool: this is how long a peer that sends nothing, or a byte now and then, holds one. 0 or less is the default, 10000"),
 SDATA (DTP_INTEGER,     "browser_timeout_inactivity", SDF_RD,       BFF_TEXT_OF(DEFAULT_BROWSER_TIMEOUT_INACTIVITY), "SECONDS a browser's connection stays open with nothing received, between requests and while it waits for an answer: the timeout_inactivity the BFF gives to the C_PROT_HTTP_SR below it. Keep it over idp_connect_timeout_ms plus idp_timeout_ms, or a browser waiting for a slow IdP is dropped before its answer. 0 or less is the default, 75"),
+SDATA (DTP_INTEGER,     "max_login_failures",   SDF_RD,             "0",    "The brake of /auth/login. 0: none, every login goes to the IdP (the default). Over 0: logins of one user from one address that did not pass, taken with no wait between them; the one that reaches it starts a wait, and until it ends a login of that user from that address is answered 429 auth_rate_limited and the IdP is not asked. Behind a proxy set client_address_header too, or every browser has the address of the proxy"),
+SDATA (DTP_INTEGER,     "login_failure_wait",   SDF_RD,             "1000", "Milliseconds of the first wait after max_login_failures; each login after it waits twice the one before, up to login_failure_max_wait"),
+SDATA (DTP_INTEGER,     "login_failure_max_wait",SDF_RD,            "60000","Milliseconds, the longest wait between two logins of one user from one address that go to the IdP. Its logins are forgotten when the IdP accepts one, or 10 times this after the last one"),
+SDATA (DTP_INTEGER,     "max_login_failure_records",SDF_RD,         "10000","Pairs (user, address) whose logins are kept in memory, for all the channels of the process; 0 no limit. A full table forgets the one whose last login is the oldest"),
+SDATA (DTP_BOOLEAN,     "idp_forward_client_address",SDF_RD,        "false","The requests to the IdP carry X-Forwarded-For with the address of the browser, so the IdP's events and what stands in front of it see the client and not the BFF. The IdP must trust that header from the BFF only (Keycloak: proxy-headers xforwarded, and proxy-trusted-addresses with the address of the BFF)"),
+SDATA (DTP_STRING,      "client_address_header",SDF_RD,             "",     "Behind a proxy: the header in which the proxy writes the address of the browser (X-Real-IP, X-Forwarded-For). Read only on a connection whose peer is one of trusted_proxies, and its LAST address is taken (the proxy must write it: a header it only passes on is the browser's). Empty: the address of the browser is the peer's"),
+SDATA (DTP_LIST,        "trusted_proxies",      SDF_RD,             "[\"127.0.0.1\", \"::1\"]", "Addresses of the proxies whose client_address_header is believed"),
 SDATA (DTP_POINTER,     "user_data",            0,                  0,      "user data"),
 SDATA (DTP_POINTER,     "user_data2",           0,                  0,      "more user data"),
 SDATA (DTP_POINTER,     "subscriber",           0,                  0,      "subscriber of output-events. If it's null then subscriber is the parent."),
@@ -621,10 +687,23 @@ typedef struct _PRIVATE_DATA {
     uint64_t        st_responses_dropped; /* IdP replies dropped because browser closed */
     uint64_t        st_idp_timeouts;     /* an IdP task ended by timeout (request or discovery) */
     uint64_t        st_idp_failovers;    /* logins passed to the next IdP */
+    uint64_t        st_logins_braked;    /* logins answered 429 by the brake, the IdP not asked */
 } PRIVATE_DATA;
 
 PRIVATE BOOL no_refresh_token_said = FALSE;    /* the WARNING of a login with no refresh_token, once per process */
 PRIVATE BOOL unknown_issuer_said = FALSE;      /* the WARNING of a refresh_token of no issuer of `issuers`, once per process */
+
+/*
+ *  The brake of /auth/login, of the process: a browser takes any channel of
+ *  the pool, and each channel is a C_AUTH_BFF. "address username" -> the
+ *  logins of the pair that did not pass (a KEY, not a kw path), the oldest
+ *  login first. It lives while a C_AUTH_BFF does (mt_create, mt_destroy).
+ */
+PRIVATE json_t *login_failures = NULL;
+PRIVATE int login_failures_holders = 0;         /* the C_AUTH_BFF alive */
+PRIVATE uint64_t t_login_failures_full = 0;     /* msectimer: no log of a full table before it */
+PRIVATE json_int_t login_failures_evicted = 0;  /* pairs a full table forgot since its last log */
+PRIVATE uint64_t t_proxy_header_said = 0;       /* msectimer: no log of a bad client_address_header before it */
 
 
 
@@ -647,6 +726,14 @@ PRIVATE void mt_create(hgobj gobj)
      *  Initialise the pending-request list and cache the size cap.
      */
     dl_init(&priv->dl_pending, gobj);
+
+    if(login_failures_holders == 0) {
+        login_failures = json_object();
+        t_login_failures_full = 0;
+        login_failures_evicted = 0;
+        t_proxy_header_said = 0;
+    }
+    login_failures_holders++;
 
     int requested = (int)gobj_read_integer_attr(gobj, "pending_queue_size");
     if(requested < 1) {
@@ -805,6 +892,11 @@ PRIVATE void mt_destroy(hgobj gobj)
 
     dl_flush(&priv->dl_pending, free_pending);
     priv->q_answers = 0;
+
+    login_failures_holders--;
+    if(login_failures_holders == 0) {
+        JSON_DECREF(login_failures)
+    }
 }
 
 /***************************************************************************
@@ -1106,6 +1198,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
         priv->st_responses_dropped  = 0;
         priv->st_idp_timeouts        = 0;
         priv->st_idp_failovers       = 0;
+        priv->st_logins_braked       = 0;
         stats = "";  /* fall through and return the (now zeroed) snapshot */
     }
 
@@ -1132,6 +1225,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
     STAT_INT("responses_dropped",   priv->st_responses_dropped);
     STAT_INT("idp_timeouts",         priv->st_idp_timeouts);
     STAT_INT("idp_failovers",        priv->st_idp_failovers);
+    STAT_INT("logins_braked",        priv->st_logins_braked);
 
 #undef STAT_INT
 
@@ -2618,6 +2712,360 @@ PRIVATE void flush_pending_with_error(hgobj gobj, int status_code,
 }
 
 /***************************************************************************
+ *  The address of a text "address:port" as the peer names of the yuno are
+ *  ("1.2.3.4:5678", "[2001:db8::1]:5678"), or of a bare address: without
+ *  its port, brackets and scope, an ipv4 on a dual-stack socket as its
+ *  ipv4, and in the one text inet_ntop() gives to it. FALSE: not an
+ *  address (`address` is then the text, cut).
+ ***************************************************************************/
+PRIVATE BOOL read_address(const char *text, size_t text_len, char *address, size_t address_size)
+{
+    char ip[NAME_MAX];
+
+    snprintf(ip, sizeof(ip), "%.*s", (int)MIN(text_len, sizeof(ip) - 1), text);
+    if(ip[0] == '[') {
+        memmove(ip, ip + 1, strlen(ip));
+        char *p = strchr(ip, ']');
+        if(p) {
+            *p = 0;
+        }
+    } else {
+        char *p = strchr(ip, ':');
+        if(p && !strchr(p + 1, ':')) {
+            *p = 0; // one ':' is the port of an ipv4; more is a bare ipv6
+        }
+    }
+    char *scope = strchr(ip, '%');  // the interface of a link-local address
+    if(scope) {
+        *scope = 0;
+    }
+
+    const char *v4_mapped = "::ffff:";
+    size_t len = strlen(v4_mapped);
+    if(strncasecmp(ip, v4_mapped, len)==0 && strchr(ip + len, '.')) {
+        memmove(ip, ip + len, strlen(ip + len) + 1);
+    }
+
+    struct in_addr addr4;
+    struct in6_addr addr6;
+    if(inet_pton(AF_INET, ip, &addr4) == 1) {
+        if(inet_ntop(AF_INET, &addr4, address, (socklen_t)address_size)) {
+            return TRUE;
+        }
+    } else if(inet_pton(AF_INET6, ip, &addr6) == 1) {
+        if(inet_ntop(AF_INET6, &addr6, address, (socklen_t)address_size)) {
+            return TRUE;
+        }
+    }
+    snprintf(address, address_size, "%s", ip);
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The address of the browser of a request (see the header): the peer's
+ *  of the connection; or, with `client_address_header` set and a peer
+ *  that is one of `trusted_proxies`, the LAST address of that header, the
+ *  one the proxy wrote. The names of the headers are in upper case in
+ *  `jn_headers`, and a header that came twice is one, joined with ", ".
+ *  A trusted proxy whose header is missing or is no address is a proxy to
+ *  configure: said with a WARNING, at most once per BFF_LOGIN_BRAKE_LOG_MS,
+ *  and the address is the peer's.
+ ***************************************************************************/
+PRIVATE void get_browser_address(hgobj gobj, hgobj browser, json_t *jn_headers,
+    char *address, size_t address_size)
+{
+    const char *peername = "";
+    if(gobj_has_bottom_attr(browser, "peername")) {
+        peername = gobj_read_str_attr(browser, "peername");
+    }
+    read_address(peername, strlen(peername), address, address_size);
+
+    const char *header = gobj_read_str_attr(gobj, "client_address_header");
+    if(empty_string(header)) {
+        return;
+    }
+
+    BOOL trusted = FALSE;
+    size_t idx;
+    json_t *jn_proxy;
+    json_array_foreach(gobj_read_json_attr(gobj, "trusted_proxies"), idx, jn_proxy) {
+        const char *proxy = json_string_value(jn_proxy);
+        char proxy_address[INET6_ADDRSTRLEN];
+        if(proxy && read_address(proxy, strlen(proxy), proxy_address, sizeof(proxy_address)) &&
+                strcmp(proxy_address, address) == 0) {
+            trusted = TRUE;
+            break;
+        }
+    }
+    if(!trusted) {
+        return;
+    }
+
+    char name[64];
+    snprintf(name, sizeof(name), "%s", header);
+    strntoupper(name, strlen(name));
+    const char *value = json_string_value(json_object_get(jn_headers, name));   // a KEY
+    const char *last = value? strrchr(value, ',') : NULL;
+    last = last? last + 1 : value;
+    while(last && (*last == ' ' || *last == '\t')) {
+        last++;
+    }
+    size_t last_len = last? strlen(last) : 0;
+    while(last_len > 0 && (last[last_len - 1] == ' ' || last[last_len - 1] == '\t')) {
+        last_len--;
+    }
+
+    char proxied[INET6_ADDRSTRLEN];
+    if(last_len > 0 && read_address(last, last_len, proxied, sizeof(proxied))) {
+        snprintf(address, address_size, "%s", proxied);
+        return;
+    }
+    if(t_proxy_header_said == 0 || test_msectimer(t_proxy_header_said)) {
+        t_proxy_header_said = start_msectimer(BFF_LOGIN_BRAKE_LOG_MS);
+        char quoted[128];
+        quote_peer_text(quoted, sizeof(quoted), value? value : "");
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "👤BFF a trusted proxy did not write the address of the "
+                                  "browser in client_address_header: the address is the "
+                                  "proxy's",
+            "header",       "%s", header,
+            "value",        "%s", quoted,
+            "peername",     "%s", peername,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  The key of the logins of a user from an address: "address username".
+ *  An ipv6 is its /64: a host has every address of its own /64, so by
+ *  address it would never wait. The username is the peer's text, in lower
+ *  case (an IdP takes "Alice" and "alice" for one user: by its text each
+ *  would have its own count), capped at a whole character, and a KEY of
+ *  the table (json_object_get/set), never a kw path.
+ ***************************************************************************/
+PRIVATE void login_failures_key(char *key, size_t key_size,
+    const char *address, const char *username)
+{
+    char ip[INET6_ADDRSTRLEN];
+    struct in6_addr addr6;
+
+    snprintf(ip, sizeof(ip), "%s", address);
+    if(strchr(ip, ':') && inet_pton(AF_INET6, ip, &addr6) == 1) {
+        memset(addr6.s6_addr + 8, 0, 8);
+        if(!inet_ntop(AF_INET6, &addr6, ip, sizeof(ip))) {
+            snprintf(ip, sizeof(ip), "%s", address);    // cannot be: it fits
+        }
+    }
+
+    int n = snprintf(key, key_size, "%s %.*s", ip, NAME_MAX, username);
+    if(n >= (int)key_size) {
+        n = (int)key_size - 1;
+    }
+    int name = (int)strlen(ip) + 1;
+    if((int)strlen(username) > n - name) {
+        /*
+         *  A username that was cut: not in the middle of a character, the
+         *  key is a json string (the bytes of the last one, if it is not
+         *  whole, go)
+         */
+        int lead = n - 1;
+        while(lead > name && ((unsigned char)key[lead] & 0xC0) == 0x80) {
+            lead--;
+        }
+        unsigned char c = (unsigned char)key[lead];
+        int char_len = c < 0x80? 1 : (c & 0xE0) == 0xC0? 2 : (c & 0xF0) == 0xE0? 3 : 4;
+        if(lead >= name && lead + char_len > n) {
+            n = lead;
+            key[n] = 0;
+        }
+    }
+    for(int i = name; i < n; i++) {
+        key[i] = (char)tolower((unsigned char)key[i]);
+    }
+}
+
+/***************************************************************************
+ *  The seconds a login of this pair (user, address) has to wait, 0 when it
+ *  goes to the IdP now: the wait its logins started has not ended. Said
+ *  once per wait, a WARNING: the logins refused after it are counted
+ *  (`not_checked`), and the next log of the pair says how many. The
+ *  seconds are those of the whole wait: its Retry-After never says less.
+ ***************************************************************************/
+PRIVATE json_int_t login_waits(hgobj gobj, hgobj browser, const char *key,
+    const char *username, const char *address)
+{
+    if(gobj_read_integer_attr(gobj, "max_login_failures") <= 0) {
+        return 0;
+    }
+    json_t *record = json_object_get(login_failures, key);
+    if(!record) {
+        return 0;
+    }
+    if(test_msectimer((uint64_t)json_integer_value(json_object_get(record, "t_forget")))) {
+        json_object_del(login_failures, key);
+        return 0;
+    }
+    uint64_t t_wait = (uint64_t)json_integer_value(json_object_get(record, "t_wait"));
+    if(t_wait == 0 || test_msectimer(t_wait)) {
+        return 0;
+    }
+
+    json_int_t wait = json_integer_value(json_object_get(record, "wait"));
+    json_int_t not_checked = json_integer_value(json_object_get(record, "not_checked")) + 1;
+    json_object_set_new(record, "not_checked", json_integer(not_checked));
+    if(not_checked == 1) {
+        char quoted[160];
+        quote_peer_text(quoted, sizeof(quoted), username);
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "👤BFF login refused and not sent to the IdP: too many "
+                                  "logins of this user from this address with none accepted",
+            "username",     "%s", quoted,
+            "address",      "%s", address,
+            "peername",     "%s", gobj_has_bottom_attr(browser, "peername")?
+                                    gobj_read_str_attr(browser, "peername") : "",
+            "failures",     "%ld", (long)json_integer_value(json_object_get(record, "failures")),
+            "wait_ms",      "%ld", (long)wait,
+            NULL
+        );
+    }
+    return (wait + 999)/1000;
+}
+
+/***************************************************************************
+ *  A login goes to the IdP: counted for its pair (user, address) now, not
+ *  when it is answered, so that the logins in flight on other channels
+ *  count too; the one the IdP accepts forgets the pair (login_passed()).
+ *  From `max_login_failures` on, each login starts a wait, twice the one
+ *  before up to `login_failure_max_wait`, said with ONE WARNING (a login
+ *  is taken once per wait at most). The table is kept with the oldest
+ *  login first: the pairs with no login for BFF_LOGIN_FAILURES_FORGET_WAITS
+ *  times the longest wait go from its head, and so does the oldest one
+ *  when the table is full, which is said at most once per
+ *  BFF_LOGIN_BRAKE_LOG_MS.
+ ***************************************************************************/
+PRIVATE void login_taken(hgobj gobj, hgobj browser, const char *key,
+    const char *username, const char *address)
+{
+    json_int_t max_failures = gobj_read_integer_attr(gobj, "max_login_failures");
+    if(max_failures <= 0) {
+        return;
+    }
+    json_int_t first_wait = gobj_read_integer_attr(gobj, "login_failure_wait");
+    json_int_t max_wait = gobj_read_integer_attr(gobj, "login_failure_max_wait");
+    json_int_t max_records = gobj_read_integer_attr(gobj, "max_login_failure_records");
+    if(first_wait < 1) {
+        first_wait = 1;
+    }
+    if(max_wait < first_wait) {
+        max_wait = first_wait;
+    }
+    const char *peername = gobj_has_bottom_attr(browser, "peername")?
+        gobj_read_str_attr(browser, "peername") : "";
+
+    /*
+     *  The forgotten ones, from the head
+     */
+    void *iter;
+    while((iter = json_object_iter(login_failures))) {
+        json_t *oldest = json_object_iter_value(iter);
+        if(!test_msectimer((uint64_t)json_integer_value(json_object_get(oldest, "t_forget")))) {
+            break;
+        }
+        json_object_del(login_failures, json_object_iter_key(iter));
+    }
+
+    json_int_t failures = 0;
+    json_int_t not_checked = 0;
+    json_t *record = json_object_get(login_failures, key);
+    if(record) {
+        failures = json_integer_value(json_object_get(record, "failures"));
+        not_checked = json_integer_value(json_object_get(record, "not_checked"));
+        json_object_del(login_failures, key);   // set again below, the last of the table
+    } else if(max_records > 0) {
+        while((json_int_t)json_object_size(login_failures) >= max_records) {
+            iter = json_object_iter(login_failures);
+            json_object_del(login_failures, json_object_iter_key(iter));
+            login_failures_evicted++;
+        }
+        if(login_failures_evicted > 0 &&
+                (t_login_failures_full == 0 || test_msectimer(t_login_failures_full))) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "👤BFF table of logins that did not pass full: the "
+                                      "oldest are forgotten",
+                "max_login_failure_records", "%ld", (long)max_records,
+                "forgotten",    "%ld", (long)login_failures_evicted,
+                "address",      "%s", address,
+                "peername",     "%s", peername,
+                NULL
+            );
+            t_login_failures_full = start_msectimer(BFF_LOGIN_BRAKE_LOG_MS);
+            login_failures_evicted = 0;
+        }
+    }
+    failures++;
+
+    json_int_t wait = 0;
+    if(failures >= max_failures) {
+        wait = first_wait;
+        for(json_int_t i = max_failures; i < failures && wait < max_wait; i++) {
+            wait *= 2;
+        }
+        if(wait > max_wait) {
+            wait = max_wait;
+        }
+        char quoted[160];
+        quote_peer_text(quoted, sizeof(quoted), username);
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "👤BFF the logins of a user from an address, none of them "
+                                  "accepted yet, reach max_login_failures: its next one is "
+                                  "not sent to the IdP until a wait ends",
+            "username",     "%s", quoted,
+            "address",      "%s", address,
+            "peername",     "%s", peername,
+            "failures",     "%ld", (long)failures,
+            "wait_ms",      "%ld", (long)wait,
+            "not_checked",  "%ld", (long)not_checked,
+            NULL
+        );
+        not_checked = 0;
+    }
+
+    json_object_set_new(
+        login_failures,
+        key,
+        json_pack("{s:I, s:I, s:I, s:I, s:I}",
+            "failures", failures,
+            "wait", wait,
+            "t_wait", (json_int_t)(wait > 0? start_msectimer((uint64_t)wait) : 0),
+            "t_forget", (json_int_t)start_msectimer(
+                (uint64_t)max_wait * BFF_LOGIN_FAILURES_FORGET_WAITS
+            ),
+            "not_checked", not_checked
+        )
+    );
+}
+
+/***************************************************************************
+ *  The IdP accepted a login: the logins of its pair (user, address) are
+ *  forgotten
+ ***************************************************************************/
+PRIVATE void login_passed(const char *key)
+{
+    if(!empty_string(key)) {
+        json_object_del(login_failures, key);
+    }
+}
+
+/***************************************************************************
  *  Shared result handler for callback and refresh.
  *  Reads IdP token response, sets httpOnly cookies, responds to browser.
  *
@@ -2665,6 +3113,14 @@ PRIVATE json_t *send_token_to_browser(
         } else {
             priv->st_idp_errors++;
         }
+    }
+
+    if(action == BFF_LOGIN && status == 200) {
+        /*
+         *  The password was the right one, whatever comes of this answer
+         *  and whether its browser is still there
+         */
+        login_passed(kw_get_str(gobj, output_data, "_brake_key", "", 0));
     }
 
     if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
@@ -3014,8 +3470,16 @@ PRIVATE json_t *send_token_to_browser(
     }
 
     /* Extract username/email from JWT payload (middle segment) */
-    char username[256] = "";
-    char email[256]    = "";
+    /*
+     *  The claims are data of a peer, of any length a token holds: they are
+     *  not copied into a buffer of the BFF. A copy cut at a byte left half
+     *  a multibyte character at its end, the answer could not be built, and
+     *  a login the IdP had accepted was answered 500, its cookies lost.
+     *  `jn_claims` lives until the answer is sent.
+     */
+    json_t *jn_claims = NULL;
+    const char *username = "";
+    const char *email    = "";
     if(!empty_string(access_token)) {
         /*
          *  Quick base64url decode of the payload without a full JWT library.
@@ -3048,15 +3512,13 @@ PRIVATE json_t *send_token_to_browser(
                 gbuffer_t *gbuf = gbuffer_base64_to_binary(payload_b64, payload_len);
                 if(gbuf) {
                     json_error_t jerr;
-                    json_t *jn_claims = json_loadb(
+                    jn_claims = json_loadb(
                         gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), 0, &jerr
                     );
                     if(jn_claims) {
-                        const char *e = peer_json_str(jn_claims, "email");
                         const char *u = peer_json_str(jn_claims, "preferred_username");
-                        snprintf(username, sizeof(username), "%s", !empty_string(u)? u : e);
-                        snprintf(email,    sizeof(email),    "%s", e);
-                        JSON_DECREF(jn_claims)
+                        email = peer_json_str(jn_claims, "email");
+                        username = !empty_string(u)? u : email;
                         claims_read = TRUE;
                     }
                     gbuffer_decref(gbuf);
@@ -3115,6 +3577,7 @@ PRIVATE json_t *send_token_to_browser(
         /* Error already logged: a truncated cookie would break auth silently */
         GBMEM_FREE(at_cookie)
         GBMEM_FREE(rt_cookie)
+        JSON_DECREF(jn_claims)
         send_error_response(gobj, gobj_bottom_gobj(gobj), 500, status_str(500),
             "token_too_large",
             "Token too large for cookie", cors_hdrs);
@@ -3148,6 +3611,28 @@ PRIVATE json_t *send_token_to_browser(
         "email",            email,
         "expires_in",       (json_int_t)expires_in
     );
+    if(!jn_resp) {
+        /*
+         *  Cannot be: the claims are strings jansson read, valid UTF-8. An
+         *  answer that is not built is never sent as it is (a NULL kw to
+         *  the HTTP server is answered 500 with nothing logged here)
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "👤BFF cannot build the answer of a session opened",
+            "action",       "%s", action_name(action),
+            NULL
+        );
+        GBMEM_FREE(at_cookie)
+        GBMEM_FREE(rt_cookie)
+        GBMEM_FREE(extra)
+        JSON_DECREF(jn_claims)
+        send_error_response(gobj, gobj_bottom_gobj(gobj), 500, status_str(500),
+            "internal_error", "Cannot build the answer", cors_hdrs);
+        KW_DECREF(kw)
+        STOP_TASK()
+    }
     if(with_refresh_token) {
         json_object_set_new(jn_resp, "refresh_expires_in", json_integer(ref_exp_in));
     }
@@ -3169,6 +3654,7 @@ PRIVATE json_t *send_token_to_browser(
     send_json_response(gobj, gobj_bottom_gobj(gobj), 200, status_str(200), jn_resp, extra);
 
     JSON_DECREF(jn_resp)
+    JSON_DECREF(jn_claims)
     GBMEM_FREE(at_cookie)
     GBMEM_FREE(rt_cookie)
     GBMEM_FREE(extra)
@@ -3230,6 +3716,23 @@ PRIVATE BOOL idp_request_sent_before(hgobj gobj, json_t *output_data)
 }
 
 /***************************************************************************
+ *  With `idp_forward_client_address`: the request to the IdP says the
+ *  address of the browser it is for (see get_browser_address()), in
+ *  X-Forwarded-For. One address, the BFF's own finding: nothing the
+ *  browser sent is passed on.
+ ***************************************************************************/
+PRIVATE void add_forwarded_for(hgobj gobj, json_t *jn_headers, json_t *request)
+{
+    if(!gobj_read_bool_attr(gobj, "idp_forward_client_address")) {
+        return;
+    }
+    const char *address = kw_get_str(gobj, request, "_client_address", "", 0);
+    if(!empty_string(address)) {
+        json_object_set_new(jn_headers, "X-Forwarded-For", json_string(address));
+    }
+}
+
+/***************************************************************************
  *  Send the authorization_code or refresh_token request to IdP.
  ***************************************************************************/
 PRIVATE json_t *get_token_from_idp(
@@ -3281,6 +3784,7 @@ PRIVATE json_t *get_token_from_idp(
     json_t *jn_headers = json_pack("{s:s}",
         "Content-Type", "application/x-www-form-urlencoded"
     );
+    add_forwarded_for(gobj, jn_headers, output_data);
 
     const char *client_id     = gobj_read_str_attr(gobj, "client_id");
     const char *client_secret = gobj_read_str_attr(gobj, "client_secret");
@@ -3434,6 +3938,7 @@ PRIVATE json_t *get_logout_from_idp(
 
     json_t *jn_headers = json_pack("{s:s}", "Content-Type",
         "application/x-www-form-urlencoded");
+    add_forwarded_for(gobj, jn_headers, output_data);
     json_t *jn_data = json_pack("{s:s, s:s}",
         "refresh_token", rt,
         "client_id",     client_id
@@ -4628,6 +5133,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     gclass_name_t gclass_src_name = gobj_gclass_name(src);
     if(gclass_src_name == C_PROT_HTTP_SR) {
         /*
@@ -4709,6 +5215,8 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
     memset(&pa, 0, sizeof(pa));
     size_t host_name_len = strcspn(host_hdr, ":");
     char why[512];
+    char client_address[INET6_ADDRSTRLEN];
+    get_browser_address(gobj, src, jn_headers, client_address, sizeof(client_address));
 
     if(strcmp(url, "/auth/callback") == 0) {
         /* POST /auth/callback  { code, code_verifier, redirect_uri } */
@@ -4787,10 +5295,32 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
             return 0;
         }
 
+        /*
+         *  The brake (see the header): a pair (user, address) that waits is
+         *  answered here, and the IdP is not asked
+         */
+        char brake_key[2*NAME_MAX + 2];
+        login_failures_key(brake_key, sizeof(brake_key), client_address, username);
+        json_int_t wait_s = login_waits(gobj, src, brake_key, username, client_address);
+        if(wait_s > 0) {
+            // Warning already logged: the first one of each wait, the rest counted
+            priv->st_logins_braked++;
+            char brake_hdrs[sizeof(cors_hdrs) + 64];
+            snprintf(brake_hdrs, sizeof(brake_hdrs), "%sRetry-After: %lld\r\n",
+                cors_hdrs, (long long)wait_s);
+            send_error_response(gobj, src, 429, status_str(429),
+                "auth_rate_limited",
+                "Too many login attempts, please try again later", brake_hdrs);
+            KW_DECREF(kw)
+            return 0;
+        }
+        login_taken(gobj, src, brake_key, username, client_address);
+
         pa.action = BFF_LOGIN;
-        pa.jn_request = json_pack("{s:s, s:s}",
+        pa.jn_request = json_pack("{s:s, s:s, s:s}",
             "_username",    username,
-            "_password",    password
+            "_password",    password,
+            "_brake_key",   brake_key
         );
         if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
             gobj_trace_msg(gobj,
@@ -4957,6 +5487,7 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
     json_object_set_new(pa.jn_request, "_origin", json_string(origin));
     json_object_set_new(pa.jn_request, "_host", json_string(host_hdr));
     json_object_set_new(pa.jn_request, "_host_name_len", json_integer((json_int_t)host_name_len));
+    json_object_set_new(pa.jn_request, "_client_address", json_string(client_address));
 
     if(!request_kept) {
         answer_request_failed(gobj, src, pa.jn_request, 500,

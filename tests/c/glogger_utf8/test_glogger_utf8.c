@@ -10,11 +10,24 @@
  *          now escapes invalid bytes to \u00XX while keeping valid UTF-8
  *          multibyte sequences readable.
  *
+ *          Also a number that json cannot write: a "%f" of NaN or of an
+ *          infinite is text ("nan", "inf") in the record. Up to 7.33.0 it
+ *          was the bare token, and the logcenter refused the whole record.
+ *
+ *          And a record when there is no memory to grow the buffers of
+ *          the logger (realloc() is wrapped, -Wl,--wrap=realloc, and fails
+ *          while the test says so): the record goes without the value that
+ *          did not fit, it is still json, and the next record is whole. Up
+ *          to 7.33.0 the size of the buffer was raised before the
+ *          realloc() and its failure was not read: the value was escaped
+ *          into the block that had not grown, past its end.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include <yunetas.h>
 
 #define APP "test_glogger_utf8"
@@ -25,6 +38,23 @@
 PRIVATE int global_result = 0;
 PRIVATE char captured[16*1024];
 PRIVATE size_t captured_len = 0;
+PRIVATE BOOL s_realloc_fails = FALSE;   /* every realloc() fails while TRUE */
+PRIVATE int s_realloc_failed = 0;
+
+void *__real_realloc(void *ptr, size_t size);
+void *__wrap_realloc(void *ptr, size_t size);
+
+/***************************************************************************
+ *  realloc(), but while s_realloc_fails: no memory
+ ***************************************************************************/
+void *__wrap_realloc(void *ptr, size_t size)
+{
+    if(s_realloc_fails) {
+        s_realloc_failed++;
+        return NULL;
+    }
+    return __real_realloc(ptr, size);
+}
 
 /***************************************************************************
  *  Capture handler: stores the last emitted log record verbatim,
@@ -141,6 +171,97 @@ PRIVATE void test_control_chars_escaped(void)
 }
 
 /***************************************************************************
+ *  NaN and the infinites are not json numbers
+ ***************************************************************************/
+PRIVATE void test_not_finite_numbers(void)
+{
+    captured_len = 0;
+    gobj_log_error(0, 0,
+        "function",     "%s", "test",
+        "msgset",       "%s", "Internal",
+        "msg",          "%s", "not finite",
+        "v_nan",        "%f", (double)NAN,
+        "v_inf",        "%f", (double)INFINITY,
+        "v_minf",       "%f", -(double)INFINITY,
+        "v_num",        "%f", 1.5,
+        NULL
+    );
+    check_record_parses("NaN and infinites", NULL);
+
+    json_t *jn = anystring2json(captured, captured_len, FALSE);
+    if(!json_is_string(json_object_get(jn, "v_nan")) ||
+            !json_is_string(json_object_get(jn, "v_inf")) ||
+            !json_is_string(json_object_get(jn, "v_minf")) ||
+            json_real_value(json_object_get(jn, "v_num")) != 1.5) {
+        printf("FAIL %-40s nan/inf not text, or 1.5 not a number\n", "NaN and infinites");
+        global_result += -1;
+    } else {
+        printf("ok   %-40s nan/inf are text, 1.5 a number\n", "NaN and infinites");
+    }
+    json_decref(jn);
+}
+
+/***************************************************************************
+ *  No memory to grow the buffers of the logger
+ ***************************************************************************/
+PRIVATE void test_no_memory_to_grow(void)
+{
+    /*
+     *  Longer than any value logged until now, so the buffer where a
+     *  value is escaped must grow for it (6 bytes for each one)
+     */
+    char big[3000];
+    memset(big, 'b', sizeof(big));
+    big[sizeof(big) - 1] = 0;
+
+    fflush(stdout);     // what is printed until here is seen, whatever comes next
+
+    captured_len = 0;
+    s_realloc_failed = 0;
+    s_realloc_fails = TRUE;
+    gobj_log_error(0, 0,
+        "function",     "%s", "test",
+        "msgset",       "%s", "Internal",
+        "msg",          "%s", "no memory",
+        "str",          "%s", big,
+        NULL
+    );
+    s_realloc_fails = FALSE;
+
+    if(s_realloc_failed == 0) {
+        printf("FAIL %-40s the logger asked for no memory\n", "no memory to grow");
+        global_result += -1;
+    }
+    json_t *jn = anystring2json(captured, captured_len, FALSE);
+    if(!jn) {
+        printf("FAIL %-40s the record is not json\n", "no memory to grow");
+        global_result += -1;
+    } else if(json_object_get(jn, "str")) {
+        printf("FAIL %-40s a value escaped into a block that did not grow\n", "no memory to grow");
+        global_result += -1;
+    } else if(strcmp(kw_get_str(0, jn, "msg", "", 0), "no memory") != 0) {
+        printf("FAIL %-40s the record lost what did fit\n", "no memory to grow");
+        global_result += -1;
+    } else {
+        printf("ok   %-40s record without the value, still json\n", "no memory to grow");
+    }
+    json_decref(jn);
+
+    /*
+     *  With memory again, the same record is whole
+     */
+    captured_len = 0;
+    gobj_log_error(0, 0,
+        "function",     "%s", "test",
+        "msgset",       "%s", "Internal",
+        "msg",          "%s", "memory again",
+        "str",          "%s", big,
+        NULL
+    );
+    check_record_parses("memory again", "bbbbbbbb");
+}
+
+/***************************************************************************
  *      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -182,6 +303,8 @@ int main(int argc, char *argv[])
     test_invalid_utf8_payload();
     test_valid_utf8_preserved();
     test_control_chars_escaped();
+    test_not_finite_numbers();
+    test_no_memory_to_grow();
 
     gobj_end();
 

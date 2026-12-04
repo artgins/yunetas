@@ -52,7 +52,10 @@ hook `departments`), users under departments (`users`), items with a pkey2
   overwritten, every node ignored, `dev` keeps its new name), `overwrite`
   (every node overwritten, none added, `dev` back to what was exported) and
   the default, abort (`-1`, *ABORTED*). Each node that exists is tried
-  first: one WARNING *"Node already exists"* each.
+  first: one WARNING *"Node already exists"* each. An `export-db` whose
+  `filename` does not fit in a file name with its `.trdb.json` (254 bytes)
+  is refused, *"Filename too long"*, and writes no file (it wrote one under
+  the name cut at 254 bytes, with no extension).
 
 What a command names, and the record it hands over, is the peer's data,
 refused with a WARNING that `main.c` lists in order: among them a record whose

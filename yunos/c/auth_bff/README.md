@@ -109,6 +109,8 @@ client, and for an answer that breaks the HTTP protocol after it began. The
 `error` names each case. If such an answer comes to a logout, the BFF still
 clears the cookies, and logs a WARNING.
 
+The brake of the BFF (`max_login_failures`, see *Configuration*) answers
+`429 auth_rate_limited` too, with the seconds of its wait as `Retry-After`.
 If the IdP answers `429`, the BFF answers `429 auth_rate_limited`. It
 forwards the `Retry-After` of the IdP when that value is delay-seconds of 1
 to 10 digits (`120`), or a real HTTP-date in any of its three forms. The BFF
@@ -233,7 +235,9 @@ The `attrs_table` of `c_auth_bff.c` gives the full list of attributes
 (`crypto`, `pending_queue_size`, `idp_timeout_ms`, `idp_connect_timeout_ms`,
 `expose_access_token`, `idp_failover_connect_ms`, `idp_failover_response_ms`,
 `idp_down_retry_ms`, `browser_max_body_size`, `browser_timeout_request`,
-`browser_timeout_inactivity`).
+`browser_timeout_inactivity`, `max_login_failures`, `login_failure_wait`,
+`login_failure_max_wait`, `max_login_failure_records`,
+`idp_forward_client_address`, `client_address_header`, `trusted_proxies`).
 
 The BFF bounds what a browser can make it hold. Its port is open to anybody,
 and each connection takes one channel of the pool of the batch
@@ -259,6 +263,31 @@ a batch needs none of them:
 The BFF writes them into the `C_PROT_HTTP_SR` below it at its start. A
 `max_body_size`, `timeout_request` or `timeout_inactivity` in the `kw` of
 that gobj is replaced. For more, read `YUNO_AUTH.md` §2.8.
+
+The BFF sends every login it gets to the IdP, from its own address. Two
+attributes change that, and both are off by default:
+
+```json
+"max_login_failures":         5,
+"idp_forward_client_address": true
+```
+
+- With `max_login_failures` 5, five logins of one user from one address go
+  to the IdP with no wait. If the IdP accepted none of them, the next login
+  of that user from that address waits 1 second (`login_failure_wait`), the
+  one after it 2 seconds, up to 60 (`login_failure_max_wait`). A login in a
+  wait gets `429 auth_rate_limited` with a `Retry-After`. The BFF does not
+  send it to the IdP. A login that the IdP accepts clears the count.
+- With `idp_forward_client_address`, each request to the IdP carries
+  `X-Forwarded-For` with the address of the browser. Keycloak reads it only
+  with `--proxy-headers xforwarded`. Set its `--proxy-trusted-addresses` to
+  the address of the BFF.
+- Behind a proxy on the same host (nginx), every browser has the address
+  `127.0.0.1`. Set `"client_address_header": "X-Real-IP"`, and in nginx
+  `proxy_set_header X-Real-IP $remote_addr;`. The BFF reads that header only
+  from a peer of `trusted_proxies` (`["127.0.0.1", "::1"]` by default).
+
+For more, read `YUNO_AUTH.md` §2.8.
 
 If two or more IdPs serve the realm (the realm imported with its keys), name
 them all in `issuers`, in order of preference. `issuers` replaces `issuer`:

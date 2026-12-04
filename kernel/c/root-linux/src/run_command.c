@@ -204,12 +204,18 @@ PRIVATE const char *spawn_setup(
  *  command's stdout or stderr holds it, a process left in the background
  *  too ("sleep 9 >/dev/null &" holds it 9 s: its stderr is the pipe). Such
  *  a process must have both elsewhere: "sleep 9 >/dev/null 2>&1 &".
+ *
+ *  With `timeout_ms` > 0 (run_command_timeout()) the command is the leader
+ *  of a process group of its own, and has that time to end its output AND
+ *  to exit: when it has not, the whole group gets SIGKILL, the output is
+ *  dropped, and the answer is NULL (an ERROR). A process that left the
+ *  group (setsid()) is not killed, and it is not waited for either.
  ***************************************************************************/
-PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, synchronous
+PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const char *function)
 {
     if(empty_string(command)) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_PARAMETER,
             "msg",          "%s", "No command to run",
             NULL
@@ -220,7 +226,7 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     gbuffer_t *gbuf = gbuffer_create(4*1024, gbmem_get_maximum_block());
     if(!gbuf) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_MEMORY,
             "msg",          "%s", "Can't create gbuffer",
             "command",      "%s", command,
@@ -232,7 +238,7 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     int fds[2];
     if(pipe2(fds, O_CLOEXEC) < 0) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_SYSTEM,
             "msg",          "%s", "pipe2() FAILED",
             "command",      "%s", command,
@@ -249,6 +255,22 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     int err = 0;
     pid_t pid = 0;
     const char *failed = spawn_setup(&actions, &attr, fds[1], &err);
+    if(!failed && timeout_ms > 0) {
+        /*
+         *  A group of its own, to kill the command with all it started
+         */
+        short flags = 0;
+        posix_spawnattr_getflags(&attr, &flags);
+        err = posix_spawnattr_setpgroup(&attr, 0);
+        if(err == 0) {
+            err = posix_spawnattr_setflags(&attr, (short)(flags|POSIX_SPAWN_SETPGROUP));
+        }
+        if(err != 0) {
+            failed = "posix_spawnattr_setpgroup()";
+            posix_spawnattr_destroy(&attr);
+            posix_spawn_file_actions_destroy(&actions);
+        }
+    }
     if(!failed) {
         char *const argv[] = {"sh", "-c", (char *)command, NULL};
         err = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, environ);
@@ -261,7 +283,7 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     close(fds[1]);
     if(failed) {
         gobj_log_error(0, 0,
-            "function",     "%s", __FUNCTION__,
+            "function",     "%s", function,
             "msgset",       "%s", MSGSET_SYSTEM,
             "msg",          "%s", "Command not run: a call to spawn it FAILED",
             "failed",       "%s", failed,
@@ -275,16 +297,42 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
         return NULL;
     }
 
+    uint64_t deadline = (timeout_ms > 0)? start_msectimer((uint64_t)timeout_ms) : 0;
+    BOOL timed_out = FALSE;
     BOOL cut = FALSE;
     char bf[4*1024];
     while(1) {
+        if(deadline) {
+            if(test_msectimer(deadline)) {
+                timed_out = TRUE;
+                break;
+            }
+            uint64_t now = time_in_milliseconds_monotonic();
+            struct pollfd pfd = {.fd = fds[0], .events = POLLIN};
+            int ready = poll(&pfd, 1, (deadline > now)? (int)(deadline - now) : 0);
+            if(ready < 0 && errno != EINTR) {
+                gobj_log_error(0, 0,
+                    "function",     "%s", function,
+                    "msgset",       "%s", MSGSET_SYSTEM,
+                    "msg",          "%s", "poll() of the output FAILED: output cut",
+                    "command",      "%s", command,
+                    "errno",        "%d", errno,
+                    "strerror",     "%s", strerror(errno),
+                    NULL
+                );
+                break;
+            }
+            if(ready <= 0) {
+                continue;
+            }
+        }
         ssize_t n = read(fds[0], bf, sizeof(bf));
         if(n < 0) {
             if(errno == EINTR) {
                 continue;
             }
             gobj_log_error(0, 0,
-                "function",     "%s", __FUNCTION__,
+                "function",     "%s", function,
                 "msgset",       "%s", MSGSET_SYSTEM,
                 "msg",          "%s", "read() of the output FAILED: output cut",
                 "command",      "%s", command,
@@ -300,7 +348,7 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
         if(!cut && gbuffer_append(gbuf, bf, (size_t)n) != (size_t)n) {
             cut = TRUE;     // read on, so the command does not block on a full pipe
             gobj_log_error(0, 0,
-                "function",     "%s", __FUNCTION__,
+                "function",     "%s", function,
                 "msgset",       "%s", MSGSET_MEMORY,
                 "msg",          "%s", "Output of the command too large: cut",
                 "command",      "%s", command,
@@ -312,13 +360,45 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     close(fds[0]);
 
     int status;
+    while(deadline && !timed_out) {
+        /*
+         *  The output ended: the command has what is left of its time to exit
+         */
+        pid_t reaped = waitpid(pid, &status, WNOHANG);
+        if(reaped == pid || (reaped < 0 && errno == ECHILD)) {
+            return gbuf;    // ECHILD: reaped already, see below
+        }
+        if(reaped < 0 && errno != EINTR) {
+            break;          // said below, by the waitpid() that waits
+        }
+        if(test_msectimer(deadline)) {
+            timed_out = TRUE;
+            break;
+        }
+        poll(NULL, 0, 1);
+    }
+    if(timed_out) {
+        kill(-pid, SIGKILL);    // the group of the command: POSIX_SPAWN_SETPGROUP
+        gobj_log_error(0, 0,
+            "function",     "%s", function,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Command killed: it did not end in its time",
+            "command",      "%s", command,
+            "pid",          "%d", (int)pid,
+            "timeout_ms",   "%d", timeout_ms,
+            NULL
+        );
+        gbuffer_decref(gbuf);
+        gbuf = NULL;
+    }
+
     while(waitpid(pid, &status, 0) < 0) {
         if(errno == ECHILD) {
             break;  // reaped already (SIGCHLD at SIG_IGN, or a handler that reaps): no status needed here
         }
         if(errno != EINTR) {
             gobj_log_error(0, 0,
-                "function",     "%s", __FUNCTION__,
+                "function",     "%s", function,
                 "msgset",       "%s", MSGSET_SYSTEM,
                 "msg",          "%s", "waitpid() FAILED",
                 "command",      "%s", command,
@@ -332,6 +412,25 @@ PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, sy
     }
 
     return gbuf;
+}
+
+/***************************************************************************
+ *  See run_command_until()
+ ***************************************************************************/
+PUBLIC gbuffer_t *run_command(const char *command) // posix_spawn() of sh -c, synchronous
+{
+    return run_command_until(command, 0, __FUNCTION__);
+}
+
+/***************************************************************************
+ *  run_command() for a command that may not end: it has `timeout_ms` to end
+ *  its output and to exit, or it is killed (SIGKILL to its process group)
+ *  and the answer is NULL, with an ERROR. `timeout_ms` <= 0: no limit, as
+ *  run_command(). Synchronous: the caller waits up to that time.
+ ***************************************************************************/
+PUBLIC gbuffer_t *run_command_timeout(const char *command, int timeout_ms)
+{
+    return run_command_until(command, timeout_ms, __FUNCTION__);
 }
 
 /***************************************************************************

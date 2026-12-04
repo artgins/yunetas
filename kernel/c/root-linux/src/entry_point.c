@@ -623,13 +623,27 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
                         KW_GET(max_megas_rotatoryfile_size, max_megas_rotatoryfile_size, kw_get_int)
                         KW_GET(min_free_disk_percentage, min_free_disk_percentage, kw_get_int)
 
+                        /*
+                         *  A log is read by the user and the group of the
+                         *  yuno, not by every user of the machine (up to
+                         *  7.33.0 it was 0664, the rpermission of the
+                         *  environment). The handler's own `rpermission`
+                         *  says another mode.
+                         */
+                        int log_rpermission = (int)kw_get_int(0,
+                            kw,
+                            "rpermission",
+                            rpermission & ~0007,
+                            0
+                        );
+
                         hrotatory_h hr = rotatory_open(
                             path,
                             bf_size,
                             max_megas_rotatoryfile_size,
                             min_free_disk_percentage,
                             xpermission,
-                            rpermission,
+                            log_rpermission,
                             TRUE    // exit on failure
                         );
                         gobj_log_add_handler(key, handler_type, handler_options, hr);

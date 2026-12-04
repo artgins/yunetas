@@ -108,7 +108,7 @@ SDATA (DTP_BOOLEAN,     "use_ssl",          SDF_RD,  "FALSE", "Always FALSE: a s
 SDATA (DTP_BOOLEAN,     "exitOnError",      SDF_RD,  "1", "What a listen that fails does to the yuno (a bad url, udps://, a socket or its read that cannot be made). TRUE: the yuno exits with code 0, its watcher does not launch it again. FALSE: the server degrades, the yuno goes on: it does not listen, says it with ONE ERROR (listening), and tries again from 1 s up to each 60 s (a bad url only at a start). Set FALSE where the listener is secondary for the yuno"),
 SDATA (DTP_BOOLEAN,     "listening",        SDF_RD|SDF_STATS, 0, "Listening now. False while stopped, and with exitOnError FALSE while a failed listen is tried again (from 1 s up to each 60 s), and when its url is bad (said at the start). Running and not listening: the yuno goes on, one ERROR said why"),
 SDATA (DTP_BOOLEAN,     "set_broadcast",    SDF_WR|SDF_PERSIST, 0, "Set udp broadcast"),
-SDATA (DTP_BOOLEAN,     "shared",           SDF_WR|SDF_PERSIST, 0, "Share the port"),
+SDATA (DTP_BOOLEAN,     "shared",           SDF_WR|SDF_PERSIST, 0, "Not used: a UDP port is always opened with SO_REUSEPORT, which lets another socket of the SAME user bind it (a yuno launched again at once), and no other user"),
 SDATA (DTP_INTEGER,     "rx_buffer_size",   SDF_WR|SDF_PERSIST, "4096", "Rx buffer size"),
 
 SDATA (DTP_INTEGER,     "txBytes",          SDF_RSTATS,     "0", "Bytes transmitted"),

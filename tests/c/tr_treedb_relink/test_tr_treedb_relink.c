@@ -23,11 +23,21 @@
  *      8. on a cycle already stored, `jtree` and `children recursive` end,
  *         and the close frees every node (the end-of-test memory check)
  *
+ *  And the depth of a hook, which is data too (a link makes a chain one node
+ *  longer):
+ *
+ *      9. on a chain of 4000 nodes, with a stack of 1 MB, `children
+ *         recursive` answers the 3999 below the first one and `jtree` a
+ *         tree cut at its level 1000, said once, that json_dumps() can
+ *         write. Both walks were recursions with no limit: a SIGSEGV here,
+ *         and with a stack of 8 MB at some 12000 nodes.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <string.h>
 #include <limits.h>
+#include <sys/resource.h>
 
 #include <gobj.h>
 #include <kwid.h>
@@ -42,6 +52,10 @@
 #define TOPIC_NAME  "departments"
 #define HOOK_NAME   "departments"
 #define FKEY_NAME   "department_id"
+
+#define CHAIN_NODES         4000    /* c0 <- c1 <- ... <- c3999 */
+#define CHAIN_STACK_BYTES   (1024*1024)
+#define JTREE_MAX_LEVELS    1000    /* TREEDB_JTREE_MAX_LEVELS of tr_treedb.c */
 
 /***************************************************************
  *              Data
@@ -230,6 +244,123 @@ PRIVATE int expect_not_held(json_t *tranger, const char *parent_id, const char *
         return -1;
     }
     return 0;
+}
+
+/***************************************************************************
+ *  A chain c0 <- c1 <- ... of CHAIN_NODES nodes in `departments`, written
+ *  as raw records (a link walks the chain above the parent, and 4000 links
+ *  are 8 million steps), and the two recursive reads of it with a stack of
+ *  CHAIN_STACK_BYTES: the limit is asked when the stack grows, so it holds
+ *  for the main thread from here on, and it is put back at the end.
+ ***************************************************************************/
+PRIVATE int test_deep_chain(json_t *tranger)
+{
+    int result = 0;
+
+    set_expected_results(
+        "the recursive walks end on a chain deeper than the stack",
+        json_pack("[{s:s}]",
+            "msg", "Tree too deep, cut: the nodes of its last level stay leaves"
+        ),
+        NULL, NULL, 1
+    );
+
+    for(int i=0; i<CHAIN_NODES; i++) {
+        char id[NAME_MAX];
+        char ref[NAME_MAX];
+        snprintf(id, sizeof(id), "c%d", i);
+        if(i == 0) {
+            ref[0] = 0;
+        } else {
+            snprintf(ref, sizeof(ref), "%s^c%d^%s", TOPIC_NAME, i-1, HOOK_NAME);
+        }
+        md2_record_ex_t md = {0};
+        json_t *jn_record = json_pack("{s:s, s:s, s:s, s:{}, s:[], s:{}}",
+            "id", id,
+            "name", id,
+            "department_id", ref,
+            "departments",
+            "manager",
+            "managers"
+        );
+        if(tranger2_append_record(tranger, TOPIC_NAME, 0, 0, &md, jn_record) < 0) {
+            printf("%sERROR%s --> cannot write the raw record of '%s'\n", On_Red BWhite, Color_Off, id);
+            return -1;
+        }
+    }
+    treedb_close_db(tranger, TREEDB_NAME);
+    result += open_treedb(tranger);
+    if(!hook_holds(tranger, "c3998", "c3999")) {
+        printf("%sERROR%s --> the stored chain was not rebuilt\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+
+    struct rlimit stack_before;
+    struct rlimit stack_small;
+    if(getrlimit(RLIMIT_STACK, &stack_before) < 0) {
+        printf("%sERROR%s --> getrlimit(RLIMIT_STACK) failed\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+    stack_small = stack_before;
+    stack_small.rlim_cur = CHAIN_STACK_BYTES;
+    if(setrlimit(RLIMIT_STACK, &stack_small) < 0) {
+        printf("%sERROR%s --> setrlimit(RLIMIT_STACK) failed\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+
+    /*
+     *  A flat list: every node below c0, each one after its parent
+     */
+    json_t *children = treedb_node_children(
+        tranger, HOOK_NAME, get_dept(tranger, "c0"), 0, json_pack("{s:b}", "recursive", 1)
+    );
+    if(json_array_size(children) != CHAIN_NODES - 1) {
+        printf("%sERROR%s --> recursive children of a chain: %d, expected %d\n",
+            On_Red BWhite, Color_Off, (int)json_array_size(children), CHAIN_NODES - 1);
+        result += -1;
+    }
+    if(strcmp(kw_get_str(0, json_array_get(children, 0), "id", "", 0), "c1") != 0 ||
+            strcmp(kw_get_str(0, json_array_get(children, CHAIN_NODES - 2), "id", "", 0), "c3999") != 0) {
+        printf("%sERROR%s --> recursive children of a chain: not in the order of the chain\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(children)
+
+    /*
+     *  A tree: c0 and JTREE_MAX_LEVELS levels below it, the last one with
+     *  an empty hook; a json that can be written
+     */
+    json_t *jtree = treedb_node_jtree(tranger, HOOK_NAME, "", get_dept(tranger, "c0"), 0, 0);
+    int levels = 0;
+    json_t *jn_level = jtree;
+    while(json_array_size(json_object_get(jn_level, HOOK_NAME)) > 0) {
+        jn_level = json_array_get(json_object_get(jn_level, HOOK_NAME), 0);
+        levels++;
+    }
+    if(levels != JTREE_MAX_LEVELS) {
+        printf("%sERROR%s --> jtree of a chain: %d levels below its root, expected %d\n",
+            On_Red BWhite, Color_Off, levels, JTREE_MAX_LEVELS);
+        result += -1;
+    }
+    char *dump = jtree? json_dumps(jtree, JSON_COMPACT) : NULL;
+    if(!dump) {
+        printf("%sERROR%s --> jtree of a chain: a json that cannot be written\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    } else {
+        gbmem_free(dump);
+    }
+    JSON_DECREF(jtree)
+
+    if(setrlimit(RLIMIT_STACK, &stack_before) < 0) {
+        printf("%sERROR%s --> cannot put the stack limit back\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    result += test_json(NULL);
+
+    return result;
 }
 
 /***************************************************************************
@@ -458,6 +589,7 @@ PRIVATE int do_test(void)
     result += test_json(NULL);
 
     result += test_relink(tranger);
+    result += test_deep_chain(tranger);
 
     set_expected_results("close and shutdown", NULL, NULL, NULL, 1);
     treedb_close_db(tranger, TREEDB_NAME);

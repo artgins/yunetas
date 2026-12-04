@@ -82,3 +82,6 @@ foreach(test ${SRCS})
     add_test("${current_directory_name}/${test}" ${binary})
 
 endforeach()
+
+# test_glogger_utf8 makes realloc() fail for one record (see its header)
+target_link_options(test_glogger_utf8 PUBLIC LINKER:--wrap=realloc)

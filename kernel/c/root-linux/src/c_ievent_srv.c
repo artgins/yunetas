@@ -64,6 +64,7 @@ typedef enum {
     PEER_LOG_CARD_IN_SESSION,
     PEER_LOG_TRANSPORT_EVENT,
     PEER_LOG_TREEDB_EVENT,
+    PEER_LOG_STATS_AUTHZ,
     PEER_LOG_KINDS
 } peer_log_kind_t;
 
@@ -102,6 +103,12 @@ PRIVATE BOOL is_subscription_authorized(
     gobj_event_t event,
     json_t *kw_subs,    // not owned
     BOOL log_refusal
+);
+PRIVATE const char *stats_permission_refused(
+    hgobj gobj,
+    hgobj gobj_service,
+    const char *stats,
+    json_t *kw
 );
 PRIVATE BOOL peer_log_allowed(
     hgobj gobj,
@@ -1571,6 +1578,60 @@ PRIVATE BOOL is_subscription_authorized(
         );
     }
     return FALSE;
+}
+
+/***************************************************************************
+ *  May the principal of this channel ask the stats `stats` of
+ *  `gobj_service`? NULL when it may, else the permission it lacks.
+ *
+ *  Gated opt-in, like the per-command check of command_parser() and the
+ *  subscription check above: it runs only when the yuno sets
+ *  `enable_stats_authz`. This gobj is the external entry gate, so every
+ *  stats request arriving here is external and is asked with the
+ *  authenticated `__username__` (set by C_AUTHZ, never by the peer); an
+ *  internal gobj_stats() never comes through here and is never gated.
+ *
+ *  A read asks the global `__read_stats__`. A reset (`stats` is
+ *  "__reset__") asks `__reset_stats__` too: it writes the counters, and
+ *  answers them. The checker is asked with the `stats` name and the kw of
+ *  the request, what the two permissions declare.
+ *
+ *  Up to 7.33.0 nothing asked them (two TODO in stats_parser.c): any
+ *  session of a service read and RESET its counters, also with
+ *  `enable_command_authz` on, which gates the commands only.
+ ***************************************************************************/
+PRIVATE const char *stats_permission_refused(
+    hgobj gobj,
+    hgobj gobj_service,
+    const char *stats,
+    json_t *kw  // not owned
+)
+{
+    hgobj yuno = gobj_yuno();
+    BOOL authz_enabled = yuno &&
+        gobj_has_attr(yuno, "enable_stats_authz") &&
+        gobj_read_bool_attr(yuno, "enable_stats_authz");
+    if(!authz_enabled) {
+        return NULL;
+    }
+
+    const char *permissions[] = {"__read_stats__", "__reset_stats__", NULL};
+    if(strcmp(stats, "__reset__")!=0) {
+        permissions[1] = NULL;
+    }
+
+    const char *username = gobj_read_str_attr(gobj, "__username__");
+    for(int i=0; permissions[i]; i++) {
+        json_t *kw_authz = json_pack("{s:s, s:s, s:O}",
+            "stats", stats,
+            "__username__", username?username:"",
+            "kw", kw
+        );
+        if(!gobj_user_has_authz(gobj_service, permissions[i], kw_authz, gobj)) {
+            return permissions[i];
+        }
+    }
+    return NULL;
 }
 
 /***************************************************************************
@@ -3457,6 +3518,50 @@ PRIVATE int ac_mt_stats(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     const char *stats = peer_request_name(kw, "__stats__", "stats");  // v6, or v7
     if(!stats) {
         return answer_bad_request(gobj, EV_MT_STATS_ANSWER, kw, src);
+    }
+
+    /*----------------------------------------*
+     *  Check AUTHZ: the stats permissions
+     *  (only with the yuno's enable_stats_authz)
+     *----------------------------------------*/
+    const char *permission = stats_permission_refused(gobj, gobj_service, stats, kw);
+    if(permission) {
+        BOOL reset = strcmp(stats, "__reset__")==0;
+        json_int_t suppressed = 0;
+        if(peer_log_allowed(gobj, PEER_LOG_STATS_AUTHZ, &suppressed)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", reset?
+                    "No permission to reset stats":
+                    "No permission to read stats",
+                "service",      "%s", gobj_short_name(gobj_service),
+                "permission",   "%s", permission,
+                "username",     "%s", gobj_read_str_attr(gobj, "__username__"),
+                "suppressed",   "%ld", (long)suppressed,
+                NULL
+            );
+        }
+        json_t *kw_response = build_command_response(
+            gobj,
+            -403,   // result
+            json_sprintf("%s: No permission to %s stats",
+                gobj_short_name(gobj_service), reset? "reset":"read"),   // jn_comment
+            0,      // jn_schema
+            0       // jn_data
+        );
+        kw_response = msg_iev_set_back_metadata(
+            gobj,
+            kw,             // owned, kw request, used to extract ONLY __md_iev__
+            kw_response,    // like owned, is returned!, created if null, the body of answer message
+            TRUE            // reverse_dst
+        );
+
+        return send_static_iev(gobj,
+            EV_MT_STATS_ANSWER,
+            kw_response,
+            src
+        );
     }
 
     kw_set_dict_value(

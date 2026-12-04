@@ -186,6 +186,23 @@ A command of C code of the yuno (no `__username__`) is not bounded.
 0, the default, is no limit, as every release up to 7.33.0: a deployment
 sets it.
 
+The handles ONE owner holds open at a time are bounded by the attribute
+max_owner_handles: lists, iterators and realtime feeds counted together, of
+the owner a handle is refused to the others by (the channel and the user,
+refuse_foreign_handle()). A handle is not free: an iterator keeps its row
+index, a live list every record it collects, a feed is asked at every append
+of its topic, and on a replica it is a directory of the store and an inotify
+instance of the yuno's user (fs.inotify.max_user_instances for ALL its
+processes). And the handles opened through the agent's relay (command-yuno)
+are closed by nobody when the operator's session ends: the yuno sees only
+its link to the agent. With the limit set, an open-list (live), an
+open-iterator or an open-rt of a peer that already holds that many is
+refused (-1) with a WARNING, before anything is opened: the owner closes one
+first. Only the handles that are alive count (one that went with its topic
+does not). C code of the yuno is not bounded, nor a one-shot open-list
+(return_data), which leaves nothing open. 0, the default, is no limit, as
+every release up to 7.33.0: a deployment sets it.
+
 
  *          Copyright (c) 2020 Niyamaka.
  *          Copyright (c) 2024-2026, ArtGins.
@@ -686,6 +703,7 @@ SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
+SDATA (DTP_INTEGER,     "max_owner_handles",SDF_RD,             "0",              "Maximum handles (live lists, iterators and realtime feeds, counted together) ONE owner holds open at a time through the commands of a peer (a kw with __username__), 0 no limit (the default). The owner is the channel the command came by and its user, as for a handle refused to another session. An open-list (live), open-iterator or open-rt past it is refused: the owner closes a handle first. C code of the yuno is not bounded"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "more user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "subscriber of output-events. Not a child gobj."),
@@ -2680,7 +2698,7 @@ PRIVATE json_t *cmd_create_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             json_sprintf("%s: cannot create topic '%s' (see the log)",
                 gobj_yuno_role_plus_name(), topic_name),
         0,
-        json_incref(topic),
+        topic? tranger2_topic_desc(priv->tranger, topic_name) : NULL,  // not the topic itself, see open-topic
         kw  // owned
     );
 }
@@ -2745,7 +2763,14 @@ PRIVATE json_t *cmd_open_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             json_sprintf("%s: cannot open topic '%s' (see the log)",
                 gobj_yuno_role_plus_name(), topic_name),
         0,
-        json_incref(topic),
+        /*
+         *  The description of the topic, what `desc` answers. Up to 7.33.0
+         *  the answer was the topic the tranger works with (IS NOT YOURS):
+         *  to a peer, its cache of every key and file, its open files, and
+         *  its lists, feeds and iterators with their pointers and the ids
+         *  other sessions gave them; to a C caller, a json to break it with.
+         */
+        topic? tranger2_topic_desc(priv->tranger, topic_name) : NULL,
         kw  // owned
     );
 }
@@ -3470,6 +3495,94 @@ PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The handles of `registry` that are alive and whose owner is (src, user):
+ *  the owner refuse_foreign_handle() knows a handle by.
+ ***************************************************************************/
+PRIVATE int count_handles_of_owner(
+    hgobj gobj,
+    json_t *registry,
+    BOOL iterators,
+    hgobj src,
+    const char *user
+)
+{
+    int count = 0;
+    const char *id; json_t *jn_entry;
+    json_object_foreach(registry, id, jn_entry) {
+        if((hgobj)(uintptr_t)kw_get_int(gobj, jn_entry, "src_gobj", 0, 0) != src) {
+            continue;
+        }
+        if(strcmp(kw_get_str(gobj, jn_entry, "src_user", "", 0), user) != 0) {
+            continue;
+        }
+        /*  One that went with its topic holds nothing: its entry is dropped
+         *  at the next use of its id, or when its owner goes  */
+        BOOL live = iterators?
+            iterator_is_live(gobj, id) :
+            (live_handle(gobj, registry, id)? TRUE : FALSE);
+        if(live) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/***************************************************************************
+ *  The refusal of a peer's open (a live list, an iterator, a feed) when its
+ *  owner already holds max_owner_handles handles (the answer, kw owned), or
+ *  NULL when it may open one more. Asked before anything is opened. A
+ *  WARNING: the handles are the peer's, and it is told how many it holds.
+ *  C code of the yuno (no `__username__`) is not bounded.
+ ***************************************************************************/
+PRIVATE json_t *refuse_handle_over_maximum(
+    hgobj gobj,
+    const char *kind,
+    const char *id,
+    json_t *kw,
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!command_is_external(kw)) {
+        return NULL;
+    }
+    json_int_t max_handles = gobj_read_integer_attr(gobj, "max_owner_handles");
+    if(max_handles <= 0) {
+        return NULL;
+    }
+    const char *user = kw_get_str(gobj, kw, "__username__", "", 0);
+    int held =
+        count_handles_of_owner(gobj, priv->lists, FALSE, src, user) +
+        count_handles_of_owner(gobj, priv->iterators, TRUE, src, user) +
+        count_handles_of_owner(gobj, priv->rts, FALSE, src, user);
+    if(held < max_handles) {
+        return NULL;
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "owner with max_owner_handles handles open, one more refused",
+        "kind",         "%s", kind,
+        "id",           "%s", id,
+        "src",          "%s", src? gobj_short_name(src) : "",
+        "user",         "%s", user,
+        "held",         "%d", held,
+        "max_owner_handles", "%lld", (long long)max_handles,
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: cannot open %s '%s': you hold %d handles open (lists, iterators and realtime feeds) and max_owner_handles is %lld: close one first (close-list, close-iterator, close-rt)",
+            gobj_yuno_role_plus_name(), kind, id, held, (long long)max_handles),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *  The refusal of a peer's open-list that matches more records than
  *  max_command_records (the answer, kw owned): a WARNING, the list is the
  *  peer's. Its read stopped one record past the maximum.
@@ -3590,6 +3703,14 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
             0,
             kw  // owned
         );
+    }
+
+    if(!return_data) {
+        /*  A live list stays open: one handle more of its owner  */
+        json_t *refused = refuse_handle_over_maximum(gobj, "list", list_id, kw, src);
+        if(refused) {
+            return refused;
+        }
     }
 
     BOOL  backward = kw_get_bool(gobj, kw, "backward", 0, KW_WILD_NUMBER);
@@ -5329,6 +5450,11 @@ PRIVATE json_t *cmd_open_iterator(hgobj gobj, const char *cmd, json_t *kw, hgobj
         );
     }
 
+    json_t *refused = refuse_handle_over_maximum(gobj, "iterator", iterator_id, kw, src);
+    if(refused) {
+        return refused;
+    }
+
     /*
      *  Base match_cond + the optional metadata conditions actually
      *  supplied (0/empty = unset). Every key here is honored per RECORD:
@@ -5818,6 +5944,11 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             0,
             kw  // owned
         );
+    }
+
+    json_t *refused = refuse_handle_over_maximum(gobj, "realtime feed", rt_id, kw, src);
+    if(refused) {
+        return refused;
     }
 
     char feed_id_bf[NAME_MAX + 1];

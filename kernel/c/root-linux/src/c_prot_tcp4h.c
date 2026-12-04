@@ -671,7 +671,35 @@ PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, 
                 gobj_change_state(gobj, ST_WAIT_PAYLOAD);
                 set_timeout(priv->timer, priv->timeout_payload);
 
-                return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
+                /*
+                 *  The payload that came in this read is taken here, and
+                 *  this loop goes on with the frame behind it. Up to 7.33.0
+                 *  the rest of the read was sent to this gobj again, from
+                 *  here and from the action of the payload: two nested
+                 *  gobj_send_event() per frame, so the depth of the stack
+                 *  was the peer's to choose (a read full of 5-byte frames
+                 *  took megabytes of it).
+                 */
+                size_t taken = istream_consume(
+                    priv->istream_payload,
+                    gbuffer_cur_rd_pointer(gbuf),
+                    gbuffer_leftbytes(gbuf)
+                );
+                if(taken > 0) {
+                    gbuffer_get(gbuf, taken);  // take out the bytes consumed
+                }
+                if(!istream_is_completed(priv->istream_payload)) {
+                    break;  // the payload goes on in the next read (timeout_payload runs)
+                }
+                clear_timeout(priv->timer);
+                frame_completed(gobj);
+                if(gobj_current_state(gobj) != ST_WAIT_FRAME_HEADER) {
+                    /*
+                     *  A subscriber dropped the chain inside the publish of
+                     *  the message: nobody wants the rest of the read
+                     */
+                    break;
+                }
 
             } else {
                 gobj_log_error(gobj, 0,

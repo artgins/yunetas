@@ -54,6 +54,7 @@ subscription management.
 | `timeout_idack` | `integer` | Identity-card ack timeout in seconds. |
 | `verify_operator` | `boolean` | Verify the operator of each request of the server from an operator assertion signed for this node (default `false`). See below. |
 | `service_principal` | `string` | With `verify_operator`, the `__username__` of a request that carries no operator assertion. Empty: such a request is refused. |
+| `refuse_server_requests` | `boolean` | This link serves no command and no stats request of its server: each is answered with the refusal (default `false`: it serves them all). See *What a link serves of its server*. |
 
 ### The operator of a request of the server
 
@@ -252,6 +253,55 @@ Example: a yuno that enforces the treedb feed permission, in its config:
 
 Details, and how a gclass declares a guarded event:
 [`YUNO_AUTH.md`](../../../../yunos/c/yuno_agent/YUNO_AUTH.md) §4.6.
+
+(ievent-stats-authz)=
+### Stats authz
+
+A peer reads the stats of a local service with an `EV_MT_STATS` message, and
+resets its resettable ones (`SDF_RSTATS`) when the stats name is
+`__reset__`. `C_IEVENT_SRV` serves it for a service the channel can reach.
+When the yuno sets `enable_stats_authz` (off by default, new after 7.33.0)
+the channel's user also needs the global permission `__read_stats__` in that
+service, and `__reset_stats__` too for a reset (a reset writes the counters,
+and answers them). The checker is asked with `{"stats": <name>, "kw": <the
+request>}`, what the two permissions declare. A role that reads the stats of
+a service and cannot reset them:
+
+```json
+{
+    "id": "stats-reader",
+    "realm_id": "*",
+    "service": "mqtt_broker",
+    "permission": "__read_stats__"
+}
+```
+
+A refused request is answered (`EV_MT_STATS_ANSWER`) with `"result": -403`
+and the comment *"`<service>`: No permission to read stats"* (or *"... to
+reset stats"*), with no data; nothing is reset. It is a WARNING (*"No
+permission to read stats"* / *"No permission to reset stats"*,
+`MSGSET_AUTH`, with the `service`, the `permission` it lacks and the
+`username`), at most one per channel and 10 s, with the count of the ones
+not written (`suppressed`). The channel stays open.
+
+Example: a yuno that asks them, in its config:
+
+```json
+{
+    "yuno": {
+        "enable_stats_authz": true
+    }
+}
+```
+
+Only the request of a peer is asked: the yuno's own `gobj_stats()` never
+comes through here, and the stats the agent asks a yuno (`stats-yuno`) go
+down the yuno's link to the agent, where the yuno is the client. **With the
+gate off, the default, any session of a service reads and resets its
+stats**, also when `enable_command_authz` is on: that one gates commands.
+Up to 7.33.0 nothing asked the two permissions. Like the command and the
+subscription gates it needs a running `C_AUTHZ` role model (the default
+checker refuses everything without one). `tests/c/c_ievent_srv_stats_authz`.
 
 ### What a peer may put in a subscription
 
@@ -621,6 +671,50 @@ Up to 7.30.26 every client played and paused the yuno: the server of any link
 its control-center link stopped that same link inside its own action.
 
 `tests/c/c_ievent_cli_play_pause`.
+
+(ievent-refuse-server-requests)=
+### What a link serves of its server
+
+`EV_MT_COMMAND` and `EV_MT_STATS` are public events of every `C_IEVENT_CLI`:
+the SERVER of the link asks, and the client runs the command, or reads or
+resets the stats, of the service the frame names -- any service of the yuno,
+`__yuno__` included (`shutdown`, `write-attr`, the traces) -- and answers.
+Two links of the SDK are made of that: the agent commands a yuno over the
+link the yuno opens to it (`command-yuno`, `stats-yuno`), and the control
+center commands an agent over the link the agent opens to it
+(`command-agent`). So by default every link serves them, whoever its server
+is: the central a gate links to can shut the gate down.
+
+A link whose server must not command the yuno says so in its config, with
+`refuse_server_requests`:
+
+```json
+{
+    "name": "central_client",
+    "gclass": "C_IEVENT_CLI",
+    "kw": {
+        "remote_yuno_role": "central",
+        "remote_yuno_service": "central",
+        "refuse_server_requests": true
+    }
+}
+```
+
+| What it does | Log |
+|--------------|-----|
+| No command runs and no stat is read or reset, whatever service the frame names (none too: the default service). Each request is answered, `EV_MT_COMMAND_ANSWER` or `EV_MT_STATS_ANSWER`, with `"result": -1` and the comment *"`<role>^<name>`: this link serves no command and no stats of its server"*. The channel stays. | ONE WARNING per session, `MSGSET_AUTH`, no stack, the server's role and name masked: *"command or stats of the server refused: this link serves none (refuse_server_requests)"* |
+
+The refusal comes before the operator of the request is read
+(`verify_operator`): no assertion is verified for a request that will not
+run. What is not a request stays as it was: the answers to what the client
+asked, and the events the server publishes or sends to a public event of a
+service. Do not set it on the link to the yuno's agent (the agent could not
+run `command-yuno` nor `stats-yuno` on it), nor on the agent's link to its
+control center. The attribute is new after 7.33.0; up to then no link could
+refuse. **It is off by default: a link is closed only where its config says
+so.**
+
+`tests/c/c_ievent_cli_server_requests`.
 
 ### The C client and the gobj-js client refuse differently
 

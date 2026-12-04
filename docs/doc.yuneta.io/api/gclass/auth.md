@@ -46,6 +46,22 @@ user 'pepe@example.com' (see the log)`: `create-user`, `update-user` and
 the last ERROR of anybody. The test walks C_AUTHZ's command table
 (`tests/c/command_delete_user`, case 11).
 
+**The `hashIterations` of a password are 1 to 2147483647**, and 0 is the
+default (the attribute `hashIterations`, 27500). `create-user`,
+`update-user` and `set-user-pwd` refuse another number, and so does a login
+against a stored credential that holds one:
+
+```text
+ycommand> command-yuno id=<id> service=authz command=set-user-pwd username=pepe@example.com password=... hashIterations=-1
+-1: <role^name>: cannot hash the password of user 'pepe@example.com' (see the log)
+```
+
+with the ERROR *"PBKDF2 iterations out of range"*, and the user keeps the
+password he had. Up to 7.33.0 the OpenSSL build answered `0` and saved a
+hash nobody could match (the failure of the PBKDF2 was overwritten), the
+mbedTLS build ran 4294967295 rounds, and a number over 2147483647 was cut
+(4294967297 gave a hash of ONE round). `tests/c/authz_login`, case 17.
+
 **`master` is configuration, default `false`, never set by the service.** With
 an empty `tranger_path` the path is built from `authz_service` (or the yuno
 role), the realm and `authz_tenant`. Only a master creates the directory. A
@@ -411,6 +427,59 @@ checks of many users. A name that is no user is answered without a PBKDF2, so
 the time of the answer still tells it from a user with a password. And
 `C_IEVENT_SRV` takes [one identity card per connection](#ievent-one-card).
 
+(authz-deny-wins)=
+### A deny against a grant (`deny_wins`)
+
+A role grants its `permission` and the entries of its `permissions` list,
+and an entry (or the role) with `"deny": true` denies instead. The grants
+and the denies of ALL the roles of a user are weighed into one table, in
+the order the roles are read, and by default the ORDER decides:
+
+- for one permission the last entry weighed stays, so a grant after a deny
+  lifts it (in one list, or in a role read later);
+- between `*` and the permission asked, the first one weighed answers, so a
+  role `*` with a deny of one permission still grants it.
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `deny_wins` | `false` | `true`: a deny in whose scope the check falls, of the permission asked or of `*`, refuses it, whatever grant the user's roles hold and wherever it is. `false`: the order above, as up to 7.33.0. |
+
+```json
+"global": {
+    "Authz.deny_wins": true
+}
+```
+
+With it, this role is "everything but `delete`" (without it, it grants
+`delete` too):
+
+```json
+{
+    "id": "all-but-delete",
+    "realm_id": "*",
+    "service": "treedb_myapp",
+    "permission": "*",
+    "permissions": [
+        {"permission": "delete", "deny": true}
+    ]
+}
+```
+
+With `deny_wins` false a check that is allowed over such a deny says it
+(`Auth`, WARNING), at most once a minute, with the count of the ones not
+written:
+
+```text
+"msg": "A deny of the user's roles is not applied: a grant weighed before or after it wins (see deny_wins)",
+"username": "pepe@example.com", "service": "C_NODE^treedb_myapp", "authz": "delete", "suppressed": 0
+```
+
+Before setting it, read that WARNING in the logs: a user who holds a role
+that denies and another that grants loses the permission with `deny_wins`.
+A scoped deny (`parameters`) applies as before: unless the kw of the check
+carries a key of its scope with a value out of it.
+`tests/c/authz_scoped_permissions`.
+
 ### The age of a login token (`max_token_age`, 7.30.14+)
 
 The identity provider decides how long its tokens live. A Keycloak access
@@ -551,6 +620,13 @@ The guide is [OAuth2 + PKCE with a BFF](../../guide/guide_oauth2_pkce_bff.md).
 | `browser_max_body_size` | `integer` | Largest body of a browser's request, in bytes (default 16384, and 0 or less is that default). A longer one is answered `413`. See *The limits of the browser side* below. |
 | `browser_timeout_request` | `integer` | Milliseconds a browser's request has to arrive whole, the first one from the open of its connection (default 10000, and 0 or less is that default). A late one is answered `408`. |
 | `browser_timeout_inactivity` | `integer` | SECONDS a browser's connection stays open with nothing received (default 75, and 0 or less is that default). Keep it over `idp_connect_timeout_ms` plus `idp_timeout_ms`. |
+| `max_login_failures` | `integer` | The brake of `/auth/login` (default 0: none). Over 0: logins of one user from one address that did not pass, taken with no wait between them. The one that reaches it starts a wait, and until it ends a login of that pair is answered `429 auth_rate_limited` and the IdP is not asked. See *The brake of /auth/login* below. |
+| `login_failure_wait` | `integer` | Milliseconds of the first wait (default 1000). Each login after it waits twice the one before. |
+| `login_failure_max_wait` | `integer` | Milliseconds of the longest wait (default 60000). A pair is forgotten when the IdP accepts one of its logins, or 10 times this after its last one. |
+| `max_login_failure_records` | `integer` | Pairs (user, address) kept in memory, for all the `C_AUTH_BFF` of the process (default 10000, 0 no limit). A full table forgets the oldest. |
+| `idp_forward_client_address` | `boolean` | The requests to the IdP carry `X-Forwarded-For` with the address of the browser (default false). |
+| `client_address_header` | `string` | Behind a proxy: the header in which the proxy writes the address of the browser (`X-Real-IP`, `X-Forwarded-For`). Read only from a peer of `trusted_proxies`. Its last address is taken. Empty (the default): the address of the browser is the peer's. |
+| `trusted_proxies` | `list` | Addresses of the proxies whose `client_address_header` is read (default `["127.0.0.1", "::1"]`). |
 
 ### Endpoints
 
@@ -612,6 +688,46 @@ the `kw` of the `C_PROT_HTTP_SR` under a `C_AUTH_BFF` is now replaced: set the
 attribute of the BFF. With no `C_PROT_HTTP_SR` below it the BFF logs an ERROR
 at its start (*"BFF with no C_PROT_HTTP_SR below it: the limits of the browser
 side are not set"*).
+
+### The brake of /auth/login (`max_login_failures`)
+
+A login is a password grant at the IdP, sent from the address of the BFF: to
+the IdP, and to any limit per address in front of it, every browser is one
+client. By default the BFF sends every login it gets. Two opt-in answers:
+
+```json
+"gclass": "C_AUTH_BFF",
+"kw": {
+    "issuer": "https://auth.example.com/realms/foo/",
+    "client_id": "app.example.com",
+    "max_login_failures": 5,
+    "idp_forward_client_address": true,
+    "client_address_header": "X-Real-IP"
+}
+```
+
+- `max_login_failures` 5: five logins of one user from one address go to the
+  IdP with no wait. Unless the IdP accepted one, the sixth goes only 1 s
+  (`login_failure_wait`) after the fifth, the seventh 2 s after the sixth, up
+  to `login_failure_max_wait`. A login in a wait gets `429 auth_rate_limited`
+  with `Retry-After: <seconds of the wait>` and the IdP is not asked. The
+  table is one for all the channels, in memory. The count is by user (in
+  lower case) AND address (an ipv6 by its /64). A login is counted when it
+  is taken, so the ones in flight count.
+- `idp_forward_client_address`: each request to the IdP carries
+  `X-Forwarded-For: 198.51.100.7`, the one address the BFF found. Keycloak
+  reads it with `--proxy-headers xforwarded`; set its
+  `--proxy-trusted-addresses` to the BFF, or it takes the header from anybody.
+- `client_address_header`: only for a BFF behind a proxy, whose peers all
+  have the address of the proxy. The proxy must write the header (nginx:
+  `proxy_set_header X-Real-IP $remote_addr;`). A header that the proxy only
+  passes on is the browser's. It is read only when the peer is one of
+  `trusted_proxies`, and its last address is taken.
+
+It does not stop one password tried over many users, nor many addresses. The
+whole of it, with the side of the proxy and of Keycloak, is in
+`yunos/c/yuno_agent/YUNO_AUTH.md` §2.8. Test:
+`tests/c/c_auth_bff/test37_login_brake`.
 
 These limits do not make the pool larger. A peer that opens connections as
 fast as the BFF drops them still takes its channels: size `__range__` of the

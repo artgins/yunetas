@@ -41,6 +41,22 @@
  *                        deny applies to all, with an error. Up to 7.29.1
  *                        the grant held when the client sent exactly that
  *                        kw, and the deny never applied to another one
+ *           10. what a deny is worth against a grant of the same user, in
+ *               the two binaries of this file:
+ *                 - test_authz_scoped_permissions, `deny_wins` false (the
+ *                   default): the order decides, as up to 7.33.0. star_denier
+ *                   (`*`, then a deny of run-scenarios) runs: the `*` was
+ *                   weighed first. late_grant (a deny of run-scenarios for
+ *                   s1, then a plain grant) runs s1: the last entry of a
+ *                   permission stays. two_roles (a role that denies
+ *                   run-scenarios and a role that grants it) runs. The deny
+ *                   not applied is said in ONE warning, the rest in its
+ *                   minute are counted, not said
+ *                 - test_authz_scoped_permissions_deny_wins, `deny_wins`
+ *                   true: none of the three runs, and no warning. What no
+ *                   deny names (read-scenarios of star_denier, s2 of
+ *                   late_grant) is granted in both
+ *               Cases 1 to 9 answer the same in both.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
  *          users seeded by initial_load. The checks ask the permissions of
@@ -55,12 +71,21 @@
 #include <string.h>
 #include <yunetas.h>
 
+#ifdef DENY_WINS
+#define APP             "test_authz_scoped_permissions_deny_wins"
+#define STORE           "/tmp/test_authz_scoped_permissions_deny_wins_store"
+#define DENY_WINS_CONFIG "true"
+#else
 #define APP             "test_authz_scoped_permissions"
+#define STORE           "/tmp/test_authz_scoped_permissions_store"
+#define DENY_WINS_CONFIG "false"
+#endif
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DOC         "scoped permissions of C_AUTHZ"
 #define APP_DATETIME    ""
-#define STORE           "/tmp/test_authz_scoped_permissions_store"
+
+#define SHADOWED_DENY   "A deny of the user's roles is not applied"
 
 #define USE_OWN_SYSTEM_MEMORY   FALSE
 #define MEM_MIN_BLOCK           0
@@ -73,6 +98,7 @@
  ***************************************************************/
 PRIVATE int s_result = 0;   /* accumulated check result, read after entry_point */
 PRIVATE int s_errors = 0;   /* logs of priority ERROR and up, see count_errors() */
+PRIVATE int s_shadowed = 0; /* warnings of a deny not applied, see count_shadowed() */
 
 GOBJ_DEFINE_GCLASS(C_TEST_SCOPED);
 
@@ -87,7 +113,7 @@ typedef struct {
 PRIVATE char fixed_config[]= "\
 {                                                                   \n\
     'yuno': {                                                       \n\
-        'yuno_role': 'test_authz_scoped_permissions',               \n\
+        'yuno_role': '" APP "',                                     \n\
         'tags': ['test', 'yunetas']                                 \n\
     }                                                               \n\
 }                                                                   \n\
@@ -124,6 +150,7 @@ PRIVATE char variable_config[]= "\
             'kw': {                                                 \n\
                 'tranger_path': '" STORE "',                        \n\
                 'master': true,                                     \n\
+                'deny_wins': " DENY_WINS_CONFIG ",                  \n\
                 'initial_load': {                                   \n\
                     'roles': [                                      \n\
                         {                                           \n\
@@ -218,6 +245,50 @@ PRIVATE char variable_config[]= "\
                             ]                                       \n\
                         },                                          \n\
                         {                                           \n\
+                            'id': 'star_denier',                    \n\
+                            'description': 'all but run',           \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': '*',                      \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': true                    \n\
+                                }                                   \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'late_grant',                     \n\
+                            'description': 'a deny for s1, then a grant', \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permissions': [                        \n\
+                                {                                   \n\
+                                    'permission': 'run-scenarios',  \n\
+                                    'deny': true,                   \n\
+                                    'parameters': {                 \n\
+                                        'scenario_id': ['s1']       \n\
+                                    }                               \n\
+                                },                                  \n\
+                                {'permission': 'run-scenarios'}     \n\
+                            ]                                       \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'no_run',                         \n\
+                            'description': 'denies run',            \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios',          \n\
+                            'deny': true                            \n\
+                        },                                          \n\
+                        {                                           \n\
+                            'id': 'runner',                         \n\
+                            'description': 'runs',                  \n\
+                            'realm_id': '*',                        \n\
+                            'service': 'checked',                   \n\
+                            'permission': 'run-scenarios'           \n\
+                        },                                          \n\
+                        {                                           \n\
                             'id': 'broken',                         \n\
                             'description': 'a scope not a dict',    \n\
                             'realm_id': '*',                        \n\
@@ -239,6 +310,9 @@ PRIVATE char variable_config[]= "\
                         {'id': 'outsider', 'roles': ['roles^outsider^users']}, \n\
                         {'id': 'kw_scoped', 'roles': ['roles^kw_scoped^users']}, \n\
                         {'id': 'kw_denier', 'roles': ['roles^kw_denier^users']}, \n\
+                        {'id': 'star_denier', 'roles': ['roles^star_denier^users']}, \n\
+                        {'id': 'late_grant', 'roles': ['roles^late_grant^users']}, \n\
+                        {'id': 'two_roles', 'roles': ['roles^no_run^users', 'roles^runner^users']}, \n\
                         {'id': 'broken', 'roles': ['roles^broken^users']}  \n\
                     ]                                               \n\
                 }                                                   \n\
@@ -268,6 +342,17 @@ PRIVATE void check_int(const char *name, int got, int expected)
 PRIVATE int count_errors(void *h, int priority, const char *bf, size_t len)
 {
     s_errors++;
+    return 0;
+}
+
+/*
+ *  Counts the warnings of a deny not applied (`deny_wins` false)
+ */
+PRIVATE int count_shadowed(void *h, int priority, const char *bf, size_t len)
+{
+    if(priority == LOG_WARNING && memmem(bf, len, SHADOWED_DENY, strlen(SHADOWED_DENY))) {
+        s_shadowed++;
+    }
     return 0;
 }
 
@@ -372,6 +457,26 @@ PRIVATE void run_checks(hgobj gobj)
     check_int("kw_denier __execute_command__, a kw out of its deny",
         gobj_user_has_authz(gobj, "__execute_command__", kw, gobj)? 1 : 0, 0);
     check_int("a deny on the json kw logs one error", s_errors - errors0, 1);
+
+    /*  1 to 9 name no deny that a grant hides  */
+    check_int("no deny not applied in 1 to 9", s_shadowed, 0);
+
+    /*  10  */
+#ifdef DENY_WINS
+    const int order = 0;    // a deny wins wherever it is
+#else
+    const int order = 1;    // the order decides: the grant is the one that answers
+#endif
+    errors0 = s_errors;
+    check_may(gobj, "star_denier", "run-scenarios", "s1", order);
+    check_int("the deny not applied is said in a warning", s_shadowed, order);
+    check_may(gobj, "star_denier", "read-scenarios", "s1", 1);
+    check_may(gobj, "late_grant", "run-scenarios", "s1", order);
+    check_may(gobj, "late_grant", "run-scenarios", "s2", 1);
+    check_may(gobj, "two_roles", "run-scenarios", "s1", order);
+    check_may(gobj, "two_roles", "read-scenarios", "s1", 0);
+    check_int("one warning for all the denies not applied of its minute", s_shadowed, order);
+    check_int("a deny and a grant of one permission log no error", s_errors - errors0, 0);
 }
 
 /***************************************************************
@@ -510,6 +615,8 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
     gobj_log_register_handler("count_errors", 0, count_errors, 0);
     gobj_log_add_handler("count_errors", "count_errors", LOG_OPT_UP_ERROR, 0);
+    gobj_log_register_handler("count_shadowed", 0, count_shadowed, 0);
+    gobj_log_add_handler("count_shadowed", "count_shadowed", LOG_OPT_UP_WARNING, 0);
 
     unsigned long memory_check_list[] = {0, 0};
     set_memory_check_list(memory_check_list);

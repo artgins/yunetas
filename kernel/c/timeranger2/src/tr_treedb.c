@@ -57,6 +57,18 @@ typedef struct events_hold_s {
 #define TREEDB_REF_MAX  (3*NAME_MAX)
 
 /*
+ *  The levels of nodes a `jtree` holds below its root. A tree is a json in
+ *  a json: each level of nodes is two levels of json (the node, and the list
+ *  of its hook), and jansson dumps, copies and compares no json deeper than
+ *  JSON_PARSER_MAX_DEPTH (2048): a chain of 1023 nodes below the root is a
+ *  tree that no answer can carry. The walk is recursive too, and the chain
+ *  is data (a link of a peer with `update` makes it one node longer), so
+ *  a chain of some 12000 nodes ended the yuno by stack overflow
+ *  (add_jtree_children()). A node at this level stays a leaf.
+ */
+#define TREEDB_JTREE_MAX_LEVELS 1000
+
+/*
  *  A WRITE of a node (see begin_node_write()): what it changes in memory
  *  before its save, kept to take it back if the save fails.
  */
@@ -17042,6 +17054,17 @@ PRIVATE BOOL walk_meets_cycle(hgobj gobj, json_t *path, json_t *child, const cha
     return FALSE;
 }
 
+/*
+ *  The children of `node` by `hook`, and with `recursive` theirs too, each
+ *  one after its parent (depth first, as always). A LOOP over a stack of
+ *  its own, a frame per level -- [the children of that level, the index of
+ *  the next one, the key in `path` of the node they hang from] -- and not a
+ *  recursion: the depth of a hook is data, a link makes a chain one node
+ *  longer, and the recursion that was here took the stack of the yuno with
+ *  it (some 15000 levels with a stack of 8 MB: a SIGSEGV at every
+ *  `children recursive` of a peer with `read`, the chain being persistent).
+ *  The list is flat, so its depth bounds nothing in the answer.
+ */
 PRIVATE json_t *add_tree_children(
     hgobj gobj,
     json_t *tranger,
@@ -17059,23 +17082,58 @@ PRIVATE json_t *add_tree_children(
         return 0;
     }
 
-    int idx; json_t *child;
-    json_array_foreach(child_list, idx, child) {
-        if(kw_match_simple(
-            child, // NOT owned
-            json_incref(jn_filter) // owned
-        )){
-            json_array_append(list, child);
-            if(recursive && !walk_meets_cycle(gobj, path, child, hook)) {
-                char key[NAME_MAX*2];
-                node_walk_key(gobj, child, key, sizeof(key));
-                json_object_set_new(path, key, json_true());
-                add_tree_children(gobj, tranger, list, hook, child, recursive, jn_filter, path);
+    json_t *stack = json_array();
+    json_t *frame_ = json_array();
+    json_array_append_new(frame_, child_list);
+    json_array_append_new(frame_, json_integer(0));
+    json_array_append_new(frame_, json_string(""));
+    json_array_append_new(stack, frame_);
+
+    while(json_array_size(stack) > 0) {
+        size_t top = json_array_size(stack) - 1;
+        json_t *frame = json_array_get(stack, top);
+        json_t *children = json_array_get(frame, 0);
+        size_t idx = (size_t)json_integer_value(json_array_get(frame, 1));
+
+        if(idx >= json_array_size(children)) {
+            /*
+             *  Level done: its node is no longer above anybody
+             */
+            const char *key = json_string_value(json_array_get(frame, 2));
+            if(!empty_string(key)) {
                 json_object_del(path, key);
             }
+            json_array_remove(stack, top);
+            continue;
         }
+        json_integer_set(json_array_get(frame, 1), (json_int_t)idx + 1);
+
+        json_t *child = json_array_get(children, idx);
+        if(!kw_match_simple(
+            child, // NOT owned
+            json_incref(jn_filter) // owned
+        )) {
+            continue;
+        }
+        json_array_append(list, child);
+        if(!recursive || walk_meets_cycle(gobj, path, child, hook)) {
+            continue;
+        }
+        json_t *grandchildren = _list_children(gobj, tranger, hook, child);
+        if(!grandchildren) {
+            // Error already logged
+            continue;
+        }
+        char key[NAME_MAX*2];
+        node_walk_key(gobj, child, key, sizeof(key));
+        json_object_set_new(path, key, json_true());
+        frame_ = json_array();
+        json_array_append_new(frame_, grandchildren);
+        json_array_append_new(frame_, json_integer(0));
+        json_array_append_new(frame_, json_string_nocheck(key));
+        json_array_append_new(stack, frame_);
     }
-    json_decref(child_list);
+    json_decref(stack);
 
     return list;
 }
@@ -17220,7 +17278,8 @@ PRIVATE json_t *add_jtree_children(
     json_t *parent,     // not owned
     json_t *jn_filter,  // not owned
     json_t *jn_options, // not owned
-    json_t *path        // not owned: the nodes above this one
+    json_t *path,       // not owned: the nodes above this one
+    BOOL *cut           // the tree was cut at TREEDB_JTREE_MAX_LEVELS, said once
 )
 {
     json_t *child_list = _list_children(gobj, tranger, hook, node);
@@ -17244,6 +17303,31 @@ PRIVATE json_t *add_jtree_children(
         json_t *list = kw_get_list(gobj, parent, rename_hook?rename_hook:hook, 0, KW_REQUIRED);
         json_array_append_new(list, _child);
 
+        /*
+         *  `path` holds the nodes above the child: its size is the level
+         *  of the child. At the last level it stays a leaf, and when that
+         *  leaves children of its own out it is said, ONCE for the whole
+         *  tree (see TREEDB_JTREE_MAX_LEVELS)
+         */
+        if(json_object_size(path) >= TREEDB_JTREE_MAX_LEVELS) {
+            json_t *held = json_object_get(child, hook);
+            size_t below = json_is_object(held)? json_object_size(held) : json_array_size(held);
+            if(below > 0 && !*cut) {
+                *cut = TRUE;
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_TREEDB,
+                    "msg",          "%s", "Tree too deep, cut: the nodes of its last level stay leaves",
+                    "hook",         "%s", hook,
+                    "topic_name",   "%s", kw_get_str(gobj, child, "__md_treedb__`topic_name", "", 0),
+                    "node",         "%s", kw_get_str(gobj, child, "id", "", 0),
+                    "max_levels",   "%d", TREEDB_JTREE_MAX_LEVELS,
+                    NULL
+                );
+            }
+            continue;
+        }
+
         // recursive, unless the child is already above: then it stays a leaf
         if(!walk_meets_cycle(gobj, path, child, hook)) {
             char key[NAME_MAX*2];
@@ -17259,7 +17343,8 @@ PRIVATE json_t *add_jtree_children(
                 _child,
                 jn_filter,
                 jn_options,
-                path
+                path,
+                cut
             );
             json_object_del(path, key);
         }
@@ -17333,7 +17418,8 @@ PUBLIC json_t *treedb_node_jtree(
     char key[NAME_MAX*2];
     json_t *path = json_object();
     json_object_set_new(path, node_walk_key(gobj, node, key, sizeof(key)), json_true());
-    add_jtree_children(gobj, tranger, tree, hook, rename_hook, node, root, jn_filter, jn_options, path);
+    BOOL cut = FALSE;
+    add_jtree_children(gobj, tranger, tree, hook, rename_hook, node, root, jn_filter, jn_options, path, &cut);
     JSON_DECREF(path)
 
     JSON_DECREF(jn_filter)

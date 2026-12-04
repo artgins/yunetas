@@ -28,6 +28,16 @@
  *          gate as from its bottom gate. The queue is new, its messages
  *          have one key, so their rowids are 1, 2, 3...
  *
+ *          And the acks a peer makes up (N_FORGED of them): a frame without
+ *          `__md_trq__`, with an empty one, with rowid and time 0, with
+ *          values that are not numbers, and with a rowid and a time of no
+ *          record. The gate says ONE warning for them all ("Ack of a peer
+ *          refused: it names no message of the queue") and its queue keeps
+ *          its 10 messages. Up to 7.33.0 those seven frames were 41 ERRORs,
+ *          most with a stack. The last one still makes timeranger2 say its
+ *          own critical ("Cannot read record metadata, short read"): the
+ *          gate asks the disk for a rowid and a time that are not 0.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -50,6 +60,7 @@
 PRIVATE void check(hgobj gobj, const char *what, BOOL ok);
 PRIVATE void send_messages(hgobj gobj, hgobj dst, int n);
 PRIVATE void send_acks(hgobj gobj, hgobj q, int n);
+PRIVATE void send_forged_ack(hgobj gobj, hgobj q, json_t *jn_ack);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -234,6 +245,20 @@ PRIVATE void send_acks(hgobj gobj, hgobj q, int n)
     }
 }
 
+/***************************************************************************
+ *  An ack the peer made up, sent to the gate as from its bottom gate
+ ***************************************************************************/
+PRIVATE void send_forged_ack(hgobj gobj, hgobj q, json_t *jn_ack)   // jn_ack owned
+{
+    gbuffer_t *gbuf = json2gbuf(0, jn_ack, JSON_COMPACT);
+    gobj_send_event(
+        q,
+        EV_ON_MESSAGE,
+        json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf),
+        gobj_bottom_gobj(q)
+    );
+}
+
 
 
 
@@ -278,6 +303,25 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     check(gobj, "4 after 16 acks", gobj_read_integer_attr(q1, "msgs_in_queue") == 4);
     send_messages(gobj, q1, 6);
     check(gobj, "10 at the end", gobj_read_integer_attr(q1, "msgs_in_queue") == 10);
+
+    /*
+     *  The acks a peer makes up: one warning for them all, nothing dequeued
+     */
+    for(int i = 0; i < 3; i++) {
+        send_forged_ack(gobj, q1, json_pack("{s:i}", "x", 1));
+    }
+    send_forged_ack(gobj, q1, json_pack("{s:{}}", "__md_trq__"));
+    send_forged_ack(gobj, q1, json_pack("{s:{s:i, s:i, s:i}}",
+        "__md_trq__", "__msg_rowid__", 0, "__msg_t__", 0, "result", 0));
+    send_forged_ack(gobj, q1, json_pack("{s:{s:s, s:[], s:{}}}",
+        "__md_trq__", "__msg_rowid__", "7", "__msg_t__", "result"));
+    send_forged_ack(gobj, q1, json_pack("{s:{s:I, s:I, s:i}}",
+        "__md_trq__",
+            "__msg_rowid__", (json_int_t)999999,
+            "__msg_t__", (json_int_t)31536000,  // 1971-01-01
+            "result", 0
+    ));
+    check(gobj, "10 after the forged acks", gobj_read_integer_attr(q1, "msgs_in_queue") == 10);
 
     gobj_stop_tree(priv->gobj_output_side);
     set_yuno_must_die();

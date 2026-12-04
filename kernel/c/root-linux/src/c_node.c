@@ -5882,6 +5882,14 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
     if(refused) {
         return refused;
     }
+    /*
+     *  It reads the treedb, and it WRITES a file on the node, under a name
+     *  the caller gives, as many times as it is asked: `create` too
+     */
+    refused = refuse_without_authz(gobj, "create", kw, src);
+    if(refused) {
+        return refused;
+    }
 
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -5910,6 +5918,7 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
     char path[PATH_MAX];
     char name[NAME_MAX];
     char date[100];
+    int name_len;
 
     if(empty_string(filename)) {
         current_timestamp(date, sizeof(date));
@@ -5923,13 +5932,29 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
          *  integer schema_version logged an ERROR with a stack and the whole
          *  schema, and left the version out of the name
          */
-        snprintf(name, sizeof(name), "%s-%lld-%s.trdb.json",
+        name_len = snprintf(name, sizeof(name), "%s-%lld-%s.trdb.json",
             priv->treedb_name,
             (long long)kw_get_int(gobj, priv->treedb_schema, "schema_version", 0, KW_WILD_NUMBER),
             date
         );
     } else {
-        snprintf(name, sizeof(name), "%s.trdb.json", filename);
+        name_len = snprintf(name, sizeof(name), "%s.trdb.json", filename);
+    }
+    if(name_len < 0 || name_len >= (int)sizeof(name)) {
+        /*
+         *  A name that does not fit was cut and written all the same: a
+         *  file without its ".trdb.json", under a name nobody asked for.
+         *  Said by the answer, as the refusal of a '/' above
+         */
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Filename too long: with '.trdb.json' it is longer than %d bytes",
+                gobj_yuno_role_plus_name(), (int)sizeof(name) - 1),
+            0,
+            0,
+            kw  // owned
+        );
     }
 
     yuneta_realm_file(path, sizeof(path), "temp", "", TRUE);

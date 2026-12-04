@@ -371,7 +371,7 @@ The function increments the global error count and formats the log message befor
 | `%s`, `%.64s`, `%.*s` | a string. The precision caps it (a peer's value, a dump), and a cap never cuts a UTF-8 character: it ends before the character that does not fit ([`utf8_prefix_len()`](<#utf8_prefix_len>)) | precision: SDK 7.26.9. Whole characters: 7.27.0 |
 | `%d`, `%ld`, `%lld`, `%zd`, `%jd`, `%hd`, `%hhd` | a signed integer of that size | `z`, `j`, `t`, `h`, `hh`: SDK 7.26.9 |
 | `%u`, `%lu`, `%llu`, `%zu`, `%x`, `%o` | an unsigned integer of that size, as a json number (in decimal: `%x` and `%o` do not change the base). One above `LLONG_MAX` is logged as text | SDK 7.26.9 |
-| `%f`, `%g`, `%Lf` | a real number | |
+| `%f`, `%g`, `%Lf` | a real number. A NaN or an infinite is not a json number: it is logged as text, `"nan"`, `"inf"`, `"-inf"` (`"v", "%f", 0.0/0.0` logs `"v": "nan"`) | as text: after SDK 7.33.0 (before, the bare `nan` made the record one that no json parser reads) |
 | `%p` | a pointer | |
 | `%j` | a `json_t *`, as compact json | |
 | no conversion (`"100%"`, `"%%"`) | the text itself, `%%` as `%`. Nothing is consumed. `"50% done"` is NOT one: `"% d"` is a conversion, for `printf` too | SDK 7.26.9 |

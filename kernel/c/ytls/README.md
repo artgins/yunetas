@@ -71,6 +71,14 @@ Notes:
   natively, also under `VERIFY_NONE`. The mbedTLS backend gets the same result
   because it runs this client under `VERIFY_OPTIONAL` (verify and tolerate).
   The decision to accept the peer does not change.
+- A client with `ssl_verify_mode="optional"` verifies the server and accepts
+  it whatever the result. `"optional"` is a mode of a server. Such a client
+  is refused as a client with `"none"` is, in both backends. With
+  `ssl_allow_insecure_client=true` it is made, and logs a warning (*"TLS
+  client with ssl_verify_mode 'optional': a server certificate that does not
+  verify is ACCEPTED (MITM surface): set 'required'"*) and the warning of
+  each handshake that tolerates a failure. Use `"required"`:
+  `{"ssl_trusted_certificate": "/yuneta/store/certs/ca.crt", "ssl_verify_mode": "required"}`.
 - These attributes have the default
   `{"ssl_use_system_ca": true, "ssl_verify_mode": "required"}`: `crypto` of
   `C_AUTH_BFF`, `kc_crypto` of `c_authz`, `crypto` of `C_PROT_HTTP_CL`, and
@@ -86,6 +94,15 @@ certificate. Mode `"optional"` is the default with a CA. In that mode, a
 client without a certificate still connects. A client with a certificate that
 does not verify also connects, with a WARNING. In mode `"required"`, the
 handshake refuses such a client.
+
+A server that verifies its clients (`"optional"`, `"required"` or
+`"request"`) resumes no TLS session: the OpenSSL backend sends no session
+ticket and keeps no session for it, so every connection is a full handshake
+and verifies the certificate of the client. Up to 7.33.0 it sent tickets
+and aborted the handshake of the client that came back with one (*"session
+id context uninitialized"*). A server that does not verify resumes as
+always. The mbedTLS backend resumes nothing in any mode.
+`tests/c/ytls/test_verifying_server_resume`.
 
 A client presents its own certificate when it gets `ssl_certificate` and
 `ssl_certificate_key`, in both backends. The OpenSSL client loads them since

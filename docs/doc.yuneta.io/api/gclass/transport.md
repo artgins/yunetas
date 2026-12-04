@@ -1342,7 +1342,7 @@ and `tests/c/c_udp_s_rx` for the receive side.
 |-----------|------|-------------|
 | `url` | `string` | Listening URL: `udp://0.0.0.0:5000`, or an IPv6 literal in brackets, `udp://[::1]:5000` (since 7.25.5: an IPv6 peer is kept with its real length and answered, and up to 7.25.4 its address was cut to 16 bytes and the reply refused, `-EINVAL`). A secure url (`udps://`) is REFUSED at the start: TLS over datagrams is DTLS, which ytls does not implement. An ERROR, *"A secure url (udps://) is not supported by C_UDP_S: there is no DTLS"*, and the yuno exits with code 0 (`exitOnError`, the default), or with `exitOnError` false the start fails and the yuno goes on. Up to 7.25.4 it was accepted, the server listened with no TLS session, and the first datagram crashed the yuno. |
 | `use_ssl` | `bool` | Always `false` (see `url`). The commands `reload-certs` and `view-cert` answer -1, *"Listener is not TLS-enabled or not running"*. |
-| `shared` | `bool` | Enable port sharing. |
+| `shared` | `bool` | Not used. A UDP port is always opened with `SO_REUSEPORT` and without `SO_REUSEADDR`: another socket of the SAME user can bind it (a yuno launched again at once, while the socket of the dead one is still there), and no other user can. Up to 7.33.0 it had `SO_REUSEADDR`, and any local account could bind the port and take its datagrams. Two `C_UDP_S` of one user on the same address share the datagrams by sender: give each its own port. See [`yev_create_accept_event()`](#yev_create_accept_event). |
 | `set_broadcast` | `bool` | Enable broadcast. |
 | `only_allowed_ips` | `bool` | Hear only the peers in the yuno's `allowed_ips` (see *Receive*, and `denied_ips` applies with or without it). Writable, it takes effect at the next datagram. |
 | `rx_buffer_size` | `integer` | Receive buffer size: the gbuffer of each read (a new one when the host kept the previous one, see *Transmit*). |
@@ -1428,7 +1428,7 @@ DEFINED in state"* at every stop.
 
 | Attribute | Type | Description |
 |-----------|------|-------------|
-| `url` | `string` | Device path (for example `/dev/ttyUSB0`). |
+| `url` | `string` | Device path (for example `/dev/ttyUSB0`). It is opened with `O_NONBLOCK`: up to 7.33.0 the open of a line that waits for its carrier (DCD low, a modem line not `CLOCAL` yet) blocked, and the whole yuno with it. |
 | `baudrate` | `integer` | Baud rate (default `9600`). A rate the tty does not know is an error (*"Bad baudrate: the line runs at 9600"*), the line runs at 9600, and the attribute is set to `9600`. A rate the driver adjusts (it took another one) is a warning (*"The tty took another baudrate: the line runs at it"*), and the attribute is set to the rate the tty took, read back from the tty after it is configured. Whoever counts the time of a frame on the line (the [Modbus master](#module-modbus), the M-Bus master) reads the speed of the line here. |
 | `bytesize` | `integer` | Data bits (`5`–`8`, default `8`). Another value is an error, and `8` is used and written back. |
 | `parity` | `string` | Parity: `"none"` (default), `"odd"`, `"even"`. Another value is an error, and `"none"` is used and written back. |

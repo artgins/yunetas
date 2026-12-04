@@ -105,6 +105,27 @@ log one WARNING *"not a console"*. And a `write-tty name=nosuch` without
 `agent` made the agent send the write to itself (*"content64 required"*),
 and a missing `content64` was an ERROR.
 
+Then `replicate-node`, `upgrade-node realm_id=x` and `replicate-binaries
+id=x`, commands of the table that v7 does not implement: each must answer -1
+*"…: <command> is not implemented"*. Up to 7.33.0 their handlers returned
+NULL (*"the answer will come"*): the peer waited for its own timeout, and
+each call left its kw in memory (148 blocks at the end of the agent with
+`CONFIG_DEBUG_TRACK_MEMORY`).
+
+Then `read-file`, `read-json` and `read-binary-file` of `/yuneta/store/a_fifo`,
+a FIFO with no writer: each must answer at once with a negative result that
+says *"not a regular file"*. Up to 7.33.0 the agent waited in `open()` for a
+writer, and answered nobody meanwhile. When no answer comes in 3 s the test
+opens the FIFO for writing, so an agent that waits fails the test and does
+not hang it.
+
+Then `install-binary id=slow` of a shell script that sleeps 20 s, a "binary"
+that does not answer its `--print-role`: it must answer -1 *"It seems a
+wrong yuno binary"* in less than 8 s (`agent.timeout_print_role` is 1000 ms
+in `agent.json`), and the log must hold one ERROR *"Command killed: it did
+not end in its time"*. Up to 7.33.0 the agent waited for the program,
+whatever it took (here 20 s).
+
 Then `command-agent command="help cmd=list-yunos"` is still forwarded and
 answered, and the agent answers a `help`.
 

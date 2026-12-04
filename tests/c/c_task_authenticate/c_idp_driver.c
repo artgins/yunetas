@@ -37,7 +37,13 @@
  *          16. another client takes the channel before the answer (the
  *               channels of a gate are a pool): the answer of the first is
  *               dropped with a WARNING (it used to go to the second), and
- *               the second gets its own.
+ *               the second gets its own;
+ *          17. a request whose kw carries a gbuffer (the binary field of a
+ *               kw, which a peer writes with "__gbuffer___"): the request
+ *               is kept until its answer, and the gbuffer with it. It used
+ *               to be freed when the command returned, and given back once
+ *               more by the answer (the kw was kept with json_incref() and
+ *               given back with KW_DECREF).
  *
  *          The answer of a request that must be dropped is never awaited:
  *          C_IDP_KEYCLOAK serves one request at a time, so the answer of
@@ -82,6 +88,7 @@ typedef struct {
     const char *token_body;         /* json of the /token answer, NULL: one that lives 1 s */
     BOOL        forget_token;       /* set-kc-config before the command */
     int         gone;               /* GONE_*: the answer of the command must be dropped */
+    BOOL        with_gbuffer;       /* the kw of the command carries a gbuffer */
 } step_t;
 
 /***************************************************************************
@@ -90,34 +97,36 @@ typedef struct {
 #define SHORT_TOKEN "{\"access_token\": \"AT\", \"expires_in\": 1}"
 PRIVATE const step_t steps[] = {
     /* 1 */
-    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE},
+    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE, FALSE},
     /* 2 */
-    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 3 */
-    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE, FALSE},
     /* 4 */
-    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE, FALSE},
     /* 5 */
-    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE, FALSE},
     /* 6 */
-    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE},
+    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 7 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE, FALSE},
     /* 8 */
-    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE},
+    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 9-10 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 11-12 */
     {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1,
-        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE},
+        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 13-14 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
     /* 15-16: two GETs each, the one dropped and the "sync" one  */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN, FALSE},
+    /* 17 */
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, TRUE},
 };
 #define NSTEPS ((int)(sizeof(steps)/sizeof(steps[0])))
 
@@ -249,6 +258,13 @@ PRIVATE json_t *build_command_kw(hgobj gobj, const char *channel, const char *ma
         memset(search, 's', SEARCH_LEN);
         search[SEARCH_LEN] = '\0';
         json_object_set_new(kw, "search", json_string(search));
+    }
+    if(steps[priv->step].with_gbuffer) {
+        gbuffer_t *gbuf = gbuffer_create(64, 64);
+        if(gbuf) {
+            gbuffer_append_string(gbuf, "binary field of the request");
+            json_object_set_new(kw, "gbuffer", json_integer((json_int_t)(uintptr_t)gbuf));
+        }
     }
     msg_iev_push_stack(gobj, kw, IEVENT_STACK_ID, json_pack(
         "{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s}",

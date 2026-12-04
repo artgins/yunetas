@@ -12,6 +12,7 @@
  *          Test 2: trusted cert + WRONG host          -> handshake REJECTED
  *          Test 3: required verify, no CA (untrusted) -> handshake REJECTED
  *          Test 4: client with no CA (NONE)           -> "no validation" warning
+ *          Test 5: client "optional" with a CA        -> REFUSED without the opt-in
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -224,6 +225,76 @@ int main(int argc, char *argv[])
             } else {
                 fprintf(stderr, "%s[4b]: missing no-validation warning\n", APP);
                 result++;
+            }
+            ytls_cleanup(c);
+        }
+    }
+
+    /* Test 5: a client with ssl_verify_mode "optional" accepts a server
+       certificate that does not verify: REFUSED, as a client with "none". */
+    capture_reset();
+    {
+        json_t *cfg = json_pack("{s:s, s:s, s:s, s:s}",
+            "library", "openssl",
+            "ssl_trusted_certificate", CERT_PATH,
+            "ssl_server_name", "localhost",
+            "ssl_verify_mode", "optional"
+        );
+        hytls c = ytls_init(0, cfg, FALSE);
+        JSON_DECREF(cfg);
+        if(c) {
+            fprintf(stderr, "%s[5]: expected the 'optional' client to be REFUSED, got a handle\n", APP);
+            result++;
+            ytls_cleanup(c);
+        } else if(!strstr(capture_buf, "TLS client refused: ssl_verify_mode 'optional'")) {
+            fprintf(stderr, "%s[5]: the 'optional' client was refused without its error\n", APP);
+            result++;
+        } else {
+            printf("%s[5]: ok - 'optional' client refused\n", APP);
+        }
+    }
+
+    /* Test 5b: with ssl_allow_insecure_client=true it is made, with its
+       warning; it ends the handshake with a server of another host. */
+    capture_reset();
+    {
+        json_t *cfg = json_pack("{s:s, s:s, s:s, s:s, s:b}",
+            "library", "openssl",
+            "ssl_trusted_certificate", CERT_PATH,
+            "ssl_server_name", "evil.example.com",
+            "ssl_verify_mode", "optional",
+            "ssl_allow_insecure_client", 1
+        );
+        int e = attempt(cfg);
+        if(e == 0 && strstr(capture_buf, "TLS client with ssl_verify_mode 'optional'") &&
+                strstr(capture_buf, "TLS peer certificate did NOT verify")) {
+            printf("%s[5b]: ok - opt-in 'optional' client logged, and accepted the wrong host\n", APP);
+        } else {
+            fprintf(stderr, "%s[5b]: expected the opt-in client accepted with its two warnings, got client error=%d\n", APP, e);
+            result++;
+        }
+    }
+
+    /* Test 5c: a "required" client says nothing of it. */
+    capture_reset();
+    {
+        json_t *cfg = json_pack("{s:s, s:s, s:s, s:s}",
+            "library", "openssl",
+            "ssl_trusted_certificate", CERT_PATH,
+            "ssl_server_name", "localhost",
+            "ssl_verify_mode", "required"
+        );
+        hytls c = ytls_init(0, cfg, FALSE);
+        JSON_DECREF(cfg);
+        if(!c) {
+            fprintf(stderr, "%s[5c]: expected the 'required' client to init\n", APP);
+            result++;
+        } else {
+            if(strstr(capture_buf, "ssl_verify_mode 'optional'")) {
+                fprintf(stderr, "%s[5c]: a 'required' client got the message of 'optional'\n", APP);
+                result++;
+            } else {
+                printf("%s[5c]: ok - 'required' client says nothing\n", APP);
             }
             ytls_cleanup(c);
         }
