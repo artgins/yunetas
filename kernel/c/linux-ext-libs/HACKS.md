@@ -64,6 +64,78 @@ and `/etc/hosts` directly, bypassing glibc's NSS resolver chain.
 > build cleanly as fully static GCC/Clang binaries.
 
 
+## Every input is pinned by content (configure-libs.sh 1.33)
+
+A tag, a branch and a version range are NAMES, and whoever controls the
+upstream account can point a name at other content. The release packages are
+built from these inputs, and `SHA256SUMS` certifies only the result: a
+package built from a re-pointed input has a correct sha256. So each input of
+the scripts of this directory has a name for the person who reads it and a
+pin by content that the build checks:
+
+| Input | Name | Pin | Checked by |
+|---|---|---|---|
+| jansson, liburing, mbedtls, openssl, pcre2, argp-standalone, ncurses, nginx | `TAG_<LIB>` | `COMMIT_<LIB>` (`repos2clone.sh`) | `checkout_pinned`, in `extrae.sh` and in `configure-libs.sh` |
+| libbacktrace (no releases, no tags) | none | `COMMIT_LIBBACKTRACE` | the same |
+| submodules of mbedtls, openssl, pcre2 | none | the commit that their parent commit records | git |
+| openresty | `TAG_OPENRESTY` | `SHA256_OPENRESTY` of the release tarball | `sha256sum -c` in `extrae.sh` |
+| Python modules that generate mbedtls' sources | `requirements/mbedtls*.in` | `requirements/mbedtls-tools.txt`, `requirements/mbedtls.txt` (version and sha256 of every file) | `pip install --require-hashes` in `configure-libs.sh` |
+
+`checkout_pinned <name> <tag> <commit>` (in `repos2clone.sh`) checks out the
+tag and compares `git rev-parse HEAD^{commit}` with the pin. When they differ
+it stops the script and prints both:
+
+```
+[!] ncurses: 'v6.4' is NOT the pinned commit: not built.
+        checked out: c11444e368f1d5964bd0f81e6e3b0f8c8ccd09cc
+        pinned:      79b9071f2be20a24c7be031655a5638f6032f29f   (repos2clone.sh)
+    Either upstream moved the tag (do NOT build: find out why), or the tag
+    was bumped here without its commit (scripts/release_pins.sh --write libs).
+```
+
+A pin is never written by hand. To move a library, change its `TAG_<LIB>`
+and run the script that asks upstream:
+
+```bash
+# edit TAG_OPENSSL="openssl-3.6.6" in repos2clone.sh, then
+scripts/release_pins.sh --write libs       # writes COMMIT_OPENSSL
+git diff kernel/c/linux-ext-libs/repos2clone.sh   # ONE commit moved: the one you bumped
+scripts/release_pins.sh                    # every pin against upstream, exit 1 on a moved name
+```
+
+`--write untagged` moves libbacktrace to upstream's `HEAD`, and `--write pip`
+writes the requirements files again (it needs `uv`). Each of them is a change
+to the scripts of this directory: bump `VERSION` in `configure-libs.sh`.
+
+**What is NOT pinned** is everything outside this directory that a release
+build takes: `.github/workflows/release-packages.yml` still names its
+actions by tag (`actions/checkout@v7`, `softprops/action-gh-release@v3`) and
+its container images by tag (`debian:13`, `rockylinux:9`), runs `pip install
+kconfiglib yunetas` with no version, and installs the OS packages with
+`apt-get` / `dnf` (those under the signature of the distribution). A release
+is as trustworthy as those inputs on the day it is built.
+
+Three notes on what the pins say:
+
+- **libbacktrace** was cloned with no checkout at all, so each build linked
+  the `master` of that day into every yuno. Its pin is the `master` of
+  2026-09-03 (`0b9b49c`), the one the 7.33.0 packages were built from.
+- **ncurses** comes from `github.com/mirror/ncurses`, a mirror that is not
+  the project's. The tree of the pinned commit is byte for byte the official
+  `ncurses-6.4.tar.gz` (sha256 `6931283d...48159`, compared file by file on
+  2026-12-04), so the mirror adds no trust of its own once the commit is
+  pinned.
+- **mbedtls' Python modules** were `pip install --upgrade pip setuptools
+  wheel` and the ranges of mbedtls' own `scripts/basic.requirements.txt`.
+  `requirements/mbedtls.in` repeats those ranges (compare the two when
+  `TAG_MBEDTLS` moves) and `mbedtls.txt` is their resolution for every Python
+  from 3.9 on. markupsafe 2.0.1 has no wheel for Python 3.11 and later: it is
+  built from its sdist with the setuptools of `mbedtls-tools.txt`
+  (`--no-build-isolation`), not with one pip would fetch unpinned. A node
+  with a Python or an architecture that some module has no wheel for stops
+  at that `pip install` with pip's own error.
+
+
 ## jansson — Yuneta's own (`artgins/jansson`)
 
 jansson is Yuneta's JSON library, and since `configure-libs.sh` 1.26 it is

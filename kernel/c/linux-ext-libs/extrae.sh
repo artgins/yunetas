@@ -53,13 +53,19 @@ for REPO_URL in "${!REPOS[@]}"; do
     echo "===================> Cloning $REPO_NAME from $REPO_URL"
     git_with_retry clone "$REPO_URL"
 
+    # The tag must be the commit repos2clone.sh pins: stop here, before
+    # anything is configured, when it is not.
+    if ! (cd "$REPO_NAME" && checkout_pinned "$REPO_NAME" "$VERSION" "${COMMITS[$REPO_URL]}"); then
+        exit 1  # Error already printed
+    fi
+
     # Optional: Print a message after each repository is cloned
     echo "<=================== Finished cloning $REPO_NAME"
     echo ""
 done
 
 # Optional: Print a final message
-echo "All repositories have been cloned."
+echo "All repositories have been cloned, each at its pinned commit."
 
 #----------------------------------------#
 #       openresty: release tarball

@@ -857,6 +857,25 @@
       older SDK) still leaves its feed deaf with no log. Tests:
       `timeranger2/test_rt_disk_id_in_use` (two trangers of a process, and
       a second process), `c_tranger/test_c_tranger_feed_ids`.
+    - **The external libraries are pinned by commit, not only by tag.**
+      `SHA256SUMS` certifies a package, not what it was built from: the
+      libraries were cloned at a TAG (a name upstream can move) and never
+      compared with a commit, libbacktrace at whatever its `master` was
+      that day, and the Python modules of mbedtls' build took the newest
+      versions. Now each `TAG_<LIB>` of `repos2clone.sh` has its
+      `COMMIT_<LIB>`, and `extrae.sh` and `configure-libs.sh` stop with
+      both commits when they differ (`checkout_pinned`); libbacktrace is
+      pinned to a commit; those Python modules are installed with
+      `--require-hashes` from `kernel/c/linux-ext-libs/requirements/`.
+      `scripts/release_pins.sh` checks the pins against upstream (exit 1 on
+      a tag that moved) and is the only writer of them.
+      `configure-libs.sh` 1.33: the same commits and versions as a 1.32
+      built on 2026-12-03, so the same libraries and no yuno to rebuild,
+      but **every node that builds from source must run `./extrae.sh &&
+      ./configure-libs.sh` again**. **What stays unpinned:**
+      `release-packages.yml` names its actions and its container images
+      by tag and runs `pip install kconfiglib yunetas` with no version,
+      and the OS packages come from `apt-get` / `dnf`.
     - **The SSH tunnel of the `yunetas` CLI (`register-node --ssh`,
       `--tunnel`) checks its target and says its bind address (CLI 1.1.1).**
       The target is `host` or `user@host`: one that starts with `-` (ssh

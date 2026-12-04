@@ -1,0 +1,6 @@
+# What builds a Python module of mbedtls.txt that has no wheel for the Python
+# of the node (markupsafe 2.0.1 on Python 3.11 and later). Installed first,
+# from wheels only. mbedtls-tools.txt is written from this file:
+#   scripts/release_pins.sh --write pip
+setuptools
+wheel
