@@ -100,6 +100,11 @@ PRIVATE BOOL refuse_peer_topic_name(
     hgobj gobj,
     const char *topic_name
 );
+PRIVATE BOOL refuse_peer_write_of_snaps(
+    hgobj gobj,
+    const char *command,
+    const char *topic_name
+);
 PRIVATE BOOL refuse_peer_col_without_flag(
     hgobj gobj,
     const char *topic_name,
@@ -3010,6 +3015,21 @@ PRIVATE json_t *cmd_create_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         );
     }
 
+    if(refuse_peer_write_of_snaps(gobj, "create-node", topic_name)) {
+        json_decref(jn_content);
+        GBUFFER_DECREF(gbuf_files)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Topic '%s' is written by the snap commands only "
+                "(shoot-snap, activate-snap, deactivate-snap, remove-snap)",
+                gobj_yuno_role_plus_name(), topic_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
     const char *wrong_record = refuse_peer_record(gobj, topic_name, jn_content);
     if(wrong_record) {
         json_decref(jn_content);
@@ -3195,6 +3215,21 @@ PRIVATE json_t *cmd_update_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             -1,
             json_sprintf("%s: Topic not found: '%.*s'",
                 gobj_yuno_role_plus_name(), utf8_prefix_len(topic_name, 64), topic_name),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(refuse_peer_write_of_snaps(gobj, "update-node", topic_name)) {
+        json_decref(jn_content);
+        GBUFFER_DECREF(gbuf_files)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: Topic '%s' is written by the snap commands only "
+                "(shoot-snap, activate-snap, deactivate-snap, remove-snap)",
+                gobj_yuno_role_plus_name(), topic_name),
             0,
             0,
             kw  // owned
@@ -3457,6 +3492,37 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             0,
             kw  // owned
         );
+    }
+
+    /*
+     *  The row of a snap: delete-node on it is remove-snap by the id of the
+     *  snap (remove-snap takes its name), so it asks what remove-snap asks
+     *  and refuses what it refuses. With `delete` alone it erased the
+     *  rollback points shoot-snap made, the active one too (up to 7.33.0).
+     */
+    if(strcmp(topic_name, "__snaps__")==0) {
+        json_t *refused = refuse_without_authz(gobj, "create", kw, src);
+        if(refused) {
+            return refused;
+        }
+        PRIVATE_DATA *priv = gobj_priv_data(gobj);
+        const char *snap_id = json_string_value(json_object_get(_jn_record, "id"));
+        json_t *snap = empty_string(snap_id)? NULL : treedb_get_node(
+            priv->tranger, priv->treedb_name, "__snaps__", snap_id
+        );
+        json_int_t snap_tag = snap? kw_get_int(gobj, snap, "id", 0, KW_WILD_NUMBER) : 0;
+        if(snap && (kw_get_bool(gobj, snap, "active", 0, 0) ||
+                (snap_tag > 0 && current_snap_tag(priv->tranger, priv->treedb_name) == snap_tag))) {
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: cannot delete snap '%s': it is active, deactivate it first",
+                    gobj_yuno_role_plus_name(), kw_get_str(gobj, snap, "name", "", 0)),
+                0,
+                0,
+                kw  // owned
+            );
+        }
     }
 
     /*
@@ -5917,6 +5983,7 @@ PRIVATE json_t *cmd_export_db(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 #define IMPORT_NODE_EXISTS      "node exists"
 #define IMPORT_CANNOT_CREATE    "cannot create the node (see the log)"
 #define IMPORT_UNKNOWN_TOPIC    "topic not found"
+#define IMPORT_SNAPS_TOPIC      "__snaps__ is written by the snap commands only"
 #define IMPORT_WRONG_RECORDS    "the records of a topic are not a list"
 #define IMPORT_WRONG_RECORD     "wrong record: a json object, with a string id"
 
@@ -6041,7 +6108,8 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         }
         /*
          *  What the upload names is the peer's data, as in create-node: an
-         *  unknown topic, records that are not a list, a record of a wrong
+         *  unknown topic, the topic of the snaps (export-db leaves it out),
+         *  records that are not a list, a record of a wrong
          *  shape are refused with a WARNING and counted, not read on into
          *  ERRORs of the treedb. In the default mode
          *  (abort) the first one ends the import, as any other failure.
@@ -6049,6 +6117,8 @@ PRIVATE json_t *cmd_import_db(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         const char *refused = NULL;
         if(refuse_peer_topic_name(gobj, topic_name)) {
             refused = IMPORT_UNKNOWN_TOPIC;
+        } else if(refuse_peer_write_of_snaps(gobj, "import-db", topic_name)) {
+            refused = IMPORT_SNAPS_TOPIC;
         } else if(!json_is_array(topic_records)) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -7215,6 +7285,43 @@ PRIVATE BOOL refuse_peer_topic_name(
         "msg",          "%s", "topic not found, refused",
         "treedb_name",  "%s", priv->treedb_name,
         "topic_name",   "%.64s", topic_name?topic_name:"",
+        NULL
+    );
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A row of __snaps__ is not data, it is the state of the treedb: its id
+ *  IS the tag the records of the snap carry (the 16 bits of user_flag),
+ *  and its `active` says which records the next open loads. The snap
+ *  commands write it and keep those rules (shoot-snap, activate-snap,
+ *  deactivate-snap, remove-snap); export-db leaves the topic out. A
+ *  generic write of it is the peer's data: a warning and a refusal. Up to
+ *  7.33.0 create-node, update-node and import-db wrote it as any other
+ *  topic, with `create` or `update` alone: a row created `active` whose
+ *  tag no record carries left every topic empty at the next start, and a
+ *  numeric id past 0xFFFE raised the counter of the ids for good, so every
+ *  later shoot-snap ended in the critical "rowid for tag too big".
+ *  delete-node on it is remove-snap by id: see cmd_delete_node. A C caller
+ *  of the methods is not asked. TRUE = refused.
+ ***************************************************************************/
+PRIVATE BOOL refuse_peer_write_of_snaps(
+    hgobj gobj,
+    const char *command,
+    const char *topic_name
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strcmp(topic_name, "__snaps__")!=0) {
+        return FALSE;
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "__snaps__ is written by the snap commands only, refused",
+        "treedb_name",  "%s", priv->treedb_name,
+        "command",      "%s", command,
         NULL
     );
     return TRUE;

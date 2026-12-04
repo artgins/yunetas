@@ -1356,6 +1356,12 @@ yuno is restarted.
 - A snap id is never reused, so a later snap does not inherit those records.
 - It is refused while the snap is active (*"it is active, deactivate it
   first"*) and on a replica.
+- `delete-node topic_name=__snaps__ record={"id":"<snap id>"}` is the same
+  remove by the id of the snap, with the same permissions (`delete` and
+  `create`) and the same refusal (after 7.33.0; before, it asked `delete`
+  alone and erased the active snap too). No other node command writes
+  `__snaps__`: `create-node`, `update-node` and `import-db` on it are
+  refused.
 
 ---
 

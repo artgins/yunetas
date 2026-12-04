@@ -894,7 +894,7 @@ matters only in a yuno with an authz checker (`C_AUTHZ`).
 | `update` | `update-node`, `link-nodes`, `unlink-nodes`, `set-link-events` (changed), `trace`, `activate-snap`, `deactivate-snap` |
 | `delete` | `delete-node`, `gc-assets` |
 | `create` and `update` | `import-db` |
-| `delete` and `create` | `delete-node` with `options.ignore_snaps=1`, `remove-snap` |
+| `delete` and `create` | `delete-node` with `options.ignore_snaps=1`, `delete-node` on `__snaps__`, `remove-snap` |
 
 **A column flagged `hidden` is not read with `read`.** A view answers
 `null` for it (the `credentials` of a user of `treedb_authzs`), and the
@@ -920,6 +920,33 @@ stored: `read` read every hidden column. C code is not asked
 (`gobj_get_node()` with `show_hidden` answers them). `export-db` and the
 `EV_TREEDB_NODE_*` events carry views: hidden columns are `null` there.
 Test: `tests/c/c_node_hidden`.
+
+**`__snaps__` is written by the snap commands only.** A row of `__snaps__`
+is the state of the treedb, not data: its `id` is the tag of the records
+the snap froze (16 bits of each record), and its `active` says which records
+the next open loads. So the node commands refuse it, to every caller and
+after the permission:
+
+| What a caller sends | Answer |
+|---|---|
+| `create-node` or `update-node` with `topic_name=__snaps__` | `-1` *"\<role^name>: Topic '__snaps__' is written by the snap commands only (shoot-snap, activate-snap, deactivate-snap, remove-snap)"*, and the WARNING *"__snaps__ is written by the snap commands only, refused"* |
+| `import-db` with a `__snaps__` key in its content | that topic is refused with the same WARNING and counted in `errores` (`"__snaps__ is written by the snap commands only": 1`); in the default mode the import stops there. `export-db` does not write the topic |
+| `delete-node` with `topic_name=__snaps__` | it removes the snap by its id, as `remove-snap` does by its name: it asks `create` besides `delete`, and it is refused while the snap is active or the treedb is loaded from it, `-1` *"\<role^name>: cannot delete snap '\<name>': it is active, deactivate it first"* |
+
+```bash
+create-node topic_name=__snaps__ record={"id":"4242","name":"x","date":"x","active":true}   # -1, to everybody
+update-node topic_name=__snaps__ record={"id":"1","active":true}                            # -1: use activate-snap name=<tag>
+delete-node topic_name=__snaps__ record={"id":"1"}      # asks `delete` and `create`; -1 while the snap is active
+remove-snap name=<tag>                                  # the same delete, by name
+```
+
+Up to 7.33.0 the three writes went through with `create` or `update` alone:
+an `active` row whose tag no record carries left every topic empty at the
+next start, a numeric id past 65534 made every later `shoot-snap` a critical
+error (*"rowid for tag too big"*), and `delete-node` erased the active snap
+with `delete` alone. C code is not asked (`gobj_delete_node()` on
+`__snaps__` works as before). `__graphs__` and `__icons__` are written by
+the GUIs with these commands, and stay so. Test: `tests/c/c_node_snaps`.
 
 Only `help` and `authzs` ask nothing. `system-schema`, `trace` and the
 `set-link-events` display answered anyone until after 7.24.1. The test walks
@@ -1270,8 +1297,9 @@ on disk. Design note:
   instance under each existing snap's tag, and only that one (a save is
   untagged since 7.24.0, so that instance is the record the snap SHOT, and a
   node that moves on after the shot does not drag the snap's hold along). A snapshot holds bytes alive. **Deleting the snap frees them**, and
-  the delete is `delete-node` on its `__snaps__` row (there is no `delete-snap`
-  command). A treedb with no snapshot does not walk. It also takes the
+  the delete is `remove-snap name=<tag>`, or `delete-node` on its `__snaps__`
+  row (the same delete, by id: `delete` and `create`, refused while the snap
+  is active). A treedb with no snapshot does not walk. It also takes the
   **bytes with no row** — what an interrupted write leaves, and the `.tmp` of
   one that never reached its rename — because every other reader of the store
   goes through the rows. `.blobs` is the tranger's, so what counts as named is

@@ -3893,6 +3893,14 @@ int treedb_shoot_snap(
 
 Returns `0` on success, or a negative error code on failure (snap already exists, or the snap `id` will exceed the 16-bit `user_flag` ceiling — that is, `>= 0xFFFF` snaps in this treedb's history).
 
+The ceiling is asked before anything is written (after 7.33.0): when `__snaps__` has handed out the id 65534 (`0xFFFE`), the call logs the ERROR *"Cannot shoot a snap: the ids of __snaps__ are spent, a snap id is a tag of 16 bits and is never reused"*, creates no row and leaves the counter (`last_rowid_id` of `__snaps__/topic_var.json`) as it was. Up to 7.33.0 it created the row, raised the counter and logged the critical *"rowid for tag too big"* at every shot, which ends a yuno whose tranger has `on_critical_error` 2. A numeric id written into `__snaps__` by hand raises that counter too: [`C_NODE`](#gclass-c-node) refuses `create-node` on the topic for that reason.
+
+```C
+/*  __snaps__ holds a row with the id "65534"  */
+int ret = treedb_shoot_snap(tranger, "treedb_links", "s3", "");
+    // -1, ERROR "Cannot shoot a snap: the ids of __snaps__ are spent, ...": no row 's3', the counter as it was
+```
+
 **Behavior**
 
 For every user topic — and for `__graphs__`, the one meta-topic the photo carries — the function walks the primary index and, for each current primary node, calls `tranger2_write_user_flag(tranger, topic_name, key, t, i_rowid, snap_id)`. This modifies the underlying `.md2` record byte without appending a new instance — so the chronological `rowid` order is preserved, and `tranger2_read_user_flag()` on the same `(topic, key, t, rowid)` immediately returns the new tag.

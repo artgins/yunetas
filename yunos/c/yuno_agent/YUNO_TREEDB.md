@@ -956,7 +956,7 @@ with an authz checker (`C_AUTHZ`). Without one, every permission is granted.
 | `update` | `update-node`, `link-nodes`, `unlink-nodes`, `set-link-events` (changed), `trace`, `activate-snap`, `deactivate-snap` |
 | `delete` | `delete-node`, `gc-assets` |
 | `create` and `update` | `import-db` |
-| `delete` and `create` | `remove-snap` |
+| `delete` and `create` | `remove-snap`, `delete-node` on `__snaps__` |
 | none | `help`, `authzs` |
 
 **`descs` and `schema-file` are two different documents, and the difference
@@ -2219,11 +2219,20 @@ and the 3rd open reports `{"topics": {"departments": "saved"}, ...}`.
 
 A topic that cannot go keeps its columns (half a topic helps nobody). To
 finish, delete the snapshot and open the treedb again. There is no
-`delete-snap` command: delete the row of the snapshot in `__snaps__`:
+`delete-snap` command: delete the row of the snapshot in `__snaps__`, or
+remove it by its name with `remove-snap`:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=treedb_system_schema command=delete-node topic_name=__snaps__ record={"id":"<snap id>"}'
+ycommand -c 'command-yuno id=<id> service=treedb_system_schema command=remove-snap name=<snap name>'
 ```
+
+Both ask `delete` and `create`, and both refuse a snapshot that is active
+(*"it is active, deactivate it first"*). `delete-node` is the only write of
+`__snaps__` the node commands take (after 7.33.0): `create-node`,
+`update-node` and `import-db` on it answer `-1` *"Topic '__snaps__' is
+written by the snap commands only (shoot-snap, activate-snap,
+deactivate-snap, remove-snap)"*.
 
 Deleting the snapshot also deletes that rollback point of the schemas.
 If you keep the snapshot, the treedb runs the literal and `__system__` keeps
