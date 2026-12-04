@@ -3705,6 +3705,9 @@ PRIVATE int do_test(void)
         JSON_DECREF(roles)
         expect_refusal(expected, "rkey regex too costly, refused");    // list-keys (*NO_JIT)
         expect_refusal(expected, "rkey regex too costly, refused");    // list-keys under the limits
+        roles = expect_role_warnings(1);   // open-list lstUnder: the yuno, in the id of a peer's feed
+        json_array_extend(expected, roles);
+        JSON_DECREF(roles)
         json_array_append_new(expected, json_pack("{s:s, s:s}",       // the load of lstUnder, once
             "msg", "rkey regex too costly for a key, the key is not given to the list",
             "__priority__", "WARNING"));

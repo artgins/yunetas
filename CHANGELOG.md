@@ -706,6 +706,116 @@
       `set-user-pwd`, it can take that long to log in. Tests:
       `test_authz_password_failures` (and its twin `_off`),
       `test_c_ievent_srv_refused_card`.
+    - **`C_TRANGER` can bound the records one command of a peer reads**
+      (opt-in: `max_command_records`, default 0, no limit).
+      A command runs whole inside the loop of the yuno, and every record
+      it reads is a json held until the answer is sent. `open-list
+      return_data=1` read
+      every record of every key of the topic in one command (its budget of
+      2 s is for the judgement of an `rkey`, not for the read), a live
+      `open-list` read the same and kept it, with every append after, until
+      it was closed, and `get-page` took its `limit` from the peer with no
+      maximum. Measured on 7.33.0, records of 170 bytes: 4 us and 2.2 KB a
+      record, so one command over 100,000 records holds the yuno 0.4 s and
+      222 MB, and over a million 4.2 s and 2.2 GB. A build that tracks its
+      memory (`CONFIG_DEBUG_TRACK_MEMORY`) aborts at its maximum,
+      *"REACHED MAX_SYSTEM_MEMORY"*: with the default of 64 MB, at fewer
+      than 100,000 such records. Any peer with `read` on the service could
+      ask it.
+      **Nothing changes until a deployment sets it**: with the default
+      a peer reads without bound, as every release did. Set in the `kw` of
+      the service (10000 is 20 times the largest page `gui_treedb` asks
+      for, 500 records, and about 0.05 s and 25 MB a command for such
+      records):
+
+      ```json
+      "kw": {
+          "path": "/yuneta/store/raw_events/myapp",
+          "max_command_records": 10000
+      }
+      ```
+
+      With a maximum, for a command of a peer (a kw with `__username__`;
+      C code of the yuno is not bounded):
+        - **`get-page`** with a `limit` above it is refused before anything
+          is read: `-1` *"limit 20000 is above max_command_records (10000):
+          ask for pages of at most that many records"*, and a WARNING,
+          *"page of more records than max_command_records, refused"*.
+          Refused and not cut down: a client that computes its next
+          `from_rowid` with the limit it asked would skip the rows that were
+          not sent.
+        - **`open-list`** that matches more records is refused whole, a
+          one-shot and the history of a live list alike: `-1` *"list 'x'
+          matches more than max_command_records (10000) records of topic
+          'pp': narrow it (key, from_rowid/to_rowid, from_t/to_t), or page
+          it with open-iterator and get-page"*, no data, and a WARNING,
+          *"list of more records than max_command_records, refused"*. The
+          read stops one record past the maximum.
+        - **A live list** whose appends take it to the maximum stops
+          keeping records and drops the ones it kept, with ONE WARNING,
+          *"live list past max_command_records: its records are no longer
+          kept, its appends are still published"*; `get-list-data` answers
+          `-1` from then on, and its `EV_TRANGER_RECORD_ADDED` go on.
+      **What stays open:** a `C_TRANGER` with no maximum set. And, with
+      one: `list-keys limit=0` answers every key of a topic (no
+      record is read), and a filtered `open-iterator` indexes its key at
+      the open (0.06 s and 4 MB for a million rows). Test:
+      `c_tranger/test_c_tranger_command_records`.
+    - **An rt_disk feed holds a lock on its directory, and the id a peer
+      gives a feed of `C_TRANGER` is not that directory's name.** A
+      follower of a store (a replica) hears the appends through a
+      directory of the store named after the id of its feed,
+      `<topic>/disks/<id>/`, and the open of a feed deleted that directory
+      and made it again, whoever had it: the guard against two feeds with
+      one id read only the feeds of its own tranger. A `C_TRANGER` that is
+      a replica passed the `rt_id` of a peer's `open-rt` (and the
+      `list_id` of a live `open-list`) as that id. So a peer with `read`
+      on one yuno that gave the id of the feed of ANOTHER process that
+      follows the store -- the ids of a treedb's feeds are made of its
+      names -- took its directory, and its `close-rt` removed it: the
+      other process heard nothing more of the topic until it was
+      restarted, and logged nothing (its watcher is on a directory that is
+      not there). Two fixes, neither needs a configuration:
+        - **timeranger2**: `tranger2_open_rt_disk()` takes the directory
+          under a lock (`flock()` on the directory itself, as the master
+          holds the store's; no file is added) and keeps it until the feed
+          is closed or its process ends. A directory locked by another
+          follower -- another process, or another tranger of this one -- is
+          not touched: the open answers NULL with a WARNING, *"rt disk id
+          already in use by another follower of the store, refused"*. One
+          with no lock (what a dead process left, or a process older than
+          this lock) is deleted and made again, as before. A directory
+          that cannot be taken under its lock is an ERROR, *"Cannot take
+          the directory of the rt_disk feed under its lock: feed not
+          opened"*, and NULL: up to now a `mkdir()` that failed was logged
+          and a deaf feed was returned.
+        - **`C_TRANGER`**: the id of a PEER's feed (a kw with
+          `__username__`) goes behind a prefix the peer does not choose,
+          `tranger-<role>^<name>-<service>-`, on a replica and on a master
+          alike, so it names no feed of another creator: before, a peer's
+          feed opened with the id of a feed that was not open yet (a yuno
+          that was restarting) held the name, and its owner could not open
+          it. The peer sees its own id, in its commands and in the `rt_id`
+          of `EV_TRANGER_RECORD_ADDED`. An id that does not fit in a
+          directory entry behind the prefix is refused, `-1` *"rt_id too
+          long: with the prefix of this service it is longer than 255
+          bytes"*, with a WARNING: a peer's `rt_id` can no longer be 255
+          bytes long (`gui_treedb`'s are `spa-<token>-rt-<n>`). The id of
+          C code is used as it is.
+
+      **What changes for an application:** two processes that follow one
+      store and open a feed with the SAME id (two replicas of one yuno
+      with the same role and name) broke each other silently; now the
+      second one is refused, with the warning. A node where one of them
+      runs an older SDK is as before for that pair: the older one takes no
+      lock and honours none. The directory of a replica's peer feeds has a
+      new name, so the ones a process left at its last crash under the old
+      names stay until removed by hand (they are empty of use: the master
+      links into them and nobody reads). **What stays open:** a directory
+      removed by something that honours no lock (an operator's `rm`, an
+      older SDK) still leaves its feed deaf with no log. Tests:
+      `timeranger2/test_rt_disk_id_in_use` (two trangers of a process, and
+      a second process), `c_tranger/test_c_tranger_feed_ids`.
 
 ## v7.33.0 (2026-12-03)
 

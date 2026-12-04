@@ -746,6 +746,14 @@ PRIVATE fs_event_t *monitor_disks_directory_by_master(
     json_t *topic
 );
 PRIVATE int master_fs_callback(fs_event_t *fs_event);
+PRIVATE int claim_rt_disk_directory(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *id,
+    const char *creator
+);
 PRIVATE fs_event_t *monitor_rt_disk_by_client(
     hgobj gobj,
     yev_loop_h yev_loop,
@@ -8681,8 +8689,10 @@ PUBLIC json_t *tranger2_open_rt_disk(
      *  The same creator opening it twice is the same refusal, and the same
      *  warning: the id may come from a peer in both cases.
      *
-     *  Per PROCESS: the list of feeds is this tranger's. Two processes that
-     *  follow one store with the same id still take each other's directory.
+     *  This list is this tranger's: the feed of ANOTHER tranger (another
+     *  process that follows the store, or another tranger of this one) is
+     *  not in it, and is refused below, by the lock of its directory
+     *  (claim_rt_disk_directory()).
      */
     json_t *disks_ = kw_get_list(gobj, topic, "disks", 0, KW_REQUIRED);
     int idx_; json_t *disk_;
@@ -8730,6 +8740,22 @@ PUBLIC json_t *tranger2_open_rt_disk(
     }
 
     /*
+     *  The directory of the feed, made here and kept under its lock while
+     *  the feed lives. Without a loop there is no directory (nothing
+     *  watches it), and nothing to take.
+     */
+    if(kw_get_int(gobj, tranger, "yev_loop", 0, KW_REQUIRED)) {
+        int owner_fd = claim_rt_disk_directory(gobj, tranger, topic, key, id, creator);
+        if(owner_fd < 0) {
+            // Error already logged
+            rkey_disarm(disk);
+            JSON_DECREF(disk)
+            return NULL;
+        }
+        json_object_set_new(disk, "owner_fd", json_integer(owner_fd));
+    }
+
+    /*
      *  Add the list to the topic
      */
     json_array_append_new(
@@ -8761,7 +8787,7 @@ PUBLIC json_t *tranger2_open_rt_disk(
         // BOOL master = json_boolean_value(json_object_get(tranger, "master"));
         if(1) {
             // (2) MONITOR (C) (MI)r /disks/rt_id/
-            // The directory is created inside this function
+            // The directory was made above (claim_rt_disk_directory())
             // log FS inside this function
 
             fs_event_t *fs_event_client = monitor_rt_disk_by_client(
@@ -8981,6 +9007,17 @@ PUBLIC int tranger2_close_rt_disk(
         // MONITOR (D) /disks/rt_id/
         const char *directory = kw_get_str(gobj, topic, "directory", 0, KW_REQUIRED);
         remove_rt_disk_directory(gobj, directory, kw_get_str(gobj, disk, "id", "", KW_REQUIRED));
+    }
+
+    /*
+     *  The lock of the directory, given back AFTER the directory left its
+     *  name: released before, another follower could take the directory
+     *  this close is about to remove.
+     */
+    json_t *jn_owner_fd = json_object_get(disk, "owner_fd");
+    if(jn_owner_fd) {
+        close((int)json_integer_value(jn_owner_fd));
+        json_object_del(disk, "owner_fd");
     }
 
     json_t *disks = kw_get_dict_value(gobj, topic, "disks", 0, KW_REQUIRED);
@@ -9909,6 +9946,161 @@ PRIVATE void feed_path_too_long(
 }
 
 /***************************************************************************
+ *  CLIENT: take `disks/<id>/`, the directory of a feed that is opening, and
+ *  answer the descriptor that holds its lock (to close with the feed), or
+ *  -1, logged: the feed is not opened.
+ *
+ *  The directory is named by the id ALONE, the store is shared by every
+ *  process that follows it, and the open of a feed deletes the directory
+ *  and makes it again (what the dead owner of the id left in it is not
+ *  this feed's, and the master hears the new one). Up to 7.33.0 it was
+ *  deleted whoever had it: a second follower that opened a feed with the
+ *  id of a live feed of ANOTHER process took its directory, and the first
+ *  feed heard nothing more, with no log -- its watcher is on a directory
+ *  that is not there. The id may come from a peer (open-rt / open-list of
+ *  a C_TRANGER that is a replica), and the ids of the feeds of a treedb
+ *  can be told from its names.
+ *
+ *  So the owner of a feed holds a lock on its directory, flock() as the
+ *  master holds the store's (it goes with the process, whatever its end),
+ *  and a directory is deleted only by who has its lock:
+ *      - locked by another: the id is in use, by another process or by
+ *        another tranger of this one. Refused with a WARNING, nothing is
+ *        touched;
+ *      - not locked: its owner is gone (or is a process older than this
+ *        lock, which holds none: taken as before). Deleted, made again and
+ *        locked.
+ *  The lock is on the directory itself: no file is added to what the
+ *  master and the feed read there. Two followers that open the same id at
+ *  once: one gets the lock of the directory that stays under the name, the
+ *  other is refused or tries again (a directory locked and then deleted by
+ *  the other is not the one under the name).
+ *
+ *  A failure that says nothing of another owner (the directory cannot be
+ *  opened or made, flock() fails otherwise) is an ERROR, and the feed is
+ *  not opened either: a directory is not taken without its lock.
+ ***************************************************************************/
+PRIVATE int claim_rt_disk_directory(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *id,
+    const char *creator
+)
+{
+    char full_path[PATH_MAX];
+    const char *directory = kw_get_str(gobj, topic, "directory", 0, KW_REQUIRED);
+    if(!build_path(full_path, sizeof(full_path), directory, "disks", id, NULL)) {
+        return -1;  // Error already logged
+    }
+    mode_t xpermission = (mode_t)json_integer_value(json_object_get(tranger, "xpermission"));
+
+    const char *failed = NULL;
+    int err = 0;
+    BOOL in_use = FALSE;
+
+    for(int attempt = 0; attempt < 4 && !failed && !in_use; attempt++) {
+        /*
+         *  What is there by that name: deleted only under its lock
+         */
+        int fd = open(full_path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(fd >= 0) {
+            if(flock(fd, LOCK_EX|LOCK_NB) < 0) {
+                err = errno;
+                close(fd);
+                if(err == EWOULDBLOCK || err == EAGAIN) {
+                    in_use = TRUE;
+                } else {
+                    failed = "flock() FAILED";
+                }
+                continue;
+            }
+            if(rmrdir(full_path) < 0) {
+                err = errno;
+                close(fd);
+                failed = "rmrdir() FAILED";     // logged by rmrdir too
+                continue;
+            }
+            close(fd);
+        } else if(errno != ENOENT) {
+            err = errno;
+            failed = "open() FAILED";
+            continue;
+        }
+
+        if(mkdir(full_path, xpermission) < 0) {
+            if(errno == EEXIST) {
+                continue;   // another follower made it meanwhile: its lock is asked
+            }
+            err = errno;
+            failed = "mkdir() FAILED";
+            continue;
+        }
+        fd = open(full_path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(fd < 0) {
+            if(errno == ENOENT) {
+                continue;   // deleted by another follower that took it: again
+            }
+            err = errno;
+            failed = "open() FAILED";
+            continue;
+        }
+        if(flock(fd, LOCK_EX|LOCK_NB) < 0) {
+            err = errno;
+            close(fd);
+            if(err == EWOULDBLOCK || err == EAGAIN) {
+                in_use = TRUE;
+            } else {
+                failed = "flock() FAILED";
+            }
+            continue;
+        }
+        struct stat st_fd;
+        struct stat st_path;
+        if(fstat(fd, &st_fd) == 0 && lstat(full_path, &st_path) == 0 &&
+                st_fd.st_dev == st_path.st_dev && st_fd.st_ino == st_path.st_ino) {
+            return fd;
+        }
+        close(fd);  // locked, and not the one under the name any more: again
+    }
+
+    if(failed) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot take the directory of the rt_disk feed under its lock: feed not opened",
+            "cause",        "%s", failed,
+            "topic_name",   "%s", tranger2_topic_name(topic),
+            "id",           "%s", id,
+            "path",         "%s", full_path,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        gobj_log_set_last_message("cannot take the directory of rt disk id '%s'", id);
+        return -1;
+    }
+
+    /*
+     *  The id may come from a peer: a WARNING, with no stack
+     */
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "rt disk id already in use by another follower of the store, refused",
+        "topic_name",   "%s", tranger2_topic_name(topic),
+        "key",          "%s", key,
+        "id",           "%s", id,
+        "creator",      "%s", creator,
+        "path",         "%s", full_path,
+        NULL
+    );
+    gobj_log_set_last_message("rt disk id '%s' already in use", id);
+    return -1;
+}
+
+/***************************************************************************
  *  CLIENT (or MASTER) Watch create/delete subdirectories
  *  and files of disk realtime id's that creates/deletes master
  ***************************************************************************/
@@ -9951,23 +10143,10 @@ PRIVATE fs_event_t *monitor_rt_disk_by_client(
     }
 
     /*
-     *  the function must delete his directory and re-create,
-     *  this is done after reading all records and now to signalize to master to update after now
+     *  The directory was deleted and made again by the open of the feed,
+     *  under its lock (claim_rt_disk_directory()): after reading all
+     *  records, to signalize to master to update after now
      */
-    if(is_directory(full_path)) {
-        rmrdir(full_path);
-    }
-    if(mkdir(full_path, json_integer_value(json_object_get(tranger, "xpermission")))<0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "mkdir() FAILED",
-            "path",         "%s", full_path,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-    }
 
     fs_event_t *fs_event = fs_create_watcher_event(
         yev_loop,

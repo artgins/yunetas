@@ -102,6 +102,23 @@ one link to the agent, whoever sent it, so there the owner is the user the
 agent stamped (__username__): another user is refused, two sessions of the
 same user through the agent are one owner. A gobj of this yuno is trusted.
 
+The id a PEER gives a feed (the rt_id of open-rt, the list_id of a live
+open-list) is not the id the tranger knows the feed by. A replica names a
+directory of the store after the id of a feed, `<topic>/disks/<id>/`, and
+the store is shared with every process that follows it: the feeds of a
+treedb, of this yuno or of another one, are directories there too, and their
+ids can be told from its names. So a peer's id goes behind a prefix it does
+not choose, `tranger-<role>^<name>-<service>-` (feed_id_of_command()), and
+names no feed but the ones of this service's peers. The peer sees its own
+id: in its commands, and in the `rt_id` of EV_TRANGER_RECORD_ADDED. The
+whole name is one directory component, so an id that does not fit behind
+the prefix is refused. The id of a C caller is used as it is. Up to 7.33.0
+the peer's id was the name of the directory: with the id of the feed of
+another process, the open took its directory and the other feed heard
+nothing more (timeranger2 refuses that now, tranger2_open_rt_disk()), and
+with the id of a feed that was not open yet, the peer's feed held the name
+and its owner could not open it.
+
 add-record appends a record (it carries the topic's pkey): permission `write`,
 master-only. delete-topic, delete-key and the create-topic of a NEW topic are
 master-only too: a replica answers READ-ONLY.
@@ -146,6 +163,28 @@ store with the tranger. `fields` picks from the masked record. Up to 7.33.0
 `read` here read them whole. print-tranger knows a node by its __md_treedb__:
 a message of a msg2db, or a record other code keeps in the tranger json, is
 shown as stored (no msg2db schema flags a column 'hidden').
+
+The records ONE command of a peer makes the tranger read are bounded by the
+attribute max_command_records. A command runs whole inside the loop of the
+yuno, and each record it reads is a json held until the answer is sent:
+measured on 7.33.0 (records of 170 bytes), 4 us and 2.2 KB a record, so one
+open-list or one get-page over a topic of a million records held the yuno
+4 s and 2.2 GB, asked by any peer with `read`. With the limit set:
+  - get-page with a `limit` above it is refused (-1) before anything is
+    read: the client asks for pages of at most that many records. It is not
+    cut down to the maximum: a client that computes the next from_rowid with
+    the limit it asked would skip the rows that were not sent;
+  - open-list is refused (-1) when more records match, a one-shot
+    (return_data) and the history of a live list alike: the load stops one
+    record past the maximum and nothing is answered. A list is whole or it
+    is not a list; a read that does not fit is paged, with open-iterator
+    and get-page, or narrowed (key, from_rowid/to_rowid, from_t/to_t);
+  - a live list that reaches it with the appends it collects stops keeping
+    records and drops the ones it kept, with ONE warning; get-list-data
+    answers -1 from then on. Its appends are still published.
+A command of C code of the yuno (no `__username__`) is not bounded.
+0, the default, is no limit, as every release up to 7.33.0: a deployment
+sets it.
 
 
  *          Copyright (c) 2020 Niyamaka.
@@ -389,6 +428,21 @@ PRIVATE BOOL refuse_peer_key(hgobj gobj, BOOL peer, const char *topic_name, cons
 PRIVATE int mask_hidden_cols_of_page(hgobj gobj, const char *topic_name, json_t *page);
 PRIVATE BOOL path_is_not_a_directory(const char *path);
 PRIVATE void oneshot_creator(hgobj gobj, char *bf, size_t bfsize);
+PRIVATE json_t *refuse_list_too_long(
+    hgobj gobj,
+    const char *list_id,
+    const char *topic_name,
+    json_int_t max_records,
+    json_t *kw
+);
+PRIVATE const char *feed_id_of_command(
+    hgobj gobj,
+    json_t *kw,
+    const char *topic_name,
+    const char *id,
+    char *bf,
+    size_t bfsize
+);
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
@@ -631,6 +685,7 @@ SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
+SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "more user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "subscriber of output-events. Not a child gobj."),
@@ -814,7 +869,9 @@ PRIVATE json_t *live_handle(hgobj gobj, json_t *registry, const char *id)
     }
     const char *topic_name = kw_get_str(gobj, entry, "topic_name", "", 0);
     const char *kind = kw_get_str(gobj, entry, "kind", "", 0);
-    return find_handle_by_identity(gobj, topic_name, kind, id,
+    /*  A feed is the tranger's by its own id (feed_id_of_command())  */
+    const char *handle_id = kw_get_str(gobj, entry, "handle_id", id, 0);
+    return find_handle_by_identity(gobj, topic_name, kind, handle_id,
         (json_t *)(uintptr_t)kw_get_int(gobj, entry, "ptr", 0, 0)
     );
 }
@@ -1379,6 +1436,71 @@ PRIVATE BOOL path_is_not_a_directory(const char *path)
 PRIVATE void oneshot_creator(hgobj gobj, char *bf, size_t bfsize)
 {
     snprintf(bf, bfsize, "%s^oneshot", gobj_name(gobj));
+}
+
+/***************************************************************************
+ *  The id the tranger knows a feed by, for the id a command gave it (the
+ *  rt_id of open-rt, the list_id of a live open-list).
+ *
+ *  A replica's feed is a directory of the store named after its id,
+ *  `<topic>/disks/<id>/`, beside the feeds of every other follower of the
+ *  store. The id of a PEER (command_is_external()) is written behind a
+ *  prefix the peer does not choose, `tranger-<role>^<name>-<service>-`, as
+ *  a treedb names its own (`treedb-<role>^<name>-...`): it names no feed of
+ *  another creator, of this yuno or of another one, and the yuno is the
+ *  same at each start, so a restart takes its own directories back. The
+ *  same on a master, whose feeds have no directory: one rule for the id,
+ *  and a master that loses its lock goes on as a replica.
+ *  The id of a C caller is its own choice, used as it is.
+ *
+ *  NULL, with a WARNING, when the whole name is not one directory entry
+ *  (longer than NAME_MAX): the id is the peer's.
+ ***************************************************************************/
+PRIVATE const char *feed_id_of_command(
+    hgobj gobj,
+    json_t *kw,
+    const char *topic_name,
+    const char *id,
+    char *bf,
+    size_t bfsize
+)
+{
+    if(!command_is_external(kw)) {
+        return id;
+    }
+    /*
+     *  The yuno as a treedb writes it in its ids: `<role>^<name>-`,
+     *  `<role>-` with no name, nothing with no role
+     */
+    const char *role = gobj_yuno_role();
+    const char *name = gobj_yuno_name();
+    if(empty_string(role)) {
+        role = "";
+        name = "";
+    } else if(empty_string(name)) {
+        name = "";
+    }
+    int len = snprintf(bf, bfsize, "tranger-%s%s%s%s%s-%s",
+        role,
+        name[0]? "^" : "",
+        name,
+        role[0]? "-" : "",
+        gobj_name(gobj),
+        id
+    );
+    if(len < 0 || len > NAME_MAX || (size_t)len >= bfsize) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "feed id of a peer too long behind the prefix of the service, refused",
+            "topic_name",   "%s", topic_name,
+            "length",       "%d", len,
+            "max",          "%d", NAME_MAX,
+            NULL
+        );
+        return NULL;
+    }
+    return bf;
 }
 
 /***************************************************************************
@@ -3348,6 +3470,39 @@ PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The refusal of a peer's open-list that matches more records than
+ *  max_command_records (the answer, kw owned): a WARNING, the list is the
+ *  peer's. Its read stopped one record past the maximum.
+ ***************************************************************************/
+PRIVATE json_t *refuse_list_too_long(
+    hgobj gobj,
+    const char *list_id,
+    const char *topic_name,
+    json_int_t max_records,
+    json_t *kw  // owned
+)
+{
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "list of more records than max_command_records, refused",
+        "topic_name",   "%s", topic_name,
+        "list_id",      "%s", list_id,
+        "max",          "%lld", (long long)max_records,
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: list '%s' matches more than max_command_records (%lld) records of topic '%s': narrow it (key, from_rowid/to_rowid, from_t/to_t), or page it with open-iterator and get-page",
+            gobj_yuno_role_plus_name(), list_id, (long long)max_records, topic_name),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -3501,6 +3656,16 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         /*  A peer's rkey compiles to 1 KB in the live list too  */
         json_object_set_new(match_cond, "rkey_compiled_max", json_integer(RKEY_PEER_COMPILED_MAX));
     }
+    /*
+     *  A peer's list is bounded (max_command_records). The maximum goes in
+     *  the match_cond, which every iterator of the load and the feed of a
+     *  live list carry: load_record_callback() reads it there, as `fields`
+     */
+    json_int_t max_records = command_is_external(kw)?
+        gobj_read_integer_attr(gobj, "max_command_records") : 0;
+    if(max_records > 0) {
+        json_object_set_new(match_cond, "max_records", json_integer(max_records));
+    }
     if(from_rowid) {
         json_object_set_new(match_cond, "from_rowid", json_integer(from_rowid));
     }
@@ -3591,6 +3756,9 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         oneshot_creator(gobj, creator, sizeof(creator));
         int idx; json_t *jn_key;
         json_array_foreach(jn_keys, idx, jn_key) {
+            if(max_records > 0 && (json_int_t)json_array_size(jn_data) > max_records) {
+                break;  // the callback stopped the load: no other key is opened
+            }
             const char *key_ = json_string_value(jn_key);
             json_t *iterator = tranger2_open_iterator(
                 priv->tranger,
@@ -3611,6 +3779,11 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         }
         JSON_DECREF(jn_keys)
         JSON_DECREF(match_cond)
+
+        if(max_records > 0 && (json_int_t)json_array_size(jn_data) > max_records) {
+            JSON_DECREF(jn_data)
+            return refuse_list_too_long(gobj, list_id, topic_name, max_records, kw);
+        }
 
         return msg_iev_build_response(
             gobj,
@@ -3640,8 +3813,26 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         "load_record_callback",
         json_integer((json_int_t)(uintptr_t)load_record_callback)
     );
-    json_t *extra = json_pack("{s:s, s:o, s:I}",
+    char feed_id_bf[NAME_MAX + 1];
+    const char *feed_id = feed_id_of_command(
+        gobj, kw, topic_name, list_id, feed_id_bf, sizeof(feed_id_bf)
+    );
+    if(!feed_id) {
+        // Error already logged
+        JSON_DECREF(match_cond)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: list_id too long: with the prefix of this service it is longer than %d bytes",
+                gobj_yuno_role_plus_name(), NAME_MAX),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    json_t *extra = json_pack("{s:s, s:s, s:o, s:I}",
         "id", list_id,
+        "rt_id", list_id,   // the `rt_id` of its pushes: the id its opener gave
         "data", json_array(),
         "gobj", (json_int_t)(uintptr_t)gobj
     );
@@ -3656,7 +3847,7 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         topic_name,
         match_cond,     // owned
         extra,          // owned
-        list_id,        // rt_id
+        feed_id,        // rt_id
         !gobj_read_bool_attr(gobj, "master"),   // non-master follows appends via disk
         gobj_name(gobj) // creator
     );
@@ -3673,7 +3864,21 @@ PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src
             kw  // owned
         );
     }
+    if(max_records > 0 &&
+            (json_int_t)json_array_size(json_object_get(list, "data")) > max_records) {
+        /*
+         *  The history of a peer's list is bounded as its one-shot read is:
+         *  the callback stopped the load one record past the maximum
+         */
+        tranger2_close_list(priv->tranger, list);   // an error is logged
+        return refuse_list_too_long(gobj, list_id, topic_name, max_records, kw);
+    }
     register_handle(priv->lists, list_id, topic_name, list);
+    json_object_set_new(
+        json_object_get(priv->lists, list_id),
+        "handle_id",
+        json_string(feed_id)
+    );
     json_object_set_new(
         json_object_get(priv->lists, list_id),
         "src_gobj",
@@ -4037,6 +4242,21 @@ PRIVATE json_t *cmd_get_list_data(hgobj gobj, const char *cmd, json_t *kw, hgobj
             -1,
             json_sprintf("%s: list was already closed with its topic: '%s'",
                 gobj_yuno_role_plus_name(), list_id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(json_object_get(list, "data_dropped")) {
+        /*  Said with a WARNING when it happened (load_record_callback())  */
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: list '%s' keeps no records: its appends took it past max_command_records (%d). Its appends are still published; read the records with open-iterator and get-page",
+                gobj_yuno_role_plus_name(), list_id,
+                (int)json_integer_value(
+                    json_object_get(json_object_get(list, "match_cond"), "max_records"))),
             0,
             0,
             kw  // owned
@@ -5294,6 +5514,33 @@ PRIVATE json_t *cmd_get_page(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     json_int_t from_rowid = (json_int_t)kw_get_int(gobj, kw, "from_rowid", 1, KW_WILD_NUMBER);
     json_int_t limit = (json_int_t)kw_get_int(gobj, kw, "limit", 100, KW_WILD_NUMBER);
     /*
+     *  A peer's page is bounded (max_command_records), before anything is
+     *  counted or read. Refused, not cut: a client that computes its next
+     *  from_rowid with the limit it asked would skip the rows not sent.
+     */
+    json_int_t max_records = command_is_external(kw)?
+        gobj_read_integer_attr(gobj, "max_command_records") : 0;
+    if(max_records > 0 && limit > max_records) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "page of more records than max_command_records, refused",
+            "iterator_id",  "%s", iterator_id,
+            "limit",        "%lld", (long long)limit,
+            "max",          "%lld", (long long)max_records,
+            NULL
+        );
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: limit %lld is above max_command_records (%lld): ask for pages of at most that many records",
+                gobj_yuno_role_plus_name(), (long long)limit, (long long)max_records),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    /*
      *  The direction of the pages is get-page's; one not given here is the
      *  one the iterator was OPENED with. `open-iterator backward=1` did
      *  nothing, and a client that set it only there read page 1 oldest
@@ -5573,6 +5820,23 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         );
     }
 
+    char feed_id_bf[NAME_MAX + 1];
+    const char *feed_id = feed_id_of_command(
+        gobj, kw, topic_name, rt_id, feed_id_bf, sizeof(feed_id_bf)
+    );
+    if(!feed_id) {
+        // Error already logged
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: rt_id too long: with the prefix of this service it is longer than %d bytes",
+                gobj_yuno_role_plus_name(), NAME_MAX),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
     /*
      *  master writes -> rt by memory (fires on append);
      *  non-master reads -> rt by disk (fires on the master's disk mirror).
@@ -5594,10 +5858,11 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             key,                // empty = all keys, else only this key
             json_object(),      // match_cond, owned
             publish_rt_callback,
-            rt_id,
+            feed_id,
             gobj_name(gobj),    // creator
-            json_pack("{s:I}",  // extra, owned
-                "src_gobj", (json_int_t)(uintptr_t)src
+            json_pack("{s:I, s:s}", // extra, owned
+                "src_gobj", (json_int_t)(uintptr_t)src,
+                "rt_id", rt_id  // the `rt_id` of its pushes: the id its opener gave
             )
         );
     } else {
@@ -5607,10 +5872,11 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             key,                // empty = all keys, else only this key
             json_object(),      // match_cond, owned
             publish_rt_callback,
-            rt_id,              // rt_id REQUIRED for rt_disk
+            feed_id,            // rt_id REQUIRED for rt_disk
             gobj_name(gobj),    // creator
-            json_pack("{s:I}",  // extra, owned
-                "src_gobj", (json_int_t)(uintptr_t)src
+            json_pack("{s:I, s:s}", // extra, owned
+                "src_gobj", (json_int_t)(uintptr_t)src,
+                "rt_id", rt_id  // the `rt_id` of its pushes: the id its opener gave
             )
         );
     }
@@ -5626,6 +5892,11 @@ PRIVATE json_t *cmd_open_rt(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         );
     }
     register_handle(priv->rts, rt_id, topic_name, rt);
+    json_object_set_new(
+        json_object_get(priv->rts, rt_id),
+        "handle_id",
+        json_string(feed_id)
+    );
     json_object_set_new(
         json_object_get(priv->rts, rt_id),
         "src_gobj",
@@ -5787,6 +6058,43 @@ PRIVATE int load_record_callback(
         return -1;
     }
 
+    /*
+     *  The list of a peer is bounded (`max_records` of its match_cond:
+     *  max_command_records, set by cmd_open_list). Its LOAD stops one
+     *  record past the maximum: the open sees it and refuses the list. The
+     *  APPENDS of a live list that reach the maximum are no longer kept,
+     *  and the ones kept are dropped -- a list that is not whole is not
+     *  answered (get-list-data) --, said once; they are still published.
+     */
+    BOOL loading = (md_record_ex->system_flag & sf_loading_from_disk)? TRUE : FALSE;
+    BOOL keep_record = TRUE;
+    json_int_t max_records = json_integer_value(json_object_get(match_cond, "max_records"));
+    if(max_records > 0) {
+        if(loading) {
+            if((json_int_t)json_array_size(list_data) > max_records) {
+                JSON_DECREF(jn_record)
+                return -1;  // refused by the open, which says it
+            }
+        } else if(json_object_get(list, "data_dropped")) {
+            keep_record = FALSE;
+        } else if((json_int_t)json_array_size(list_data) >= max_records) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "live list past max_command_records: its records are no longer kept, its appends are still published",
+                "topic_name",   "%s", tranger2_topic_name(topic),
+                "list_id",      "%s", json_string_value(json_object_get(list, "id"))?
+                                        json_string_value(json_object_get(list, "id")) : "",
+                "max",          "%lld", (long long)max_records,
+                NULL
+            );
+            /*  A new array: an answer on its way may hold the old one  */
+            json_object_set_new(list, "data", json_array());
+            json_object_set_new(list, "data_dropped", json_true());
+            keep_record = FALSE;
+        }
+    }
+
     if(!jn_record) {
         /*  only_md load: the content is not read from disk — synthesize a
          *  md-only record so the list still reflects the matched rows.  */
@@ -5833,7 +6141,9 @@ PRIVATE int load_record_callback(
         }
         split_free2(field_keys);
     }
-    json_array_append(list_data, jn_record);
+    if(keep_record) {
+        json_array_append(list_data, jn_record);
+    }
 
     if(!(md_record_ex->system_flag & sf_loading_from_disk)) {
         /*
@@ -5843,7 +6153,7 @@ PRIVATE int load_record_callback(
          *  subscriber never got them and an unfiltered one got every
          *  append once per live list of the topic.
          */
-        const char *list_id = json_string_value(json_object_get(list, "id"));
+        const char *list_id = json_string_value(json_object_get(list, "rt_id"));
         json_t *jn_data = json_pack("{s:s, s:s, s:s, s:I, s:O}",
             "topic_name", tranger2_topic_name(topic),
             "key", key?key:"",
@@ -5901,7 +6211,7 @@ PRIVATE int publish_rt_callback(
      *  its own rt_id (__filter__), so it only ever gets the records of the
      *  feed IT opened.
      */
-    const char *rt_id = json_string_value(json_object_get(list, "id"));
+    const char *rt_id = json_string_value(json_object_get(list, "rt_id"));
 
     json_t *jn_data = json_pack("{s:s, s:s, s:s, s:I, s:O}",
         "topic_name", tranger2_topic_name(topic),
