@@ -458,7 +458,73 @@ The browser's WebSocket upgrade request includes the cookies set by the
 BFF (same host, and a cookie is not scoped by port).
 [`C_WEBSOCKET`](#gclass-c-websocket) parses the headers of the upgrade and
 passes the `Cookie` header to [`C_IEVENT_SRV`](#gclass-c-ievent-srv) as
-`http_cookie` in the kw of `EV_ON_OPEN`.
+`http_cookie` in the kw of `EV_ON_OPEN`, with the `Origin` and the `Host` of
+the upgrade (`http_origin`, `http_host`).
+
+**The cookie is taken only from an allowed `Origin`.** A browser sends the
+cookie whatever page opens the websocket, an upgrade has no CORS preflight,
+and `SameSite=Strict` says same SITE: a page of a sibling subdomain sends it
+too. So a card with no `jwt` gets its token from the cookie only when the
+`Origin` of the upgrade is allowed:
+
+- **With a list of origins**, the `Origin` must be exactly one of it (scheme,
+  host and port), as the BFF's `allowed_origin` (§2.2). The list is
+  `allowed_origins` of the gate (`C_IEVENT_SRV`, in the `kw` of its tree),
+  or, when the gate has none, `allowed_origins` of the yuno. A gate is not a
+  service, so no `global` key reaches it, and its tree is often compiled
+  into the yuno: the yuno's list is the one a batch sets.
+- **With no list** (the default), the gate serves its own host only. The
+  `Origin` must be `https://` and the host name of the `Host` header of the
+  upgrade, or `http://` and it on a connection that is not TLS. This is
+  WIDER than the BFF's rule, which compares the whole `Host`: the port is
+  not compared, because the SPA (443) and its gate (another port) are one
+  host name and a cookie is not scoped by port (§8.12). So a page served
+  from another port of the gate's host name can use the cookie. A list
+  closes that.
+
+Any other `Origin`, none, `null` (also when it is in the list), or two
+`Origin` lines: the card is refused with a negative `EV_IDENTITY_CARD_ACK`
+(*"Origin not allowed to use the session cookie"*), `C_AUTHZ` is not asked
+(it records nothing of the attempt), and the gate logs one WARNING per card:
+
+```
+"msgset": "Auth",
+"msg": "Identity card refused: the Origin of the upgrade is not allowed to use the session cookie",
+"origin": "https://evil.example.com", "host": "app.example.com:1800",
+"allowed_origins": "[]", "peername": "203.0.113.7:51234"
+```
+
+A card that carries its `jwt` is not checked, whatever its `Origin`: its
+sender held the token (a yuno, `ycommand`, an SPA that got it from
+`/auth/token`). A `C_WEBSOCKET` client sends its own address as `Origin`
+and no cookie.
+
+The SPA of the batches is served from the host name of its gate
+(`https://app.example.com`, `wss://app.example.com:1800`) and needs nothing.
+Three layouts are refused until the yuno of the gate names the origin of its
+SPA: an SPA on another host name (`cookie_domain`); a proxy in front of the
+gate that does not pass the `Host` on (or nginx: `proxy_set_header Host
+$http_host;`); and the dev server (`http://localhost:5173`) with a
+`wss://localhost:<port>` gate, an `http://` Origin on a TLS connection. In
+the batch of the yuno:
+
+```json
+"yuno": {
+    "allowed_origins": ["https://app.example.com"]
+}
+```
+
+or for one gate, in the `kw` of its `C_IEVENT_SRV`:
+
+```json
+{
+    "name": "input-(^^__range__^^)",
+    "gclass": "C_IEVENT_SRV",
+    "kw": {
+        "allowed_origins": ["https://app.example.com"]
+    }
+}
+```
 
 ### 3.2 Reading the JWT
 
@@ -2121,6 +2187,9 @@ on the other ports of the same hostname. With `cookie_domain` set, and a `Host`
 of that domain, the cookie goes to its subdomains too. This is deliberate, because it lets the SPA move
 between services. But it means that any yuno on the same hostname can read the
 cookie. Do not run an untrusted yuno on the same hostname as the BFF.
+A PAGE of a sibling subdomain does not get a session with it: the gate takes
+the cookie only from an allowed `Origin` (§3.1). A page served from another
+port of the gate's own host name does, unless `allowed_origins` is set.
 
 ### 8.13 `reload-certs` is broadcast unconditionally
 
@@ -2215,6 +2284,26 @@ json_decref(gobj_update_node(treedb_authzs, "users",
 To read the password itself (as `check-user-pwd` does), ask for the hidden
 columns: `json_pack("{s:b}", "show_hidden", 1)` as the options of
 `gobj_get_node()`.
+
+That is for C code of the yuno. Through a command of `treedb_authzs`, `read`
+never answers a hidden column: `show_hidden` in the `options` asks `update`
+(the permission of `set-user-pwd` and `check-user-pwd`), a `filter` on a
+hidden column is refused to everybody, and `snap-content` and `print-tranger`
+answer `null` for it. Up to 7.33.0 the option was not asked, and `read` read
+the credentials of every user.
+
+```bash
+# with `read` only: -403 "No permission to 'update' in service 'treedb_authzs': the option 'show_hidden' asks for it"
+ycommand -c 'command-yuno id=<yuno> service=treedb_authzs command=nodes topic_name=users options={"show_hidden":true}'
+
+# anybody: -1 "<role^name>: The filter reads a hidden column of topic 'users_accesses': 'jwt_payload'"
+ycommand -c 'command-yuno id=<yuno> service=authz command=accesses filter={"jwt_payload":{"email":"alice@example.com"}}'
+```
+
+The store of the users has a second door, `tranger_authz`, the `C_TRANGER`
+of the same records: it knows no column, so `read` THERE reads the records
+whole (`open-list`, `open-iterator`, `print-tranger`). Grant `read` on
+`tranger_authz` -- or on service `*` -- only to who may read the credentials.
 
 ### 9.4 Add a role with limited authzs
 

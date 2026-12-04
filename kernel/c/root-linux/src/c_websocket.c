@@ -1953,6 +1953,9 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                  *  request to the upper layer (c_ievent_srv) so it can
                  *  authenticate via httpOnly cookie JWT without relying on
                  *  a JWT field in the IDENTITY_CARD message.
+                 *  And its Origin and Host: a cookie is sent by the browser,
+                 *  whatever page opened the websocket, so the upper layer
+                 *  takes it only from an Origin it allows.
                  */
                 const char *cookie = kw_get_str(
                     gobj,
@@ -1961,7 +1964,25 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                     "",
                     0
                 );
-                json_t *kw_open = json_pack("{s:s}", "http_cookie", cookie);
+                const char *origin = kw_get_str(
+                    gobj,
+                    priv->parsing_request->jn_headers,
+                    "ORIGIN",
+                    "",
+                    0
+                );
+                const char *host = kw_get_str(
+                    gobj,
+                    priv->parsing_request->jn_headers,
+                    "HOST",
+                    "",
+                    0
+                );
+                json_t *kw_open = json_pack("{s:s, s:s, s:s}",
+                    "http_cookie", cookie,
+                    "http_origin", origin,
+                    "http_host", host
+                );
                 gobj_publish_event(gobj, EV_ON_OPEN, kw_open);
             }
         }

@@ -556,6 +556,7 @@ SDATA (DTP_JSON,    "allowed_ips",      SDF_PERSIST,    "{}",           "Allowed
 SDATA (DTP_JSON,    "denied_ips",       SDF_PERSIST,    "{}",           "Denied peer ip's if TRUE, FALSE not denied"),
 SDATA (DTP_BOOLEAN, "enable_command_authz", SDF_RD,     "0",            "Enforce per-command SDF_AUTHZ_X authorization (needs a C_AUTHZ role model). Default off keeps historical behaviour."),
 SDATA (DTP_BOOLEAN, "enable_subscription_authz", SDF_RD, "0",          "Enforce the authorization of an external subscription to an EVF_AUTHZ_SUBSCRIBE event (needs a C_AUTHZ role model). Default off keeps historical behaviour."),
+SDATA (DTP_LIST,    "allowed_origins",  SDF_RD,         "[]",           "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade, in every gate (C_IEVENT_SRV) of this yuno with no allowed_origins of its own. Empty: each gate's own host name, at any port. Set in the config only"),
 
 
 SDATA (DTP_INTEGER, "trace_machine_format", SDF_WR|SDF_PERSIST,"0",     "trace machine format, 0 legacy default, 1 simpler"),

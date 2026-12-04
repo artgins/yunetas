@@ -288,6 +288,85 @@ JSON_DECREF(view)
 
 ---
 
+(treedb_filter_hidden_col)=
+## `treedb_filter_hidden_col()`
+
+Names the key of a filter that reads a column flagged `hidden` of a topic.
+
+```C
+const char *treedb_filter_hidden_col(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    BOOL paths
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger that holds the topic. |
+| `topic_name` | `const char *` | The topic whose hidden columns are looked up. |
+| `jn_filter` | `json_t *` | The filter: a dict, a list of filters, a dict with a `__filter__`. Not owned. |
+| `paths` | `BOOL` | Who will match the filter. `FALSE`: [`treedb_list_nodes()`](#treedb_list_nodes) or `treedb_list_instances()`, where a key is a column; the key, or what it has before a `` ` ``, is looked up. `TRUE`: `kw_match_simple()` on the node as the treedb holds it (`treedb_node_children()`, `treedb_node_jtree()`), where a key is a path, a nested dict or list goes on with it, and a hook holds the child nodes; every segment of every key, at every depth, is looked up. |
+
+**Returns**
+
+The key of `jn_filter` that reads a hidden column (it is NOT yours: it lives
+as long as the filter), or `NULL` when the filter reads none, when there is
+no filter, or when the tranger does not hold the topic. A filter nested more
+than 32 levels is not judged: the answer is `""`, to refuse it. Nothing is
+logged.
+
+**Notes**
+
+A filter matches by equality. A view answers `null` for a hidden column, but
+a filter on it still says what it holds, a guess a time. So a gclass that
+lists nodes with the filter of a peer asks this first and refuses the
+filter: `C_NODE` does (`nodes`, `instances`, `children`, `jtree`) and
+`C_AUTHZ` too (`users`, `accesses`, `roles`). The filter of C code is not
+checked by [`treedb_list_nodes()`](#treedb_list_nodes): it may read any
+column.
+
+With `paths` `TRUE` the path of a filter is not tied to one topic: it starts
+in a child and goes down its hooks into nodes of other topics
+(`` users`alice`credentials `` on a role). So ask it for every topic of the
+treedb, as `C_NODE` does. The price is that a segment only spelled as a
+hidden column (a node whose id is `credentials`) is named too.
+
+**Example**
+
+```C
+// topic `users`: 'credentials' has the flag 'hidden'
+json_t *jn_filter = json_pack("{s:s, s:{s:s}}",
+    "id", "alice",
+    "credentials", "type", "password"
+);
+const char *key = treedb_filter_hidden_col(tranger, "users", jn_filter, FALSE);    // "credentials"
+if(key) {
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "filter on a hidden column, refused",
+        "key",          "%.64s", key,
+        NULL
+    );
+}
+JSON_DECREF(jn_filter)
+
+// {"name": "Alice"}, {"credentials`0`type": "x"}, [{"name": "a"}, {"credentials": 1}]
+//      NULL           "credentials`0`type"         "credentials"
+
+// the filter of `children` of a role: a path down the hook `users`
+json_t *jn_path = json_pack("{s:s}", "users`alice`credentials`0`type", "password");
+treedb_filter_hidden_col(tranger, "users", jn_path, FALSE);     // NULL: `users` is no hidden column
+treedb_filter_hidden_col(tranger, "users", jn_path, TRUE);      // the key: its third segment is
+JSON_DECREF(jn_path)
+```
+
+---
+
 (parse_hooks)=
 ## [`parse_hooks()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/timeranger2/src/tr_treedb.c#L4069)
 

@@ -218,6 +218,8 @@ This is the flow of `gui_agent` and `gui_treedb`.
  │  C_WEBSOCKET (c_websocket.c)                                           │
  │  └── Captures the Cookie header of the HTTP Upgrade request            │
  │      └── Passes it via EV_ON_OPEN { http_cookie: "..." }               │
+ │          with its Origin and Host (http_origin, http_host): the        │
+ │          cookie is taken only from an allowed Origin                   │
  │                                                                        │
  │  C_IEVENT_SRV (c_ievent_srv.c) — the "gatekeeper"                      │
  │  └── Parses "access_token=<JWT>" from the cookie string                │
@@ -652,6 +654,41 @@ address out of `127.0.0.*` (`proxy_bind 127.0.1.1;` in each `location` that
 proxies to the backend): a stopgap, which the next `location` added without
 it opens again.
 
+**And the proxy must pass the `Host` on, or the backend must name the SPA.**
+The backend takes the cookie of the upgrade only from an allowed `Origin`:
+by default `https://` and the host of the `Host` header it receives. The
+`location` above sends `Host: 127.0.0.1:1840`, so every card of the SPA is
+refused: *"Identity card refused: the Origin of the upgrade is not allowed
+to use the session cookie"*. Either pass the `Host` on:
+
+```nginx
+location /ws {
+    proxy_pass https://127.0.0.1:1840/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $http_host;
+}
+```
+
+or name the origin of the SPA in the batch of the backend (what an SPA on
+another host name than its backend needs too):
+
+```json
+"global": {
+    "Authz.trust_peer_ip": false
+},
+"yuno": {
+    "allowed_origins": ["https://app.example.com"]
+}
+```
+
+The same key is what a development backend needs when the SPA runs on the
+vite dev server and opens the gate directly (`http://localhost:5173` to
+`wss://localhost:<port>`): an `http://` Origin on a TLS connection is not
+the gate's own host, so its batch sets `"allowed_origins":
+["http://localhost:5173"]`.
+
 ---
 
 ## Security Properties
@@ -662,6 +699,7 @@ it opens again.
 | **The password goes only to the BFF** | `/auth/login` over HTTPS. The SPA does not keep it, the BFF does not log it (traces redact it) |
 | **Code interception protection** (`/auth/callback`) | PKCE S256. Intercepted authorization codes are useless without `code_verifier` |
 | **CSRF protection** | `SameSite=Strict` cookies, and the `Origin` of the SPA on every request that reads or changes the session (a sibling subdomain is same-site). For `/auth/callback`, the `state` nonce checked by the SPA |
+| **No cross-site websocket hijacking** | `C_IEVENT_SRV` takes the cookie of the upgrade only from its own host name (any port) or from its `allowed_origins`; a card of another `Origin` with no `jwt` is refused |
 | **No open redirect of the code** | `allowed_redirect_uri`: exactly it, or a path under it that no server reads out of it (no dot-segment, also before a `;`, no `\`, no `#`, no `%XX` of a dot, a slash or a byte out of visible ASCII). Its host cannot be extended |
 | **A request is sent to the IdP once** | Not sent again when the IdP closes the connection before it answers (`502`) |
 | **Token theft protection** | `Secure` flag (HTTPS only). `SameSite=Strict` (no cross-site requests) |

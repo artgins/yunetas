@@ -117,6 +117,8 @@ PRIVATE void log_identity_card_refused(
     const char *key,
     const char *value
 );
+PRIVATE json_t *cookie_allowed_origins(hgobj gobj);
+PRIVATE BOOL cookie_origin_allowed(hgobj gobj);
 PRIVATE json_int_t count_refused_subscription(
     hgobj gobj,
     hgobj gobj_service,
@@ -188,6 +190,16 @@ SDATA (DTP_JSON,        "jwt_payload",          SDF_VOLATIL, 0, "JWT payload (de
 // Cookie header captured from the HTTP Upgrade request.
 // Used as a JWT source when no jwt field is present in IDENTITY_CARD.
 SDATA (DTP_STRING,      "http_cookie",          SDF_VOLATIL|SDF_SECRET, "", "Cookie header from HTTP Upgrade (the auth BFF token cookie)"),
+
+// The cookie is an ambient credential: the browser sends it with the upgrade
+// whatever page opened the websocket, and SameSite=Strict says same SITE, not
+// same origin (a sibling subdomain sends it too). So a card with no jwt takes
+// its token from the cookie only when the Origin of the upgrade is allowed
+// (cookie_origin_allowed()). A card that carries its jwt is not checked: its
+// sender held the token.
+SDATA (DTP_STRING,      "http_origin",          SDF_VOLATIL, "", "Origin header from HTTP Upgrade, kept when it came with a Cookie"),
+SDATA (DTP_STRING,      "http_host",            SDF_VOLATIL, "", "Host header from HTTP Upgrade, kept when it came with a Cookie"),
+SDATA (DTP_LIST,        "allowed_origins",      SDF_RD, "[]", "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade. Empty: the allowed_origins of the yuno; both empty: this gate's own host name, at any port. Set in the config only: here in the kw of this gate, or for every gate in the yuno's (yuno.allowed_origins)"),
 
 SDATA (DTP_STRING,      "client_yuno_role",     SDF_VOLATIL, 0, "yuno role of connected client"),
 SDATA (DTP_STRING,      "client_yuno_name",     SDF_VOLATIL, 0, "yuno name of connected client"),
@@ -876,6 +888,8 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     const char *http_cookie = kw_get_str(gobj, kw, "http_cookie", "", 0);
     if(!empty_string(http_cookie)) {
         gobj_write_str_attr(gobj, "http_cookie", http_cookie);
+        gobj_write_str_attr(gobj, "http_origin", kw_get_str(gobj, kw, "http_origin", "", 0));
+        gobj_write_str_attr(gobj, "http_host", kw_get_str(gobj, kw, "http_host", "", 0));
     }
 
     /*
@@ -1108,7 +1122,12 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
      *
      *  Cookie string format: "name1=val1; name2=val2; …"
      *  We look for the "access_token" cookie set by the BFF.
+     *
+     *  The cookie is taken only from an Origin allowed
+     *  (cookie_origin_allowed()): else the card is refused, with a
+     *  negative ack that says why, and the authentication is not asked.
      */
+    BOOL cookie_origin_refused = FALSE;
     const char *jwt_in_card = kw_get_str(gobj, kw, "jwt", NULL, 0);
     if(empty_string(jwt_in_card)) {
         const char *http_cookie = gobj_read_str_attr(gobj, "http_cookie");
@@ -1132,10 +1151,26 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
                 const char *end = strpbrk(p, "; ");
                 size_t jwt_len = end ? (size_t)(end - p) : strlen(p);
                 if(jwt_len > 0 && jwt_len < 8192) {
-                    char jwt_buf[8192];
-                    memcpy(jwt_buf, p, jwt_len);
-                    jwt_buf[jwt_len] = '\0';
-                    json_object_set_new(kw, "jwt", json_string(jwt_buf));
+                    if(!cookie_origin_allowed(gobj)) {
+                        gobj_log_warning(gobj, 0,
+                            "function",     "%s", __FUNCTION__,
+                            "msgset",       "%s", MSGSET_AUTH,
+                            "msg",          "%s", "Identity card refused: the Origin of the upgrade is not allowed to use the session cookie",
+                            "origin",       "%.128s", gobj_read_str_attr(gobj, "http_origin"),
+                            "host",         "%.128s", gobj_read_str_attr(gobj, "http_host"),
+                            "allowed_origins", "%j", cookie_allowed_origins(gobj),
+                            "service",      "%s", iev_dst_service,
+                            "peername",     "%s", peername,
+                            "sockname",     "%s", sockname,
+                            NULL
+                        );
+                        cookie_origin_refused = TRUE;
+                    } else {
+                        char jwt_buf[8192];
+                        memcpy(jwt_buf, p, jwt_len);
+                        jwt_buf[jwt_len] = '\0';
+                        json_object_set_new(kw, "jwt", json_string(jwt_buf));
+                    }
                 }
             }
         }
@@ -1145,8 +1180,17 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
      *  WARNING if not a localhost connection the authentication must be required!
      *  See mt_authenticate of c_authz.c
      */
-    KW_INCREF(kw)
-    json_t *jn_resp = gobj_authenticate(gobj_service, kw, gobj);
+    json_t *jn_resp;
+    if(cookie_origin_refused) {
+        jn_resp = json_pack("{s:i, s:s, s:s}",
+            "result", -1,
+            "comment", "Origin not allowed to use the session cookie",
+            "service", iev_dst_service
+        );
+    } else {
+        KW_INCREF(kw)
+        jn_resp = gobj_authenticate(gobj_service, kw, gobj);
+    }
     if(kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED|KW_CREATE)<0) {
         /*
          *  Don't log a warning here — every code path inside
@@ -1680,6 +1724,115 @@ PRIVATE void log_identity_card_refused(
         "kw_size",      "%lu", (unsigned long)size,
         NULL
     );
+}
+
+/***************************************************************************
+ *  The length of the host of "host[:port]" (an IPv6 literal with its
+ *  brackets), or 0 when what follows the host is not a port, or nothing
+ ***************************************************************************/
+PRIVATE size_t host_length(const char *hostport)
+{
+    size_t len;
+    if(*hostport == '[') {
+        const char *end = strchr(hostport, ']');
+        if(!end) {
+            return 0;
+        }
+        len = (size_t)(end - hostport) + 1;
+    } else {
+        len = strcspn(hostport, ":");
+    }
+    const char *port = hostport + len;
+    if(*port) {
+        if(*port != ':') {
+            return 0;
+        }
+        port++;
+        if(!*port || strspn(port, "0123456789") != strlen(port)) {
+            return 0;
+        }
+    }
+    return len;
+}
+
+/***************************************************************************
+ *  The origins that may use the cookie: the list of this gate, or, when it
+ *  is empty, the one of the yuno (a gate is no service, so no global
+ *  setting reaches it, and its tree is often compiled into the yuno).
+ *  Not owned.
+ ***************************************************************************/
+PRIVATE json_t *cookie_allowed_origins(hgobj gobj)
+{
+    json_t *allowed_origins = gobj_read_json_attr(gobj, "allowed_origins");
+    if(json_array_size(allowed_origins) == 0) {
+        hgobj yuno = gobj_yuno();
+        if(yuno && gobj_has_attr(yuno, "allowed_origins")) {
+            allowed_origins = gobj_read_json_attr(yuno, "allowed_origins");
+        }
+    }
+    return allowed_origins;
+}
+
+/***************************************************************************
+ *  May the page that opened this websocket use the cookie of its upgrade?
+ *  The cookie is an ambient credential: the browser sends it whatever page
+ *  opens the websocket, an upgrade has no CORS preflight, and
+ *  SameSite=Strict says same SITE, not same origin, so a page of a sibling
+ *  subdomain would open a session as its visitor.
+ *    - A list of origins (cookie_allowed_origins()): the Origin must be
+ *      exactly one of them, as in C_AUTH_BFF (request_origin_allowed()).
+ *    - No list: the gate serves its own host only, and the Origin must be
+ *      "https://" and the host of the Host of the upgrade, or "http://" and
+ *      it on a connection known not to be TLS (behind a proxy that ends TLS
+ *      the gate cannot tell the scheme of the browser: set the list).
+ *      WIDER than the BFF's rule, which compares the whole Host: here the
+ *      PORT is not compared, because the SPA and its gate are two ports of
+ *      one host name and a cookie is not scoped by port. So a page served
+ *      from another port of this host name can use the cookie; the list
+ *      pins scheme, host and port.
+ *  A missing Origin, "null" (listed or not), two Origin lines (joined by
+ *  the parser) or a Host that is a list is not allowed. The caller logs
+ *  the refusal.
+ ***************************************************************************/
+PRIVATE BOOL cookie_origin_allowed(hgobj gobj)
+{
+    const char *origin = gobj_read_str_attr(gobj, "http_origin");
+    const char *host = gobj_read_str_attr(gobj, "http_host");
+    json_t *allowed_origins = cookie_allowed_origins(gobj);
+
+    if(empty_string(origin) || strcmp(origin, "null") == 0) {
+        return FALSE;
+    }
+
+    if(json_array_size(allowed_origins) > 0) {
+        size_t idx;
+        json_t *jn_allowed;
+        json_array_foreach(allowed_origins, idx, jn_allowed) {
+            const char *allowed = json_string_value(jn_allowed);
+            if(!empty_string(allowed) && strcmp(origin, allowed) == 0) {
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+
+    BOOL plain = gobj_has_bottom_attr(gobj, "use_ssl") &&
+        !gobj_read_bool_attr(gobj, "use_ssl");
+    const char *rest = NULL;
+    if(strncmp(origin, "https://", 8) == 0) {
+        rest = origin + 8;
+    } else if(plain && strncmp(origin, "http://", 7) == 0) {
+        rest = origin + 7;
+    }
+    if(!rest || empty_string(host) || strpbrk(host, ", \t")) {
+        return FALSE;
+    }
+    size_t origin_host_len = host_length(rest);
+    size_t host_len = host_length(host);
+    if(origin_host_len == 0 || origin_host_len != host_len) {
+        return FALSE;
+    }
+    return strncasecmp(rest, host, host_len) == 0? TRUE : FALSE;
 }
 
 /***************************************************************************

@@ -854,6 +854,31 @@ matters only in a yuno with an authz checker (`C_AUTHZ`).
 | `create` and `update` | `import-db` |
 | `delete` and `create` | `delete-node` with `options.ignore_snaps=1`, `remove-snap` |
 
+**A column flagged `hidden` is not read with `read`.** A view answers
+`null` for it (the `credentials` of a user of `treedb_authzs`), and the
+commands keep it so:
+
+| What a caller sends | Answer |
+|---|---|
+| `show_hidden` in the `options` of `node`, `nodes`, `instances`, `children`, `jtree` or `create-node`, without `update` | `-403` *"No permission to 'update' in service '\<service>': the option 'show_hidden' asks for it"*. With `update`, the hidden columns come with their values |
+| a `filter` that reads a hidden column, in `nodes`, `instances`, `children` or `jtree`: its name, a path into it, in a list of filters or in a `__filter__` | `-1` *"\<role^name>: The filter reads a hidden column of topic '\<topic>': '\<key>'"*, and the WARNING *"filter on a hidden column, refused"*. To everybody: a filter matches by equality, so it would say what the view masks. In `children` and `jtree` the filter is matched as paths on each child, hooks included (`` hook`<id>`column `` reads another node), so any segment of a key and any nested key that names a hidden column of any topic of the treedb refuses it |
+| `snap-content topic_name=<topic>` | the hidden columns of each record as `null` |
+| `print-tranger` | the hidden columns as `null` in every node it shows, of any treedb of the tranger. A path that ends in one answers `null`; a path below one, *"path not found"* |
+
+```bash
+nodes topic_name=users options={"show_hidden":true}     # asks `update`; with `read` only: -403
+nodes topic_name=users filter={"credentials":"x"}       # -1, to everybody
+children topic_name=roles node_id=root hook=roles filter={"users`alice`credentials`0`type":"password"}   # -1 too
+print-tranger path=treedbs`treedb_authzs`users`id`alice`credentials     # null
+```
+
+Up to 7.33.0 the option was handed to the view as it came, the filter
+matched, and `snap-content` and `print-tranger` answered the columns as
+stored: `read` read every hidden column. C code is not asked
+(`gobj_get_node()` with `show_hidden` answers them). `export-db` and the
+`EV_TREEDB_NODE_*` events carry views: hidden columns are `null` there.
+Test: `tests/c/c_node_hidden`.
+
 Only `help` and `authzs` ask nothing. `system-schema`, `trace` and the
 `set-link-events` display answered anyone until after 7.24.1. The test walks
 C_NODE's command table (`tests/c/c_node_authz`), so a command added without a
@@ -1006,6 +1031,7 @@ contract.
 | an `update-node` of a node that does not exist, without `create` | *"node not found, update refused (no 'create' option)"* | `Node not found: '<id>' of topic '<topic>'` |
 | an `update-node` with `create_only` of a node that exists | *"node already exists, create_only refused"* | `Node already exists: '<id>' of topic '<topic>'` |
 | `instances` by a `pkey2` that is not a secondary index of the topic (`id` names the primary one) | *"not a pkey2 of the topic, refused"* | `Not a pkey2 of topic '<topic>': '<pkey2>'` |
+| a `filter` that reads a column flagged `hidden` (`nodes`, `instances`; in `children` and `jtree`, by any segment of a path) | *"filter on a hidden column, refused"* | `The filter reads a hidden column of topic '<topic>': '<key>'` |
 | `import-db` of a topic the treedb does not have, records that are not a list, or a record of a wrong shape | the same WARNINGs, one per topic or record | `-1` in every mode: in abort mode the import stops there (`import-db ABORTED: ...`). In `skip` and `overwrite` it goes on with the rest and answers `import-db incomplete: ...`. Each one is counted in `data.failure` and `data.errores` (`topic not found`, `wrong record: ...`) |
 
 What only the treedb can judge -- a field required or of the wrong type, an

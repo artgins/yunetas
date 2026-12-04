@@ -38,6 +38,10 @@
  *               A C_AUTHZ with no users treedb refuses add-jwk and
  *               remove-jwk (up to 7.25.22 any valid JWT could add a key,
  *               which leaked), and answers its list-jwk.
+ *           13. a `filter` of users / accesses / roles that reads a hidden
+ *               column (`credentials`, `jwt_payload`) is refused (-1): it
+ *               matched by equality what the list masks. A filter on
+ *               another column lists, with no hidden value in the answer.
  *
  *          A real C_AUTHZ service is instantiated over a temp tranger store;
  *          a role and an immutable user are seeded via initial_load, and the
@@ -879,6 +883,40 @@ PRIVATE void run_checks(hgobj gobj)
         check_int("cleanup ext_by_root",
             cmd_result(authz, "delete-user",
                 json_pack("{s:s, s:b}", "username", "ext_by_root", "force", 1)), 0);
+    }
+
+    /*
+     *  Case 13: a filter on a hidden column. The list answers `credentials`
+     *  as null, but its filter matched by equality: `users` and `accesses`
+     *  told a caller with `read` what the mask hid, a guess a time.
+     */
+    {
+        int errors_before = s_errors;
+
+        check_int("users with a filter on credentials: refused",
+            cmd_result(authz, "users",
+                json_pack("{s:{s:s}}", "filter", "credentials", "x")), -1);
+        check_int("users with a filter by a path into credentials: refused",
+            cmd_result(authz, "users",
+                json_pack("{s:{s:s}}", "filter", "credentials`0`type", "password")), -1);
+        check_int("accesses with a filter on jwt_payload: refused",
+            cmd_result(authz, "accesses",
+                json_pack("{s:{s:{s:s}}}", "filter", "jwt_payload", "email", "a@example.com")), -1);
+        check_int("...a warning each: a filter of a peer logs no error",
+            s_errors - errors_before, 0);
+        check_int("roles with a filter: listed (no hidden column there)",
+            cmd_result(authz, "roles",
+                json_pack("{s:{s:s}}", "filter", "id", "testrole")), 0);
+
+        json_t *r = gobj_command(authz, "users",
+            json_pack("{s:{s:s}}", "filter", "id", "local_passw_0"), authz);
+        check_int("users with a filter on id: listed",
+            (int)kw_get_int(0, r, "result", -999, 0), 0);
+        json_t *jn_user = json_array_get(json_object_get(r, "data"), 0);
+        check_int("...the user of case 10", jn_user? 1 : 0, 1);
+        check_int("...its credentials masked",
+            json_is_null(json_object_get(jn_user, "credentials"))? 1 : 0, 1);
+        JSON_DECREF(r)
     }
 }
 

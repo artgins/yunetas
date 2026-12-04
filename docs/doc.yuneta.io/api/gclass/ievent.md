@@ -155,6 +155,7 @@ services, and handles WebSocket upgrade.
 | `max_subscriptions` | `integer` | Subscriptions a peer can hold on the channel (default `5000`, `0` no limit). See *What a peer may hold*. |
 | `max_subscription_size` | `integer` | Bytes, as compact json, of the `__filter__`, of the `__global__` and of the routing back (`__md_iev__`) of a peer's subscription, each one (default `16384`, `0` no limit). |
 | `max_pre_session_frame` | `integer` | Bytes of a frame received before the session (default `65536`, `0` no limit). See below. |
+| `allowed_origins` | `list` | The origins (`https://app.example.com`: scheme, host and port, exact) whose websocket may open a session with the `access_token` cookie of its upgrade, for a card with no `jwt`. Default `[]`: the `allowed_origins` of the yuno, and with both empty the gate's own host name. See *The Origin of a cookie*. |
 | `peer_cert` | `dict` | The certificate the client presented to the TLS of its transport (C_TCP's `peer_cert`: `subject`, `cn`, `spki_sha256`, `verified`, ...), `{}` if none (7.30.10+). It goes in the `EV_ON_OPEN` the gate publishes too, for a service that binds an identity to it: the controlcenter pins each node to its agent's key. |
 
 ### Lifecycle of a channel
@@ -778,6 +779,7 @@ log  {"event": "EV_MT_COMMAND", "kw": {"__command__": "set-user-pwd username=bob
 | Empty `src_service` | *"Identity card refused, without yuno service"* |
 | `dst_service` is no service of this yuno | *"Identity card refused, dst_service NOT FOUND in this yuno"*, with `dst_service` |
 | `jwt` present and not a string | *"Identity card refused, its jwt is not a string"* |
+| No `jwt`, an `access_token` cookie in the upgrade, and an `Origin` that is not allowed | *"Identity card refused: the Origin of the upgrade is not allowed to use the session cookie"* (`Auth`), with `origin`, `host` and `allowed_origins`. Answered with a negative `EV_IDENTITY_CARD_ACK`; the channel is dropped at `timeout_idgot` |
 | Any event but the card or `EV_GOODBYE` | *"Event before the identity card, channel closed"*, with `event` |
 | A frame bigger than `max_pre_session_frame` | *"Frame before the identity card too big, channel closed"*, with `size` and `max`. The frame is not parsed, and its bytes are not dumped (unparsed they cannot be masked, and a card carries a jwt) |
 | An event no gclass has as public | *"Frame of an event that is not public, refused"*, with `event` capped to 64 bytes, said by [`iev_create_from_gbuffer()`](#iev_create_from_gbuffer). Up to 7.26.9, the kw was traced raw, the jwt with it |
@@ -802,6 +804,44 @@ raises it:
 A card refused by the authentication is answered with a negative
 `EV_IDENTITY_CARD_ACK`, logged by the authenticator, and the channel is
 dropped at `timeout_idgot` (default 5000 ms).
+
+**The Origin of a cookie.** A card with no `jwt` takes its token from the
+`access_token` cookie of the websocket upgrade (the BFF's, see
+[OAuth2 with a BFF](#bff-proxy-same-host)). A browser sends that cookie
+whatever page opens the websocket, and `SameSite=Strict` says same site, not
+same origin, so the gate takes it only when the `Origin` of the upgrade is
+allowed. With no list, the `Origin` must be the gate's own host: `https://`
+and the host name of the `Host` header, at any port, or `http://` and it on
+a connection that is not TLS. The port is not compared, so a page of another
+port of that host name can use the cookie; a list pins scheme, host and
+port. An SPA on another host name, a gate behind a proxy that does not pass
+the `Host` on, or the dev server (`http://localhost:5173`) with a `wss://`
+gate needs the list. A gate is not a service, so a `global` key does not
+reach it: set the list of the yuno, read by each of its gates with none of
+its own,
+
+```json
+"yuno": {
+    "allowed_origins": ["https://app.example.com"]
+}
+```
+
+or the list of one gate, in its tree:
+
+```json
+{
+    "name": "input-(^^__range__^^)",
+    "gclass": "C_IEVENT_SRV",
+    "kw": {
+        "allowed_origins": ["https://app.example.com"]
+    }
+}
+```
+
+Then the `Origin` must be exactly one of the list. `null` is refused also
+when listed. A card with its `jwt` is not checked: yunos and `ycommand` send
+no cookie. A refused card does not reach the authenticator, and each one is
+one WARNING.
 
 **A card can carry a gbuffer.** Every frame of a peer goes through
 `kw_deserialize()`, so a serialized field the peer writes becomes a real
