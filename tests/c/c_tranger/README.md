@@ -128,6 +128,39 @@ The commands and their answers are documented in
 [`docs/doc.yuneta.io/api/gclass/data.md`](../../../docs/doc.yuneta.io/api/gclass/data.md)
 (`C_TRANGER`, *What a command is handed is the caller's data*).
 
+`test_c_tranger_command_records` is a `C_TRANGER` with
+`max_command_records=5`, over a topic of 13 records in three keys (4, 4, 5):
+
+- `get-page` of a peer with `limit=6` (and with no `limit`, 100) is refused
+  before anything is read, with a WARNING; `limit=5` is a page, and the total
+  and the pages it answers page the rest. A page of C code is not bounded.
+- A one-shot `open-list` of a peer that matches 4 or 5 records is answered;
+  one that matches more (the whole topic, two keys with `only_md`) is refused
+  with no data and a WARNING, and leaves no iterator open; narrowed
+  (`from_rowid=-2`) it is answered.
+- The history of a live list of a peer is bounded the same way, and a refused
+  list leaves no feed in the topic.
+- A live list that reaches the maximum with its appends keeps no records
+  from then on, said ONCE; an answer already given keeps its records;
+  `get-list-data` is refused, and every append is still published.
+- The same lists of C code hold every record.
+
+`test_c_tranger_feed_ids` is the id of a PEER's feed, on a replica (a
+`C_TRANGER` service of the same store, `master=0`, no loop) and on the
+master (the yuno):
+
+- A peer's `open-rt`, and its live `open-list`, are the tranger's behind the
+  prefix of the service (`tranger-<service>-<id>` here, with no yuno role),
+  and not under the id the peer gave. A feed that C code opens afterwards
+  with that very id (the id of a treedb's feed) is opened: before, the
+  peer's held it.
+- The peer reads and closes its handles by its own id, the same id twice is
+  *"already open"*, and the `rt_id` of `EV_TRANGER_RECORD_ADDED` is the id
+  it gave, for a feed and for a live list.
+- A peer's id of `NAME_MAX` bytes does not fit behind the prefix: refused
+  with a WARNING, nothing opened; one that just fits is opened. The same id
+  from C code is used as it is.
+
 ## Run
 
 ```bash

@@ -1222,9 +1222,38 @@ tranger2_open_rt_disk(tranger, "raw_events", "", NULL, cb, "../x", "", NULL);   
 in use by a live feed of the topic is refused whatever the `creator`, with a
 warning: *"rt disk id already in use by another creator, refused"*, or *"rt
 disk id already in use by the same creator, refused"*. A second feed used to
-take the first one's directory over, and its close removed it. The guard is
-**per process**: it reads the feeds of this tranger, so two processes that
-follow one store with the same id still take each other's directory.
+take the first one's directory over, and its close removed it.
+
+**And one id, one feed, across the followers of the store.** That guard reads
+the feeds of this tranger; the feed of another process, or of another
+tranger of this one, is not among them. So a feed opened with a loop holds a
+**lock on its directory** (`flock()`, as the master holds the store's) until
+it is closed or its process ends, and a directory is deleted only by who has
+its lock:
+
+- locked by another follower: the id is in use. The open answers NULL with a
+  warning, *"rt disk id already in use by another follower of the store,
+  refused"*, and nothing is touched;
+- not locked: its owner is gone (a process that died without closing it), or
+  it is a process older than this lock. The directory is deleted and made
+  again, as it always was, and locked;
+- a directory that cannot be taken under its lock (it cannot be opened or
+  made, `flock()` fails otherwise) is an ERROR, *"Cannot take the directory
+  of the rt_disk feed under its lock: feed not opened"*, and NULL.
+
+The lock is on the directory itself: no file is added to what the master and
+the feed read there. Up to 7.33.0 the directory was deleted whoever had it:
+the second follower took it, its close removed it, and the first feed heard
+nothing more, with no log. A feed opened with no loop makes no directory and
+takes no lock.
+
+```C
+/* two followers of one store, in two processes or in one */
+tranger2_open_rt_disk(replica_b, "users", "", 0, cb, "history", "", 0);   // OK, disks/history/ is its own
+tranger2_open_rt_disk(replica_a, "users", "", 0, cb, "history", "", 0);   // refused: in use by another follower
+/* replica_b closes its feed, or its process ends */
+tranger2_open_rt_disk(replica_a, "users", "", 0, cb, "history", "", 0);   // OK
+```
 
 ```C
 tranger2_open_rt_disk(tranger, "users", "", 0, cb, "gui-42", "gui", 0);       // OK
@@ -3340,6 +3369,20 @@ Returns a JSON object representing the real-time disk iterator. The caller does 
 **Notes**
 
 This function is used when monitoring real-time changes in a topic via disk events. The iterator remains active until explicitly closed using [`tranger2_close_rt_disk()`](<#tranger2_close_rt_disk>).
+
+With a loop, the feed makes its directory, `<topic>/disks/<rt_id>/`, and holds
+a lock on it until it is closed or its process ends. An `rt_id` that another
+follower of the store has (another process, or another tranger of this one) is
+refused: `NULL`, and a warning. See *One id, one feed* in
+[the rule of names](#timeranger2-topic-name-rule).
+
+```C
+json_t *feed = tranger2_open_rt_disk(replica, "users", "", NULL, cb, "history", "", NULL);
+if(!feed) {
+    // Error already logged: a bad id, or an id in use ("rt disk id already in use ...")
+    return -1;
+}
+```
 
 The rowid the callback receives is the key's **global `g_rowid`** — the one that
 never resets — not the row's position inside the `.md2` file it lives in (that

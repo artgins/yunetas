@@ -1570,9 +1570,25 @@ PUBLIC json_t *tranger2_get_rt_mem_by_id( // Silence inside. Check out.
     tranger2_close_rt_disk()). NULL if the topic is missing, the callback is NULL,
     a time bound of match_cond is a text that is no date (a warning, see
     `Iterator match_cond`), `rt_id` is refused (empty, a path metacharacter, longer than NAME_MAX: a
-    warning), or a feed of this tranger already uses the id, whatever its
-    creator (a warning). The guard is per process: two processes that follow
-    one store with the same id still take each other's disks/<id>/ directory.
+    warning), or a feed already uses the id (a warning): one of this tranger,
+    whatever its creator, or one of ANOTHER follower of the store -- another
+    process, or another tranger of this one. With a loop the feed makes its
+    directory, disks/<id>/, and holds a lock on it (flock()) until it is
+    closed or its process ends: the directory of a feed that is alive is
+    never taken, and the one a dead process left is deleted and made again.
+    A directory that cannot be taken under its lock is an error, and NULL.
+    (Up to 7.33.0 the guard was per process: two processes that followed one
+    store with the same id took each other's directory, and the first one
+    heard nothing more, with no log.)
+
+    Example, two followers of one store that ask for the same id:
+
+        json_t *feed = tranger2_open_rt_disk(
+            replica_b, "devices", "", NULL, my_callback, "history", "", NULL
+        );  // the feed, disks/history/ is its own
+        json_t *other = tranger2_open_rt_disk(
+            replica_a, "devices", "", NULL, my_callback, "history", "", NULL
+        );  // NULL: "rt disk id already in use by another follower of the store, refused"
 */
 PUBLIC json_t *tranger2_open_rt_disk(
     json_t *tranger,

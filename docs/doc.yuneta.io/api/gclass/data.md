@@ -46,6 +46,65 @@ its config of the service:
 }
 ```
 
+(c-tranger-max-command-records)=
+**`max_command_records`** (`integer`, `SDF_RD`, default `0`, no limit) is the
+maximum of records that ONE command of a peer makes the tranger read. A
+command runs whole inside the loop of the yuno, and every record it reads is
+a json held until the answer is sent. Measured on 7.33.0, records of 170
+bytes in 10 keys, one command of a peer with `read`:
+
+| Records | `open-list return_data=1` | `get-page limit=<all>` | live `open-list` |
+|---|---|---|---|
+| 10,000 | 0.04 s, 22 MB | 0.05 s, 24 MB | 0.04 s, 22 MB kept |
+| 100,000 | 0.37 s, 222 MB | 0.43 s, 248 MB | 0.39 s, 222 MB kept |
+| 1,000,000 | 4.2 s, 2.2 GB | 4.8 s, 2.5 GB | 4.0 s, 2.2 GB kept |
+
+For that time the yuno answers nobody, and the memory of a live list is kept
+until it is closed. With the maximum set, a command of a peer (a kw with
+`__username__`: a session of `C_IEVENT_SRV`, or a `command-yuno` relayed by
+the agent) is bounded:
+
+| Command | Above the maximum |
+|---|---|
+| `get-page` | A `limit` above it is refused, before anything is counted or read: `-1` *"limit 6 is above max_command_records (5): ask for pages of at most that many records"*, and a WARNING, *"page of more records than max_command_records, refused"*. It is not cut down to the maximum: a client that computes its next `from_rowid` with the limit it asked would skip the rows that were not sent. The default `limit` (100) is a limit too. |
+| `open-list`, one-shot (`return_data=1`) | Refused when MORE records match: `-1` *"list '\<id>' matches more than max_command_records (5) records of topic '\<topic>': narrow it (key, from_rowid/to_rowid, from_t/to_t), or page it with open-iterator and get-page"*, with no data, and a WARNING, *"list of more records than max_command_records, refused"*. The read stops one record past the maximum, and no other key is opened. A list is whole or it is not answered. |
+| `open-list`, live | The same for its history: the list is closed again and refused. Then, when its APPENDS take it to the maximum, it stops keeping records and drops the ones it kept, with ONE WARNING, *"live list past max_command_records: its records are no longer kept, its appends are still published"*; `get-list-data` answers `-1` *"list '\<id>' keeps no records: its appends took it past max_command_records (5). ..."* from then on, and every `EV_TRANGER_RECORD_ADDED` is still published. |
+
+A command of C code of the yuno (no `__username__`) is not bounded.
+**Nothing changes until a deployment sets it**: with the default, `0`, a
+peer reads without bound, as in every release up to 7.33.0. A yuno whose
+tranger a SPA or an operator reads sets it in the config of the service:
+
+```json
+"kw": {
+    "path": "/yuneta/store/raw_events/myapp",
+    "max_command_records": 10000
+}
+```
+
+10000 is 20 times the largest page `gui_treedb` asks for (its page sizes are
+50, 100, 200 and 500 records; its one `open-list return_data=1` reads the
+`__snaps__` of a treedb), and by the table above about 0.05 s and 25 MB a
+command for records of that size: the memory grows with the size of the
+records, so a store of big records wants a lower one.
+
+```bash
+# max_command_records 5; topic 'pp' holds 13 records in the keys A (4), B (4) and C (5)
+command-yuno id=<id> service=<tranger> command=open-iterator iterator_id=it1 topic_name=pp rkey=.*
+command-yuno id=<id> service=<tranger> command=get-page iterator_id=it1 from_rowid=1 limit=6
+# -> -1 <role^name>: limit 6 is above max_command_records (5): ask for pages of at most that many records
+command-yuno id=<id> service=<tranger> command=get-page iterator_id=it1 from_rowid=1 limit=5
+# -> 0 {"total_rows": 13, "pages": 3, "data": [5 records]}    (then from_rowid=6, from_rowid=11)
+command-yuno id=<id> service=<tranger> command=open-list list_id=x topic_name=pp return_data=1
+# -> -1 <role^name>: list 'x' matches more than max_command_records (5) records of topic 'pp': narrow it (key, from_rowid/to_rowid, from_t/to_t), or page it with open-iterator and get-page
+command-yuno id=<id> service=<tranger> command=open-list list_id=x topic_name=pp key=C return_data=1
+# -> 0 <role^name>: List loaded: 'x', 5 records
+```
+
+What it does not bound: `list-keys` with `limit=0` answers every key of the
+topic (a row per key, no record is read), and a filtered `open-iterator`
+indexes its key at the open (measured: 0.06 s and 4 MB for a million rows).
+
 ### Commands
 
 | Command | Description |
@@ -92,6 +151,44 @@ gobj_subscribe_event(gobj_remote_tranger, "EV_TRANGER_RECORD_ADDED", {
     __filter__: {rt_id: "rt1"}
 }, gobj);
 ```
+
+(c-tranger-peer-feed-ids)=
+**The id a peer gives a feed is not the name of its directory.** A replica
+(`master` false) follows the appends through the disk: each feed is a
+directory of the store, `<topic>/disks/<id>/`, beside the feeds of every
+other process that follows the store -- the ones of a treedb among them,
+whose ids are made of its names (`treedb-<role>^<name>-<gclass>-<gobj>-...`).
+The `rt_id` of `open-rt` and the `list_id` of a live `open-list` that a PEER
+gives (a kw with `__username__`) go behind a prefix that the peer does not
+choose, `tranger-<role>^<name>-<service>-` (`tranger-<role>-<service>-` for
+a yuno with no name), so they name no feed but the ones of this service's
+peers:
+
+```bash
+# yuno gate^edge, service 'tranger', a replica
+command-yuno id=<id> service=tranger command=open-rt rt_id=rt1 topic_name=pp key=1
+# -> 0 <role^name>: Realtime feed opened: 'rt1'
+#    its directory: <store>/pp/disks/tranger-gate^edge-tranger-rt1/
+```
+
+The peer sees only its own id: in the answers, in `close-rt`, `close-list`
+and `get-list-data`, and in the `rt_id` of `EV_TRANGER_RECORD_ADDED`
+(`__filter__: {rt_id: "rt1"}` goes on working). `print-tranger` shows the
+feed under the whole name. The whole name is one directory entry: an id
+that does not fit behind the prefix is refused, `-1` *"rt_id too long: with
+the prefix of this service it is longer than 255 bytes"* (`list_id too long:
+...` for a list), with a WARNING, *"feed id of a peer too long behind the
+prefix of the service, refused"*. The rule is the same on a master, whose
+feeds have no directory. The id that C code of the yuno gives is used as it
+is.
+
+Up to 7.33.0 the peer's id WAS the name of the directory. A peer with `read`
+on a replica that opened a feed with the id of the feed of ANOTHER process
+took its directory, and that process heard nothing more, with no log
+(timeranger2 refuses that for every caller now, see *One id, one feed* in
+[its rule of names](#timeranger2-topic-name-rule)); and with the id of a feed that was not open
+yet (a yuno that was restarting), the peer's feed held the name and its owner
+could not open it.
 
 **A handle is its opener's: the channel it was opened by, and the user.** The
 feeds, iterators and live lists that a remote session opens are that
@@ -309,6 +406,7 @@ a character.
 | the load of a LIVE `open-list` that passes 2 s judging the keys of the topic. Every key is judged first, and the clock is read before each key and before each position of a key judged position by position. Then the history of the keys chosen is read, and its time does not count: a cheap `rkey` over a big topic loads. So the refusal comes before a record is read: at 2 s and the longest key, worst measured 2.001 s for a peer's list and 2.12 s for one of C code | `open-list` | *"rkey regex too costly, refused"* (timeranger2), with the keys judged and the keys of the topic | `cannot open list '<list_id>' on topic '<topic>': rkey regex too costly: it reached the time of the load (RKEY_LOAD_BUDGET_MS)` |
 | an `rkey` that PCRE2 does not compile, in a LIVE `open-list` (no `return_data`): timeranger2 compiles it when it opens the list | `open-list` | *"Bad rkey regex"*, by timeranger2: a WARNING for every caller, C code too | `cannot open list '<list_id>' on topic '<topic>': Bad rkey regex '<rkey>' at <offset>: <error>` |
 | an `rt_id` longer than `NAME_MAX` | `open-rt` | *"rt_id too long"* | `rt_id longer than 255 bytes` |
+| FROM A PEER ONLY: an `rt_id`, or the `list_id` of a live list, that does not fit in a directory entry behind the prefix of the service ([above](#c-tranger-peer-feed-ids)) | `open-rt`, `open-list` | *"feed id of a peer too long behind the prefix of the service, refused"* | `rt_id too long: with the prefix of this service it is longer than 255 bytes` |
 | a system topic | `delete-topic` | *"system topic, delete refused"* | `'<topic>' is a system topic, it cannot be deleted` |
 | a topic of a wrong shape (below) | `create-topic` | *"topic of a wrong shape, create refused"*, with `why` | `cannot create topic '<topic>': <why>` |
 | a record that is not a json object (or its json text) | `add-record` | *"record of a wrong shape, refused"* | `What record? It must be a dict with the pkey of topic '<topic>'` |
