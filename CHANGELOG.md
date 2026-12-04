@@ -238,6 +238,52 @@
       record says nothing any more, nor does a record with an invalid
       priority.
       Test: `test_logcenter_refused_records`.
+    - **The snaps of a treedb are written by its snap commands only.** A
+      row of `__snaps__` is the state of the treedb, not data: its id IS
+      the tag of the records the snap froze (16 bits), and its `active`
+      says which records the next open loads. The node commands of `C_NODE`
+      wrote it as any other topic, so a peer with `create` alone on a
+      treedb could send `create-node topic_name=__snaps__
+      record={"id":"4242","name":"x","date":"x","active":true}`: no record
+      carries the tag 4242, and at the next start every topic of the treedb
+      was empty, with `shoot-snap` refused. With the id `"70000"` the
+      counter of the snap ids was raised for good, and every later
+      `shoot-snap` (the one of `yunetas upgrade-yunos` too) ended in the
+      critical *"rowid for tag too big"*: the end of the yuno with
+      `on_critical_error` 2. And `delete-node` erased a snap, the active
+      one included, with `delete` alone. Now:
+        - `create-node`, `update-node` and `import-db` on `__snaps__` answer
+          `-1` *"\<role^name>: Topic '__snaps__' is written by the snap
+          commands only (shoot-snap, activate-snap, deactivate-snap,
+          remove-snap)"*, with the WARNING *"__snaps__ is written by the
+          snap commands only, refused"*. `import-db` counts it in
+          `errores` and, in the default mode, stops there; `export-db`
+          never wrote the topic.
+        - `delete-node topic_name=__snaps__ record={"id":"<snap id>"}`
+          stays (it removes a snap by its id, where `remove-snap` takes its
+          name) and asks what `remove-snap` asks: `create` besides
+          `delete`, and a snap that is active, or that the treedb is loaded
+          from, is refused, *"cannot delete snap '\<name>': it is active,
+          deactivate it first"*. **BREAKING** for a role that removed snaps
+          this way with `delete` alone: `-403`.
+        - `treedb_shoot_snap()` asks whether an id is left BEFORE it writes
+          anything: with the ids spent (65534 handed out) it answers `-1`
+          with the ERROR *"Cannot shoot a snap: the ids of __snaps__ are
+          spent, a snap id is a tag of 16 bits and is never reused"*,
+          creates no row and does not raise the counter. It created the
+          row, raised the counter and logged the critical, at every shot.
+
+      A C caller is not asked: `gobj_create_node()`, `gobj_update_node()`
+      and `gobj_delete_node()` write `__snaps__` as before (the tests of
+      `C_TREEDB` delete a snapshot of the schemas that way). `__graphs__`,
+      `__icons__` and the topics of `__system__` are written by the GUIs
+      through these commands, and are not touched. A store that already
+      holds such a row: an `active` one is undone with `deactivate-snap`
+      and a restart (the records come back), and then removed with
+      `remove-snap` or `delete-node`; removing a row with an id past 65534
+      gives the ids back, unless a `shoot-snap` of 7.33.0 or before was
+      tried meanwhile: that one wrote the counter, `last_rowid_id` in
+      `__snaps__/topic_var.json`, and its rows. Test: `test_c_node_snaps`.
 
 ## v7.33.0 (2026-12-03)
 

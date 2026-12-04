@@ -7742,9 +7742,13 @@ PRIVATE BOOL inherit_links(
  *  the counter across: seeded again from the ids alive, it would hand out
  *  the deleted highest one.
  *
+ *  last_rowid_id() is the last id handed out, and writes nothing
+ *  (treedb_shoot_snap() asks it before it creates the row of a snap);
+ *  get_next_rowid_id() hands out the next one.
+ *
  *  Return the id, 0 on error.
  ***************************************************************************/
-PRIVATE json_int_t get_next_rowid_id(
+PRIVATE json_int_t last_rowid_id(
     hgobj gobj,
     json_t *tranger,
     const char *topic_name
@@ -7770,6 +7774,20 @@ PRIVATE json_int_t get_next_rowid_id(
             last = (json_int_t)n;
         }
     }
+
+    return last;
+}
+
+/***************************************************************************
+ *  See last_rowid_id()
+ ***************************************************************************/
+PRIVATE json_int_t get_next_rowid_id(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_name
+)
+{
+    json_int_t last = last_rowid_id(gobj, tranger, topic_name);
 
     last++;
     if(tranger2_write_topic_var(
@@ -20953,6 +20971,30 @@ PUBLIC int treedb_shoot_snap( // tag the current tree db
             NULL
         );
         gobj_log_set_last_message("%s", temp);
+        return -1;
+    }
+
+    /*
+     *  The id of the new snap is its tag: the 16 bits of user_flag of each
+     *  record, where 0 is "no snap" and 0xFFFF is refused below. An id is
+     *  never reused, so a topic that handed out 0xFFFE cannot take one snap
+     *  more, and it is asked BEFORE anything is written: the row was
+     *  created, the counter raised, and the shot ended in the critical
+     *  below (the end of the yuno with on_critical_error 2), at every
+     *  shot.
+     */
+    if(last_rowid_id(gobj, tranger, "__snaps__") >= 0xFFFE) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Cannot shoot a snap: the ids of __snaps__ are spent, "
+                                  "a snap id is a tag of 16 bits and is never reused",
+            "treedb_name",  "%s", treedb_name,
+            "snap",         "%s", snap_name,
+            "last_id",      "%lld", (long long)last_rowid_id(gobj, tranger, "__snaps__"),
+            NULL
+        );
+        gobj_log_set_last_message("Cannot shoot a snap: the ids of __snaps__ are spent");
         return -1;
     }
 
