@@ -130,7 +130,7 @@ PRIVATE int test_move_unreadable(void)
     tr2q_load(trq);
     tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);             // in flight
     q2_msg_t *queued = tr2q_append(trq, 946684802, tr2q_kw(2, 946684802), 0);  // queued
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     result += expect_int("move: in flight after the appends", (json_int_t)tr2q_inflight_size(trq), 1);
     result += expect_int("move: queued after the appends", (json_int_t)tr2q_queued_size(trq), 1);
@@ -181,7 +181,7 @@ PRIVATE int test_backup_with_queued(void)
     q2_msg_t *inflight = tr2q_append(trq, 946684801, tr2q_kw(1, 946684801), 0);
     q2_msg_t *queued = tr2q_append(trq, 946684802, tr2q_kw(2, 946684802), 0);
     tr2q_unload_msg(inflight, 0);   // done: nothing in flight, one queued
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     result += expect_int("backup: in flight", (json_int_t)tr2q_inflight_size(trq), 0);
     result += expect_int("backup: queued", (json_int_t)tr2q_queued_size(trq), 1);
@@ -234,7 +234,7 @@ PRIVATE int test_disk_gbuffer_key(void)
         md2_record_ex_t md = {0};
         tranger2_append_record(tranger, topic_name, 946684800 + mid, TR2Q_MSG_PENDING, &md, row);
     }
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*
      *  Loaded: one in flight (its row kept), one queued (its row released).
@@ -380,5 +380,5 @@ int main(int argc, char *argv[])
     if(result<0) {
         printf("<-- %sTEST FAILED%s: %s\n", On_Red BWhite, Color_Off, APP);
     }
-    return result<0?-1:0;
+    return test_exit_code(result);
 }

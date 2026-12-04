@@ -52,6 +52,40 @@ WARNING: {..., "function": "yev_loop_create", "msg": "io_uring_queue_init_params
 
 ---
 
+(discard_expected_results)=
+## `discard_expected_results()`
+
+`discard_expected_results()` frees the logs captured since the last `set_expected_results()` and the expected JSONs, with no verdict. It is for the setup of a case, whose logs are not what is tested.
+
+```C
+void discard_expected_results(void);
+```
+
+**Parameters**
+
+None.
+
+**Returns**
+
+Nothing. It counts no failure (see [`test_exit_code()`](#test_exit_code)).
+
+**Notes**
+
+Up to 7.33.0 a setup threw its logs away with a `test_json(NULL)` whose answer nobody read. A failed [`test_json()`](#test_json) now counts for the verdict of the process, so a setup says it with this function:
+
+```C
+set_expected_results("trq: setup", NULL, NULL, NULL, 0);
+json_t *tranger = startup();
+tr_queue_t *trq = trq_open(tranger, topic_name, "tm", 0, 1);
+discard_expected_results();     // the setup logs are not what is tested
+
+set_expected_results("trq: the backup fails", expected_backup_failure(), NULL, NULL, 1);
+int ret = trq_check_backup(trq);
+result += test_json(NULL);
+```
+
+---
+
 (raise_open_files_limit)=
 ## [`raise_open_files_limit()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/gobj-c/src/testing.c#L372)
 
@@ -231,6 +265,93 @@ This function internally retrieves the directory's permission mode and compares 
 
 ---
 
+(test_exit_code)=
+## `test_exit_code()`
+
+`test_exit_code()` gives the verdict of the test PROCESS, for the `return` of `main()`.
+
+```C
+int test_exit_code(
+    int result
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `result` | `int` | What the main added up: `0`, or `-1` for each check that failed. |
+
+**Returns**
+
+Returns `0` only if `result` is `0` AND no [`test_json()`](#test_json), [`test_json_file()`](#test_json_file) or [`test_list()`](#test_list) has failed in this process ([`test_failures()`](#test_failures) is `0`). Otherwise returns `-1`.
+
+**Notes**
+
+Every test main ends with it:
+
+```C
+int result = 0;
+
+int main(int argc, char *argv[])
+{
+    ...
+    result += yuneta_entry_point(...);      // cleaning() does: result += test_json(NULL);
+
+    if(get_cur_system_memory()!=0) {
+        print_track_mem();
+        result += -1;
+    }
+    return test_exit_code(result);
+}
+```
+
+Up to 7.33.0 the mains ended with `return result<0? -1 : 0`, and the verdict was a sum. A sum cancels: in `test_logcenter_bad_priority` an out-of-bounds write of the code under test added 1 to `result`, the failed `test_json(NULL)` added -1, and the failed test exited 0. So:
+
+- a `result` above 0 is a failure (no check adds a positive number), printed as *"TEST FAILED: result 1, and no check adds a positive number"*;
+- a failed check of `testing.c` fails the process also when `result` is 0, printed as *"TEST FAILED: 1 failed check(s) of testing.c, and result 0"*.
+
+Only `test_json()`, `test_json_file()` and `test_list()` are counted. A failure a test adds by hand (`result += -1`, its own check helpers) still reaches the verdict through `result` alone: a +1 written on `result` fails the test by itself, but one that meets a hand-added -1 still gives 0.
+
+It flushes `stdout`, so a forked child, whose `_exit()` flushes nothing, ends with:
+
+```C
+_exit(test_exit_code(result) < 0? 1 : 0);
+```
+
+A [`test_json()`](#test_json) that is EXPECTED to fail cannot be written any more: the process fails. Logs that are not what is tested are thrown away with [`discard_expected_results()`](#discard_expected_results).
+
+---
+
+(test_failures)=
+## `test_failures()`
+
+`test_failures()` returns how many [`test_json()`](#test_json), [`test_json_file()`](#test_json_file) and [`test_list()`](#test_list) have failed in this process. The count never goes down, and a child made with `fork()` starts with the count of its parent.
+
+```C
+int test_failures(void);
+```
+
+**Parameters**
+
+None.
+
+**Returns**
+
+The number of failed checks, `0` if none.
+
+**Notes**
+
+[`test_exit_code()`](#test_exit_code) reads it. A test can read it to say how many checks failed:
+
+```C
+if(test_failures() != 0) {
+    printf("%d check(s) of testing.c failed\n", test_failures());
+}
+```
+
+---
+
 (test_file_permission_and_size)=
 ## [`test_file_permission_and_size()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/gobj-c/src/testing.c#L353)
 
@@ -282,6 +403,7 @@ int test_json(
 **Returns**
 
 Returns `0` if the JSON object matches the expected JSON and all expected log messages are consumed. Returns `-1` if there is a mismatch or unexpected log messages are found.
+A `-1` is also counted for the verdict of the process: see [`test_exit_code()`](#test_exit_code). To throw the captured logs away with no verdict, use [`discard_expected_results()`](#discard_expected_results).
 
 **Notes**
 
@@ -323,6 +445,7 @@ int test_json_file(
 **Returns**
 
 Returns `0` if the JSON content matches the expected structure and logs are as expected, otherwise returns `-1`.
+A `-1` is also counted for the verdict of the process: see [`test_exit_code()`](#test_exit_code).
 
 **Notes**
 
@@ -358,6 +481,7 @@ int test_list(
 **Returns**
 
 Returns `0` if all elements match. Returns a negative value (accumulated `-1` per mismatch) if the array sizes differ or if any key in an expected object does not match the corresponding value in `found`.
+A negative answer is also counted for the verdict of the process: see [`test_exit_code()`](#test_exit_code).
 
 **Notes**
 

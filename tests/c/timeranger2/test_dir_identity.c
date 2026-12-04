@@ -143,5 +143,5 @@ int main(int argc, char *argv[])
     }
 
     printf("%s: %s\n", "test_dir_identity", result == 0? "PASS" : "FAIL");
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

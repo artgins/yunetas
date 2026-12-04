@@ -206,5 +206,5 @@ int main(int argc, char *argv[])
     if(result < 0) {
         printf("{\"bench\": \"%s\", \"result\": \"FAILED\"}\n", APP_NAME);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

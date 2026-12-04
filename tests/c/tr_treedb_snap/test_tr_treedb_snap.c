@@ -631,7 +631,7 @@ PRIVATE int phase_activation_that_cannot_save(const char *path_root)
         "on_critical_error", LOG_OPT_TRACE_STACK), 0);
     helper_quote2doublequote(schema_sample);
     treedb_open_db(tranger, treedb_name, legalstring2json(schema_sample, TRUE), 0);
-    test_json(NULL);    // the setup logs are the other phases'
+    discard_expected_results();    // the setup logs are the other phases'
 
     set_expected_results(test, NULL, NULL, NULL, 1);
     if(treedb_shoot_snap(tranger, treedb_name, "snap_old", "") < 0 ||
@@ -1022,7 +1022,7 @@ int main(int argc, char *argv[])
     } else {
         printf("%sTEST PASSED%s\n", On_Green BWhite, Color_Off);
     }
-    return result < 0 ? -1 : 0;
+    return test_exit_code(result);
 }
 
 /***************************************************************************

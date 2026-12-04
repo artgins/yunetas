@@ -163,7 +163,7 @@ PRIVATE int build_store(void)
     append(tranger, "A", 2, 5);
     append(tranger, "B", 0, 1);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return 0;
 }
 
@@ -235,7 +235,7 @@ PRIVATE int test_fault(const char *case_name, fault_t fault_, const char *msg, c
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -334,5 +334,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

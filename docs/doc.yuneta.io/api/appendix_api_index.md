@@ -1321,7 +1321,7 @@ it by hand, run the script.
 
 3. [**`build_stats_response`**](parsers/stats_parser.md#build_stats_response) — `PUBLIC json_t *build_stats_response( hgobj gobj, json_int_t result, json_t *jn_comment, json_t *jn_schema, json_t *jn_data )`
 
-### `testing.h` — 11 functions
+### `testing.h` — 14 functions
 
 **Source:** `kernel/c/gobj-c/src/testing.h`
 
@@ -1335,19 +1335,25 @@ it by hand, run the script.
 
 5. [**`test_json`**](testing/testing.md#test_json) — `PUBLIC int test_json( json_t *jn_found )`
 
-6. [**`test_directory_permission`**](testing/testing.md#test_directory_permission) — `PUBLIC int test_directory_permission(const char *path, mode_t permission)`
+6. [**`discard_expected_results`**](testing/testing.md#discard_expected_results) — `PUBLIC void discard_expected_results(void)`
 
-7. [**`test_file_permission_and_size`**](testing/testing.md#test_file_permission_and_size) — `PUBLIC int test_file_permission_and_size(const char *path, mode_t permission, off_t size)`
+7. [**`test_exit_code`**](testing/testing.md#test_exit_code) — `PUBLIC int test_exit_code(int result)`
 
-8. [**`raise_open_files_limit`**](testing/testing.md#raise_open_files_limit) — `PUBLIC int raise_open_files_limit(void)`
+8. [**`test_failures`**](testing/testing.md#test_failures) — `PUBLIC int test_failures(void)`
 
-9. [**`test_list`**](testing/testing.md#test_list) — `PUBLIC int test_list(json_t *found, json_t *expected, const char *msg, ...) JANSSON_ATTRS((format(printf, 3, 4)))`
+9. [**`test_directory_permission`**](testing/testing.md#test_directory_permission) — `PUBLIC int test_directory_permission(const char *path, mode_t permission)`
 
-10. [**`set_measure_times`**](yev_loop/yev_loop.md#set_measure_times) — `PUBLIC void set_measure_times(int types)`
+10. [**`test_file_permission_and_size`**](testing/testing.md#test_file_permission_and_size) — `PUBLIC int test_file_permission_and_size(const char *path, mode_t permission, off_t size)`
 
-11. [**`get_measure_times`**](yev_loop/yev_loop.md#get_measure_times) — `PUBLIC int get_measure_times(void)`
+11. [**`raise_open_files_limit`**](testing/testing.md#raise_open_files_limit) — `PUBLIC int raise_open_files_limit(void)`
 
-**Total: 638 functions**
+12. [**`test_list`**](testing/testing.md#test_list) — `PUBLIC int test_list(json_t *found, json_t *expected, const char *msg, ...) JANSSON_ATTRS((format(printf, 3, 4)))`
+
+13. [**`set_measure_times`**](yev_loop/yev_loop.md#set_measure_times) — `PUBLIC void set_measure_times(int types)`
+
+14. [**`get_measure_times`**](yev_loop/yev_loop.md#get_measure_times) — `PUBLIC int get_measure_times(void)`
+
+**Total: 641 functions**
 
 ## libjwt (JWT Authentication)
 
@@ -2462,7 +2468,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1073 functions** sorted alphabetically with their source header.
+All **1076 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -2533,6 +2539,7 @@ All **1073 functions** sorted alphabetically with their source header.
 | [**`delete_right_char`**](helpers/string_helper.md#delete_right_char) | `helpers.h` | gobj-c (Core Framework) |
 | [**`dir_array_free`**](helpers/directory_walk.md#dir_array_free) | `helpers.h` | gobj-c (Core Framework) |
 | [**`dir_array_sort`**](helpers/directory_walk.md#dir_array_sort) | `helpers.h` | gobj-c (Core Framework) |
+| [**`discard_expected_results`**](testing/testing.md#discard_expected_results) | `testing.h` | gobj-c (Core Framework) |
 | [**`dl_add`**](helpers/dl.md#dl_add) | `dl_list.h` | gobj-c (Core Framework) |
 | [**`dl_delete`**](helpers/dl.md#dl_delete) | `dl_list.h` | gobj-c (Core Framework) |
 | [**`dl_delete_item`**](helpers/dl.md#dl_delete_item) | `dl_list.h` | gobj-c (Core Framework) |
@@ -3278,6 +3285,8 @@ All **1073 functions** sorted alphabetically with their source header.
 | [**`tdump`**](helpers/backtrace.md#tdump) | `helpers.h` | gobj-c (Core Framework) |
 | [**`tdump2json`**](helpers/backtrace.md#tdump2json) | `helpers.h` | gobj-c (Core Framework) |
 | [**`test_directory_permission`**](testing/testing.md#test_directory_permission) | `testing.h` | gobj-c (Core Framework) |
+| [**`test_exit_code`**](testing/testing.md#test_exit_code) | `testing.h` | gobj-c (Core Framework) |
+| [**`test_failures`**](testing/testing.md#test_failures) | `testing.h` | gobj-c (Core Framework) |
 | [**`test_file_permission_and_size`**](testing/testing.md#test_file_permission_and_size) | `testing.h` | gobj-c (Core Framework) |
 | [**`test_json`**](testing/testing.md#test_json) | `testing.h` | gobj-c (Core Framework) |
 | [**`test_json_file`**](testing/testing.md#test_json_file) | `testing.h` | gobj-c (Core Framework) |

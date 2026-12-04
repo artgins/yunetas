@@ -258,6 +258,22 @@ fuzz of 200,000 mutated objects. For a longer fuzz, run it by hand:
 `test_json_scan <iterations> [seed]`. The one difference allowed is a raw NUL
 byte after a number or a literal: `json_loadb()` skips it, the scan refuses it.
 
+`test_exit_code` covers the verdict of a test process
+(`kernel/c/gobj-c/src/testing.c`): `test_exit_code(result)` answers 0 only
+with `result` 0 and no failed `test_json()`, `test_json_file()` or
+`test_list()` in the process. A `result` above 0 is a failure, and so is a
+failed check whose -1 met a +1 in the sum or was added to nothing.
+`discard_expected_results()` throws the logs of a setup away and counts
+nothing. Each failing case runs in a forked child, because the count never
+goes down. Up to 7.33.0 the mains returned `result<0? -1 : 0`: in
+`test_logcenter_bad_priority` an out-of-bounds write of the code under test
+added 1 to `result`, and the failed test exited 0.
+
+`test_mains_verdict` is no C program: it runs
+`scripts/harden_test_mains.py --check` over `tests/c`, `performance/c` and
+`stress/c`, and is red when a main does not end with `test_exit_code()` (or
+still returns a sum), or a `test_json(NULL);` throws its answer away.
+
 `test_date_text` covers the dates as text of `helpers.c`: `approxidate()`
 and `approxidate_careful()` (what every TIME option of the tools reads),
 `parse_date_basic()` and `show_date_relative()` at the edge of each unit. The

@@ -4399,5 +4399,5 @@ int main(int argc, char *argv[])
     }
 
     printf("\n%s: %s\n", APP, result==0? "PASS" : "FAIL");
-    return result<0? -1 : 0;
+    return test_exit_code(result);
 }

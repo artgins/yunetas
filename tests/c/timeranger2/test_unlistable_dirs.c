@@ -199,7 +199,7 @@ PRIVATE int test_tm_back(void)
     append(tranger, "A", 0, 100, 1);
     append(tranger, "A", 0, 300, 2);
     append(tranger, "A", 0, 200, 3);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     set_expected_results("1. the tm query, in memory", NULL, NULL, NULL, 1);
     result += check_tm_query(tranger, "1. in memory");
@@ -233,7 +233,7 @@ PRIVATE int build_store(void)
     append(tranger, "A", 2, DAY1 + 2*DAY, 3);
     append(tranger, "B", 0, DAY1, 1);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return 0;
 }
 
@@ -260,7 +260,7 @@ PRIVATE int test_key_unlistable_at_open(void)
         printf("%sERROR%s --> 2. the topic did not open\n", On_Red BWhite, Color_Off);
         chmod(key_dir, 02770);
         tranger2_shutdown(tranger);
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -598,5 +598,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

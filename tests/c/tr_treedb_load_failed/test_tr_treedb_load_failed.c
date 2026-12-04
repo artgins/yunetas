@@ -157,7 +157,7 @@ PRIVATE int test_topic_with_an_unreadable_key(const char *path_root)
         create_item(tranger, ids[i], "a");
     }
     treedb_close_db(tranger, TREEDB_NAME);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     /*-------------------------------------*
      *  1. The md2 of k2 cut: the topic
@@ -242,7 +242,7 @@ PRIVATE int test_snaps_that_did_not_load(const char *path_root)
     int ret = treedb_shoot_snap(tranger, TREEDB_NAME, "s1", "first");
     ret += treedb_activate_snap(tranger, TREEDB_NAME, "s1") > 0? 0: -1;
     treedb_close_db(tranger, TREEDB_NAME);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     if(ret < 0) {
         printf("%sERROR%s --> cannot shoot and activate s1\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -349,7 +349,7 @@ PRIVATE int test_damaged_at_restart(const char *path_root, const char *case_name
     }
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     result += damage_key(path_database, TOPIC_NAME, "k2", ext, unreadable);
 
@@ -564,7 +564,7 @@ PRIVATE int test_uncommitted_at_restart(const char *path_root, BOOL in_the_middl
         treedb_close_db(tranger, TREEDB_NAME);
         tranger2_shutdown(tranger);
     }
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     result += leave_uncommitted_file(path_database, "k2", "2000-01-01",
         in_the_middle? "2001-01-01": "2099-01-01");
@@ -633,7 +633,7 @@ PRIVATE int test_snaps_damaged_at_restart(const char *path_root)
     ret += treedb_activate_snap(tranger, TREEDB_NAME, "s1") > 0? 0: -1;
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     if(ret < 0) {
         printf("%sERROR%s --> cannot shoot and activate s1\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -746,12 +746,12 @@ PRIVATE int test_delete_with_a_child_that_did_not_load(const char *path_root)
         result += -1;
     }
     treedb_close_db(tranger, treedb_name);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     result += cut_key(path_database, "things", "t2");
     set_expected_results("load failed boxes: reopen", NULL, NULL, NULL, 0);
     treedb_open_db(tranger, treedb_name, legalstring2json(schema_boxes, TRUE), 0);
-    test_json(NULL);    // the load of the cut key is case 1's
+    discard_expected_results();    // the load of the cut key is case 1's
 
     const char *test = "9. a parent whose child topic did not load whole is not deleted";
     set_expected_results(test,
@@ -836,7 +836,7 @@ PRIVATE int test_older_record_damaged(const char *path_root)
     }
     treedb_close_db(tranger, treedb_name);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     char older[PATH_MAX];
     build_path(older, sizeof(older), path_database, "things", "keys", "t1", "2000-01-01.json", NULL);
@@ -933,5 +933,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

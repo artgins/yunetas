@@ -193,7 +193,7 @@ PRIVATE int build_store(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     append(tranger, "A", 1);
@@ -201,7 +201,7 @@ PRIVATE int build_store(void)
     append(tranger, "A", 3);
     append(tranger, "B", 1);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return 0;
 }
 
@@ -295,7 +295,7 @@ PRIVATE int test_append_check_cannot_run(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -388,7 +388,7 @@ PRIVATE int test_open_check_cannot_run(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -484,7 +484,7 @@ PRIVATE int test_candidate_larger_than_max_block(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     result += test_json(NULL);
@@ -571,7 +571,7 @@ PRIVATE int build_padded_store(int rows, size_t big)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
-        test_json(NULL);
+        discard_expected_results();
         return -1;
     }
     int result = 0;
@@ -587,7 +587,7 @@ PRIVATE int build_padded_store(int rows, size_t big)
         }
     }
     tranger2_shutdown(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
     return result;
 }
 
@@ -765,7 +765,7 @@ PRIVATE int open_in_child(
         }
         result += test_json(NULL);
         fflush(stdout);
-        _exit(result < 0? 1 : 0);  // no shutdown: the parent's store is what is checked
+        _exit(test_exit_code(result) < 0? 1 : 0);  // no shutdown: the parent's store is what is checked
     }
 
     JSON_DECREF(expected)   // the child's copy is the one that is used
@@ -939,5 +939,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

@@ -617,7 +617,7 @@ int main(int argc, char *argv[])
         result += -1;
     }
 
-    if(result<0) {
+    if(test_exit_code(result)<0) {
         printf("<-- %sTEST FAILED%s: %s\n", On_Red BWhite, Color_Off, APP_NAME);
         return -1;
     }

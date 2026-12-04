@@ -639,7 +639,7 @@ int result = yuneta_entry_point(argc, argv, ..., register_yuno_and_more, cleanin
 if(get_cur_system_memory() != 0) {      // still the check of what is never freed
     result += -1;
 }
-return result < 0? -1 : 0;
+return test_exit_code(result);          // a test: 0 only with result 0 and no failed check
 ```
 
 ---

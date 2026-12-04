@@ -68,6 +68,7 @@ set(SRCS
     test_replace_string
     test_sha256
     test_os_info
+    test_exit_code
 )
 
 ##############################################
@@ -98,6 +99,17 @@ foreach(test ${SRCS})
     add_test("${current_directory_name}/${test}" ${binary})
 
 endforeach()
+
+##############################################
+#   The mains of the three test trees (tests/c, performance/c, stress/c)
+#   end with test_exit_code(): no file left for the script to rewrite or
+#   to review. It reads the sources, it builds and runs nothing.
+##############################################
+add_test(
+    NAME "${current_directory_name}/test_mains_verdict"
+    COMMAND python3 -I ${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/harden_test_mains.py
+        --check ${CMAKE_CURRENT_SOURCE_DIR}/../../..
+)
 
 # test_helpers makes an entry disappear during a walk (see its test_rmrdir_entry_vanishes)
 target_link_options(test_helpers PUBLIC LINKER:--wrap=lstat,--wrap=close)

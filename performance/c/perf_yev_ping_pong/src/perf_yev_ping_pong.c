@@ -602,7 +602,7 @@ int main(int argc, char *argv[])
     }
 
     result += gobj_get_exit_code();
-    return result;
+    return test_exit_code(result);
 }
 
 /***************************************************************************

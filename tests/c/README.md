@@ -144,7 +144,7 @@ binaries carry a prefix: `c_mqtt/acl` runs `test_mqtt_acl`, `c_tcp/test5` runs
 | `c_tcp`, `c_tcps`, `c_tcp2`, `c_tcps2`, `c_tcp_inactivity` | `test1` - `test4` each. `c_tcp` also `test5`, `test6` |
 | `c_subscriptions` | `test1`, `test2`, `test3` |
 | `kw` | `test_kw1`, `test_json_flat`, `test_kw_set_dict_value` |
-| `helpers` | `test_helpers`, `test_rotatory`, `test_audit_record`, `test_dir_array_nomem`, `test_dir_listing`, `test_dir_read_error` |
+| `helpers` | `test_helpers`, `test_rotatory`, `test_audit_record`, `test_dir_array_nomem`, `test_dir_listing`, `test_dir_read_error`, `test_exit_code`, `test_mains_verdict` (a script) |
 | `gbuffer` | `test_gbuffer_guards`, `test_gbmem_realloc_refused` |
 | `c_mqtt` | `test1`, `acl`, `malformed`, `queued_in`, `client_queues`, `out_flight` |
 | `c_auth_bff` | `test1_login`, `test2_kc_401`, `test3_callback`, `test4_refresh`, `test5_logout`, `test6_invalid_body`, `test7_slow_login`, `test8_queue_full`, `test9_browser_cancel`, `test10_kc_silence`, `test11_cancel_retry`, `test12_stale_reply`, `test13_refresh_expired`, `test14_method_not_allowed`, `test15_missing_body`, `test16_unknown_endpoint`, `test18_discovery_failure`, `test19_logout_no_cookie` |

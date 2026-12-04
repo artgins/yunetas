@@ -263,7 +263,7 @@ PRIVATE int build_store(void)
     put(tranger, "dev1", "NEW");
     put(tranger, "dev2", "WHOLE");
     close_all(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     if(moved != 2) {
         printf("%sERROR%s --> cannot move the old message of dev1\n", On_Red BWhite, Color_Off);
@@ -407,7 +407,7 @@ PRIVATE int test_damaged_middle(void)
     put_alarm(tranger, "dev1", "X", "NEW_X");
     put_alarm(tranger, "dev2", "X", "WHOLE");
     close_all(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     if(moved != 4) {
         printf("%sERROR%s --> 3: cannot move the files of dev1\n", On_Red BWhite, Color_Off);
@@ -517,7 +517,7 @@ PRIVATE int test_empty_pkey2_both_loads(void)
     put_alarm(tranger, "dev1", "X", "NEW_X");
     put_raw_empty_pkey2(tranger, "dev1");
     close_all(tranger);
-    test_json(NULL);    // the setup logs are not what is tested
+    discard_expected_results();    // the setup logs are not what is tested
 
     if(moved != 4) {
         printf("%sERROR%s --> 4: cannot move the files of dev1\n", On_Red BWhite, Color_Off);
@@ -692,5 +692,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0 ? -1 : 0;
+    return test_exit_code(result);
 }

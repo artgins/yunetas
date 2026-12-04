@@ -267,5 +267,5 @@ int main(int argc, char *argv[])
     check(leaked == 0, "no memory leak");
 
     printf("\n%s: %s\n", APP, global_result == 0 ? "PASS" : "FAIL");
-    return global_result;
+    return test_exit_code(global_result);
 }

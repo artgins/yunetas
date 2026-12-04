@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Tests: a failed check of `testing.c` fails the process whatever the sum
+  of its main says.** The mains
+  ended with `return result<0? -1 : 0` over an int that every check was
+  added to. In `test_logcenter_bad_priority` an out-of-bounds write of the
+  code under test added 1 to that int, the failed `test_json(NULL)` added -1,
+  and the failed test exited 0. `testing.c` now counts every failed
+  `test_json()`, `test_json_file()` and `test_list()` of the process, and
+  the mains end with `return test_exit_code(result)`: 0 only with `result` 0
+  and nothing counted; a `result` above 0 is a failure. New in `testing.h`:
+  `test_exit_code()`, `test_failures()` and `discard_expected_results()`
+  (the logs of a setup, thrown away with no verdict: before, a
+  `test_json(NULL)` whose answer nobody read, 91 of them in 17 tests).
+  Only those three functions are counted: a failure a test adds by hand
+  (`result += -1`, its own check helpers) still reaches the verdict through
+  `result` alone. 365 mains of `tests/c`, `performance/c` and `stress/c`
+  changed by `scripts/harden_test_mains.py`, and with them the three forked
+  children that ended with `_exit(result < 0? 1 : 0)` and the nine mains
+  that returned `s_result + result` (now
+  `(s_result != 0 || result != 0)? -1 : 0`). The suite runs the script as
+  `helpers/test_mains_verdict`: a main in an old form is a red test. A test of a project built on the SDK
+  keeps working as it is; to get the new verdict it ends its main the same
+  way, and a `test_json()` it throws away becomes a
+  `discard_expected_results()`. Tests: `helpers/test_exit_code`,
+  `helpers/test_mains_verdict`.
 - **`C_TCP_S`: an accept that fails no longer closes the port of a running
   yuno.** With `child_tree_filter` (the listeners of the agent, auth_bff,
   sgateway, emailsender) an accept that failed by itself -- `EMFILE`,

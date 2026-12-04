@@ -574,5 +574,5 @@ int main(int argc, char *argv[])
     }
 
     printf("%s: %s\n", "test_path_too_long", result == 0? "PASS" : "FAIL");
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }

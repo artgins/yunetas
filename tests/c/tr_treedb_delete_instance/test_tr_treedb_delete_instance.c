@@ -1083,7 +1083,7 @@ PRIVATE int test_delete_that_cannot_read_refuses(void)
     }
     treedb_close_db(tranger, treedb_name);
     tranger2_shutdown(tranger);
-    test_json(NULL);    // what the load of the cut content says is not this test's
+    discard_expected_results();    // what the load of the cut content says is not this test's
 
     return result;
 }
@@ -3307,7 +3307,7 @@ int main(int argc, char *argv[])
     if(result < 0) {
         printf("<-- %sTEST FAILED%s: %s\n", On_Red BWhite, Color_Off, APP);
     }
-    return result < 0 ? -1 : 0;
+    return test_exit_code(result);
 }
 
 /***************************************************************************

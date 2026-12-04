@@ -228,13 +228,13 @@ PRIVATE int test_unsearchable_key(const char *path_root, const char *path_databa
     int keys_d, records_d, unreadable_d;
     set_expected_results("a key of mode r--, with d_type", NULL, NULL, NULL, 0);
     result += open_and_count(path_root, FALSE, &keys_d, &records_d, &unreadable_d);
-    test_json(NULL);    // what the open logs is checked below, against the other path
+    discard_expected_results();    // what the open logs is checked below, against the other path
     result += expect_int("with d_type, the key of mode r-- is flagged", unreadable_d > 0, 1);
 
     int keys_u, records_u, unreadable_u;
     set_expected_results("a key of mode r--, without d_type", NULL, NULL, NULL, 0);
     result += open_and_count(path_root, TRUE, &keys_u, &records_u, &unreadable_u);
-    test_json(NULL);
+    discard_expected_results();
     result += expect_int("without d_type, the keys are the same", keys_u, keys_d);
     result += expect_int("without d_type, the records are the same", records_u, records_d);
     result += expect_int("without d_type, the key of mode r-- is flagged the same",
@@ -404,5 +404,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST OK%s: %s\n", On_Green BWhite, Color_Off, APP);
     }
-    return result < 0? -1 : 0;
+    return test_exit_code(result);
 }
