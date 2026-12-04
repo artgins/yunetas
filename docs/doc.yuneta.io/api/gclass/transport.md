@@ -16,7 +16,7 @@ TCP transport: client and client-of-server. Supports optional TLS/SSL.
 | Property | Value |
 |----------|-------|
 | **States** | `ST_STOPPED`, `ST_DISCONNECTED`, `ST_WAIT_STOPPED`, `ST_WAIT_CONNECTED`, `ST_WAIT_HANDSHAKE`, `ST_CONNECTED` |
-| **Input events** | `EV_CONNECT`, `EV_TX_DATA`, `EV_DROP`, `EV_TIMEOUT` |
+| **Input events** | `EV_CONNECT`, `EV_TX_DATA`, `EV_DROP`, `EV_TIMEOUT`, `EV_ACCEPT_AGAIN` (a clisrv, from its `C_TCP_S`: see *An accept that fails*) |
 | **Output events** | `EV_CONNECTED`, `EV_DISCONNECTED`, `EV_RX_DATA`, `EV_TX_READY`, `EV_STOPPED` (the stop is done) |
 
 ### Key attributes
@@ -512,7 +512,7 @@ Creates a child C_TCP (inside a C_CHANNEL) for each accepted client.
 | Property | Value |
 |----------|-------|
 | **States** | `ST_STOPPED`, `ST_IDLE` |
-| **Input events** | `EV_CONNECTED`, `EV_DISCONNECTED`, `EV_RX_DATA`, `EV_TX_READY`, `EV_DROP`, `EV_STOPPED` |
+| **Input events** | `EV_CONNECTED`, `EV_DISCONNECTED`, `EV_RX_DATA`, `EV_TX_READY`, `EV_DROP`, `EV_STOPPED`, `EV_ACCEPT_FAILED` and `EV_ACCEPT_RECOVERED` (from its clisrvs: see *An accept that fails*) |
 | **Output events** | `EV_CONNECTED`, `EV_DISCONNECTED`, `EV_RX_DATA`, `EV_TX_READY` |
 
 ### Key attributes
@@ -526,7 +526,7 @@ Creates a child C_TCP (inside a C_CHANNEL) for each accepted client.
 | `only_allowed_ips` | `bool` | Accept only the peers in the yuno's `allowed_ips` list (whitelist mode). The `denied_ips` list applies with or without it. |
 | `exitOnError` | `integer` | What a listen that fails does to the yuno (default `-1`). Not `0`: the yuno exits with this code (`-1`: its watcher launches it again), and with code `0` when it is the TLS context (not launched again). `0`: the server degrades and the yuno goes on. Set `0` where the listener is secondary for the yuno, as the agent does. See *A listen that fails*. 7.30.18 ignored it and degraded every yuno. |
 | `listen_retry_msec` | `integer` | How long a listen whose address is in use (`EADDRINUSE`) is tried again, at each tick, before it fails as any other listen (default `5000`, `0`: no fast retry). See *Address in use at the start*. |
-| `listening` | `bool` | Listening now (stat). False while stopped, while an address in use is tried again, and with `exitOnError` `0` while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context, and, with `child_tree_filter`, from an accept that failed until a connection is accepted again (the port stays open, see *An accept that fails*). Running and `listening` false: the yuno goes on, and one ERROR said why. |
+| `listening` | `bool` | Listening now (stat). False while stopped, while an address in use is tried again, and with `exitOnError` `0` while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context, and from an accept that failed, its own or the one of a clisrv, until a connection is accepted after the accepts were started again (the port stays open, see *An accept that fails*). Running and `listening` false: the yuno goes on, and one ERROR said why. |
 | `tls_ready` | `bool` | A TLS url (`use_ssl`) with its TLS context loaded (stat). `use_ssl` true and `tls_ready` false (`exitOnError` `0`): the certificates of `crypto` cannot be loaded, and the server does not listen. See *A TLS server without its TLS context*. |
 | `connxs` | `integer` | Connections held now (stat): the connected clisrv `C_TCP`s of the channels this server serves whose `tcp_s` is this server, read when asked (up to 7.25.20 it read 0). |
 | `tconnxs` | `integer` | Connections accepted since the gobj was created (stat, and a stop and a start do not reset it, as `connxs` of `C_TCP` is not): counted at the accept with `child_tree_filter`, or, with the new method, where each clisrv accepts by itself, the sum of the own `connxs` of the clisrvs whose `tcp_s` is this server (up to 7.25.20 it read 0). |
@@ -716,9 +716,12 @@ false: with `exitOnError` `0` the process does not exit for it.
 (tcp_s_accept_fails)=
 ### An accept that fails
 
-With `child_tree_filter` the server holds the accept of its port. An accept
-that fails by itself -- the process or the system is out of files (`EMFILE`,
-`ENFILE`) or of memory (`ENOBUFS`, `ENOMEM`) -- does not stop the server:
+With `child_tree_filter` the server holds the accept of its port; with the
+new method each clisrv (the `C_TCP` of a channel) holds an accept of its own
+on the socket of the server. An accept that fails by itself -- the process
+or the system is out of files (`EMFILE`, `ENFILE`) or of memory (`ENOBUFS`,
+`ENOMEM`) -- does not stop the server, and with the new method does not
+take its channel away:
 
 - The server stays in `ST_IDLE` with its socket open. The port stays bound,
   and the kernel keeps taking connections into its backlog (`backlog`).
@@ -734,6 +737,39 @@ that fails by itself -- the process or the system is out of files (`EMFILE`,
   another accept can take connections meanwhile: the INFO comes at the first
   one accepted after every accept was started again.
 
+With the new method the failure is still the server's to say and to try
+again, once for all its clisrvs: each connection that comes while no file is
+free fails the accept of ONE more clisrv, and the others go on waiting.
+
+- The clisrv stays running in `ST_DISCONNECTED`, its `disconnect_cause` the
+  error (*"Too many open files"*), and tells its server (the `tcp_s` attr)
+  with `EV_ACCEPT_FAILED` (`errno`). Its channel sees nothing.
+- The server says the ERROR above, once, and at each timeout of its timer
+  sends `EV_ACCEPT_AGAIN` to its clisrvs that wait for a connection: the ones
+  whose accept is stopped start it again. With none waiting (the clisrv
+  that failed was stopped alone and the others hold a connection) it asks
+  again at the next timeout.
+- Each clisrv asked tells the server of the next connection it takes with
+  `EV_ACCEPT_RECOVERED`, and the first one is the INFO above: `listening`
+  reads true. It is any of them, not only the one that failed: an accept
+  started again waits behind the accepts of the other clisrvs, and the
+  first connection goes to the one that waited longest. A connection taken
+  BEFORE the retry (by a clisrv that ends a connection and starts its
+  accept by itself) is not the recovery. Meanwhile `listening` false means
+  "an accept of this port failed, and no connection was accepted since its
+  retry", and the clisrvs whose accept did not fail go on accepting.
+
+The three events are sent between the clisrv and its server, never
+published: no host of a `C_TCP` has to declare them.
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace level=machine set=1'
+# EV_ACCEPT_FAILED C_TCP_S^<name> ST_IDLE from C_TCP^<clisrv>        an accept failed
+# EV_ACCEPT_AGAIN C_TCP^<clisrv> ST_DISCONNECTED from C_TCP_S^<name>  the retry, one for each clisrv that waits
+# EV_ACCEPT_RECOVERED C_TCP_S^<name> ST_IDLE from C_TCP^<clisrv>     a clisrv asked took a connection
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace level=machine set=0'
+```
+
 `exitOnError` is not asked: it is the choice for a listen that fails, and
 this server listens. A stop takes the tries back.
 
@@ -744,8 +780,12 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=view-attrs gobj=<full
 
 Up to 7.33.0 the failed accept was taken for the end of a stop: the socket
 closed, `ST_STOPPED`, no log and no retry. The port of a running yuno (the
-1991 and 1993 of the agent) was closed until its restart.
-`tests/c/c_tcp_s_accept_fails`.
+1991 and 1993 of the agent) was closed until its restart. With the new
+method the clisrv was left in `ST_DISCONNECTED` with its accept stopped,
+traced only: its channel never accepted again, and a server lost one
+channel for each connection that came while no file was free, with
+`listening` true.
+`tests/c/c_tcp_s_accept_fails`, `tests/c/c_tcp_clisrv_accept_fails`.
 
 (tcp_s_no_tls_context)=
 ### A TLS server without its TLS context

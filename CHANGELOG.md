@@ -13,6 +13,21 @@
   INFO, *"Accepting again after a failed accept"*, when a connection is
   accepted. `listening` reads false in between. `exitOnError` is not asked:
   the yuno goes on with any value. Test: `test_c_tcp_s_accept_fails`.
+- **`C_TCP_S`, new method: a clisrv whose accept fails accepts again.**
+  Without `child_tree_filter` each channel's `C_TCP` holds an accept of its
+  own, and one that failed by itself (`EMFILE`, `ENFILE`, `ENOBUFS`,
+  `ENOMEM`) was only traced: the clisrv stayed in `ST_DISCONNECTED` with
+  its accept stopped and nothing started it again. The server lost one
+  channel for each connection that came while no file was free, with
+  `listening` true. The clisrv now tells its server (`EV_ACCEPT_FAILED`),
+  which says the same ONE ERROR, *"Accept failed: not accepting, trying
+  again"*, starts the accepts again from 1 s up to each 60 s
+  (`EV_ACCEPT_AGAIN`, to every clisrv of its own that waits for a
+  connection), and says the INFO *"Accepting again after a failed accept"*
+  at the first connection one of them takes after that
+  (`EV_ACCEPT_RECOVERED`). `listening` reads false in between. The three events are sent between a
+  clisrv and its server, never published: no host of a `C_TCP` declares
+  them. Test: `test_c_tcp_clisrv_accept_fails`.
 - **Security:**
     - **BREAKING: `C_IEVENT_SRV` takes the session cookie only from an
       allowed `Origin`.** The websocket upgrade checked no `Origin`, and a
