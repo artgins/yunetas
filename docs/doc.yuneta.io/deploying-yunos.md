@@ -47,6 +47,20 @@ identity** you present. It never stores a password. Give the credential at call
 time in `$YUNETA_OAUTH_PASSW`. To use a token again, give it in
 `$YUNETA_OAUTH_JWT`.
 
+A node registered with `--ssh` needs no OAuth2: the CLI forwards a local port
+to the agent's loopback port over SSH. A node with both `--url` and `--ssh`
+uses the url, unless the command is given `--tunnel`:
+
+```bash
+yunetas sync --node prod --tunnel
+# Tunnelling yuneta@myhost:1991 -> 127.0.0.1:41873
+```
+
+That local port carries no credential: while the command runs, any local
+account of your machine can use it to command the node. Use `--ssh` only on a
+machine that is yours alone, and `--url wss://...` on a shared one. See
+[Deploy targets](#cli-deploy-targets).
+
   - **Same-version rebuild (hot-patch)?** `yunetas sync` is enough. It stops and
   restarts the affected yunos itself. Do not run `upgrade-yunos`.
 - **Version bump (`APP_VERSION` changed)?** Run `yunetas sync`, then
