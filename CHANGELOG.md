@@ -378,6 +378,125 @@
       gives the ids back, unless a `shoot-snap` of 7.33.0 or before was
       tried meanwhile: that one wrote the counter, `last_rowid_id` in
       `__snaps__/topic_var.json`, and its rows. Test: `test_c_node_snaps`.
+    - **BREAKING: `C_AUTHZ` keeps one session per connection.** A login with
+      a token took the `sid` of the token (the session of the IdP;
+      `session_state` in an old Keycloak) as the id of its session, and the
+      `__sessions` of a user holds one entry per id. So two connections
+      that logged in with ONE token (two tabs of a browser, a
+      reconnection, a token somebody copied) shared one entry: the second
+      login replaced it, and the close of EITHER removed it. The other
+      connection stayed in session and out of `__sessions`, which is all
+      that `disable-user`, `delete-user`, `EV_REJECT_USER` and
+      `max_sessions` walk. `disable-user` answered *"User disabled"* and
+      that connection went on with its commands; `max_sessions` 2 or more
+      let in any number of connections of one token; with `max_sessions`
+      1, once the dropped connection had closed, the next login found no
+      session to drop, and two lived. A token with no `sid` gave the id
+      `""`: one entry for every such login of the user, and the ERROR
+      *"__session_id__ not found"* at each close. Now every login gets an
+      id of its own, a uuid, as a login by password always did, and the
+      `sid` of the token is kept in the entry:
+
+      ```json
+      "__sessions": {
+          "48d81f30-ead2-4368-9834-cef82bf60bc0": {
+              "id": "48d81f30-ead2-4368-9834-cef82bf60bc0",
+              "channel_gobj": 343148672,
+              "sid": "aa4fb7ce-2c11-4e7f-8f4e-0d1c6f3b9a55"
+          }
+      }
+      ```
+
+      The close of a channel removes its own entry only, and a channel
+      that logs in again replaces the entry it had. **What changes for a
+      reader:** for a login with a token, the `__session_id__` of the
+      channel (`C_IEVENT_SRV`, `C_PROT_MQTT2`), the `session_id` of the
+      answer of `gobj_authenticate()` (so of `EV_IDENTITY_CARD_ACK`), the
+      `session`.`id` of `EV_AUTHZ_USER_LOGIN` / `EV_AUTHZ_USER_LOGOUT`,
+      the `session_id` of the *"Login"* and *"Logout"* logs and the keys
+      of `__sessions` are that uuid, not the `sid`. Who wants the session
+      of the IdP reads `sid` in the entry, or the `jwt_payload` of the
+      channel. Nothing in the SDK, its yunos or its SPAs read the id as a
+      `sid`; the users view of `gui_agent` counts the entries, so a user
+      with two tabs now counts 2. Nothing to configure, and the store is
+      not touched (`__sessions` is in memory only). Test:
+      `test_authz_sessions`.
+    - **BREAKING: the logins by password have a brake.** A login by
+      password (an identity card or an MQTT CONNECT with `username` and
+      `password`) is checked with a PBKDF2 inside the loop of the yuno:
+      27500 rounds of sha256, 4.3 to 4.9 ms on a 2.1 GHz core with
+      OpenSSL. Nothing counted the wrong ones, and `C_IEVENT_SRV` took any
+      number of cards on one connection: a refused card was answered and
+      the wait for a card started again. Measured: 1000 cards written at
+      once on ONE websocket were all checked, 251 per second, and the yuno
+      did nothing else for the 4 seconds they took. So any peer that
+      reached the port tried some 21 million passwords a day against a
+      user, or stopped the yuno with a stream of cards, or held a channel
+      of the pool for ever with a card every few seconds. Two changes:
+        - **`C_IEVENT_SRV`: one identity card per connection.** A card the
+          authentication refuses (or refused for the `Origin` of its
+          cookie) gets its negative `EV_IDENTITY_CARD_ACK` and the
+          connection is closed at `timeout_idgot`, as before. A card that
+          follows it is not authenticated: the connection is closed at
+          once, with ONE WARNING, *"Identity card after a refused one,
+          channel closed"* (`MSGSET_PROTOCOL`, the kw masked and capped).
+          `C_IEVENT_CLI` and gobj-js close the connection themselves when
+          they read a negative ACK and log in again on a new one, so no
+          client of the SDK changes; a client of another make that sent a
+          second card on the same connection must connect again.
+        - **`C_AUTHZ`: the failed password logins of a user from an
+          address are counted.** `max_password_failures` of them (default
+          5) are checked with no wait. From the one that reaches it, the
+          next password login of that user from that address is checked
+          only after a wait: `password_failure_wait` (1000 ms), then twice
+          the one before, up to `password_failure_max_wait` (60000 ms).
+          Until the wait ends such a login is refused and NOT checked, the
+          right password too: `result` -1, *"Too many failed logins, try
+          again later."* A login that passes forgets the failures of its
+          pair, and so do ten times `password_failure_max_wait` with no
+          failure. A name that is no user is counted as a user is. Logs:
+          ONE WARNING (`Auth`) when a wait starts, *"Too many failed
+          password logins of a user from an address: its next one is not
+          checked until a wait ends"* (`username`, `peername`, `failures`,
+          `wait_ms`, and `not_checked`, the logins refused in the wait
+          before), and ONE for the first login refused in each wait,
+          *"Password login refused and not checked: too many failed logins
+          of this user from this address"*. The pairs are kept in memory,
+          `max_password_failure_records` at most (10000, some 900 bytes
+          each); a full table forgets the pair whose last failure is the
+          oldest, with a WARNING at most once a minute.
+
+      With the defaults a pair gets 5 checks, then one after 1, 2, 4, 8,
+      16 and 32 s, then one a minute: some 70 in the first hour and 1440 a
+      day, where it had 900000 an hour. The four are set in the config
+      only:
+
+      ```json
+      "global": {
+          "Authz.max_password_failures": 5,
+          "Authz.password_failure_wait": 1000,
+          "Authz.password_failure_max_wait": 60000,
+          "Authz.max_password_failure_records": 10000
+      }
+      ```
+
+      `max_password_failures` 0 counts nothing, as before. **By user AND
+      address** (an ipv6 by its /64), so that who fails from one address
+      does not keep the user out from another: a device whose password is
+      right logs in while somebody else tries its name from elsewhere.
+      Behind a proxy on the same host every peer has the proxy's address,
+      and there the failures of anybody make that user wait, for
+      `password_failure_max_wait` at most after the last one. A login with
+      a token and the login by the peer's address (`trust_peer_ip`) are
+      neither counted nor refused. **What it does not stop:** guesses of
+      one user from many addresses (each address has its own count), and
+      the cost of the first checks of many users or addresses; and a name
+      that is no user is still answered without a PBKDF2, so the time of
+      the answer tells it from a user with a password. A device with a
+      wrong password now waits up to a minute between two checks: after
+      `set-user-pwd`, it can take that long to log in. Tests:
+      `test_authz_password_failures` (and its twin `_off`),
+      `test_c_ievent_srv_refused_card`.
 
 ## v7.33.0 (2026-12-03)
 

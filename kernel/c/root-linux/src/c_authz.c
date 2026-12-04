@@ -46,6 +46,7 @@
 #include <limits.h>
 #include <sys/types.h>
 #include <pwd.h>
+#include <arpa/inet.h>
 #include <jwt.h>
 
 #include <gobj.h>
@@ -95,6 +96,15 @@
  */
 #define ACCESS_RETRY_FIRST_MS   1000
 #define ACCESS_RETRY_MAX_MS     60000
+
+/*
+ *  The failed password logins of a user from an address are forgotten when
+ *  none was checked for this many times `password_failure_max_wait` (ten
+ *  minutes with its default), and the eviction of a full table is said at
+ *  most once per PASSWORD_FAILURES_FULL_LOG_MS (password_login_failed())
+ */
+#define PASSWORD_FAILURES_FORGET_WAITS  10
+#define PASSWORD_FAILURES_FULL_LOG_MS   60000
 
 /***************************************************************************
  *              Structures
@@ -162,6 +172,29 @@ PRIVATE json_t *hash_password(
     const char *digest,
     unsigned int iterations
 );
+PRIVATE void password_failures_key(
+    char *key,
+    size_t key_size,
+    const char *peername,
+    const char *username
+);
+PRIVATE BOOL password_login_waits(
+    hgobj gobj,
+    const char *key,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+);
+PRIVATE void password_login_failed(
+    hgobj gobj,
+    const char *key,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+);
+PRIVATE void password_login_passed(hgobj gobj, const char *key);
 PRIVATE int check_password(
     hgobj gobj,
     const char *username,
@@ -423,6 +456,31 @@ SDATA (DTP_BOOLEAN, "allow_anonymous_in_localhost",SDF_RD,"0",  "Allow no user i
  */
 SDATA (DTP_BOOLEAN, "trust_peer_ip",    SDF_RD,     "1",        "A peer with no token and no password logs in by its address: 127.0.0.* as the local user yuneta, or an address of allowed_ips. Set it false in a yuno behind a proxy on the same host (nginx): its peers' address is the proxy's. Set in the config only"),
 SDATA (DTP_INTEGER, "max_sessions_per_user",SDF_PERSIST,    "0",        "Max sessions per user (0 no limit)"),
+/*
+ *  The brake of the logins by password. Each one is checked with a PBKDF2
+ *  (27500 rounds of sha256: 4.5 ms of this loop on a 2.1 GHz core), and
+ *  nothing counted the wrong ones: a peer tried passwords as fast as the
+ *  yuno hashed them, some 220 per second, and the yuno did nothing else.
+ *  The failed logins of ONE user from ONE address (an ipv6 by its /64) are
+ *  counted: `max_password_failures` of them are checked with no wait; from
+ *  the one that reaches it, the next login of that user from that address
+ *  is checked only after a wait, `password_failure_wait` the first time
+ *  and twice the one before each time, up to `password_failure_max_wait`.
+ *  In between a login of that pair is refused, the right password too, and
+ *  not checked. A login that passes forgets the failures of its pair, and
+ *  so does time (PASSWORD_FAILURES_FORGET_WAITS). By user AND address, so
+ *  that the failures of an attacker do not keep out the user who logs in
+ *  from elsewhere; behind a proxy on the same host every peer has one
+ *  address, and there they do, for max_wait at most after the last one.
+ *  A login with a token, and the one by the peer address alone, are not
+ *  counted nor refused here. Kept in memory, `max_password_failure_records`
+ *  pairs at most (some 900 bytes each, 9 MB when full): a full table
+ *  forgets the pair whose last failure is the oldest.
+ */
+SDATA (DTP_INTEGER, "max_password_failures",SDF_RD,         "5",        "Failed password logins of one user from one address checked with no wait between them, 0 no limit. The failure that reaches it starts a wait: until it ends, a password login of that user from that address is refused and not checked. Set in the config only"),
+SDATA (DTP_INTEGER, "password_failure_wait",SDF_RD,         "1000",     "Milliseconds of the first wait after max_password_failures; each failed login after it waits twice the one before, up to password_failure_max_wait. Set in the config only"),
+SDATA (DTP_INTEGER, "password_failure_max_wait",SDF_RD,     "60000",    "Milliseconds, the longest wait between two checked password logins of one user from one address. Its failures are forgotten when it logs in, or 10 times this after the last one. Set in the config only"),
+SDATA (DTP_INTEGER, "max_password_failure_records",SDF_RD,  "10000",    "Pairs (user, address) whose failed password logins are kept in memory, 0 no limit. A full table forgets the one whose last failure is the oldest. Set in the config only"),
 SDATA (DTP_JSON,    "jwks",                 SDF_RD,         "[]",   "JWKS public keys (JWK, its kid = the iss of its tokens; kid '*' is refused), OLD jwt_public_keys, use the utility keycloak_pkey_to_jwks to create. Set in the config only: add-jwk/remove-jwk change the running set, not the config"),
 SDATA (DTP_LIST,    "assertion_jwks",       SDF_RD,         "[]",   "Public keys (JWK, its kid = the iss) of the issuers of operator assertions: short tokens a controlcenter signs for one node (aud). Read only by the local method verify_jwt asked with an audience; a login never reads them"),
 SDATA (DTP_INTEGER, "max_assertion_lifetime",SDF_RD,        "300",  "Seconds an operator assertion may live (exp - iat): a longer one is refused, as one with no iat or exp"),
@@ -501,6 +559,10 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_access_retry;        // msectimer: the next record of the login history tried
     json_int_t accesses_not_saved;  // records of the login history not saved since the store refused one
 
+    json_t *password_failures;      // "address username" -> the failed password logins of the pair (a KEY, not a kw path), the oldest failure first
+    uint64_t t_password_failures_full;      // msectimer: no log of a full table before it
+    json_int_t password_failures_evicted;   // pairs a full table forgot since its last log
+
 } PRIVATE_DATA;
 
 
@@ -520,6 +582,8 @@ typedef struct _PRIVATE_DATA {
 PRIVATE void mt_create(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->password_failures = json_object();
 
     helper_quote2doublequote(treedb_schema_authzs);
 
@@ -757,7 +821,10 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE void mt_destroy(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     destroy_jwt_validations(gobj);
+    JSON_DECREF(priv->password_failures)
 }
 
 /***************************************************************************
@@ -976,8 +1043,28 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
                 /*-----------------------------*
                  *      User with password
                  *-----------------------------*/
+                char failures_key[2*NAME_MAX + 2];
+                password_failures_key(failures_key, sizeof(failures_key), peername, username);
+                if(password_login_waits(
+                    gobj, failures_key, username, dst_service, peername, sockname
+                )) {
+                    // Warning already logged: the first one of each wait, the rest counted
+                    json_t *jn_resp = json_pack("{s:i, s:s, s:s, s:s}",
+                        "result", -1,
+                        "comment", "Too many failed logins, try again later.",
+                        "username", username,
+                        "service", dst_service
+                    );
+                    KW_DECREF(kw)
+                    return jn_resp;
+                }
+
                 int authorization = check_password(gobj, username, password);
                 if(authorization < 0) {
+                    password_login_failed(
+                        gobj, failures_key, username, dst_service, peername, sockname
+                    );
+
                     /*
                      *  check_password() returned < 0 — wrong user/password
                      *  combination.  Log a warning so this lands in the
@@ -1004,6 +1091,8 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
                     KW_DECREF(kw)
                     return jn_resp;
                 }
+
+                password_login_passed(gobj, failures_key);
 
                 comment = "User authenticated by password";
                 break;
@@ -1413,21 +1502,29 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
     /*------------------------------*
      *      Get session id
      *------------------------------*/
+    /*
+     *  The id of a session is its own, one per login: `__sessions` holds
+     *  ONE entry per connection. The session of the IdP (the `sid` of the
+     *  token; "session_state" is from keycloak) is kept in the entry, as
+     *  `sid`: two tabs, a reconnection or a copied token are several
+     *  connections of one session of the IdP. Up to 7.33.0 the `sid` WAS
+     *  the id, so those connections shared one entry: the close of any of
+     *  them removed it, and max_sessions, disable-user, delete-user and
+     *  EV_REJECT_USER, which walk `__sessions`, did not reach the others.
+     */
     char uuid[60];
-    const char *session_id;
+    create_random_uuid(uuid, sizeof(uuid));  // Error already logged
+    const char *session_id = uuid;
+    const char *idp_sid = "";
 
     if(jwt_payload) {
-        // WARNING "session_state" is from keycloak!!!
-        session_id = kw_get_str(
+        idp_sid = kw_get_str(
             gobj,
             jwt_payload,
             "sid",
             kw_get_str(gobj, jwt_payload, "session_state", "", 0),
             0
         );
-    } else {
-        create_random_uuid(uuid, sizeof(uuid));
-        session_id = uuid;
     }
 
     /*--------------------------------------------*
@@ -1463,8 +1560,19 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
     }
 
     json_t *session;
+    void *n; const char *k;
+
+    /*
+     *  A channel holds one session: the entry of a login this channel did
+     *  before goes (its EV_ON_CLOSE finds the last one only)
+     */
+    json_object_foreach_safe(sessions, n, k, session) {
+        if((hgobj)(uintptr_t)kw_get_int(gobj, session, "channel_gobj", 0, 0) == src) {
+            json_object_del(sessions, k);
+        }
+    }
+
     if(max_sessions > 0) {
-        void *n; const char *k;
         json_object_foreach_safe(sessions, n, k, session) {
             if(json_object_size(sessions) < max_sessions) {
                 break;
@@ -1510,6 +1618,9 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
         "id", session_id,
         "channel_gobj", (json_int_t)(uintptr_t)src
     );
+    if(!empty_string(idp_sid)) {
+        json_object_set_new(session, "sid", json_string(idp_sid));
+    }
     json_object_set(sessions, session_id, session);
 
     user = gobj_update_node(
@@ -4111,6 +4222,243 @@ PRIVATE int match_hash(
 }
 
 /***************************************************************************
+ *  The key of the failed password logins of a user from an address:
+ *  "address username". The address is the peer's without its port, as the
+ *  allowed and denied lists of the yuno read it ("[2001:db8::1]:5678" ->
+ *  "2001:db8::1", an ipv4 on a dual-stack socket as its ipv4), and an ipv6
+ *  is its /64: a host has every address of its own /64, so by address it
+ *  would never wait. The username is the peer's text: capped, and a KEY of
+ *  the table (json_object_get/set), never a kw path.
+ ***************************************************************************/
+PRIVATE void password_failures_key(
+    char *key,
+    size_t key_size,
+    const char *peername,
+    const char *username
+)
+{
+    char ip[NAME_MAX];
+
+    if(peername[0] == '[') {
+        snprintf(ip, sizeof(ip), "%s", peername + 1);
+        char *p = strchr(ip, ']');
+        if(p) {
+            *p = 0;
+        }
+    } else {
+        snprintf(ip, sizeof(ip), "%s", peername);
+        char *p = strchr(ip, ':');
+        if(p && !strchr(p + 1, ':')) {
+            *p = 0; // one ':' is the port of an ipv4; more is a bare ipv6
+        }
+    }
+
+    const char *v4_mapped = "::ffff:";
+    size_t len = strlen(v4_mapped);
+    if(strncasecmp(ip, v4_mapped, len)==0 && strchr(ip + len, '.')) {
+        memmove(ip, ip + len, strlen(ip + len) + 1);
+    }
+
+    if(strchr(ip, ':')) {
+        char *scope = strchr(ip, '%');  // the interface of a link-local address
+        if(scope) {
+            *scope = 0;
+        }
+        struct in6_addr addr6;
+        if(inet_pton(AF_INET6, ip, &addr6) == 1) {
+            memset(addr6.s6_addr + 8, 0, 8);
+            if(!inet_ntop(AF_INET6, &addr6, ip, sizeof(ip))) {
+                snprintf(ip, sizeof(ip), "%s", peername);   // cannot be: it fits
+            }
+        }
+    }
+
+    snprintf(key, key_size, "%s %.*s", ip, NAME_MAX, username);
+}
+
+/***************************************************************************
+ *  TRUE when the password login of this pair (user, address) is not to be
+ *  checked now: the wait its failed logins started has not ended. Said
+ *  once per wait, a WARNING: the logins refused after it are counted
+ *  (`not_checked`), and the next log of the pair says how many.
+ ***************************************************************************/
+PRIVATE BOOL password_login_waits(
+    hgobj gobj,
+    const char *key,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(gobj_read_integer_attr(gobj, "max_password_failures") <= 0) {
+        return FALSE;
+    }
+    json_t *record = json_object_get(priv->password_failures, key);
+    if(!record) {
+        return FALSE;
+    }
+    if(test_msectimer((uint64_t)json_integer_value(json_object_get(record, "t_forget")))) {
+        json_object_del(priv->password_failures, key);
+        return FALSE;
+    }
+    uint64_t t_wait = (uint64_t)json_integer_value(json_object_get(record, "t_wait"));
+    if(t_wait == 0 || test_msectimer(t_wait)) {
+        return FALSE;
+    }
+
+    json_int_t not_checked = json_integer_value(json_object_get(record, "not_checked")) + 1;
+    json_object_set_new(record, "not_checked", json_integer(not_checked));
+    if(not_checked == 1) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Password login refused and not checked: too many failed logins of this user from this address",
+            "username",     "%s", username,
+            "service",      "%s", dst_service,
+            "peername",     "%s", peername,
+            "sockname",     "%s", sockname,
+            "failures",     "%ld", (long)json_integer_value(json_object_get(record, "failures")),
+            "wait_ms",      "%ld", (long)json_integer_value(json_object_get(record, "wait")),
+            NULL
+        );
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A password login was checked and failed: counted for its pair (user,
+ *  address). From `max_password_failures` on, each failure starts a wait,
+ *  twice the one before up to `password_failure_max_wait`, said with ONE
+ *  WARNING (a failure is checked once per wait at most). The table is
+ *  kept with the oldest failure first: the records nobody failed again
+ *  for PASSWORD_FAILURES_FORGET_WAITS times the longest wait go from its
+ *  head, and so does the oldest one when the table is full, which is said
+ *  at most once per PASSWORD_FAILURES_FULL_LOG_MS.
+ ***************************************************************************/
+PRIVATE void password_login_failed(
+    hgobj gobj,
+    const char *key,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t max_failures = gobj_read_integer_attr(gobj, "max_password_failures");
+    if(max_failures <= 0) {
+        return;
+    }
+    json_int_t first_wait = gobj_read_integer_attr(gobj, "password_failure_wait");
+    json_int_t max_wait = gobj_read_integer_attr(gobj, "password_failure_max_wait");
+    json_int_t max_records = gobj_read_integer_attr(gobj, "max_password_failure_records");
+    if(first_wait < 1) {
+        first_wait = 1;
+    }
+    if(max_wait < first_wait) {
+        max_wait = first_wait;
+    }
+
+    /*
+     *  The forgotten ones, from the head
+     */
+    void *iter;
+    while((iter = json_object_iter(priv->password_failures))) {
+        json_t *oldest = json_object_iter_value(iter);
+        if(!test_msectimer((uint64_t)json_integer_value(json_object_get(oldest, "t_forget")))) {
+            break;
+        }
+        json_object_del(priv->password_failures, json_object_iter_key(iter));
+    }
+
+    json_int_t failures = 0;
+    json_int_t not_checked = 0;
+    json_t *record = json_object_get(priv->password_failures, key);
+    if(record) {
+        failures = json_integer_value(json_object_get(record, "failures"));
+        not_checked = json_integer_value(json_object_get(record, "not_checked"));
+        json_object_del(priv->password_failures, key);   // set again below, the last of the table
+    } else if(max_records > 0) {
+        while((json_int_t)json_object_size(priv->password_failures) >= max_records) {
+            iter = json_object_iter(priv->password_failures);
+            json_object_del(priv->password_failures, json_object_iter_key(iter));
+            priv->password_failures_evicted++;
+        }
+        if(priv->password_failures_evicted > 0 &&
+                (priv->t_password_failures_full == 0 ||
+                    test_msectimer(priv->t_password_failures_full))) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "Table of failed password logins full: the oldest failures are forgotten",
+                "max_password_failure_records", "%ld", (long)max_records,
+                "forgotten",    "%ld", (long)priv->password_failures_evicted,
+                "username",     "%s", username,
+                "peername",     "%s", peername,
+                NULL
+            );
+            priv->t_password_failures_full = start_msectimer(PASSWORD_FAILURES_FULL_LOG_MS);
+            priv->password_failures_evicted = 0;
+        }
+    }
+    failures++;
+
+    json_int_t wait = 0;
+    if(failures >= max_failures) {
+        wait = first_wait;
+        for(json_int_t i = max_failures; i < failures && wait < max_wait; i++) {
+            wait *= 2;
+        }
+        if(wait > max_wait) {
+            wait = max_wait;
+        }
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Too many failed password logins of a user from an address: its next one is not checked until a wait ends",
+            "username",     "%s", username,
+            "service",      "%s", dst_service,
+            "peername",     "%s", peername,
+            "sockname",     "%s", sockname,
+            "failures",     "%ld", (long)failures,
+            "wait_ms",      "%ld", (long)wait,
+            "not_checked",  "%ld", (long)not_checked,
+            NULL
+        );
+        not_checked = 0;
+    }
+
+    json_object_set_new(
+        priv->password_failures,
+        key,
+        json_pack("{s:I, s:I, s:I, s:I, s:I}",
+            "failures", failures,
+            "wait", wait,
+            "t_wait", (json_int_t)(wait > 0? start_msectimer((uint64_t)wait) : 0),
+            "t_forget", (json_int_t)start_msectimer(
+                (uint64_t)max_wait * PASSWORD_FAILURES_FORGET_WAITS
+            ),
+            "not_checked", not_checked
+        )
+    );
+}
+
+/***************************************************************************
+ *  A password login was checked and passed: the failures of its pair
+ *  (user, address) are forgotten
+ ***************************************************************************/
+PRIVATE void password_login_passed(hgobj gobj, const char *key)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_del(priv->password_failures, key);
+}
+
+/***************************************************************************
  *  Return -2 if username is not authorized
  *  Return 0 if password matches
  ***************************************************************************/
@@ -4975,12 +5323,32 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             );
         } else {
             json_t *sessions = kw_get_dict(gobj, user, "__sessions", 0, KW_REQUIRED);
-            /*  Remove the session: its id (a claim of the token) is a KEY,
+            /*  Remove the session: its id (the uuid of its login) is a KEY,
              *  as it was written (json_object_set), not a path.  */
             json_t *session = json_object_get(sessions, session_id);
             if(json_is_object(session)) {
-                json_incref(session);
-                json_object_del(sessions, session_id);
+                /*
+                 *  Only its own: the entry of another channel stays, or
+                 *  nothing that walks the sessions would reach that one
+                 */
+                hgobj channel_gobj = (hgobj)(uintptr_t)kw_get_int(
+                    gobj, session, "channel_gobj", 0, 0
+                );
+                if(channel_gobj == src) {
+                    json_incref(session);
+                    json_object_del(sessions, session_id);
+                } else {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_INTERNAL,
+                        "msg",          "%s", "The session of a closed channel is another channel's, not removed",
+                        "username",     "%s", username,
+                        "session_id",   "%s", session_id,
+                        "src",          "%s", gobj_full_name(src),
+                        NULL
+                    );
+                    session = NULL;
+                }
             } else {
                 session = NULL;
             }

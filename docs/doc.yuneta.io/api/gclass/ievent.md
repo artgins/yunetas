@@ -858,6 +858,7 @@ log  {"event": "EV_MT_COMMAND", "kw": {"__command__": "set-user-pwd username=bob
 | `dst_service` is no service of this yuno | *"Identity card refused, dst_service NOT FOUND in this yuno"*, with `dst_service` |
 | `jwt` present and not a string | *"Identity card refused, its jwt is not a string"* |
 | No `jwt`, an `access_token` cookie in the upgrade, and an `Origin` that is not allowed | *"Identity card refused: the Origin of the upgrade is not allowed to use the session cookie"* (`Auth`), with `origin`, `host` and `allowed_origins`. Answered with a negative `EV_IDENTITY_CARD_ACK`; the channel is dropped at `timeout_idgot` |
+| A card after a refused one, on the same connection | *"Identity card after a refused one, channel closed"*, once per connection. Not authenticated, no ACK |
 | Any event but the card or `EV_GOODBYE` | *"Event before the identity card, channel closed"*, with `event` |
 | A frame bigger than `max_pre_session_frame` | *"Frame before the identity card too big, channel closed"*, with `size` and `max`. The frame is not parsed, and its bytes are not dumped (unparsed they cannot be masked, and a card carries a jwt) |
 | An event no gclass has as public | *"Frame of an event that is not public, refused"*, with `event` capped to 64 bytes, said by [`iev_create_from_gbuffer()`](#iev_create_from_gbuffer). Up to 7.26.9, the kw was traced raw, the jwt with it |
@@ -882,6 +883,20 @@ raises it:
 A card refused by the authentication is answered with a negative
 `EV_IDENTITY_CARD_ACK`, logged by the authenticator, and the channel is
 dropped at `timeout_idgot` (default 5000 ms).
+
+(ievent-one-card)=
+**One card per connection.** After a refused card (by the authentication, or
+for the `Origin` of its cookie) the connection takes no other: a second card
+is not authenticated, and the channel is closed at once with ONE warning,
+*"Identity card after a refused one, channel closed"*. A client logs in again
+on a new connection, as `C_IEVENT_CLI` and gobj-js do: they close the
+connection when they read the negative ACK. Up to 7.33.0 every card was
+authenticated and the wait of `timeout_idgot` started again, so one
+connection tried passwords without end (each a PBKDF2 inside the loop: 251
+cards per second measured, and nothing else done) and a peer with no
+credentials held a channel of the pool for ever. The failed password logins
+themselves are counted by `C_AUTHZ`
+([`max_password_failures`](#gclass-c-authz)).
 
 **The Origin of a cookie.** A card with no `jwt` takes its token from the
 `access_token` cookie of the websocket upgrade (the BFF's, see
