@@ -288,8 +288,8 @@ Per-connection limits live on `C_PROT_MQTT2` and apply to each client:
 | `retain_available` | `true` | Allow retained messages (else RETAIN clients are dropped) |
 | `max_inflight_messages` | `20` | Outgoing QoS 1/2 in flight (1 = strict in-order, 0 = no maximum of the broker's own: the client's Receive Maximum still applies) |
 | `max_inflight_bytes` | `0` | Byte cap on in-flight messages (0 = no limit) |
-| `max_queued_messages` | `1000` | Per-client queue depth above in-flight (0 = unlimited) |
-| `max_queued_bytes` | `0` | Per-client queue byte cap (0 = no limit) |
+| `max_queued_messages` | `0` | QoS 1 and 2 messages that wait for a client above the ones in flight. `0`, the default: no maximum, the queue is not bounded. With a maximum, one more is dropped (see [below](#mqtt-broker-queue-limits)) |
+| `max_queued_bytes` | `0` | Bytes those waiting messages may take in the store, the size of their records (0 = no limit). The first of the two limits reached drops |
 | `message_size_limit` | `0` | Max publish payload accepted (0 = MQTT max) |
 | `max_packet_size` | `0` | Max MQTT packet (v5 advertises it, 0 = no limit) |
 | `max_unwritten_bytes` | `100000` | Memory that the answers to a client (PINGRESP, PUBACK, SUBACK...) can hold in its send queue (`cur_tx_queue` of its `C_TCP`) before its reading is paused until they are written (backpressure): a client that reads is slowed, never dropped, however much it pipelines (1000 QoS 1 in one write, as a client with no in-flight window sends). One that takes nothing during `timeout_close` is dropped with the WARNING *"Mqtt: the peer does not read its answers, connection dropped"*. 0 = no limit. The messages the broker forwards to a subscriber are not answers: they do not count (see the [MQTT page](../modules/mqtt.md)) |
@@ -319,6 +319,83 @@ to its subscribers. `tests/c/c_mqtt` (`test_mqtt_queued_in`).
 The queues of `C_PROT_MQTT2` (`tr2q_mqtt`) are the same on both sides, the
 broker's and a client's (a client with `tranger_queues`). The messages above
 `max_inflight_messages` are QUEUED: on disk, without their content in memory.
+
+(mqtt-broker-queue-limits)=
+**The queue of a subscriber is bounded when a limit is set:
+`max_queued_messages`, `max_queued_bytes`.** A subscriber of QoS 1 or 2 that
+does not acknowledge, that does not read, or whose persistent session has no
+connection, has its messages kept for it. **By default (both 0) there is no
+limit**: every message is kept, on disk and, while it is connected, in memory
+(376 and 176 bytes for a message of 100: 10000 of them are 3.8 MB and 1.9
+MB), for as long as the session lives, and an MQTT 3.1.1 session does not
+expire. A broker open to clients it does not control should set a limit, in
+the `kw` of the `C_PROT_MQTT2` of its input gate:
+
+```json
+{
+    "name": "(^^__input_port__^^)-(^^__range__^^)",
+    "gclass": "C_PROT_MQTT2",
+    "kw": {
+        "iamServer": true,
+        "max_inflight_messages": 20,
+        "max_queued_messages": 1000,
+        "max_queued_bytes": 50000000
+    }
+}
+```
+
+With a limit, as in mosquitto, a message for a subscriber:
+
+1. goes in flight while there is room: `max_inflight_messages` (20), or the
+   Receive Maximum of the client when it is lower;
+2. else waits QUEUED, while fewer than `max_queued_messages` wait and they
+   take less than `max_queued_bytes` in the store (a limit of 0 is not
+   asked);
+3. else is DROPPED: it takes no record and no packet id.
+
+A session with no connection has nothing in flight: the two limits bound
+every message that waits for it. They are the limits of its last connection
+(saved with its queue), and the broker asks them: a session that is away
+when the limit is set has none until it connects again.
+
+```text
+max_inflight_messages 20, max_queued_messages 1000, a subscriber that acknowledges nothing:
+    connected:      20 PUBLISH sent, 1000 queued on disk, the 1021st dropped
+    no connection:  1000 kept (the 20 that were in flight are among them), the next dropped
+```
+
+So with a limit a slow QoS 1 or 2 subscriber loses what is past it. A
+dropped message is not delivered to that subscriber, and nobody is told on
+the wire: the publisher's PUBACK or PUBCOMP says the broker took its message
+(the other subscribers get it), and MQTT has no packet to tell a subscriber
+what it did not get. QoS 0 messages are never queued and are not counted.
+`max_queued_bytes` counts what the waiting messages take in the store, the
+records (a payload of 64 bytes is a record of about 300: the payload goes in
+base64, with the topic, the properties and the other fields of the message).
+
+The log says it ONCE when the dropping starts, a WARNING (`MSGSET_MQTT`)
+*"Mqtt: messages to the client past max_queued_messages or max_queued_bytes,
+dropped"* (`client_id`, `peername`, `in_flight`, `queued`, `queued_bytes` and
+the two limits), and not again per message: they are counted in
+`msgs_dropped_queue_full` of the connection's `C_PROT_MQTT2`. An INFO says
+the count at the first message taken with the queue empty again (*"Mqtt: the
+queue of the client is empty again, messages no longer dropped"*, `dropped`)
+or at the close of the connection, and the next time is said again. For a
+session with no connection it is the broker's WARNING, *"Mqtt: messages to a
+session with no connection past max_queued_messages or max_queued_bytes,
+dropped"*, once until the session connects again, and the load of its queue
+then says how many (INFO *"Queue loaded: messages were dropped while it was
+full, with no connection"*).
+
+With `max_inflight_messages` 0 and a client that announces no Receive
+Maximum nothing is ever queued: every message goes in flight, with its
+content in memory, and a limit, when one is set, bounds those. Up to 7.33.0
+the two attributes were declared (`max_queued_messages` with a default of
+1000) and not applied. `tests/c/c_mqtt` (`test_mqtt_queue_limits`).
+
+What no limit bounds: the QoS 0 messages forwarded to a subscriber that does
+not read wait in the send queue of its `C_TCP` (see the
+[MQTT page](../modules/mqtt.md)).
 
 - **A message that expires before it is sent gives its slot to the next
   one.** An outgoing message with `expiry_interval` is checked when it goes in

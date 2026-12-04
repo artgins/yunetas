@@ -159,7 +159,8 @@ Key Attributes:
 | `timeout_ack` | integer | 60 | ACK timeout (seconds) |
 | `timeout_handshake` | integer | 5000 | Handshake timeout (ms) |
 | `max_inflight_messages` | integer | 20 | Max concurrent QoS 1/2 transmissions |
-| `max_queued_messages` | integer | 1000 | Max queued messages per client |
+| `max_queued_messages` | integer | 0 | Max QoS 1/2 messages waiting per client above the ones in flight; one more is dropped. 0, the default: no maximum |
+| `max_queued_bytes` | integer | 0 | Max bytes those waiting messages take in the store (0: no limit) |
 | `max_qos` | integer | 2 | Maximum allowed QoS level |
 | `retain_available` | boolean | true | Allow retained messages |
 | `max_keepalive` | integer | 60 | Server keep-alive override (v5) |
@@ -251,6 +252,11 @@ TimeRanger2 stores these message queues. They keep the inflight and the queued m
 tr2_queue_t *tr2q_open(json_t *tranger, const char *topic_name, const char *tkey,
     system_flag2_t system_flag, size_t max_inflight_messages, size_t backup_queue_size);
 void tr2q_close(tr2_queue_t *trq);
+
+// Limits of what waits (asked before tr2q_append(), saved with the queue)
+int tr2q_set_queued_limits(tr2_queue_t *trq, size_t max_queued_messages, size_t max_queued_bytes);
+BOOL tr2q_ready_for_queue(tr2_queue_t *trq);
+uint64_t tr2q_count_dropped(tr2_queue_t *trq);
 
 // Message operations
 q2_msg_t *tr2q_append(tr2_queue_t *trq, json_int_t t, json_t *kw, uint16_t user_flag);

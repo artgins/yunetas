@@ -47,7 +47,7 @@ C = {
  '02-subpub-qos0-send-retain.py': ('S', B1 + ' (passes when the order is tolerated)'),
  '02-subpub-qos2-max-inflight-bytes.py': ('U', 'max_inflight_bytes: attr exists, not implemented (db__ready_for_flight)'),
  '03-pattern-matching.py': ('S', B1 + ' (passes when the order is tolerated)'),
- '03-publish-qos1-queued-bytes.py': ('T', 'test does not run (python2 `import Queue`); would test max_queued_bytes, not enforced (U)'),
+ '03-publish-qos1-queued-bytes.py': ('T', 'test does not run (python2 `import Queue`, and it reads $SYS topics); max_queued_bytes is applied, to the size of the records in the store, not to the payloads as mosquitto does'),
  '03-publish-qos2-reuse-mid.py': ('S', 'B13 QoS 2 PUBLISH reusing an unreleased packet id: yuneta keeps the first (MQTT-4.3.3-9), mosquitto the second'),
  '04-retain-check-source-persist-diff-port.py': ('U', 'check_retain_source + acl_file (also ' + B1 + ')'),
  '04-retain-check-source-persist.py': ('U', 'check_retain_source + acl_file (also ' + B1 + ')'),

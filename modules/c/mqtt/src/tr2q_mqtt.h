@@ -37,6 +37,9 @@ typedef struct {
     int topic_blocked_by;         // what stopped the last open of the topic: what is asked before trying again
     struct stat topic_desc_stat;    // its topic_desc.json at the last open
     struct stat topic_keys_stat;    // its keys/ at the last open
+    size_t inflight_bytes;      // bytes in the store of the messages in flight
+    size_t queued_bytes;        // bytes in the store of the queued messages
+    BOOL loaded;                // tr2q_load() ran: the two lists hold every pending message
 } tr2_queue_t;
 
 typedef struct {
@@ -133,6 +136,51 @@ PUBLIC void tr2q_close(tr2_queue_t *trq);
     Set verbose
 */
 PUBLIC void tr2q_set_verbose(tr2_queue_t *trq, BOOL verbose);
+
+/**
+    Set the limits of the messages that WAIT in the queue (mosquitto's
+    max_queued_messages and max_queued_bytes), 0 no limit. They are saved
+    with the queue (topic_var.json, written only when they change), so
+    whoever opens it later without its owner (a broker that queues for a
+    session with no connection) finds them: tr2q_open() reads them.
+    A queue whose topic does not say them has no limit (0 and 0), the
+    default of C_PROT_MQTT2, and setting those two writes nothing.
+    Return 0, or -1 when they could not be saved (logged): the queue of
+    this handle has them anyway.
+*/
+PUBLIC int tr2q_set_queued_limits(
+    tr2_queue_t *trq,
+    size_t max_queued_messages,
+    size_t max_queued_bytes
+);
+
+/**
+    Is there room for one more message to wait? (mosquitto's
+    db__ready_for_queue). Ask it BEFORE tr2q_append(): the queue refuses
+    nothing by itself.
+
+    What waits, in a queue loaded (tr2q_load()): its queued messages, the
+    ones above max_inflight_messages; with max_inflight_messages 0 nothing
+    is ever queued, and the messages in flight are the ones that wait.
+    In a queue NOT loaded (opened to append to a session with no
+    connection): every pending message of its topic, counted once by their
+    metadata and then kept in the topic in memory, until the next
+    tr2q_load().
+
+    There is room while fewer than max_queued_messages wait and they take
+    less than max_queued_bytes in the store (the size of their records:
+    the payload in base64 plus its fields). A limit of 0 is not asked, and
+    with both 0 (the default) there is always room: nothing is counted.
+*/
+PUBLIC BOOL tr2q_ready_for_queue(tr2_queue_t *trq);
+
+/**
+    Count a message that was not appended because tr2q_ready_for_queue()
+    said FALSE, in a queue NOT loaded. Return how many since the queue
+    began to refuse (1: the first one, the moment to say it). The next
+    tr2q_load() says the count with an INFO and forgets it.
+*/
+PUBLIC uint64_t tr2q_count_dropped(tr2_queue_t *trq);
 
 /**
     Append a new message to queue forcing t

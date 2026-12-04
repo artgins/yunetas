@@ -62,6 +62,14 @@ broker. In such a gate:
 
 The limits per connection are `max_subscriptions_per_client` (100),
 `max_topic_filter_length` (256 bytes), and `max_inflight_messages` (20).
+With queues, `max_queued_messages` and `max_queued_bytes` (both 0 by
+default: no limit) bound, when set, the QoS 1 and 2 messages that wait for a
+client above the ones in flight: one more is dropped, with one WARNING when
+the dropping starts. A broker applies the limits of a session's last
+connection while the session has no connection. For example, with
+`"max_queued_messages": 5000` in the
+`kw` of the `C_PROT_MQTT2`, a subscriber that acknowledges nothing has 20
+messages in flight and 5000 on disk, and the next one is dropped.
 In a broker, `max_subscriptions_per_client` is also the limit of the
 session: the filters that a persistent session kept from its earlier
 connections count. A new filter past it gets `0x80` (MQTT 3.1.1) or `0x97`

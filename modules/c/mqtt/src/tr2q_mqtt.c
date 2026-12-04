@@ -27,6 +27,12 @@
 #define QUEUE_TOPIC_BLOCKED_BY_DESC 1   // topic_desc.json is no json: tried when it changes
 #define QUEUE_TOPIC_BLOCKED_BY_DISK 2   // a file or keys/ cannot be opened: tried when they can
 
+/*
+ *  What waits in a queue NOT loaded, kept in its topic in memory (never
+ *  saved): {"msgs", "bytes", "dropped"}. See tr2q_ready_for_queue()
+ */
+#define QUEUE_WAITING_KEY   "__tr2q_waiting__"
+
 /***************************************************************
  *              Prototypes
  ***************************************************************/
@@ -39,6 +45,7 @@ PRIVATE void free_msg(void *msg_);
 */
 PRIVATE int tr2q_set_hard_flag(q2_msg_t *msg, uint16_t hard_mark, BOOL set);
 PRIVATE void drop_row_binary_key(hgobj gobj, tr2_queue_t *trq, json_t *jn_record);
+PRIVATE json_t *take_queue_topic(tr2_queue_t *trq);
 
 /***************************************************************
  *              Data
@@ -186,6 +193,16 @@ PUBLIC tr2_queue_t *tr2q_open(
     }
     dl_init(&trq->dl_inflight, 0);
     dl_init(&trq->dl_queued, 0);
+
+    /*
+     *  The limits of what waits, saved with the queue by its owner
+     *  (tr2q_set_queued_limits()). A queue that does not say them has
+     *  none: 0, the default
+     */
+    json_int_t max_queued_messages = kw_get_int(gobj, trq->topic, "max_queued_messages", 0, 0);
+    json_int_t max_queued_bytes = kw_get_int(gobj, trq->topic, "max_queued_bytes", 0, 0);
+    trq->max_queued_messages = (max_queued_messages > 0)? (size_t)max_queued_messages : 0;
+    trq->max_queued_bytes = (max_queued_bytes > 0)? (size_t)max_queued_bytes : 0;
 
     if(backup_queue_size > 0 && kw_get_bool(gobj, trq->tranger, "master", 0, KW_REQUIRED)) {
         json_t *jn_topic_var = json_object();
@@ -440,6 +457,255 @@ PRIVATE json_t *take_queue_topic(tr2_queue_t *trq)
 }
 
 /***************************************************************************
+    Set the limits of the messages that wait, and save them with the queue
+ ***************************************************************************/
+PUBLIC int tr2q_set_queued_limits(
+    tr2_queue_t *trq,
+    size_t max_queued_messages,
+    size_t max_queued_bytes
+) {
+    if(!trq) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "trq NULL",
+            NULL
+        );
+        return -1;
+    }
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(trq->tranger, "gobj"));
+
+    /*
+     *  Written only when they change: a connection sets them at each open,
+     *  and a queue with no limits (the default) never writes them
+     */
+    if(trq->max_queued_messages == max_queued_messages && trq->max_queued_bytes == max_queued_bytes) {
+        return 0;
+    }
+    trq->max_queued_messages = max_queued_messages;
+    trq->max_queued_bytes = max_queued_bytes;
+
+    if(!take_queue_topic(trq)) {
+        return -1;  // Error already logged
+    }
+    if(!kw_get_bool(gobj, trq->tranger, "master", 0, KW_REQUIRED)) {
+        return 0;   // not the writer of the store: the limits of this handle only
+    }
+
+    json_t *jn_topic_var = json_pack("{s:I, s:I}",
+        "max_queued_messages", (json_int_t)max_queued_messages,
+        "max_queued_bytes", (json_int_t)max_queued_bytes
+    );
+    return tranger2_write_topic_var(
+        trq->tranger,
+        trq->topic_name,
+        jn_topic_var  // owned
+    );  // Error already logged
+}
+
+/***************************************************************************
+ *  Count a pending record of a queue not loaded: only its metadata is read
+ ***************************************************************************/
+PRIVATE int count_record_callback(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list, // iterator or rt_list/rt_disk id, don't own
+    json_int_t rowid,   // global rowid of key
+    md2_record_ex_t *md_record,
+    json_t *jn_record // must be owned, can be null if only_md
+) {
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    uint64_t *waiting = (uint64_t *)(uintptr_t)kw_get_int(gobj, list, "waiting", 0, KW_REQUIRED);
+
+    if(waiting) {
+        waiting[0]++;
+        waiting[1] += md_record->__size__;
+    }
+    JSON_DECREF(jn_record)
+    return 0;
+}
+
+/***************************************************************************
+ *  What waits in a queue NOT loaded: every pending record of its topic.
+ *  Counted once, by the metadata of the records from the first pending
+ *  one (as tr2q_load() finds them), and kept in the topic in memory:
+ *  tr2q_append() adds to it, tr2q_load() forgets it. A topic deleted, or
+ *  re-created by a backup, takes it with it.
+ *  Return NULL when it cannot be counted (logged).
+ ***************************************************************************/
+PRIVATE json_t *queue_waiting(tr2_queue_t *trq)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(trq->tranger, "gobj"));
+
+    json_t *topic = take_queue_topic(trq);
+    if(!topic) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_waiting = json_object_get(topic, QUEUE_WAITING_KEY);
+    if(jn_waiting) {
+        return jn_waiting;
+    }
+
+    uint64_t waiting[2] = {0, 0};   // messages, bytes
+    json_t *match_cond = json_pack("{s:i, s:b, s:I}",
+        "user_flag_mask_set", (int)TR2Q_MSG_PENDING,
+        "only_md", 1,
+        "load_record_callback", (json_int_t)(uintptr_t)count_record_callback
+    );
+    uint64_t first_rowid = kw_get_int(gobj, topic, "first_rowid", 0, 0);
+    if(first_rowid && first_rowid <= tranger2_topic_size(trq->tranger, trq->topic_name)) {
+        json_object_set_new(match_cond, "from_rowid", json_integer((json_int_t)first_rowid));
+    }
+    json_t *jn_extra = json_pack("{s:s, s:I}",
+        "topic_name", trq->topic_name,
+        "waiting", (json_int_t)(uintptr_t)waiting
+    );
+    json_t *tr_list = tranger2_open_list(
+        trq->tranger,
+        trq->topic_name,
+        match_cond, // owned
+        jn_extra,   // owned
+        NULL,       // rt_id
+        FALSE,
+        NULL        // creator
+    );
+    if(!tr_list) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot count the pending messages of the queue",
+            "topic_name",   "%s", trq->topic_name,
+            NULL
+        );
+        return NULL;
+    }
+    tranger2_close_list(trq->tranger, tr_list);
+
+    jn_waiting = json_pack("{s:I, s:I, s:I}",
+        "msgs", (json_int_t)waiting[0],
+        "bytes", (json_int_t)waiting[1],
+        "dropped", (json_int_t)0
+    );
+    if(!jn_waiting) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MEMORY,
+            "msg",          "%s", "json_pack() FAILED",
+            "topic_name",   "%s", trq->topic_name,
+            NULL
+        );
+        return NULL;
+    }
+    json_object_set_new(topic, QUEUE_WAITING_KEY, jn_waiting);
+    return jn_waiting;
+}
+
+/***************************************************************************
+    Is there room for one more message to wait?
+ ***************************************************************************/
+PUBLIC BOOL tr2q_ready_for_queue(tr2_queue_t *trq)
+{
+    if(!trq) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "trq NULL",
+            NULL
+        );
+        return FALSE;
+    }
+    if(trq->max_queued_messages == 0 && trq->max_queued_bytes == 0) {
+        return TRUE;
+    }
+
+    size_t msgs;
+    size_t bytes;
+    if(trq->loaded) {
+        msgs = tr2q_queued_size(trq);
+        bytes = trq->queued_bytes;
+        if(trq->max_inflight_messages == 0) {
+            /*
+             *  No window: nothing is ever queued, what waits is in flight
+             */
+            msgs += tr2q_inflight_size(trq);
+            bytes += trq->inflight_bytes;
+        }
+    } else {
+        json_t *jn_waiting = queue_waiting(trq);
+        if(!jn_waiting) {
+            return TRUE;    // Error already logged; the append says what fails
+        }
+        msgs = (size_t)json_integer_value(json_object_get(jn_waiting, "msgs"));
+        bytes = (size_t)json_integer_value(json_object_get(jn_waiting, "bytes"));
+    }
+
+    if(trq->max_queued_messages > 0 && msgs >= trq->max_queued_messages) {
+        return FALSE;
+    }
+    if(trq->max_queued_bytes > 0 && bytes >= trq->max_queued_bytes) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+    Count a message refused by tr2q_ready_for_queue(), in a queue not loaded
+ ***************************************************************************/
+PUBLIC uint64_t tr2q_count_dropped(tr2_queue_t *trq)
+{
+    if(!trq || trq->loaded) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", trq? "queue loaded: its owner counts what it drops" : "trq NULL",
+            NULL
+        );
+        return 0;
+    }
+    json_t *jn_waiting = queue_waiting(trq);
+    if(!jn_waiting) {
+        return 0;   // Error already logged
+    }
+    json_int_t dropped = json_integer_value(json_object_get(jn_waiting, "dropped")) + 1;
+    json_object_set_new(jn_waiting, "dropped", json_integer(dropped));
+    return (uint64_t)dropped;
+}
+
+/***************************************************************************
+ *  The queue is loaded: its lists say what waits from now on. What was
+ *  counted while it was not loaded is forgotten, and what was dropped then
+ *  is said.
+ ***************************************************************************/
+PRIVATE void forget_queue_waiting(tr2_queue_t *trq)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(trq->tranger, "gobj"));
+
+    json_t *topic = take_queue_topic(trq);
+    if(!topic) {
+        return; // Error already logged
+    }
+    json_t *jn_waiting = json_object_get(topic, QUEUE_WAITING_KEY);
+    if(!jn_waiting) {
+        return;
+    }
+    json_int_t dropped = json_integer_value(json_object_get(jn_waiting, "dropped"));
+    if(dropped > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Queue loaded: messages were dropped while it was full, with no connection",
+            "topic_name",   "%s", trq->topic_name,
+            "dropped",      "%ld", (long)dropped,
+            "max_queued_messages", "%ld", (long)trq->max_queued_messages,
+            "max_queued_bytes", "%ld", (long)trq->max_queued_bytes,
+            NULL
+        );
+    }
+    json_object_del(topic, QUEUE_WAITING_KEY);
+}
+
+/***************************************************************************
     Set first rowid to search
  ***************************************************************************/
 PRIVATE void tr2q_set_first_rowid(tr2_queue_t *trq, uint64_t first_rowid)
@@ -532,9 +798,11 @@ PRIVATE q2_msg_t *new_msg(
         dl_add(&trq->dl_inflight, msg);
         msg->kw_record = kw_record;
         msg->inflight = TRUE;
+        trq->inflight_bytes += md_record->__size__;
     } else {
         dl_add(&trq->dl_queued, msg);
         msg->inflight = FALSE;
+        trq->queued_bytes += md_record->__size__;
         KW_DECREF(kw_record)
     }
 
@@ -609,6 +877,9 @@ PUBLIC int tr2q_load(tr2_queue_t *trq)
         );
         return -1;
     }
+
+    trq->loaded = TRUE;
+    forget_queue_waiting(trq);
 
     json_t *match_cond = json_object();
     json_object_set_new(
@@ -837,6 +1108,29 @@ PUBLIC q2_msg_t *tr2q_append(
 
     json_object_set_new(kw, "gbuffer", json_integer((json_int_t)(uintptr_t)gbuf));
 
+    if(!trq->loaded) {
+        /*
+         *  A queue not loaded: one more waits, if they were counted
+         *  (tr2q_ready_for_queue()); not counted yet, the count will find it
+         */
+        json_t *jn_waiting = json_object_get(trq->topic, QUEUE_WAITING_KEY);
+        if(jn_waiting) {
+            json_object_set_new(
+                jn_waiting,
+                "msgs",
+                json_integer(json_integer_value(json_object_get(jn_waiting, "msgs")) + 1)
+            );
+            json_object_set_new(
+                jn_waiting,
+                "bytes",
+                json_integer(
+                    json_integer_value(json_object_get(jn_waiting, "bytes")) +
+                        (json_int_t)md_record.__size__
+                )
+            );
+        }
+    }
+
     q2_msg_t *msg = new_msg(
         trq,
         (json_int_t)md_record.rowid,
@@ -881,6 +1175,8 @@ PUBLIC int tr2q_move_from_queued_to_inflight(q2_msg_t *msg)
     }
     dl_add(&trq->dl_inflight, msg);
     msg->inflight = TRUE;
+    trq->queued_bytes -= MIN(trq->queued_bytes, msg->md_record.__size__);
+    trq->inflight_bytes += msg->md_record.__size__;
 
     return 0;
 }
@@ -893,10 +1189,21 @@ PUBLIC int tr2q_unload_msg(q2_msg_t *msg, int32_t result)
     int ret = 0;
     tr2q_set_hard_flag(msg, TR2Q_MSG_PENDING, 0);
 
+    /*
+     *  Its bytes leave the count; read before free_msg() clears the message
+     */
+    tr2_queue_t *trq = msg->trq;
+    size_t size = msg->md_record.__size__;
     if(msg->inflight) {
-        ret = dl_delete(&msg->trq->dl_inflight, msg, free_msg);
+        ret = dl_delete(&trq->dl_inflight, msg, free_msg);
+        if(ret == 0) {
+            trq->inflight_bytes -= MIN(trq->inflight_bytes, size);
+        }
     } else {
-        ret = dl_delete(&msg->trq->dl_queued, msg, free_msg);
+        ret = dl_delete(&trq->dl_queued, msg, free_msg);
+        if(ret == 0) {
+            trq->queued_bytes -= MIN(trq->queued_bytes, size);
+        }
     }
     return ret;
 }
