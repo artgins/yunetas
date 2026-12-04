@@ -2301,9 +2301,16 @@ ycommand -c 'command-yuno id=<yuno> service=authz command=accesses filter={"jwt_
 ```
 
 The store of the users has a second door, `tranger_authz`, the `C_TRANGER`
-of the same records: it knows no column, so `read` THERE reads the records
-whole (`open-list`, `open-iterator`, `print-tranger`). Grant `read` on
-`tranger_authz` -- or on service `*` -- only to who may read the credentials.
+of the same records. It answers the hidden columns as `null` too, to
+everybody: in the records of `open-list`, `get-list-data` and `get-page`, in
+the feed of `open-rt` (`EV_TRANGER_RECORD_ADDED`), and in the nodes
+`print-tranger` shows. Up to 7.33.0 it knew no column, and `read` THERE -- or
+on service `*` -- read the records whole.
+
+```bash
+# every record of `users`, with "credentials": null
+ycommand -c 'command-yuno id=<yuno> service=tranger_authz command=open-list list_id=x topic_name=users return_data=1'
+```
 
 ### 9.4 Add a role with limited authzs
 

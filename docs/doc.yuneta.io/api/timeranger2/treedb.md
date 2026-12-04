@@ -367,6 +367,140 @@ JSON_DECREF(jn_path)
 
 ---
 
+(treedb_mask_hidden_cols)=
+## `treedb_mask_hidden_cols()`
+
+A record of a topic as a reader who may not see its columns flagged `hidden`
+is answered.
+
+```C
+json_t *treedb_mask_hidden_cols(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *record      // owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger that holds the topic. |
+| `topic_name` | `const char *` | The topic of the record: its `cols` say which columns are hidden. |
+| `record` | `json_t *` | A record as the store keeps it (read from disk, or the one an append feeds a realtime list with). Owned. |
+
+**Returns**
+
+`record` itself when it holds no hidden column (none in the topic, none in
+the record, or already `null`), when it is not a dict, or when the tranger
+does not have the topic open or the topic has no columns. Otherwise a COPY of
+it with each hidden column `null`, and `record` is released. The return is
+yours. `NULL`, with an ERROR, when there is no memory for the copy: the
+record is not to be answered.
+
+**Notes**
+
+`record` is never changed, because it can be shared: an append feeds every
+realtime list of the topic, the treedb's too, with one json. The copy is
+shallow (the other columns are the same values, increfed).
+
+The columns are those of the topic of the tranger, with or without a treedb
+open on it. It is for who reads records without the treedb: `C_TRANGER` calls
+it for every record it answers or publishes. A view of a node already answers
+`null` ([`node_collapsed_view()`](#node_collapsed_view)).
+
+**Example**
+
+```C
+// topic `users`: 'credentials' has the flag 'hidden'
+PRIVATE int load_record_callback(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record_ex,
+    json_t *jn_record   // must be owned
+)
+{
+    jn_record = treedb_mask_hidden_cols(tranger, tranger2_topic_name(topic), jn_record);
+    if(!jn_record) {
+        // Error already logged
+        return -1;
+    }
+    // {"id": "alice", "disabled": false, "credentials": null, "__md_tranger__": {...}}
+    json_array_append_new(kw_get_list(0, list, "data", 0, KW_REQUIRED), jn_record);
+    return 0;
+}
+```
+
+---
+
+(treedb_view_tranger_json)=
+## `treedb_view_tranger_json()`
+
+What `print-tranger` answers for a tranger that holds treedbs:
+[`tranger2_view_json()`](#tranger2_view_json) with the hidden columns of each
+node as `null`.
+
+```C
+json_t *treedb_view_tranger_json(
+    json_t *tranger,
+    const char *path,
+    BOOL expanded,
+    int lists_limit,
+    int dicts_limit
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger to show. |
+| `path` | `const char *` | The part to show: segments joined by `` ` ``, a list indexed by number, `""` the whole tranger. |
+| `expanded` | `BOOL` | As in [`tranger2_view_json()`](#tranger2_view_json). |
+| `lists_limit` | `int` | As in [`tranger2_view_json()`](#tranger2_view_json). |
+| `dicts_limit` | `int` | As in [`tranger2_view_json()`](#tranger2_view_json). |
+
+**Returns**
+
+The view (yours). A json `null` when the path ends in a hidden column of a
+node. `NULL` when the path names nothing, or goes on below a hidden column.
+Nothing is logged: the path is a peer's.
+
+**Notes**
+
+A tranger holds the nodes of its treedbs under `treedbs`, with every column
+as it is stored. A node names its topic in its `__md_treedb__`, and wherever
+the view shows a node the columns its topic flags `hidden` are set to `null`,
+at any depth (a node inside the hook of another). `C_TRANGER` and `C_NODE`
+answer their `print-tranger` with it.
+
+**Example**
+
+```C
+// topic `users` of treedb_authzs: 'credentials' has the flag 'hidden'
+json_t *shown = treedb_view_tranger_json(
+    tranger, "treedbs`treedb_authzs`users`id`alice", TRUE, 0, 0
+);
+// {"id": "alice", "disabled": false, "credentials": null, ...}
+JSON_DECREF(shown)
+
+shown = treedb_view_tranger_json(
+    tranger, "treedbs`treedb_authzs`users`id`alice`credentials", FALSE, 100, 100
+);
+// a json null
+JSON_DECREF(shown)
+
+shown = treedb_view_tranger_json(
+    tranger, "treedbs`treedb_authzs`users`id`alice`credentials`0", FALSE, 100, 100
+);
+// NULL: answer "path not found"
+```
+
+---
+
 (parse_hooks)=
 ## [`parse_hooks()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/timeranger2/src/tr_treedb.c#L4069)
 

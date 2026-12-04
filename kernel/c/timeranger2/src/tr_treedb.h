@@ -712,6 +712,45 @@ PUBLIC const char *treedb_filter_hidden_col(
     BOOL paths
 );
 
+/*
+ *  `record`, a record of `topic_name` as the store keeps it, as a reader
+ *  who may not see the columns flagged 'hidden' is answered: `record`
+ *  itself when it holds none of them, or a COPY of it with each of them
+ *  null, what a view answers for them. `record` is never changed: it can
+ *  be shared (an append feeds every realtime list of the topic, the
+ *  treedb's too, with ONE json). The columns are those of the topic of
+ *  the tranger, whether a treedb is open on it or not: a topic that is not
+ *  open, or that has no columns, hides none. For who reads records without
+ *  the treedb (C_TRANGER). Nothing is logged for the record.
+ *
+ *  Return is YOURS. NULL without memory for the copy, logged: the record
+ *  is not to be answered.
+ */
+PUBLIC json_t *treedb_mask_hidden_cols(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *record      // owned
+);
+
+/*
+ *  tranger2_view_json() of a tranger that holds treedbs, what
+ *  print-tranger answers (C_TRANGER and C_NODE): the tranger holds the
+ *  NODES of its treedbs, and the columns flagged 'hidden' of each node the
+ *  view shows are answered null, as a view of the node answers them.
+ *  A path that ends in a hidden column of a node answers a json null, and
+ *  a path below one answers NULL (under a null there is nothing).
+ *
+ *  Return is YOURS. NULL when the path names nothing (silent: a peer's
+ *  path).
+ */
+PUBLIC json_t *treedb_view_tranger_json(
+    json_t *tranger,
+    const char *path,
+    BOOL expanded,
+    int lists_limit,
+    int dicts_limit
+);
+
 PUBLIC json_t *treedb_list_nodes( // Return MUST be decref
     json_t *tranger,
     const char *treedb_name,

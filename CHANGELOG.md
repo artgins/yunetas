@@ -101,10 +101,35 @@
       `show_hidden` as before (`C_AUTHZ` checks a password with it), and a
       filter of C code may read any column. New:
       `treedb_filter_hidden_col()`, the key of a filter that reads a hidden
-      column (`paths`: for a filter of `kw_match_simple()`). `C_TRANGER` knows no column: the records of a topic of a
-      treedb are read whole with `read` on the `C_TRANGER` service of its
-      store (`tranger_authz` for the users), which is another permission to
-      grant. Test: `test_c_node_hidden`.
+      column (`paths`: for a filter of `kw_match_simple()`). Test:
+      `test_c_node_hidden`.
+    - **`C_TRANGER` answers no column flagged `hidden`.** The tranger of a
+      treedb is a service of the yuno too (`tranger_authz` of `C_AUTHZ`,
+      `tranger_<treedb>` of `C_TREEDB`), its topics are the nodes as they
+      are stored, and `C_TRANGER` knew no column: `read` on that service,
+      or on service `*`, read the password hash, salt and iterations of
+      every user (`command-yuno id=<yuno> service=tranger_authz
+      command=open-list list_id=x topic_name=users return_data=1`), which
+      `read` on `treedb_authzs` no longer answers. Now every record that
+      leaves `C_TRANGER` has the columns its topic flags `hidden` as
+      `null`: the data of `open-list` and `get-list-data` (`fields` picks
+      the `null`), the pages of `get-page`, and the record of
+      `EV_TRANGER_RECORD_ADDED` (a feed of `open-rt`, the pushes of a live
+      list). `print-tranger` answers them `null` in every node of a treedb
+      it shows, as `C_NODE`'s does; a path that ends in one answers `null`
+      and a path below one is *"path not found"* (it knows a node by its
+      `__md_treedb__`: a message of a msg2db, or a record other code keeps
+      in the tranger json, is shown as stored). To every caller, with
+      any permission, and to C code that uses the commands: the value is
+      read through the treedb (`node ... options={"show_hidden":true}`,
+      which asks `update`) or, in C, with the tranger. The columns are
+      those of the topic (its `cols`), so a topic with a `hidden` column
+      is masked with no treedb open on the tranger too; a topic with no
+      columns is answered as before. The record on disk and the node in
+      memory are not touched: what is answered is a copy. New:
+      `treedb_mask_hidden_cols()` (a record) and
+      `treedb_view_tranger_json()` (what `print-tranger` answers, now one
+      code for `C_TRANGER` and `C_NODE`). Test: `test_c_tranger_hidden`.
     - The line of a `SDF_WILD_CMD` command (`command-agent`, `command-yuno`,
       `stats-agent`, ...) never gives a key of the framework:
       `__username__`, `__operator_assertion__`, `__md_iev__`,

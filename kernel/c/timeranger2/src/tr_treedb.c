@@ -15866,6 +15866,215 @@ PUBLIC const char *treedb_filter_hidden_col(
 }
 
 /***************************************************************************
+ *  The columns, read, of a topic the tranger has open and that has
+ *  columns: NULL for any other, with nothing logged (a plain topic of a
+ *  tranger has none). Give it back with topic_cols_put().
+ ***************************************************************************/
+PRIVATE topic_cols_t *open_topic_cols(json_t *tranger, const char *topic_name)
+{
+    if(empty_string(topic_name)) {
+        return NULL;
+    }
+    json_t *cols = json_object_get(
+        json_object_get(json_object_get(tranger, "topics"), topic_name),
+        "cols"
+    );
+    if(json_object_size(cols) == 0 && json_array_size(cols) == 0) {
+        return NULL;
+    }
+    return topic_cols_get(tranger, topic_name);    // NULL: Error already logged
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC json_t *treedb_mask_hidden_cols(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *record      // owned
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    if(!json_is_object(record)) {
+        return record;
+    }
+    topic_cols_t *tc = open_topic_cols(tranger, topic_name);
+    if(!tc) {
+        return record;
+    }
+
+    json_t *shown = record;
+    for(size_t i=0; i<tc->n; i++) {
+        const topic_col_t *c = &tc->col[i];
+        if(!(c->flags & COLF_HIDDEN)) {
+            continue;
+        }
+        json_t *value = json_object_get(record, c->name);
+        if(!value || json_is_null(value)) {
+            continue;
+        }
+        if(shown == record) {
+            shown = json_copy(record);
+            if(!shown) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_MEMORY,
+                    "msg",          "%s", "No memory for the copy of a record with hidden columns",
+                    "topic_name",   "%s", topic_name,
+                    NULL
+                );
+                break;
+            }
+        }
+        json_object_set_new(shown, c->name, json_null());
+    }
+    topic_cols_put(tc);
+
+    if(shown != record) {
+        JSON_DECREF(record)
+    }
+    return shown;
+}
+
+/***************************************************************************
+ *  Is name[0..ln) a column flagged 'hidden' of a topic the tranger has
+ *  open?
+ ***************************************************************************/
+PRIVATE BOOL is_hidden_col_of_topic(
+    json_t *tranger,
+    const char *topic_name,
+    const char *name,
+    size_t ln
+)
+{
+    topic_cols_t *tc = open_topic_cols(tranger, topic_name);
+    if(!tc) {
+        return FALSE;
+    }
+    BOOL hidden = is_hidden_col_name(tc, name, ln);
+    topic_cols_put(tc);
+    return hidden;
+}
+
+/***************************************************************************
+ *  The topic of a node as the tranger holds it (its __md_treedb__ names
+ *  it), or NULL for a json that is no node.
+ ***************************************************************************/
+PRIVATE const char *topic_name_of_node(json_t *jn)
+{
+    return json_string_value(
+        json_object_get(json_object_get(jn, "__md_treedb__"), "topic_name")
+    );
+}
+
+/***************************************************************************
+ *  `view` is what tranger2_view_json() answered for `value`, a part of the
+ *  tranger: the same keys and items, a container collapsed or cut where the
+ *  view stops. Walked together, because only `value` says which dict is a
+ *  node (in the view its __md_treedb__ is collapsed): the hidden columns
+ *  of each node the view shows are set to null.
+ ***************************************************************************/
+PRIVATE void mask_hidden_cols_of_view(
+    json_t *tranger,
+    json_t *value,      // NOT owned
+    json_t *view        // NOT owned
+)
+{
+    if(json_is_object(value) && json_is_object(view)) {
+        topic_cols_t *tc = open_topic_cols(tranger, topic_name_of_node(value));
+        if(tc) {
+            for(size_t i=0; i<tc->n; i++) {
+                const topic_col_t *c = &tc->col[i];
+                if((c->flags & COLF_HIDDEN) && json_object_get(view, c->name)) {
+                    json_object_set_new(view, c->name, json_null());
+                }
+            }
+            topic_cols_put(tc);
+        }
+        const char *key; json_t *jn_view;
+        json_object_foreach(view, key, jn_view) {
+            mask_hidden_cols_of_view(tranger, json_object_get(value, key), jn_view);
+        }
+
+    } else if(json_is_array(value) && json_is_array(view)) {
+        size_t idx; json_t *jn_view;
+        json_array_foreach(view, idx, jn_view) {
+            mask_hidden_cols_of_view(tranger, json_array_get(value, idx), jn_view);
+        }
+    }
+}
+
+/***************************************************************************
+ *  What `path` names in the tranger, walked as kw_find_path() walks it (a
+ *  segment is a key of a dict or an index of a list), or NULL when it is
+ *  not there. A segment that names a hidden column of a node ends the
+ *  walk: NULL, with *hidden_col TRUE when the path ends in that column (it
+ *  reads as null) and FALSE when it goes on below it (under a null there
+ *  is nothing). Nothing is logged. Return is NOT YOURS.
+ ***************************************************************************/
+PRIVATE json_t *find_tranger_path(
+    json_t *tranger,
+    const char *path,
+    BOOL *hidden_col
+)
+{
+    *hidden_col = FALSE;
+    json_t *jn = tranger;
+    if(empty_string(path)) {
+        return jn;
+    }
+
+    const char *p = path;
+    while(1) {
+        size_t ln = strcspn(p, "`");
+
+        json_t *child = NULL;
+        if(json_is_object(jn)) {
+            child = json_object_getn(jn, p, ln);
+            if(child && is_hidden_col_of_topic(tranger, topic_name_of_node(jn), p, ln)) {
+                *hidden_col = (p[ln] == 0)? TRUE : FALSE;
+                return NULL;
+            }
+        } else {
+            child = json_array_get(jn, (size_t)atoi(p));
+        }
+        if(p[ln] == 0) {
+            return child;
+        }
+        if(!json_is_object(child) && !json_is_array(child)) {
+            return NULL;
+        }
+        jn = child;
+        p += ln + 1;
+    }
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC json_t *treedb_view_tranger_json(
+    json_t *tranger,
+    const char *path,
+    BOOL expanded,
+    int lists_limit,
+    int dicts_limit
+)
+{
+    BOOL hidden_col = FALSE;
+    json_t *value = find_tranger_path(tranger, path, &hidden_col);
+    if(hidden_col) {
+        return json_null();
+    }
+    if(!value) {
+        return NULL;
+    }
+    json_t *shown = tranger2_view_json(tranger, path, expanded, lists_limit, dicts_limit);
+    mask_hidden_cols_of_view(tranger, value, shown);
+    return shown;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC json_t *treedb_list_nodes( // Return MUST be decref
