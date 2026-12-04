@@ -706,6 +706,47 @@
       `set-user-pwd`, it can take that long to log in. Tests:
       `test_authz_password_failures` (and its twin `_off`),
       `test_c_ievent_srv_refused_card`.
+    - **`ycommand`, `ycli`: what a peer answers is never a piece of the
+      operator's line.** After an `edit-config` the two leave on the line
+      `create-config id='<id>' content64=$$(<file>)` for the operator to
+      press Enter, and `$$(<file>)` on a line is replaced by the base64 of
+      that LOCAL file. The `<id>` was the one of the answer, as the peer
+      wrote it. A compromised node (directly, or through a control center
+      that relays its answers) answered an id such as `x'
+      k=$$(/home/op/.ssh/id_ed25519) pad='`, and the operator's Enter sent
+      it `create-config id='x' k='<base64 of the key>' pad=''
+      content64=...`; with a `;` the id added commands of its own
+      (ycommand splits a line there). Reproduced with both tools. Now the
+      id of an `EV_EDIT_CONFIG` / `EV_EDIT_YUNO_CONFIG` answer must be ONE
+      token: ASCII letters and digits and `._-^@:+`, `NAME_MAX` bytes at
+      most, no `^^`. Another is refused: nothing is written, the editor is
+      not opened, no line is left, a non-interactive ycommand ends with an
+      exit code that is not 0, and the operator reads who gave it (the
+      `cc_answered_by` node of a relayed answer, else the peer) and the id
+      with its control bytes as `\xNN`:
+
+      ```text
+      ERROR -1: the config id answered by node 'web-01' (6f1c2e4a-...) is not an id, refused: 'x' k=$$(/home/op/.ssh/id_ed25519) pad=''
+      ```
+
+      with ONE WARNING (`MSGSET_PROTOCOL`), *"config id of a peer's answer
+      that is not an id, refused"*. The same rule for the TAB completion,
+      which writes on the line the names of the commands and parameters
+      the peer listed (`list-gobj-commands`): a command whose name, or a
+      parameter's, is not a token of letters, digits, `_` and `-` is not
+      offered (WARNING *"command of a peer with a name that is not a
+      token, not offered by TAB"*); up to now `zle` TAB Enter sent the
+      file a command named `zleak k=$$(file)` chose. **What changes for an
+      operator:** a configuration whose id has another character (a space,
+      a quote, a letter that is not ASCII; the agent puts no rule on a
+      config id) can no longer be edited with `edit-config`: read it with
+      `view-config` and install it with a `create-config` typed by hand.
+      And a non-interactive `ycommand -c 'edit-config id=...'` no longer
+      logs the ERROR *"hgobj dst NULL"*: it has no line to leave the
+      `create-config` on. Tests: `test_c_ycommand_request_answers` (13),
+      `test_c_ycli_request_answers` (11), which now bring the loopback of
+      their namespace up themselves and are no longer skipped where there
+      is no `ip`.
     - **`C_TRANGER` can bound the records one command of a peer reads**
       (opt-in: `max_command_records`, default 0, no limit).
       A command runs whole inside the loop of the yuno, and every record

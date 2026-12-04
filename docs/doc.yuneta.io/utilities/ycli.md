@@ -97,6 +97,29 @@ and authentication options match [`ycommand`](ycommand.md) (default
   # then, typed in ycli: edit-config id=my_yuno
   # -> ERROR "Cannot write the file", ~/notes.json untouched, no editor
   ```
+- **What a peer answers is never a piece of your line** — as in
+  [`ycommand`](ycommand.md): after an `edit-config`, `ycli` leaves on the
+  line `create-config id='<id>' content64=$$(<file>)`, and `$$(<file>)` is
+  replaced by the base64 of that LOCAL file when you press Enter. The
+  `<id>` is the one the peer answered, so it must be ONE token: ASCII
+  letters and digits and `._-^@:+`, `NAME_MAX` (255) bytes at most, with
+  no `^^`. Another is refused: nothing is written, the editor is not
+  opened, no line is left, and the window says who gave it (the node, when
+  a control center relayed the answer, else the connection), the id with
+  its control bytes as `\xNN`:
+
+  ```text
+  > edit-config id=logcenter.artgins
+  The config id answered by node 'web-01' (6f1c2e4a-...) is not an id, refused: 'x' k=$$(/home/op/.ssh/id_ed25519) pad=''
+  ```
+
+  Up to 7.33.0 that id left `create-config id='x'
+  k=$$(/home/op/.ssh/id_ed25519) pad='' content64=$$(...)` on the line, and
+  Enter sent that key of the operator to the node. A configuration whose id
+  has another character cannot be edited this way: read it with
+  `view-config` and install it with a `create-config` you type. And a
+  command of the peer's `list-gobj-commands` whose name, or a parameter's,
+  is not a token of letters, digits, `_` and `-` is not offered by TAB.
 
 ## Key bindings
 

@@ -62,6 +62,23 @@ that connection. One ycli session:
     not opened. A text that is not a string is a WARNING, nothing written.
     Up to 7.30.26 both followed the link, took the umask, and opened the
     editor on what they wrote through it.
+11. What a peer answers is data, never a piece of the operator's line,
+    where `$$(file)` is replaced by the base64 of that LOCAL file. The peer
+    answers `edit-config id=h-<case>` with an id of its own: `x'
+    k=$$(<work>/operator.key) pad='`, the same with `;`, with `^^(...)`,
+    and an escape sequence. Each is refused: *"The config id answered by
+    peer 'C_IEVENT_CLI^...' is not an id, refused: '...'"* (through a
+    control center, *"by node 'web-01' (<uuid>)"*), the id shown with its
+    control bytes as `\xNN`, nothing written, the editor not opened, and
+    the operator's Enter after it sends nothing. Up to 7.33.0 the line held
+    `create-config id='x' k=$$(<work>/operator.key) pad=''
+    content64=$$(...)`, and Enter sent the base64 of `operator.key` to the
+    peer. The id `logcenter.artgins^1` still leaves its `create-config`,
+    and Enter sends it with the edited file. And the two commands of the
+    peer's `list-gobj-commands` whose name, or a parameter's, is not a
+    token are left out of the TAB cache, with a WARNING each (without
+    ncurses a TAB completes no remote command, so the TAB itself is typed
+    in `c_ycommand_request_answers`).
 
 Mutants killed: no guard in one answer's action (1), no decrement at a
 refusal (4), the pending count kept at a disconnection (5), the file written
@@ -69,9 +86,11 @@ refusal (4), the pending count kept at a disconnection (5), the file written
 `command-agent` branch of the request rule (3), no `O_NOFOLLOW` (8), a
 failed open taken for a success (8), the peer's base64 read with the
 ERROR decoder (9), no `O_NOFOLLOW` for a text and a json (10), the editor
-opened after a failed write (10).
+opened after a failed write (10), the id of the answer not checked (11).
 
-Skipped (exit 77) without the ycli binary, unprivileged namespaces or `ip`.
+Skipped (exit 77) without the ycli binary or unprivileged namespaces. The
+peer brings the loopback of its namespace up itself (up to 7.33.0 the test
+needed `ip`, and was skipped without it).
 
 ## Run
 

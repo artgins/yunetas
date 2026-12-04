@@ -1615,6 +1615,130 @@ PRIVATE int list_history(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The bytes, besides ASCII letters and digits, of a config id (or a yuno
+ *  id) that edit-config writes on the operator's line, and of the name of
+ *  a command or of a parameter that a TAB writes there.
+ ***************************************************************************/
+#define PEER_ID_EXTRA_CHARS         "._-^@:+"
+#define PEER_COMMAND_EXTRA_CHARS    "_-"
+
+/***************************************************************************
+ *  Is `s` ONE token: ASCII letters and digits plus the bytes of `extra`,
+ *  `maxlen` bytes at most, and no "^^"? It is the shape a name of a PEER
+ *  must have before it is written on the command line of the operator,
+ *  where a quote, a space and a `;` are syntax and `$$(file)` (or
+ *  `^^(file)`) is replaced by the base64 of that LOCAL file
+ *  (replace_cli_vars()): the line is the operator's, and what a peer
+ *  writes in it is read as typed by the operator.
+ ***************************************************************************/
+PRIVATE BOOL is_peer_token(const char *s, const char *extra, size_t maxlen)
+{
+    if(empty_string(s) || strlen(s) > maxlen || strstr(s, "^^")) {
+        return FALSE;
+    }
+    for(const char *p = s; *p; p++) {
+        char c = *p;
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+            continue;
+        }
+        if(!strchr(extra, c)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  `text` of a peer, to show it to the operator or to log it: a byte that
+ *  is not printable ASCII (and the backslash) as \xNN, so no escape
+ *  sequence of the peer reaches the terminal, cut with "..." at what fits
+ *  in `dst`. Returns `dst`.
+ ***************************************************************************/
+PRIVATE char *peer_text_to_show(char *dst, int dstsize, const char *text)
+{
+    int j = 0;
+    if(!text) {
+        text = "";
+    }
+    for(const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if(j > dstsize - 8) {   // room for one \xNN, the "..." and the 0
+            j += snprintf(dst + j, (size_t)(dstsize - j), "...");
+            break;
+        }
+        if(*p >= 0x20 && *p < 0x7F && *p != '\\') {
+            dst[j++] = (char)*p;
+        } else {
+            j += snprintf(dst + j, (size_t)(dstsize - j), "\\x%02X", *p);
+        }
+    }
+    dst[j] = 0;
+    return dst;
+}
+
+/***************************************************************************
+ *  Who gave the answer `kw`, to name it to the operator: the node a
+ *  control center relayed it from (the `cc_answered_by` it writes in the
+ *  __md_iev__ of what it relays: host and uuid), or `peer`, the other end
+ *  of the connection. Returns `dst`.
+ ***************************************************************************/
+PRIVATE char *answer_node_to_show(char *dst, int dstsize, json_t *kw, const char *peer)
+{
+    json_t *jn_by = json_object_get(json_object_get(kw, "__md_iev__"), "cc_answered_by");
+    char shown[NAME_MAX];
+    char shown_id[NAME_MAX];
+    if(jn_by) {
+        snprintf(dst, (size_t)dstsize, "node '%s' (%s)",
+            peer_text_to_show(shown, sizeof(shown),
+                json_string_value(json_object_get(jn_by, "host"))),
+            peer_text_to_show(shown_id, sizeof(shown_id),
+                json_string_value(json_object_get(jn_by, "id")))
+        );
+    } else {
+        snprintf(dst, (size_t)dstsize, "peer '%s'", peer_text_to_show(shown, sizeof(shown), peer));
+    }
+    return dst;
+}
+
+/***************************************************************************
+ *  Can the command `jn_cmd` of a peer's `list-gobj-commands` be offered by
+ *  the TAB completion? A TAB writes its name, and the names of its
+ *  parameters, on the operator's line: each must be one token
+ *  (is_peer_token()). A command with one that is not is left out, with a
+ *  WARNING that names it.
+ ***************************************************************************/
+PRIVATE BOOL peer_command_is_tokens(hgobj gobj, json_t *jn_cmd, const char *peer)
+{
+    const char *name = json_string_value(json_object_get(jn_cmd, "command"));
+    const char *bad = NULL;
+    if(!is_peer_token(name, PEER_COMMAND_EXTRA_CHARS, NAME_MAX)) {
+        bad = name? name : "";
+    }
+    size_t idx;
+    json_t *jn_p;
+    json_array_foreach(json_object_get(jn_cmd, "parameters"), idx, jn_p) {
+        const char *pname = json_string_value(json_object_get(jn_p, "parameter"));
+        if(!bad && !empty_string(pname) &&
+                !is_peer_token(pname, PEER_COMMAND_EXTRA_CHARS, NAME_MAX)) {
+            bad = pname;
+        }
+    }
+    if(bad) {
+        char shown[80];
+        char shown_peer[NAME_MAX];
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "command of a peer with a name that is not a token, not offered by TAB",
+            "name",         "%s", peer_text_to_show(shown, sizeof(shown), bad),
+            "peer",         "%s", peer_text_to_show(shown_peer, sizeof(shown_peer), peer),
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  Sanitize a peer-supplied record name/id before it becomes a local
  *  config filename.  The name/id arrives in the kw of an inbound command
  *  answer from the remote peer (EV_VIEW_CONFIG/EV_READ_JSON/EV_READ_FILE/
@@ -1990,6 +2114,44 @@ PRIVATE int local_save_failed(hgobj gobj, const char *path, json_t *kw)
     return 0;
 }
 
+/***************************************************************************
+ *  The answer of an edit-config (kw owned) whose `id` is not a config id
+ *  (is_peer_token()): refused, said to the operator with the node that
+ *  gave it, nothing written and no create-config left on the line. Up to
+ *  7.33.0 the id went as the peer wrote it into the line edit-config
+ *  leaves for the operator, `create-config id='<id>' content64=$$(<file>)`:
+ *  an id of a compromised node such as `x' k=$$(/home/op/.ssh/id_ed25519)
+ *  pad='` made the operator's Enter send that file of the operator.
+ ***************************************************************************/
+PRIVATE int refuse_peer_config_id(hgobj gobj, gobj_event_t event, const char *id, json_t *kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    char shown[80];
+    char node[NAME_MAX*2 + 32];
+
+    peer_text_to_show(shown, sizeof(shown), id);
+    answer_node_to_show(node, sizeof(node), kw, gobj_read_str_attr(gobj, "url"));
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "config id of a peer's answer that is not an id, refused",
+        "event",        "%s", event,
+        "id",           "%s", shown,
+        "from",         "%s", node,
+        NULL
+    );
+    printf("%sERROR -1: the config id answered by %s is not an id, refused: '%s'%s\n",
+        On_Red BWhite, node, shown, Color_Off
+    );
+    clear_input_line(gobj);
+    if(!priv->interactive) {
+        gobj_set_exit_code(-1);
+        set_timeout(priv->timer, priv->wait * 1000);
+    }
+    KW_DECREF(kw);
+    return 0;
+}
+
 
 
 
@@ -2058,6 +2220,9 @@ PRIVATE void merge_commands_into_cache(hgobj gobj, json_t *jn_raw_data)
             const char *name = json_string_value(json_object_get(jn_cmd, "command"));
             if(empty_string(name)) {
                 continue;
+            }
+            if(!peer_command_is_tokens(gobj, jn_cmd, gobj_read_str_attr(gobj, "url"))) {
+                continue;   // Warning already logged
             }
             if(!json_object_get(priv->commands_cache, name)) {
                 json_object_set(priv->commands_cache, name, jn_cmd);
@@ -3165,6 +3330,9 @@ PRIVATE int ac_edit_config(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         KW_DECREF(kw);
         return 0;
     }
+    if(!is_peer_token(id, PEER_ID_EXTRA_CHARS, NAME_MAX)) {
+        return refuse_peer_config_id(gobj, event, id, kw);  // Warning logged, kw owned
+    }
 
     json_t *jn_content = kw_get_dict_value(gobj, record, "zcontent", 0, 0);
     if(!jn_content) {
@@ -3230,9 +3398,11 @@ PRIVATE int ac_edit_config(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         );
     }
 
-    json_t *kw_line = json_object();
-    json_object_set_new(kw_line, "text", json_string(upgrade_command));
-    gobj_send_event(priv->gobj_editline, EV_SETTEXT, kw_line, gobj);
+    if(priv->interactive) {     // else there is no line, nor an editline to hold it
+        json_t *kw_line = json_object();
+        json_object_set_new(kw_line, "text", json_string(upgrade_command));
+        gobj_send_event(priv->gobj_editline, EV_SETTEXT, kw_line, gobj);
+    }
 
     KW_DECREF(kw);
     return 0;
