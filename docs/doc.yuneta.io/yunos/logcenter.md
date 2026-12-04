@@ -49,6 +49,36 @@ since. A yuno whose `to_udp` handler is not in the Yuneta output format
 shows up this way. Up to 7.33.0 nothing was said, and a first byte below
 `'0'` added 1 to a word of memory before the counters of the priorities.
 
+Three more refusals are said the same way, each with its own minute (any
+process that reaches the UDP port sends as many as it wants):
+
+| Record | WARNING | What happens to it |
+|---|---|---|
+| under 17 bytes (priority, sequence and crc), an empty frame included | *"Log record too short, not written"* | counted in no stat, written to no log |
+| first byte not `'0'`..`'9'` | *"Log record with an invalid priority, not written"* | the same, and its body is not parsed |
+| priority of the summary, body starts with `{` and is not json | *"Log record is not json, not in the summary"* | written and counted by its priority, left out of the summary |
+| `msgset`, `msg`, `path`, `attr`, `event` or `queue_size` of another type than its own | *"Log record with a field of the wrong type"* | written and counted by its priority; in the summary without that field, out of it when the field is `msgset` or `msg` |
+
+Only the records of the summary are parsed: alert, critical, error, warning
+and info. The others (debug, audit, monitor, emergency, notice) are written
+as they come, json or not. `priority_byte` is the first byte of the frame
+(-1 for an empty one), for example:
+
+```json
+{"msgset": "Protocol", "msg": "Log record too short, not written", "peername": "127.0.0.1:40112", "priority_byte": -1, "len": 0, "records": 1400, "next_warning_in_ms": 60000}
+```
+
+and a record that gets the last warning (`msgset` must be a string):
+
+```json
+{"msgset": 1, "msg": "Queue full"}
+```
+
+Up to 7.33.0 each short frame was an ERROR *"gbuffer too small"* -- one per
+NUL byte of a datagram --, each record that is not json a WARNING *"frame is
+not json"* with a dump of its bytes, whatever its priority, and each field
+of another type an ERROR *"path MUST BE a json str"* with a stack.
+
 A record longer than one datagram (1500 bytes) is sent in PIECES, a NUL after
 the last one. [`C_GSS_UDP_S`](#gclass-c-gss-udp-s) joins the pieces per PEER,
 `"ip:port"` of the sending yuno, so the long records of two yunos that arrive
