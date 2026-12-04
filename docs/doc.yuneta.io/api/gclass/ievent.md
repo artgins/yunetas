@@ -153,8 +153,9 @@ services, and handles WebSocket upgrade.
 | `this_service` | `string` | Local service name this gate serves. |
 | `authenticated` | `bool` | Whether the connection is authenticated. |
 | `max_subscriptions` | `integer` | Subscriptions a peer can hold on the channel (default `5000`, `0` no limit). See *What a peer may hold*. |
-| `max_subscription_size` | `integer` | Bytes, as compact json, of the `__filter__`, of the `__global__` and of the routing back (`__md_iev__`) of a peer's subscription, each one (default `16384`, `0` no limit). |
+| `max_subscription_size` | `integer` | Bytes, as compact json, of the `__config__`, of the `__filter__`, of the `__global__` and of the routing back (`__md_iev__`) of a peer's subscription, each one (default `16384`, `0` no limit). |
 | `max_pre_session_frame` | `integer` | Bytes of a frame received before the session (default `65536`, `0` no limit). See below. |
+| `max_frame_values` | `integer` | Json values of a frame of the peer, counted in its text before it is parsed (default `1000000`, `0` no limit). A frame with more is not parsed and the channel is closed. See *What a frame may cost*. |
 | `allowed_origins` | `list` | The origins (`https://app.example.com`: scheme, host and port, exact) whose websocket may open a session with the `access_token` cookie of its upgrade, for a card with no `jwt`. Default `[]`: the `allowed_origins` of the yuno, and with both empty the gate's own host name. See *The Origin of a cookie*. |
 | `peer_cert` | `dict` | The certificate the client presented to the TLS of its transport (C_TCP's `peer_cert`: `subject`, `cn`, `spki_sha256`, `verified`, ...), `{}` if none (7.30.10+). It goes in the `EV_ON_OPEN` the gate publishes too, for a service that binds an identity to it: the controlcenter pins each node to its agent's key. |
 
@@ -262,15 +263,16 @@ can set (since 7.25.5):
 | Key | What is kept |
 |-----|--------------|
 | `__filter__` | All of it. It decides only the peer's own deliveries. |
-| `__config__` | The keys in the list below. |
+| `__config__` | The keys in the list below, each with the value of a flag. |
 | `__global__` | The keys of the peer's own: not one that starts with `_` (the framework's: `__md_iev__`, `__md_yuno__`, `__service__`, ...), and not `gbuffer`, the binary field of every kw. They return to the peer in every event of this subscription, and to nobody else. |
 | `__local__` | Nothing. The one `__local__` of a remote subscription is the reference to the channel, set by `C_IEVENT_SRV`. |
 | any other key | Nothing. |
 
 What is dropped is logged as a warning, *"SUBSCRIBING keys a peer may not
-set, ignored"*, at most once per 10 s per channel. A `__filter__` or a
-`__global__` bigger than `max_subscription_size` refuses the subscription
-(*"SUBSCRIBING refused, bigger than max_subscription_size"*, same pace).
+set, ignored"*, at most once per 10 s per channel. A `__config__`, a
+`__filter__` or a `__global__` bigger than `max_subscription_size` refuses
+the subscription (*"SUBSCRIBING refused, bigger than
+max_subscription_size"*, with its `field`, same pace).
 
 To route every event of the subscription back to the peer, the gate adds
 its own back-metadata to the stored `__global__`: `__md_yuno__`, and a
@@ -302,7 +304,25 @@ Of `__config__`, the list of keys a peer can set has one key:
 
 | Key | Meaning |
 |-----|---------|
-| `__first_shot__` | Read by the publisher in its `mt_subscription_added()`: `false` asks it not to send its current state when the subscription is made. |
+| `__first_shot__` | Read by the publisher in its `mt_subscription_added()`: `false` asks it not to send its current state when the subscription is made. A boolean (an integer is taken too). |
+
+The value of a key of the list is a flag: a boolean, or an integer. With any
+other value (a string, a dict, a list, a real, `null`) the key is removed
+like a key that is not in the list, and the warning names it:
+`"keys": "[\"__first_shot__ (its value is not a boolean)\"]"`. The
+subscription is made without it, so the publisher sends its first shot. Up
+to 7.33.0 the key was kept with whatever the peer put in it, and the
+`__config__` was the one part of a subscription that
+`max_subscription_size` did not measure: a peer stored 1 MB in each
+subscription (200 of them: 211 MB), and two subscriptions that differ only
+there are two.
+
+```js
+/*  kept: a flag  */
+{__config__: {__first_shot__: false}}
+/*  dropped, with a warning: the subscription is made with no __config__  */
+{__config__: {__first_shot__: "false"}}
+```
 
 Any other key is removed before the subscription is made, and logged as a
 warning (*"SUBSCRIBING __config__ keys a peer may not set, ignored"*). Three
@@ -392,6 +412,64 @@ channel tree:
     }
 }
 ```
+
+### What a frame may cost
+
+A frame is bounded in bytes by its transport: `max_payload_size` of
+[`C_WEBSOCKET`](#gclass-c-websocket), by default the max block of the yuno
+(200 MB in the agent and the control center). Bytes are not what a frame
+costs, though. A string costs its bytes: the 48 MB of a yuno sent as the
+`content64` of `install-binary` are ONE json value. The json values are what
+costs, each one an allocation:
+
+| Text | Bytes | Heap when parsed |
+|------|-------|------------------|
+| `{}` | 3 with its comma | 232 |
+| `[]` | 3 | 136 |
+| `0` | 2 | 40 |
+| `""` | 3 | 56 |
+| a record of 75 fields, per value | 26 | 160 |
+
+So a frame of 15 MB of lists of `{}` took 1.16 GB of the yuno, and the 200 MB
+of a max block would ask for 15 GB. Before the session a frame is limited in
+bytes (`max_pre_session_frame`); up to 7.33.0 a frame of a session was parsed
+whole, and any peer with a session, whatever its role, could end the yuno
+with one frame.
+
+The gate counts the json values of the text of each frame before it parses
+it: dicts, lists, strings, numbers, `true`, `false` and `null` (the key of a
+dict is not a value; a comma, a bracket or a brace inside a string is text).
+A frame with more than `max_frame_values` is not parsed, and the channel is
+closed: *"Frame with more json values than max_frame_values, channel
+closed"*, a warning with `peername`, `username`, `size` (the bytes of the
+frame) and `max_frame_values`. The frame is not dumped: unparsed it cannot be
+masked, and a command carries passwords.
+
+The default, `1000000`, bounds what the parse of one frame takes to some
+240 MB over its bytes, about what the largest upload takes. It is far from
+the frames of a yuno: a command is some 20 values, the upload of a binary
+some 25, a list of 200 records of 75 fields 15000 (400 KB), and a million
+values are 25 MB of such records. No frame under 2 MB is counted (the
+text of N values is 2N-1 bytes at least), and counting 48 MB of `content64`
+takes 3 ms.
+
+A gate that takes bigger answers (a yuno that lists a whole large treedb in
+one command answer) raises it, and a gate that only serves browsers can lower
+it, in the `kw` of the `C_IEVENT_SRV` of its channel tree. A gate is not a
+service, so a `global` key does not reach it:
+
+```json
+{
+    "name": "input-(^^__range__^^)",
+    "gclass": "C_IEVENT_SRV",
+    "kw": {
+        "max_frame_values": 50000
+    }
+}
+```
+
+To bound the BYTES of a frame of a gate, set `max_payload_size` in the `kw`
+of its `C_WEBSOCKET`; it must stay above the largest upload the gate takes.
 
 ### What the gate stamps
 

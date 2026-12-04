@@ -171,6 +171,7 @@ PRIVATE int reject_unrouted_iev(
 );
 PRIVATE BOOL is_transport_event(gobj_event_t event);
 PRIVATE BOOL is_treedb_event(gobj_event_t event);
+PRIVATE size_t count_frame_values(const char *bf, size_t len, size_t max_values);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -228,11 +229,19 @@ SDATA (DTP_BOOLEAN,     "is_superuser",         SDF_VOLATIL, 0, "Channel user ho
 SDATA (DTP_INTEGER,     "timeout_idgot",        SDF_RD, "5000", "timeout waiting Identity Card"),
 SDATA (DTP_INTEGER,     "max_pre_session_frame",SDF_RD, "65536", "Maximum size, in bytes, of a frame received before the session (the identity card, a few KB), 0 no limit. A bigger one is not parsed: the channel is closed"),
 
+// What a frame may cost to parse. Its bytes are bounded by the transport
+// (C_WEBSOCKET's max_payload_size, the max block of the yuno), and a string
+// costs its bytes: the 48 MB of a binary sent as `content64` are one value.
+// The json values are what costs: each one is an allocation, an empty dict
+// 232 bytes for the 3 of its text (measured), so 15 MB of lists of `{}`
+// took 1.16 GB, sent by a peer with a session and no role at all.
+SDATA (DTP_INTEGER,     "max_frame_values",     SDF_RD, "1000000", "Maximum json values (dicts, lists, strings, numbers, true, false, null; the key of a dict is not one) of a frame of the peer, counted in its text before it is parsed, 0 no limit. A frame with more is not parsed: the channel is closed. The default bounds the parse of a frame to some 240 MB over its bytes"),
+
 // What one peer may hold. Every subscription costs a scan of the publisher's
 // subscriptions, when it is made and on every publish, and a peer could make
 // them without end (20000 of them blocked the loop for 80 s).
 SDATA (DTP_INTEGER,     "max_subscriptions",    SDF_RD, "5000", "Maximum subscriptions a peer may hold on this channel, 0 no limit. Above it a subscription is refused, logged once until the peer is under it again"),
-SDATA (DTP_INTEGER,     "max_subscription_size",SDF_RD, "16384", "Maximum size, in bytes of compact json, of the __filter__, of the __global__ and of the routing back (__md_iev__) of a peer's subscription, each one, 0 no limit. A bigger one is refused"),
+SDATA (DTP_INTEGER,     "max_subscription_size",SDF_RD, "16384", "Maximum size, in bytes of compact json, of the __config__, of the __filter__, of the __global__ and of the routing back (__md_iev__) of a peer's subscription, each one, 0 no limit. A bigger one is refused"),
 
 SDATA (DTP_POINTER,     "user_data",            0, 0, "user data"),
 SDATA (DTP_POINTER,     "user_data2",           0, 0, "more user data"),
@@ -1551,6 +1560,13 @@ PRIVATE BOOL is_subscription_authorized(
  *  framework owns are dropped, and so is any key not in the list: a key a
  *  publisher reads is added to the list, and documented, on purpose.
  *
+ *  A key of the list is kept only with the value of a flag: a boolean, or
+ *  an integer. Up to 7.33.0 it was kept with whatever value the peer gave
+ *  it, which nobody read as more than a flag and nobody measured
+ *  (`max_subscription_size` did not look at `__config__`): a string of
+ *  1 MB in `__first_shot__` was stored with each subscription, and two
+ *  subscriptions that differ in it are two subscriptions.
+ *
  *  `warn`: the subscription logs what it drops; the unsubscription repeats
  *  the same `__config__`, so it filters it the same way, quietly.
  ***************************************************************************/
@@ -1591,10 +1607,15 @@ PRIVATE void filter_peer_subscription_config(
                 break;
             }
         }
-        if(allowed) {
-            json_object_set(jn_config, key, jn_value);
-        } else {
+        if(!allowed) {
             json_array_append_new(jn_dropped, json_string(key));
+        } else if(!json_is_boolean(jn_value) && !json_is_integer(jn_value)) {
+            json_array_append_new(
+                jn_dropped,
+                json_sprintf("%s (its value is not a boolean)", key)
+            );
+        } else {
+            json_object_set(jn_config, key, jn_value);
         }
     }
 
@@ -1889,8 +1910,11 @@ PRIVATE json_int_t count_refused_subscription(
  *  unsubscription repeats the same frame, and is filtered the same way,
  *  quietly.
  *
- *  Return NULL when the `__filter__` or the `__global__` is bigger than
- *  `max_subscription_size` (logged when `warn`, rate-limited).
+ *  Return NULL when the `__config__`, the `__filter__` or the `__global__`
+ *  is bigger than `max_subscription_size` (logged when `warn`,
+ *  rate-limited). The `__config__` is measured as it is stored, after its
+ *  filter: today one flag, so this is the cap of whatever key is added to
+ *  peer_subscription_config_keys.
  ***************************************************************************/
 PRIVATE json_t *peer_subscription_kw(
     hgobj gobj,
@@ -1961,7 +1985,7 @@ PRIVATE json_t *peer_subscription_kw(
 
     json_int_t max_size = gobj_read_integer_attr(gobj, "max_subscription_size");
     if(max_size > 0) {
-        const char *fields[] = {"__filter__", "__global__", 0};
+        const char *fields[] = {"__config__", "__filter__", "__global__", 0};
         for(int i=0; fields[i]; i++) {
             json_t *jn_field = json_object_get(kw_subs, fields[i]);
             if(!jn_field) {
@@ -2345,6 +2369,93 @@ PRIVATE BOOL is_treedb_event(gobj_event_t event)
 }
 
 /***************************************************************************
+ *  How many json values the text of a frame holds, without parsing it:
+ *  what its parse will allocate (see `max_frame_values`). The counting
+ *  stops, and returns what it has, as soon as it is above `max_values`
+ *  (0: count them all).
+ *
+ *  A value is the root, the first thing in a container that is not empty,
+ *  or what follows a comma; the commas, brackets and braces inside a string
+ *  are text. For a well formed json that is exactly its values (the keys of
+ *  a dict are not values), and for any other text a number that the parser
+ *  does not exceed before it refuses it: it makes no value without one of
+ *  those marks.
+ *
+ *  A string is skipped from quote to quote with memchr(), so the megabytes
+ *  of a `content64` cost a scan of memory; a quote after an odd number of
+ *  backslashes is inside the string.
+ ***************************************************************************/
+PRIVATE size_t count_frame_values(const char *bf, size_t len, size_t max_values)
+{
+    const char *p = bf;
+    const char *end = bf + len;
+    size_t values = 1;      // the root
+    BOOL opened = FALSE;    // a container was opened and nothing of it seen yet
+
+    while(p < end) {
+        char c = *p++;
+        switch(c) {
+            case ' ':
+            case '\t':
+            case '\n':
+            case '\r':
+                break;
+
+            case '[':
+            case '{':
+                if(opened) {
+                    values++;
+                }
+                opened = TRUE;
+                break;
+
+            case ']':
+            case '}':
+                opened = FALSE;
+                break;
+
+            case ',':
+                values++;
+                opened = FALSE;
+                break;
+
+            case '"':
+                if(opened) {
+                    values++;
+                    opened = FALSE;
+                }
+                while(p < end) {
+                    const char *quote = memchr(p, '"', (size_t)(end - p));
+                    if(!quote) {
+                        p = end;
+                        break;
+                    }
+                    const char *backslash = quote;
+                    while(backslash > p && backslash[-1] == '\\') {
+                        backslash--;
+                    }
+                    p = quote + 1;
+                    if(((quote - backslash) & 1) == 0) {
+                        break;
+                    }
+                }
+                break;
+
+            default:
+                if(opened) {
+                    values++;
+                    opened = FALSE;
+                }
+                break;
+        }
+        if(max_values && values > max_values) {
+            break;
+        }
+    }
+    return values;
+}
+
+/***************************************************************************
  *  Reject a per-message ievent that cannot be routed (unauthorized service,
  *  or service not found) WITHOUT leaving the channel in a zombie state.
  *
@@ -2454,6 +2565,43 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         drop(gobj);
         KW_DECREF(kw)
         return -1;
+    }
+
+    /*
+     *  In its session too a frame is measured before it is parsed, by what
+     *  its parse costs: its json values, not its bytes (a binary travels
+     *  as one string of tens of MB). Up to 7.33.0 a frame of a session was
+     *  parsed whole, whatever it held: 15 MB of lists of `{}` took 1.16 GB,
+     *  sent by a peer with no role. Its bytes are not dumped, as above:
+     *  unparsed they cannot be masked, and a command carries passwords.
+     *  The text of N values is 2N-1 bytes at least (`[0,0,...]`), so a
+     *  frame under twice the maximum is not even counted: with the
+     *  default, none under 2 MB.
+     */
+    json_int_t max_frame_values = gobj_read_integer_attr(gobj, "max_frame_values");
+    if(max_frame_values > 0 &&
+            (gbuffer_leftbytes(gbuf) + 1) / 2 > (size_t)max_frame_values) {
+        size_t values = count_frame_values(
+            gbuffer_cur_rd_pointer(gbuf),
+            gbuffer_leftbytes(gbuf),
+            (size_t)max_frame_values
+        );
+        if(values > (size_t)max_frame_values) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "Frame with more json values than max_frame_values, channel closed",
+                "peername",     "%s", gobj_has_bottom_attr(gobj, "peername")?gobj_read_str_attr(gobj, "peername"):"",
+                "sockname",     "%s", gobj_has_bottom_attr(gobj, "sockname")?gobj_read_str_attr(gobj, "sockname"):"",
+                "username",     "%s", gobj_read_str_attr(gobj, "__username__"),
+                "size",         "%lu", (unsigned long)gbuffer_leftbytes(gbuf),
+                "max_frame_values", "%ld", (long)max_frame_values,
+                NULL
+            );
+            drop(gobj);
+            KW_DECREF(kw)
+            return -1;
+        }
     }
 
     /*---------------------------------------*

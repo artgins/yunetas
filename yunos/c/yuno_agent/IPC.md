@@ -552,7 +552,8 @@ peer itself gets. Its `__local__` and any other key are dropped (since
 7.25.5. Up to 7.25.4 they went through, and with the shared kw of §3.3 they
 forged or stripped the event of every later subscriber). The peer does not
 choose how the framework treats its subscription. Of `__config__`,
-`C_IEVENT_SRV` keeps only `__first_shot__`, which the publisher reads. `__hard_subscription__`,
+`C_IEVENT_SRV` keeps only `__first_shot__`, which the publisher reads, and only as a flag (a
+boolean or an integer; up to 7.33.0 it was kept with any value, unmeasured). `__hard_subscription__`,
 `__own_event__` and `__rename_event_name__` are removed, with a warning
 (since 7.25.5). The subscriptions belong to the session: when the channel
 closes, `C_IEVENT_SRV` removes all of them with force. The channel is static,
@@ -570,7 +571,7 @@ gobj_subscribe_event(gobj_remote, EV_REALTIME_TRACK, json_pack("{s:{s:b}, s:{s:s
 ```
 
 A channel holds at most `max_subscriptions` of its peer (default 5000), and
-a `__filter__`, a `__global__` or a routing back bigger than
+a `__config__`, a `__filter__`, a `__global__` or a routing back bigger than
 `max_subscription_size` (default 16 KB) is refused: each subscription costs a
 scan of the publisher's list on every publish. The routing back that the gate
 stores is only the reversed top hop of the frame's stack, nothing else of the
