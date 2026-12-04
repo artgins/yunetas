@@ -817,6 +817,74 @@ refused now (deny_subscribes or ACL), not restored"*. A temporary session
 it: a session came back after a restart with session present 1 and no
 subscription, and got nothing [MQTT-3.2.2-2].
 
+**The retained messages the broker keeps can be bounded** (they are not by
+default). A retained message lives until an empty payload deletes it, or its
+Message Expiry Interval ends it, and any client that may publish chooses how
+many there are. Each retained topic costs the broker about 6 KB of memory and
+12 KB of disk, plus its payload (4/3 of it, in memory and on disk), two open
+files, about 4 µs of the broker's 1 s timer and about 60 ns of each filter of
+each SUBSCRIBE: 10,000 topics of a few bytes are 63 MB of memory, 122 MB of
+disk and 20,000 open files. Two attributes of the broker bound them:
+
+| Attribute | Default | Purpose |
+|-----------|---------|---------|
+| `max_retained_messages` | `0` | Retained messages (topics) the broker keeps; `0` no limit. With that many kept, a retained PUBLISH to a topic that holds none is not kept. A topic that holds one is always replaced, and always deleted by an empty payload. |
+| `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps; `0` no limit. A larger one is not kept, and the message the topic held, if any, stays. |
+
+A message that is not kept is still a message: the broker delivers it to the
+subscribers it has, and its QoS flow ends as usual (PUBACK, or PUBREC and
+PUBCOMP). The publisher is not told; a client that subscribes later does not
+get it. The same holds for a retained will. The broker says it with one
+WARNING every 10 s, *"Mqtt: retained message not kept, past the limit of the
+broker"*, with `limit` (the attribute that refused it), `client_id`,
+`peername`, `topic`, `size`, `retained` (how many the broker keeps) and
+`suppressed` (the WARNINGs it did not write since the last one). The messages
+a broker keeps when a limit is set or lowered stay, and none is removed:
+`remove-retains` removes them. Both attributes can be written while the broker
+runs.
+
+Example: a broker that keeps up to 50,000 retained topics, of 4 KB at most.
+Set it in the `kw` of the `C_MQTT_BROKER` service:
+
+```json
+{
+    "name": "mqtt_broker",
+    "gclass": "C_MQTT_BROKER",
+    "kw": {
+        "max_retained_messages": 50000,
+        "max_retained_payload": 4096
+    }
+}
+```
+
+With 50,000 topics kept, a retained PUBLISH to `dev/50001/state` reaches its
+subscribers and is not kept; one to `dev/7/state`, which holds a retained
+message, replaces it. On a running broker:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=mqtt_broker attribute=max_retained_messages value=50000'
+```
+
+The bound is of the broker, not of a client or a user: a retained message has
+no owner (the next publisher of its topic replaces it), and a client chooses
+its client id. The sum of the payloads is bounded only by the product of the
+two limits.
+
+**A SUBSCRIBE finds the retained messages of its filters in the index of the
+treedb, in place.** Each filter is compared with every stored topic, with no
+copy and no allocation, and only the messages that can match are read: about
+60 ns per retained message kept (0.5 ms with 10,000). Up to 7.33.0 every
+filter of every SUBSCRIBE made a copy of every retained message and tokenized
+its topic: more than 20 ms with 10,000 and more than 200 ms with 50,000, the
+loop held meanwhile.
+What the client gets is the same: the messages in the order they were first
+stored, with the retain flag, the lower of the QoS of the message and of the
+subscription, and the time left of their Message Expiry Interval. A shared
+subscription gets none. A filter that starts with a wildcard gets no topic
+that starts with `$` [MQTT-4.7.2-1]. A filter that matches many gets them
+all at once: `#` with 10,000 retained messages holds the loop about 30 ms,
+and `deny_subscribes` can refuse it.
+
 Driven by the [`mqtt_broker`](../yunos/mqtt_broker.md) yuno — see that page for
 the protocol/persistence/configuration details.
 
