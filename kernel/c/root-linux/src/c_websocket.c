@@ -152,7 +152,7 @@ SDATA (DTP_INTEGER,     "timeout_handshake",SDF_PERSIST,    "30000",     "Timeou
 SDATA (DTP_INTEGER,     "timeout_close",    SDF_PERSIST,    "3000",      "Timeout to close"),
 SDATA (DTP_INTEGER,     "timeout_payload",  SDF_PERSIST,    "5000",      "Timeout to payload"),
 SDATA (DTP_INTEGER,     "pingT",            SDF_PERSIST,    "0",        "Ping interval. If value <= 0 then No ping"),
-SDATA (DTP_INTEGER,     "max_payload_size", SDF_RD,         "0",        "Maximum payload of a frame, in bytes; 0 (or more than a gbuffer holds): the max block of the yuno less one. A bigger frame closes the connection (1009)"),
+SDATA (DTP_INTEGER,     "max_payload_size", SDF_RD,         "0",        "Maximum payload of a frame, in bytes; 0 (or more than a gbuffer holds): the max block of the yuno less one. A bigger frame closes the connection (1009). A message of several frames (fragmented) is not measured against it: its maximum is the max block of the yuno less one, and a bigger one closes the connection (1009) too"),
 SDATA (DTP_POINTER,     "user_data",        0,              0,          "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,              0,          "more user data"),
 SDATA (DTP_BOOLEAN,     "iamServer",        SDF_RD,         0,          "What side? server or client"),
@@ -947,6 +947,52 @@ PRIVATE BOOL check_utf8(gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  A frame of a fragmented message joins the frames before it.
+ *  `fragment` is owned. Return 0, or -1 when the message does not fit in a
+ *  gbuffer (the max block of the yuno, less one byte): ONE warning, the
+ *  message is dropped and the connection closed with 1009.
+ *  Up to 7.33.0 the append was not checked: each frame past the max wrote
+ *  three errors with a stack, and the final one published the message cut
+ *  at the max as if it were whole.
+ ***************************************************************************/
+PRIVATE int append_fragment(hgobj gobj, gbuffer_t *fragment)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    size_t max_message = gbmem_get_maximum_block() - 1;
+    size_t have = gbuffer_leftbytes(priv->gbuf_message);
+    size_t more = gbuffer_leftbytes(fragment);
+
+    if(have > max_message || more > max_message - have) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Websocket fragmented message bigger than the max message, connection closed",
+            "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+            "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+            "message_length", "%lu", (unsigned long)have,
+            "frame_length", "%lu", (unsigned long)more,
+            "max_message",  "%lu", (unsigned long)max_message,
+            NULL
+        );
+        gbuffer_decref(fragment);
+        reset_message_state(gobj);
+        ws_close(gobj, STATUS_MESSAGE_TOO_BIG, "");
+        return -1;
+    }
+
+    if(more > 0 && gbuffer_append_gbuf(priv->gbuf_message, fragment) < 0) {
+        // Error already logged: no memory to grow the message
+        gbuffer_decref(fragment);
+        reset_message_state(gobj);
+        ws_close(gobj, STATUS_MESSAGE_TOO_BIG, "");
+        return -1;
+    }
+    gbuffer_decref(fragment);
+    return 0;
+}
+
+/***************************************************************************
  *  Process the completed frame
  ***************************************************************************/
 PRIVATE int frame_completed(hgobj gobj)
@@ -1009,8 +1055,10 @@ PRIVATE int frame_completed(hgobj gobj)
             operation = priv->message_head.h_opcode;
             memset(&priv->message_head, 0, sizeof(FRAME_HEAD));
             if(unmasked) {
-                gbuffer_append_gbuf(priv->gbuf_message, unmasked);
-                gbuffer_decref(unmasked);
+                if(append_fragment(gobj, unmasked) < 0) {
+                    // Warning already logged, connection closed
+                    return -1;
+                }
                 unmasked = 0;
             }
             unmasked = priv->gbuf_message;
@@ -1338,8 +1386,10 @@ PRIVATE int frame_completed(hgobj gobj)
         }
 
         if(unmasked) {
-            gbuffer_append_gbuf(priv->gbuf_message, unmasked);
-            gbuffer_decref(unmasked);
+            if(append_fragment(gobj, unmasked) < 0) {
+                // Warning already logged, connection closed
+                return -1;
+            }
             unmasked = 0;
         }
     }
@@ -1351,6 +1401,33 @@ PRIVATE int frame_completed(hgobj gobj)
         start_wait_frame_header(gobj);
     }
 
+    return ret;
+}
+
+/***************************************************************************
+ *  The bytes of this read that are payload of the frame being read go to
+ *  it. Return what frame_completed() returns when they end the frame,
+ *  else 0 (the payload timeout is armed again).
+ ***************************************************************************/
+PRIVATE int consume_payload(hgobj gobj, gbuffer_t *gbuf)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    clear_timeout(priv->timer);
+
+    size_t bf_len = gbuffer_leftbytes(gbuf);
+    char *bf = gbuffer_cur_rd_pointer(gbuf);
+
+    size_t consumed = istream_consume(priv->istream_payload, bf, bf_len);
+    if(consumed > 0) {
+        gbuffer_get(gbuf, consumed);  // take out the bytes consumed
+    }
+    if(istream_is_completed(priv->istream_payload)) {
+        ret = frame_completed(gobj);
+    } else {
+        set_timeout(priv->timer, priv->timeout_payload);
+    }
     return ret;
 }
 
@@ -2268,7 +2345,31 @@ PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, 
 
                 gobj_change_state(gobj, ST_WAIT_PAYLOAD);
                 set_timeout(priv->timer, priv->timeout_payload);
-                return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
+
+                /*
+                 *  The payload that came in this read is taken here, and
+                 *  this loop goes on with the frame behind it. Up to 7.33.0
+                 *  the rest of the read was sent to this gobj again, from
+                 *  here and from the action of the payload: two nested
+                 *  gobj_send_event() per frame, so the depth of the stack
+                 *  was the peer's to choose (a read full of 3-byte frames
+                 *  took megabytes of it).
+                 */
+                ret = consume_payload(gobj, gbuf);
+                if(gobj_current_state(gobj) == ST_WAIT_FRAME_HEADER) {
+                    continue;   // the frame ended: the next one
+                }
+                if(gobj_current_state(gobj) == ST_WAIT_PAYLOAD) {
+                    break;      // the payload goes on in the next read
+                }
+                /*
+                 *  The frame closed the session: what is left of the read
+                 *  is for the state it left (ST_DISCONNECTED discards it)
+                 */
+                if(gbuffer_leftbytes(gbuf)) {
+                    return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
+                }
+                break;
 
             } else {
                 if(frame_completed(gobj) == -1) {
@@ -2304,25 +2405,15 @@ PRIVATE int ac_timeout_wait_frame_header(hgobj gobj, gobj_event_t event, json_t 
  ***************************************************************************/
 PRIVATE int ac_process_payload_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, FALSE);
 
-    clear_timeout(priv->timer);
-
-    size_t bf_len = gbuffer_leftbytes(gbuf);
-    char *bf = gbuffer_cur_rd_pointer(gbuf);
-
-    size_t consumed = istream_consume(priv->istream_payload, bf, bf_len);
-    if(consumed > 0) {
-        gbuffer_get(gbuf, consumed);  // take out the bytes consumed
-    }
-    if(istream_is_completed(priv->istream_payload)) {
-        ret = frame_completed(gobj);
-    } else {
-        set_timeout(priv->timer, priv->timeout_payload);
-    }
+    int ret = consume_payload(gobj, gbuf);
     if(gbuffer_leftbytes(gbuf)) {
+        /*
+         *  The frame ended and the read has more: for the state the frame
+         *  left. ST_WAIT_FRAME_HEADER takes every frame left in its loop,
+         *  it does not come back here.
+         */
         return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
     }
 

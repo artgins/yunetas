@@ -18,13 +18,25 @@ one key, so their rowids are 1, 2, 3...). Then:
 - 6 acks (14, half a step below 20) and 6 messages: one alert at 20.
 - 16 acks (4, half a step below 10) and 6 messages: one alert at 10.
 
-The log is checked in order: those seven ERRORs and nothing else.
+- Seven acks a peer makes up: three frames without `__md_trq__`, one with
+  an empty one, one with rowid and time 0, one with values that are not
+  numbers, and one with a rowid and a time of no record. The queue keeps its
+  10 messages, and the gate says ONE WARNING for the seven, *"Ack of a peer
+  refused: it names no message of the queue"* (at most one a minute). The
+  last frame still makes timeranger2 say its own critical, *"Cannot read
+  record metadata, short read"*: the gate asks the disk for a rowid and a
+  time that are not 0.
+
+The log is checked in order: the seven ERRORs of the alerts, that WARNING,
+that critical, and nothing else.
 
 Up to 7.30.3 the alert was "the size is a multiple of `alert_queue_size`" at
 each enqueue, so the swings alerted 50 times (red: 50 unexpected ERRORs).
 And the email limit was one `static` timer for every gate of the yuno, so
 the second gate never logged that there is no emailsender (red: an expected
 entry nobody matched).
+Up to 7.33.0 the seven forged acks were 41 ERRORs of the gate and of the kw
+readers, most with a stack (red: unexpected ERRORs).
 
 ## Run
 

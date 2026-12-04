@@ -131,6 +131,13 @@ only mode of always (*"No authz db, authz only to local access"*).
   of `C_AUTHZ` (*"The authz db cannot be opened"*), which `_missing_replica_exit`
   asks for.
 
+`test_authz_login` and `_no_peer_ip`, case 17: `set-user-pwd` with
+`hashIterations` -1 is refused (`result` -1, an ERROR), and the user still
+logs in with the password he had and not with the new one; `create-user`
+with it is refused too, and so is 4294967297 (it was cut to 1: a hash of ONE
+round); `hashIterations` 0 is the default. Up to 7.33.0 the OpenSSL build
+answered 0 to the -1 and saved what the stack held as the hash.
+
 ```bash
 ctest -R authz_login --output-on-failure --test-dir build
 ```

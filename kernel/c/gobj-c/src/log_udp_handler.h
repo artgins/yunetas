@@ -53,6 +53,15 @@ typedef enum { // All formats are terminator null!
     OUTPUT_LAST_ENTRY
 } output_format_t;
 
+/*
+ *  Limits of udpc_open(): above them it answers NULL.
+ *  A record is one string in a buffer of bf_size bytes, sent in datagrams
+ *  of udp_frame_size bytes at most; 65507 is the largest payload of an
+ *  IPv4 UDP datagram.
+ */
+#define UDPC_MAX_BUFFER_SIZE        (64*1024*1024L)
+#define UDPC_MAX_UDP_FRAME_SIZE     65507
+
 /*****************************************************************
  *     Structures
  *****************************************************************/
@@ -64,13 +73,13 @@ typedef void * udpc_t;
 PUBLIC int udpc_start_up(const char *process_name, const char *hostname, int pid);
 PUBLIC void udpc_end(void); // Close all handlers
 
-// Return NULL on error
+// Return NULL on error, also when bf_size or udp_frame_size are above their limits
 PUBLIC udpc_t udpc_open(
     const char *url,
     const char *bindip,
     const char *if_name,
-    size_t bf_size,                 // 0 = default 256K
-    size_t udp_frame_size,          // 0 = default 1500
+    size_t bf_size,                 // 0 = default 256K, limit UDPC_MAX_BUFFER_SIZE
+    size_t udp_frame_size,          // 0 = default 1500, limit UDPC_MAX_UDP_FRAME_SIZE
     output_format_t output_format,   // 0 = default OUTPUT_FORMAT_YUNETA
     BOOL exit_on_fail
 );

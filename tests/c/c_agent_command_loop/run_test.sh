@@ -27,6 +27,14 @@
 #   audit file (7.30.26 wrote it). A write-tty to a service that is no
 #   console is answered EV_TTY_CLOSE with a WARNING (7.30.26: "Event NOT
 #   DEFINED in state", or the agent writing to itself).
+#   replicate-node, upgrade-node and replicate-binaries, not implemented
+#   in v7, are answered -1 saying so (7.33.0: no answer, and their kw never
+#   freed). read-file, read-json and read-binary-file of a FIFO are answered
+#   -1 at once (7.33.0: the agent waited in open() for a writer). An
+#   install-binary of a program that does not answer its --print-role is
+#   answered -1 after `timeout_print_role` (1 s in agent.json), the program
+#   killed, with one ERROR that says so (7.33.0: the agent waited for the
+#   program, whatever it took).
 #   Then the agent is stopped in order: it must end with 0, with no
 #   "system memory not free" (the gbmem audit of CONFIG_DEBUG_TRACK_MEMORY),
 #   and its audit file must hold one record per command sent, not one per
@@ -186,6 +194,13 @@ if [ "$nc" != "2" ] || [ "$nr" != "1" ] || [ "$ec" != "0" ]; then
     echo "TEST FAILED: a write-tty to a service that is no console / without content64 logged $nc / $nr WARNING(s) and $ec ERROR(s), expected two WARNINGs and one"
     failed=1
 fi
+#   A binary that does not answer its --print-role: killed, one ERROR that
+#   says so (7.33.0: the agent waited for it)
+nk=$(grep -a '"msg": "Command killed: it did not end in its time"' "$WORK/agent.log" | grep -ac "ERROR")
+if [ "$nk" != "1" ]; then
+    echo "TEST FAILED: $nk ERROR(s) 'Command killed: it did not end in its time', expected one (install-binary)"
+    failed=1
+fi
 #   A secret's key split by the shell's quotes: never in the audit file
 #   (7.30.26 wrote the five of client.py with their secret)
 na=$(grep -ac "AUDITSEKRET" "$WORK/audit.txt" 2>/dev/null)
@@ -204,5 +219,5 @@ if [ $failed -ne 0 ]; then
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40
     exit 1
 fi
-echo "TEST PASSED: every command-agent that names command-agent answered 'Loop command', a command and a stats to a link that is down answered -1, a bad content64 and a bad config -1 with a WARNING, no secret of a quoted key in the audit, a write-tty to no console refused, and the agent lived"
+echo "TEST PASSED: every command-agent that names command-agent answered 'Loop command', a command and a stats to a link that is down answered -1, a bad content64 and a bad config -1 with a WARNING, no secret of a quoted key in the audit, a write-tty to no console refused, a command not implemented answered -1, a FIFO not read, a binary that does not answer killed in its time, and the agent lived"
 exit 0

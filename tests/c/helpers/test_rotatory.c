@@ -2005,6 +2005,73 @@ PRIVATE void test_long_path(void)
 }
 
 /***************************************************************************
+ *  The mode of a log file: rpermission for a file the handle makes, and a
+ *  file that is already there loses the bits that rpermission does not
+ *  give (never gains one). Up to 7.33.0 a file kept the mode it was made
+ *  with: a yuno log made 0664 stayed readable by every user, also when
+ *  its name recurs (it is emptied, not made again).
+ ***************************************************************************/
+PRIVATE int mode_of(const char *path)
+{
+    struct stat st;
+    if(stat(path, &st) < 0) {
+        return -1;
+    }
+    return (int)(st.st_mode & 07777);
+}
+
+PRIVATE void make_file_with_mode(const char *path, mode_t mode)
+{
+    make_file(path, 10, 0);
+    if(chmod(path, mode) < 0) {
+        printf("FAIL cannot set the mode of %s\n", path);
+        global_result += -1;
+    }
+}
+
+PRIVATE void test_file_mode(void)
+{
+    #define MODE_DIR BASE "/mode"
+    rmrdir(BASE);
+    mkrdir(MODE_DIR, 02775);
+
+    struct {
+        const char *name;
+        int made_with;      // 0: the handle makes it
+        int rpermission;
+        int expected;
+        const char *what;
+    } cases[] = {
+        {"new.log",     0,      0660,   0660,   "a new file: rpermission"},
+        {"wide.log",    0664,   0660,   0660,   "a file made 0664, opened with 0660: 0660"},
+        {"narrow.log",  0600,   0660,   0600,   "a file made 0600, opened with 0660: stays 0600"},
+        {"same.log",    0664,   0664,   0664,   "a file made 0664, opened with 0664: stays 0664"},
+        {"mixed.log",   0644,   0660,   0640,   "a file made 0644, opened with 0660: 0640"},
+    };
+
+    for(size_t i=0; i<ARRAY_SIZE(cases); i++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/%s", MODE_DIR, cases[i].name);
+        if(cases[i].made_with) {
+            make_file_with_mode(path, (mode_t)cases[i].made_with);
+        }
+        hrotatory_h hr = rotatory_open(path, 0, 500, 1, 02775, cases[i].rpermission, FALSE);
+        if(!hr) {
+            printf("FAIL rotatory_open()\n");
+            global_result += -1;
+            continue;
+        }
+        check(mode_of(path) == cases[i].expected, cases[i].what);
+        rotatory_write(hr, LOG_INFO, "record", 6);
+        rotatory_flush(hr);
+        check(mode_of(path) == cases[i].expected, "and the same after a record");
+        rotatory_close(hr);
+    }
+
+    rmrdir(BASE);
+}
+
+/***************************************************************************
  *                      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -2059,6 +2126,7 @@ int main(int argc, char *argv[])
     test_newfile_after_failed_open();
     test_exit_on_fail_after_open();
     test_long_path();
+    test_file_mode();
     test_write_after_end();     // LAST: it ends the rotatory
 
     rotatory_end();

@@ -874,7 +874,13 @@ PRIVATE int open_tty(hgobj gobj)
         return -1;
     }
 
-    int fd = open(path, O_RDWR|O_CLOEXEC|O_NOCTTY, 0);
+    /*
+     *  O_NONBLOCK in the open itself: without it the open of a tty that
+     *  is not CLOCAL yet waits for the carrier (DCD) of the line, and
+     *  with it the whole yuno: there is one thread. The line is set
+     *  CLOCAL by configure_tty(), after the open.
+     */
+    int fd = open(path, O_RDWR|O_CLOEXEC|O_NOCTTY|O_NONBLOCK, 0);
     if(fd < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

@@ -25,6 +25,14 @@
 #   Lines whose secret's key the shell's quotes split, for the audit file;
 #   and write-tty to services that are no console: EV_TTY_CLOSE.
 #
+#   replicate-node, upgrade-node and replicate-binaries, which v7 does not
+#   implement: answered -1 saying so. read-file, read-json and
+#   read-binary-file of a FIFO: answered -1 at once, "not a regular file".
+#   install-binary of a program that does not answer its --print-role:
+#   killed after `timeout_print_role` (1 s in agent.json), answered -1
+#   (update-binary runs it with the same function, after finding the binary
+#   to replace, which the sandbox does not have).
+#
 #   Then a command-agent of another command (help) is still forwarded and
 #   answered, and the session still works.
 #
@@ -68,6 +76,12 @@ BAD_SHAPES = (
     b'{"__version__": 5}',
     b'{"__version__": "1", "__description__": 7}',
 )
+
+#   A "binary" that does not answer its --print-role: 20 s, so that an agent
+#   that waits for it (up to 7.33.0) fails the test instead of hanging it
+SLOW_BINARY64 = base64.b64encode(b"#!/bin/sh\nsleep 20\n").decode()
+
+FIFO = "/yuneta/store/a_fifo"
 
 LOOP_LINES = (
     "command-agent command=\"'command-agent'\"",
@@ -299,6 +313,47 @@ async def main():
     #   to 7.30.26 an ERROR); run_test.sh counts it
     await ws.send(command("write-tty name=nosuch", {}))
     await answers(ws, 1)
+
+    #   Commands of the table that v7 does not implement: answered -1 saying
+    #   so. Up to 7.33.0 their handlers answered nothing (NULL is "the answer
+    #   will come") and freed nothing: the peer waited for its own timeout,
+    #   and each call left its kw in memory
+    for line in ("replicate-node", "upgrade-node realm_id=x", "replicate-binaries id=x"):
+        r = await ask(ws, line, {}, secs=5)
+        check("%s: %s" % (line, r.get("comment")),
+            r.get("result") == -1 and "is not implemented" in (r.get("comment") or ""))
+
+    #   A FIFO under /yuneta, with no writer: refused at once. Up to 7.33.0
+    #   the agent waited in open() for a writer, answering nobody meanwhile.
+    #   When no answer comes, a writer is opened here to let the agent go,
+    #   so that the test fails instead of hanging
+    os.mkfifo(FIFO)
+    for cmd, event in (
+        ("read-file", "EV_READ_FILE"),
+        ("read-json", "EV_READ_JSON"),
+        ("read-binary-file", "EV_READ_BINARY_FILE"),
+    ):
+        await ws.send(command("%s filename=%s" % (cmd, FIFO), {}))
+        got = await answers(ws, 3, lambda g: g[-1].get("event") == event)
+        r = got[-1]["kw"] if got and got[-1].get("event") == event else {}
+        if not r:
+            try:
+                os.close(os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+            await answers(ws, 3, lambda g: g[-1].get("event") == event)
+        check("%s of a FIFO: %s" % (cmd, r.get("comment") or "no answer in 3 s"),
+            (r.get("result") or 0) < 0 and "not a regular file" in (r.get("comment") or ""))
+
+    #   A binary that does not answer its --print-role: killed after
+    #   timeout_print_role (1 s here), the command answered -1. Up to 7.33.0
+    #   the agent waited for it as long as it took, answering nobody
+    t0 = time.monotonic()
+    r = await ask(ws, "install-binary id=slow content64=" + SLOW_BINARY64, {}, secs=30)
+    took = time.monotonic() - t0
+    check("install-binary of a binary that does not answer --print-role: %s, in %.1f s" % (
+            r.get("comment") or "no answer", took),
+        r.get("result") == -1 and "wrong yuno binary" in (r.get("comment") or "") and took < 8)
 
     #   Another command is still forwarded
     r = await ask(ws, "command-agent command=\"help cmd=list-yunos\"", {})

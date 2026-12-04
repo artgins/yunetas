@@ -120,6 +120,27 @@ no message. Up to 7.30.15 the fragment stayed in the gobj, and B's session
 was delivered `A-secretb` (red: *"The second connection got a message with
 the bytes of the first one"*).
 
+`test9` (`main_test9.c` + `c_test9.c`) is a `C_WEBSOCKET` server and ONE raw
+client, which sends on the same connection:
+
+1. 3000 text frames of one byte, masked, in ONE write. The server delivers
+   them all, and the test compares the address of a local variable of its
+   action over all the deliveries: they are no farther apart than 64 KB.
+   Up to 7.33.0 each frame with payload cost two nested `gobj_send_event()`,
+   and the frames of one read of 4 KB were 180 KB deep (red: *"The depth of
+   the stack grows with the frames of a read"*).
+2. `abc`, `def` and `ghi` as one message of three frames: delivered as
+   `abcdefghi`.
+3. A text frame not final and a continuation not final, of 600000 bytes
+   each. The max block of this yuno is 1 MB (its `main`), and a fragmented
+   message holds one byte less: the server closes at the second frame with
+   `1009` and ONE warning, *"Websocket fragmented message bigger than the max
+   message, connection closed"*, and delivers nothing. Up to 7.33.0 the
+   second frame was added as far as it fitted, with three errors, and the
+   final frame (the client sends it 1.5 s later only if the server did not
+   close) delivered the message cut at the max (red: *"A fragmented message
+   bigger than the max was delivered"*).
+
 The raw servers of test1, test2, test3, test5 and test7 answer the
 `Sec-WebSocket-Accept` of the key the client sent, computed by
 `ws_handshake.c` (the SHA-1 of `sha1.c` and `gbuffer_binary_to_base64()`).

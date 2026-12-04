@@ -117,7 +117,7 @@ typedef struct _IDP_PENDING {
     char    req_service[80];    /* input gate service of the requester */
     char    req_channel[80];    /* requester channel name */
     json_int_t req_connection;  /* its "connection" when it asked, 0: it had none */
-    json_t *kw_request;         /* original request kw (incref), for answer metadata */
+    json_t *kw_request;         /* original request kw (owned, a kw: KW_DECREF), for answer metadata */
     json_t *result_data;        /* payload of the answer (owned), for the read operations */
     BOOL    authz_ok;           /* every plane recorded the created user */
     BOOL    answered;           /* answer already sent */
@@ -765,7 +765,7 @@ PRIVATE json_t *cmd_send_idp_user_actions(hgobj gobj, const char *cmd, json_t *k
 PRIVATE void free_pending(IDP_PENDING *p)
 {
     JSON_DECREF(p->params)
-    JSON_DECREF(p->kw_request)
+    KW_DECREF(p->kw_request)
     JSON_DECREF(p->result_data)
     GBMEM_FREE(p)
 }
@@ -945,11 +945,17 @@ PRIVATE json_t *queue_request(hgobj gobj, const char *op, const char *user_id,
         p->req_connection = gobj_read_integer_attr(requester, "connection");
     }
 
-    p->kw_request = json_incref(kw);
+    /*
+     *  The request is kept as the kw it is, with the reference this
+     *  function owns: free_pending() gives it back with KW_DECREF. Up to
+     *  7.33.0 it was kept with json_incref() and the caller's reference
+     *  given back here with KW_DECREF, which also gives back the gbuffer
+     *  of a kw that carries one: the request kept then named a freed one.
+     */
+    p->kw_request = kw;
     dl_add(&priv->dl_pending, p);
     process_next_kc(gobj);
 
-    KW_DECREF(kw)
     return 0;  /* async — answered later by kc_answer */
 }
 
@@ -1103,7 +1109,7 @@ PRIVATE void kc_answer(hgobj gobj, IDP_PENDING *p, int result,
         return;
     }
     json_t *webix = msg_iev_build_response(
-        gobj, result, jn_comment, 0, jn_data, json_incref(p->kw_request));
+        gobj, result, jn_comment, 0, jn_data, kw_incref(p->kw_request));
     json_t *iev = iev_create(gobj, EV_MT_COMMAND_ANSWER, webix);
     gobj_send_event(requester, EV_SEND_IEV, iev, gobj);
 }

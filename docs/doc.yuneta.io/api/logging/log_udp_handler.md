@@ -119,8 +119,8 @@ udpc_t udpc_open(
 | `url` | `const char *` | The destination URL for the UDP client. |
 | `bindip` | `const char *` | The local IP address to bind the socket, or NULL for default. |
 | `if_name` | `const char *` | The network interface name to bind the socket, or NULL for default. |
-| `bf_size` | `size_t` | The buffer size in bytes. 0 defaults to 256 KB. |
-| `udp_frame_size` | `size_t` | The maximum UDP frame size. 0 defaults to 1500 bytes. |
+| `bf_size` | `size_t` | The buffer size in bytes: the longest record. 0 defaults to 256 KB. The limit is `UDPC_MAX_BUFFER_SIZE` (64 MB). |
+| `udp_frame_size` | `size_t` | The maximum UDP frame size. 0 defaults to 1500 bytes. The limit is `UDPC_MAX_UDP_FRAME_SIZE` (65507, the largest payload of an IPv4 UDP datagram). |
 | `output_format` | `output_format_t` | The output format for logging. Defaults to `OUTPUT_FORMAT_YUNETA` if invalid. |
 | `exit_on_fail` | `BOOL` | If `TRUE`, the process exits on failure. Otherwise, it continues. |
 
@@ -133,6 +133,19 @@ Returns a `udpc_t` handle to the UDP client on success, or `NULL` on failure.
 If `url` is empty or invalid, [`udpc_open()`](#udpc_open) returns `NULL`.
 Memory is allocated dynamically for the buffer. Make sure that proper cleanup with [`udpc_close()`](#udpc_close).
 If the socket cannot be created, the function logs an error and returns `NULL`.
+A `bf_size` or an `udp_frame_size` above its limit is refused: one line in syslog, and `NULL`. A negative number given to these `size_t` is such a size, so read a size that comes from outside as signed and check it first. Up to 7.33.0 a `bf_size` of `SIZE_MAX` reserved `bf_size + 1` = 0 bytes, and every record was written past that block.
+
+**Example**
+
+```C
+// A handler for records of up to 64 KB, in datagrams of 1400 bytes
+udpc_t udpc = udpc_open("udp://127.0.0.1:1992", NULL, NULL, 64*1024, 1400, OUTPUT_FORMAT_YUNETA, FALSE);
+if(udpc) {
+    gobj_log_add_handler("to_udp", "udp", LOG_OPT_ALL, udpc);
+}
+
+udpc_open("udp://127.0.0.1:1992", NULL, NULL, (size_t)-1, 0, OUTPUT_FORMAT_YUNETA, FALSE);  // NULL: bf_size out of range
+```
 
 ---
 
@@ -200,5 +213,6 @@ If the message length exceeds the buffer size, the function returns an error.
 The function makes sure that the message is properly formatted based on the selected `output_format_t`.
 If the UDP socket is not open, [`udpc_write()`](#udpc_write) attempts to reopen it before sending the message.
 Messages are sent in chunks of `udp_frame_size` if they exceed the frame size.
+A `sendto()` that fails closes the socket and returns `-1`; the next call opens it again (and returns `-1` too, without sending). Up to 7.33.0 the failed call also closed the descriptor 0 of the process.
 
 ---

@@ -55,6 +55,7 @@ set(SRCS
     test_c_tranger_replica
     test_c_tranger_feed_ids
     test_c_tranger_command_records
+    test_c_tranger_owner_handles
 )
 
 ##############################################

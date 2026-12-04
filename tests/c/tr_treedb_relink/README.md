@@ -72,3 +72,20 @@ recursion, with no visited set and no depth limit. The test checks:
    the way an old store has it) reloads, `jtree` and `children recursive` end
    and say *"Cycle in the hook, node not followed again"*, and the close frees
    every node: the memory check at the end of the test is the assertion.
+
+## Depth
+
+The depth of a hook is data too: a link makes a chain one node longer. Both
+recursive reads were recursions with no limit, some 600 bytes of stack a
+level: with the default stack of 8 MB, `jtree` on a chain of about 12000 nodes
+and `children recursive` on one of about 15000 ended the process with a
+SIGSEGV, and the chain is persistent. The test checks:
+
+9. On a chain of 4000 nodes (written as raw records), with the stack of the
+   process lowered to 1 MB: `children recursive` answers the 3999 nodes below
+   the first one, in the order of the chain (the walk is a loop now); `jtree`
+   answers the first node and 1000 levels below it, the last one a leaf, says
+   it ONCE (*"Tree too deep, cut: the nodes of its last level stay leaves"*),
+   and `json_dumps()` can write the tree (jansson writes no json deeper than
+   2048 levels, and a level of nodes is two of json: before, a tree of 1023
+   levels or more was one no answer could carry). Red without the fix: SIGSEGV.

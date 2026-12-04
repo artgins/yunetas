@@ -261,7 +261,7 @@ hrotatory_h rotatory_open(
 | `max_megas_rotatoryfile_size` | `size_t` | The maximum size of a rotatory log file in megabytes. `0` defaults to `8MB`. |
 | `min_free_disk_percentage` | `size_t` | The minimum free disk space percentage. Below it this handle drops its records, and it writes again when the space is back (see [a full disk](#rotatory-disk-full)). `0` defaults to `10%`. |
 | `xpermission` | `int` | The permission mode for directories and executable files. |
-| `rpermission` | `int` | The permission mode for regular log files. |
+| `rpermission` | `int` | The permission mode of a log file that the handle makes. `0` defaults to `0664`. A file that is already there loses, at each open, the bits that `rpermission` does not give (see the notes). |
 | `exit_on_fail` | `BOOL` | For this open only. If `TRUE`, the process exits (`exit(-1)`) when the directory or the file cannot be created or opened now. If `FALSE`, one line is printed and the function returns `NULL`. A later failure never exits (see [exit_on_fail is for the open](#rotatory-exit-on-fail)). |
 
 **Returns**
@@ -274,6 +274,7 @@ If the specified log directory does not exist, `rotatory_open()` attempts to cre
 The path is never cut. A path of `PATH_MAX` bytes or more, or a mask (the file name) longer than `NAME_MAX` bytes, is an open that fails: one line, then `NULL` or the exit of `exit_on_fail`. A shorter path is used whole. Up to 7.29.3 the directory was copied to a buffer of `NAME_MAX` bytes: a directory of 305 bytes became another one of 254 bytes. The rotatory created that directory, wrote the logs there, and [`rotatory_remove_old_files()`](#rotatory_remove_old_files) removed files there.
 `exit_on_fail` applies to this open only: a file that cannot be opened later is printed and tried again at the next record, and never exits the process (see [exit_on_fail is for the open](#rotatory-exit-on-fail)).
 If the log file does not exist, `rotatory_open()` creates a new one with the specified permissions.
+If it exists with a wider mode, the open narrows it: the bits that `rpermission` does not give are removed (a file made `0664` and opened with `rpermission` `0660` becomes `0660`), at this open and at every later open of the handle (a new name, a size rotation). No bit is added: a file of `0600` opened with `0660` stays `0600`. A mode that cannot be changed (the file is of another user) is one printed line, and the file is written as it is. Up to 7.33.0 a file kept the mode it was made with, and the file of a name that is used again (`W`, `DD`) is emptied, never made again.
 If it exists, it is opened to append. It is emptied at the first record only if it is old: a name that is used again (a day letter or the month, no year) whose file was last written before the period of the name (see [File names and rotation](#rotatory-clock-set-back)). The decision waits for the first record, so [`rotatory_keep_all_old_files()`](#rotatory_keep_all_old_files) called right after the open applies to it. A fixed name (`logcenter.log`) is never emptied by a date.
 
 **Example**

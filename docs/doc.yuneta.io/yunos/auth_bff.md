@@ -42,6 +42,31 @@ bounds each connection with three attributes, which have defaults:
 }
 ```
 
+## The brake of /auth/login
+
+A login goes to the IdP from the address of the BFF, and by default the BFF
+sends every login it gets. Both are opt-in attributes of
+[`C_AUTH_BFF`](#gclass-c-auth-bff), in the `kw` of the batch:
+
+| Attribute | Default | Effect |
+|-----------|---------|--------|
+| `max_login_failures` | `0` (no brake) | Logins of one user from one address that go to the IdP with no wait. After them, unless the IdP accepted one, the next waits `login_failure_wait` (1000 ms), then twice that, up to `login_failure_max_wait` (60000 ms). A login in a wait gets `429 auth_rate_limited` with `Retry-After`, the IdP not asked |
+| `idp_forward_client_address` | `false` | The requests to the IdP carry `X-Forwarded-For` with the address of the browser |
+| `client_address_header` | empty | Behind a proxy: the header in which the proxy writes the address of the browser. Read only from a peer of `trusted_proxies` (`["127.0.0.1", "::1"]`) |
+
+```json
+"gclass": "C_AUTH_BFF",
+"kw": {
+    "max_login_failures": 5,
+    "idp_forward_client_address": true
+}
+```
+
+Behind nginx on the same host every browser has the address `127.0.0.1`: add
+`"client_address_header": "X-Real-IP"` and, in nginx,
+`proxy_set_header X-Real-IP $remote_addr;`. Without it the brake counts all
+the browsers as one.
+
 ## Commands
 
 | Command | Description |

@@ -22,7 +22,7 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define FIRST_SIZE  4096    // when the size is not known (not a regular file, or 0 for /proc)
+#define FIRST_SIZE  4096    // when the size is not known (0 for /proc)
 
 /***************************************************************************
  *  See file_content.h
@@ -38,7 +38,11 @@ PUBLIC char *read_file_content(
     *plen = 0;
     *why = 0;
 
-    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    /*
+     *  O_NONBLOCK: a FIFO with no writer opens at once instead of holding
+     *  the yuno, to be refused below
+     */
+    int fd = open(path, O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if(fd < 0) {
         snprintf(why, why_size, "cannot open it: %s", strerror(errno));
         return NULL;
@@ -47,7 +51,17 @@ PUBLIC char *read_file_content(
     size_t max = gbmem_get_maximum_block();
     size_t size = FIRST_SIZE;
     struct stat st;
-    if(fstat(fd, &st)==0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+    if(fstat(fd, &st) < 0) {
+        snprintf(why, why_size, "fstat() failed: %s", strerror(errno));
+        close(fd);
+        return NULL;
+    }
+    if(!S_ISREG(st.st_mode)) {
+        snprintf(why, why_size, "it is not a regular file");
+        close(fd);
+        return NULL;
+    }
+    if(st.st_size > 0) {
         if((uint64_t)st.st_size >= (uint64_t)max) {
             snprintf(why, why_size,
                 "it has %llu bytes, and a yuno reads at most %zu at once",

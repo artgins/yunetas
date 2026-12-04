@@ -17,8 +17,12 @@ empty file.
 3. An empty file is an empty string.
 4. A file whose size the kernel does not tell (`/proc/self/status`, size 0)
    is read whole all the same: the agent grows the block.
-5. A directory (the `read()` fails) and a file that does not exist are
-   refused, with the reason.
+5. A directory and a file that does not exist are refused, with the reason.
+6. A FIFO with no writer is refused at once, with the reason (*"it is not a
+   regular file"*): only a regular file is read. Up to 7.33.0 the `open()`
+   waited for a writer, and the agent with it. A child of the test opens the
+   FIFO for writing after 3 s, so a read that waits fails the test (the
+   content comes back empty, and late) and does not hang it.
 
 ## Run
 

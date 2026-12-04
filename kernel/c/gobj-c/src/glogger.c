@@ -14,6 +14,7 @@
 #include <wchar.h>
 #include <ctype.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <sys/types.h>
 
@@ -1165,9 +1166,11 @@ PRIVATE void write_json_log(hgobj gobj, int priority, log_opt_t opt, va_list ap)
                 xjson_add_string(0, "exiting", "abort");
             }
             char *bf = xjson_get_buf(0);
-            int ret = (lh->hr->write_fn)(lh->h, priority, bf, strlen(bf));
-            if(ret < 0) { // Handler owns the message
-                break;
+            if(bf) {    // NULL: no memory for the record, see ul_buffer_reset()
+                int ret = (lh->hr->write_fn)(lh->h, priority, bf, strlen(bf));
+                if(ret < 0) { // Handler owns the message
+                    break;
+                }
             }
         }
         if(lh->hr->fwrite_fn) {
@@ -1917,12 +1920,18 @@ PRIVATE inline ul_buffer_t *_ul_buffer_ensure_size(
     ul_buffer_t * buffer, size_t size)
 {
     if (buffer->alloc < size) {
-        buffer->alloc += size * 2;
-        char *msg = realloc(buffer->msg, buffer->alloc);
+        /*
+         *  alloc is the size of the block that msg HAS: it grows only when
+         *  the block did (up to 7.33.0 it grew first, and after a failed
+         *  realloc() the next record was written past the old block)
+         */
+        size_t alloc = buffer->alloc + size * 2;
+        char *msg = realloc(buffer->msg, alloc);
         if (!msg) {
             return NULL;
         }
         buffer->msg = msg;
+        buffer->alloc = alloc;
     }
     return buffer;
 }
@@ -1933,8 +1942,17 @@ PRIVATE inline ul_buffer_t *_ul_buffer_ensure_size(
 PRIVATE ul_buffer_t *ul_buffer_reset(hgen_t hgen, int indented)
 {
     ul_buffer_t *buffer = &ul_buffer[hgen];
-    _ul_buffer_ensure_size(buffer, 512);
-    _ul_buffer_ensure_size(&escape_buffer[hgen], 256);
+    if(!_ul_buffer_ensure_size(buffer, 512)) {
+        /*
+         *  No memory for the first record of the process: no record (it
+         *  is the logger: nothing to say it with). See ul_buffer_append()
+         *  and write_json_log().
+         */
+        buffer->len = 0;
+        buffer->items = 0;
+        return NULL;
+    }
+    _ul_buffer_ensure_size(&escape_buffer[hgen], 256);  // ul_buffer_append() asks again
     if(indented) {
         memcpy(buffer->msg, "{\n", 2);
         buffer->len = 2;
@@ -1961,8 +1979,13 @@ PRIVATE ul_buffer_t *ul_buffer_append(hgen_t hgen,
     size_t orig_len = buffer->len;
 
     /* Append the key to the buffer */
+    if(!buffer->msg) {
+        return NULL;    // No memory at ul_buffer_reset()
+    }
     escape_buffer[hgen].len = 0;
-    _ul_buffer_ensure_size(&escape_buffer[hgen], strlen(key) * 6 + 1);
+    if(!_ul_buffer_ensure_size(&escape_buffer[hgen], strlen(key) * 6 + 1)) {
+        return NULL;    // No memory: the record goes without this key
+    }
     k = _ul_str_escape(key, escape_buffer[hgen].msg, &lk);
     if (!k) {
         return NULL;
@@ -2003,7 +2026,10 @@ PRIVATE ul_buffer_t *ul_buffer_append(hgen_t hgen,
 
     /* Append the value to the buffer */
     escape_buffer[hgen].len = 0;
-    _ul_buffer_ensure_size(&escape_buffer[hgen], strlen(value) * 6 + 1);
+    if(!_ul_buffer_ensure_size(&escape_buffer[hgen], strlen(value) * 6 + 1)) {
+        buffer->len = orig_len;
+        return NULL;    // No memory: the record goes without this key
+    }
     v = _ul_str_escape(value, escape_buffer[hgen].msg, &lv);
     if (!v) {
         buffer->len = orig_len;
@@ -2012,8 +2038,7 @@ PRIVATE ul_buffer_t *ul_buffer_append(hgen_t hgen,
 
     buffer = _ul_buffer_ensure_size(buffer, buffer->len + lv + 6);
     if (!buffer) {
-        // PVS-Studio
-        // buffer->len = orig_len;
+        ul_buffer[hgen].len = orig_len;     // not a key without its value
         return NULL;
     }
 
@@ -2087,6 +2112,14 @@ PRIVATE void xjson_add_double(hgen_t hgen, const char *key, double number)
         return;
     }
     snprintf(temp, sizeof(temp), "%.20g", number);
+    if(!isfinite(number)) {
+        /*
+         *  "nan" and "inf" are not json: said as text, or the record is
+         *  one that no json parser reads (the logcenter refuses it whole)
+         */
+        ul_buffer_append(hgen, key, temp, 1);
+        return;
+    }
     if (strspn(temp, "0123456789-") == strlen(temp)) {
         strcat(temp, ".0");
     }

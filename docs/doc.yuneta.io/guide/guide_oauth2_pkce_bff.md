@@ -929,7 +929,8 @@ in production:
 - **Stats.** `mt_stats` exposes:
   `requests_total`, `q_count`, `q_max_seen`, `q_full_drops`,
   `idp_calls`, `idp_ok`, `idp_errors`, `idp_timeouts`,
-  `responses_dropped`, `bff_errors`. Any 2xx IdP reply counts as
+  `responses_dropped`, `bff_errors`, `logins_braked` (the logins the
+  brake of `/auth/login` answered `429`, `max_login_failures`). Any 2xx IdP reply counts as
   `idp_ok` (Keycloak `/logout` returns spec-compliant 204, which
   previously poisoned the health signal). The filter accepts
   `"<stat>"` or `"<prefix>_"` and is case-insensitive.

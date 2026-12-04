@@ -93,6 +93,8 @@ SDATA (DTP_STRING,      "last_form",        SDF_RD, "",     "The body of the las
 SDATA (DTP_INTEGER,     "serial_latency_ms",SDF_RD, "0",    "If > 0, every answer (the discovery too) goes IN ORDER, one at a time, this many ms after the one before it: a slow IdP on a keep-alive connection, which answers its requests in the order they came"),
 SDATA (DTP_INTEGER,     "serial_first_latency_ms",SDF_RD, "0", "With serial_latency_ms: the wait of the answer of the FIRST request this mock gets, instead (a cold IdP)"),
 SDATA (DTP_BOOLEAN,     "username_from_refresh_token", SDF_RD, "0", "If true, the username of a token is the last part (after its last '.') of the refresh_token of the request: whose session an answer is"),
+SDATA (DTP_INTEGER,     "tokens_seen",      SDF_RD, "0",    "The /token requests that have arrived"),
+SDATA (DTP_STRING,      "last_forwarded_for", SDF_RD, "",   "The X-Forwarded-For of the last /token or /logout request (empty: it had none); a test clears it before a step"),
 SDATA_END()
 };
 
@@ -357,6 +359,17 @@ PRIVATE void save_form(hgobj gobj, json_t *kw)
     }
     gobj_write_str_attr(gobj, "last_form", form);
     GBMEM_FREE(form)
+}
+
+/***************************************************************************
+ *  Keep the X-Forwarded-For of a request in `last_forwarded_for`
+ ***************************************************************************/
+PRIVATE void save_forwarded_for(hgobj gobj, json_t *kw)
+{
+    json_t *jn_headers = kw_get_dict(gobj, kw, "headers", NULL, 0);
+    const char *value = jn_headers?
+        json_string_value(json_object_get(jn_headers, "X-FORWARDED-FOR")) : NULL;
+    gobj_write_str_attr(gobj, "last_forwarded_for", value? value : "");
 }
 
 /***************************************************************************
@@ -880,7 +893,10 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     } else if(strstr(url, "/token")) {
         priv->st_token_requests++;
+        gobj_write_integer_attr(gobj, "tokens_seen",
+            gobj_read_integer_attr(gobj, "tokens_seen") + 1);
         save_form(gobj, kw);
+        save_forwarded_for(gobj, kw);
 
         if(!empty_string(gobj_read_str_attr(gobj, "raw_answer"))) {
             mk_send_raw_answer(gobj, src, gobj_read_str_attr(gobj, "raw_answer"));
@@ -933,6 +949,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_write_integer_attr(gobj, "logouts_seen",
             gobj_read_integer_attr(gobj, "logouts_seen") + 1);
         save_form(gobj, kw);
+        save_forwarded_for(gobj, kw);
         if(!empty_string(gobj_read_str_attr(gobj, "raw_answer"))) {
             mk_send_raw_answer(gobj, src, gobj_read_str_attr(gobj, "raw_answer"));
             KW_DECREF(kw)

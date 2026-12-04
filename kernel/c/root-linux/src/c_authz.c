@@ -106,6 +106,13 @@
 #define PASSWORD_FAILURES_FORGET_WAITS  10
 #define PASSWORD_FAILURES_FULL_LOG_MS   60000
 
+/*
+ *  A deny of a role that the order of the roles does not apply (`deny_wins`
+ *  false) is said in a WARNING at most once per SHADOWED_DENY_LOG_MS: it
+ *  is the same at every check of that user (authz_checker())
+ */
+#define SHADOWED_DENY_LOG_MS            60000
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -170,7 +177,7 @@ PRIVATE json_t *hash_password(
     hgobj gobj,
     const char *password,
     const char *digest,
-    unsigned int iterations
+    json_int_t iterations
 );
 PRIVATE void password_failures_key(
     char *key,
@@ -457,6 +464,20 @@ SDATA (DTP_BOOLEAN, "allow_anonymous_in_localhost",SDF_RD,"0",  "Allow no user i
 SDATA (DTP_BOOLEAN, "trust_peer_ip",    SDF_RD,     "1",        "A peer with no token and no password logs in by its address: 127.0.0.* as the local user yuneta, or an address of allowed_ips. Set it false in a yuno behind a proxy on the same host (nginx): its peers' address is the proxy's. Set in the config only"),
 SDATA (DTP_INTEGER, "max_sessions_per_user",SDF_PERSIST,    "0",        "Max sessions per user (0 no limit)"),
 /*
+ *  What a `deny` of a role is worth against a grant of the same user. The
+ *  permissions of the user's roles are weighed in the order the roles are
+ *  read, into one dict: for one permission the last one weighed stays, and
+ *  between `*` and the permission asked the first one weighed answers. So
+ *  a deny holds only when nothing weighed after it grants the same
+ *  permission, and no `*` was weighed before it: a role "all but delete"
+ *  ({`*`, then deny delete}) lets delete. With `deny_wins` a deny in whose
+ *  scope the check falls, of the permission asked or of `*`, refuses it
+ *  whatever grants it and wherever it is. False keeps the order (a store
+ *  may count on a later grant to lift a deny), and says the deny it does
+ *  not apply: a WARNING, SHADOWED_DENY_LOG_MS apart at most.
+ */
+SDATA (DTP_BOOLEAN, "deny_wins",        SDF_RD,     "0",        "A deny of a role, of the permission asked or of `*`, refuses the check whatever grant the user's roles hold and whatever their order. False (default): as up to 7.33.0, the last entry weighed for a permission stays and a `*` weighed before a deny answers first; a deny not applied is said in a WARNING. Set in the config only"),
+/*
  *  The brake of the logins by password. Each one is checked with a PBKDF2
  *  (27500 rounds of sha256: 4.5 ms of this loop on a 2.1 GHz core), and
  *  nothing counted the wrong ones: a peer tried passwords as fast as the
@@ -562,6 +583,9 @@ typedef struct _PRIVATE_DATA {
     json_t *password_failures;      // "address username" -> the failed password logins of the pair (a KEY, not a kw path), the oldest failure first
     uint64_t t_password_failures_full;      // msectimer: no log of a full table before it
     json_int_t password_failures_evicted;   // pairs a full table forgot since its last log
+
+    uint64_t t_shadowed_deny;       // msectimer: no log of a deny not applied before it
+    json_int_t shadowed_denies;     // checks allowed over a deny since its last log
 
 } PRIVATE_DATA;
 
@@ -2370,7 +2394,7 @@ PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *-----------------------------*/
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(!empty_string(password)) {
-        int hashIterations = (int)kw_get_int(
+        json_int_t hashIterations = kw_get_int(
             gobj,
             kw,
             "hashIterations",
@@ -2509,7 +2533,7 @@ PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *-----------------------------*/
     const char *password = kw_get_str(gobj, kw, "password", "", 0);
     if(!empty_string(password)) {
-        int hashIterations = (int)kw_get_int(
+        json_int_t hashIterations = kw_get_int(
             gobj,
             kw,
             "hashIterations",
@@ -3026,7 +3050,7 @@ PRIVATE json_t *cmd_set_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgob
         );
     }
 
-    int hashIterations = (int)kw_get_int(
+    json_int_t hashIterations = kw_get_int(
         gobj,
         kw,
         "hashIterations",
@@ -3051,6 +3075,7 @@ PRIVATE json_t *cmd_set_user_passw(hgobj gobj, const char *cmd, json_t *kw, hgob
         hashIterations
     );
     if(!credentials) {
+        JSON_DECREF(user)
         return msg_iev_build_response(
             gobj,
             -1,
@@ -3873,23 +3898,41 @@ PRIVATE int gen_salt(hgobj gobj, uint8_t *salt, size_t salt_len)
  *  password    : NUL-terminated string
  *  salt        : salt bytes
  *  salt_len    : length of salt
- *  iterations  : cost factor (>=1)
+ *  iterations  : cost factor, 1 to INT_MAX (what both backends take)
  *  digest_name : e.g. "sha256", "sha3-512", "sm3"
  *  out_key     : output buffer
- *  out_len     : desired key length
+ *  out_len     : its size, the digest's at least
  *
- *  Returns 0 on success, −1 on failure ***************************************************************************/
+ *  Returns the size of the key written in out_key (the digest's), or -1 on
+ *  failure: out_key is then not a key. Up to 7.33.0 the OpenSSL build
+ *  returned the size also when PKCS5_PBKDF2_HMAC() failed, and its callers
+ *  took what their buffer held (the stack) for the key. `iterations` was an
+ *  unsigned int: a -1 was 4294967295, refused by OpenSSL (that failure) and
+ *  run by mbedTLS, inside the loop of the yuno.
+ ***************************************************************************/
 PRIVATE int pbkdf2_any(
     hgobj gobj,
     const char *password,
     const uint8_t *salt,
     size_t salt_len,
-    unsigned int iterations,
+    json_int_t iterations,
     const char *digest_name,
     uint8_t *out_key,
     size_t out_len
 ) {
     int ret = 0;
+
+    if(iterations < 1 || iterations > INT_MAX) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "PBKDF2 iterations out of range",
+            "iterations",   "%" JSON_INTEGER_FORMAT, iterations,
+            "digest",       "%s", digest_name,
+            NULL
+        );
+        return -1;
+    }
 
 #if defined(__linux__)
 #if defined(CONFIG_HAVE_OPENSSL)
@@ -3947,7 +3990,8 @@ PRIVATE int pbkdf2_any(
             "digest",       "%s", digest_name,
             NULL
         );
-        ret = -1;
+        EVP_MD_free(md);
+        return -1;
     }
 
     EVP_MD_free(md);
@@ -4018,7 +4062,7 @@ PRIVATE int pbkdf2_any(
     if(mbedtls_pkcs5_pbkdf2_hmac_ext(mbedtls_md_get_type(md_info),
         (const unsigned char *)password, strlen(password),
         salt, salt_len,
-        iterations,
+        (unsigned int)iterations,
         (uint32_t)md_size, out_key) != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -4064,13 +4108,13 @@ PRIVATE json_t *hash_password(
     hgobj gobj,
     const char *password,
     const char *digest,
-    unsigned int iterations
+    json_int_t iterations
 )
 {
     if(empty_string(digest)) {
         digest = "sha512";
     }
-    if(iterations < 1) {
+    if(iterations == 0) {
         iterations = 27500;
     }
 
@@ -4085,7 +4129,7 @@ PRIVATE json_t *hash_password(
         return NULL;
     }
 
-    uint8_t hash[EVP_MAX_MD_SIZE];
+    uint8_t hash[EVP_MAX_MD_SIZE] = {0};
 
     int hash_len = pbkdf2_any(
         gobj,
@@ -4147,13 +4191,13 @@ PRIVATE int pbkdf2_verify_any(
     const char *password,
     const uint8_t *salt,
     size_t salt_len,
-    unsigned int iterations,
+    json_int_t iterations,
     const char *digest,
     const uint8_t *expected_dk,
     size_t expected_len
 )
 {
-    uint8_t hash[EVP_MAX_MD_SIZE];
+    uint8_t hash[EVP_MAX_MD_SIZE] = {0};
 
     int hash_len = pbkdf2_any(
         gobj,
@@ -4273,7 +4317,12 @@ PRIVATE void password_failures_key(
         }
     }
 
-    snprintf(key, key_size, "%s %.*s", ip, NAME_MAX, username);
+    /*
+     *  Capped at a whole character: a cut inside a multibyte one is not
+     *  UTF-8, the table refused such a key in silence and that pair was
+     *  never counted.
+     */
+    snprintf(key, key_size, "%s %.*s", ip, utf8_prefix_len(username, NAME_MAX), username);
 }
 
 /***************************************************************************
@@ -4904,7 +4953,8 @@ PRIVATE json_t *append_permission(
     const char *dst_service,
     json_t *kw,         // not owned
     json_t *declared,   // not owned
-    const char *authz   // the permission asked: only its grants (and `*`) are weighed
+    const char *authz,  // the permission asked: only its grants (and `*`) are weighed
+    json_t *denied      // not owned: every permission a deny weighed here names, whatever is weighed after
 )
 {
     BOOL disabled = kw_get_bool(gobj, role, "disabled", 0, KW_REQUIRED|KW_WILD_NUMBER);
@@ -4924,6 +4974,9 @@ PRIVATE json_t *append_permission(
                         permission,
                         deny?json_false():json_true()
                     );
+                    if(deny) {
+                        json_object_set_new(denied, permission, json_true());
+                    }
                 }
 
                 json_t *permissions = kw_get_list(gobj, role, "permissions", 0, KW_REQUIRED);
@@ -4947,6 +5000,9 @@ PRIVATE json_t *append_permission(
                             permission,
                             deny?json_false():json_true()
                         );
+                        if(deny) {
+                            json_object_set_new(denied, permission, json_true());
+                        }
                     }
                 }
             }
@@ -4964,6 +5020,9 @@ PRIVATE json_t *append_permission(
  *  service B answered for service A. `required_services` belongs to the
  *  identity card, read by get_user_roles() at login to say which services
  *  the channel reaches; a permission is never borrowed from another one.
+ *  `denied` gets every permission a deny of those roles names (a deny in
+ *  whose scope the kw falls): the flat dict forgets a deny when a grant
+ *  of the same permission is weighed after it.
  ***************************************************************************/
 PRIVATE json_t *get_user_permissions(
     hgobj gobj,
@@ -4972,7 +5031,8 @@ PRIVATE json_t *get_user_permissions(
     const char *username,
     json_t *kw, // not owned
     json_t *declared, // not owned, the `parameters` of the permission asked
-    const char *authz // the permission asked
+    const char *authz, // the permission asked
+    json_t *denied // not owned, filled here
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -5042,7 +5102,8 @@ PRIVATE json_t *get_user_permissions(
             dst_service,
             kw,
             declared,
-            authz
+            authz,
+            denied
         );
 
         json_t *tree_roles = gobj_node_children(
@@ -5073,7 +5134,8 @@ PRIVATE json_t *get_user_permissions(
                 dst_service,
                 kw,
                 declared,
-                authz
+                authz,
+                denied
             );
         }
         json_decref(tree_roles);
@@ -6186,6 +6248,7 @@ PUBLIC BOOL authz_checker(hgobj gobj_to_check, const char *authz, json_t *kw, hg
         return FALSE;
     }
 
+    json_t *denied = json_object();
     json_t *user_authzs = get_user_permissions(
         gobj,
         gobj_yuno_realm_id(),       // dst_realm_id
@@ -6193,7 +6256,8 @@ PUBLIC BOOL authz_checker(hgobj gobj_to_check, const char *authz, json_t *kw, hg
         __username__,
         kw, // not owned
         json_object_get(jn_authz_desc, "parameters"),
-        authz
+        authz,
+        denied
     );
 
     BOOL allow = FALSE;
@@ -6202,6 +6266,30 @@ PUBLIC BOOL authz_checker(hgobj gobj_to_check, const char *authz, json_t *kw, hg
         if(strcmp(authz_, "*")==0 || strcmp(authz_, authz)==0) {
             allow = json_boolean_value(jn_allow)?1:0;
             break;
+        }
+    }
+
+    /*
+     *  A deny the order above did not apply (see `deny_wins`)
+     */
+    if(allow && (json_object_get(denied, "*") || json_object_get(denied, authz))) {
+        if(gobj_read_bool_attr(gobj, "deny_wins")) {
+            allow = FALSE;
+        } else if(priv->t_shadowed_deny == 0 || test_msectimer(priv->t_shadowed_deny)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "A deny of the user's roles is not applied: a grant weighed before or after it wins (see deny_wins)",
+                "username",     "%s", __username__,
+                "service",      "%s", gobj_short_name(gobj_to_check),
+                "authz",        "%s", authz,
+                "suppressed",   "%" JSON_INTEGER_FORMAT, priv->shadowed_denies,
+                NULL
+            );
+            priv->shadowed_denies = 0;
+            priv->t_shadowed_deny = start_msectimer(SHADOWED_DENY_LOG_MS);
+        } else {
+            priv->shadowed_denies++;
         }
     }
 
@@ -6215,6 +6303,7 @@ PUBLIC BOOL authz_checker(hgobj gobj_to_check, const char *authz, json_t *kw, hg
     }
 
     JSON_DECREF(user_authzs)
+    JSON_DECREF(denied)
     JSON_DECREF(jn_authz_desc)
     KW_DECREF(kw)
     return allow;

@@ -2697,6 +2697,11 @@ PRIVATE int do_test(void)
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_WARNING, 0);
     {
         json_t *expected_refusals = json_array();
+        /*  open-topic and create-topic of a topic that is there: answered  */
+        for(int i = 0; i < 2; i++) {
+            json_array_append_new(expected_refusals, json_pack("{s:s, s:s}",
+                "msg", "GClass Attribute NOT FOUND", "__priority__", "WARNING"));
+        }
         /*  desc x2, open-topic, delete-topic, delete-key, open-list,
          *  list-keys, open-iterator, open-rt, add-record  */
         for(int i = 0; i < 10; i++) {
@@ -2717,6 +2722,38 @@ PRIVATE int do_test(void)
         json_array_append_new(expected_refusals, json_pack("{s:s, s:s}",
             "msg", "GClass Attribute NOT FOUND", "__priority__", "WARNING"));
         set_expected_results("a peer's data is refused", expected_refusals, NULL, NULL, 1);
+    }
+
+    /*
+     *  open-topic and create-topic answer the DESCRIPTION of the topic, what
+     *  `desc` answers. Up to 7.33.0 they answered the topic the tranger
+     *  works with: its cache, its open files and the handles of every
+     *  session, pointers included, to any peer with `read`
+     */
+    {
+        const char *topic_cmds[] = {"open-topic", "create-topic", NULL};
+        for(int i = 0; topic_cmds[i]; i++) {
+            char what[NAME_MAX];
+            r = gobj_command(yuno, topic_cmds[i],
+                as_peer(json_pack("{s:s}", "topic_name", TOPIC_NAME)), yuno);
+            json_t *jn_answered = kw_get_dict(yuno, r, "data", 0, 0);
+            snprintf(what, sizeof(what), "%s of a topic: answered", topic_cmds[i]);
+            check_int(what, kw_get_int(yuno, r, "result", -1, 0), 0);
+            snprintf(what, sizeof(what), "%s: the data names the topic", topic_cmds[i]);
+            check_str(what, kw_get_str(yuno, jn_answered, "topic_name", "", 0), TOPIC_NAME);
+            snprintf(what, sizeof(what), "%s: the data is not the tranger's topic", topic_cmds[i]);
+            check_bool(what,
+                jn_answered != tranger2_topic(tranger, TOPIC_NAME) &&
+                !json_object_get(jn_answered, "cache") &&
+                !json_object_get(jn_answered, "lists") &&
+                !json_object_get(jn_answered, "disks") &&
+                !json_object_get(jn_answered, "iterators") &&
+                !json_object_get(jn_answered, "wr_fd_files") &&
+                !json_object_get(jn_answered, "directory"),
+                TRUE
+            );
+            JSON_DECREF(r)
+        }
     }
 
     r = gobj_command(yuno, "desc", as_peer(json_pack("{s:s}", "topic_name", "nope")), yuno);

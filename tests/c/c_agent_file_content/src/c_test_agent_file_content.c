@@ -16,14 +16,25 @@
  *              - an empty file is an empty string;
  *              - a file whose size the kernel does not tell (/proc, size 0)
  *                is read whole all the same;
- *              - a directory (read() fails) and a file that does not exist
- *                are refused, with the reason.
+ *              - a directory and a file that does not exist are refused,
+ *                with the reason;
+ *              - a FIFO is refused at once, with the reason: only a regular
+ *                file is read. Up to 7.33.0 the open() of a FIFO with no
+ *                writer held the agent until somebody wrote to it. Here a
+ *                child opens it for writing after 3 s, so a read that waits
+ *                fails the test instead of hanging it.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
 #include <stdio.h>
+#include <errno.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "file_content.h"
 #include "c_test_agent_file_content.h"
@@ -279,7 +290,50 @@ PRIVATE int run_tests(hgobj gobj)
     }
     GBMEM_FREE(s);
 
-    result += check_read(gobj, "a directory: read() fails", priv->path_dir, -1);
+    result += check_read(gobj, "a directory", priv->path_dir, -1);
+
+    /*
+     *  A FIFO with no writer: refused at once. The child is the writer that
+     *  a read that waits would need: it comes after 3 s
+     */
+    build_path(path, sizeof(path), priv->path_dir, "fifo", NULL);
+    if(mkfifo(path, 0600) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "TEST FAIL: cannot make a FIFO",
+            "path",         "%s", path,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        result += -1;
+    } else {
+        pid_t writer = fork();
+        if(writer == 0) {
+            sleep(3);
+            int wfd = open(path, O_WRONLY);
+            if(wfd >= 0) {
+                close(wfd);
+            }
+            _exit(0);
+        }
+        uint64_t t0 = time_in_milliseconds_monotonic();
+        result += check_read(gobj, "a FIFO: not a regular file", path, -1);
+        if(time_in_milliseconds_monotonic() - t0 >= 2000) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: the read of a FIFO waited for a writer",
+                "path",         "%s", path,
+                NULL
+            );
+            result += -1;
+        }
+        if(writer > 0) {
+            kill(writer, SIGKILL);
+            waitpid(writer, NULL, 0);
+        }
+    }
 
     build_path(path, sizeof(path), priv->path_dir, "does_not_exist", NULL);
     result += check_read(gobj, "a file that does not exist", path, -1);

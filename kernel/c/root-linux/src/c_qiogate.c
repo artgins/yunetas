@@ -59,6 +59,14 @@
 #define QUEUE_RETRY_FIRST_MS    1000
 #define QUEUE_RETRY_MAX_MS      60000
 
+/*
+ *  An ack is the PEER's: the `__md_trq__` the gate sent with the message,
+ *  come back. One that names no message of the queue is refused with a
+ *  WARNING, at most one in this time, with the acks refused since the last
+ *  one (note_refused_ack()).
+ */
+#define REFUSED_ACK_WARN_MS     60000
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -200,6 +208,9 @@ typedef struct _PRIVATE_DATA {
 
     json_int_t queue_retry_ms;  // the wait of the next try to open the queue; 0: open, or no try armed
     int exitOnError;
+
+    uint64_t t_refused_ack_warn;        // msectimer of the next warning of a refused ack, 0 none said yet
+    json_int_t refused_acks_since_warn; // acks refused since that warning
 
 } PRIVATE_DATA;
 
@@ -1271,13 +1282,74 @@ PRIVATE int send_batch_messages(hgobj gobj, q_msg_t *msg)
 }
 
 /***************************************************************************
+ *  An ack that names no message of the queue: the bytes are the peer's, so
+ *  it is a WARNING with no stack, and at most one each REFUSED_ACK_WARN_MS
+ *  (`acks`: the ones refused since the last warning, this one included).
+ *  Up to 7.33.0 a frame without metadata was nine ERRORs, eight with a
+ *  stack: the metadata and each of its keys "NOT FOUND", "rowid 0",
+ *  "Message not found in the queue".
+ ***************************************************************************/
+PRIVATE void note_refused_ack(
+    hgobj gobj,
+    const char *why,
+    uint64_t __t__,
+    uint64_t rowid,
+    hgobj peer_gobj
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->refused_acks_since_warn++;
+
+    if(priv->t_refused_ack_warn != 0 && !test_msectimer(priv->t_refused_ack_warn)) {
+        return; // counted, said at the next warning
+    }
+
+    const char *peername = "";
+    if(peer_gobj && gobj_has_bottom_attr(peer_gobj, "peername")) {
+        peername = gobj_read_str_attr(peer_gobj, "peername");
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "Ack of a peer refused: it names no message of the queue",
+        "why",          "%s", why,
+        "peername",     "%s", peername?peername:"",
+        "rowid",        "%lu", (unsigned long)rowid,
+        "t",            "%lu", (unsigned long)__t__,
+        "acks",         "%ld", (long)priv->refused_acks_since_warn,
+        "next_warning_in_ms", "%d", REFUSED_ACK_WARN_MS,
+        NULL
+    );
+    priv->refused_acks_since_warn = 0;
+    priv->t_refused_ack_warn = start_msectimer(REFUSED_ACK_WARN_MS);
+}
+
+/***************************************************************************
+ *  An integer of the metadata of an ack, 0 when it is not there or is not
+ *  a number: what the queue takes for "no message".
+ ***************************************************************************/
+PRIVATE json_int_t ack_integer(json_t *trq_md, const char *key)
+{
+    json_t *jn_value = json_object_get(trq_md, key);
+    if(json_is_integer(jn_value)) {
+        return json_integer_value(jn_value);
+    }
+    if(json_is_real(jn_value)) {
+        return (json_int_t)json_real_value(jn_value);
+    }
+    return 0;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int dequeue_msg(
     hgobj gobj,
     uint64_t __t__,
     uint64_t rowid,
-    int result
+    int result,
+    hgobj peer_gobj
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -1311,19 +1383,29 @@ PRIVATE int dequeue_msg(
         trq_unload_msg(msg, result);
         lower_alert_level(gobj);
 
+    } else if(rowid == 0 || __t__ == 0) {
+        /*
+         *  No record has rowid 0, nor time 0: nothing to ask the disk for
+         *  (it answered with the ERROR "rowid 0" and a stack, or looked for
+         *  the file of 1970)
+         */
+        note_refused_ack(gobj, "no rowid or no time", __t__, rowid, peer_gobj);
+
     } else {
+        /*
+         *  Not in the queue: acked before (a message sent again that the
+         *  peer acks twice), which the disk knows, and it is nothing. Any
+         *  other answer of the disk is an ack of what this gate did not
+         *  send: the rowid and the time are the peer's. timeranger2 says
+         *  its own ERROR or critical of a rowid or a time that is no
+         *  record's ("short read", "__t__ not match"); the gate adds none.
+         */
         if(trq_check_pending_rowid(
             priv->trq_msgs,
             __t__,
             rowid
         )!=0) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "Message not found in the queue",
-                "rowid",        "%ld", (unsigned long)rowid,
-                NULL
-            );
+            note_refused_ack(gobj, "message not found in the queue", __t__, rowid, peer_gobj);
         }
     }
 
@@ -1344,36 +1426,31 @@ PRIVATE int process_ack(
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
 
     hgobj channel_gobj = (hgobj)(uintptr_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
+    hgobj peer_gobj = channel_gobj?channel_gobj:src;
     gbuffer_incref(gbuf);
-    json_t *jn_ack_message = gbuf2json_from_peer(gobj, gbuf, channel_gobj?channel_gobj:src);
+    json_t *jn_ack_message = gbuf2json_from_peer(gobj, gbuf, peer_gobj);
     if(!jn_ack_message) {
         // Error already logged, as a warning: the bytes are the peer's
         KW_DECREF(kw)
         return -1;
     }
 
-    json_t *trq_md = trq_get_metadata(jn_ack_message);
-    uint64_t rowid = kw_get_int(
-        gobj,
-        trq_md,
-        "__msg_rowid__",
-        0,
-        KW_REQUIRED
-    );
-    uint64_t __t__ = kw_get_int(
-        gobj,
-        trq_md,
-        "__msg_t__",
-        0,
-        KW_REQUIRED
-    );
-    int result = (int)kw_get_int(
-        gobj,
-        trq_md,
-        "result",
-        0,
-        KW_REQUIRED
-    );
+    /*
+     *  The metadata is read as what it is, a peer's json: a frame without
+     *  it, or with a value of another type, is not a broken contract of
+     *  this yuno (trq_get_metadata() and KW_REQUIRED logged it as one, an
+     *  ERROR with a stack for each key)
+     */
+    json_t *trq_md = json_object_get(jn_ack_message, __MD_TRQ__);
+    if(!json_is_object(trq_md)) {
+        note_refused_ack(gobj, "no " __MD_TRQ__ " in the ack", 0, 0, peer_gobj);
+        JSON_DECREF(jn_ack_message)
+        KW_DECREF(kw)
+        return -1;
+    }
+    uint64_t rowid = (uint64_t)ack_integer(trq_md, "__msg_rowid__");
+    uint64_t __t__ = (uint64_t)ack_integer(trq_md, "__msg_t__");
+    int result = (int)ack_integer(trq_md, "result");
 
     if(gobj_trace_level(gobj) & (TRACE_MESSAGES|TRACE_QUEUE_PROT)) {
         gobj_trace_msg(gobj, "QIOGATE ack %s <== %s, %"PRIu64,
@@ -1384,7 +1461,7 @@ PRIVATE int process_ack(
     }
 
     if(priv->trq_msgs) {
-        dequeue_msg(gobj, __t__, rowid, result);
+        dequeue_msg(gobj, __t__, rowid, result, peer_gobj);
     }   // else the queue is not open, nothing was sent from it (said once, queue_not_ready())
 
     JSON_DECREF(jn_ack_message)

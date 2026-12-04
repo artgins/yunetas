@@ -264,8 +264,9 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
 - Yuno lifecycle: `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`,
   `enable-yuno`, `disable-yuno`, `create-yuno`, `delete-yuno`,
   `find-new-yunos`.
-- Binaries: `install-binary`, `update-binary`, `delete-binary`,
-  `replicate-binaries`.
+- Binaries: `install-binary`, `update-binary`, `delete-binary`.
+  (`replicate-binaries` is in the table and is not implemented in v7: it
+  answers `-1` *"…: replicate-binaries is not implemented"*.)
 - Configs / realms: `create-config`, `edit-config`, `update-config`,
   `view-config`, `delete-config`, and the `*-realm` family.
 - Snapshots: `shoot-snap`, `activate-snap`, `deactivate-snap`, `snaps`,
@@ -273,8 +274,10 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
 - Observability: `read-file`, `read-binary-file`, `read-json`, the `dir-*`
   family (`dir-logs`, `dir-realms`, `dir-store`, …), `top`, `stats-yuno`,
   `trace-on-yuno` / `trace-off-yuno`, `command-yuno`.
-- Fleet: `replicate-node`, `upgrade-node` — note these replicate **realms'
-  yunos**, they are *not* an OS package upgrade.
+- Fleet: `replicate-node`, `upgrade-node` — in the table, **not implemented
+  in v7** (their v6 code is commented out): each answers `-1` *"…: <command>
+  is not implemented"*. They replicated **realms' yunos**, they were *not* an
+  OS package upgrade.
 - Certs: `cert-sync-now`, `cert-sync-status`.
 - **Accepting a new node in its control center** (2026-11-17, 7.31.12/13). The
   control center pins a node's uuid to its key (`accept-node`), and until

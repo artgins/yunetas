@@ -184,6 +184,28 @@ PUBLIC udpc_t udpc_open(
         output_format = OUTPUT_FORMAT_YUNETA;
     }
 
+    /*
+     *  A size out of range is refused, never cut to fit: it is a mistake
+     *  of who wrote it (a negative number read into a size_t is one of
+     *  these). Up to 7.33.0 a bf_size of SIZE_MAX reserved bf_size + 1 = 0
+     *  bytes, and every record was written past that block.
+     */
+    if(bfsize > UDPC_MAX_BUFFER_SIZE || udp_frame_size > UDPC_MAX_UDP_FRAME_SIZE) {
+        #ifdef ESP_PLATFORM
+            ESP_LOGE("YUNETAS", "bf_size or udp_frame_size out of range");
+        #endif
+        #ifdef __linux__
+            syslog(LOG_ERR, "YUNETAS: log_udp_handler: "
+                "bf_size %zu (limit %zu) or udp_frame_size %zu (limit %zu) out of range",
+                bfsize,
+                (size_t)UDPC_MAX_BUFFER_SIZE,
+                udp_frame_size,
+                (size_t)UDPC_MAX_UDP_FRAME_SIZE
+            );
+        #endif
+        return 0;
+    }
+
     /*-------------------------------------*
      *          Alloc memory
      *-------------------------------------*/
@@ -478,7 +500,13 @@ PUBLIC int udpc_write(udpc_t udpc, int priority, const char* bf_, size_t len)
     while(len > 0) {
         size_t sent = MIN(udp_frame_size, len);
         if(_udpc_write(uc, p, sent)<0) {
-            close(uc->_s);
+            /*
+             *  In linux _udpc_write() has closed the socket already: a
+             *  second close here was a close(0)
+             */
+            if(uc->_s > 0) {
+                close(uc->_s);
+            }
             uc->_s = 0;
             return -1;
         }

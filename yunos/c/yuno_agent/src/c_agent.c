@@ -1126,6 +1126,7 @@ SDATA (DTP_INTEGER,     "max_watch_ids",    SDF_WR,             "256",          
 SDATA (DTP_INTEGER,     "watch_min_period", SDF_WR,             "1000",         "Minimum milliseconds between two readings of a watch-yuno-stats"),
 SDATA (DTP_INTEGER,     "watch_ttl",        SDF_WR,             "60000",        "Milliseconds a watch-yuno-stats lives unless asked again (a requester behind a control center is never seen leaving). 0 = until stop or its channel closes"),
 SDATA (DTP_INTEGER,     "timeout_expiration",SDF_WR,            "30000",        "Expiration timeout for commands"),
+SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 
 SDATA (DTP_BOOLEAN,     "use_audit_command_file",SDF_WR,        "1",            "Use audit file commands"),
 SDATA (DTP_INTEGER,     "max_megas_audit_file",SDF_WR,          "500",          "max megas rotatory file size"),
@@ -2525,7 +2526,19 @@ PRIVATE json_t *cmd_replicate_node(hgobj gobj, const char *cmd, json_t *kw, hgob
 //         0,
 //         kw  // owned
 //     );
-    return 0;
+    /*
+     *  Not implemented in v7 (the body above is the v6 one, kept to restore
+     *  it): say so. A handler that answers NULL promises an answer later,
+     *  and nobody frees its kw.
+     */
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: %s is not implemented", gobj_yuno_role_plus_name(), cmd),
+        0,
+        0,
+        kw  // owned
+    );
 }
 
 /***************************************************************************
@@ -2699,7 +2712,19 @@ PRIVATE json_t *cmd_replicate_binaries(hgobj gobj, const char *cmd, json_t *kw, 
 //         0,
 //         kw  // owned
 //     );
-    return 0;
+    /*
+     *  Not implemented in v7 (the body above is the v6 one, kept to restore
+     *  it): say so. A handler that answers NULL promises an answer later,
+     *  and nobody frees its kw.
+     */
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: %s is not implemented", gobj_yuno_role_plus_name(), cmd),
+        0,
+        0,
+        kw  // owned
+    );
 }
 
 /***************************************************************************
@@ -3444,7 +3469,10 @@ PRIVATE json_t *yuno_basic_information(hgobj gobj, const char *cmd)
         return NULL;
     }
     memcpy(command + n, tail, strlen(tail) + 1);
-    gbuffer_t *gbuf = run_command(command);
+    gbuffer_t *gbuf = run_command_timeout(
+        command,
+        (int)gobj_read_integer_attr(gobj, "timeout_print_role")
+    );
     if(!gbuf) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -15269,9 +15297,41 @@ PRIVATE int ac_read_binary_file(hgobj gobj, gobj_event_t event, json_t *kw, hgob
             gobj
         );
     }
+    /*
+     *  O_NONBLOCK: a FIFO with no writer opens at once instead of holding
+     *  the agent, and only a regular file is read (a FIFO, a socket or a
+     *  device never ends, or has no size)
+     */
+    int fp = open(resolved, O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    struct stat st;
+    const char *why = NULL;
+    if(fp < 0 || fstat(fp, &st) < 0) {
+        why = strerror(errno);
+    } else if(!S_ISREG(st.st_mode)) {
+        why = "not a regular file";
+    }
+    if(why) {
+        if(fp >= 0) {
+            close(fp);
+        }
+        return gobj_send_event(
+            src,
+            event,
+            msg_iev_build_response(gobj,
+                -202,
+                json_sprintf("%s: Cannot open '%s', %s",
+                    gobj_yuno_role_plus_name(), filename, why),
+                0,
+                0,
+                kw  // owned
+            ),
+            gobj
+        );
+    }
     size_t max_size = gbmem_get_maximum_block();
-    uint64_t size = filesize(resolved);
+    uint64_t size = (uint64_t)st.st_size;
     if(size > max_size) {
+        close(fp);
         return gobj_send_event(
             src,
             event,
@@ -15290,22 +15350,6 @@ PRIVATE int ac_read_binary_file(hgobj gobj, gobj_event_t event, json_t *kw, hgob
         );
     }
 
-    int fp = open(resolved, O_RDONLY|O_CLOEXEC);
-    if(fp<0) {
-        return gobj_send_event(
-            src,
-            event,
-            msg_iev_build_response(gobj,
-                -202,
-                json_sprintf("%s: Cannot open '%s', %s",
-                    gobj_yuno_role_plus_name(), filename, strerror(errno)),
-                0,
-                0,
-                kw  // owned
-            ),
-            gobj
-        );
-    }
     char *s = gbmem_malloc(size);
     if(!s) {
         close(fp);

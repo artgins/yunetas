@@ -3957,13 +3957,29 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
             continue;
         }
 
-        if(hints.ai_protocol == IPPROTO_TCP || hints.ai_protocol == IPPROTO_UDP) {
-            // TODO review for UDP
+        if(hints.ai_protocol == IPPROTO_TCP) {
             int on = 1;
             setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
             if(shared) {
                 setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
             }
+        } else if(hints.ai_protocol == IPPROTO_UDP) {
+            /*
+             *  UDP: SO_REUSEPORT, never SO_REUSEADDR. Beside a UDP socket
+             *  with SO_REUSEADDR the kernel lets ANY user bind the same
+             *  address with the same option, and the last socket bound
+             *  gets the datagrams: up to 7.33.0 a local account could
+             *  take the log lines sent to logcenter's port, and those of
+             *  every C_UDP_S. SO_REUSEPORT is checked against the uid:
+             *  only a socket of the same user binds beside this one.
+             *  It is set with or without `shared`, because a yuno
+             *  launched again at once must bind while the dead one's
+             *  socket is still there (its io_uring ring holds it some
+             *  milliseconds after the process is gone), and a C_UDP_S
+             *  does not wait for an address in use as C_TCP_S does.
+             */
+            int on = 1;
+            setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
         }
 
         // set_nonblocking(fd); // Already set in socket()

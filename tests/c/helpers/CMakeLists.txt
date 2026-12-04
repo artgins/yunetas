@@ -69,6 +69,7 @@ set(SRCS
     test_sha256
     test_os_info
     test_exit_code
+    test_log_udp_handler
 )
 
 ##############################################

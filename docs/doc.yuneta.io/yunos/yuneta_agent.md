@@ -571,6 +571,56 @@ not a console (`__yuno__`, `agent`), logs one WARNING (*"console not found"*,
 `name=agent` made the agent send the write to itself, and a missing
 `content64` was an ERROR.
 
+## A binary that does not answer, a file that is not a file, a command that is not there
+
+`install-binary` and `update-binary` run the uploaded binary once, as
+`<binary> --print-role`, to read its role and version. The agent waits for
+that answer and does nothing else meanwhile, so the binary has
+`timeout_print_role` milliseconds to give it (default 10000; 0 is no limit,
+as up to 7.33.0, when a binary that did not end held the agent for as long
+as it ran). Over it the binary is killed with everything it started (its
+process group), the command answers `-1`, and the log says why:
+
+```text
+install-binary id=mqtt_broker content64=<the binary in base64>
+-1 "yuneta_agent^node: It seems a wrong yuno binary"
+ERROR {"function": "run_command_timeout", "msgset": "OS",
+       "msg": "Command killed: it did not end in its time",
+       "command": "'/yuneta/realms/agent/agent/temp/mqtt_broker' --print-role",
+       "pid": 4711, "timeout_ms": 10000}
+```
+
+A healthy yuno answers `--print-role` in milliseconds. On a node so loaded
+that 10 s is short, raise it in the agent's config:
+
+```json
+{
+    "global": {
+        "agent.timeout_print_role": 30000
+    }
+}
+```
+
+`read-file`, `read-json` and `read-binary-file` read **regular files** only.
+A FIFO, a socket, a device or a directory under `/yuneta` answers a negative
+result that says *"not a regular file"*, at once. Up to 7.33.0 the agent
+opened whatever the path was: a FIFO with no writer held it in `open()`
+until somebody wrote to it.
+
+```text
+read-file filename=/yuneta/store/queue.fifo
+-1 "yuneta_agent^node: cannot read '/yuneta/store/queue.fifo': it is not a regular file"
+read-binary-file filename=/yuneta/store/queue.fifo
+-202 "yuneta_agent^node: Cannot open '/yuneta/store/queue.fifo', not a regular file"
+```
+
+`replicate-node`, `upgrade-node` and `replicate-binaries` are in the command
+table and **are not implemented in v7** (their code is the v6 one, commented
+out). They answer `-1` *"…: replicate-node is not implemented"*. Up to 7.33.0
+they answered nothing, and the requester waited for its own timeout. To move
+binaries and configurations between nodes use `yunetas sync-binaries` and
+`yunetas sync-configs`.
+
 ## Consoles
 
 `open-console` opens a console (a pseudo terminal running `process`) and

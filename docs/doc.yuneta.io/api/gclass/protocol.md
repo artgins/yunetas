@@ -436,9 +436,14 @@ gbuffer_append(gbuf, &len, sizeof(len));
 gbuffer_append(gbuf, payload, payload_len);
 ```
 
+Every frame that comes in one read is decoded in one loop, at a constant
+depth of the stack (up to 7.33.0, two nested `gobj_send_event()` per frame,
+as in [`C_WEBSOCKET`](#gclass-c-websocket)).
+
 `tests/c/c_prot_tcp4h` (`test1`): a frame of 60000 bytes in three parts
-arrives whole, and the header of a frame of 10 MB with no payload does not
-grow the yuno's memory.
+arrives whole, 2000 frames of one byte in one write are delivered at the
+same depth of the stack, and the header of a frame of 10 MB with no payload
+does not grow the yuno's memory.
 
 ---
 
@@ -493,6 +498,30 @@ to what the frame needs (a frame of exactly `max_payload_size` included: up to
 7.25.21 it never ended, a gbuffer holding one byte less than its max). Up to
 7.25.21, the whole length was reserved at the header, so a few connections that
 each announced the max block reserved it each with a few bytes sent.
+
+`max_payload_size` is of ONE frame. A message that comes in several frames
+(fragmented) is put together in one gbuffer, so its maximum is what a
+gbuffer holds: the max block of the yuno less one byte (16 MB by default),
+whatever `max_payload_size` is. The frame that would pass it is refused
+before it is added: ONE warning (*"Websocket fragmented message bigger than
+the max message, connection closed"*, with `message_length`, `frame_length`
+and `max_message`), the frames kept are dropped, and the connection is
+closed with `1009`. Up to 7.33.0 the frame was added as far as it fitted,
+with three errors for each one, and the final frame published the message
+cut at the max as if it were whole. No attribute bounds a fragmented
+message below that: the max block is the yuno's, the argument of
+`yuneta_setup()` in its `main.c` (the agent's is 200 MB):
+
+```C
+#define MEM_MAX_BLOCK   (16*1024*1024L)     // also the max of a websocket message, less one byte
+```
+
+Every frame that comes in one read is decoded in one loop, at a constant
+depth of the stack. Up to 7.33.0 each frame with payload cost two nested
+`gobj_send_event()`, so a read full of small frames (a TLS record of 16 KB
+holds 5461 frames of 3 bytes) took megabytes of the stack; the `machine`
+trace showed an `EV_RX_DATA` per frame, and now shows the one of the read.
+`tests/c/c_websocket` (`test9`).
 
 The head of the handshake (request or response) is limited to 64 KB, its
 target or status text and its header names and values

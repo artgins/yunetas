@@ -96,6 +96,7 @@ SDATA (DTP_JSON,    "extra_info",       SDF_RD,         "{}",       "dict data s
 SDATA (DTP_INTEGER, "timeout_idack",    SDF_RD,         "5000",     "timeout waiting idAck"),
 SDATA (DTP_BOOLEAN, "verify_operator",  SDF_RD,         "0",        "Verify the operator of each request of the server: its __operator_assertion__, a token the server signed for THIS node (aud = its node uuid), verified by this yuno's C_AUTHZ (assertion_jwks); its sub becomes the __username__ (refused if invalid); a request without one is of service_principal. Off: the __username__ the server says is taken, as up to 7.30.5"),
 SDATA (DTP_STRING,  "service_principal",SDF_RD,         "",         "With verify_operator, the __username__ of a request of the server that carries no operator assertion (a request of the server itself, a scheduled one). Empty: such a request is refused"),
+SDATA (DTP_BOOLEAN, "refuse_server_requests",SDF_RD,     "0",        "This link serves no command and no stats request of its server (EV_MT_COMMAND, EV_MT_STATS): each is answered with the refusal, ONE warning per session. False (default): the server of the link runs any command, and reads and resets the stats, of any service of this yuno, which the link to the yuno's agent and the agent's link to its control center need. Set it true in the kw of a link to a yuno that must not command this one (a gate's link to a central). Set in the config only"),
 SDATA (DTP_POINTER, "subscriber",       0,              0,          "subscriber of output-events. If null then subscriber is the parent"),
 SDATA_END()
 };
@@ -133,6 +134,8 @@ typedef struct _PRIVATE_DATA {
                             // they will send in resend_subscriptions
     BOOL closing_logged;    // "Transport closing" was logged in this session
     BOOL play_pause_refusal_logged; // a play/pause of the yuno was refused in this session
+    BOOL refuse_server_requests;
+    BOOL server_request_refusal_logged; // a command or a stats of the server was refused in this session
     char *id_refusal;       // why the remote refused the identity card, said at the close
 
 } PRIVATE_DATA;
@@ -161,6 +164,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(remote_yuno_role,          gobj_read_str_attr)
     SET_PRIV(remote_yuno_service,       gobj_read_str_attr)
     SET_PRIV(verify_operator,           gobj_read_bool_attr)
+    SET_PRIV(refuse_server_requests,    gobj_read_bool_attr)
     gobj_write_str_attr(gobj, "wanted_yuno_name", priv->remote_yuno_name?priv->remote_yuno_name:"");
     gobj_write_str_attr(gobj, "wanted_yuno_role", priv->remote_yuno_role?priv->remote_yuno_role:"");
     gobj_write_str_attr(gobj, "wanted_yuno_service", priv->remote_yuno_service?priv->remote_yuno_service:"");
@@ -1194,6 +1198,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     priv->closing_logged = FALSE;
     priv->play_pause_refusal_logged = FALSE;
+    priv->server_request_refusal_logged = FALSE;
 
     /*
      *  Route (channel) close.
@@ -1368,6 +1373,7 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
  ***************************************************************************/
 PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, FALSE);
 
     /*---------------------------------------*
@@ -1538,6 +1544,50 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "input_channel",
         json_string(gobj_name(gobj))
     );
+
+    /*------------------------------------*
+     *   What this link serves
+     *   A command or a stats request of the server runs in the service
+     *   the frame names, any of this yuno (__yuno__: shutdown, write-attr,
+     *   the traces), for the server of ANY link: the link to the yuno's
+     *   agent and the agent's link to its control center are made of that.
+     *   A link whose server must not command this yuno (a gate's link to
+     *   a central) is configured with `refuse_server_requests`: both
+     *   requests are answered with the refusal, whatever service they
+     *   name, ONE warning per session. Up to 7.33.0 no link could refuse.
+     *------------------------------------*/
+    if(priv->refuse_server_requests &&
+            (iev_event == EV_MT_COMMAND || iev_event == EV_MT_STATS)) {
+        if(!priv->server_request_refusal_logged) {
+            priv->server_request_refusal_logged = TRUE;
+            const char *role = gobj_read_str_attr(gobj, "remote_yuno_role");
+            const char *name = gobj_read_str_attr(gobj, "remote_yuno_name");
+            role = role?role:"";
+            name = name?name:"";
+            char shown_role[PEER_NAME_SHOWN];
+            char shown_name[PEER_NAME_SHOWN];
+            mask_secrets_inline_capped(shown_role, sizeof(shown_role), role, strlen(role));
+            mask_secrets_inline_capped(shown_name, sizeof(shown_name), name, strlen(name));
+            gobj_log_warning(gobj, 0,
+                "function",         "%s", __FUNCTION__,
+                "msgset",           "%s", MSGSET_AUTH,
+                "msg",              "%s", "command or stats of the server refused: this link serves none (refuse_server_requests)",
+                "event",            "%s", iev_event,
+                "remote_yuno_role", "%s", shown_role,
+                "remote_yuno_name", "%s", shown_name,
+                "url",              "%s", gobj_read_str_attr(gobj, "url"),
+                NULL
+            );
+        }
+        refuse_request(
+            gobj,
+            iev_event,
+            iev_kw,     // owned
+            "this link serves no command and no stats of its server"
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
 
     /*------------------------------------*
      *   Who asks: the operator

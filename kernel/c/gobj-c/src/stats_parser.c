@@ -85,8 +85,12 @@ PRIVATE json_t *_build_stats(hgobj gobj, const char *stats, json_t *kw, hgobj sr
         return 0;
     }
 
-    // TODO check "__reset_stats__" authz
-    // TODO check "__read_stats__" authz
+    /*
+     *  "__read_stats__" and "__reset_stats__" are not asked here: this is
+     *  reached by the yuno's own gobj_stats() too. The stats request of a
+     *  peer is asked them at its entry, by C_IEVENT_SRV (ac_mt_stats), when
+     *  the yuno sets `enable_stats_authz`.
+     */
 
     const sdata_desc_t *sdesc = gobj_attr_desc(gobj, NULL, FALSE);
     const sdata_desc_t *it;

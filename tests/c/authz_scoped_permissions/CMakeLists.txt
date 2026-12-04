@@ -48,18 +48,17 @@ endif()
 
 
 ##############################################
-#   Source
-##############################################
-set(SRCS
-    test_authz_scoped_permissions
-)
-
-##############################################
 #   Tests
+#   The order of the roles decides between a deny and a grant
+#   (test_authz_scoped_permissions, the default) and a deny wins
+#   (_deny_wins, deny_wins true), each with its own store
 ##############################################
-foreach(test ${SRCS})
-    set(binary "${test}")
-    add_yuno_executable(${binary} "${test}.c")
+foreach(binary test_authz_scoped_permissions test_authz_scoped_permissions_deny_wins)
+    add_yuno_executable(${binary} test_authz_scoped_permissions.c)
+
+    if(binary STREQUAL "test_authz_scoped_permissions_deny_wins")
+        target_compile_definitions(${binary} PRIVATE DENY_WINS)
+    endif()
 
     if(CONFIG_FULLY_STATIC)
         set_target_properties(${binary} PROPERTIES
@@ -79,6 +78,9 @@ foreach(test ${SRCS})
     )
     target_link_options(${binary} PUBLIC LINKER:-Map=${PROJECT_NAME}.map)
 
-    add_test("${current_directory_name}/${test}" ${binary})
+    add_test("${current_directory_name}/${binary}" ${binary})
+    # one .c names both stores (#ifdef): the checker sees both in each
+    set_tests_properties("${current_directory_name}/${binary}" PROPERTIES
+        RESOURCE_LOCK authz_scoped_permissions_store)
 
 endforeach()

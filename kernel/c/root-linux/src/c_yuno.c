@@ -326,6 +326,10 @@ SDATAPM (DTP_STRING,    "name",         0,              0,          "Handler log
 SDATAPM (DTP_STRING,    "type",         0,              0,          "Handler log type"),
 SDATAPM (DTP_STRING,    "options",      0,              0,          "Handler log options"),
 SDATAPM (DTP_STRING,    "url",          0,              0,          "Url for log 'udp' type"),
+SDATAPM (DTP_STRING,    "bindip",       0,              0,          "Local ip of the 'udp' socket"),
+SDATAPM (DTP_INTEGER,   "bf_size",      0,              0,          "Size in bytes of the buffer of a record of 'udp' type, 0: the default, 256K"),
+SDATAPM (DTP_INTEGER,   "udp_frame_size", 0,            0,          "Largest datagram in bytes of 'udp' type, 0: the default, 1500"),
+SDATAPM (DTP_INTEGER,   "output_format", 0,             0,          "Format of 'udp' type, 0: the default, the yuneta format"),
 SDATA_END()
 };
 PRIVATE const sdata_desc_t pm_del_log_handler[] = {
@@ -556,6 +560,7 @@ SDATA (DTP_JSON,    "allowed_ips",      SDF_PERSIST,    "{}",           "Allowed
 SDATA (DTP_JSON,    "denied_ips",       SDF_PERSIST,    "{}",           "Denied peer ip's if TRUE, FALSE not denied"),
 SDATA (DTP_BOOLEAN, "enable_command_authz", SDF_RD,     "0",            "Enforce per-command SDF_AUTHZ_X authorization (needs a C_AUTHZ role model). Default off keeps historical behaviour."),
 SDATA (DTP_BOOLEAN, "enable_subscription_authz", SDF_RD, "0",          "Enforce the authorization of an external subscription to an EVF_AUTHZ_SUBSCRIBE event (needs a C_AUTHZ role model). Default off keeps historical behaviour."),
+SDATA (DTP_BOOLEAN, "enable_stats_authz", SDF_RD,       "0",            "Enforce the authorization of an external stats request (EV_MT_STATS through a C_IEVENT_SRV): __read_stats__ to read, and __reset_stats__ too to reset (needs a C_AUTHZ role model). Default off keeps historical behaviour: any session of a service reads and resets its stats."),
 SDATA (DTP_LIST,    "allowed_origins",  SDF_RD,         "[]",           "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade, in every gate (C_IEVENT_SRV) of this yuno with no allowed_origins of its own. Empty: each gate's own host name, at any port. Set in the config only"),
 
 
@@ -3958,8 +3963,8 @@ PRIVATE json_t *cmd_add_log_handler(hgobj gobj, const char* cmd, json_t* kw, hgo
             JSON_DECREF(kw)
             return kw_response;
         }
-        size_t bf_size = 0;                     // 0 = default 64K
-        size_t udp_frame_size = 0;              // 0 = default 1500
+        json_int_t bf_size = 0;                 // 0 = default 256K
+        json_int_t udp_frame_size = 0;          // 0 = default 1500
         output_format_t output_format = 0;       // 0 = default OUTPUT_FORMAT_YUNETA
         const char *bindip = 0;
 
@@ -3968,12 +3973,34 @@ PRIVATE json_t *cmd_add_log_handler(hgobj gobj, const char* cmd, json_t* kw, hgo
         KW_GET(udp_frame_size, udp_frame_size, kw_get_int)
         KW_GET(output_format, output_format, kw_get_int)
 
+        /*
+         *  Read as signed: a negative size given to a size_t is a huge one
+         *  (up to 7.33.0 bf_size=-1 reserved 0 bytes, see udpc_open())
+         */
+        if(bf_size < 0 || bf_size > UDPC_MAX_BUFFER_SIZE ||
+                udp_frame_size < 0 || udp_frame_size > UDPC_MAX_UDP_FRAME_SIZE) {
+            json_t *kw_response = build_command_response(
+                gobj,
+                -1,
+                json_sprintf(
+                    "%s: bf_size (0..%d) or udp_frame_size (0..%d) out of range",
+                    gobj_yuno_role_plus_name(),
+                    (int)UDPC_MAX_BUFFER_SIZE,
+                    (int)UDPC_MAX_UDP_FRAME_SIZE
+                ),
+                0,
+                0
+            );
+            JSON_DECREF(kw)
+            return kw_response;
+        }
+
         udpc_t udpc = udpc_open(
             url,
             bindip,
             NULL,   // if_name,
-            bf_size,
-            udp_frame_size,
+            (size_t)bf_size,
+            (size_t)udp_frame_size,
             output_format,
             TRUE    // exit on failure
         );

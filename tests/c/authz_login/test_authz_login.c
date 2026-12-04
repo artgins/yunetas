@@ -60,6 +60,15 @@
  *               of the dropped peer publishes EV_AUTHZ_USER_LOGOUT with
  *               username and user and no session (up to 7.30.26 an EMPTY
  *               kw), the close of the second one with its session
+ *           17. set-user-pwd bob with hashIterations -1: refused (-1, an
+ *               ERROR), and bob still logs in with the password he had and
+ *               not with the new one. Up to 7.33.0 the OpenSSL build answered
+ *               0 and saved what the stack held as the hash of the new
+ *               password (the failure of the PBKDF2 was overwritten);
+ *               create-user with hashIterations -1 is refused too, and so
+ *               is a number over INT_MAX (4294967297 was read as 1: a
+ *               hash of ONE round, answered 0); hashIterations 0 is the
+ *               default, as before
  *          and no memory is left.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
@@ -582,6 +591,84 @@ PRIVATE void check_password_login_events(hgobj gobj)
     check_int("16. errors", s_errors - errors_before, 0);
 }
 
+/*
+ *  17. A number of iterations no PBKDF2 can run
+ */
+PRIVATE void check_hash_iterations(hgobj gobj)
+{
+    hgobj authz = gobj_find_service("authz", TRUE);
+
+    int errors_before = s_errors;
+    json_t *r = gobj_command(authz, "set-user-pwd",
+        json_pack("{s:s, s:s, s:i}",
+            "username", BOB,
+            "password", "another-password",
+            "hashIterations", -1
+        ),
+        gobj
+    );
+    check_int("17. set-user-pwd bob, hashIterations -1: result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), -1);
+    JSON_DECREF(r)
+    check_int("17. set-user-pwd bob, hashIterations -1: it is logged",
+        (s_errors - errors_before) > 0? 1 : 0, 1);
+
+    hgobj peer = open_peer(gobj, "peer-bob-17", "10.1.2.3:40003");
+    check_int("17. bob, the password not set: result",
+        login_by_password(peer, BOB, "another-password"), -1);
+    check_int("17. bob, the password he had: result",
+        login_by_password(peer, BOB, BOB_PASSWORD), 0);
+    close_peer(peer);
+
+    r = gobj_command(authz, "create-user",
+        json_pack("{s:s, s:s, s:s, s:i}",
+            "username", "carol",
+            "role", "roles^operator^users",
+            "password", "carol-password",
+            "hashIterations", -1
+        ),
+        gobj
+    );
+    check_int("17. create-user carol, hashIterations -1: result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), -1);
+    JSON_DECREF(r)
+
+    r = gobj_command(authz, "set-user-pwd",
+        json_pack("{s:s, s:s, s:I}",
+            "username", BOB,
+            "password", "another-password",
+            "hashIterations", (json_int_t)4294967297LL
+        ),
+        gobj
+    );
+    check_int("17. set-user-pwd bob, hashIterations over INT_MAX: result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), -1);
+    JSON_DECREF(r)
+
+    peer = open_peer(gobj, "peer-bob-17c", "10.1.2.3:40005");
+    check_int("17. bob, after the refusals, the password he had: result",
+        login_by_password(peer, BOB, BOB_PASSWORD), 0);
+    close_peer(peer);
+
+    errors_before = s_errors;
+    r = gobj_command(authz, "set-user-pwd",
+        json_pack("{s:s, s:s, s:i}",
+            "username", BOB,
+            "password", "another-password",
+            "hashIterations", 0
+        ),
+        gobj
+    );
+    check_int("17. set-user-pwd bob, hashIterations 0 (the default): result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), 0);
+    JSON_DECREF(r)
+    peer = open_peer(gobj, "peer-bob-17b", "10.1.2.3:40004");
+    check_int("17. bob, the new password: result",
+        login_by_password(peer, BOB, "another-password"), 0);
+    close_peer(peer);
+    check_int("17. errors of a good set-user-pwd", s_errors - errors_before, 0);
+}
+
 PRIVATE void run_checks(hgobj gobj)
 {
 #ifdef NO_PEER_IP
@@ -728,6 +815,7 @@ PRIVATE void run_checks(hgobj gobj)
         -1, "Authentication failed: Invalid token", 1, -1);
 
     check_password_login_events(gobj);
+    check_hash_iterations(gobj);
 
     gobj_unsubscribe_event(authz_, EV_AUTHZ_USER_LOGIN, 0, gobj);
     gobj_unsubscribe_event(authz_, EV_AUTHZ_USER_LOGOUT, 0, gobj);

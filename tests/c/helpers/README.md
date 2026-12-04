@@ -483,6 +483,14 @@ s, held by the process left in the background). And with a terminal as
 stdin carrying `abc`, a newline and two ctrl+d, both readers of `cat
 >/dev/null; echo A; cat >/dev/null; echo B` get their end (7.29.3: not
 even the first).
+`run_command_timeout()`: a command that ends in its time gives its output,
+also one that closes its output and exits a little later, and 0 is no
+limit. A command that does not end in 300 ms (`sleep 300`; one that writes
+for ever; one that closes its output and stays; `sleep 300 & exit 0`, a
+process left in the background with the pipe) answers NULL in about that
+time, nothing of its process group is left alive, and there is no zombie
+(four ERRORs *"Command killed: it did not end in its time"* in the output
+are expected).
 
 `test_replace_string` covers `replace_string()`, written again after 7.28.4
 on gbmem: every occurrence replaced left to right without overlaps (`"aaa"`,
@@ -504,3 +512,18 @@ gives it an `/etc/os-release` of its own. A `PRETTY_NAME` of 70 bytes, whose
 64th byte is inside a 2-byte character, becomes its first 63 bytes. A `NAME` of
 100 ASCII bytes becomes 64 bytes. An `ID` and a `VERSION_ID` that fit stay
 whole. Up to 7.31.29 every value stayed whole, whatever its length.
+
+`test_log_udp_handler` covers the UDP client of the log
+(`kernel/c/gobj-c/src/log_udp_handler.c`). `udpc_open()` answers NULL for a
+`bf_size` above `UDPC_MAX_BUFFER_SIZE` or an `udp_frame_size` above
+`UDPC_MAX_UDP_FRAME_SIZE` (a `-1` read into a `size_t` is one), and opens at
+the limits and with the defaults. A record longer than `bf_size` is not
+written. A `sendto()` that fails (a datagram to `255.255.255.255:7950` from a
+socket with no `SO_BROADCAST`) closes the socket and leaves the descriptor 0 of
+the process open. Up to 7.33.0 a `bf_size` of `SIZE_MAX` reserved 0 bytes, and
+each failed send did a `close(0)`. The test binds no port.
+
+`test_rotatory` also checks the mode of a log file (`test_file_mode`): a file
+the handle makes has its `rpermission`, and a file that is already there loses
+the bits that `rpermission` does not give (`0664` opened with `0660` becomes
+`0660`) and gains none (`0600` stays `0600`).
