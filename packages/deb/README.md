@@ -193,6 +193,15 @@ The `postinst` script runs automatically after file extraction. It does these ac
   into it. The comments of the units tell why each line is there
   (`Type=forking` + the `--pid-file` of the watcher, `KillMode=process`,
   `Restart=no`).
+- `LimitNOFILE=infinity` in the units is not `fs.nr_open` as the sysctl of
+  the package sets it (4000000). systemd gives a unit the limit it has
+  itself, which is the `fs.nr_open` it raised at boot (2147483584). Linux
+  refuses every `setrlimit()` of a process whose hard limit is above
+  `fs.nr_open`. Thus each agent lowers its hard limit to `fs.nr_open` at its
+  start and logs one INFO, *"Hard limit of open files above fs.nr_open:
+  lowered to it"*. Its yunos and the shells of its consoles inherit that
+  limit. Up to 7.33.0 the agent kept the limit of systemd, and in a console
+  shell `ulimit -Sn 1024` failed with *"Operation not permitted"*.
 - `yuneta_agent.service` has the name of the SysV script. Thus, under systemd,
   it replaces the unit generated from `/etc/init.d/yuneta_agent`. The script is
   still installed (with its `update-rc.d` links) for an init that is not

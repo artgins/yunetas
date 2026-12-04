@@ -54,6 +54,7 @@ PRIVATE int feed_count[NKEYS + 1];
 PRIVATE int fill_fds[MAX_FILL];
 PRIVATE int n_fill = 0;
 PRIVATE struct rlimit saved_limit;
+PRIVATE BOOL limit_saved = FALSE;
 
 PRIVATE int my_record_callback(
     json_t *tranger,
@@ -130,17 +131,25 @@ PRIVATE json_int_t served(json_t *tranger, int k)
 
 /*
  *  The soft limit down to FILL_LIMIT (if it is above), filled up to
- *  FREE_FDS descriptors
+ *  FREE_FDS descriptors. What fails is said: up to 7.33.0 a setrlimit()
+ *  refused (EPERM with a hard limit above fs.nr_open) was only "the
+ *  descriptors could not be exhausted".
  */
 PRIVATE int exhaust_fds(void)
 {
     if(getrlimit(RLIMIT_NOFILE, &saved_limit) < 0) {
+        printf("%sERROR%s --> emfile: getrlimit(RLIMIT_NOFILE) failed: %s\n",
+            On_Red BWhite, Color_Off, strerror(errno));
         return -1;
     }
+    limit_saved = TRUE;
     struct rlimit low = saved_limit;
     if(low.rlim_cur > FILL_LIMIT) {
         low.rlim_cur = FILL_LIMIT;
         if(setrlimit(RLIMIT_NOFILE, &low) < 0) {
+            printf("%sERROR%s --> emfile: setrlimit(RLIMIT_NOFILE, soft %llu, hard %llu) failed: %s\n",
+                On_Red BWhite, Color_Off,
+                (unsigned long long)low.rlim_cur, (unsigned long long)low.rlim_max, strerror(errno));
             return -1;
         }
     }
@@ -152,6 +161,8 @@ PRIVATE int exhaust_fds(void)
         fill_fds[n_fill++] = fd;
     }
     if(n_fill >= MAX_FILL) {
+        printf("%sERROR%s --> emfile: %d descriptors opened and the limit not reached\n",
+            On_Red BWhite, Color_Off, n_fill);
         return -1;
     }
     for(int i = 0; i < FREE_FDS && n_fill > 0; i++) {
@@ -160,12 +171,22 @@ PRIVATE int exhaust_fds(void)
     return 0;
 }
 
-PRIVATE void release_fds(void)
+PRIVATE int release_fds(void)
 {
     while(n_fill > 0) {
         close(fill_fds[--n_fill]);
     }
-    setrlimit(RLIMIT_NOFILE, &saved_limit);
+    if(!limit_saved) {
+        return 0;
+    }
+    if(setrlimit(RLIMIT_NOFILE, &saved_limit) < 0) {
+        printf("%sERROR%s --> emfile: setrlimit(RLIMIT_NOFILE, soft %llu, hard %llu) failed: %s\n",
+            On_Red BWhite, Color_Off,
+            (unsigned long long)saved_limit.rlim_cur, (unsigned long long)saved_limit.rlim_max,
+            strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
 /*
@@ -278,11 +299,11 @@ PRIVATE int do_test(void)
     if(exhaust_fds() < 0) {
         printf("%sERROR%s --> emfile: the descriptors could not be exhausted\n",
             On_Red BWhite, Color_Off);
-        release_fds();
+        result += release_fds();
         result += -1;
     }
     drain(60);
-    release_fds();
+    result += release_fds();
     drain(20);
     /*
      *  Unordered: how many fail each way varies with what took the last
@@ -354,9 +375,21 @@ int main(int argc, char *argv[])
     gobj_log_register_handler("testing", 0, capture_log_write, 0);
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
 
+    int result = 0;
+
+    /*
+     *  The test lowers its soft limit of open files, and with a hard limit
+     *  above fs.nr_open Linux refuses that (EPERM): a shell of the console
+     *  of an agent started with LimitNOFILE=infinity has such a limit. It
+     *  comes down to fs.nr_open first, as a yuno does at its start.
+     */
+    if(cap_open_files_limit_to_nr_open(0, NULL, NULL) < 0) {
+        result += -1;   // Error already logged
+    }
+
     yev_loop_create(0, 2024, 10, NULL, &yev_loop);
 
-    int result = do_test();
+    result += do_test();
 
     yev_loop_stop(yev_loop);
     yev_loop_destroy(yev_loop);

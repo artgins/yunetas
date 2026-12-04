@@ -1493,6 +1493,24 @@ PUBLIC int get_sockname(char *bf, size_t bfsize, int fd);
 
 PUBLIC int check_open_fds(void); // return # opened fd's
 PUBLIC int print_open_fds(const char *fmt, ...);
+
+/*
+ *  The hard limit of open files of this process, down to fs.nr_open when it
+ *  is above it (and the soft limit with it, when it is above too). Linux
+ *  refuses (EPERM) every setrlimit(RLIMIT_NOFILE) of a process whose hard
+ *  limit is above fs.nr_open, also one that only lowers the soft limit, so
+ *  neither it nor its children can change their limit; lowering the hard
+ *  limit to fs.nr_open is the one change allowed, and costs nothing: no
+ *  descriptor is given from fs.nr_open on.
+ *  Return 1 if it was lowered, 0 if it was not above (and out of Linux),
+ *  -1 if error (logged). `hard_was` and `nr_open` (may be NULL) get the
+ *  hard limit found and fs.nr_open; 0 both when they could not be read.
+ */
+PUBLIC int cap_open_files_limit_to_nr_open(
+    hgobj gobj,
+    unsigned long long *hard_was,
+    unsigned long long *nr_open
+);
 PUBLIC int get_inotify_self_usage(int *instances, int *watches); // this process; 0 ok, -1 error
 PUBLIC int is_yuneta_user(const char *username);
 

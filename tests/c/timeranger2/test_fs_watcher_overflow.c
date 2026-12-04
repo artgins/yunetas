@@ -1493,6 +1493,23 @@ PRIVATE int do_test_dir_fds(void)
 }
 
 /***************************************************************************
+ *  The limit of open files of the test, set and checked: a setrlimit() that
+ *  fails is said with its cause, and fails the test. Up to 7.33.0 none was
+ *  checked, and a refusal (EPERM with a hard limit above fs.nr_open) showed
+ *  as the failure of the checks that followed.
+ ***************************************************************************/
+PRIVATE int set_open_files_limit(const char *what, const struct rlimit *rl)
+{
+    if(setrlimit(RLIMIT_NOFILE, rl) < 0) {
+        printf("%sERROR%s --> %s: setrlimit(RLIMIT_NOFILE, soft %llu, hard %llu) failed: %s\n",
+            On_Red BWhite, Color_Off, what,
+            (unsigned long long)rl->rlim_cur, (unsigned long long)rl->rlim_max, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  FS_FLAG_DIR_FDS and the open-files limit
  ***************************************************************************/
 PRIVATE int fs_callback_count(fs_event_t *fs_event)
@@ -1512,7 +1529,12 @@ PRIVATE int do_test_dir_fds_limit(void)
     mkrdir(root5, 02770);
 
     struct rlimit rl_saved;
-    getrlimit(RLIMIT_NOFILE, &rl_saved);
+    if(getrlimit(RLIMIT_NOFILE, &rl_saved) < 0) {
+        printf("%sERROR%s --> dir fds limit: getrlimit(RLIMIT_NOFILE) failed: %s\n",
+            On_Red BWhite, Color_Off, strerror(errno));
+        rmrdir(root5);
+        return -1;
+    }
     int base = count_open_fds();
     if(base < 0 || base + 72 > 128 || rl_saved.rlim_max < 128) {
         printf("     SKIPPED: dir fds limit, %d descriptors open, hard limit %lu\n",
@@ -1542,7 +1564,7 @@ PRIVATE int do_test_dir_fds_limit(void)
      */
     struct rlimit rl = rl_saved;
     rl.rlim_cur = 128;
-    setrlimit(RLIMIT_NOFILE, &rl);
+    result += set_open_files_limit("dir fds limit", &rl);
     char sub[PATH_MAX];
     char name[32];
     dirfd_created = 0;
@@ -1564,7 +1586,7 @@ PRIVATE int do_test_dir_fds_limit(void)
      *  Out of descriptors: three directories, one error, three by path
      */
     rl.rlim_cur = (rlim_t)(count_open_fds() - 1);  // its own count held one more
-    setrlimit(RLIMIT_NOFILE, &rl);
+    result += set_open_files_limit("dir fds limit", &rl);
     dirfd_created = 0;
     for(int i = 0; i < 3; i++) {
         snprintf(name, sizeof(name), "e%02d", i);
@@ -1583,7 +1605,7 @@ PRIVATE int do_test_dir_fds_limit(void)
     /*
      *  Room again: one opens, and the count is said
      */
-    setrlimit(RLIMIT_NOFILE, &rl_saved);
+    result += set_open_files_limit("dir fds limit", &rl_saved);
     dirfd_created = 0;
     build_path(sub, sizeof(sub), root5, "again", NULL);
     mkdir(sub, 0700);
@@ -1603,7 +1625,7 @@ PRIVATE int do_test_dir_fds_limit(void)
         yev_loop_run_once(yev_loop);
     }
     result += test_json(NULL);
-    setrlimit(RLIMIT_NOFILE, &rl_saved);
+    result += set_open_files_limit("dir fds limit", &rl_saved);
     rmrdir(root5);
     return result;
 }
@@ -1620,7 +1642,12 @@ PRIVATE int do_test_dir_fds_limit_process(void)
     mkrdir(root6, 02770);
 
     struct rlimit rl_saved;
-    getrlimit(RLIMIT_NOFILE, &rl_saved);
+    if(getrlimit(RLIMIT_NOFILE, &rl_saved) < 0) {
+        printf("%sERROR%s --> dir fds of the process: getrlimit(RLIMIT_NOFILE) failed: %s\n",
+            On_Red BWhite, Color_Off, strerror(errno));
+        rmrdir(root6);
+        return -1;
+    }
     int base = count_open_fds();
     if(base < 0 || base + 2 + 80 > 128 || rl_saved.rlim_max < 128) {
         printf("     SKIPPED: dir fds of the process, %d descriptors open, hard limit %lu\n",
@@ -1638,7 +1665,7 @@ PRIVATE int do_test_dir_fds_limit_process(void)
 
     struct rlimit rl = rl_saved;
     rl.rlim_cur = 128;
-    setrlimit(RLIMIT_NOFILE, &rl);
+    result += set_open_files_limit("dir fds of the process", &rl);
 
     fs_event_t *fs_events[2] = {0};
     char sub[PATH_MAX];
@@ -1654,7 +1681,7 @@ PRIVATE int do_test_dir_fds_limit_process(void)
         if(!fs_events[w] || fs_start_watcher_event(fs_events[w]) < 0) {
             printf("%sERROR%s --> dir fds of the process: the watcher could not be started\n",
                 On_Red BWhite, Color_Off);
-            setrlimit(RLIMIT_NOFILE, &rl_saved);
+            set_open_files_limit("dir fds of the process", &rl_saved);
             return -1;
         }
         dirfd_created = 0;
@@ -1682,7 +1709,7 @@ PRIVATE int do_test_dir_fds_limit_process(void)
         yev_loop_run_once(yev_loop);
     }
     result += test_json(NULL);
-    setrlimit(RLIMIT_NOFILE, &rl_saved);
+    result += set_open_files_limit("dir fds of the process", &rl_saved);
     rmrdir(root6);
     return result;
 }
@@ -2023,9 +2050,21 @@ int main(int argc, char *argv[])
     gobj_log_register_handler("testing", 0, capture_log_write, 0);
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
 
+    int result = 0;
+
+    /*
+     *  The test lowers its soft limit of open files, and with a hard limit
+     *  above fs.nr_open Linux refuses that (EPERM): a shell of the console
+     *  of an agent started with LimitNOFILE=infinity has such a limit. It
+     *  comes down to fs.nr_open first, as a yuno does at its start.
+     */
+    if(cap_open_files_limit_to_nr_open(0, NULL, NULL) < 0) {
+        result += -1;   // Error already logged
+    }
+
     yev_loop_create(0, 2024, 10, NULL, &yev_loop);
 
-    int result = do_test_stop_on_overflow();
+    result += do_test_stop_on_overflow();
     result += do_test_queued_events_end();
     result += do_test_padded_end();
     result += do_test_padded_end_not_short();

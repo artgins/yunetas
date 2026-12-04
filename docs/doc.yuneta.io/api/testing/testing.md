@@ -50,6 +50,12 @@ WARNING: {..., "function": "yev_loop_create", "msg": "io_uring_queue_init_params
 <-- OK   "test_yevent_listen1"
 ```
 
+Neither is *"Hard limit of open files above fs.nr_open: lowered to it"*, the
+INFO of a yuno that was started with a hard limit above `fs.nr_open` (see
+[`cap_open_files_limit_to_nr_open()`](#cap_open_files_limit_to_nr_open)). It
+is the limit of the shell that runs the suite, and every test with a yuno
+would fail there on a log it did not expect.
+
 ---
 
 (discard_expected_results)=
@@ -102,6 +108,10 @@ None.
 **Returns**
 
 Returns `0` if the soft limit is now the hard limit. Returns `-1` if `getrlimit()` or `setrlimit()` fails. The error is printed.
+
+A hard limit above `fs.nr_open` is lowered to `fs.nr_open` first, with
+[`cap_open_files_limit_to_nr_open()`](#cap_open_files_limit_to_nr_open):
+Linux refuses every `setrlimit()` of a process with such a limit.
 
 **Notes**
 

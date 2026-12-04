@@ -6186,6 +6186,29 @@ PRIVATE int set_limit_open_files(hgobj gobj, json_int_t limit_open_files)
     struct rlimit rl;
 
     /*
+     *  A hard limit above fs.nr_open, first of all, down to it: with such a
+     *  limit Linux refuses every setrlimit() of this process and of all it
+     *  launches (the yunos of an agent, the shells of its consoles), also
+     *  the one that only lowers the soft limit. An agent got it from its
+     *  unit: LimitNOFILE=infinity is the limit of systemd itself, the
+     *  fs.nr_open it raised at boot (2147483584), not the one the package's
+     *  sysctl sets afterwards (4000000). Up to 7.33.0 the limit stayed, and
+     *  `limit_open_files_done` said a number nobody could reach or change.
+     */
+    unsigned long long hard_was = 0;
+    unsigned long long nr_open = 0;
+    if(cap_open_files_limit_to_nr_open(gobj, &hard_was, &nr_open) > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Hard limit of open files above fs.nr_open: lowered to it",
+            "was",          "%llu", hard_was,
+            "nr_open",      "%llu", nr_open,
+            NULL
+        );
+    }
+
+    /*
      *  Verify the current limit
      */
     if(getrlimit(RLIMIT_NOFILE, &rl) != 0) {

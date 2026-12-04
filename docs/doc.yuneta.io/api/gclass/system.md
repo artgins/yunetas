@@ -152,6 +152,23 @@ and a timeranger2 follower holds a descriptor per key directory of each feed
 came). A positive value sets both limits to it when the soft one is lower.
 What it got is in `limit_open_files_done`.
 
+Before that, a hard limit above `fs.nr_open` is lowered to `fs.nr_open`, with
+one INFO, *"Hard limit of open files above fs.nr_open: lowered to it"* (`was`,
+`nr_open`). Linux refuses with `EPERM` every `setrlimit(RLIMIT_NOFILE)` of a
+process with such a limit, also the one that only lowers the soft limit, and
+the children of the process inherit it: the yunos of an agent, and the shells
+of its consoles, where `ulimit -Sn 1024` failed with *"Operation not
+permitted"*. An agent gets that limit from its unit: `LimitNOFILE=infinity`
+is the limit of systemd itself, the `fs.nr_open` it raised at boot
+(2147483584), not the one the package's sysctl sets afterwards (4000000).
+Nothing is lost: the kernel gives no descriptor from `fs.nr_open` on. Up to
+7.33.0 the limit stayed, and `limit_open_files_done` said 2147483584.
+
+```bash
+cat /proc/sys/fs/nr_open                    # 4000000 with the package's sysctl
+grep 'open files' /proc/<pid>/limits        # soft and hard of the yuno: the same number
+```
+
 ```json
 {
     "yuno": {
