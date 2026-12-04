@@ -26,7 +26,13 @@
 #define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
 #define MEM_SUPERBLOCK          0
-#define MEM_MAX_SYSTEM_MEMORY   0
+/*
+ *  The driver builds a frame of 1000001 json integers to send it: with
+ *  CONFIG_DEBUG_TRACK_MEMORY that tree alone is past the 64 MB a test yuno
+ *  has by default, and the test aborted ("REACHED MAX_SYSTEM_MEMORY")
+ *  before it sent anything.
+ */
+#define MEM_MAX_SYSTEM_MEMORY   (512*1024*1024L)
 
 /***************************************************************************
  *                      Default config
