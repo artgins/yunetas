@@ -42,6 +42,7 @@ typedef struct _GHTTP_PARSER {
     char message_completed;
     char headers_completed;
     char message_begun;     // a response is being parsed: its status line came, it did not end
+    char request_begun;     // a request is being parsed: its first byte came, it did not end
 
     char *url;
     json_t *jn_headers;

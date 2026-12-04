@@ -305,6 +305,9 @@ PRIVATE int on_message_begin(llhttp_t* llhttp)
         return -1;
     }
     reset_message(parser);  // with no on_message_event the last one stayed until now
+    if(parser->type == HTTP_REQUEST) {
+        parser->request_begun = 1;
+    }
     return 0;
 }
 
@@ -670,6 +673,7 @@ PRIVATE void reset_message(GHTTP_PARSER *parser)
     parser->headers_completed = 0;
     parser->message_completed = 0;
     parser->message_begun = 0;
+    parser->request_begun = 0;
     parser->headers_repeated = FALSE;
     parser->bad_header_said = FALSE;
     parser->bad_trailer_said = FALSE;

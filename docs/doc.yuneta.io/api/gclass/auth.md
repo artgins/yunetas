@@ -445,6 +445,9 @@ The guide is [OAuth2 + PKCE with a BFF](../../guide/guide_oauth2_pkce_bff.md).
 | `idp_failover_response_ms` | `integer` | With `issuers`: how long a login waits for the answer of an IdP, once sent, before it passes to the next one (default 5000). Only when the next IdP is up: a login to an IdP whose others are down, and the last IdP it tries, wait `idp_timeout_ms`. 0 or less: `idp_timeout_ms`. The OIDC discovery that a login waits for also waits this time for its answer, and so does the discovery of the first IdP at the start. |
 | `idp_down_retry_ms` | `integer` | With `issuers`: how long the logins skip an IdP that failed one (default 60000). The next login after it tries it again. An IdP that was not reached is back as soon as its connection opens. |
 | `idp_logout_timeout_ms` | `integer` | Limit of a whole logout, the wait for the discovery and the connection and the resend included (default 10000, or 0: only the two above). A logout answers within it, cookies cleared, so the answer reaches a SPA that waits 15 s. |
+| `browser_max_body_size` | `integer` | Largest body of a browser's request, in bytes (default 16384, and 0 or less is that default). A longer one is answered `413`. See *The limits of the browser side* below. |
+| `browser_timeout_request` | `integer` | Milliseconds a browser's request has to arrive whole, the first one from the open of its connection (default 10000, and 0 or less is that default). A late one is answered `408`. |
+| `browser_timeout_inactivity` | `integer` | SECONDS a browser's connection stays open with nothing received (default 75, and 0 or less is that default). Keep it over `idp_connect_timeout_ms` plus `idp_timeout_ms`. |
 
 ### Endpoints
 
@@ -459,6 +462,59 @@ The guide is [OAuth2 + PKCE with a BFF](../../guide/guide_oauth2_pkce_bff.md).
 Every endpoint but `OPTIONS` that reads or changes the session (login, callback,
 refresh, a logout with a cookie, token) is served only to the `Origin` of the
 SPA (see `allowed_origin`), else `403 origin_not_allowed` with no IdP call.
+
+### The limits of the browser side
+
+The browser side of a BFF is open to anybody, before any login, and its
+channels are a pool (25 in the batches of `auth_bff`): a connection that is
+held is a channel nobody else logs in by, and with every channel taken a new
+connection is closed at once. So the BFF bounds what a browser can make it
+hold. At its start it writes three limits into the
+[`C_PROT_HTTP_SR`](#gclass-c-prot-http-sr) below it, whatever the `kw` of that
+gobj says, so every configuration has them:
+
+| Attribute of the BFF | Written to `C_PROT_HTTP_SR` | Default | What a browser gets |
+|---|---|---|---|
+| `browser_max_body_size` | `max_body_size` | 16384 bytes | `413 Content Too Large` for a longer body, which never reaches the BFF |
+| `browser_timeout_request` | `timeout_request` | 10000 ms | `408 Request Timeout` for a request that began and did not arrive whole; a connection that sends no request is dropped with no answer |
+| `browser_timeout_inactivity` | `timeout_inactivity` | 75 s | the connection is closed after that silence, between requests or while it waits for an answer |
+
+The reason of each default: the longest body of an endpoint is that of
+`/auth/callback` (a code, of up to about 4 KB in some IdPs, a `code_verifier`
+of at most 128 bytes and a `redirect_uri`), and 16 KB is four times the
+largest cookie. A request fits in one or two segments, and 10 s is what the
+TLS handshake before it has (`timeout_tls_handshake` of `C_TCP`). The
+inactivity also runs while the browser waits for its answer, so it is over
+the longest wait for an IdP, `idp_connect_timeout_ms` plus `idp_timeout_ms`
+(60 s with their defaults).
+
+```json
+"gclass": "C_AUTH_BFF",
+"kw": {
+    "issuer": "https://auth.example.com/realms/foo/",
+    "client_id": "app.example.com",
+    "allowed_origin": "https://app.example.com",
+    "browser_max_body_size": 16384,
+    "browser_timeout_request": 10000,
+    "browser_timeout_inactivity": 75
+}
+```
+
+Up to 7.33.0 the BFF set none of them, and the `C_PROT_HTTP_SR` of the
+batches has an empty `kw`: a body was held up to half the largest memory
+block of the yuno (100 MB in `auth_bff`), and parsed when json, before the
+BFF saw the request, and a connection was kept for as long as one byte came
+every 300 s. A `max_body_size`, `timeout_request` or `timeout_inactivity` in
+the `kw` of the `C_PROT_HTTP_SR` under a `C_AUTH_BFF` is now replaced: set the
+attribute of the BFF. With no `C_PROT_HTTP_SR` below it the BFF logs an ERROR
+at its start (*"BFF with no C_PROT_HTTP_SR below it: the limits of the browser
+side are not set"*).
+
+These limits do not make the pool larger. A peer that opens connections as
+fast as the BFF drops them still takes its channels: size `__range__` of the
+batch for the browsers the BFF serves (a browser keeps up to six connections
+to a host), and put a limit of connections per address in front of a BFF
+open to the Internet. Test: `tests/c/c_auth_bff_browser_limits`.
 
 ### Failover between IdPs (`issuers`)
 

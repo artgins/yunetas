@@ -36,6 +36,21 @@
  *          nothing more of what was received is delivered, not even the
  *          rest of the requests pipelined in the same read.
  *
+ *          A request has a deadline, `timeout_request` milliseconds (0, the
+ *          default: none), to arrive whole, its head and its body: the
+ *          first one of a connection from the open, the next ones from
+ *          their first byte. `timeout_inactivity` is put back by every
+ *          read, so a peer that sends a byte now and then held its
+ *          connection, and its channel of the server, for as long as it
+ *          wanted. Past the deadline:
+ *          - a request that began is refused as the ones over a limit:
+ *            `408 Request Timeout`, `timeout_linger`, ONE warning;
+ *          - with no byte of a request the connection is dropped and
+ *            nothing is said: a browser opens connections it never uses.
+ *          While a request has its deadline `timeout_inactivity` is not
+ *          looked at, and what is held behind `max_tx_queue` answers has
+ *          no deadline: it is not the peer that is late.
+ *
  *          Copyright (c) 2018-2021 Niyamaka.
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -56,6 +71,7 @@
  ***************************************************************************/
 #define HTTP_REFUSED_HEADERS    "431 Request Header Fields Too Large"
 #define HTTP_REFUSED_BODY       "413 Content Too Large"
+#define HTTP_REFUSED_LATE       "408 Request Timeout"
 #define DEFAULT_MAX_TX_QUEUE    64
 #define DEFAULT_TIMEOUT_TX_STALL 30000
 #define DEFAULT_MAX_RX_HELD     1048576
@@ -73,6 +89,10 @@
  ***************************************************************************/
 PRIVATE GHTTP_PARSER *create_request_parser(hgobj gobj);
 PRIVATE int answer_refused_request(hgobj gobj, GHTTP_PARSER *parser);
+PRIVATE int refuse_request(hgobj gobj, const char *code);
+PRIVATE int refuse_late_request(hgobj gobj);
+PRIVATE void watch_request(hgobj gobj);
+PRIVATE void watch_silence(hgobj gobj);
 PRIVATE int send_refusal(hgobj gobj, const char *code);
 PRIVATE void drop_connection(hgobj gobj);
 PRIVATE BOOL tx_queue_is_full(hgobj gobj);
@@ -93,7 +113,8 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag------------default---------description---------- */
 SDATA (DTP_INTEGER,     "timeout_inactivity",SDF_WR,        "300",          "Timeout inactivity, in seconds"),
 SDATA (DTP_INTEGER,     "max_header_size",  SDF_RD,         "65536",        "Largest head of a request (target, header names and values), in bytes; 0: 65536; never more than half the largest memory block (gbmem). Each header counts GHTTP_HEADER_COST bytes more. A longer one is answered 431 and the connection dropped, with ONE warning"),
-SDATA (DTP_INTEGER,     "max_body_size",    SDF_RD,         "0",            "Largest body of a request, in bytes; 0, or more than half the largest memory block (gbmem): that half. A longer one is answered 413 and the connection dropped, with ONE warning"),
+SDATA (DTP_INTEGER,     "max_body_size",    SDF_WR,         "0",            "Largest body of a request, in bytes; 0, or more than half the largest memory block (gbmem): that half. A longer one is answered 413 and the connection dropped, with ONE warning. An application that knows its requests sets it: a body is held whole, and parsed when it is json, before the application sees the request"),
+SDATA (DTP_INTEGER,     "timeout_request",  SDF_WR,         "0",            "Milliseconds a request has to arrive whole (head and body): the first one of a connection from its open, the next ones from their first byte. A request that began and is late is answered 408 and the connection dropped, with ONE warning; with no byte of a request the connection is dropped in silence. timeout_inactivity is not looked at meanwhile. A minimum, up to two seconds more (the C_TIMER tick, twice). 0: no deadline, only timeout_inactivity, which every read puts back"),
 SDATA (DTP_INTEGER,     "max_tx_queue",     SDF_RD,         TEXT_OF(DEFAULT_MAX_TX_QUEUE),         "Answers owed (not sent yet by the application, or waiting in the transport) from which what the peer sends is held, not parsed, until they leave. An application that never answers holds the connection at this many requests. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_tx_stall", SDF_RD,         TEXT_OF(DEFAULT_TIMEOUT_TX_STALL),     "Milliseconds with max_tx_queue answers waiting in the transport and no write seen to end: the peer does not read, the connection is dropped, with ONE warning. So a peer slower than about send buffer / (2 x this) counts as not reading. A minimum, up to two seconds more (the C_TIMER tick, twice). 0: never"),
 SDATA (DTP_INTEGER,     "max_rx_held",      SDF_RD,         TEXT_OF(DEFAULT_MAX_RX_HELD),          "Most bytes held behind max_tx_queue answers; one more drops the connection, with ONE warning. 0: no limit"),
@@ -125,6 +146,7 @@ typedef struct _PRIVATE_DATA {
     int timeout_inactivity;
     json_int_t max_header_size;
     json_int_t max_body_size;
+    json_int_t timeout_request;
     json_int_t max_tx_queue;
     json_int_t timeout_tx_stall;
     json_int_t max_rx_held;
@@ -137,6 +159,9 @@ typedef struct _PRIVATE_DATA {
     json_int_t tx_stall_written;        // the bytes written when it started
     dl_list_t dl_held;                  // what the peer sent behind max_tx_queue answers, not parsed
     size_t rx_held;                     // its bytes
+
+    uint64_t request_timer;             // timeout_request: the request waited for, or arriving, is late after this
+    size_t request_watched;             // the requests published when it started: which request it times
 } PRIVATE_DATA;
 
 
@@ -176,13 +201,15 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(timeout_inactivity,    gobj_read_integer_attr)
     SET_PRIV(max_header_size,       gobj_read_integer_attr)
     SET_PRIV(max_body_size,         gobj_read_integer_attr)
+    SET_PRIV(timeout_request,       gobj_read_integer_attr)
     SET_PRIV(max_tx_queue,          gobj_read_integer_attr)
     SET_PRIV(timeout_tx_stall,      gobj_read_integer_attr)
     SET_PRIV(max_rx_held,           gobj_read_integer_attr)
     SET_PRIV(timeout_linger,        gobj_read_integer_attr)
 
     if(priv->max_header_size < 0 || priv->max_body_size < 0 || priv->max_tx_queue < 0 ||
-            priv->timeout_tx_stall < 0 || priv->max_rx_held < 0 || priv->timeout_linger < 0) {
+            priv->timeout_tx_stall < 0 || priv->max_rx_held < 0 || priv->timeout_linger < 0 ||
+            priv->timeout_request < 0) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_PARAMETER,
@@ -193,8 +220,12 @@ PRIVATE void mt_create(hgobj gobj)
             "timeout_tx_stall", "%d", (int)priv->timeout_tx_stall,
             "max_rx_held",      "%d", (int)priv->max_rx_held,
             "timeout_linger",   "%d", (int)priv->timeout_linger,
+            "timeout_request",  "%d", (int)priv->timeout_request,
             NULL
         );
+        if(priv->timeout_request < 0) {
+            priv->timeout_request = 0;
+        }
         if(priv->max_header_size < 0) {
             priv->max_header_size = 0;
         }
@@ -226,6 +257,18 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     IF_EQ_SET_PRIV(timeout_inactivity,          gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(max_body_size,             gobj_read_integer_attr)
+        if(priv->max_body_size < 0) {
+            priv->max_body_size = 0;    // as at the creation, where it is said
+        }
+        if(priv->parsing_request) {
+            // The parser of a connection is made at its open: the one in use takes it too
+            priv->parsing_request->max_body_size = (size_t)priv->max_body_size;
+        }
+    ELIF_EQ_SET_PRIV(timeout_request,           gobj_read_integer_attr)
+        if(priv->timeout_request < 0) {
+            priv->timeout_request = 0;  // as at the creation, where it is said
+        }
     END_EQ_SET_PRIV()
 }
 
@@ -310,8 +353,6 @@ PRIVATE GHTTP_PARSER *create_request_parser(hgobj gobj)
  ***************************************************************************/
 PRIVATE int answer_refused_request(hgobj gobj, GHTTP_PARSER *parser)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     const char *code = NULL;
     if(parser->headers_refused) {
         code = HTTP_REFUSED_HEADERS;
@@ -321,18 +362,115 @@ PRIVATE int answer_refused_request(hgobj gobj, GHTTP_PARSER *parser)
     if(!code) {
         return -1;  // Warning already logged (a protocol violation)
     }
+    return refuse_request(gobj, code);
+}
+
+/***************************************************************************
+ *  The request that arrives is refused with `code` (431, 413, 408), already
+ *  said: the last answer of the connection, after the ones still due.
+ *  Returns -1 when the connection must be dropped now: no `timeout_linger`.
+ ***************************************************************************/
+PRIVATE int refuse_request(hgobj gobj, const char *code)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->lingering = TRUE;
     dl_flush(&priv->dl_held, (fnfree)gbuffer_decref);
     priv->rx_held = 0;
     priv->tx_stall_timer = 0;
+    priv->request_timer = 0;
 
-    if(priv->answers_sent < parser->messages_published) {
+    if(priv->answers_sent < priv->parsing_request->messages_published) {
         priv->refusal = code;
         set_timeout(priv->timer, priv->timeout_inactivity*1000);
         return 0;
     }
     return send_refusal(gobj, code);
+}
+
+/***************************************************************************
+ *  `timeout_request` ended. A request that began is refused (408), with
+ *  ONE warning: after it the parser is stopped. With no byte of a request
+ *  nothing is said and nothing answered: a browser opens connections it
+ *  never uses, and an answer nobody asked for is taken for the answer of
+ *  the next request.
+ *  Returns -1 when the connection must be dropped now.
+ ***************************************************************************/
+PRIVATE int refuse_late_request(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    GHTTP_PARSER *parser = priv->parsing_request;
+
+    if(!parser->request_begun) {
+        return -1;
+    }
+
+    const char *peername = gobj_read_str_attr(gobj_bottom_gobj(gobj), "peername");
+    gobj_log_warning(gobj, 0,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_PROTOCOL,
+        "msg",              "%s", "HTTP request not received in its time, request refused",
+        "timeout_request",  "%d", (int)priv->timeout_request,
+        "head_complete",    "%d", parser->headers_completed? 1 : 0,
+        "header_received",  "%lu", (unsigned long)parser->header_size,
+        "body_received",    "%lu", (unsigned long)parser->body_size,
+        "peername",         "%s", peername? peername : "",
+        NULL
+    );
+    ghttp_parser_stop(parser);
+    return refuse_request(gobj, HTTP_REFUSED_LATE);
+}
+
+/***************************************************************************
+ *  The deadline of a request, looked at after each parse: it starts with
+ *  the first byte of a request (at the open, for the first one: see
+ *  ac_connected()), goes on while that request arrives, and ends with it.
+ *  A request that began behind the one that ended, in the same read, has
+ *  its own. The timer is set once, for the whole of it: no read puts it
+ *  back (ac_rx_data()).
+ ***************************************************************************/
+PRIVATE void watch_request(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    GHTTP_PARSER *parser = priv->parsing_request;
+
+    if(priv->timeout_request <= 0 || priv->lingering || parser->stopped) {
+        return;
+    }
+
+    size_t published = parser->messages_published;
+    if(!parser->request_begun && published > 0) {
+        /*
+         *  Between two requests: the inactivity
+         */
+        if(priv->request_timer) {
+            priv->request_timer = 0;
+            set_timeout(priv->timer, priv->timeout_inactivity*1000);
+        }
+        return;
+    }
+    if(priv->request_timer && priv->request_watched == published) {
+        return;     // the same request: its deadline goes on
+    }
+    priv->request_watched = published;
+    priv->request_timer = start_msectimer((uint64_t)priv->timeout_request);
+    set_timeout(priv->timer, priv->timeout_request);
+}
+
+/***************************************************************************
+ *  The timer goes back to what it watched before a full queue took it: the
+ *  deadline of the request that arrives (looked at as the queue is, its
+ *  own time is not known any more), or the inactivity.
+ ***************************************************************************/
+PRIVATE void watch_silence(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->request_timer) {
+        set_timeout(priv->timer, MIN(priv->timeout_request, TX_STALL_LOOK_EVERY));
+    } else {
+        set_timeout(priv->timer, priv->timeout_inactivity*1000);
+    }
 }
 
 /***************************************************************************
@@ -380,6 +518,7 @@ PRIVATE void drop_connection(hgobj gobj)
     dl_flush(&priv->dl_held, (fnfree)gbuffer_decref);
     priv->rx_held = 0;
     priv->tx_stall_timer = 0;
+    priv->request_timer = 0;
     gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
 }
 
@@ -437,7 +576,7 @@ PRIVATE BOOL peer_does_not_read(hgobj gobj)
     if(!tx_queue_is_full(gobj)) {
         if(priv->tx_stall_timer) {
             priv->tx_stall_timer = 0;
-            set_timeout(priv->timer, priv->timeout_inactivity*1000);
+            watch_silence(gobj);
         }
         return FALSE;
     }
@@ -563,6 +702,7 @@ PRIVATE void parse_held_requests(hgobj gobj)
         priv->rx_held -= gbuffer_leftbytes(gbuf);
         parse_requests(gobj, gbuf);
         GBUFFER_DECREF(gbuf)
+        watch_request(gobj);
     }
 }
 
@@ -597,12 +737,19 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->refusal = NULL;
     priv->answers_sent = 0;
     priv->tx_stall_timer = 0;
+    priv->request_timer = 0;
+    priv->request_watched = 0;
     dl_flush(&priv->dl_held, (fnfree)gbuffer_decref);
     priv->rx_held = 0;
 
     gobj_publish_event(gobj, EV_ON_OPEN, 0);
 
+    /*
+     *  The first request has `timeout_request` from now; with none, the
+     *  connection has the inactivity
+     */
     set_timeout(priv->timer, priv->timeout_inactivity*1000);
+    watch_request(gobj);
 
     KW_DECREF(kw)
     return 0;
@@ -619,6 +766,7 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->lingering = FALSE;
     priv->refusal = NULL;
     priv->tx_stall_timer = 0;
+    priv->request_timer = 0;
     dl_flush(&priv->dl_held, (fnfree)gbuffer_decref);
     priv->rx_held = 0;
 
@@ -668,17 +816,25 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;   // the bytes of a refused request, thrown away
     }
 
-    if(!priv->tx_stall_timer) {
-        // While it watches a full queue the timer goes on watching: the look puts the inactivity back
+    BOOL held = (dl_size(&priv->dl_held) > 0 || answers_owed_are_full(gobj))? TRUE : FALSE;
+    if(held) {
+        // What waits behind the answers owed is not late by the peer: its deadline starts again when it is parsed
+        priv->request_timer = 0;
+    }
+
+    if(!priv->tx_stall_timer && !priv->request_timer) {
+        // While it watches a full queue the timer goes on watching: the look puts the inactivity back.
+        // While a request has its deadline no read moves it: a byte now and then held the connection
         set_timeout(priv->timer, priv->timeout_inactivity*1000);
     }
 
-    if(dl_size(&priv->dl_held) > 0 || answers_owed_are_full(gobj)) {
+    if(held) {
         if(hold_received_bytes(gobj, gbuf) < 0 || peer_does_not_read(gobj)) {
             drop_connection(gobj);  // Warning already logged
         }
     } else {
         parse_requests(gobj, gbuf);
+        watch_request(gobj);
     }
 
     KW_DECREF(kw)
@@ -856,8 +1012,9 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
 /***************************************************************************
  *  The timer: the inactivity, or the end of `timeout_linger`, or, with
- *  `tx_stall_timer`, the wait of a queue that is full. A peer that reads
- *  goes on with the inactivity again.
+ *  `tx_stall_timer`, the wait of a queue that is full, or, with
+ *  `request_timer`, the deadline of a request. A peer that reads goes on
+ *  with the inactivity again.
  ***************************************************************************/
 PRIVATE int ac_timeout_inactivity(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -866,6 +1023,20 @@ PRIVATE int ac_timeout_inactivity(hgobj gobj, gobj_event_t event, json_t *kw, hg
     if(priv->tx_stall_timer && !peer_does_not_read(gobj)) {
         if(!priv->tx_stall_timer) {
             parse_held_requests(gobj);
+        }
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    if(priv->request_timer && !priv->tx_stall_timer) {
+        if(!test_msectimer(priv->request_timer)) {
+            // The timer came back from a full queue, or before its time
+            set_timeout(priv->timer, MIN(priv->timeout_request, TX_STALL_LOOK_EVERY));
+            KW_DECREF(kw)
+            return 0;
+        }
+        if(refuse_late_request(gobj) < 0) {
+            drop_connection(gobj);
         }
         KW_DECREF(kw)
         return 0;

@@ -45,6 +45,11 @@ answers `-1`. What then:
   (garbage alone, garbage after a whole response) are published as nothing:
   ONE warning and `-1`, as a request parser does. `message_begun` says which:
   it is set when the status line ends, not at the first byte.
+- a **request** parser sets `request_begun` at the first byte of a request,
+  and clears it when the request ends or is refused: between two requests of
+  a connection it reads 0. It is what the `timeout_request` of
+  [`C_PROT_HTTP_SR`](#gclass-c-prot-http-sr) reads to tell a request that is
+  late from a connection that asks nothing.
 - with **no `on_message_event`** (`on_body_event` alone) nothing of this is
   published: an `on_body_event` without `__pbf__` says the body is whole, so
   a refusal cannot go by there. The caller sees `-1`, and the subscriber a
