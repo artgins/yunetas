@@ -54,7 +54,9 @@
  *  RETRY_FIRST_MSEC up to RETRY_MAX_MSEC (tls_again_later()). A try loads
  *  nothing while the files and `crypto` are as at the last refusal. A
  *  listen that fails (listen_failed()) is tried again with the same waits,
- *  and so is an accept that fails (accept_failed()).
+ *  and so is an accept that fails (accept_failed()): the server's own
+ *  (child_tree_filter), or the one of a clisrv of its channels (the new
+ *  method), which tells it with EV_ACCEPT_FAILED.
  */
 #define RETRY_FIRST_MSEC        1000
 #define RETRY_MAX_MSEC          60000
@@ -80,9 +82,10 @@ PRIVATE BOOL listen_again_later(hgobj gobj);
 PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int err, BOOL retry);
 PRIVATE void tls_again_later(hgobj gobj);
 PRIVATE int try_tls_again(hgobj gobj);
-PRIVATE void accept_failed(hgobj gobj, yev_event_h yev_event);
+PRIVATE void accept_failed(hgobj gobj, int err);
 PRIVATE void accept_again_later(hgobj gobj);
 PRIVATE void accept_again(hgobj gobj);
+PRIVATE void accept_recovered(hgobj gobj);
 PRIVATE void stop_clisrvs(hgobj gobj);
 PRIVATE BOOL stop_is_pending(hgobj gobj);
 PRIVATE void end_of_stop(hgobj gobj);
@@ -144,7 +147,7 @@ SDATA (DTP_DICT,        "crypto",               SDF_WR|SDF_PERSIST, "{}",       
 SDATA (DTP_BOOLEAN,     "only_allowed_ips",     SDF_WR|SDF_PERSIST, 0,              "Only allowed ips"),
 SDATA (DTP_BOOLEAN,     "trace_tls",            SDF_WR|SDF_PERSIST, 0,              "Trace TLS"),
 SDATA (DTP_BOOLEAN,     "use_ssl",              SDF_RD,             "FALSE",        "True if schema is secure. Set internally"),
-SDATA (DTP_BOOLEAN,     "listening",            SDF_RD|SDF_STATS,   0,              "Listening now. False while stopped, while an address in use is tried again (listen_retry_msec), and with exitOnError 0 while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context (tls_ready), and (child_tree_filter) from an accept that failed until a connection is accepted again: its port stays open meanwhile. Running and not listening: the yuno goes on, one ERROR said why"),
+SDATA (DTP_BOOLEAN,     "listening",            SDF_RD|SDF_STATS,   0,              "Listening now. False while stopped, while an address in use is tried again (listen_retry_msec), and with exitOnError 0 while a failed listen is tried again or its url is bad, and while a TLS url has no TLS context (tls_ready), and from an accept that failed (its own with child_tree_filter, a clisrv's with the new method) until a connection is accepted after the accepts were started again: its port stays open meanwhile, and with the new method the clisrvs whose accept did not fail go on accepting. Running and not listening: the yuno goes on, one ERROR said why"),
 SDATA (DTP_BOOLEAN,     "tls_ready",            SDF_RD|SDF_STATS,   0,              "A TLS url (use_ssl) with its TLS context loaded. use_ssl and not tls_ready (exitOnError 0): the certificate, key or trusted certificate of 'crypto' cannot be loaded; the server does not listen and tries again (from 1 s up to each 60 s, and at reload-certs), the yuno goes on"),
 SDATA (DTP_STRING,      "lHost",                SDF_RD,             0,              "Listening ip, got internally from url"),
 SDATA (DTP_STRING,      "lPort",                SDF_RD,             0,              "Listening port, got internally from url"),
@@ -207,7 +210,7 @@ typedef struct _PRIVATE_DATA {
     BOOL listen_down;               // its listen failed, and it was said: until it listens, or stops
     json_int_t listen_backoff_msec; // the wait of the next try of a failed listen; 0: no try armed
     json_t *certs_refused;          // certs_fingerprint() of the last TLS context refused
-    BOOL accept_down;               // an accept failed, and it was said: until one is accepted, or it stops
+    BOOL accept_down;               // an accept failed (its own, or a clisrv's), and it was said: until one is accepted, or it stops
     BOOL accept_retry_armed;        // the timer runs for the accepts that failed
     json_int_t accept_backoff_msec; // the wait of that timer; 0: no accept failed since the last one accepted
 
@@ -1042,11 +1045,16 @@ PRIVATE int try_tls_again(hgobj gobj)
 }
 
 /***************************************************************************
- *  An accept of the legacy method failed by itself, with no stop asked:
- *  the process or the system is out of files (EMFILE, ENFILE) or of memory
- *  (ENOBUFS, ENOMEM). The loop leaves such an event stopped and does not
- *  arm it again (callback_cqe()); its socket stays open, so the port stays
- *  bound and the kernel keeps taking connections into its backlog.
+ *  An accept on the socket of this server failed by itself, with no stop
+ *  asked: the process or the system is out of files (EMFILE, ENFILE) or of
+ *  memory (ENOBUFS, ENOMEM). The loop leaves such an event stopped and
+ *  does not arm it again (callback_cqe()); the socket stays open, so the
+ *  port stays bound and the kernel keeps taking connections into its
+ *  backlog. The accept is the server's own (the legacy method,
+ *  yev_callback()) or the one of a clisrv of its channels (the new method:
+ *  the C_TCP tells it, ac_accept_failed()). With the new method each
+ *  connection that comes meanwhile fails the accept of one more clisrv:
+ *  it is one failure of the port, said and tried again here, once.
  *
  *  The event is kept, and started again at the next timeout of the timer
  *  (accept_again()), the wait doubling from RETRY_FIRST_MSEC up to
@@ -1054,7 +1062,7 @@ PRIVATE int try_tls_again(hgobj gobj)
  *  fails the moment it is submitted, and the connection it failed for is
  *  still in the backlog. Said on the transition: ONE error at the first
  *  failure, one info at the first connection accepted with every accept
- *  started again (yev_callback()).
+ *  started again (accept_recovered()).
  *
  *  exitOnError is not asked: it is of a listen that fails, and this one
  *  listens. A yuno that exits for want of a file drops every connection it
@@ -1064,12 +1072,11 @@ PRIVATE int try_tls_again(hgobj gobj)
  *  destroyed, its socket closed, ST_STOPPED, nothing said and nothing
  *  tried. The port of a running yuno was closed until its restart.
  ***************************************************************************/
-PRIVATE void accept_failed(hgobj gobj, yev_event_h yev_event)
+PRIVATE void accept_failed(hgobj gobj, int err)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!priv->accept_down) {
-        int err = -yev_get_result(yev_event);
         priv->accept_down = TRUE;
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1086,8 +1093,9 @@ PRIVATE void accept_failed(hgobj gobj, yev_event_h yev_event)
 }
 
 /***************************************************************************
- *  Arm the timer for the accepts that failed. With use_dups several can
- *  fail before it fires: one timer starts them all again.
+ *  Arm the timer for the accepts that failed. With use_dups, or with the
+ *  new method, several can fail before it fires: one timer starts them all
+ *  again.
  ***************************************************************************/
 PRIVATE void accept_again_later(hgobj gobj)
 {
@@ -1113,11 +1121,19 @@ PRIVATE void accept_again_later(hgobj gobj)
  *  again comes back through yev_callback(), and waits longer. So does one
  *  the loop did not start: yev_start_event() answers 0 and submits nothing
  *  when the number is not a TCP socket any more, and says nothing.
+ *
+ *  With the new method the accepts are of the clisrvs: each one waiting
+ *  for a connection is asked (EV_ACCEPT_AGAIN). The one whose accept is
+ *  stopped starts it, or answers -1, and each of them tells of the next
+ *  connection it takes (EV_ACCEPT_RECOVERED). With none waiting (the one
+ *  that failed was stopped alone, the others hold a connection) nobody
+ *  would tell: asked again later.
  ***************************************************************************/
 PRIVATE void accept_again(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     BOOL not_started = FALSE;
+    int asked = 0;
 
     priv->accept_retry_armed = FALSE;
 
@@ -1138,8 +1154,58 @@ PRIVATE void accept_again(hgobj gobj)
         }
     }
 
+    if(json_object_size(priv->child_tree_filter) == 0) {
+        hgobj child = gobj_first_child(gobj_parent(gobj));
+        while(child) {
+            if(gobj_gclass_name(child) == C_CHANNEL ||
+                gobj_typeof_inherited_gclass(child, C_CHANNEL)
+            ) {
+                hgobj clisrv = gobj_last_bottom_gobj(child);
+                if(clisrv &&
+                    gobj_gclass_name(clisrv) == C_TCP &&
+                    gobj_read_pointer_attr(clisrv, "tcp_s") == gobj &&
+                    gobj_is_running(clisrv) &&
+                    gobj_in_this_state(clisrv, ST_DISCONNECTED)
+                ) {
+                    asked++;
+                    if(gobj_send_event(clisrv, EV_ACCEPT_AGAIN, 0, gobj) < 0) {
+                        not_started = TRUE; // logged, or the ERROR of accept_failed() stands
+                    }
+                }
+            }
+            child = gobj_next_child(child);
+        }
+        if(asked == 0) {
+            not_started = TRUE;
+        }
+    }
+
     if(not_started) {
         accept_again_later(gobj);
+    }
+}
+
+/***************************************************************************
+ *  A connection was accepted by an accept of this server, or by a clisrv
+ *  asked at the last retry (accept_again()). While the timer still runs
+ *  for an accept that failed (use_dups, or the clisrvs of the new method:
+ *  another one can take a connection meanwhile) it is not accepting again
+ *  yet.
+ ***************************************************************************/
+PRIVATE void accept_recovered(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->accept_down && !priv->accept_retry_armed) {
+        priv->accept_down = FALSE;
+        priv->accept_backoff_msec = 0;
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",          "%s", "Accepting again after a failed accept",
+            "url",          "%s", priv->url,
+            NULL
+        );
     }
 }
 
@@ -1439,7 +1505,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
 
         if(priv->yev_server_accept == yev_event) {
             if(failed) {
-                accept_failed(gobj, yev_event);
+                accept_failed(gobj, -yev_get_result(yev_event));
                 return 0;
             }
             yev_destroy_event(yev_event);
@@ -1450,7 +1516,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
             if(priv->yev_dups && dup_idx > 0 && dup_idx <= priv->use_dups &&
                     yev_event == priv->yev_dups[dup_idx]) {
                 if(failed) {
-                    accept_failed(gobj, yev_event);
+                    accept_failed(gobj, -yev_get_result(yev_event));
                     return 0;
                 }
                 yev_destroy_event(yev_event);
@@ -1499,21 +1565,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
 
     set_cloexec(fd_clisrv);
 
-    /*
-     *  With use_dups another accept can take a connection while the one
-     *  that failed still waits for its retry: not accepting again yet.
-     */
-    if(priv->accept_down && !priv->accept_retry_armed) {
-        priv->accept_down = FALSE;
-        priv->accept_backoff_msec = 0;
-        gobj_log_info(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
-            "msg",          "%s", "Accepting again after a failed accept",
-            "url",          "%s", priv->url,
-            NULL
-        );
-    }
+    accept_recovered(gobj);
 
     /*
      *  The yuno's ip lists, before anything is spent on the peer.
@@ -1922,6 +1974,31 @@ PRIVATE int ac_clisrv_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 }
 
 /***************************************************************************
+ *  The accept of a clisrv of this server (new method) failed by itself:
+ *  the clisrv keeps its accept, stopped, and the server says it and starts
+ *  it again later (accept_failed()).
+ ***************************************************************************/
+PRIVATE int ac_accept_failed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    accept_failed(gobj, (int)kw_get_int(gobj, kw, "errno", 0, KW_REQUIRED));
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  A clisrv asked to start its accept again (accept_again()) took a
+ *  connection, its first since
+ ***************************************************************************/
+PRIVATE int ac_accept_recovered(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    accept_recovered(gobj);
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The stop that a start waited for ended: listen. A stop that came after
  *  that start took it back (start_pending cleared), and a start after it
  *  listened by itself: then there is nothing to do.
@@ -2034,6 +2111,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_STOPPED,            ac_clisrv_stopped,       0},
         {EV_LISTEN_AGAIN,       ac_listen_again,         0},
         {EV_TIMEOUT,            ac_listen_retry,         0},
+        {EV_ACCEPT_FAILED,      ac_accept_failed,        0},
+        {EV_ACCEPT_RECOVERED,   ac_accept_recovered,     0},
         {0,0,0}
     };
 
@@ -2048,6 +2127,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_STOPPED,        0},
         {EV_LISTEN_AGAIN,   0},
         {EV_TIMEOUT,        0},
+        {EV_ACCEPT_FAILED,  0},
+        {EV_ACCEPT_RECOVERED, 0},
         {0, 0}
     };
 

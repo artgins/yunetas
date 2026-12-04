@@ -161,6 +161,28 @@
     write in flight) gets it canceled at the destroy, and the loop frees it
     with no callback. Up to 7.29.3 the write events were not kept, and their
     completion ran on the freed gobj.
+
+    An accept that fails. A clisrv of the new method holds an accept of its
+    own on the socket of its C_TCP_S (yev_dup2_accept_event()), started at
+    its start and again at the end of each connection. One that fails by
+    itself, with no stop asked -- the process or the system is out of files
+    (EMFILE, ENFILE) or of memory (ENOBUFS, ENOMEM) -- is left stopped by
+    the loop, and the connection it failed for stays in the backlog of the
+    server. The clisrv stays as it was, running in ST_DISCONNECTED, and
+    tells its server (`tcp_s`) with EV_ACCEPT_FAILED: the port, what is
+    said of it and the wait of its retries are the server's, one for all
+    its clisrvs (each connection that comes while no file is free fails
+    the accept of one more of them). The server sends EV_ACCEPT_AGAIN at
+    each timeout of its timer to every clisrv of its own that waits for a
+    connection: the one whose accept is stopped starts it again, and each
+    of them tells the server of the next connection it takes with
+    EV_ACCEPT_RECOVERED. Each of them, and not only the one that failed:
+    an accept started again waits behind the accepts of the others, so
+    the first connection after a retry, which proves the port accepts
+    again, is taken by another clisrv. The three are sent, never
+    published: the hosts above see nothing, as they see nothing of an
+    accept that waits. Up to 7.33.0 the failure was only traced, and
+    nothing started the accept again: the channel never accepted again.
  */
 
 /***************************************************************
@@ -187,6 +209,7 @@
  *              Prototypes
  ***************************************************************/
 PRIVATE void try_to_stop_yevents(hgobj gobj); // IDEMPOTENT
+PRIVATE void tell_accept_failed(hgobj gobj, int err);
 PRIVATE void bound_the_write_in_flight(hgobj gobj);
 PRIVATE void log_closing_drops(hgobj gobj);
 PRIVATE void set_connected(hgobj gobj, int fd);
@@ -303,6 +326,7 @@ typedef struct _PRIVATE_DATA {
     yev_event_h yev_connect; // Used if not __clisrv__ (pure tcp client)
     yev_event_h yev_reading;
     yev_event_h yev_accept;
+    BOOL tell_accept;               // its server waits to know of its next accept (an accept failed): until it accepts, or a start
     int fd_clisrv;
     int fd_listen;
     json_int_t timeout_inactivity;
@@ -494,6 +518,7 @@ PRIVATE int mt_start(hgobj gobj)
              */
             if(priv->fd_listen > 0) {
                 EXEC_AND_RESET(yev_destroy_event, priv->yev_accept)   // of the last start, stopped
+                priv->tell_accept = FALSE;
                 priv->yev_accept = yev_dup2_accept_event(
                     yuno_event_loop(),
                     yev_callback, // if return -1 the loop in yev_loop_run will break;
@@ -2089,6 +2114,36 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
 }
 
 /***************************************************************************
+ *  The accept of a running clisrv (new method) failed by itself: nothing
+ *  is stopped (there is no connection), and its server is told, which
+ *  says it and starts the accept again later (ac_accept_again()). See "An
+ *  accept that fails" in the header.
+ *
+ *  With no server to tell (it was destroyed, and its socket closed with
+ *  it) nobody will start this accept again: said here.
+ ***************************************************************************/
+PRIVATE void tell_accept_failed(hgobj gobj, int err)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj tcp_s = (hgobj)gobj_read_pointer_attr(gobj, "tcp_s");
+    if(!tcp_s) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Accept failed, and no C_TCP_S to try it again",
+            "errno",        "%d", err,
+            "strerror",     "%s", strerror(err),
+            NULL
+        );
+        return;
+    }
+
+    priv->tell_accept = TRUE;
+    gobj_send_event(tcp_s, EV_ACCEPT_FAILED, json_pack("{s:i}", "errno", err), gobj);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 // PRIVATE int send_clear_data(hytls ytls, hsskt sskt, gbuffer_t *gbuf)
@@ -2556,6 +2611,14 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                         priv->fd_clisrv = -1;
                     }
                     priv->fd_clisrv = yev_get_result(yev_event);
+                    if(priv->tell_accept) {
+                        // before the connection: its host may destroy the gobj in EV_CONNECTED
+                        priv->tell_accept = FALSE;
+                        hgobj tcp_s = (hgobj)gobj_read_pointer_attr(gobj, "tcp_s");
+                        if(tcp_s && gobj_is_running(gobj)) {
+                            gobj_send_event(tcp_s, EV_ACCEPT_RECOVERED, 0, gobj);
+                        }
+                    }
                     set_connected(gobj, priv->fd_clisrv);
                 } else {
                     /*
@@ -2577,7 +2640,20 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                             NULL
                         );
                     }
-                    try_to_stop_yevents(gobj);
+
+                    /*
+                     *  A stop of this gobj clears its running flag before
+                     *  its accept ends, and a loop that ends cancels it
+                     *  (ECANCELED): an accept that ends any other way
+                     *  failed by itself (see "An accept that fails" in
+                     *  the header).
+                     */
+                    if(gobj_is_running(gobj) && gobj_in_this_state(gobj, ST_DISCONNECTED) &&
+                            yev_get_result(yev_event) != -ECANCELED) {
+                        tell_accept_failed(gobj, -yev_get_result(yev_event));
+                    } else {
+                        try_to_stop_yevents(gobj);
+                    }
                 }
             }
             break;
@@ -3055,6 +3131,33 @@ PRIVATE int ac_tx_data_queued(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 }
 
 /***************************************************************************
+ *  Its C_TCP_S starts again the accepts that failed (tell_accept_failed()):
+ *  sent to every clisrv of the server waiting for a connection. The one
+ *  whose accept is stopped starts it, and all of them tell the server of
+ *  their next accept: the first connection after a retry goes to the
+ *  accept that waited longest, not to the one started again. -1: not
+ *  started (logged by yev_start_event(), or it submitted nothing because
+ *  the number is not a socket any more), and the server tries again later.
+ ***************************************************************************/
+PRIVATE int ac_accept_again(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    if(priv->yev_accept && gobj_is_running(gobj)) {
+        priv->tell_accept = TRUE;
+        if(yev_event_is_stopped(priv->yev_accept)) {
+            if(yev_start_event(priv->yev_accept) < 0 || yev_event_is_stopped(priv->yev_accept)) {
+                ret = -1;   // Error already logged, or the ERROR of the server stands
+            }
+        }
+    }
+
+    KW_DECREF(kw)
+    return ret;
+}
+
+/***************************************************************************
  *  Called when a trace level is enabled at runtime (e.g. via agent command).
  *  Propagate the TLS trace flag to the active secure filter if present.
  ***************************************************************************/
@@ -3116,6 +3219,9 @@ GOBJ_DEFINE_GCLASS(C_TCP);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_ACCEPT_FAILED);
+GOBJ_DEFINE_EVENT(EV_ACCEPT_AGAIN);
+GOBJ_DEFINE_EVENT(EV_ACCEPT_RECOVERED);
 
 /***************************************************************************
  *
@@ -3142,6 +3248,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,                ac_connect,                 ST_WAIT_CONNECTED},
         {EV_TX_DATA,                ac_tx_data_disconnected,    0},
         {EV_TX_READY,               ac_tx_ready_posted,         0},
+        {EV_ACCEPT_AGAIN,           ac_accept_again,            0},
         {0,0,0}
     };
 
@@ -3205,6 +3312,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_STOPPED,            EVF_OUTPUT_EVENT},
         {EV_TIMEOUT,            0},
         {EV_DROP,               0},
+        {EV_ACCEPT_AGAIN,       0},
         {0, 0}
     };
 
