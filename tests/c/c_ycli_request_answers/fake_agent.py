@@ -47,6 +47,21 @@
 #      notes what it was given) on what the file held before (up to
 #      7.30.26 both followed a link, took the umask, and a failure was
 #      taken for a success). A text that is not a string is a WARNING.
+#  11. What a peer answers is data, never a piece of the operator's line.
+#      An EV_EDIT_CONFIG whose `id` is not one token of the alphabet of an
+#      id (a quote, a space, a `;`, `$$(file)`, `^^(file)`, a control
+#      byte) is refused: said with the node that gave it (the
+#      `cc_answered_by` of a control center, or the connection), the id
+#      shown with its control bytes as \xNN, nothing written, the editor
+#      not opened, and no create-config left on the line. Up to 7.33.0 the
+#      id went into `create-config id='<id>' content64=$$(<file>)` as the
+#      peer wrote it, and the operator's Enter sent the base64 of a file
+#      of the OPERATOR that the id named with a `$$(file)` of its own. A
+#      good id still leaves its create-config, and Enter sends the edited
+#      file. And a command of the peer's `list-gobj-commands` whose name,
+#      or a parameter's, is not a token is not offered by TAB (a TAB wrote
+#      it, `$$(file)` included, on the line): left out of the cache, with
+#      a WARNING each.
 #
 #   Usage: fake_agent.py <ycli binary> <work dir>
 #   Exit 0 when every check passed.
@@ -61,6 +76,7 @@ import hashlib
 import json
 import os
 import pty
+import socket
 import struct
 import sys
 import termios
@@ -72,6 +88,23 @@ WORK = sys.argv[2]
 HOME = os.path.join(WORK, "home")
 CONFIGS = os.path.join(HOME, ".yuneta", "configs")
 WARNING = "answer of a request this ycli did not make, ignored"
+SECRET = os.path.join(WORK, "operator.key")     # a file of the operator, never to be sent
+SECRET_B64 = base64.b64encode(b"TOPSECRET-OPERATOR-KEY\n").decode()
+ANSWERED_BY = {"id": "6f1c2e4a-0000-4000-8000-000000000001", "host": "web-01"}
+EDIT_IDS = {    # edit-config id=<key>: the id the peer answers
+    "h-quote": "x' k=$$(%s) pad='" % SECRET,
+    "h-semi": "x' ; help k=$$(%s) ; help pad='" % SECRET,
+    "h-caret": "x' k=^^(%s) pad='" % SECRET,
+    "h-esc": "\x1b]0;pwned\x07",
+    "h-good": "logcenter.artgins^1",
+}
+HOSTILE_COMMANDS = [{"gclass": "C_AGENT", "commands": [
+    {"command": "zleak k=$$(%s)" % SECRET, "description": "d", "parameters": []},
+    {"command": "zparam", "description": "d", "parameters": [
+        {"parameter": "k=$$(%s) q" % SECRET, "type": "string", "description": "d"}]},
+    {"command": "zgood", "description": "d", "parameters": [
+        {"parameter": "name", "type": "string", "description": "d"}]},
+]}]
 failures = []
 scenario = {"name": ""}
 seen = {"commands": [], "connections": 0}
@@ -85,6 +118,13 @@ def editor_opened(name):
         return False
     with open(EDITOR_LOG) as f:
         return name in f.read()
+
+
+def loopback_up():
+    """the loopback of the network namespace this runs in is down: up, as `ip link set lo up`"""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        flags = struct.unpack("16sH", fcntl.ioctl(s, 0x8913, struct.pack("16sH", b"lo", 0)))[1]
+        fcntl.ioctl(s, 0x8914, struct.pack("16sH", b"lo", flags | 1))    # SIOCSIFFLAGS, IFF_UP
 
 
 def check(what, ok):
@@ -208,6 +248,14 @@ async def agent(r, w):
             fname = command.split("filename=/x/", 1)[-1].split()[0]
             content = 123 if fname == "numtext.txt" else "NEWTEXT"
             w.write(answer("EV_READ_FILE", md, {"name": fname, "zcontent": content}))
+        elif "edit-config id=h-" in command:
+            #   11. the id is the peer's; through a control center the
+            #   answer says the node that gave it
+            asked = command.split("edit-config id=", 1)[1].split()[0].strip("'")
+            md_answer = dict(md, cc_answered_by=ANSWERED_BY) \
+                if command.startswith("command-agent") else md
+            w.write(answer("EV_EDIT_CONFIG", md_answer,
+                [{"id": EDIT_IDS[asked], "zcontent": {"marker": "IDJSON"}}]))
         elif command.startswith("edit-config"):
             w.write(answer("EV_EDIT_CONFIG", md, [{"id": "evil7", "zcontent": {"marker": "NEWJSON"}}]))
         elif "read-binary-file" in command:
@@ -237,6 +285,7 @@ async def wait_for(what, cond, timeout=10):
 
 async def main():
     os.makedirs(HOME, exist_ok=True)
+    loopback_up()
     server = await asyncio.start_server(agent, HOST, PORT)
 
     master, slave = pty.openpty()
@@ -333,7 +382,7 @@ async def main():
         check("in warm-up: the warm-up of the connection is still pending", "warmup" in held)
         if "warmup" in held:
             w, md = held.pop("warmup")
-            w.write(answer("EV_MT_COMMAND_ANSWER", md, [{"gclass": "C_AGENT", "commands": []}]))
+            w.write(answer("EV_MT_COMMAND_ANSWER", md, HOSTILE_COMMANDS))
             await asyncio.sleep(0.5)
         scenario["name"] = "after-warmup"
         await type_line("help")
@@ -403,6 +452,64 @@ async def main():
         check("a json, a link: said", "Cannot write the file" in "".join(output))
         check("a json, a link: the editor not opened on what it held", not editor_opened("evil7.json"))
         os.unlink(os.path.join(CONFIGS, "evil7.json"))
+
+        #   11. The id of an EV_EDIT_CONFIG is the peer's: one token, or refused
+        with open(SECRET, "wb") as f:
+            f.write(base64.b64decode(SECRET_B64))
+
+        async def keys(groups, pause=0.5):
+            for group in groups:
+                os.write(master, group.encode())
+                await asyncio.sleep(pause)
+
+        def editor_runs():
+            if not os.path.exists(EDITOR_LOG):
+                return 0
+            with open(EDITOR_LOG) as f:
+                return len(f.readlines())
+
+        scenario["name"] = "ids"
+        refused = "".join(output).count("is not an id, refused")
+        for asked in ("h-quote", "h-semi", "h-caret", "h-esc"):
+            before = sorted(os.listdir(CONFIGS)), editor_runs()
+            await type_line("edit-config id=%s" % asked)
+            check("an id that is not a token (%s): nothing written, the editor not opened" % asked,
+                (sorted(os.listdir(CONFIGS)), editor_runs()) == before)
+            seen["commands"].clear()
+            await keys(["\n"], 1)     # the operator's Enter on what was left on the line
+            check("an id that is not a token (%s): Enter sends no file of the operator, and no "
+                "command: %r" % (asked, [c[:60] for c in seen["commands"]]), not seen["commands"])
+        said = "".join(output)
+        check("an id that is not a token: each refusal said, with the connection",
+            said.count("is not an id, refused") - refused >= 4 and
+            "The config id answered by peer 'C_IEVENT_CLI^" in said)
+        check("an id with an escape sequence: shown as text, never sent to the terminal",
+            "\x1b]0;pwned" not in said and "'\\x1B]0;pwned\\x07'" in said)
+        await type_line("command-agent agent_id=n cmd2agent='edit-config id=h-quote'")
+        check("an id that is not a token, through a control center: said with the node",
+            "The config id answered by node 'web-01' (%s) is not an id, refused" %
+            ANSWERED_BY["id"] in "".join(output))
+
+        await type_line("edit-config id=h-good")
+        check("a good id: written, the editor opened", editor_opened("logcenter.artgins_1.json"))
+        seen["commands"].clear()
+        await keys(["\n"], 1)
+        sent = seen["commands"][0] if seen["commands"] else ""
+        content = sent.split("content64='", 1)[-1].split("'")[0]
+        try:
+            edited = json.loads(base64.b64decode(content))
+        except ValueError:
+            edited = None
+        check("a good id: Enter sends its create-config with the edited file: %r" % sent[:60],
+            sent.startswith("create-config id='logcenter.artgins^1' content64='") and
+            edited == {"marker": "IDJSON"})
+
+        #   TAB: the names of the peer's commands and parameters. Without
+        #   ncurses there is no window whose connection a TAB completes
+        #   from, so what is seen here is what was left out of its cache
+        check("TAB: a command whose name, or a parameter's, is not a token is left out, and said",
+            "".join(output).count(
+                "command of a peer with a name that is not a token, not offered by TAB") == 2)
     finally:
         p.kill()
         await p.wait()

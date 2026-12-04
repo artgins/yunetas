@@ -75,14 +75,36 @@ a `create-config` on its line). It must do so only for a request it made:
     that is not a string is a WARNING, nothing written. Up to 7.30.26 both
     followed the link, took the umask, and printed what they wrote through
     it.
+13. What a peer answers is data, never a piece of the operator's line,
+    where `$$(file)` is replaced by the base64 of that LOCAL file. The peer
+    answers `edit-config id=h-<case>` with an id of its own: `x'
+    k=$$(<work>/operator.key) pad='`, the same with `;` and commands of its
+    own, with `^^(...)`, `a b`, an escape sequence (`ESC ] 0 ; pwned BEL`),
+    a newline, 256 bytes. Each is refused: *"ERROR -1: the config id
+    answered by peer 'ws://127.0.0.1:1991' is not an id, refused: '...'"*
+    (through a control center, *"by node 'web-01' (<uuid>)"*, from the
+    `cc_answered_by` of the answer), the id shown with its control bytes as
+    `\xNN` and cut, a WARNING, nothing written, the editor not opened, exit
+    code not 0. Interactive, the operator's Enter after it sends nothing.
+    Up to 7.33.0 the line held `create-config id='x'
+    k=$$(<work>/operator.key) pad='' content64=$$(...)`, and Enter sent the
+    base64 of `operator.key` to the peer (with `;`, three commands). The id
+    `logcenter.artgins^1` still leaves its `create-config`, and Enter sends
+    it with the edited file; not interactive, it logs no *"hgobj dst NULL"*.
+    And the peer's `list-gobj-commands` holds a command named `zleak
+    k=$$(<work>/operator.key)` and a parameter named the same way: `zle`
+    TAB Enter and `zparam ` TAB Enter send no file (up to 7.33.0 both did),
+    while `zgo` TAB ` ` TAB `x` Enter sends `zgood name=x`.
 
 Mutants killed: no undo of a request refused after "Command sent to 1
 nodes" (10), the command ended before the file was written (9), the peer's
 base64 read with the ERROR decoder (11), no `O_NOFOLLOW` (7, 9, 12), the
-editor opened after a failed write (12).
+editor opened after a failed write (12), the id of the answer not checked
+(13), a command of the peer cached whatever its names (13).
 
-Skipped (exit 77) without the ycommand binary, unprivileged namespaces or
-`ip`.
+Skipped (exit 77) without the ycommand binary or unprivileged namespaces.
+The peer brings the loopback of its namespace up itself (up to 7.33.0 the
+test needed `ip`, and was skipped without it).
 
 ## Run
 

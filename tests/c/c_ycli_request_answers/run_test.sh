@@ -29,7 +29,6 @@ skip() {
     exit 77
 }
 [ -x "$YCLI" ] || skip "no ycli binary at '$YCLI' (built by yunetas build)"
-command -v ip >/dev/null || skip "no 'ip' command to bring up the loopback of the sandbox"
 unshare -rmn true 2>/dev/null || skip "unprivileged namespaces not allowed here"
 
 #
@@ -42,7 +41,6 @@ printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
 printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
 
 timeout 100 unshare -rmn bash -c "
-    ip link set lo up || exit 1
     mount --bind '$WORK/passwd' /etc/passwd || exit 1
     mount --bind '$WORK/group' /etc/group || exit 1
     python3 -u -I '$WORK/fake_agent.py' '$YCLI' '$WORK'

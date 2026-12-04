@@ -279,6 +279,47 @@ client does, and tells its host nothing until one opens.
   # -> ERROR "Cannot write the file", ~/notes.json untouched, no editor,
   #    "ERROR -1: File NOT saved in '.../my_yuno.json'"
   ```
+- **What a peer answers is never a piece of your line** — `$$(file)` (or
+  `^^(file)`) on a line is replaced by the base64 of that LOCAL file, a
+  quote, a space and a `;` are syntax, and two things write on your line
+  text that comes from the peer: `edit-config`, which after the editor
+  leaves the line that installs what you edited, and the TAB completion,
+  which writes the names of the commands and parameters the peer listed.
+  Both take from the peer only ONE token.
+
+  The id of an `edit-config` / `edit-yuno-config` answer must be made of
+  ASCII letters and digits and `._-^@:+`, `NAME_MAX` (255) bytes at most,
+  with no `^^`:
+
+  ```text
+  yuneta_agent> edit-config id=logcenter.artgins
+  (the editor, on ~/.yuneta/configs/logcenter.artgins.json)
+  yuneta_agent> create-config id='logcenter.artgins' content64=$$(/home/op/.yuneta/configs/logcenter.artgins.json)
+  ```
+
+  Another id is refused: nothing is written, the editor is not opened, no
+  line is left, and the exit code of a non-interactive ycommand is not 0.
+  The ERROR names who gave the answer (the node, when a control center
+  relayed it, else the url) and shows the id with its control bytes as
+  `\xNN`, with a WARNING in the log (*"config id of a peer's answer that is
+  not an id, refused"*):
+
+  ```text
+  ERROR -1: the config id answered by node 'web-01' (6f1c2e4a-...) is not an id, refused: 'x' k=$$(/home/op/.ssh/id_ed25519) pad=''
+  ERROR -1: the config id answered by peer 'ws://127.0.0.1:1991' is not an id, refused: '\x1B]0;title\x07'
+  ```
+
+  Up to 7.33.0 the id went into the line as the peer wrote it: the first
+  id above left `create-config id='x' k=$$(/home/op/.ssh/id_ed25519) pad=''
+  content64=$$(...)`, and Enter sent that key of the operator to the node
+  (with a `;` in it, commands of its own too). A configuration whose id has
+  another character cannot be edited this way: read it with `view-config`
+  and install it with a `create-config` you type.
+
+  A command of the peer's list (`list-gobj-commands`) whose name, or the
+  name of one of its parameters, is not a token of letters, digits, `_` and
+  `-` is not offered by TAB (WARNING *"command of a peer with a name that
+  is not a token, not offered by TAB"*). (Same in `ycli`.)
 
 ## See also
 
