@@ -443,6 +443,17 @@ KW_DECREF(copy)     // releases the copy's reference of gbuf
 KW_DECREF(kw)       // and kw its own
 ```
 
+A string is copied as it is, with its bytes and its length, as `json_deep_copy()` copies it: a NUL inside it is kept (a frame of a peer is decoded with `JSON_ALLOW_NUL`), and so is a text or a key made with a `_nocheck` function of jansson that is not UTF-8. Up to 7.33.0 each string was copied with `json_string(json_string_value())`: the copy of a text with a NUL ended at the NUL, and a text or a key that is not UTF-8 was left out of the copy with nothing said (in a list, the items after it moved down one place). [`kw_filter_private()`](#kw_filter_private) and [`kw_filter_metadata()`](#kw_filter_metadata) copy the same way.
+
+```C
+json_t *kw = json_pack("{s:o}", "payload", json_stringn("a\0b", 3));
+json_t *copy = kw_duplicate(gobj, kw);
+json_string_length(json_object_get(copy, "payload"));   // 3 (1 up to 7.33.0)
+json_equal(copy, kw);                                    // 1
+KW_DECREF(copy)
+KW_DECREF(kw)
+```
+
 ---
 
 (kw_twin)=

@@ -289,6 +289,12 @@ PRIVATE BOOL stop_destroys_it(gobj_t *gobj);
 PRIVATE json_t *find_authzs(hgobj gobj, const char *authz, BOOL verbose);
 PRIVATE json_t *gobj_hsdata(hgobj gobj); // Return is NOT YOURS
 PRIVATE json_t *gobj_hsdata2(hgobj gobj, const char *name, gobj_t **gobj_found); // Return is NOT YOURS
+PRIVATE json_t *gobj_hsdata3( // Return is NOT YOURS
+    hgobj gobj,
+    const char *name,
+    gobj_t **gobj_found,
+    json_t **jn_value
+);
 PRIVATE state_t *_find_state(gclass_t *gclass, gobj_state_t state_name);
 PRIVATE int _register_service(gobj_t *gobj);
 PRIVATE int _deregister_service(gobj_t *gobj);
@@ -3996,10 +4002,10 @@ PUBLIC json_t *gobj_read_attr( // Return is NOT yours!
 ) {
     gobj_t *gobj = gobj_;
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_value = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_value);
     if(hs) {
         // TODO must be a item2json, to call mt_reading
-        json_t *jn_value = json_object_get(hs, name);
         return jn_value;
     }
 
@@ -4544,6 +4550,28 @@ PUBLIC int gobj_write_user_data(
  ***************************************************************************/
 PRIVATE json_t *gobj_hsdata2(hgobj gobj_, const char *name, gobj_t **gobj_found)
 {
+    return gobj_hsdata3(gobj_, name, gobj_found, NULL);
+}
+
+/***************************************************************************
+ *  ATTR: Get hsdata of inherited attribute, and the value it holds there
+ *  (NULL if it holds none).
+ *
+ *  The owner of an attribute is the first gobj of the chain of bottoms
+ *  whose gclass declares it. Its hsdata is made from that table and is
+ *  written only under the names of the table (set_default(), json2item()
+ *  and the writers below, all in this file), so a name it holds is a name
+ *  of the table: the hsdata is asked first, and the table is walked only
+ *  for a name it does not hold. Up to 7.33.0 the table was walked always,
+ *  with a strcmp() per attribute, before the hsdata was asked for the
+ *  value: the 74 attributes of C_YUNO on every gobj_yuno_role().
+ ***************************************************************************/
+PRIVATE json_t *gobj_hsdata3(
+    hgobj gobj_,
+    const char *name,
+    gobj_t **gobj_found,
+    json_t **jn_value
+) {
     gobj_t *gobj = gobj_;
 
     if(!gobj) {
@@ -4556,13 +4584,18 @@ PRIVATE json_t *gobj_hsdata2(hgobj gobj_, const char *name, gobj_t **gobj_found)
         return 0;
     }
 
-    if(gobj_has_attr(gobj, name)) {
-        if(gobj_found) {
-            *gobj_found = gobj;
+    while(gobj) {
+        json_t *value = empty_string(name)? NULL : json_object_get(gobj->jn_attrs, name);
+        if(value || gobj_has_attr(gobj, name)) {
+            if(gobj_found) {
+                *gobj_found = gobj;
+            }
+            if(jn_value) {
+                *jn_value = value;
+            }
+            return gobj_hsdata(gobj);
         }
-        return gobj_hsdata(gobj);
-    } else if(gobj && gobj->bottom_gobj) {
-        return gobj_hsdata2(gobj->bottom_gobj, name, gobj_found);
+        gobj = gobj->bottom_gobj;
     }
     return NULL;
 }
@@ -4611,7 +4644,8 @@ PUBLIC const char *gobj_read_str_attr(hgobj gobj_, const char *name)
         return gobj_current_state(gobj);
     }
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4620,8 +4654,9 @@ PUBLIC const char *gobj_read_str_attr(hgobj gobj_, const char *name)
                     return v.v.s;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        const json_t *jn_value = json_object_get(hs, name);
+        const json_t *jn_value = jn_attr;
         return json_string_value(jn_value);
     }
 
@@ -4655,7 +4690,8 @@ PUBLIC BOOL gobj_read_bool_attr(hgobj gobj_, const char *name)
         }
     }
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4664,8 +4700,9 @@ PUBLIC BOOL gobj_read_bool_attr(hgobj gobj_, const char *name)
                     return v.v.b;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        const json_t *jn_value = json_object_get(hs, name);
+        const json_t *jn_value = jn_attr;
         return json_boolean_value(jn_value);
     }
 
@@ -4691,7 +4728,8 @@ PUBLIC json_int_t gobj_read_integer_attr(hgobj gobj_, const char *name)
         return gobj_trace_level(gobj);
     }
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4700,8 +4738,9 @@ PUBLIC json_int_t gobj_read_integer_attr(hgobj gobj_, const char *name)
                     return v.v.i;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        const json_t *jn_value = json_object_get(hs, name);
+        const json_t *jn_value = jn_attr;
         return json_integer_value(jn_value);
     }
 
@@ -4723,7 +4762,8 @@ PUBLIC double gobj_read_real_attr(hgobj gobj_, const char *name)
 {
     gobj_t *gobj = gobj_;
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4732,8 +4772,9 @@ PUBLIC double gobj_read_real_attr(hgobj gobj_, const char *name)
                     return v.v.f;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        const json_t *jn_value = json_object_get(hs, name);
+        const json_t *jn_value = jn_attr;
         return json_real_value(jn_value);
     }
 
@@ -4755,7 +4796,8 @@ PUBLIC json_t *gobj_read_json_attr(hgobj gobj_, const char *name) // WARNING ret
 {
     gobj_t *gobj = gobj_;
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4764,8 +4806,9 @@ PUBLIC json_t *gobj_read_json_attr(hgobj gobj_, const char *name) // WARNING ret
                     return v.v.j;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        json_t *jn_value = json_object_get(hs, name);
+        json_t *jn_value = jn_attr;
         return jn_value;
     }
 
@@ -4787,7 +4830,8 @@ PUBLIC void *gobj_read_pointer_attr(hgobj gobj_, const char *name)
 {
     gobj_t *gobj = gobj_;
 
-    json_t *hs = gobj_hsdata2(gobj, name, &gobj);
+    json_t *jn_attr = NULL;
+    json_t *hs = gobj_hsdata3(gobj, name, &gobj, &jn_attr);
     if(hs) {
         if(gobj->gclass->gmt->mt_reading) {
             if(!(gobj->obflag & obflag_destroyed)) {
@@ -4796,8 +4840,9 @@ PUBLIC void *gobj_read_pointer_attr(hgobj gobj_, const char *name)
                     return v.v.p;
                 }
             }
+            jn_attr = json_object_get(hs, name);    // the method may have written it
         }
-        const json_t *jn_value = json_object_get(hs, name);
+        const json_t *jn_value = jn_attr;
         return (void *)(uintptr_t)json_integer_value(jn_value);
     }
 
@@ -5088,28 +5133,29 @@ PUBLIC int gobj_write_pointer_attr(hgobj gobj_, const char *name, void *value)
 PRIVATE json_t *gobj_check_required_attrs(gobj_t *gobj)
 {
     json_t *hs = gobj_hsdata(gobj);
-    json_t *jn_required_attrs = json_array();
+    json_t *jn_required_attrs = NULL;   // made by the first one missing
 
     const sdata_desc_t *it = gobj->gclass->attrs_table;
     while(it->name) {
         if(it->flag & SDF_REQUIRED) {
             const json_t *jn_value = json_object_get(hs, it->name);
+            BOOL missing = FALSE;
             switch(it->type) {
                 case DTP_STRING:
                     if(empty_string(json_string_value(jn_value))) {
-                        json_array_append_new(jn_required_attrs, json_string(it->name));
+                        missing = TRUE;
                     }
                     break;
                 case DTP_LIST:
                 case DTP_DICT:
                 case DTP_JSON:
                     if(empty_json(jn_value)) {
-                        json_array_append_new(jn_required_attrs, json_string(it->name));
+                        missing = TRUE;
                     }
                     break;
                 case DTP_POINTER:
                     if(!json_integer_value(jn_value)) {
-                        json_array_append_new(jn_required_attrs, json_string(it->name));
+                        missing = TRUE;
                     }
                     break;
                 case DTP_BOOLEAN:
@@ -5117,11 +5163,14 @@ PRIVATE json_t *gobj_check_required_attrs(gobj_t *gobj)
                 case DTP_REAL:
                     break;
             }
+            if(missing) {
+                if(!jn_required_attrs) {
+                    jn_required_attrs = json_array();
+                }
+                json_array_append_new(jn_required_attrs, json_string(it->name));
+            }
         }
         it++;
-    }
-    if(json_array_size(jn_required_attrs)==0) {
-        JSON_DECREF(jn_required_attrs)
     }
     return jn_required_attrs;
 }
@@ -9905,6 +9954,17 @@ PRIVATE json_t *_subscription_match_kw(
  ***************************************************************************/
 PRIVATE void read_subs_match_kw(gobj_t *publisher, json_t *kw, subs_match_kw_t *match)
 {
+    if(json_is_object(kw) && json_object_size(kw) == 0) {
+        /*
+         *  An empty kw, the one of most subscriptions (and of every armed
+         *  C_TIMER), asks for nothing: the four reads below answer NULL
+         */
+        match->__config__ = NULL;
+        match->__global__ = NULL;
+        match->__local__ = NULL;
+        match->__filter__ = NULL;
+        return;
+    }
     match->__config__ = kw_get_dict(publisher, kw, "__config__", 0, 0);
     match->__global__ = kw_get_dict(publisher, kw, "__global__", 0, 0);
     match->__local__ = kw_get_dict(publisher, kw, "__local__", 0, 0);
@@ -10078,14 +10138,72 @@ PRIVATE int _get_subs_idx(
     json_t *dl_subs,
     json_t *subs // NOT owned
 ) {
-    size_t idx; json_t *subs_;
-    json_array_foreach(dl_subs, idx, subs_) {
-        if(subs_ == subs) {
-            return (int)idx;
+    /*
+     *  Walked from its two ends at once: the subscription withdrawn is very
+     *  often the last one made (a timer armed and disarmed for one frame),
+     *  or one of the oldest, and the list of a yuno with thousands of armed
+     *  timers is that long. A subscription is in a list once.
+     */
+    size_t head = 0;
+    size_t tail = json_array_size(dl_subs);
+    while(head < tail) {
+        tail--;
+        if(json_array_get(dl_subs, tail) == subs) {
+            return (int)tail;
+        }
+        if(head < tail) {
+            if(json_array_get(dl_subs, head) == subs) {
+                return (int)head;
+            }
+            head++;
         }
     }
 
     return -1;
+}
+
+/***************************************************************************
+ *  The subscriptions of `subscriber` to `publisher` that match, in the
+ *  order they were made.
+ *
+ *  A subscription is in two lists: the publisher's dl_subscriptions and the
+ *  subscriber's dl_subscribings. It is appended to both when it is made and
+ *  removed from both when it goes, so the subscriptions of one pair are the
+ *  same ones, in the same order, in the two lists: the shorter one is
+ *  walked. Up to 7.33.0 it was always the publisher's, and the yuno holds
+ *  one subscription per armed C_TIMER: arming a timer and disarming it
+ *  walked all of them, twice.
+ ***************************************************************************/
+PRIVATE json_t *_find_pair_subscriptions(
+    gobj_t *publisher,
+    gobj_event_t event,
+    gobj_event_t renamed_event, // NULL: any
+    json_t *kw, // owned
+    gobj_t *subscriber
+) {
+    if(json_array_size(subscriber->dl_subscribings) <
+            json_array_size(publisher->dl_subscriptions)) {
+        return _find_subscriptions(
+            subscriber->dl_subscribings,
+            NULL,
+            0,
+            publisher,
+            event,
+            renamed_event,
+            kw, // owned
+            subscriber
+        );
+    }
+    return _find_subscriptions(
+        publisher->dl_subscriptions,
+        publisher->subs_recs,
+        publisher->subs_recs_size,
+        publisher,
+        event,
+        renamed_event,
+        kw, // owned
+        subscriber
+    );
 }
 
 /***************************************************************************
@@ -10131,7 +10249,8 @@ PRIVATE int _delete_subscription(
     /*-------------------------------------------------*
      *  A subscription already removed is not informed
      *-------------------------------------------------*/
-    if(_get_subs_idx(publisher->dl_subscriptions, subs) < 0) {
+    int idx = _get_subs_idx(publisher->dl_subscriptions, subs);
+    if(idx < 0) {
         if(trace) {
             trace_machine(
                 "💜💜👎 unsubscribing event '%s': publisher %s, subscriber %s, ALREADY REMOVED",
@@ -10176,6 +10295,11 @@ PRIVATE int _delete_subscription(
                     publisher,
                     subs
                 );
+                /*
+                 *  The method may have withdrawn other subscriptions, or
+                 *  this one: its index is looked for again
+                 */
+                idx = _get_subs_idx(publisher->dl_subscriptions, subs);
             }
         }
     }
@@ -10184,7 +10308,6 @@ PRIVATE int _delete_subscription(
      *      Delete subscription
      *--------------------------------*/
     json_incref(subs);  // alive until its pointers are zeroed, below
-    int idx = _get_subs_idx(publisher->dl_subscriptions, subs);
     subs_rec_t *rec = NULL;
 
     if(idx >= 0) {
@@ -10344,10 +10467,7 @@ PUBLIC json_t *gobj_subscribe_event( // return not yours
      *------------------------------*/
     gobj_event_t renamed_event = NULL;
     json_t *kw_match = _subscription_match_kw(publisher, event, kw, &renamed_event);
-    json_t *dl_subs = _find_subscriptions(
-        publisher->dl_subscriptions,
-        publisher->subs_recs,
-        publisher->subs_recs_size,
+    json_t *dl_subs = _find_pair_subscriptions(
         publisher,
         event,
         renamed_event,
@@ -10626,10 +10746,7 @@ PUBLIC int gobj_unsubscribe_event(
      *-----------------------------*/
     gobj_event_t renamed_event = NULL;
     json_t *kw_match = _subscription_match_kw(publisher, event, kw, &renamed_event);
-    json_t *dl_subs = _find_subscriptions(
-        publisher->dl_subscriptions,
-        publisher->subs_recs,
-        publisher->subs_recs_size,
+    json_t *dl_subs = _find_pair_subscriptions(
         publisher,
         event,
         renamed_event,

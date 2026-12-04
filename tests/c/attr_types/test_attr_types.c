@@ -36,6 +36,13 @@
  *          included: "42" was 0, "true" false, "2.5" 0.0, and a list or a
  *          dict given as text was always refused; an integer to a real, a
  *          boolean to an integer, were refused.
+ *          Last, WHO holds an attribute read or written by name
+ *          (check_owner_of_attr()): the first gobj of the chain of bottoms
+ *          whose gclass declares it, so the attribute of a gobj hides the
+ *          one its bottom has under the same name, one only the bottom
+ *          declares is read and written there, a name nobody declares is 0
+ *          with a WARNING, and mt_reading() answers before the stored
+ *          value, also when it writes the attribute it is asked for.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -63,6 +70,7 @@
 
 #define REFUSED "Attribute value of the wrong type, not written"
 #define BAD_DEFAULT "default_value of the attribute does not read as its type, its zero used"
+#define NOT_FOUND "GClass Attribute NOT FOUND"
 
 #define SKIP_RETURN_CODE        77      // the same in CMakeLists.txt
 
@@ -75,6 +83,8 @@
  ***************************************************************/
 GOBJ_DEFINE_GCLASS(C_TEST_ATTR_TYPES);
 GOBJ_DEFINE_GCLASS(C_TEST_BAD_DEFAULTS);
+GOBJ_DEFINE_GCLASS(C_TEST_ATTR_TOP);
+GOBJ_DEFINE_GCLASS(C_TEST_ATTR_BOTTOM);
 
 typedef struct {
     hgobj   timer;
@@ -285,6 +295,56 @@ PRIVATE void check_bad_defaults(hgobj gobj)
     gobj_destroy(bad);
 }
 
+/*
+ *  Who holds an attribute: the first gobj of the chain of bottoms whose
+ *  gclass declares it
+ */
+PRIVATE void check_owner_of_attr(hgobj gobj)
+{
+    hgobj top = gobj_create_pure_child("top", C_TEST_ATTR_TOP, 0, gobj);
+    hgobj bottom = gobj_create_pure_child("bottom", C_TEST_ATTR_BOTTOM, 0, gobj);
+    if(!top || !bottom) {
+        check(FALSE, "a gobj and its bottom are created");
+        return;
+    }
+    gobj_set_bottom_gobj(top, bottom);
+
+    check(gobj_read_integer_attr(top, "count") == 5, "its own attribute hides the bottom's");
+    check(gobj_read_integer_attr(bottom, "count") == 9, "the bottom's of that name is another");
+    check(gobj_read_integer_attr(top, "deep") == 3, "an attribute of the bottom is read through");
+    check(strcmp(gobj_read_str_attr(top, "label"), "bottom") == 0, "a string of the bottom too");
+    check(json_integer_value(gobj_read_attr(top, "deep", 0)) == 3, "and with gobj_read_attr()");
+    check(!gobj_has_attr(top, "deep") && gobj_has_bottom_attr(top, "deep"),
+        "it is the bottom's, not its own");
+
+    check(gobj_write_integer_attr(top, "deep", 4) == 0 &&
+        gobj_read_integer_attr(bottom, "deep") == 4 &&
+        gobj_read_integer_attr(top, "deep") == 4,
+        "written through, it is written in the bottom");
+    check(gobj_write_integer_attr(top, "count", 6) == 0 &&
+        gobj_read_integer_attr(top, "count") == 6 &&
+        gobj_read_integer_attr(bottom, "count") == 9,
+        "its own attribute written, the bottom's of that name stays");
+
+    check(gobj_read_integer_attr(top, "live") == 99 &&
+        json_integer_value(gobj_read_attr(top, "live", 0)) == 0,
+        "mt_reading() answers before the stored value");
+    check(gobj_read_integer_attr(top, "refreshed") == 7 &&
+        gobj_read_integer_attr(top, "refreshed") == 7,
+        "mt_reading() writes the attribute it is asked for: the new value is read");
+    check(strcmp(gobj_read_str_attr(top, "renewed"), "new text") == 0,
+        "and so a string, the old one freed");
+
+    /*
+     *  One WARNING (the FIFO of set_expected_results())
+     */
+    check(gobj_read_integer_attr(top, "nobody") == 0, "an attribute nobody declares is 0");
+
+    gobj_set_bottom_gobj(top, 0);
+    gobj_destroy(top);
+    gobj_destroy(bottom);
+}
+
 PRIVATE void run_checks(hgobj gobj)
 {
     check_parity_table();
@@ -340,6 +400,7 @@ PRIVATE void run_checks(hgobj gobj)
         "a dict cut short: refused");
 
     check_bad_defaults(gobj);
+    check_owner_of_attr(gobj);
 
     check(secret_seen == 0, "no value of a secret in the log");
 }
@@ -465,6 +526,88 @@ PRIVATE int register_c_test_bad_defaults(void)
     return gc ? 0 : -1;     // Error already logged
 }
 
+PRIVATE sdata_desc_t top_table[] = {
+/*-ATTR-type------------name----------------flag--------------------default-description---------- */
+SDATA (DTP_INTEGER,     "count",            SDF_WR,                 "5",    "Declared by the bottom too"),
+SDATA (DTP_INTEGER,     "live",             SDF_RD,                 "0",    "Answered by mt_reading()"),
+SDATA (DTP_INTEGER,     "refreshed",        SDF_RD,                 "1",    "Written by mt_reading()"),
+SDATA (DTP_STRING,      "renewed",          SDF_RD,                 "old",  "Written by mt_reading()"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t bottom_table[] = {
+/*-ATTR-type------------name----------------flag--------------------default-description---------- */
+SDATA (DTP_STRING,      "label",            SDF_RD,                 "bottom", "Only the bottom's"),
+SDATA (DTP_INTEGER,     "count",            SDF_WR,                 "9",    "Declared by the top too"),
+SDATA (DTP_INTEGER,     "deep",             SDF_WR,                 "3",    "Only the bottom's"),
+SDATA_END()
+};
+
+PRIVATE SData_Value_t mt_reading_top(hgobj gobj, const char *name)
+{
+    SData_Value_t v = {0,{0}};
+    if(strcmp(name, "live")==0) {
+        v.found = 1;
+        v.v.i = 99;
+    } else if(strcmp(name, "refreshed")==0) {
+        gobj_write_integer_attr(gobj, "refreshed", 7);
+    } else if(strcmp(name, "renewed")==0) {
+        gobj_write_str_attr(gobj, "renewed", "new text");
+    }
+    return v;
+}
+
+PRIVATE int register_c_test_attr_owner(void)
+{
+    static const GMETHODS gmt_top = {
+        .mt_reading = mt_reading_top,
+    };
+    static const GMETHODS gmt_bottom = {
+        .mt_create = 0,
+    };
+
+    event_type_t event_types[] = {
+        {0, 0}
+    };
+
+    ev_action_t st_idle[] = {
+        {0, 0, 0}
+    };
+
+    states_t states[] = {
+        {ST_IDLE,   st_idle},
+        {0, 0}
+    };
+
+    hgclass gc_top = gclass_create(
+        C_TEST_ATTR_TOP,
+        event_types,
+        states,
+        &gmt_top,
+        0,                          // lmt
+        top_table,
+        0,                          // priv_size
+        0,                          // authz_table
+        0,                          // command_table
+        0,                          // s_user_trace_level
+        0                           // gclass_flag
+    );
+    hgclass gc_bottom = gclass_create(
+        C_TEST_ATTR_BOTTOM,
+        event_types,
+        states,
+        &gmt_bottom,
+        0,                          // lmt
+        bottom_table,
+        0,                          // priv_size
+        0,                          // authz_table
+        0,                          // command_table
+        0,                          // s_user_trace_level
+        0                           // gclass_flag
+    );
+    return (gc_top && gc_bottom) ? 0 : -1;     // Error already logged
+}
+
 PRIVATE int register_c_test_attr_types(void)
 {
     static const GMETHODS gmt = {
@@ -520,6 +663,7 @@ PRIVATE int register_yuno_and_more(void)
 {
     int ret = register_c_test_attr_types();
     ret += register_c_test_bad_defaults();
+    ret += register_c_test_attr_owner();
 
     /*
      *  Each refusal is an ERROR naming the attribute; the value as a log
@@ -533,6 +677,7 @@ PRIVATE int register_yuno_and_more(void)
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s}, "
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, "
             "{s:s, s:s, s:s, s:s}, {s:s, s:s, s:s, s:s}, "
+            "{s:s, s:s, s:s}, "
             "{s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Starting yuno",
             "msg", REFUSED, "attr", "cfg_bad", "value", "12abc", "__priority__", "ERROR",
@@ -554,6 +699,7 @@ PRIVATE int register_yuno_and_more(void)
             "msg", BAD_DEFAULT, "attr", "trailing", "value", "5 ", "__priority__", "ERROR",
             "msg", BAD_DEFAULT, "attr", "octal", "value", "0660", "__priority__", "ERROR",
             "msg", BAD_DEFAULT, "attr", "spaced_one", "value", " 1", "__priority__", "ERROR",
+            "msg", NOT_FOUND, "attr", "nobody", "__priority__", "WARNING",
             "msg", "attr types: checks ok",
             "msg", "Exit to die",
             "msg", "Pausing yuno",

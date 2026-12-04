@@ -45,7 +45,17 @@ Tests subscribe / unsubscribe / publish semantics of the GObj framework. Verifie
   new one: in that publication neither gets the event. In the next one the
   new one does. `EV_STATE_CHANGED`, published only when somebody can see
   it: a subscriber that declares it gets every change, and one with a
-  `__filter__` the changes the filter matches.
+  `__filter__` the changes the filter matches. The two lists of a
+  subscription (the publisher's and the subscriber's): a subscription and
+  its withdrawal look for the ones of the pair in the shorter of the two,
+  and for the one to remove from both ends of a list. With 40 subscribers:
+  they get an event in the order they subscribed, with the first, the last
+  and one of the middle withdrawn and subscribed again; a repeat replaces
+  the subscription of its own pair and no other; a plain kw withdraws the
+  two subscriptions of its pair (a plain one and one with a `__filter__`)
+  and no other; and the same with the lists the other way round (a
+  publisher with one subscription whose subscriber holds 41). Up to 7.33.0
+  the list walked was always the publisher's; the case is green with both.
 
 ## Run
 

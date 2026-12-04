@@ -608,7 +608,217 @@ static int test_match_simple_long_path_said_once(void)
     }
     json_decref(kw);
 
+    /*
+     *  The longest path that fits is matched, at the top level (where the
+     *  key is the path) and below it; one char more is not, and it was
+     *  already said.
+     */
+    char key[NAME_MAX + 1];
+    memset(key, 'k', sizeof(key));
+    key[NAME_MAX - 1] = 0;
+    kw = json_pack("{s:s, s:{s:s}}", key, "v", "a", key + 2, "w");
+    if(!kw_match_simple(kw, json_pack("{s:s}", key, "v"))) {
+        result += -1;
+    }
+    if(!kw_match_simple(kw, json_pack("{s:{s:s}}", "a", key + 2, "w"))) {
+        result += -1;
+    }
+    json_decref(kw);
+
+    key[NAME_MAX - 1] = 'k';
+    key[NAME_MAX] = 0;
+    kw = json_pack("{s:s, s:{s:s}}", key, "v", "a", key + 2, "w");
+    if(kw_match_simple(kw, json_pack("{s:s}", key, "v"))) {
+        result += -1;
+    }
+    if(kw_match_simple(kw, json_pack("{s:{s:s}}", "a", key + 2, "w"))) {
+        result += -1;
+    }
+    json_decref(kw);
+
     result += test_json(NULL);  // NULL: we want to check only the logs
+    return result;
+}
+
+/***************************************************************************
+ *  What kw_match_simple() reads a key of the filter as, and how it
+ *  compares a text: pinned when the matcher stopped copying each key and
+ *  each text (it runs per key of a filter and per record).
+ ***************************************************************************/
+static int test_match_simple_keys_and_texts(void)
+{
+    int result = 0;
+    static const struct {
+        const char *record;
+        const char *filter;
+        BOOL matched;
+    } cases[] = {
+        // a key is a path first, then a whole key
+        {"{'a': {'b': 'x'}}",               "{'a`b': 'x'}",         TRUE},
+        {"{'a': {'b': 'x'}}",               "{'a': {'b': 'x'}}",    TRUE},
+        {"{'a': {'b': {'c': 1}}}",          "{'a': {'b': {'c': 1}}}", TRUE},
+        {"{'a': {'b': {'c': 1}}}",          "{'a': {'b`c': 1}}",    TRUE},
+        {"{'a': {'b': 'x'}}",               "{'a`b': 'y'}",         FALSE},
+        {"{'a': {'b': 'x'}}",               "{'a': {'c': 'x'}}",    FALSE},
+        {"{'a`b': 'x'}",                    "{'a`b': 'x'}",         TRUE},
+        {"{'a`b': 'x', 'a': {'b': 'y'}}",   "{'a`b': 'y'}",         TRUE},
+        {"{'a`b': 'x', 'a': {'b': 'y'}}",   "{'a`b': 'x'}",         FALSE},
+        {"{'a.b': 'x'}",                    "{'a.b': 'x'}",         TRUE},
+        {"{'l': ['x', 'y']}",               "{'l`1': 'y'}",         TRUE},
+        // a key that is not there
+        {"{'a': 'x'}",                      "{'b': 'x'}",           FALSE},
+        {"{'a': 'x'}",                      "{'a': 'x', 'b': 'x'}", FALSE},
+        {"{'a': 'x'}",                      "{'b': ''}",            FALSE},
+        // a text against a text, a null and the others
+        {"{'a': 'x'}",                      "{'a': 'x'}",           TRUE},
+        {"{'a': 'x'}",                      "{'a': 'xx'}",          FALSE},
+        {"{'a': 'xx'}",                     "{'a': 'x'}",           FALSE},
+        {"{'a': ''}",                       "{'a': ''}",            TRUE},
+        {"{'a': null}",                     "{'a': null}",          TRUE},
+        {"{'a': null}",                     "{'a': ''}",            TRUE},
+        {"{'a': ''}",                       "{'a': null}",          TRUE},
+        {"{'a': 'x'}",                      "{'a': null}",          FALSE},
+        {"{'a': null}",                     "{'a': 'x'}",           FALSE},
+        {"{'a': '12'}",                     "{'a': 12}",            TRUE},
+        {"{'a': 12}",                       "{'a': '12'}",          TRUE},
+        {"{'a': '1.5'}",                    "{'a': 1.5}",           TRUE},
+        {"{'a': 'true'}",                   "{'a': true}",          FALSE},
+        {"{'a': '1'}",                      "{'a': true}",          TRUE},
+        {"{'a': null}",                     "{'a': 0}",             TRUE},
+        {"{'a': null}",                     "{'a': false}",         TRUE},
+        {"{'a': {'b': 1}}",                 "{'a': 'x'}",           FALSE},
+        {"{'a': ['x']}",                    "{'a': 'x'}",           FALSE},
+        // a list of filters: any of them
+        {"{'a': 'x', 'b': 'y'}",            "[{'a': 'z'}, {'b': 'y'}]", TRUE},
+        {"{'a': 'x', 'b': 'y'}",            "[{'a': 'z'}, {'b': 'z'}]", FALSE},
+        // a list under a key: its index goes into the path ("a`1`b")
+        {"{'a': {'b': 'y'}}",               "{'a': [{'b': 'z'}, {'b': 'y'}]}", FALSE},
+        {"{'a': [{'b': 'x'}, {'b': 'y'}]}", "{'a': [{'b': 'z'}, {'b': 'y'}]}", TRUE},
+    };
+
+    for(size_t i=0; i<ARRAY_SIZE(cases); i++) {
+        char record[80];
+        char filter[80];
+        snprintf(record, sizeof(record), "%s", cases[i].record);
+        snprintf(filter, sizeof(filter), "%s", cases[i].filter);
+        json_t *kw = string2json(helper_quote2doublequote(record), TRUE);
+        json_t *jn_filter = string2json(helper_quote2doublequote(filter), TRUE);
+        BOOL matched = kw && jn_filter && kw_match_simple(kw, json_incref(jn_filter));
+        if(matched != cases[i].matched) {
+            printf("%sERROR --> %s kw_match_simple(%s, %s) is %d, expected %d\n",
+                On_Red BWhite, Color_Off,
+                cases[i].record, cases[i].filter, matched, cases[i].matched);
+            result += -1;
+        }
+        JSON_DECREF(jn_filter)
+        JSON_DECREF(kw)
+    }
+
+    /*
+     *  cmp_two_simple_json() of two texts is their strcmp(), a null being
+     *  an empty text, and it copies neither
+     */
+    json_t *jn_a = json_string("abc");
+    json_t *jn_b = json_string("abd");
+    json_t *jn_null = json_null();
+    size_t mem = get_cur_system_memory();
+    if(!(cmp_two_simple_json(jn_a, jn_b) < 0 &&
+            cmp_two_simple_json(jn_b, jn_a) > 0 &&
+            cmp_two_simple_json(jn_a, jn_a) == 0 &&
+            cmp_two_simple_json(jn_null, jn_a) < 0 &&
+            cmp_two_simple_json(jn_a, jn_null) > 0 &&
+            cmp_two_simple_json(jn_null, jn_null) == 0 &&
+            cmp_two_simple_json(NULL, jn_a) < 0 &&
+            cmp_two_simple_json(NULL, NULL) == 0)) {
+        printf("%sERROR --> %s cmp_two_simple_json() of two texts is not their strcmp()\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(get_cur_system_memory() != mem) {
+        result += -1;
+    }
+    json_decref(jn_a);
+    json_decref(jn_b);
+
+    return result;
+}
+
+/***************************************************************************
+ *  kw_duplicate() copies a string as it is, as json_deep_copy() does: its
+ *  bytes and its length. Up to 7.33.0 it copied it with json_string(), so a
+ *  text with a NUL inside (a peer's frame is decoded with JSON_ALLOW_NUL)
+ *  was cut at the NUL in the twin, and a text or a key made with a
+ *  _nocheck function that is not UTF-8 was left out of it, with nothing
+ *  said (in a list, the items after it moved down one place).
+ ***************************************************************************/
+static int test_kw_duplicate_is_faithful(void)
+{
+    int result = 0;
+
+    json_t *kw = json_pack("{s:s, s:i, s:f, s:b, s:n, s:{s:s, s:[s, i]}, s:[s, {s:s}]}",
+        "string", "s",
+        "integer", 123,
+        "real", 1.5,
+        "bool", 1,
+        "null",
+        "dict", "a", "x", "l", "y", 2,
+        "list", "z", "b", "w"
+    );
+    json_object_set_new(kw, "nul", json_stringn("a\0b", 3));
+    json_object_set_new(
+        json_object_get(kw, "dict"), "nul", json_stringn("\0tail", 5)
+    );
+    json_array_insert_new(json_object_get(kw, "list"), 0, json_stringn("c\0d", 3));
+    json_array_insert_new(json_object_get(kw, "list"), 1, json_string_nocheck("\xff\xfe"));
+    json_object_set_new(kw, "not_utf8", json_string_nocheck("\xc3"));
+    json_object_set_new_nocheck(kw, "key\xff", json_string("v"));
+
+    json_t *twin = kw_duplicate(0, kw);
+    json_t *copy = json_deep_copy(kw);
+    if(!json_equal(twin, kw)) {
+        printf("%sERROR --> %s kw_duplicate() is not equal to its kw\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(!json_equal(twin, copy)) {
+        printf("%sERROR --> %s kw_duplicate() is not equal to json_deep_copy()\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_t *jn_nul = json_object_get(twin, "nul");
+    if(json_string_length(jn_nul) != 3 ||
+            memcmp(json_string_value(jn_nul), "a\0b", 3) != 0) {
+        printf("%sERROR --> %s kw_duplicate() cut a text at its NUL (length %d, expected 3)\n",
+            On_Red BWhite, Color_Off, (int)json_string_length(jn_nul));
+        result += -1;
+    }
+    if(json_array_size(json_object_get(twin, "list")) != 4 ||
+            json_object_size(twin) != json_object_size(kw)) {
+        printf("%sERROR --> %s kw_duplicate() left out a text or a key\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  the twin is a copy: nothing of the kw is shared  */
+    json_string_set(json_object_get(twin, "string"), "changed");
+    if(strcmp(json_string_value(json_object_get(kw, "string")), "s") != 0) {
+        result += -1;
+    }
+
+    /*  kw_filter_private() is the same copy, less the keys that begin with "_"  */
+    json_object_set_new(kw, "_private", json_string("p"));
+    json_t *public = kw_filter_private(0, json_incref(kw));
+    json_object_del(kw, "_private");
+    if(!json_equal(public, kw)) {
+        printf("%sERROR --> %s kw_filter_private() is not its kw less the private keys\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    JSON_DECREF(public)
+    JSON_DECREF(copy)
+    JSON_DECREF(twin)
+    JSON_DECREF(kw)
     return result;
 }
 
@@ -1394,6 +1604,8 @@ PRIVATE int do_test(void)
     result += test_utf8_cap();
     result += test_utf8_columns();
     result += test_match_simple_long_path_said_once();
+    result += test_match_simple_keys_and_texts();
+    result += test_kw_duplicate_is_faithful();
     result += test_reg_f001_gbuffer_deserialize_null_data();
     result += test_reg_f001_gbuffer_deserialize_bad_base64();
     result += test_reg_f002_find_record_not_found();

@@ -63,6 +63,17 @@ extern void jsonp_free(void *ptr); // json low level
  */
 #define VIEW_MAX_DEPTH          128
 
+/*
+ *  The keys a master keeps descriptors of, in all the topics of a tranger:
+ *  a quarter of the soft limit of open files (two files a key: half of the
+ *  descriptors of the process), never fewer than FD_CACHE_MIN_KEYS. They
+ *  are counted once every FD_CACHE_CHECK_EVERY keys that enter a cache.
+ *  See trim_fd_files().
+ */
+#define FD_CACHE_LIMIT_DIVISOR  4
+#define FD_CACHE_MIN_KEYS       64
+#define FD_CACHE_CHECK_EVERY    64
+
 PRIVATE const char *topic_fields[] = {
     "topic_name",
     "pkey",
@@ -78,6 +89,7 @@ PRIVATE const char *topic_fields[] = {
     "iterators",        /*  that carried them replaced them, and with lists  */
     "iterators_by_id",  /*  now asked as lists a wrong type is an error      */
     "cache",
+    "rowid_mark",       /*  treedb's: see last_rowid_id() in tr_treedb.c     */
     "delete_seq",       /*  and the run-time state of deletes and long keys  */
     "delete_seq_max",
     "deletes_applied",
@@ -398,6 +410,13 @@ PRIVATE int close_fd_wr_files(
 PRIVATE int close_fd_rd_files(
     hgobj gobj,
     json_t *topic,
+    const char *key
+);
+PRIVATE void trim_fd_files(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    json_t *fd_files,
     const char *key
 );
 
@@ -3998,6 +4017,7 @@ PRIVATE int get_topic_wr_fd( // optimized
         }
 
         if(master) {
+            trim_fd_files(gobj, tranger, topic, json_object_get(topic, "wr_fd_files"), key);
             fd = open(full_path, O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0);
             if(fd < 0) {
                 if(errno == EMFILE) {
@@ -4110,6 +4130,9 @@ PRIVATE int get_topic_rd_fd(
         /*-----------------------------*
          *      Open content file
          *-----------------------------*/
+        if(json_boolean_value(json_object_get(tranger, "master"))) {
+            trim_fd_files(gobj, tranger, topic, json_object_get(topic, "rd_fd_files"), key);
+        }
         fd = open(full_path, O_RDONLY|O_CLOEXEC, 0);
         if(fd < 0) {
             if(errno == EMFILE) {
@@ -4212,6 +4235,14 @@ PRIVATE int get_topic_rd_fd(
     return fd;
 }
 
+/*
+ *  The size read_record_content() last read (fstat) of a content file, and
+ *  the read descriptor it is of; -1: none. Forgotten when a kept
+ *  descriptor is closed (close_key_fd_files()).
+ */
+PRIVATE int last_content_fd = -1;
+PRIVATE uint64_t last_content_size = 0;
+
 /***************************************************************************
  *  Close the descriptors of one key (`jn_value`: its files, by name) and
  *  forget it
@@ -4223,6 +4254,8 @@ PRIVATE void close_key_fd_files(
     json_t *jn_value
 )
 {
+    last_content_fd = -1;   // a closed number can be another file's next
+
     if(json_is_object(jn_value)) {
         json_t *jn_value2;
         const char *key2;
@@ -4271,6 +4304,90 @@ PRIVATE int close_fd_files(
     }
 
     return 0;
+}
+
+/***************************************************************************
+ *  MASTER: the descriptors a tranger keeps open have a ceiling.
+ *
+ *  A descriptor is kept from the first write or read of its file until
+ *  its topic is closed, two a key (its md2 and its content; more when the
+ *  key has several files). A topic of N keys written, or loaded, in the
+ *  life of the process held 2*N of them, and the process ran out (EMFILE)
+ *  in whatever opened a file next -- an accept(), the topic_var.json of a
+ *  rowid create -- before the timeranger did, the only one that reacts to
+ *  it (it closes the descriptors of that topic and opens again).
+ *
+ *  Called when a file of `key` is going to be opened and kept in
+ *  `fd_files`, one of the two caches of `topic`. If `key` is new in that
+ *  cache, one call in FD_CACHE_CHECK_EVERY counts the keys of every cache
+ *  of the tranger; at the ceiling (FD_CACHE_LIMIT_DIVISOR) they are all
+ *  closed but those of `key` in `topic`, to write and to read: a caller
+ *  can hold a descriptor of the key while it asks for another. No
+ *  descriptor is held across a callback, and nothing is kept IN a
+ *  descriptor (an append seeks the end, a read gives its offset): a
+ *  closed file is opened again by its next write or read. Below the
+ *  ceiling nothing changes.
+ *
+ *  Only the master: the read descriptors of a follower are also what its
+ *  rt_disk feeds check the life of a key against (keys_are_the_life_of()).
+ ***************************************************************************/
+PRIVATE void trim_fd_files(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    json_t *fd_files,
+    const char *key
+)
+{
+    static unsigned int new_keys = 0;
+
+    if(json_object_get(fd_files, key)) {
+        return;     // another file of a key already counted
+    }
+    if((++new_keys % FD_CACHE_CHECK_EVERY) != 0) {
+        return;
+    }
+
+    struct rlimit rl = {0};
+    if(getrlimit(RLIMIT_NOFILE, &rl) < 0 || rl.rlim_cur == RLIM_INFINITY) {
+        return;     // no limit known: the reaction to EMFILE stays
+    }
+    size_t max_keys = (size_t)(rl.rlim_cur / FD_CACHE_LIMIT_DIVISOR);
+    if(max_keys < FD_CACHE_MIN_KEYS) {
+        max_keys = FD_CACHE_MIN_KEYS;
+    }
+
+    json_t *topics = json_object_get(tranger, "topics");
+    size_t keys = 0;
+    const char *topic_name; json_t *topic_;
+    json_object_foreach(topics, topic_name, topic_) {
+        keys += json_object_size(json_object_get(topic_, "wr_fd_files"));
+        keys += json_object_size(json_object_get(topic_, "rd_fd_files"));
+    }
+    if(keys < max_keys) {
+        return;
+    }
+
+    json_object_foreach(topics, topic_name, topic_) {
+        if(topic_ == topic) {
+            continue;
+        }
+        close_fd_files(gobj, json_object_get(topic_, "wr_fd_files"), "");
+        close_fd_files(gobj, json_object_get(topic_, "rd_fd_files"), "");
+    }
+
+    const char *caches[] = {"wr_fd_files", "rd_fd_files", NULL};
+    for(int i = 0; caches[i]; i++) {
+        json_t *cache = json_object_get(topic, caches[i]);
+        json_t *jn_value;
+        const char *key_;
+        void *tmp;
+        json_object_foreach_safe(cache, tmp, key_, jn_value) {
+            if(strcmp(key_, key) != 0) {
+                close_key_fd_files(gobj, cache, key_, jn_value);
+            }
+        }
+    }
 }
 
 /***************************************************************************
@@ -21003,24 +21120,37 @@ PRIVATE json_t *read_record_content(
      *  oversize the allocation/read or seek out of range. Defense-in-depth
      *  for the case where topic files are authored by a less-trusted writer
      *  (e.g. an rt_by_disk follower); harmless for trusted single-writer use.
+     *
+     *  The size is asked (fstat) once for a run of records of one file, not
+     *  at every record: a record inside the size the file had when it was
+     *  last asked needs no other question, and one past it asks again (the
+     *  file grows with each append). A content cut back since
+     *  (cut_back_content(), a truncate from outside) is what the check of
+     *  the count read answers, below.
      */
-    struct stat content_st;
-    if(fstat(fd, &content_st) < 0) {
-        gobj_log_critical(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot read record data, fstat FAILED",
-            "topic",        "%s", tranger2_topic_name(topic),
-            "key",          "%s", key,
-            "errno",        "%d", errno,
-            "serrno",       "%s", strerror(errno),
-            NULL
-        );
-        return NULL;
+    if(fd != last_content_fd ||
+            md_record_ex->__offset__ > last_content_size ||
+            md_record_ex->__size__ > last_content_size - md_record_ex->__offset__) {
+        struct stat content_st;
+        if(fstat(fd, &content_st) < 0) {
+            gobj_log_critical(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot read record data, fstat FAILED",
+                "topic",        "%s", tranger2_topic_name(topic),
+                "key",          "%s", key,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            return NULL;
+        }
+        last_content_fd = fd;
+        last_content_size = (uint64_t)content_st.st_size;
     }
     if(md_record_ex->__size__ == 0 ||
-            md_record_ex->__offset__ > (uint64_t)content_st.st_size ||
-            md_record_ex->__size__ > (uint64_t)content_st.st_size - md_record_ex->__offset__) {
+            md_record_ex->__offset__ > last_content_size ||
+            md_record_ex->__size__ > last_content_size - md_record_ex->__offset__) {
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -21029,7 +21159,7 @@ PRIVATE json_t *read_record_content(
             "key",          "%s", key,
             "__offset__",   "%lu", (unsigned long)md_record_ex->__offset__,
             "__size__",     "%lu", (unsigned long)md_record_ex->__size__,
-            "filesize",     "%lu", (unsigned long)content_st.st_size,
+            "filesize",     "%lu", (unsigned long)last_content_size,
             NULL
         );
         return NULL;

@@ -51,3 +51,13 @@ The test checks, on a topic declared like this:
    created after the shot is on disk and not in the snap-filtered index. The
    seed read that index and handed out the node's own id. It reads the keys
    of the topic (tranger2's cache) now, so the create gets the next one.
+8. Ids written by hand between two creates. The keys of the topic are not
+   scanned at every create: the last id handed out is kept in memory
+   (`rowid_mark` of the open topic, with the count of its keys), and a node created with an id its
+   caller chose makes the next create scan again, as any change in the count
+   of keys does. A numeric id alive and past the counter is stepped over,
+   also when a delete left the topic with as many keys as before, and also
+   when the key was written behind the treedb (`tranger2_append_record()`);
+   one created and deleted before the next create is not; one below the
+   counter moves nothing; and a `topic_var` written with a lower
+   `last_rowid_id` while the topic is open hands out no id again.

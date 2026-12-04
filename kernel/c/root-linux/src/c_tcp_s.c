@@ -1437,14 +1437,21 @@ PRIVATE void note_refused_connection(
  *  path, and matching and listing every channel cost O(channels) per
  *  accept (up to 7.30.14). jn_filter NULL (no "kw" in child_tree_filter):
  *  every child is a candidate.
+ *
+ *  The running C_TCP is asked FIRST, the filter after: a busy channel is
+ *  never the answer, and telling it costs three pointers, while the filter
+ *  is a json match (several lookups of the filter and of the attributes of
+ *  the channel). Up to 7.33.0 the filter went first, so an accept matched
+ *  every busy channel in front of the free one. The channel answered is the
+ *  same: both conditions must hold, in either order.
  ***************************************************************************/
 PRIVATE hgobj find_free_channel(hgobj gobj, json_t *jn_filter)
 {
     hgobj child = gobj_first_child(gobj_parent(gobj));
     while(child) {
-        if(!jn_filter || gobj_match_gobj(child, json_incref(jn_filter))) {
-            hgobj bottom = gobj_last_bottom_gobj(child);
-            if(!bottom || gobj_gclass_name(bottom) != C_TCP || !gobj_is_running(bottom)) {
+        hgobj bottom = gobj_last_bottom_gobj(child);
+        if(!bottom || gobj_gclass_name(bottom) != C_TCP || !gobj_is_running(bottom)) {
+            if(!jn_filter || gobj_match_gobj(child, json_incref(jn_filter))) {
                 return child;
             }
         }

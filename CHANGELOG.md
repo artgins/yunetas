@@ -34,6 +34,33 @@
   `setrlimit()`. `capture_log_write()` drops the new INFO, which speaks of
   the shell that runs the suite. Tests: `c_yuno_open_files_limit/test1`,
   `test2`.
+- **A master tranger no longer keeps two descriptors of every key it ever
+  wrote or read.** timeranger2 kept the descriptors of a key's files (its
+  `.md2` and its `.json`) from the first write or read until the topic was
+  closed: a topic of N keys written, or loaded by a keyless list (the open
+  of a treedb), held 2*N of them. With the 20,000 open files of a test
+  shell, 9,000 keys took 18,001 descriptors and each pass of appends over
+  them logged *"TOO MANY OPEN FILES 2"* nine times (the tranger then closes
+  those of the topic and opens again), and whatever else opened a file in
+  the process had failed before, as an `accept()` would: a `rowid` topic
+  could not take its 10,000th node in one run (*"Cannot replace
+  topic_var.json ... Too many open files"*, the create refused). Now the
+  master counts the keys with descriptors kept, in all its topics, once
+  every 64 keys that enter, and at a quarter of the soft limit of open
+  files (never fewer than 64 keys) closes them all but those of the key in
+  hand; a closed file is opened again by its next append or read. The same
+  9,000 keys never hold more than 8,000 descriptors and log nothing, and
+  50,000 nodes are created in a `rowid` topic in one run. Below the ceiling
+  nothing changes (2,000 keys: the same descriptors, the same times). Past
+  it a file closed is a file to open again: with 9,000 keys under 20,000
+  files a second load of the whole topic takes 14 us a key instead of 7 to
+  9, and a round of appends the same as before (11.5 against 11.3 us; CPU
+  time of one run each). A follower keeps its descriptors as before (its
+  rt_disk feeds check the life of a key against them). See
+  [the descriptors a master keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
+  Tests: `test_fd_cache_limit`, new (red before: EMFILE under a limit of
+  512 files); `test_tr_msg2` expected the 100 *"TOO MANY OPEN FILES 2"* of
+  its 1,000 keys under 2,000 files, and now expects no log.
 - **Tests: a failed check of `testing.c` fails the process whatever the sum
   of its main says.** The mains
   ended with `return result<0? -1 : 0` over an int that every check was
@@ -58,6 +85,19 @@
   way, and a `test_json()` it throws away becomes a
   `discard_expected_results()`. Tests: `helpers/test_exit_code`,
   `helpers/test_mains_verdict`.
+- **Performance: a page of `nodes` of `C_NODE` builds only the views of its
+  page.** With `from`/`limit` the command built the view of EVERY node
+  matched (`node_collapsed_view()`: a json per node, with its hooks and
+  fkeys collapsed) and then kept `limit` of them: each page of 50 of a topic
+  of 4,000 nodes built 4,000 views. The page is now cut before the views are
+  built (`list_nodes_views()`, which `mt_list_nodes()` shares): a page of 50
+  costs 262 -> 48 us with 400 nodes and 1,756 -> 101 us with 2,000 (CPU
+  time, 8 alternated rounds, spread 10% to 40% on a shared machine), and
+  11.2 -> 0.6 million instructions with 2,000. What is left grows with the
+  topic too, much slower: the match of the filter walks every node. The
+  answer does not change (`total_rows`, `pages`, the nodes and their order;
+  the plain list with no `limit`). Test: `test_c_node_paged_nodes`, green
+  before and after.
 - **`C_TCP_S`: an accept that fails no longer closes the port of a running
   yuno.** With `child_tree_filter` (the listeners of the agent, auth_bff,
   sgateway, emailsender) an accept that failed by itself -- `EMFILE`,
@@ -84,6 +124,22 @@
   (`EV_ACCEPT_RECOVERED`). `listening` reads false in between. The three events are sent between a
   clisrv and its server, never published: no host of a `C_TCP` declares
   them. Test: `test_c_tcp_clisrv_accept_fails`.
+- **Performance: reading the records of a file asks its size once, not at
+  every record.** `read_record_content()` of timeranger2 called `fstat()`
+  for each record it read, only to check the offset and the size of the md2
+  row against the file. The size is now kept with its descriptor and asked
+  again when a record does not fit in it (the file grew) or the descriptor
+  changes; the check is made on every record as before, and a content cut
+  back since is still caught by the check of the bytes read. The read phase
+  of `perf_timeranger2` makes 136 `fstat()` instead of 140,014;
+  `read_page100_master` (a page of 100 records) takes 148.5 -> 138.0 us in
+  the median of 14 alternated rounds (-7%; the means, 149.5 and 146.4, are
+  inside their spread, 8% and 19%, on a shared machine), and one `fstat()`
+  measures 110 ns there, of the 1.3 to 1.5 us a record of that page costs. A
+  load that reads one record a key (the open of a treedb) gains nothing:
+  each key is another file. Tests: the timeranger2 ones that read records,
+  and `test_md2_read_error`, `test_topic_pkey_integer_iterator3` and `4` for
+  the refusals, green before and after.
 - **Performance: a SUBSCRIBE of `C_MQTT_BROKER` no longer copies every
   retained message.** For each filter of each SUBSCRIBE, also one the
   client holds, `retain__queue()` asked the treedb for ALL the retained
@@ -106,6 +162,145 @@
   change: the same messages, in the same order, with the same QoS, flag
   and properties. Tests: `test_mqtt_retained`, new, green before and
   after.
+- **Performance: a create in a `rowid` topic of a treedb no longer walks
+  every key of the topic.** `treedb_create_node()` of a node with no id asks
+  the last id handed out, and each time the answer read every key of the
+  topic (tranger2's cache) to step over a numeric id written by hand: N
+  creates in a topic of N nodes visited N*N/2 keys. With 1,000, 10,000 and
+  50,000 nodes in the topic one create spent 59 us, 545 us and 2,967 us of
+  user time (the rest of a create, a directory and two files, is the
+  kernel's), and 3,000 creates executed 1,313 million instructions, 77% of
+  them in that walk. Now the id handed out is kept in the open topic, in
+  memory, with the count of keys the topic then has (`rowid_mark`; a
+  `topic_var` cannot carry the name): no key is past that id, and the keys
+  are read again only when the count moved or after a node was created with
+  an id its caller chose. A create spends 24 to 74 us of user time at any of
+  those sizes (it does not grow), and the 3,000 creates execute 310 million
+  instructions (-76%; 1,500 creates: 396 -> 158 million). The ids handed out
+  do not change: a numeric id alive and past the counter is stepped over,
+  one created and deleted is not, and a `topic_var` written with a lower
+  `last_rowid_id` hands out no id again. Test: `test_tr_treedb_rowid`, with
+  those cases new, green before and after.
+- **Performance: an accept of `C_TCP_S` with `child_tree_filter` no longer
+  matches every busy channel.** To find the free channel, each accept ran
+  the json match of the filter (`gobj_match_gobj()`: about 3,200
+  instructions) on every channel in front of it, and asked only afterwards
+  whether its `C_TCP` was running: the k-th connection of a server paid
+  k matches, and a server of N channels N*N/2 to fill up (the agent has
+  300; a refused connection of a full server paid all N). The running
+  `C_TCP` is now asked first, three pointers, and the filter only for a
+  channel that is not busy. The channel taken is the same: both conditions
+  must hold, in either order. Instructions of the accept callback, per
+  connection (callgrind, N connections to a server of N channels): 246,000
+  -> 88,500 with 100 channels, 557,000 -> 94,300 with 300, 1,687,000 ->
+  113,500 with 1,000 (501,500 matches -> 2,000). Wall clock of the N
+  connections, client and server in one yuno, 8 alternated rounds: 75.6 ms
+  (sd 45.6) -> 33.9 ms (sd 10.5) with 300, 357 ms (sd 53) -> 103 ms (sd 28)
+  with 1,000. The new method (no `child_tree_filter`) never walked. Tests,
+  green before and after: `test_c_tcp_s_busy_channel`, `test_c_tcp_s_stats`,
+  `c_tcp/test1` - `13`, `c_tcps/test1` - `14`.
+- **Performance: the mbedTLS backend no longer zeroes 128 KB to move a
+  message.** A session made a new output buffer of 64 KB at each write
+  (every gbmem block is zeroed), and each read delivered was followed by a
+  second gbuffer of `rx_buffer_size` (32 KB) made only to learn that
+  nothing was left to read, and thrown away. The output buffer is now
+  created with 4 KB and grows as the records are appended (the output of an
+  encrypt still goes out in one write, whatever its size), and after a
+  delivered read the next gbuffer is made only if something is left: bytes
+  of the transport not consumed, or data mbedTLS holds
+  (`mbedtls_ssl_check_pending()`). A message of 300 bytes asked gbmem for
+  65,777 bytes to be written and 66,584 to be read; now 4,337 and 33,575
+  (the gbuffer delivered to the reader is still of `rx_buffer_size`). An
+  idle session holds 36 KB of buffers instead of 96 KB. `perf_c_tcps`
+  test4 built with mbedTLS, 100,000 round trips, 8 alternated rounds: CPU
+  time 2.47 s (sd 0.14) -> 2.12 s (sd 0.08), 19,870 -> 23,290 round trips
+  per second, faster in the 8 rounds; instructions (callgrind, 20,000 round
+  trips) 10,761 M -> 6,943 M. What a peer and a reader get does not change.
+  The OpenSSL backend is not touched (it reads into a scratch since
+  7.28.0). Test: `ytls/test_tls_payloads`, new, for every backend compiled
+  in: its checks of the payloads are green before and after, its two checks
+  of the memory asked (mbedTLS only) are red before.
+- **Performance: a filter is matched without copying its keys and its
+  texts.** `kw_match_simple()` (the `__filter__` of a subscription, per
+  publication; the filters of `tr_msg` and of `C_NODE`) copied each key of
+  the filter into a buffer with `snprintf()`, also at the top level where
+  the key is the path; and `cmp_two_simple_json()` (the same matcher, and
+  each column of the filter of a treedb list, per node) duplicated the two
+  texts to compare them. A filter of three keys over a record takes 98 ns
+  where it took 234 ns (1,360 instructions for 3,456), one whose first key
+  does not match 31 ns for 87 ns; `treedb_list_nodes()` with a filter on a
+  text column runs 29% fewer instructions in its matcher (16% in the whole
+  list). What a filter matches does not change, nor the refusal of a path
+  that does not fit. Tests: `test_kw1` (green before and after).
+- **Performance: the base64 decoder reads the value of a char in a table.**
+  `b64_decode()` (`gbuffer.c`: every `content64` of a command, every
+  serialized gbuffer of an inter-event, `gbuffer_base64_to_binary()`)
+  searched the alphabet with a `strchr()` for each char of input. The
+  base64 of a 46 MB binary (an `install-binary`, during which the agent
+  does nothing else) took 688 ms to decode and takes 143 ms (10 alternated
+  rounds on one CPU of a shared machine, spread 10-17%; 69 instructions
+  per char before, 30 now). What the decoder takes and what it refuses
+  does not change (57 million texts compared against the decoder of
+  7.33.0, every text of up to 3 bytes among them); the whitespace it skips
+  is that of the "C" locale whatever the locale of the process is. Tests:
+  `test_helpers` (the decoder text by text, green before and after).
+- **`kw_duplicate()` copies a string as it is.** It copied each string
+  with `json_string(json_string_value())`: the twin of a text with a NUL
+  inside (a frame of a peer is decoded with `JSON_ALLOW_NUL`) ended at the
+  NUL, and a text or a key that is not UTF-8 (made with a `_nocheck`
+  function of jansson) was left out of the twin with nothing said -- in a
+  list, the items after it moved down one place. Now a string is copied
+  with its bytes and its length, and a key the same way, as
+  `json_deep_copy()` does; `kw_filter_private()` and
+  `kw_filter_metadata()` copy with the same code. It also saves the
+  `strlen()` and the UTF-8 validation of every string and every key: the
+  twin of a kw of 40 strings takes 24% fewer instructions (2.34 us for
+  2.80 us). Tests: `test_kw1` (red before).
+- **Performance: arming a `C_TIMER` costs the same whatever the number of
+  timers armed in the yuno.** An armed `C_TIMER` is a subscription to the
+  `EV_TIMEOUT_PERIODIC` of the yuno, made when it is armed and withdrawn
+  when it is disarmed, and a protocol arms its payload timer and disarms it
+  for every frame it receives (`C_WEBSOCKET`, `C_PROT_TCP4H`,
+  `C_PROT_MQTT2`). `gobj_subscribe_event()` and `gobj_unsubscribe_event()`
+  looked for the subscriptions of the pair in the list of the publisher,
+  here the yuno's, which holds one entry per armed timer, and the removal
+  looked twice more, from its start, for the entry to remove: four walks,
+  per frame, of a list as long as the connections of the yuno (each one
+  keeps a keepalive or an inactivity timer armed). One arm and disarm ran
+  20,961 instructions with 1 timer armed, 37,898 with 100, 191,822 with
+  1,000 and 1,730,812 with 10,000 (callgrind; on the clock 1.5 µs, 4.0 µs,
+  13 µs and 161 µs, means of 8 alternated rounds on a shared machine).
+  Now the subscriptions of a pair are looked for in the shorter of its two
+  lists (the publisher's and the subscriber's hold them in the same order),
+  the entry to remove is looked for from both ends of a list at once, and
+  only once when no `mt_subscription_deleted()` ran in between; an empty kw
+  is not read by path four times; and `gobj_start()` makes the list of the
+  required attributes that are missing only when one is. One arm and
+  disarm runs 19,000 instructions with 1 to 10,000 timers armed
+  (1.2 to 1.6 µs). Disarming a timer that is not the last one armed still
+  moves the entries after it, as before (two `memmove()`: 178,976
+  instructions for the oldest of 10,000, 1,260,656 before; 6.5 µs and 126 µs).
+  `perf_ievent` runs 1.8% fewer instructions and `perf_mqtt` 2.5%; they
+  hold one connection and cannot show the growth. Nothing a caller sees
+  changes: the subscriptions a call finds, their order, the order in which
+  the subscribers get an event, the logs. Tests: `c_subscriptions/test4`
+  (a new case, green before and after).
+- **Performance: an attribute is read with one lookup.** Every
+  `gobj_read_*_attr()` and `gobj_write_*_attr()` found the gobj that holds
+  the attribute by walking the attribute table of each gclass of the chain
+  of bottoms, a `strcmp()` per entry, and then asked the hsdata of that
+  gobj (a dict made from that same table) for the value: 470 instructions
+  per read of `C_PROT_MQTT2`, and the 74 attributes of `C_YUNO` on every
+  `gobj_yuno_role()`. Now the hsdata is asked first and what it answers is
+  the value read; the table is walked only for a name the hsdata does not
+  hold. `perf_mqtt` runs 2.8% fewer instructions and `perf_ievent` 1.25%
+  (callgrind; four reads and one write of the bench take 145 ns, 319 ns
+  before, means of 8 alternated rounds on a shared machine). Nothing a caller
+  sees changes: the attribute of a gobj still hides the one its bottom
+  declares under the same name, `mt_reading()` still answers before the
+  stored value (and a value it writes is the one read), and a name nobody
+  declares is still a WARNING. Tests: `test_attr_types` (new checks, green
+  before and after).
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and

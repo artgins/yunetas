@@ -20,6 +20,10 @@
  *      5. the same in __snaps__
  *      6. a store with no counter yet and a snap active: the seed is not
  *         fooled by the snap-filtered index
+ *      7. ids written by hand between two creates: a higher one alive is
+ *         stepped over (also after a delete, also written behind the
+ *         treedb), a deleted one is not, and a counter written lower hands
+ *         out no id again (the keys are not scanned at every create)
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -415,6 +419,96 @@ PRIVATE int test_seed_under_an_active_snap(json_t *tranger)
 }
 
 /***************************************************************************
+ *  7: ids written by hand
+ *
+ *  The keys of the topic are not scanned at every create any more: the
+ *  last id handed out is kept in memory, and a node written with an id its
+ *  caller chose makes the next create scan again. What the scan answered
+ *  must not move: a numeric id alive and past the counter is stepped over,
+ *  also when a delete left the topic with as many keys as before, and also
+ *  when the key was written to the topic behind the treedb
+ *  (tranger2_append_record()); one created and deleted before the next
+ *  create is not (it was never handed out, and the scan saw only the keys
+ *  alive); and a topic_var written with a lower counter hands out no id
+ *  again.
+ ***************************************************************************/
+PRIVATE int create_yuno_with_id(json_t *tranger, long long id_, const char *name)
+{
+    char id[64];
+    snprintf(id, sizeof(id), "%lld", id_);
+    json_t *node = treedb_create_node( // Return is NOT YOURS
+        tranger,
+        TREEDB_NAME,
+        TOPIC_NAME,
+        json_pack("{s:s, s:s, s:s}", "id", id, "release", "r1", "name", name)
+    );
+    if(!node) {
+        printf("%sERROR%s --> cannot create yuno '%s' with id '%s'\n",
+            On_Red BWhite, Color_Off, name, id);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int test_ids_written_by_hand(json_t *tranger)
+{
+    int result = 0;
+    char p[64], q[64], r[64], t[64], u[64], v[64], w[64], expected[64];
+
+    set_expected_results("ids written by hand between two creates", NULL, NULL, NULL, 1);
+    result += create_yuno(tranger, "r1", "p", p, sizeof(p));
+    long long n = atoll(p);
+
+    /*  alive and past the counter: stepped over  */
+    result += create_yuno_with_id(tranger, n + 100, "by hand");
+    result += create_yuno(tranger, "r1", "q", q, sizeof(q));
+    snprintf(expected, sizeof(expected), "%lld", n + 101);
+    result += expect_id("create after a higher id written by hand", q, expected);
+
+    /*  below the counter: nothing moves  */
+    result += create_yuno_with_id(tranger, n + 50, "by hand, lower");
+    result += create_yuno(tranger, "r1", "r", r, sizeof(r));
+    snprintf(expected, sizeof(expected), "%lld", n + 102);
+    result += expect_id("create after a lower id written by hand", r, expected);
+
+    /*  past the counter, deleted before the next create: not stepped over  */
+    result += create_yuno_with_id(tranger, n + 500, "by hand, deleted");
+    snprintf(expected, sizeof(expected), "%lld", n + 500);
+    result += delete_by_id(tranger, TOPIC_NAME, expected);
+    result += create_yuno(tranger, "r1", "t", t, sizeof(t));
+    snprintf(expected, sizeof(expected), "%lld", n + 103);
+    result += expect_id("create after a higher id written by hand and deleted", t, expected);
+
+    /*  a counter written lower, the topic still open: no id again  */
+    tranger2_write_topic_var(tranger, TOPIC_NAME, json_pack("{s:I}", "last_rowid_id", (json_int_t)0));
+    result += create_yuno(tranger, "r1", "u", u, sizeof(u));
+    snprintf(expected, sizeof(expected), "%lld", n + 104);
+    result += expect_id("create after a counter written lower", u, expected);
+
+    /*  one node deleted and one written by hand: as many keys as before  */
+    result += delete_by_id(tranger, TOPIC_NAME, r);
+    result += create_yuno_with_id(tranger, n + 900, "by hand, after a delete");
+    result += create_yuno(tranger, "r1", "v", v, sizeof(v));
+    snprintf(expected, sizeof(expected), "%lld", n + 901);
+    result += expect_id("create after a delete and a higher id written by hand", v, expected);
+
+    /*  a key written to the topic behind the treedb  */
+    md2_record_ex_t md_record = {0};
+    snprintf(expected, sizeof(expected), "%lld", n + 1700);
+    if(tranger2_append_record(tranger, TOPIC_NAME, 0, 0, &md_record,
+            json_pack("{s:s, s:s, s:s}", "id", expected, "release", "r1", "name", "behind")) < 0) {
+        printf("%sERROR%s --> cannot append a record behind the treedb\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += create_yuno(tranger, "r1", "w", w, sizeof(w));
+    snprintf(expected, sizeof(expected), "%lld", n + 1701);
+    result += expect_id("create after a key written behind the treedb", w, expected);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 /***************************************************************************
@@ -470,6 +564,7 @@ PRIVATE int do_test(void)
     }
     result += test_snaps(tranger);
     result += test_seed_under_an_active_snap(tranger);
+    result += test_ids_written_by_hand(tranger);
 
     set_expected_results("close and shutdown", NULL, NULL, NULL, 1);
     treedb_close_db(tranger, TREEDB_NAME);

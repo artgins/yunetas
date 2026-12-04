@@ -52,6 +52,7 @@ set(SRCS
     test_server_init_not_fatal
     test_session_tickets
     test_verifying_server_resume
+    test_tls_payloads
 )
 
 ##############################################

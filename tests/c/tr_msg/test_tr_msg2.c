@@ -55,13 +55,15 @@ static int test(json_t *tranger, int caso, const char *desc)
         {
             const char *test_name = desc;
 
-            json_t *error_list = json_array();
-            for(int i=0; i<100; i++) {
-                json_t *err = json_pack("{s:s}",
-                    "msg", "TOO MANY OPEN FILES 2"
-                );
-                json_array_append_new(error_list, err);
-            }
+            /*
+             *  No log: 1000 keys under a limit of 2000 open files. The
+             *  tranger keeps the descriptors of 500 keys at most (a
+             *  quarter of the soft limit). Up to 7.33.0 it kept two of
+             *  every key, ran out at each pass over the devices and said
+             *  "TOO MANY OPEN FILES 2" 100 times, which this list
+             *  expected.
+             */
+            json_t *error_list = NULL;
 
             set_expected_results( // Check that no logs happen
                 test_name, // test name
