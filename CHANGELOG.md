@@ -275,6 +275,63 @@
       record says nothing any more, nor does a record with an invalid
       priority.
       Test: `test_logcenter_refused_records`.
+    - **`C_IEVENT_SRV`: a frame of a session is measured before it is
+      parsed** (new `max_frame_values`, default `1000000`). Only a frame
+      before the session had a limit (`max_pre_session_frame`); in session a
+      frame was parsed whole, up to the max block of the yuno (200 MB in the
+      agent and the control center), and what a frame costs to parse is not
+      its bytes but its json values: an empty dict takes 232 bytes of heap
+      for the 3 of its text. A frame of 15 MB of lists of `{}`, sent by a
+      peer with a session and no role, took 1.16 GB of the yuno (measured;
+      200 MB would ask for 15 GB): the yuno is killed by the system, or
+      aborts at its memory limit. Now the gate counts the json values of the
+      text of each frame (dicts, lists, strings, numbers, `true`, `false`,
+      `null`; the key of a dict is not one) and a frame with more than
+      `max_frame_values` is not parsed: one WARNING, *"Frame with more json
+      values than max_frame_values, channel closed"* (`peername`,
+      `username`, `size`, `max_frame_values`; the frame is not dumped), and
+      the channel is dropped. A string is one value whatever its size, so
+      the upload of a binary is not touched (`install-binary`,
+      `update-binary`: a `content64` of 48 MB for the biggest yuno is a
+      frame of some 25 values), nor is a list of 200 records of 75 fields
+      (15000 values in 400 KB). The default lets a frame cost some 240 MB
+      over its bytes; it is as many values as 25 MB of such records hold
+      (which take 160 MB parsed). No frame
+      under 2 MB is counted, so the frames of every day cost nothing more
+      (`perf_ievent`, 8 alternated runs: 32300 round trips per second
+      before, 34500 after, inside the spread of both). **What changes for a
+      peer:** a yuno or an agent that sends ONE frame with more than a
+      million values (the answer of a command that lists a whole big
+      treedb) loses its channel, and the answer; the gate that must take
+      such frames raises `max_frame_values` in the `kw` of its
+      `C_IEVENT_SRV` (0: no limit). A gate that only serves browsers can
+      lower it. Test: `test_c_ievent_srv_frame_values`.
+    - **`C_IEVENT_SRV`: the `__first_shot__` of a peer's subscription is a
+      flag, and its `__config__` is measured.** Of a peer's `__config__` only
+      the key `__first_shot__` is kept, but it was kept with whatever value
+      the peer gave it, of any type and size, and `max_subscription_size`
+      measured the `__filter__`, the `__global__` and the routing, not the
+      `__config__`. Two subscriptions that differ in that value are two, so
+      a peer with a session and no role stored as much as it wanted in the
+      publisher: 200 frames with a `__first_shot__` of 1 MB left 211 MB
+      (measured), and `max_subscriptions` lets it hold 5000 (5 GB against
+      the 240 MB the two limits were meant to add up to). Now the key is
+      kept only with a boolean or an integer; with any other value it is
+      dropped and named in the WARNING that already says the keys dropped,
+      *"SUBSCRIBING __config__ keys a peer may not set, ignored"* (`keys`:
+      `["__first_shot__ (its value is not a boolean)"]`; at most one per
+      10 s per channel), and the subscription is made without it: the
+      publisher sends its first shot, its default. A withdrawal is filtered
+      the same way, so one that repeats the value dropped still matches.
+      The `__config__` that is stored is measured against
+      `max_subscription_size` too, like the other parts (today it holds one
+      flag: the check is for a key added to the list later). **What changes
+      for a peer:** a client that sent `__first_shot__` as a string
+      (`"false"`) or anything but `true`, `false` or an integer gets the
+      first shot it meant to refuse, and the gate says so. `C_IEVENT_CLI`
+      and gobj-js send what the application wrote, which is a boolean in
+      every use of the SDK and of its yunos. Test:
+      `test_c_ievent_srv_peer_config`.
     - **The snaps of a treedb are written by its snap commands only.** A
       row of `__snaps__` is the state of the treedb, not data: its id IS
       the tag of the records the snap froze (16 bits), and its `active`
