@@ -144,6 +144,14 @@ The control center logs a refused knock the first time in each enrollment.
 After that, it logs it once every `knocking_warning_period` seconds, not at
 each knock. The same pace applies to the agent of a refused node.
 
+A uuid that enters the knocking table is a WARNING, and so is an identity
+card that is not valid. Anyone who reaches the port makes a new one at each
+connection, so the control center says at most `max_knock_warnings` of them
+(256 by default) in one `knocking_warning_period`. It counts the rest, says
+so once (*"Too many agents not authenticated"*), and says the count
+(`not_said`) when the next period starts. The knocks are in the table and in
+`list-nodes` all the same. `0` takes the bound away.
+
 ```text
 open-enrollment minutes=10 max_nodes=20
 close-enrollment
@@ -305,6 +313,11 @@ center tells what such a capped warning counted after it last spoke (`when=`,
 loop on that. A new `drops_warning_window` applies at once to the open
 windows. A value under 1 is refused, and 60000 is put back.
 `drops_timer_armed` (read-only) tells whether a count waits for its window.
+The same cap applies to what an agent in session sends with a route or a
+mark of its own: an answer for no requester, an answer for a channel that
+holds another connection now, and the answer of a step of a scenario run
+that is over or that is not from the agent of the step. Up to 7.33.0 each of
+those frames was a WARNING.
 
 To talk to it with `ycommand`, use the commands in "Usage" above.
 

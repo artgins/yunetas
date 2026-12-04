@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <stdlib.h>
 #include <limits.h>
 
 #include "c_smtp_session.h"
@@ -46,6 +47,7 @@ PRIVATE int process_smtp_response(
 PRIVATE char *join_addresses(json_t *jn_list);
 PRIVATE int count_addresses(const char *addresses);
 PRIVATE q_msg_t *enqueue_failing_message(hgobj gobj, q_msg_t *msg);
+PRIVATE const char *attachment_refused(hgobj gobj, const char *attachment);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -140,6 +142,8 @@ SDATA (DTP_STRING,      "test_email",           SDF_PERSIST|SDF_WR,     "",     
 SDATA (DTP_INTEGER,     "send",                 SDF_STATS,              0,      "Emails send"),
 SDATA (DTP_INTEGER,     "sent",                 SDF_STATS,              0,      "Emails sent"),
 SDATA (DTP_BOOLEAN,     "disable_alarm_emails", SDF_PERSIST|SDF_WR,     0,      "True to don't send alarm emails"),
+SDATA (DTP_STRING,      "attachments_dir",      SDF_RD,                 "",     "Directory the attachment of an email must be in, or below it (symlinks resolved); any other path is refused and its email goes to the failed queue. Empty: any file the yuno can read, as up to 7.33.0"),
+SDATA (DTP_BOOLEAN,     "auth_requires_tls",    SDF_RD,                 0,      "True: the credentials are sent only over TLS (smtps://); over another transport the session fails before AUTH, with an ERROR. False: sent over whatever transport the url gives, as up to 7.33.0, with a WARNING when the server is not this host"),
 
 SDATA (DTP_STRING,      "tranger_path",         SDF_RD,                 "",     "tranger path"),
 SDATA (DTP_STRING,      "tranger_database",     SDF_RD,                 "",     "tranger database"),
@@ -230,7 +234,7 @@ PRIVATE void mt_create(hgobj gobj)
     }
     hostname[sizeof(hostname) - 1] = '\0';
 
-    json_t *kw_smtp = json_pack("{s:s, s:I, s:I, s:I, s:I, s:I, s:s, s:s, s:s}",
+    json_t *kw_smtp = json_pack("{s:s, s:I, s:I, s:I, s:I, s:I, s:s, s:s, s:s, s:b}",
         "url", gobj_read_str_attr(gobj, "url"),
         "timeout_inactivity", gobj_read_integer_attr(gobj, "timeout_inactivity"),
         "timeout_retry", gobj_read_integer_attr(gobj, "timeout_retry"),
@@ -239,7 +243,8 @@ PRIVATE void mt_create(hgobj gobj)
         "timeout_response", gobj_read_integer_attr(gobj, "timeout_response"),
         "username", gobj_read_str_attr(gobj, "username"),
         "password", gobj_read_str_attr(gobj, "password"),
-        "helo_name", hostname
+        "helo_name", hostname,
+        "auth_requires_tls", gobj_read_bool_attr(gobj, "auth_requires_tls")
     );
     priv->smtp = gobj_create_pure_child(
         gobj_name(gobj),
@@ -596,6 +601,28 @@ PRIVATE json_t *cmd_send_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 
     }
     /*
+     *  An attachment that is not there, or not where attachments may be,
+     *  is answered: up to 7.33.0 the email went without it and the answer
+     *  said nothing. Checked again when the email is sent (the queue is
+     *  persistent, and EV_SEND_EMAIL does not come through here).
+     */
+    if(!empty_string(attachment)) {
+        const char *refusal = access(attachment, R_OK)==0?
+            attachment_refused(gobj, attachment) : "it cannot be read";
+        if(refusal) {
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: Attachment refused, email NOT queued: %s.",
+                    gobj_yuno_role_plus_name(), refusal
+                ),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+    }
+    /*
      *  Body travels as a plain string so it is persisted with the queued
      *  message (and survives retries / yuno restarts). ac_enqueue_message
      *  also accepts a transient "gbuffer" pointer from other senders and
@@ -608,7 +635,7 @@ PRIVATE json_t *cmd_send_email(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "body", body,
         "is_html", is_html
     );
-    if(attachment && access(attachment, 0)==0) {
+    if(!empty_string(attachment)) {
         json_object_set_new(kw_send, "attachment", json_string(attachment));
         if(!empty_string(inline_file_id)) {
             json_object_set_new(kw_send, "inline_file_id", json_string(inline_file_id));
@@ -1280,6 +1307,27 @@ PRIVATE int send_head_of_queue(hgobj gobj)
         }
     }
 
+    /*
+     *  Checked here, when the file is about to be read, and not only when
+     *  the email is queued: the queue is persistent.
+     */
+    const char *attachment_refusal = attachment_refused(gobj, attachment);
+    if(attachment_refusal) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "attachment not in attachments_dir, refused",
+            "attachment",   "%s", attachment,
+            "refusal",      "%s", attachment_refusal,
+            "attachments_dir", "%s", gobj_read_str_attr(gobj, "attachments_dir"),
+            NULL
+        );
+        priv->qmsg_cur_email = NULL;
+        process_smtp_response(gobj, qmsg_for_fail, -1, TRUE, NULL, NULL);
+        JSON_DECREF(msg)
+        return -1;
+    }
+
     BOOL is_html = kw_get_bool(gobj, msg, "is_html", 0, 0);
 
     /*--------------------------------*
@@ -1392,6 +1440,40 @@ PRIVATE int send_head_of_queue(hgobj gobj)
     }
 
     return 0;
+}
+
+/***************************************************************************
+ *  Why the attachment of an email is refused, NULL when it is not (or when
+ *  there is none). `attachment` is a path of THIS host that comes with the
+ *  message, and the file is read and sent to the recipients the same
+ *  message names: with `attachments_dir` set, the file must be in that
+ *  directory or below it, both resolved (a symlink or a ".." that leads
+ *  outside is outside). With it empty any path goes, as up to 7.33.0.
+ *  Nothing is logged here: each caller says it its own way.
+ ***************************************************************************/
+PRIVATE const char *attachment_refused(hgobj gobj, const char *attachment)
+{
+    const char *attachments_dir = gobj_read_str_attr(gobj, "attachments_dir");
+    if(empty_string(attachment) || empty_string(attachments_dir)) {
+        return NULL;
+    }
+
+    char real_dir[PATH_MAX];
+    char real_file[PATH_MAX];
+    if(!realpath(attachments_dir, real_dir)) {
+        return "attachments_dir cannot be resolved";
+    }
+    if(!realpath(attachment, real_file)) {
+        return "it cannot be resolved";
+    }
+    size_t len = strlen(real_dir);
+    while(len > 0 && real_dir[len-1] == '/') {
+        len--;      // "/" itself: everything is below it
+    }
+    if(strncmp(real_file, real_dir, len) != 0 || real_file[len] != '/') {
+        return "it is not in attachments_dir";
+    }
+    return NULL;
 }
 
 /***************************************************************************

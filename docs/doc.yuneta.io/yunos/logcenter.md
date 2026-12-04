@@ -137,6 +137,7 @@ Inspect the effective config at runtime with
 | `min_free_disk` | `20` | Stop writing / warn below this % free disk |
 | `min_free_mem` | `20` | Warn below this % free RAM |
 | `send_summary_disabled` | `false` | Suppress summary e-mails |
+| `max_summary_keys` | `0` | Entries (a msgset, a msg, a detail of a msg) that the summary takes between two resets of the counters. `0`: no bound. See [The bound of the summary](#logcenter-summary-bound) |
 | `restart_on_alarm` | `false` | Run `restart_yuneta_command` on a queue alarm |
 | `restart_yuneta_command` | `/yuneta/bin/restart-yuneta -s` (where it exists, or else `yshutdown -s; … yuneta_agent --start …`) | Command run on alarm, with `sh -c` (with no signal blocked: up to 7.29.3 it ran with `system()`, which gave it the signals the yuno keeps blocked for its signalfd). `restart-yuneta` stops the yunos but logcenter and restarts the agent IN its systemd unit (`sudo -n systemctl restart yuneta_agent.service`). Up to 7.25.22, the default started the agent with `--start`, outside its unit, where systemd did not see it and the next boot did not start it. Config only: up to 7.25.21, `write-attr` was able to set it and persist it (`"global": {"logcenter.restart_yuneta_command": "..."}`) |
 | `queue_restart_limit` | `0` | Only restart if reported `queue_size` ≥ this (cmd enforces ≥ 10000) |
@@ -173,11 +174,65 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 - **Resource watch:** on its timer `logcenter` checks free disk and free RAM
   (each re-armed for 24 h after a check). When either falls to/below
   `min_free_disk` / `min_free_mem` it logs a warning and e-mails a report.
-- **Queue-alarm restart:** when a record carries a `queue_size` field and
+- **Queue-alarm restart:** when a record of the msgset `Queue` carries a
+  `queue_size` field and
   `restart_on_alarm` is set with `queue_size ≥ queue_restart_limit`, it runs
   `restart_yuneta_command` with `sh -c`, throttled so a new restart cannot
   fire until `timeout_restart_yuneta` has elapsed. This is a last-resort
   watchdog for a node whose queues are runaway. It is off by default.
+  A record with no `queue_size`, or with one that is not a number, restarts
+  nothing. Up to 7.33.0 such a record counted as 10000, the lowest
+  `queue_restart_limit` that the command takes: with that limit every record
+  of the msgset restarted the node, the INFO *"Queue opened: the gate accepts
+  messages"* of a gate that starts too.
+  **The records are not authenticated.** Any process that reaches the UDP
+  port can send a record with a `queue_size`, and so run the restart command
+  once per `timeout_restart_yuneta`. Keep `url` on the loopback when
+  `restart_on_alarm` is set.
+
+(logcenter-summary-bound)=
+### The bound of the summary
+
+The summary has one entry per `msgset`, per `msg` and per detail of a msg
+(the `path`, `attr` or `event` of three known messages). The names come in
+the records, and the records come from any process that reaches the UDP
+port. With no bound, a sender that puts a new `msg` in each record makes the
+summary grow until the memory of the yuno ends. The summary is emptied when
+it is sent by e-mail or with `reset-counters`, so with
+`send_summary_disabled` it grows until a restart.
+
+`max_summary_keys` bounds it. When the summary holds that many entries, a
+record with a new msgset, msg or detail is counted under `(others)` in the
+place where its own entry would be, and logcenter logs one WARNING (*"Summary
+full: the records of a new msgset, msg or detail are counted under
+(others)"*) until the counters are reset. The records of the entries that
+the summary already has are counted as always, and every record is still
+written to the log file and counted by its priority.
+
+It is `0` by default (no bound, as up to 7.33.0): **the summary is unbounded
+until you set it.** A node logs a few hundred different entries a day, so a
+bound of some thousands changes nothing for it:
+
+```json
+"kw": {
+    "max_summary_keys": 5000
+}
+```
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=write-attr gobj_name=logcenter attribute=max_summary_keys value=5000'
+```
+
+With a bound of 5, and six WARNING records (`Flood`/`m1`, `Flood`/`m2`,
+`Flood`/`m3`, `Other`/`m4`, `Flood`/`m1` after one `Queue` record):
+
+```json
+"Global Warnings": {
+    "Queue": { "Queue opened: the gate accepts messages": 1 },
+    "Flood": { "m1": 2, "m2": 1, "(others)": 1 },
+    "(others)": { "(others)": 1 }
+}
+```
 
 ## Debugging
 

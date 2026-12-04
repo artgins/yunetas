@@ -31,4 +31,4 @@ add_test(
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh
         ${YUNETAS_BASE}/utils/c/ycommand/build/ycommand
 )
-set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)

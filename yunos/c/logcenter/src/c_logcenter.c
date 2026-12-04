@@ -30,6 +30,7 @@
 #define MIN_FREE_DISK           "20"       /* % percent */
 #define MIN_FREE_MEM            "20"       /* % percent */
 #define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
+#define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
 
 /***************************************************************************
  *              Structures
@@ -57,6 +58,7 @@ PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE json_t *summary_of_priority(hgobj gobj, int priority);
 PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw, BOOL *bad_field);
+PRIVATE const char *summary_key(hgobj gobj, json_t *dict, const char *key);
 PRIVATE void note_refused_record(
     hgobj gobj,
     refused_cause_t cause,
@@ -150,6 +152,7 @@ SDATA (DTP_INTEGER,     "timeout_restart_yuneta",SDF_PERSIST|SDF_WR,        "360
 SDATA (DTP_INTEGER,     "queue_restart_limit",  SDF_PERSIST|SDF_WR,         0, "Restart yuneta when queue size is greater"),
 
 SDATA (DTP_BOOLEAN,     "send_summary_disabled",SDF_PERSIST|SDF_WR,         0, "If true then disable send summary"),
+SDATA (DTP_INTEGER,     "max_summary_keys",     SDF_WR,                     "0", "Entries (a msgset, a msg, a detail of a msg) the summary takes between two resets of the counters; what comes with another one is counted under '(others)', and it is said with one WARNING. 0: no bound, as up to 7.33.0"),
 SDATA (DTP_INTEGER,     "timeout",              SDF_RD,                     "1000", "Timeout"),
 SDATA_END()
 };
@@ -195,6 +198,9 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t t_refused_warn[REFUSED_CAUSES];        // msectimer of the next warning of each cause, 0 none said yet
     uint64_t refused_since_warn[REFUSED_CAUSES];    // records refused for each cause since its last warning
+
+    json_int_t summary_keys;        // entries the summary took since the counters were reset
+    BOOL summary_full_said;         // the WARNING of a full summary was said, since that reset
 } PRIVATE_DATA;
 
 
@@ -695,6 +701,9 @@ PRIVATE int reset_counters(hgobj gobj)
     json_object_clear(priv->global_warnings);
     json_object_clear(priv->global_infos);
 
+    priv->summary_keys = 0;
+    priv->summary_full_said = FALSE;
+
     return 0;
 }
 
@@ -977,6 +986,41 @@ PRIVATE json_t *stats_subdict(hgobj gobj, json_t *dict, const char *key)
 }
 
 /***************************************************************************
+ *  The key that counts `key` in `dict`, a dict of the summary: itself when
+ *  the dict has it or the summary takes one entry more, SUMMARY_OTHERS when
+ *  the summary is full (`max_summary_keys`, 0: never). The names come in
+ *  the records of the peers, any process that reaches the UDP port: with
+ *  no bound, a peer that sends a new msg in each record makes the summary
+ *  grow until the memory of the yuno ends (up to 7.33.0). An entry of
+ *  SUMMARY_OTHERS is not counted: there is one per dict at most. Said
+ *  with ONE WARNING, until the counters are reset.
+ ***************************************************************************/
+PRIVATE const char *summary_key(hgobj gobj, json_t *dict, const char *key)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_object_get(dict, key)) {
+        return key;
+    }
+    json_int_t max_summary_keys = gobj_read_integer_attr(gobj, "max_summary_keys");
+    if(max_summary_keys <= 0 || priv->summary_keys < max_summary_keys) {
+        priv->summary_keys++;
+        return key;
+    }
+    if(!priv->summary_full_said) {
+        priv->summary_full_said = TRUE;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Summary full: the records of a new msgset, msg or detail are counted under (others)",
+            "max_summary_keys", "%lld", (long long)max_summary_keys,
+            NULL
+        );
+    }
+    return SUMMARY_OTHERS;
+}
+
+/***************************************************************************
  *  One more of `key` in `dict`.
  ***************************************************************************/
 PRIVATE void stats_count(json_t *dict, const char *key)
@@ -1054,7 +1098,7 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
      *  holding the path delimiter left the stats dict NULL (an orphan per
      *  record), and the counters were read by path but written by key.
      */
-    json_t *jn_set = stats_subdict(gobj, jn_dict, msgset);
+    json_t *jn_set = stats_subdict(gobj, jn_dict, summary_key(gobj, jn_dict, msgset));
     if(!jn_set) {
         return -1;  // Error already logged
     }
@@ -1089,26 +1133,34 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
      *  under "" once it is a dict. Before, each way overwrote the other,
      *  and the counters per detail were lost.
      */
-    json_t *jn_msg = json_object_get(jn_set, msg);
+    const char *msg_key = summary_key(gobj, jn_set, msg);
+    json_t *jn_msg = json_object_get(jn_set, msg_key);
     if(!empty_string(detail) || json_is_object(jn_msg)) {
         if(jn_msg && !json_is_object(jn_msg)) {
             json_int_t without_detail = json_integer_value(jn_msg);
             json_t *jn_details = json_object();
             json_object_set_new(jn_details, "", json_integer(without_detail));
-            json_object_set_new(jn_set, msg, jn_details);
+            json_object_set_new(jn_set, msg_key, jn_details);
         }
-        json_t *jn_level1 = stats_subdict(gobj, jn_set, msg);
+        json_t *jn_level1 = stats_subdict(gobj, jn_set, msg_key);
         if(!jn_level1) {
             return -1;  // Error already logged
         }
-        stats_count(jn_level1, empty_string(detail)? "" : detail);
+        stats_count(jn_level1, empty_string(detail)? "" : summary_key(gobj, jn_level1, detail));
     } else {
-        stats_count(jn_set, msg);
+        stats_count(jn_set, msg_key);
     }
 
     if(strcmp(msgset, MSGSET_QUEUE)==0) {
         json_t *jn_queue_size = json_object_get(kw, "queue_size");
-        json_int_t queue_size = 10000;  // of a record without it, or with another type
+        /*
+         *  A record without queue_size, or with one that is no number,
+         *  restarts nothing. Up to 7.33.0 it counted as 10000, the lowest
+         *  queue_restart_limit the command takes: with that limit, every
+         *  record of the msgset restarted the node, the INFO "Queue opened"
+         *  of a gate that starts too.
+         */
+        json_int_t queue_size = -1;
         if(json_is_integer(jn_queue_size)) {
             queue_size = json_integer_value(jn_queue_size);
         } else if(json_is_real(jn_queue_size)) {

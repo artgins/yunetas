@@ -406,6 +406,12 @@ PRIVATE const char *expected_msgs[] = {
     "Agent not authenticated: its identity card is not valid||||WARNING",          // 25: a host too long
     "Agent not authenticated: its identity card is not valid|||its os pretty_name is not a string|WARNING", // 25
     "Agent not authenticated: its identity card is not valid|||its yuno_version is not a string|WARNING",  // 25
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 25b: uuid-kw0, no bound
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 25b: uuid-kw1, the first of two
+    "Agent not authenticated: its identity card is not valid||||WARNING",          // 25b: the second of two
+    "Too many agents not authenticated: their WARNINGs are counted and not said until the period ends (list-nodes shows the knocking table)||||WARNING", // 25b: uuid-kw2
+    "WARNINGs of agents not authenticated that were counted and not said (list-nodes shows the knocking table)||||WARNING||3", // 25b: uuid-kw2, uuid-kw3 and a card
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 25b: uuid-kw4, no bound again
     "Agent not authenticated: its node key is not the one accepted|||The node is refused|WARNING", // 26 (its second knock is not said)
     "A node to accept: its agent presents a key never accepted (accept-node)",     // 28: R
     "Node key decided",                                                             // 28: accept R
@@ -461,11 +467,9 @@ PRIVATE const char *expected_msgs[] = {
     "data of a peer is not json||||WARNING",                // 59: its text with a NUL inside
     "data of a peer is not json||||WARNING",                // 59: a text that is not json
     "event of an agent not from the agents' side, dropped",   // once a minute: the other seven counted
-    "answer for a web client that is gone, dropped: its channel holds another connection now",
-    "answer for a web client that is gone, dropped: its channel holds another connection now",
+    "answer of a scenario run step that is over, dropped||1",  // 4: the first of five, the others counted
+    "answer for a web client that is gone, dropped: its channel holds another connection now",  // the first of four: the others counted
     "stream for a web client that is gone, dropped",          // the first of two frames
-    "answer for a web client that is gone, dropped: its channel holds another connection now",
-    "answer for a web client that is gone, dropped: its channel holds another connection now",
     "requester gone before its answer, answer dropped",     // 52: an honest agent, its client gone (EV_READ_FILE)
     "requester gone before its answer, answer dropped",     // 52: (EV_MT_COMMAND_ANSWER)
     "requester gone before its answer, answer dropped",     // 53: an EV_TTY_OPEN for a client that left
@@ -535,11 +539,8 @@ PRIVATE const char *expected_msgs[] = {
     "Node address accepted|||||[2001:db8::58]",                                      // 60: uuid-url6, both
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
-    "answer of an agent for no requester of this control center, dropped",
+    "answer of an agent for no requester of this control center, dropped",  // the first of four: a local service, a link that did not ask and the link after the agent's close are counted
     "PTY output of an agent for no requester of this control center, dropped",  // two frames, said once
-    "answer of an agent for no requester of this control center, dropped",
-    "answer of an agent for no requester of this control center, dropped",  // a link that did not ask
-    "answer of an agent for no requester of this control center, dropped",  // the link, after the agent's close
     "event of the users store not sent by the store, ignored||||WARNING",  // 15: three forged, said once
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-amb1, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-amb2, by a token
@@ -613,6 +614,9 @@ PRIVATE const char *expected_msgs[] = {
     "PTY output of an agent for no requester of this control center, dropped|its window ended|1",
     "event of an agent not from the agents' side, dropped|its window ended|12",
     "answer of an agent for a web client that did not ask that agent, dropped|its window ended|46",  // 49: 38, 54: 5, 55: 3
+    "answer of an agent for no requester of this control center, dropped|its window ended|3",
+    "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
+    "answer of a scenario run step that is over, dropped|its window ended|4",  // 4: the agent's step, five times more
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)||1",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)|its window ended|3",
     "All controlcenter scenarios tests PASSED",
@@ -655,7 +659,7 @@ static int register_yuno_and_more(void)
     json_t *jn_expected = json_array();
     for(int i=0; expected_msgs[i]; i++) {
         /*
-         *  "msg" alone, or "msg|when|dropped|refusal|priority|previous":
+         *  "msg" alone, or "msg|when|dropped|refusal|priority|previous|not_said":
          *  an empty field is not checked
          */
         int n = 0;
@@ -675,6 +679,9 @@ static int register_yuno_and_more(void)
         }
         if(n > 5 && !empty_string(parts[5])) {
             json_object_set_new(jn_msg, "previous", json_string(parts[5]));
+        }
+        if(n > 6 && !empty_string(parts[6])) {
+            json_object_set_new(jn_msg, "not_said", json_integer(atoll(parts[6])));
         }
         split_free3(parts);
         json_array_append_new(jn_expected, jn_msg);

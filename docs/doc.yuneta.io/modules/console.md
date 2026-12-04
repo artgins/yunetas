@@ -30,6 +30,21 @@ layer for the `ycli`, `ycommand` and `mqtt_tui` clients.
 History entries are de-duplicated on insert (bash `HISTCONTROL=erasedups` style)
 and the file is overwritten from memory on `EV_EDITLINE_ENTER`.
 
+The history file (`history_file`) is written `0600` (after 7.33.0; an older
+file is set so at the next save), never through a link left under its name,
+and a save that fails is one ERROR *"Cannot save the command history"* (said
+again only after a save that worked). A line is kept, in the file and in
+memory, with its secrets masked by
+[`mask_secrets_inline()`](#mask_secrets_inline):
+
+```
+publish topic=t mqtt_passw=hunter2 qos=1    ->    publish topic=t mqtt_passw=******** qos=1
+```
+
+and a line that names a `password` / `passw` and gives it with no name is
+cut after that word, as before. A secret given by position to a command
+whose name says nothing stays: `C_EDITLINE` does not know the command.
+
 Every function, with its parameters and an example, is in the
 [Console C API](#module-console-api): these helpers, the keyboard
 ([`tty_keyboard_init()`](#tty_keyboard_init)) and the ncurses helpers of

@@ -82,6 +82,7 @@ SET(SRCS
     publish_oversize
     retained
     retained_limit
+    sub_acl
 )
 
 ##############################################

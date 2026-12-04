@@ -338,12 +338,31 @@ still reported and fails the test.
 24. One key, one node: `accept-node` of a key accepted for another node is
     refused (a WARNING), and nothing is written. Up to 7.30.14 it was
     accepted.
+4b. (in case 4) After the run ended, the agent sends the answer of its step
+    five times more: the first is a WARNING *"answer of a scenario run step
+    that is over, dropped"* (`dropped=1`), the other four are counted and
+    said when the window ends (case 11, `dropped=4`), and nothing reaches
+    the client. The answers for no requester of case 9 (four) and the
+    answers for a channel that holds another connection now of case 5
+    (four) are capped the same way: one said, three counted and said in
+    case 11. Up to 7.33.0 each of these frames was a WARNING, and an agent
+    in session sends as many as it likes.
 25. The card of an agent not authenticated yet: an `id` that is not a string
     or not shaped as a node uuid (a backtick, 300 characters), a `host`
     that is not a string or is longer than a host name, and a
     `yuno_version` or an `os.pretty_name` that is not a string, are refused
     (a WARNING each), and none of them is kept knocking. Up to 7.30.14 a value
     that was not a string gave an ERROR with a stack, and the rest was kept.
+25b. The WARNINGs of agents that are not authenticated are bounded
+    (`max_knock_warnings` per `knocking_warning_period`). With the bound at
+    0 a new uuid knocks and is said, and what the cases above counted is
+    forgotten. With the bound at 2: a new uuid and a card that is not valid
+    are said; the next new uuid is not, and ONE WARNING says why (*"Too many
+    agents not authenticated"*); another new uuid and another bad card are
+    counted. The three uuids are in `list-nodes`, `knocking`, said or not.
+    With the bound back at 0, the next knock first says the three counted
+    (`not_said=3`), then itself. Up to 7.33.0 each was a WARNING: anyone
+    who reaches the port makes a new uuid at each connection.
 26. A refused node whose agent presents its key: the WARNING's `refusal` says
     *"The node is refused"*. Up to 7.30.14 it said *"another key"*. Its
     second knock logs nothing (`knocking_warning_period`). Up to 7.31.29

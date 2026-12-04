@@ -587,13 +587,35 @@ DISCONNECT is delivered live and not kept. Then the test writes
 subscribes, and `list-retains` is counted. Red on 7.33.0: the broker has no
 such attributes and keeps all of them.
 
+`test_mqtt_sub_acl` (`main_sub_acl.c` + `c_sub_acl.c`, port 18142) runs the
+broker with `enable_acl` on and `deny_subscribes` `["denied/topic"]`, and six
+raw MQTT 3.1.1 clients. Five subscribe, one after the other, and the SUBACK
+of each is compared code by code. `acl_plus`, whose group has `subscribe_acl`
+`["room/+", "tree/#", "end/marker"]`: `room/#` and `$share/g/room/#` refused
+(`0x80`), `room/+`, `room/a`, `tree/+/x`, `tree/#` granted, `other/x`
+refused. `acl_deny`: `$share/g/denied/topic` and `denied/topic` refused,
+`denied/+` and `denied/other` granted (the list names filters, it protects
+no topic). `acl_victim` subscribes `t/x`, `acl_ghost` only the marker, and
+`acl_evil` `t/x/@subs/acl_ghost`. Then `acl_pub` publishes `room/a/deep`,
+`room/a`, `t/x`, `t/x/@subs/acl_ghost`, `denied/topic` and `end/marker`,
+which every subscriber has: with its marker a client has got all it was
+going to get, and it must be exactly its own (`acl_plus` only `room/a`,
+`acl_ghost` nothing, `acl_evil` its own topic). Last, `acl_evil` subscribes
+`t/x/@subs/acl_victim/qos/z` (SUBACK 0) and a second round is published.
+Red on 7.33.0: `room/#`, `$share/g/room/#` and `$share/g/denied/topic`
+granted, `room/a/deep` delivered to `acl_plus`, `t/x` delivered to
+`acl_ghost`, and no SUBACK for the last filter (*"Failed to create tree
+node"*). Its driver says *"TEST: stopped before its end"* if the yuno is
+stopped (the auto kill of the main) before its last check. About 1.5 s.
+
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
 `broker_stop_dropped`, `broker_treedb_src`,
-`queue_limits`, `publish_oversize`, `retained`, `retained_limit`)
+`queue_limits`, `publish_oversize`, `retained`, `retained_limit`,
+`sub_acl`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

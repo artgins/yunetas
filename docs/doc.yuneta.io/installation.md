@@ -1235,6 +1235,33 @@ printf '[yuneta-nginx-probe]\nenabled = true\n[nginx-botsearch]\nenabled = true\
 sudo systemctl reload fail2ban && sudo fail2ban-client status
 ```
 
+**A third party can make the jail ban one of your users.** The filter reads
+what was asked for, not who caused the request. A web page or an email that a
+user of the node opens can contain three images such as
+`<img src="https://your-node/x.php">`. The browser of the user asks for them
+from the address of the user, and the jail bans that address for one day, with
+everybody behind it. No field of `access.log` shows the difference from a
+scanner, so the filter cannot be made safe against this. If your users come
+from known addresses (the office, the VPN), add them to `ignoreip` in the same
+`zz-` file:
+
+```bash
+printf '[yuneta-nginx-probe]\nenabled = true\nignoreip = 127.0.0.1/8 ::1 198.51.100.0/24\n[nginx-botsearch]\nenabled = true\nignoreip = 127.0.0.1/8 ::1 198.51.100.0/24\n' \
+    | sudo tee /etc/fail2ban/jail.d/zz-yuneta-nginx-enabled.conf
+sudo systemctl reload fail2ban
+sudo fail2ban-client get yuneta-nginx-probe ignoreip
+```
+
+The `ignoreip` of a jail replaces the list of `[DEFAULT]`, so repeat the
+loopback addresses. To release a client that was banned this way:
+
+```bash
+sudo fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7
+```
+
+On a node whose users come from any address, the risk stays while the jail is
+on. Decide with that in mind before you enable the jail there.
+
 Then test the **firewall**, not the jail. If `banaction` names a command that
 the node does not have, the jail reports a good condition but bans nothing. On
 Debian that command is `nft`. The `nftables` package supplies it, and a minimal
@@ -1557,6 +1584,8 @@ writes `.config`, and the build needs that file.
     [*] Build fully static binaries (default y)
          Produces binaries with no shared library dependencies.
          Copy to any Linux machine of the same architecture and run — nothing to install.
+    [ ] Build without exploit mitigations (default n)
+         Leave it off. See the note below.
 
 (Top) → TLS Library
     (X) OpenSSL (default)
@@ -1578,6 +1607,40 @@ writes `.config`, and the build needs that file.
 
 > ⚠️ **Save `.config`, or the build fails.** If you change the compiler, run [`./set_compiler.sh`](https://github.com/artgins/yunetas/blob/7.33.0/set_compiler.sh) again. It builds the external
 > libraries with the correct toolchain.
+
+**Every build has exploit mitigations.** `tools/cmake/project.cmake` compiles
+each object of the SDK, of its yunos and of your projects with
+`-fstack-protector-strong`. In the optimized build types it adds
+`-D_FORTIFY_SOURCE=2`, unless the compiler defines `_FORTIFY_SOURCE` by itself
+(Ubuntu's does, as 3). It links each executable with
+`-z relro -z now -z noexecstack`. Some distributions make the compiler add
+these flags and some do not (Debian, RHEL). Thus the flags are in the build,
+and the same sources give the same protection on every machine. They work in
+a fully static binary, with GCC and with Clang.
+
+To see what an archive or a binary has:
+
+```bash
+# objects compiled with the stack protector (0 = built without it)
+nm outputs/lib/libyunetas-gobj.a | grep -c 'U __stack_chk_fail'
+# fortified libc calls of the SDK (0 = built without _FORTIFY_SOURCE)
+nm outputs/lib/libyunetas-gobj.a | grep -cE 'U __[a-z0-9_]+_chk$'
+# the stack of a yuno must be RW, never RWE
+readelf -lW outputs/yunos/mqtt_broker | grep -E 'GNU_STACK|GNU_RELRO'
+```
+
+To build without them (to measure their cost, or for a toolchain that does
+not have them), write the opt-out in `.config` and build again from clean:
+
+```bash
+echo 'CONFIG_BUILD_WITHOUT_HARDENING=y' >> .config   # or menuconfig, Build Configuration
+yunetas init && yunetas clean && yunetas build
+```
+
+A `.config` that does not name the symbol builds with the mitigations. What is
+**not** done: a yuno is not a position independent executable (a fully static
+binary loads at fixed addresses), and the external libraries, `nginx` and
+`openresty` get the flags of `configure-libs.sh`, not these.
 
 ### 7. Build and test
 

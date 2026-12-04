@@ -23,7 +23,13 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define SUBS_KEY    "@subs"     /* Key for subscribers array in tree nodes */
+/*
+ *  Key of the dict of subscribers in a node of the subscription trees. It
+ *  lives beside the keys of the node's child levels, which a client chooses,
+ *  so it has a '/': no topic level can have one. Up to 7.33.0 it was "/subs",
+ *  and the filter `T//subs/X` went into the subscribers of `T`
+ */
+#define SUBS_KEY    "/subs"
 #define FOREIGN_TREEDB_LOG_INTERVAL_MS  (10*1000)   // one WARNING per interval, see treedb_event_is_mine()
 #define SESSION_QUOTA_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_session_quota()
 #define RETAIN_QUOTA_LOG_INTERVAL_MS    (10*1000)   // one WARNING per interval, see say_retain_quota()
@@ -142,7 +148,7 @@ SDATA (DTP_STRING,  "mqtt_tenant",      SDF_RD,     "",         "Used for multi-
 
 // TODO a 0 cuando funcionen bien los out schemas
 
-SDATA (DTP_JSON,    "deny_subscribes",  0,          0,          "JSON list of topic strings to deny subscription"),
+SDATA (DTP_JSON,    "deny_subscribes",  0,          0,          "JSON list of topic filters whose SUBSCRIBE is refused, each compared exactly, also as the filter of a $share subscription. It protects no topic: a wildcard that covers one is another filter, see enable_acl"),
 SDATA (DTP_INTEGER, "max_retained_messages",SDF_WR, "0",        "Retained messages (topics) the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) to a topic that holds none, once the broker keeps that many, is NOT kept: it is delivered to the subscribers it has, as a message that is not retained would be, and its QoS flow ends as usual. The retained message of a topic that holds one is always replaced, and always deleted by an empty payload. The messages kept before the limit was set or lowered stay. Said with one WARNING every 10 s. To choose a number: each retained topic costs the broker about 6 KB of memory and 12 KB of disk plus its payload (4/3 of it, in memory and on disk), two open files, about 4 microseconds of the 1 s timer and about 60 ns of each filter of each SUBSCRIBE; 10000 topics of a few bytes are about 63 MB of memory, 122 MB of disk and 20000 open files"),
 SDATA (DTP_INTEGER, "max_retained_payload", SDF_WR, "0",        "Largest payload, in bytes, of a retained message the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) with a larger payload is NOT kept: it is delivered to the subscribers it has, and the retained message the topic held, if any, stays. Said with the WARNING of max_retained_messages. Without a limit a retained payload is bounded by message_size_limit and max_packet_size of C_PROT_MQTT2 (0 by default) and by the largest memory block of the yuno. Only the two limits together bound what the store holds"),
 
@@ -1425,7 +1431,7 @@ PRIVATE int broadcast_tranger_queues(hgobj gobj)
  *  {
  *    "topic_level": {
  *      "subtopic": {
- *        "@subs": {
+ *        "/subs": {
  *          "client_id_1": {"qos": 1, "ids": [123], "options": 0},
  *          "client_id_2": {"qos": 2, "ids": [100,200], "options": 1}
  *      }
@@ -1699,8 +1705,7 @@ PRIVATE json_t *get_or_create_node(json_t *root, char **levels)
                 return NULL;
             }
             if(json_object_set_new(current, levels[i], child) < 0) {
-                json_decref(child);
-                return NULL;
+                return NULL;    // child is already released: json_object_set_new() owns it also when it fails
             }
         }
         current = child;
@@ -1710,17 +1715,17 @@ PRIVATE json_t *get_or_create_node(json_t *root, char **levels)
 }
 
 /***************************************************************************
- *  collect_subscribers - Collect client_ids from @subs dict
+ *  collect_subscribers - Collect client_ids from /subs dict
  *
  *  Parameters:
- *      node        - JSON node that may contain @subs
+ *      node        - JSON node that may contain /subs
  *      subscribers - JSON dict to append client_ids to
  ***************************************************************************/
 PRIVATE void collect_subscribers(hgobj gobj, json_t *node, json_t *subscribers)
 {
     json_t *subs = json_object_get(node, SUBS_KEY);
     if(!subs) {
-        // Normal case: intermediate nodes in the subscription tree don't have @subs
+        // Normal case: intermediate nodes in the subscription tree don't have /subs
         return;
     }
 
@@ -1912,7 +1917,7 @@ PRIVATE void shared_groups_prune(hgobj gobj)
  *        "home": {
  *          "+": {
  *            "temperature": {
- *              "@subs": {
+ *              "/subs": {
  *                "client_001": {"qos": 1, "id": 123, "options": 0}
  *              }
  *            }
@@ -1940,7 +1945,7 @@ PRIVATE void shared_groups_prune(hgobj gobj)
 │  shared_subs: one tree per share group, the group first:                │
 │    "sensors" ──► "home" ──► "+" ──► "temperature"                       │
 │                                         │                               │
-│                                         └──► @subs: {client_A, client_B}│
+│                                         └──► /subs: {client_A, client_B}│
 └─────────────────────────────────────────────────────────────────────────┘
          ▲                                           │
          │ SUBSCRIBE                                 │ DELIVER (to ONE)
@@ -2042,7 +2047,7 @@ PRIVATE int sub__add( // WARNING return 1 if subs already exists
     }
 
     /*----------------------------*
-     *  Get or create @subs dict
+     *  Get or create /subs dict
      *----------------------------*/
     json_t *subs = json_object_get(node, SUBS_KEY);
     if(!subs) {
@@ -2193,14 +2198,14 @@ PRIVATE void prune_empty_branches(json_t *root, char **levels)
 
         /*
          *  Check if node is empty:
-         *  - No children except @subs
-         *  - @subs is empty or missing
+         *  - No children except /subs
+         *  - /subs is empty or missing
          */
         json_t *subs = json_object_get(node, SUBS_KEY);
         size_t child_count = json_object_size(node);
 
         if(subs) {
-            child_count--;  /* Don't count @subs as a child */
+            child_count--;  /* Don't count /subs as a child */
         }
 
         if(child_count == 0 && (!subs || json_object_size(subs) == 0)) {
@@ -2294,7 +2299,7 @@ PRIVATE int sub__remove(
     }
 
     /*-------------------*
-     *  Get @subs dict
+     *  Get /subs dict
      *-------------------*/
     json_t *subs = json_object_get(node, SUBS_KEY);
     if(!subs || !json_object_get(subs, client_id)) {
@@ -2311,7 +2316,7 @@ PRIVATE int sub__remove(
     json_object_del(subs, client_id);
 
     /*-----------------------------------------*
-     *  If @subs is now empty, remove the key
+     *  If /subs is now empty, remove the key
      *-----------------------------------------*/
     if(json_object_size(subs) == 0) {
         json_object_del(node, SUBS_KEY);
@@ -2332,22 +2337,54 @@ cleanup:
 }
 
 /***************************************************************************
+ *  Is this topic filter in deny_subscribes. The list names filters and the
+ *  comparison is exact: it refuses a filter, it protects no topic (a
+ *  wildcard that covers it is another filter; the ACL is what separates
+ *  topics). A shared subscription is compared by the filter it subscribes
+ *  too, `$share/<group>/<filter>`: up to 7.33.0 only as it was written,
+ *  and any group name got a filter of the list
+ ***************************************************************************/
+PRIVATE BOOL subscription_denied(hgobj gobj, const char *topic_filter)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!json_is_array(priv->deny_subscribes)) {
+        return FALSE;
+    }
+
+    const char *shared_filter = NULL;
+    if(strncmp(topic_filter, "$share/", strlen("$share/")) == 0) {
+        shared_filter = strchr(topic_filter + strlen("$share/"), '/');
+        if(shared_filter) {
+            shared_filter++;
+        }
+    }
+
+    size_t idx; json_t *jn_deny;
+    json_array_foreach(priv->deny_subscribes, idx, jn_deny) {
+        const char *deny_topic = json_string_value(jn_deny);
+        if(empty_string(deny_topic)) {
+            continue;
+        }
+        if(strcmp(topic_filter, deny_topic) == 0) {
+            return TRUE;
+        }
+        if(shared_filter && strcmp(shared_filter, deny_topic) == 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  May this client hold this topic filter now: not in deny_subscribes, and
  *  granted by the ACL (always, with enable_acl off). The SUBSCRIBE asks the
  *  same, with its own SUBACK reason for each
  ***************************************************************************/
 PRIVATE BOOL subscription_allowed(hgobj gobj, const char *client_id, const char *topic_filter)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(json_is_array(priv->deny_subscribes)) {
-        size_t idx; json_t *jn_deny;
-        json_array_foreach(priv->deny_subscribes, idx, jn_deny) {
-            const char *deny_topic = json_string_value(jn_deny);
-            if(!empty_string(deny_topic) && strcmp(topic_filter, deny_topic) == 0) {
-                return FALSE;
-            }
-        }
+    if(subscription_denied(gobj, topic_filter)) {
+        return FALSE;
     }
     return mqtt_acl_check(gobj, client_id, topic_filter, "read");
 }
@@ -2562,7 +2599,7 @@ PRIVATE int sub__remove_client_recursive(json_t *node, const char *client_id, in
     void *tmp;
 
     /*
-     *  Check @subs in current node (O(1) lookup in dict)
+     *  Check /subs in current node (O(1) lookup in dict)
      */
     json_t *subs = json_object_get(node, SUBS_KEY);
     if(subs) {
@@ -2688,6 +2725,56 @@ PRIVATE BOOL topic_matches_sub(
      *  Both must end at the same point for exact match
      *---------------------------------------------------*/
     return (topic_levels[ti] == NULL);
+}
+
+/***************************************************************************
+ *  acl_pattern_covers - Does a pattern of an ACL grant this topic or filter
+ *
+ *  Parameters:
+ *      pattern_levels  - Tokenized pattern of the ACL (may have '+' or '#')
+ *      levels          - Tokenized topic of a PUBLISH, or filter of a
+ *                        SUBSCRIBE (may have '+' or '#')
+ *
+ *  For a topic it answers what topic_matches_sub() answers. A filter is
+ *  granted when the pattern covers every topic the filter can match: a '#'
+ *  asked is covered only by a '#' of the pattern, and a '+' asked by a '+'
+ *  or a '#'. topic_matches_sub() reads its second argument as a topic,
+ *  where '#' and '+' would be the names of two levels: up to 7.33.0 the
+ *  filter was given to it, and the pattern "room/+" granted "room/#".
+ *
+ *  Examples:
+ *      pattern: "room/+"   asked: "room/a"     -> TRUE
+ *      pattern: "room/+"   asked: "room/+"     -> TRUE
+ *      pattern: "room/+"   asked: "room/#"     -> FALSE
+ *      pattern: "room/#"   asked: "room/+/x"   -> TRUE
+ *      pattern: "room/a"   asked: "room/+"     -> FALSE
+ ***************************************************************************/
+PRIVATE BOOL acl_pattern_covers(
+    char **pattern_levels,
+    char **levels
+)
+{
+    int i = 0;
+
+    while(pattern_levels[i] != NULL) {
+        const char *pattern_level = pattern_levels[i];
+
+        if(strcmp(pattern_level, "#") == 0) {
+            return TRUE;
+        }
+        if(levels[i] == NULL) {
+            return FALSE;
+        }
+        if(strcmp(levels[i], "#") == 0) {
+            return FALSE;   // every level from here on is asked: only a '#' grants that
+        }
+        if(strcmp(pattern_level, "+") != 0 && strcmp(pattern_level, levels[i]) != 0) {
+            return FALSE;   // also a '+' asked where the pattern names one level
+        }
+        i++;
+    }
+
+    return (levels[i] == NULL);
 }
 
 /***************************************************************************
@@ -4432,8 +4519,9 @@ PRIVATE BOOL treedb_event_is_mine(hgobj gobj, gobj_event_t event, json_t *kw, hg
  *  Backward-compatible by design — allows when:
  *    - `enable_acl` is off (default), OR
  *    - the client's groups define no patterns for this access (allow-all).
- *  Otherwise the topic must match one of the group patterns (MQTT +/# wildcards
- *  via topic_matches_sub). An unknown client with ACL on is denied.
+ *  Otherwise one of the group patterns (MQTT +/# wildcards) must cover the
+ *  topic of the publish, or the whole filter of the subscribe
+ *  (acl_pattern_covers). An unknown client with ACL on is denied.
  ***************************************************************************/
 PRIVATE BOOL mqtt_acl_check(
     hgobj gobj,
@@ -4519,7 +4607,7 @@ PRIVATE BOOL mqtt_acl_check(
             char **sub_levels = NULL;
             const char *sub_sharename = NULL;
             if(topic_tokenize(pattern, &local_sub, &sub_levels, &sub_sharename) >= 0) {
-                if(topic_matches_sub(sub_levels, topic_levels)) {
+                if(acl_pattern_covers(sub_levels, topic_levels)) {
                     allowed = TRUE;
                 }
                 GBMEM_FREE(local_sub)
@@ -5269,15 +5357,8 @@ PRIVATE int ac_mqtt_subscribe(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
         /*
          *  Check deny_subscribes list
          */
-        if(json_is_array(priv->deny_subscribes)) {
-            int deny_idx; json_t *jn_deny;
-            json_array_foreach(priv->deny_subscribes, deny_idx, jn_deny) {
-                const char *deny_topic = json_string_value(jn_deny);
-                if(!empty_string(deny_topic) && strcmp(sub, deny_topic) == 0) {
-                    allowed = FALSE;
-                    break;
-                }
-            }
+        if(subscription_denied(gobj, sub)) {
+            allowed = FALSE;
         }
         if(!allowed) {
             /*

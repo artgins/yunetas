@@ -92,6 +92,12 @@
  *                      must hold nothing pending and `bad_count` failed
  *                      (list-queues), and the yuno ends.
  *
+ *          "attachments"  first send-email with each path of
+ *                      `refused_attachments`: every answer must be a
+ *                      refusal, and nothing is queued. Then one email per
+ *                      path of `attachments`, through EV_SEND_EMAIL. The
+ *                      expected logs say what became of each.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -118,6 +124,7 @@
 PRIVATE int send_one_email(hgobj gobj);
 PRIVATE int send_email_to(hgobj gobj, const char *to, const char *cc);
 PRIVATE int send_email_from(hgobj gobj, const char *from);
+PRIVATE int send_attachments(hgobj gobj);
 PRIVATE int start_scenario(hgobj gobj);
 PRIVATE int set_email_user(hgobj gobj);
 PRIVATE int set_url_from(hgobj gobj, const char *url, BOOL expect_wait);
@@ -152,6 +159,8 @@ SDATA (DTP_INTEGER,     "expect_failed",    SDF_RD,             "0",        "sce
 SDATA (DTP_INTEGER,     "max_wait",         SDF_RD,             "0",        "scenario set_url_stash: ms the session may take to connect after the play. 0: no check"),
 SDATA (DTP_INTEGER,     "bad_count",        SDF_RD,             "0",        "scenario bad_burst: emails with no recipient queued behind the good one"),
 SDATA (DTP_STRING,      "own_from",         SDF_RD,             "",         "scenario own_from: the `from` of the email"),
+SDATA (DTP_LIST,        "attachments",      SDF_RD,             "[]",       "scenario attachments: the attachment of each email sent"),
+SDATA (DTP_LIST,        "refused_attachments", SDF_RD,          "[]",       "scenario attachments: paths that send-email must refuse"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,          "subscriber of output-events. Not a child gobj."),
 SDATA_END()
 };
@@ -345,6 +354,10 @@ PRIVATE int start_scenario(hgobj gobj)
         return send_one_email(gobj);
     }
 
+    if(strcmp(scenario, "attachments") == 0) {
+        return send_attachments(gobj);
+    }
+
     if(strcmp(scenario, "url_log") == 0) {
         set_url_from(gobj, gobj_read_str_attr(gobj, "dead_url"), TRUE);
         return send_one_email(gobj);
@@ -509,6 +522,62 @@ PRIVATE int send_email_from(hgobj gobj, const char *from)
     return gobj_send_event(
         gobj_find_service("emailsender", TRUE), EV_SEND_EMAIL, kw_email, gobj
     );
+}
+
+/***************************************************************************
+ *  Scenario attachments: send-email must refuse each path of
+ *  `refused_attachments` (an INFO per refusal, an ERROR for one taken),
+ *  then one email goes with each path of `attachments`.
+ ***************************************************************************/
+PRIVATE int send_attachments(hgobj gobj)
+{
+    hgobj emailsender = gobj_find_service("emailsender", TRUE);
+    int idx; json_t *jn_path;
+
+    json_array_foreach(gobj_read_json_attr(gobj, "refused_attachments"), idx, jn_path) {
+        json_t *kw_cmd = json_pack("{s:s, s:s, s:s, s:s}",
+            "to", TEST_TO,
+            "subject", "test",
+            "body", "body of the test",
+            "attachment", json_string_value(jn_path)
+        );
+        json_t *jn_resp = gobj_command(emailsender, "send-email", kw_cmd, gobj);
+        int result = (int)kw_get_int(gobj, jn_resp, "result", 0, 0);
+        const char *comment = kw_get_str(gobj, jn_resp, "comment", "", 0);
+        if(result < 0 && strstr(comment, "Attachment refused, email NOT queued")) {
+            gobj_log_info(gobj, 0,
+                "msgset",       "%s", MSGSET_INFO,
+                "msg",          "%s", "send-email refused the attachment",
+                "attachment",   "%s", json_string_value(jn_path),
+                NULL
+            );
+        } else {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "send-email did not refuse the attachment",
+                "attachment",   "%s", json_string_value(jn_path),
+                "result",       "%d", result,
+                "comment",      "%s", comment,
+                NULL
+            );
+        }
+        JSON_DECREF(jn_resp)
+    }
+
+    json_array_foreach(gobj_read_json_attr(gobj, "attachments"), idx, jn_path) {
+        json_t *kw_email = json_pack("{s:s, s:s, s:s, s:s, s:s, s:b, s:s}",
+            "to", TEST_TO,
+            "cc", TEST_CC,
+            "reply_to", "",
+            "subject", "test",
+            "body", "body of the test",
+            "is_html", 0,
+            "attachment", json_string_value(jn_path)
+        );
+        gobj_send_event(emailsender, EV_SEND_EMAIL, kw_email, gobj);
+    }
+    return 0;
 }
 
 /***************************************************************************

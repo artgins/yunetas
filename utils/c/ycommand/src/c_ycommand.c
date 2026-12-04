@@ -117,6 +117,11 @@ PRIVATE void split_commands_into_queue(hgobj gobj, const char *text);
 PRIVATE int exec_one_command(hgobj gobj, const char *cmdline);
 PRIVATE void run_next_pending(hgobj gobj);
 PRIVATE BOOL names_a_request(const char *command);
+PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize);
+PRIVATE BOOL has_terminal_controls(const char *text, BOOL one_line);
+PRIVATE char *peer_text_dup(const char *text, BOOL one_line);
+PRIVATE const char *peer_comment(hgobj gobj, json_t *kw);
+PRIVATE char *peer_text_to_show(char *dst, int dstsize, const char *text);
 PRIVATE BOOL take_pending_request(hgobj gobj, gobj_event_t event, json_t *kw, BOOL *ends_command);
 PRIVATE void command_done(hgobj gobj, int __answer_result);
 PRIVATE json_t *cmd_local_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -272,6 +277,9 @@ typedef struct _PRIVATE_DATA {
     BOOL on_mirror_tty;
     char mirror_tty_name[NAME_MAX];
     char mirror_tty_uuid[NAME_MAX];
+    char console_asked[NAME_MAX];   /* name of the open-console this ycommand sent, while console_pending */
+    BOOL console_pending;           /* an open-console was sent: its EV_TTY_OPEN (or its EV_TTY_CLOSE) is taken */
+    BOOL tty_refused_said;          /* the WARNING of a console event nobody asked: once per open-console */
 
     json_t *commands_cache;         /* flat dict: name -> cmd_obj */
     int pending_cache_fetches;      /* >0 while cache-warmup responses are pending */
@@ -1170,9 +1178,14 @@ PRIVATE int do_command(hgobj gobj, const char *command)
  ***************************************************************************/
 PRIVATE void append_cell(gbuffer_t *gbuf, const char *text, int width)
 {
+    char *safe = has_terminal_controls(text, TRUE)? peer_text_dup(text, TRUE) : NULL;
+    if(safe) {
+        text = safe;
+    }
     int cols;
     int bytes = utf8_prefix_columns(text, width, &cols);
     gbuffer_printf(gbuf, "%.*s%*s ", bytes, text, width - cols, "");
+    GBMEM_FREE(safe)
 }
 
 /***************************************************************************
@@ -1184,6 +1197,19 @@ PRIVATE gbuffer_t *jsontable2str(json_t *jn_schema, json_t *jn_data)
     size_t col;
     json_t *jn_col;
     hgobj gobj = 0;
+
+    /*
+     *  A header is text of the peer (the schema is its answer): no control
+     *  of the terminal in it, nor a new line.
+     */
+    json_array_foreach(jn_schema, col, jn_col) {
+        const char *header = json_string_value(json_object_get(jn_col, "header"));
+        if(header && has_terminal_controls(header, TRUE)) {
+            char *safe = peer_text_dup(header, TRUE);
+            json_object_set_new(jn_col, "header", json_string(safe? safe : ""));
+            GBMEM_FREE(safe)
+        }
+    }
 
     /*
      *  Paint Headers (bold cyan so they stand out from the data).
@@ -1334,13 +1360,32 @@ PRIVATE void maybe_suggest_command(hgobj gobj, const char *typed)
     }
 }
 
+/***************************************************************************
+ *  json2str() of what a peer answered, for the terminal: a control
+ *  character that json leaves as it is (DEL, and the C1 U+0080..U+009F,
+ *  which a terminal can take as ESC + a letter) written as its \u00XX, so
+ *  the text is the same json. Returns a gbmem string to gbmem_free.
+ ***************************************************************************/
+PRIVATE char *json2str_for_terminal(json_t *jn)
+{
+    char *text = json2str(jn);
+    if(text && has_terminal_controls(text, FALSE)) {
+        char *safe = peer_text_dup(text, FALSE);
+        if(safe) {
+            gbmem_free(text);
+            text = safe;
+        }
+    }
+    return text;
+}
+
 PRIVATE int display_webix_result(
     hgobj gobj,
     json_t *webix)
 {
 //     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int result = (int)kw_get_int(gobj, webix, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, webix, "comment", "", 0);
+    const char *comment = peer_comment(gobj, webix);
     json_t *jn_schema = kw_get_dict_value(gobj, webix, "schema", 0, 0);
     json_t *jn_data = kw_get_dict_value(gobj, webix, "data", 0, 0);
 
@@ -1358,7 +1403,7 @@ PRIVATE int display_webix_result(
 
     if(json_is_array(jn_data)) {
         if (mode_form) {
-            char *data = json2str(jn_data);
+            char *data = json2str_for_terminal(jn_data);
             printf("%s\n", data);
             gbmem_free(data);
         } else {
@@ -1373,7 +1418,7 @@ PRIVATE int display_webix_result(
                     gbuffer_decref(gbuf);
                 }
             } else {
-                char *text = json2str(jn_data);
+                char *text = json2str_for_terminal(jn_data);
                 if(text) {
                     printf("%s\n", text);
                     gbmem_free(text);
@@ -1381,7 +1426,7 @@ PRIVATE int display_webix_result(
             }
         }
     } else if(json_is_object(jn_data)) {
-        char *data = json2str(jn_data);
+        char *data = json2str_for_terminal(jn_data);
         printf("%s\n", data);
         gbmem_free(data);
     } else if(json_is_string(jn_data)) {
@@ -1390,11 +1435,18 @@ PRIVATE int display_webix_result(
          *  legal JSON, printed by nobody. `node-uuid` is the case that
          *  showed it — visible in ycli, invisible here and therefore
          *  through the controlcenter, which runs this same tool.
+         *  On a terminal it is text, with no control of the terminal; to
+         *  a file or a pipe (a script that keeps the answer) it goes as
+         *  the peer wrote it.
          */
-        printf("%s\n", json_string_value(jn_data));
+        const char *text = json_string_value(jn_data);
+        char *safe = (isatty(STDOUT_FILENO) && has_terminal_controls(text, FALSE))?
+            peer_text_dup(text, FALSE) : NULL;
+        printf("%s\n", safe? safe : text);
+        GBMEM_FREE(safe)
     } else if(json_is_integer(jn_data) || json_is_real(jn_data) ||
             json_is_boolean(jn_data)) {
-        char *data = json2str(jn_data);
+        char *data = json2str_for_terminal(jn_data);
         if(data) {
             printf("%s\n", data);
             gbmem_free(data);
@@ -1646,6 +1698,143 @@ PRIVATE BOOL is_peer_token(const char *s, const char *extra, size_t maxlen)
         }
     }
     return TRUE;
+}
+
+/***************************************************************************
+ *  Has `text` a character that a terminal takes as a control and not as
+ *  text? The C0 controls (\n and \t are text, unless `one_line`), DEL, and
+ *  the C1 controls U+0080..U+009F in UTF-8 (0xC2 0x80..0x9F: xterm takes
+ *  U+009B as ESC [ and U+009D as ESC ]).
+ ***************************************************************************/
+PRIVATE BOOL has_terminal_controls(const char *text, BOOL one_line)
+{
+    if(!text) {
+        return FALSE;
+    }
+    for(const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        if(*p == '\n' || *p == '\t') {
+            if(one_line) {
+                return TRUE;
+            }
+        } else if(*p < 0x20 || *p == 0x7F) {
+            return TRUE;
+        } else if(*p == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  A copy of `text` of a peer that the terminal takes as text: each
+ *  character of has_terminal_controls() written as \u00XX, the escape json
+ *  gives it (so a json dumped stays the same json), the rest as it is.
+ *  What a peer answers (a comment, a description, a cell, a string) is
+ *  text; only the output of a console it was asked to open is a terminal's.
+ *  Returns a gbmem string to GBMEM_FREE (NULL: no memory, already logged).
+ ***************************************************************************/
+PRIVATE char *peer_text_dup(const char *text, BOOL one_line)
+{
+    if(!text) {
+        text = "";
+    }
+    size_t size = 1;
+    for(const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        size += 6;      // the worst case: every byte a \u00XX
+    }
+    char *dst = gbmem_malloc(size);
+    if(!dst) {
+        return NULL;    // Error already logged
+    }
+    size_t j = 0;
+    for(const unsigned char *p = (const unsigned char *)text; *p; p++) {
+        unsigned control = 0;
+        BOOL is_control = FALSE;
+        if(*p == '\n' || *p == '\t') {
+            is_control = one_line;
+            control = *p;
+        } else if(*p < 0x20 || *p == 0x7F) {
+            is_control = TRUE;
+            control = *p;
+        } else if(*p == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) {
+            is_control = TRUE;
+            control = p[1];
+            p++;
+        }
+        if(is_control) {
+            j += (size_t)snprintf(dst + j, size - j, "\\u%04X", control);
+        } else {
+            dst[j++] = (char)*p;
+        }
+    }
+    dst[j] = 0;
+    return dst;
+}
+
+/***************************************************************************
+ *  The "comment" of what a peer answered (`kw`, owned by the caller), to
+ *  print it: with a control of the terminal in it, the kw gets the comment
+ *  of peer_text_dup() in its place. "" when there is none.
+ ***************************************************************************/
+PRIVATE const char *peer_comment(hgobj gobj, json_t *kw)
+{
+    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    if(has_terminal_controls(comment, FALSE)) {
+        char *safe = peer_text_dup(comment, FALSE);
+        json_object_set_new(kw, "comment", json_string(safe? safe : ""));
+        GBMEM_FREE(safe)
+        comment = kw_get_str(gobj, kw, "comment", "", 0);
+    }
+    return comment;
+}
+
+/***************************************************************************
+ *  Is `command` (a line as sent) an open-console, straight to the agent or
+ *  in the cmd2agent of a command-agent? Read as names_a_request() reads a
+ *  request, and its `name=` (the last one, as for the parser) is left in
+ *  `name`. FALSE too for a name that does not fit: no agent opens it.
+ ***************************************************************************/
+PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize)
+{
+    name[0] = 0;
+    if(!command) {
+        return FALSE;
+    }
+    char *line = gbmem_strdup(command);
+    if(!line) {
+        return FALSE;   // Error already logged
+    }
+    char *rest = line;
+    char *word = get_parameter(line, &rest);
+    if(word && strcasecmp(word, "command-agent")==0) {
+        char *cmd2agent = NULL;
+        char *key;
+        char *value;
+        while((value = get_key_value_parameter(rest, &key, &rest))) {
+            if(key && strcasecmp(key, "cmd2agent")==0) {
+                cmd2agent = value;
+            }
+        }
+        rest = NULL;
+        word = cmd2agent? get_parameter(cmd2agent, &rest) : NULL;
+    }
+    BOOL asked = FALSE;
+    if(word && strcasecmp(word, "open-console")==0) {
+        const char *found = "";
+        char *key;
+        char *value;
+        while(rest && (value = get_key_value_parameter(rest, &key, &rest))) {
+            if(key && strcasecmp(key, "name")==0) {
+                found = value;
+            }
+        }
+        if(!empty_string(found) && strlen(found) < (size_t)namesize) {
+            snprintf(name, (size_t)namesize, "%s", found);
+            asked = TRUE;
+        }
+    }
+    GBMEM_FREE(line)
+    return asked;
 }
 
 /***************************************************************************
@@ -2171,7 +2360,7 @@ PRIVATE int ac_on_token(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, KW_REQUIRED);
     if(result < 0) {
-        const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+        const char *comment = peer_comment(gobj, kw);
         if(priv->verbose || priv->interactive) {
             printf("\n%s", comment);
             printf("\nAbort.\n");
@@ -2313,6 +2502,17 @@ PRIVATE const sdata_desc_t *find_local_command(const char *name, size_t namelen)
 }
 
 /***************************************************************************
+ *  A candidate of the TAB completion whose description is the peer's (its
+ *  list-gobj-commands): c_editline prints it under the line, as text.
+ ***************************************************************************/
+PRIVATE void add_peer_completion(editline_completions_t *lc, const char *candidate, const char *desc)
+{
+    char *safe = (desc && has_terminal_controls(desc, TRUE))? peer_text_dup(desc, TRUE) : NULL;
+    editline_add_completion(lc, candidate, safe? safe : desc);
+    GBMEM_FREE(safe)
+}
+
+/***************************************************************************
  *  Tab-completion callback: first word -> command names;
  *  after <cmd> <space> ... -> parameter names ("param=")
  *  Handles both remote commands and local '!' commands.
@@ -2447,7 +2647,7 @@ PRIVATE void ycommand_completion_cb(
                         json_object_get(jn_cmd, "description"));
                     snprintf(candidate, sizeof(candidate), "%.*s%s",
                         (int)prefix_len, buf, name);
-                    editline_add_completion(lc, candidate, desc);
+                    add_peer_completion(lc, candidate, desc);
                 }
             }
         }
@@ -2536,7 +2736,7 @@ PRIVATE void ycommand_completion_cb(
                 json_object_get(jn_p, "description"));
             snprintf(candidate, sizeof(candidate), "%.*s%s=",
                 (int)head_len, buf, pname);
-            editline_add_completion(lc, candidate, pdesc);
+            add_peer_completion(lc, candidate, pdesc);
         }
     }
 }
@@ -2716,8 +2916,13 @@ PRIVATE void ycommand_free_hint_cb(char *hint, void *user_data)
 PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    const char *yuno_role = kw_get_str(gobj, kw, "remote_yuno_role", "", 0);
-    const char *yuno_name = kw_get_str(gobj, kw, "remote_yuno_name", "", 0);
+    /*
+     *  The role and the name are the peer's: shown, and in the prompt, as text
+     */
+    char yuno_role[NAME_MAX];
+    char yuno_name[NAME_MAX];
+    peer_text_to_show(yuno_role, sizeof(yuno_role), kw_get_str(gobj, kw, "remote_yuno_role", "", 0));
+    peer_text_to_show(yuno_name, sizeof(yuno_name), kw_get_str(gobj, kw, "remote_yuno_name", "", 0));
 
     clear_timeout(priv->timer);     // the deadline of the connection (cmd_connect())
 
@@ -2740,9 +2945,9 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
          */
         char new_prompt[128];
         if(empty_string(yuno_name)) {
-            snprintf(new_prompt, sizeof(new_prompt), "%s> ", yuno_role);
+            snprintf(new_prompt, sizeof(new_prompt), "%.60s> ", yuno_role);
         } else {
-            snprintf(new_prompt, sizeof(new_prompt), "%s^%s> ",
+            snprintf(new_prompt, sizeof(new_prompt), "%.60s^%.60s> ",
                 yuno_role, yuno_name);
         }
         gobj_write_str_attr(priv->gobj_editline, "prompt", new_prompt);
@@ -2817,9 +3022,11 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     gobj_write_pointer_attr(gobj, "gobj_connector", 0);
     priv->requests_pending = 0;     // nothing comes of a peer that is gone
     priv->request_in_flight = FALSE;
+    priv->console_pending = FALSE;
     if(priv->verbose || priv->interactive) {
         const char *comment = kw_get_str(gobj, kw, "comment", 0, 0);
         if(comment) {
+            comment = peer_comment(gobj, kw);
             printf("\nIdentity card refused, cause: %s", comment);
         }
         printf("\nDisconnected.\n");
@@ -3061,6 +3268,8 @@ PRIVATE int exec_one_command(hgobj gobj, const char *cmdline)
     }
 
     BOOL is_request = !local_cmd && names_a_request(xcmd);
+    char console_asked[NAME_MAX];
+    BOOL is_console = !local_cmd && console_name_asked(xcmd, console_asked, sizeof(console_asked));
     json_t *webix = 0;
     if(local_cmd) {
         webix = gobj_command(gobj, xcmd, kw_command, gobj);
@@ -3088,6 +3297,12 @@ PRIVATE int exec_one_command(hgobj gobj, const char *cmdline)
     if(is_request) {
         priv->requests_pending++;   // and its own answer (EV_READ_FILE...): take_pending_request()
         priv->request_in_flight = TRUE;
+    }
+    if(is_console) {
+        // and the events of that console, and of no other: tty_event_refused()
+        snprintf(priv->console_asked, sizeof(priv->console_asked), "%s", console_asked);
+        priv->console_pending = TRUE;
+        priv->tty_refused_said = FALSE;
     }
     priv->current_ignore_fail = ignore_fail;
     priv->cmd_in_flight = TRUE;
@@ -3292,7 +3507,7 @@ PRIVATE int ac_edit_config(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     }
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    const char *comment = peer_comment(gobj, kw);
     if(result != 0) {
         printf("%sERROR %d: %s%s\n", On_Red BWhite, result, comment, Color_Off);
         clear_input_line(gobj);
@@ -3422,7 +3637,7 @@ PRIVATE int ac_view_config(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     }
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    const char *comment = peer_comment(gobj, kw);
     if(result != 0) {
         printf("%sERROR %d: %s%s\n", On_Red BWhite, result, comment, Color_Off);
         clear_input_line(gobj);
@@ -3492,7 +3707,7 @@ PRIVATE int ac_read_json(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    const char *comment = peer_comment(gobj, kw);
     if(result != 0) {
         printf("%sERROR %d: %s%s\n", On_Red BWhite, result, comment, Color_Off);
         clear_input_line(gobj);
@@ -3562,7 +3777,7 @@ PRIVATE int ac_read_file(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    const char *comment = peer_comment(gobj, kw);
     if(result != 0) {
         printf("%sERROR %d: %s%s\n", On_Red BWhite, result, comment, Color_Off);
         clear_input_line(gobj);
@@ -3653,7 +3868,7 @@ PRIVATE int ac_read_binary_file(hgobj gobj, gobj_event_t event, json_t *kw, hgob
     }
 
     int result = (int)kw_get_int(gobj, kw, "result", -1, 0);
-    const char *comment = kw_get_str(gobj, kw, "comment", "", 0);
+    const char *comment = peer_comment(gobj, kw);
     json_t *record = (result == 0)? kw_get_dict_value(gobj, kw, "data", 0, 0) : NULL;
     json_t *jn_content = record? kw_get_dict_value(gobj, record, "content64", 0, 0) : NULL;
     if(result != 0) {
@@ -3732,17 +3947,60 @@ PRIVATE int ac_screen_ctrl(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 }
 
 /***************************************************************************
+ *  The output of a remote console is written to the operator's terminal as
+ *  it comes, raw (a shell, an editor: it IS a terminal's), and while one is
+ *  open the keys go to the peer. So the events of a console are taken only
+ *  for the console this ycommand asked to open, by its name:
+ *      EV_TTY_OPEN     the name of the open-console sent and not yet opened
+ *      EV_TTY_DATA     the console that is open
+ *      EV_TTY_CLOSE    the console that is open, or the one asked (an agent
+ *                      answers an open that fails with its close)
+ *  Up to 7.33.0 any of them was taken from whatever the peer (an agent, or
+ *  a control center relaying one) chose to send: an EV_TTY_DATA nobody
+ *  asked wrote its bytes on the terminal (its title, its clipboard with
+ *  OSC 52, text that hides or forges what the operator reads), and an
+ *  EV_TTY_OPEN took the keyboard.
+ *  One event nobody asked is said (a WARNING), the next ones are not, until
+ *  the next open-console.
+ ***************************************************************************/
+PRIVATE void tty_event_refused(hgobj gobj, gobj_event_t event, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->tty_refused_said) {
+        return;
+    }
+    priv->tty_refused_said = TRUE;
+    char shown[NAME_MAX];
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PROTOCOL,
+        "msg",          "%s", "event of a console this ycommand did not open, ignored",
+        "event",        "%s", event,
+        "console",      "%s", peer_text_to_show(shown, sizeof(shown), name),
+        "url",          "%s", gobj_read_str_attr(gobj, "url"),
+        NULL
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_tty_mirror_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *jn_data = kw_get_dict(gobj, kw, "data", 0, KW_REQUIRED);
-    const char *tty_name = kw_get_str(gobj, jn_data, "name", "", KW_REQUIRED);
+    json_t *jn_data = kw_get_dict(gobj, kw, "data", 0, 0);
+    const char *tty_name = kw_get_str(gobj, jn_data, "name", "", 0);
+    if(!priv->console_pending || strcmp(tty_name, priv->console_asked)!=0) {
+        tty_event_refused(gobj, event, tty_name);
+        KW_DECREF(kw);
+        return 0;
+    }
+    priv->console_pending = FALSE;
     snprintf(priv->mirror_tty_name, sizeof(priv->mirror_tty_name), "%s", tty_name);
 
-    const char *tty_uuid = kw_get_str(gobj, jn_data, "uuid", "", KW_REQUIRED);
+    const char *tty_uuid = kw_get_str(gobj, jn_data, "uuid", "", 0);
     snprintf(priv->mirror_tty_uuid, sizeof(priv->mirror_tty_uuid), "%s", tty_uuid);
 
     priv->on_mirror_tty = TRUE;
@@ -3758,52 +4016,71 @@ PRIVATE int ac_tty_mirror_close(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    snprintf(priv->mirror_tty_name, sizeof(priv->mirror_tty_name), "%s", "");
-    snprintf(priv->mirror_tty_uuid, sizeof(priv->mirror_tty_uuid), "%s", "");
-    priv->on_mirror_tty = FALSE;
-    clear_input_line(gobj);
+    json_t *jn_data = kw_get_dict(gobj, kw, "data", 0, 0);
+    const char *tty_name = kw_get_str(gobj, jn_data, "name", "", 0);
+    if(priv->on_mirror_tty && strcmp(tty_name, priv->mirror_tty_name)==0) {
+        snprintf(priv->mirror_tty_name, sizeof(priv->mirror_tty_name), "%s", "");
+        snprintf(priv->mirror_tty_uuid, sizeof(priv->mirror_tty_uuid), "%s", "");
+        priv->on_mirror_tty = FALSE;
+        clear_input_line(gobj);
+    } else if(priv->console_pending && strcmp(tty_name, priv->console_asked)==0) {
+        priv->console_pending = FALSE;  // the open failed: the agent says it with a close
+        clear_input_line(gobj);
+    } else {
+        tty_event_refused(gobj, event, tty_name);
+    }
 
     KW_DECREF(kw);
     return 0;
 }
 
 /***************************************************************************
- *
+ *  The `data` of the kw is borrowed: the kw owns it. Up to 7.33.0 an empty
+ *  content64 released both (a use after free that the peer chose), and a
+ *  content64 that is not base64 was read through a NULL gbuffer.
  ***************************************************************************/
 PRIVATE int ac_tty_mirror_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    const char *agent_name = gobj_name(gobj_read_pointer_attr(src, "user_data"));
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *jn_data = kw_get_dict(gobj, kw, "data", 0, KW_REQUIRED);
-    if(jn_data) {
-        const char *tty_name = kw_get_str(gobj, jn_data, "name", 0, 0);
-        char mirror_tty_name[NAME_MAX];
-        snprintf(mirror_tty_name, sizeof(mirror_tty_name), "%s(%s)", agent_name, tty_name);
+    json_t *jn_data = kw_get_dict(gobj, kw, "data", 0, 0);
+    const char *tty_name = kw_get_str(gobj, jn_data, "name", "", 0);
+    if(!priv->on_mirror_tty || strcmp(tty_name, priv->mirror_tty_name)!=0) {
+        tty_event_refused(gobj, event, tty_name);
+        KW_DECREF(kw);
+        return 0;
+    }
 
-        const char *content64 = kw_get_str(gobj, jn_data, "content64", 0, 0);
-        if(empty_string(content64)) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "content64 empty",
-                NULL
-            );
-            JSON_DECREF(jn_data);
-            JSON_DECREF(kw);
-            return -1;
-        }
+    const char *content64 = kw_get_str(gobj, jn_data, "content64", 0, 0);
+    if(empty_string(content64)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "output of a console without content64, ignored",
+            "url",          "%s", gobj_read_str_attr(gobj, "url"),
+            NULL
+        );
+        KW_DECREF(kw);
+        return -1;
+    }
 
-        gbuffer_t *gbuf = gbuffer_base64_to_binary(content64, strlen(content64));
-        char *p = gbuffer_cur_rd_pointer(gbuf);
-        int len = (int)gbuffer_leftbytes(gbuf);
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, content64, strlen(content64));
+    if(!gbuf) {
+        // Warning already logged
+        KW_DECREF(kw);
+        return -1;
+    }
+    char *p = gbuffer_cur_rd_pointer(gbuf);
+    int len = (int)gbuffer_leftbytes(gbuf);
 
-        if(gobj_trace_level(gobj) & TRACE_KB) {
-            gobj_trace_dump(gobj, p, len,  "write_tty");
-        }
+    if(gobj_trace_level(gobj) & TRACE_KB) {
+        gobj_trace_dump(gobj, p, len,  "write_tty");
+    }
+    if(len > 0) {
         fwrite(p, len, 1, stdout);
         fflush(stdout);
-        GBUFFER_DECREF(gbuf);
     }
+    GBUFFER_DECREF(gbuf);
 
     KW_DECREF(kw);
     return 0;

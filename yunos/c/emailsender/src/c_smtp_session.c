@@ -141,6 +141,8 @@ PRIVATE int start_bottom(hgobj gobj);
 PRIVATE int send_smtp_line(hgobj gobj, const char *line);
 PRIVATE int send_line(hgobj gobj, const char *line, BOOL secret);
 PRIVATE int build_auth_plain(hgobj gobj, char *bf, size_t bfsize);
+PRIVATE BOOL transport_is_tls(hgobj gobj);
+PRIVATE BOOL server_is_this_host(hgobj gobj);
 PRIVATE int parse_response_code(const char *bf, size_t len, int *code, BOOL *is_final);
 PRIVATE int begin_send_current_message(hgobj gobj);
 PRIVATE int enter_idle_after_handshake(hgobj gobj);
@@ -200,6 +202,7 @@ SDATA (DTP_DICT,    "crypto",           SDF_RD,     "{\"ssl_use_system_ca\": tru
 SDATA (DTP_STRING,  "helo_name",        SDF_RD,     "localhost","EHLO domain advertised to the server"),
 SDATA (DTP_STRING,  "username",         SDF_RD,     "",         "SMTP AUTH PLAIN username"),
 SDATA (DTP_STRING,  "password",         SDF_RD|SDF_SECRET,     "",         "SMTP AUTH PLAIN password"),
+SDATA (DTP_BOOLEAN, "auth_requires_tls",SDF_RD,     0,          "True: AUTH PLAIN is sent only over TLS (smtps://); over another transport the session fails before AUTH. False: sent over whatever transport the url gives, with a WARNING when the server is not this host"),
 SDATA (DTP_INTEGER, "timeout_response", SDF_RD,     "30000",    "Per-command server response timeout (ms)"),
 SDATA (DTP_INTEGER, "timeout_retry",    SDF_RD,     "2000",     "ms before connecting again after a failed session or connection. Doubles at each failure in a row, up to timeout_retry_max; back to this after a session that ends with no failure"),
 SDATA (DTP_INTEGER, "timeout_retry_max",SDF_RD,     "600000",   "Cap of the doubling of timeout_retry (ms)"),
@@ -239,6 +242,7 @@ typedef struct _PRIVATE_DATA {
     int reject_code;            /* SMTP reply code of a per-message rejection, forwarded on EV_ON_CLOSE; 0 = transient/link error */
     int auth_reject_code;       /* SMTP reply code of a refused AUTH (5xx), forwarded on EV_ON_CLOSE as auth_rejected; 0 = none */
     int refuse_code;            /* 5xx to the greeting or to EHLO, forwarded on EV_ON_CLOSE as refused; 0 = none */
+    BOOL clear_auth_said;       /* the WARNING of credentials sent without TLS was said: once per start */
     BOOL auth_continued;        /* the 334 of this login was answered already */
     char close_reply[REPLY_TEXT_MAX]; /* text of the reply that closed the session, forwarded on EV_ON_CLOSE as reply */
     json_int_t retry_delay;     /* ms before the connection after the next failed one; 0 = timeout_retry */
@@ -338,8 +342,11 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     const char *url = gobj_read_str_attr(gobj, "url");
     hgobj bottom = gobj_bottom_gobj(gobj);
+
+    priv->clear_auth_said = FALSE;
 
     if(!empty_string(url) && !bottom) {
         /*
@@ -1292,6 +1299,46 @@ PRIVATE int build_auth_plain(hgobj gobj, char *bf, size_t bfsize)
 }
 
 /***************************************************************************
+ *  Is the connection we hold TLS? The C_TCP below decides it from the
+ *  scheme of the url at each connect (`use_ssl`). A bottom that is not
+ *  ours and has no such attribute is taken as not TLS.
+ ***************************************************************************/
+PRIVATE BOOL transport_is_tls(hgobj gobj)
+{
+    hgobj bottom = gobj_bottom_gobj(gobj);
+    if(!bottom || !gobj_has_attr(bottom, "use_ssl")) {
+        return FALSE;
+    }
+    return gobj_read_bool_attr(bottom, "use_ssl");
+}
+
+/***************************************************************************
+ *  Is the server in this host? The connection is between two addresses of
+ *  this host when both ends have the same one (the loopback, or an
+ *  address of an interface): nothing travels over a wire. The addresses
+ *  come as C_TCP writes them, "ip:port".
+ ***************************************************************************/
+PRIVATE BOOL server_is_this_host(hgobj gobj)
+{
+    hgobj bottom = gobj_bottom_gobj(gobj);
+    if(!bottom || !gobj_has_attr(bottom, "peername") || !gobj_has_attr(bottom, "sockname")) {
+        return FALSE;
+    }
+    const char *peername = gobj_read_str_attr(bottom, "peername");
+    const char *sockname = gobj_read_str_attr(bottom, "sockname");
+    const char *peer_port = strrchr(peername, ':');
+    const char *sock_port = strrchr(sockname, ':');
+    if(!peer_port || !sock_port || peer_port == peername) {
+        return FALSE;
+    }
+    size_t len = (size_t)(peer_port - peername);
+    if((size_t)(sock_port - sockname) != len) {
+        return FALSE;
+    }
+    return strncmp(peername, sockname, len) == 0;
+}
+
+/***************************************************************************
  *  Reach ST_IDLE after a successful banner+EHLO[+AUTH] handshake and tell
  *  the owner the session is usable (EV_ON_OPEN).
  *
@@ -1915,6 +1962,34 @@ PRIVATE int ac_rx_line(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(empty_string(username) || empty_string(password)) {
             /* No credentials: skip AUTH, jump straight to ST_IDLE */
             return enter_idle_after_handshake(gobj);
+        }
+        /*
+         *  AUTH PLAIN is the password in base64: where it is sent is where
+         *  the transport is checked. Up to 7.33.0 it went over whatever
+         *  the scheme of the url gave, tcp:// (or smtp://) included.
+         */
+        if(!transport_is_tls(gobj)) {
+            if(gobj_read_bool_attr(gobj, "auth_requires_tls")) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_CONFIGURATION,
+                    "msg",          "%s", "SMTP credentials NOT sent: the transport has no TLS and auth_requires_tls is set. Use a smtps:// url",
+                    "url",          "%s", gobj_read_str_attr(gobj, "url"),
+                    NULL
+                );
+                return drop_session(gobj, "credentials not sent: no TLS (auth_requires_tls)");
+            }
+            if(!priv->clear_auth_said && !server_is_this_host(gobj)) {
+                priv->clear_auth_said = TRUE;
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_AUTH,
+                    "msg",          "%s", "SMTP credentials sent WITHOUT TLS to another host: use a smtps:// url (auth_requires_tls refuses it)",
+                    "url",          "%s", gobj_read_str_attr(gobj, "url"),
+                    "username",     "%s", username,
+                    NULL
+                );
+            }
         }
         char b64[LINE_BUFFER_MAX - sizeof("AUTH PLAIN ")];
         if(build_auth_plain(gobj, b64, sizeof(b64)) < 0) {

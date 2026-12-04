@@ -203,6 +203,65 @@ set(COMMON_C_FLAGS
 add_compile_options(${COMMON_C_FLAGS})
 
 #----------------------------------------#
+#   Exploit mitigations
+#
+#   Some distributions make their compiler add these by itself (Ubuntu:
+#   -fstack-protector-strong, -D_FORTIFY_SOURCE=3, -z relro -z now), others
+#   do not (Debian, RHEL and its clones), so the same sources came out
+#   protected or not by the machine that built them: the release packages,
+#   built on Debian and on Rocky Linux, had no stack protector and no
+#   fortified libc call in any yuno. They are asked for here, so every build
+#   has them:
+#
+#   -fstack-protector-strong    a canary in every function with an array or
+#                               an address-taken local; works in a fully
+#                               static binary, with gcc and with clang.
+#   -D_FORTIFY_SOURCE=2         the checked variants of memcpy, strcpy,
+#                               snprintf, read... It needs the optimizer, so
+#                               not in a Debug build; and it is left alone
+#                               when the compiler defines it by itself (a
+#                               -D on the command line would LOWER Ubuntu's
+#                               3 to 2).
+#   -z relro -z now             the relocated data is read-only after start
+#   -z noexecstack              up, and the stack is never executable,
+#                               whatever an assembler object says.
+#
+#   CONFIG_BUILD_WITHOUT_HARDENING=y builds without them. It is an opt-out,
+#   and named as one, because a symbol that a .config does not name reads
+#   as "n" everywhere (here, in the CLI): an older .config gets them too.
+#
+#   NOT here, by decision: a position independent executable. A fully static
+#   yuno is still loaded at fixed addresses; -static-pie needs every archive
+#   built -fPIE, the external ones included, and no RUNPATH in the binary
+#   (glibc aborts a static-pie that has one at start up).
+#----------------------------------------#
+if(NOT ESP_PLATFORM AND NOT CONFIG_BUILD_WITHOUT_HARDENING)
+    add_compile_options(-fstack-protector-strong)
+
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        if(NOT DEFINED YUNETA_COMPILER_FORTIFY_SOURCE)
+            execute_process(
+                COMMAND ${CMAKE_C_COMPILER} -O2 -dM -E -x c /dev/null
+                OUTPUT_VARIABLE _yuneta_predefined
+                ERROR_QUIET
+            )
+            if(_yuneta_predefined MATCHES "#define _FORTIFY_SOURCE ")
+                set(YUNETA_COMPILER_FORTIFY_SOURCE 1 CACHE INTERNAL
+                    "The compiler defines _FORTIFY_SOURCE by itself")
+            else()
+                set(YUNETA_COMPILER_FORTIFY_SOURCE 0 CACHE INTERNAL
+                    "The compiler defines _FORTIFY_SOURCE by itself")
+            endif()
+        endif()
+        if(NOT YUNETA_COMPILER_FORTIFY_SOURCE)
+            add_definitions(-D_FORTIFY_SOURCE=2)
+        endif()
+    endif()
+
+    add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+endif()
+
+#----------------------------------------#
 #   Compiler link flags
 #----------------------------------------#
 set(COMPILER_LINK_FLAGS

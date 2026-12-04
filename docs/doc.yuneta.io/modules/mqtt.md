@@ -787,15 +787,28 @@ group first:
 
 ```json
 {
-    "one": {"02A": {"share": {"test": {"@subs": {"client2": {"qos": 0, "id": 0, "options": 0},
+    "one": {"02A": {"share": {"test": {"/subs": {"client2": {"qos": 0, "id": 0, "options": 0},
                                                   "client3": {"qos": 0, "id": 0, "options": 0}}}}}},
-    "two": {"02A": {"share": {"test": {"@subs": {"client3": {"qos": 0, "id": 0, "options": 0},
+    "two": {"02A": {"share": {"test": {"/subs": {"client3": {"qos": 0, "id": 0, "options": 0},
                                                   "client4": {"qos": 0, "id": 0, "options": 0}}}}}}
 }
 ```
 
 Up to 7.31.1 the group was not kept: every group of a filter was one tree, and
 only one member of all of them got each message, always the first.
+
+The subscribers of a filter are under the key `/subs` of its node, beside the
+node's child levels: a name with a `/`, which no topic level can have. Up to
+7.33.0 it was `@subs`, and the filter `a/@subs/x` went into the subscribers of
+`a` instead of being the three levels it is. `normal-subs` of a broker where
+`c1` subscribes `a` and `c2` subscribes `a/@subs/x`:
+
+```json
+{
+    "a": {"/subs": {"c1": {"qos": 0, "id": 0, "options": 0}},
+          "@subs": {"x": {"/subs": {"c2": {"qos": 0, "id": 0, "options": 0}}}}}
+}
+```
 
 **The subscriptions of a persistent session survive a restart of the broker.**
 A SUBSCRIBE or an UNSUBSCRIBE that changes them saves them in the session

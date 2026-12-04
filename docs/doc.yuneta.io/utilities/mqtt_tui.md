@@ -35,6 +35,24 @@ Run `mqtt_tui --help` for the full list. The meaningful groups:
 JWT from the realm and presents it as the MQTT password. Otherwise plain MQTT
 username/password is used. See [Authentication (OAuth2 / OIDC)](#ycommand-auth).
 
+## What the broker sends is printed as text
+
+A message, with its payload, and each ack are printed as json. A json dump
+escapes the C0 control characters; `mqtt_tui` also writes DEL and the C1
+controls `U+0080..U+009F` as their `\u00XX` (after 7.33.0), because a
+terminal can take one as ESC + a letter (`U+009B` is `ESC [` for xterm) and a
+payload is published by any client of the broker:
+
+```
+"payload (gbuffer content)": {
+    "a": "x\u009B2Jy",
+    "accent": "año"
+}
+```
+
+The json is the same, and any other character is printed as it came. A
+payload that is not json is shown as a hex dump.
+
 ## See also
 
 - [`mqtt_broker`](../yunos/mqtt_broker.md) — the broker side.

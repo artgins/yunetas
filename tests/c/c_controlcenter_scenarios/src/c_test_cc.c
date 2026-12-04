@@ -916,6 +916,19 @@ PRIVATE int test_forged_step_answers(hgobj gobj, hgobj requester, hgobj other)
     if(count_received(requester, EV_MT_COMMAND_ANSWER, "done, 1 steps") != 1) {
         ret += fail(gobj, "the step's answer ends the run", run_id);
     }
+
+    /*
+     *  The agent sends the answer of that step five times more, the run
+     *  over: the first is said, the other four are counted and said when
+     *  the window ends (case 11, the expected logs). Up to 7.33.0, five
+     *  WARNINGs: an agent in session wrote one per frame.
+     */
+    for(int i=0; i<5; i++) {
+        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "resumed again");
+    }
+    if(count_received(requester, EV_MT_COMMAND_ANSWER, 0) != 0) {
+        ret += fail(gobj, "the answer of a step that is over reached the client", run_id);
+    }
     JSON_DECREF(step)
     return ret;
 }
@@ -4758,6 +4771,65 @@ PRIVATE int test_card_checked(hgobj gobj, hgobj client)
 }
 
 /***************************************************************************
+ *  25b. The WARNINGs of agents that are not authenticated are bounded
+ *      (max_knock_warnings in a knocking_warning_period): a uuid never
+ *      seen, or a card that is not valid, costs nothing to whoever reaches
+ *      the port. With the bound at 0 nothing is counted (the knock of
+ *      uuid-kw0 forgets what the cases above counted). At 2: a new uuid
+ *      and a bad card are said; the next new uuid is not, ONE WARNING says
+ *      why; another uuid and another bad card are counted. All three
+ *      uuids are in the knocking table all the same. Back at 0, the next
+ *      knock says the three that were counted, and itself. Up to 7.33.0
+ *      each of them was a WARNING.
+ ***************************************************************************/
+PRIVATE int test_knock_warnings_bounded(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+    char username[NAME_MAX];
+    const struct {
+        const char *uuid;
+        const char *key;
+        json_int_t bound;       // max_knock_warnings written before the knock, -1: as it is
+        BOOL bad_card_after;
+    } knocks[] = {
+        {"uuid-kw0", "9000000000000000000000000000000000000000000000000000000000000000",  0, FALSE},
+        {"uuid-kw1", "9000000000000000000000000000000000000000000000000000000000000001",  2, TRUE},
+        {"uuid-kw2", "9000000000000000000000000000000000000000000000000000000000000002", -1, FALSE},
+        {"uuid-kw3", "9000000000000000000000000000000000000000000000000000000000000003", -1, TRUE},
+        {"uuid-kw4", "9000000000000000000000000000000000000000000000000000000000000004",  0, FALSE},
+        {0, 0, 0, 0}
+    };
+
+    for(int i=0; knocks[i].uuid; i++) {
+        if(knocks[i].bound >= 0) {
+            gobj_write_integer_attr(priv->cc, "max_knock_warnings", knocks[i].bound);
+        }
+        json_t *auth = authenticate_by_key(gobj, knocks[i].uuid, knocks[i].uuid, "kw-host",
+            knocks[i].key, username, sizeof(username));
+        if(kw_get_int(gobj, auth, "result", 0, 0) >= 0) {
+            ret += fail(gobj, "a key not accepted is authenticated", knocks[i].uuid);
+        }
+        JSON_DECREF(auth)
+        ret += check_node_field(gobj, client, knocks[i].uuid, "state", "knocking",
+            "a knock is in the knocking table, its WARNING said or not");
+        if(knocks[i].bad_card_after) {
+            auth = authenticate_card(gobj, "kw-card",
+                json_pack("{s:i, s:{s:[{s:s, s:s}]}}",
+                    "id", 7,
+                    "__md_iev__", "ievent_gate_stack", "dst_service", "controlcenter", "host", "h"),
+                knocks[i].key, username, sizeof(username));
+            if(kw_get_int(gobj, auth, "result", 0, 0) >= 0) {
+                ret += fail(gobj, "a card that is not valid is authenticated", knocks[i].uuid);
+            }
+            JSON_DECREF(auth)
+        }
+    }
+    gobj_write_integer_attr(priv->cc, "max_knock_warnings", 256);
+    return ret;
+}
+
+/***************************************************************************
  *  26. A refused node whose agent presents its key is said refused, not
  *      "another key" (the WARNING's `refusal`). Up to 7.30.14 it said
  *      another key. Its agent knocks again: not said again before
@@ -8275,6 +8347,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_node_names(gobj, client1);
     result += test_one_key_one_node(gobj, client1);
     result += test_card_checked(gobj, client1);
+    result += test_knock_warnings_bounded(gobj, client1);
     result += test_refused_node_by_key(gobj);
     result += test_record_written_on_change(gobj);
     result += test_key_revoked(gobj, client1);
