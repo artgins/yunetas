@@ -29,7 +29,7 @@
 #define ROTATORY_BUFFER_SIZE    "10"       /* multiply by 1024L*1024L */
 #define MIN_FREE_DISK           "20"       /* % percent */
 #define MIN_FREE_MEM            "20"       /* % percent */
-#define BAD_PRIORITY_WARN_MSEC  60000      /* at most one warning of bad priorities in this time */
+#define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
 
 /***************************************************************************
  *              Structures
@@ -41,14 +41,29 @@ typedef struct {
     hrotatory_h hrot;
 } rot_item;
 
+typedef enum {  // why a record of a peer is refused, see note_refused_record()
+    REFUSED_TOO_SHORT = 0,
+    REFUSED_BAD_PRIORITY,
+    REFUSED_NOT_JSON,
+    REFUSED_BAD_FIELD,
+    REFUSED_CAUSES
+} refused_cause_t;
+
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
 PRIVATE int cb_newfile(void *user_data, const char *old_filename, const char *new_filename);
 PRIVATE json_t *make_summary(hgobj gobj, BOOL show_internal_errors);
 PRIVATE int send_summary(hgobj gobj, gbuffer_t *gbuf);
-PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw);
-PRIVATE void note_bad_priority(hgobj gobj, int priority_byte, const char *peername, int len);
+PRIVATE json_t *summary_of_priority(hgobj gobj, int priority);
+PRIVATE int do_log_stats(hgobj gobj, int priority, json_t* kw, BOOL *bad_field);
+PRIVATE void note_refused_record(
+    hgobj gobj,
+    refused_cause_t cause,
+    int first_byte,
+    const char *peername,
+    int len
+);
 PRIVATE void run_restart_yuneta_command(hgobj gobj);
 PRIVATE int reset_counters(hgobj gobj);
 PRIVATE int truncate_data_log_file(hgobj gobj);
@@ -178,8 +193,8 @@ typedef struct _PRIVATE_DATA {
     uint32_t queue_restart_limit;
     time_t t_restart;
 
-    uint64_t t_bad_priority_warn;       // msectimer of the next warning of a bad priority, 0 none said yet
-    uint64_t bad_priority_since_warn;   // records with a bad priority since the last warning
+    uint64_t t_refused_warn[REFUSED_CAUSES];        // msectimer of the next warning of each cause, 0 none said yet
+    uint64_t refused_since_warn[REFUSED_CAUSES];    // records refused for each cause since its last warning
 } PRIVATE_DATA;
 
 
@@ -862,35 +877,79 @@ PRIVATE int write2logs(hgobj gobj, int priority, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
- *  A record whose first byte is not '0'..'9' (LOG_EMERG..LOG_MONITOR): it
- *  is counted in no stat and no log handler takes it. Said on the
- *  transition: the first one is a WARNING, then at most one each
- *  BAD_PRIORITY_WARN_MSEC, with the records since the last one (`records`,
- *  this one included). `len` is the whole frame, as it arrived.
+ *  A record of a peer that is refused, by its cause:
+ *      REFUSED_TOO_SHORT       less than 17 bytes (priority, sequence, crc):
+ *                              written to no log, counted in no stat;
+ *      REFUSED_BAD_PRIORITY    its first byte is not '0'..'9'
+ *                              (LOG_EMERG..LOG_MONITOR): the same;
+ *      REFUSED_NOT_JSON        its priority is one of the summary, its body
+ *                              starts with '{' and is not json: written and
+ *                              counted by its priority, but not in the
+ *                              summary;
+ *      REFUSED_BAD_FIELD       a field the summary reads has another type
+ *                              than its own (see do_log_stats()): written
+ *                              and counted by its priority, and in the
+ *                              summary only as far as its fields allow.
+ *  Any process that reaches the UDP port sends as many as it wants, so each
+ *  cause is said on its transition: the first one is a WARNING, then at
+ *  most one each REFUSED_WARN_MSEC, with the records since the last one
+ *  (`records`, this one included). `first_byte` is -1 for an empty frame,
+ *  `len` the whole frame, as it arrived.
  ***************************************************************************/
-PRIVATE void note_bad_priority(hgobj gobj, int priority_byte, const char *peername, int len)
+PRIVATE void note_refused_record(
+    hgobj gobj,
+    refused_cause_t cause,
+    int first_byte,
+    const char *peername,
+    int len
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *msg = "";
 
-    priv->bad_priority_since_warn++;
+    switch(cause) {
+        case REFUSED_TOO_SHORT:
+            msg = "Log record too short, not written";
+            break;
+        case REFUSED_BAD_PRIORITY:
+            msg = "Log record with an invalid priority, not written";
+            break;
+        case REFUSED_NOT_JSON:
+            msg = "Log record is not json, not in the summary";
+            break;
+        case REFUSED_BAD_FIELD:
+            msg = "Log record with a field of the wrong type";
+            break;
+        default:
+            gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "refusal cause UNKNOWN",
+                "cause",        "%d", (int)cause,
+                NULL
+            );
+            return;
+    }
 
-    if(priv->t_bad_priority_warn != 0 && !test_msectimer(priv->t_bad_priority_warn)) {
+    priv->refused_since_warn[cause]++;
+
+    if(priv->t_refused_warn[cause] != 0 && !test_msectimer(priv->t_refused_warn[cause])) {
         return; // counted, said at the next warning
     }
 
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_PROTOCOL,
-        "msg",          "%s", "Log record with an invalid priority, not written",
+        "msg",          "%s", msg,
         "peername",     "%s", peername?peername:"",
-        "priority_byte", "%d", priority_byte,
+        "priority_byte", "%d", first_byte,
         "len",          "%d", len,
-        "records",      "%ld", (long)priv->bad_priority_since_warn,
-        "next_warning_in_ms", "%d", BAD_PRIORITY_WARN_MSEC,
+        "records",      "%ld", (long)priv->refused_since_warn[cause],
+        "next_warning_in_ms", "%d", REFUSED_WARN_MSEC,
         NULL
     );
-    priv->bad_priority_since_warn = 0;
-    priv->t_bad_priority_warn = start_msectimer(BAD_PRIORITY_WARN_MSEC);
+    priv->refused_since_warn[cause] = 0;
+    priv->t_refused_warn[cause] = start_msectimer(REFUSED_WARN_MSEC);
 }
 
 /***************************************************************************
@@ -927,34 +986,64 @@ PRIVATE void stats_count(json_t *dict, const char *key)
 }
 
 /***************************************************************************
- *  Save log
+ *  The dict of the summary that counts the records of a priority, NULL for
+ *  a priority that is not in the summary. The ONE list of them: it also
+ *  decides whether a record is parsed at all.
  ***************************************************************************/
-PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw)
+PRIVATE json_t *summary_of_priority(hgobj gobj, int priority)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *jn_dict = 0;
 
     switch(priority) {
         case LOG_ALERT:
-            jn_dict = priv->global_alerts;
-            break;
+            return priv->global_alerts;
         case LOG_CRIT:
-            jn_dict = priv->global_criticals;
-            break;
+            return priv->global_criticals;
         case LOG_ERR:
-            jn_dict = priv->global_errors;
-            break;
+            return priv->global_errors;
         case LOG_WARNING:
-            jn_dict = priv->global_warnings;
-            break;
+            return priv->global_warnings;
         case LOG_INFO:
-            jn_dict = priv->global_infos;
-            break;
+            return priv->global_infos;
         default:
-            return -1;
+            return NULL;
     }
-    const char *msgset = kw_get_str(gobj, kw, "msgset",0, 0);
-    const char *msg = kw_get_str(gobj, kw, "msg", 0, 0);
+}
+
+/***************************************************************************
+ *  A field of a record that must be a string, read by KEY: its text, NULL
+ *  when it is absent or null. Of another type it is NULL too and
+ *  `*bad_field` is set. Not kw_get_str(): for another type it logs an ERROR
+ *  with a stack and the whole record, and the record is a peer's.
+ ***************************************************************************/
+PRIVATE const char *record_str(json_t *jn_record, const char *key, BOOL *bad_field)
+{
+    json_t *jn_value = json_object_get(jn_record, key);
+    if(json_is_string(jn_value)) {
+        return json_string_value(jn_value);
+    }
+    if(jn_value && !json_is_null(jn_value) && bad_field) {
+        *bad_field = TRUE;
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  Save log
+ *  `bad_field` (may be NULL) is set when a field read here has another
+ *  type than its own: msgset, msg, the detail of a msg (path, attr, event)
+ *  or queue_size. Nothing is logged here for it: the caller knows whose
+ *  record it is.
+ ***************************************************************************/
+PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *jn_dict = summary_of_priority(gobj, priority);
+    if(!jn_dict) {
+        return -1;
+    }
+    const char *msgset = record_str(kw, "msgset", bad_field);
+    const char *msg = record_str(kw, "msg", bad_field);
     if(!msgset || !msg) {
         return -1;
     }
@@ -986,11 +1075,11 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw)
     if(strncmp(msg, "path NOT FOUND", strlen("path NOT FOUND"))==0 ||
         strncmp(msg, "path MUST BE", strlen("path MUST BE"))==0
     ) {
-        detail = kw_get_str(gobj, kw, "path", 0, 0);
+        detail = record_str(kw, "path", bad_field);
     } else if(strcmp(msg, "GClass Attribute NOT FOUND")==0) {
-        detail = kw_get_str(gobj, kw, "attr", 0, 0);
+        detail = record_str(kw, "attr", bad_field);
     } else if(strcmp(msg, "Publish event WITHOUT subscribers")==0) {
-        detail = kw_get_str(gobj, kw, "event", 0, 0); // from parameter, not a gobj_event_t
+        detail = record_str(kw, "event", bad_field); // from parameter, not a gobj_event_t
     }
 
     /*
@@ -1018,7 +1107,15 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw)
     }
 
     if(strcmp(msgset, MSGSET_QUEUE)==0) {
-        json_int_t queue_size = kw_get_int(gobj, kw, "queue_size", 10000, 0);
+        json_t *jn_queue_size = json_object_get(kw, "queue_size");
+        json_int_t queue_size = 10000;  // of a record without it, or with another type
+        if(json_is_integer(jn_queue_size)) {
+            queue_size = json_integer_value(jn_queue_size);
+        } else if(json_is_real(jn_queue_size)) {
+            queue_size = (json_int_t)json_real_value(jn_queue_size);
+        } else if(jn_queue_size && bad_field) {
+            *bad_field = TRUE;
+        }
         if(priv->restart_on_alarm && priv->queue_restart_limit > 0 && queue_size >= priv->queue_restart_limit) {
             if(priv->timeout_restart_yuneta) {
                 if(priv->t_restart == 0) {
@@ -1383,7 +1480,7 @@ PRIVATE int send_warn_free_disk(hgobj gobj, int percent, int minimun)
 
     int priority = LOG_ALERT;
     priority_counter[priority]++;
-    do_log_stats(gobj, priority, jn_value);
+    do_log_stats(gobj, priority, jn_value, NULL);
     json_decref(jn_value);
     return 0;
 }
@@ -1407,7 +1504,7 @@ PRIVATE int send_warn_free_mem(hgobj gobj, int percent)
 
     int priority = LOG_ALERT;
     priority_counter[priority]++;
-    do_log_stats(gobj, priority, jn_value);
+    do_log_stats(gobj, priority, jn_value, NULL);
     json_decref(jn_value);
     return 0;
 }
@@ -1458,13 +1555,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     unsigned char *bf = gbuffer_cur_rd_pointer(gbuf);
     int len = (int)gbuffer_leftbytes(gbuf);
     if(len < 17) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_JSON,
-            "msg",          "%s", "gbuffer too small",
-            "len",          "%d", len,
-            NULL
-        );
+        note_refused_record(gobj, REFUSED_TOO_SHORT, len>0? bf[0]:-1, gbuffer_getlabel(gbuf), len);
         KW_DECREF(kw);
         return -1;
     }
@@ -1528,10 +1619,15 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *---------------------------------------*/
     int priority = (unsigned char)*spriority - '0';
     if(priority < 0 || priority > LOG_MONITOR) {
-        note_bad_priority(gobj, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
-    } else {
-        priority_counter[priority]++;
+        /*
+         *  No stat counts it and must_ignore() keeps it from every log
+         *  handler: nothing below is for it.
+         */
+        note_refused_record(gobj, REFUSED_BAD_PRIORITY, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
+        KW_DECREF(kw);
+        return 0;
     }
+    priority_counter[priority]++;
     write2logs(
         gobj,
         priority,
@@ -1542,12 +1638,24 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  Convert gbuf msg in json summary
      *---------------------------------------*/
     bf = gbuffer_cur_rd_pointer(gbuf);
-    if(*bf == '{') {
-        gbuffer_incref(gbuf);
-        json_t *jn_value = gbuf2json_from_peer(gobj, gbuf, src); // gbuf stolen; a truncated datagram is a warning
-        if(jn_value) {
-            do_log_stats(gobj, priority, jn_value);
+    if(*bf == '{' && summary_of_priority(gobj, priority)) {
+        /*
+         *  Not gbuf2json_from_peer(): it says each failure, and here there
+         *  is no channel to close on the peer that sends them. Parsed as it
+         *  does. The "gbuffer" keys are dropped without a word: this json
+         *  is read by key and released as a json, it is never a kw.
+         */
+        json_t *jn_value = json_loads((const char *)bf, JSON_DECODE_ANY|JSON_ALLOW_NUL, NULL);
+        if(!jn_value) {
+            note_refused_record(gobj, REFUSED_NOT_JSON, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
+        } else {
+            BOOL bad_field = FALSE;
+            drop_binary_keys(jn_value);
+            do_log_stats(gobj, priority, jn_value, &bad_field);
             json_decref(jn_value);
+            if(bad_field) {
+                note_refused_record(gobj, REFUSED_BAD_FIELD, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
+            }
         }
     }
 

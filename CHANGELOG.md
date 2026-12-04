@@ -177,6 +177,28 @@
       format (raw: first byte `{`; lumberjack: `<`) gets this warning too:
       its records were already not written, in silence.
       Test: `test_logcenter_bad_priority`.
+    - logcenter: a peer can no longer make it log once per record. Three
+      logs had no limit, for any process that reaches the UDP port. Every
+      frame under 17 bytes was an ERROR *"gbuffer too small"* (`Jansson`):
+      `C_GSS_UDP_S` cuts frames at each NUL, so ONE datagram of NUL bytes
+      was one error per byte. Every record whose body starts with `{` and
+      is not json was a WARNING *"frame is not json"* with a dump of 256
+      bytes. And every record whose `msgset`, `msg`, `path`, `attr`,
+      `event` or `queue_size` has another type than its own
+      (`{"msgset":1,"msg":"x"}`) was an ERROR *"path MUST BE a json str"*
+      (or *integer*) with a stack and the record. Each cause is now one
+      WARNING (`Protocol`, no stack; `peername`, `priority_byte`, `len`,
+      `records`), the first one and then at most one per minute with the
+      count, as the invalid priority: *"Log record too short, not
+      written"*, *"Log record is not json, not in the summary"* and *"Log
+      record with a field of the wrong type"* (the last two are still
+      written and counted by their priority). The parser's error and the
+      dump are no longer logged: the record is in the log file. A record
+      is parsed only when its priority is one of the summary (alert,
+      critical, error, warning, info): a cut DEBUG, AUDIT or MONITOR
+      record says nothing any more, nor does a record with an invalid
+      priority.
+      Test: `test_logcenter_refused_records`.
 
 ## v7.33.0 (2026-12-03)
 
