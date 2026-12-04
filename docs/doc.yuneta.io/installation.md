@@ -136,6 +136,23 @@ gh workflow run release-packages.yml -f release_tag=7.31.29 -f checksums_only=tr
 
 `packages/README.md` gives the same steps by hand.
 
+`SHA256SUMS` tells you that the package is the one that the workflow built.
+It does not tell you what the workflow built it from. Some inputs of the
+build are pinned by their content, and some are not:
+
+- Each external library has a tag and a commit in
+  `kernel/c/linux-ext-libs/repos2clone.sh`. The build stops when the tag
+  does not give that commit.
+- The Python modules that the build of mbedtls uses are installed with
+  `pip install --require-hashes`: only the files whose sha256 is in a
+  requirements file.
+- The workflow names its GitHub Actions and its container images by tag,
+  not by content. Its `pip install kconfiglib yunetas` has no version.
+- The OS packages are not pinned. `apt` and `dnf` examine the signature of
+  the distribution.
+
+`packages/README.md` has the full list.
+
 The package puts almost all its files in `/yuneta`. The files that it puts in
 the system directories, the system files that it changes, and the features
 that need `sudo` are in [Files outside `/yuneta`](#files-outside-yuneta).
@@ -1571,6 +1588,11 @@ cd /yuneta/development/yunetas/kernel/c/linux-ext-libs
 ./extrae.sh         # clone libraries
 ./configure-libs.sh # configure, build and install
 ```
+
+`extrae.sh` clones each library at a tag and compares the commit with the
+one that `repos2clone.sh` records. If the two are different, the script
+stops and prints both commits. This occurs when upstream moved the tag. Do
+not build in that case.
 
 Then build, install and test yunetas with the **`yunetas` CLI**. This CLI is
 the standard build interface, with the commands `init`, `build`, `clean` and

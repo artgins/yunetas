@@ -360,11 +360,30 @@
 #       Every node that builds from source must run
 #       `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.32"
+#   version 1.33
+#       every input of the build is pinned by content, not by name. Each
+#       TAG_<LIB> of repos2clone.sh has its COMMIT_<LIB>, and extrae.sh and
+#       this script stop, with both commits, when the tag checks out another
+#       one (checkout_pinned): a tag moved upstream no longer builds.
+#       libbacktrace, which was cloned at whatever its master was that day,
+#       is pinned to a commit (0b9b49c, its master since 2026-09-03). The
+#       Python modules that generate mbedtls' sources are installed from
+#       requirements/mbedtls-tools.txt and requirements/mbedtls.txt, with
+#       --require-hashes (they were `pip install --upgrade pip setuptools
+#       wheel` and unpinned ranges). `scripts/release_pins.sh` checks the
+#       pins against upstream and writes them after a bump. The same tags,
+#       the same commits and the same module versions as a 1.32 built on
+#       2026-12-03: the installed libraries come out the same, and no yuno
+#       needs a rebuild for it. A node whose 1.32 cloned libbacktrace before
+#       2026-09-03 gets its newer master. Every node that builds from source
+#       must run `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.33"
 
 
 source ./repos2clone.sh
 PATCHES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches"
+REQUIREMENTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/requirements"
 export CFLAGS="-Wno-error=char-subscripts -O3 -g -DNDEBUG" # let each library to be, or not
 export CC=cc
 export MAKEFLAGS="-j$(nproc)"
@@ -455,7 +474,7 @@ apply_patches() {
 echo "===================== JANSSON ======================="
 cd build/jansson
 
-git checkout "$TAG_JANSSON"   # its fixes are commits of artgins/jansson
+checkout_pinned jansson "$TAG_JANSSON" "$COMMIT_JANSSON" || exit 1   # its fixes are commits of artgins/jansson
 
 mkdir -p build
 cd build
@@ -481,7 +500,7 @@ cd ../..
 echo "===================== liburing ======================="
 cd build/liburing
 
-git checkout "$TAG_LIBURING"
+checkout_pinned liburing "$TAG_LIBURING" "$COMMIT_LIBURING" || exit 1
 
 ./configure --prefix="${YUNETA_INSTALL_PREFIX}"
 
@@ -495,7 +514,7 @@ cd ../..
 echo "===================== MBEDTLS ======================="
 cd build/mbedtls
 
-git checkout "$TAG_MBEDTLS"
+checkout_pinned mbedtls "$TAG_MBEDTLS" "$COMMIT_MBEDTLS" || exit 1
 git_with_retry submodule update --init --recursive
 
 VENV_DIR=".venv"
@@ -508,10 +527,15 @@ fi
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
 
-# Upgrade pip tooling inside the venv
-python3 -m pip install --upgrade pip setuptools wheel
-
-python3 -m pip install -r scripts/basic.requirements.txt
+# The Python modules that generate mbedtls' sources, each at the version and
+# sha256 of requirements/mbedtls*.txt (pip refuses any other file). markupsafe
+# is built from its sdist on a recent Python: setuptools and wheel go in
+# first, and the build uses THEM (--no-build-isolation), not whatever
+# setuptools PyPI serves that day.
+python3 -m pip install --require-hashes --only-binary :all: \
+    -r "$REQUIREMENTS_DIR/mbedtls-tools.txt"
+python3 -m pip install --require-hashes --no-build-isolation \
+    -r "$REQUIREMENTS_DIR/mbedtls.txt"
 
 mkdir -p build
 cd build
@@ -536,7 +560,7 @@ cd ../..
 echo "===================== OPENSSL ======================="
 cd build/openssl
 
-git checkout "$TAG_OPENSSL"
+checkout_pinned openssl "$TAG_OPENSSL" "$COMMIT_OPENSSL" || exit 1
 git_with_retry submodule update --init
 
 #    --openssldir=/yuneta/bin/ssl3 \
@@ -561,7 +585,7 @@ cd ../..
 echo "===================== PCRE2 ======================="
 cd build/pcre2
 
-git checkout "$TAG_PCRE2"
+checkout_pinned pcre2 "$TAG_PCRE2" "$COMMIT_PCRE2" || exit 1
 git_with_retry submodule update --init
 
 mkdir -p build
@@ -590,6 +614,8 @@ cd ../..
 echo "===================== libbacktrace ======================="
 cd build/libbacktrace
 
+checkout_pinned libbacktrace "" "$COMMIT_LIBBACKTRACE" || exit 1
+
 ./configure --prefix="${YUNETA_INSTALL_PREFIX}" \
     --disable-shared \
     --with-pic
@@ -603,7 +629,7 @@ cd ../..
 echo "===================== ARGP-STANDALONE ======================="
 cd build/argp-standalone
 
-git checkout "$TAG_ARGP_STANDALONE"
+checkout_pinned argp-standalone "$TAG_ARGP_STANDALONE" "$COMMIT_ARGP_STANDALONE" || exit 1
 
 mkdir -p build
 cd build
@@ -626,7 +652,7 @@ cd ../..
 echo "===================== NCURSES ======================="
 cd build/ncurses
 
-git checkout "$TAG_NCURSES"
+checkout_pinned ncurses "$TAG_NCURSES" "$COMMIT_NCURSES" || exit 1
 
 ./configure \
     --prefix="${YUNETA_INSTALL_PREFIX}" \
@@ -652,7 +678,7 @@ cd ../..
 echo "===================== NGINX ======================="
 cd build/nginx
 
-git checkout "$TAG_NGINX"
+checkout_pinned nginx "$TAG_NGINX" "$COMMIT_NGINX" || exit 1
 
 ./auto/configure \
     --prefix=/yuneta/bin/nginx \

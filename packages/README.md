@@ -50,6 +50,29 @@ each package with its `<package>.sha256`. A last job joins every `.sha256`
 of the release into `SHA256SUMS`. `install.sh` and the operators of
 `install-package` read the sha256 of a package there.
 
+`SHA256SUMS` certifies the package, not what the package was built from. A
+package built from an input that somebody changed upstream has a correct
+sha256. This is what a release build takes, and how each input is named:
+
+| Input | Where | Pinned by |
+|---|---|---|
+| This repository and its four submodules | the tag of the release | the commit of the tag |
+| External libraries (9 git repositories) | `kernel/c/linux-ext-libs/repos2clone.sh` | `COMMIT_<LIB>` beside each `TAG_<LIB>`, compared after the checkout |
+| Submodules of mbedtls, openssl and pcre2 | their parent commit | commit |
+| openresty | `repos2clone.sh` | sha256 of the release tarball |
+| Python modules that generate the sources of mbedtls | `kernel/c/linux-ext-libs/requirements/*.txt` | version and sha256, `pip --require-hashes` |
+| `kconfiglib` and the `yunetas` CLI | `pip3 install` of the workflow | **not pinned**: the newest version of PyPI |
+| GitHub Actions | `uses:` of the workflow | **not pinned**: a tag (`@v7`, `@v3`) |
+| Container images | `image:` of the workflow | **not pinned**: a tag (`debian:13`, `rockylinux:9`) |
+| OS packages (`apt-get`, `dnf`) | the workflow | **not pinned**: apt and dnf check the signature of the distribution |
+
+The build stops when an external library or a Python module of the mbedtls
+step is not its pin. `scripts/release_pins.sh` checks those pins against
+upstream and writes them after a bump; `kernel/c/linux-ext-libs/HACKS.md`
+has the steps. Run it with no argument before a tag: it exits 1 when the tag
+of a library is not the pinned commit any more. Do not release then: find
+out why upstream moved the tag.
+
 A manual run of the workflow (`workflow_dispatch`) on a tag that is already
 published builds the packages again and replaces them. The new packages
 have other bytes, so each sha256 that an operator copied before does not

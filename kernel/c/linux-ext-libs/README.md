@@ -206,6 +206,22 @@ v2.15.1 with Yuneta's series (the lexer fix that was
 from source must run `./extrae.sh && ./configure-libs.sh` again, and then
 rebuild the SDK and every yuno (`jansson_config.h` changed).
 
+### Every input pinned by content (configure-libs.sh v1.33)
+
+Each `TAG_<LIB>` of `repos2clone.sh` has a `COMMIT_<LIB>`, and `extrae.sh`
+and `configure-libs.sh` stop, with both commits, when a tag does not check
+out the commit pinned for it. libbacktrace, which had no version at all, is
+pinned to a commit. The Python modules that generate mbedtls' sources come
+from `requirements/mbedtls-tools.txt` and `requirements/mbedtls.txt` with
+`pip install --require-hashes`. The pins are written by
+`scripts/release_pins.sh`, never by hand. See `HACKS.md` (*Every input is
+pinned by content*).
+
+The tags, the commits and the module versions are those of a v1.32 built on
+2026-12-03, so the installed libraries are the same and no yuno needs a
+rebuild for it. Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again (`yunetas build` refuses until then).
+
 ### openresty: release tarball (configure-libs.sh v1.23)
 
 openresty comes from its release tarball on openresty.org (sha256 pinned in
@@ -221,6 +237,11 @@ Every node that builds from source must run `./extrae.sh &&
 > reinstalled, which is how every node that builds from source learns that
 > its external libraries are stale.
 >
+> **Moving a library is two lines, and the second is not typed**: change its
+> `TAG_<LIB>` in `repos2clone.sh`, then run
+> `scripts/release_pins.sh --write libs`, which writes its `COMMIT_<LIB>`.
+> A tag bumped without its commit stops `extrae.sh`.
+>
 > A fix to a library that upstream has not released goes in
 > `patches/<lib>/NNNN-<what>.patch` (a `git diff` with a header that says
 > why). `configure-libs.sh` applies it after the checkout of `<lib>`.
@@ -231,7 +252,7 @@ Every node that builds from source must run `./extrae.sh &&
 2. Then, from this directory:
 
 ```bash
-./extrae.sh             # clone the libraries
+./extrae.sh             # clone the libraries, each at its pinned commit
 ./configure-libs.sh     # configure, build and install into outputs_ext/
 ./re-install-libs.sh    # re-install without re-configuring
 ```
