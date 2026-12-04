@@ -72,8 +72,18 @@ TimeoutStartSec=30
 TimeoutStopSec=30
 
 #   The limits the SysV script raised: core dumps, io_uring rings (pinned
-#   memory, per user) and open files (infinity is fs.nr_open, 4000000 with
-#   the package's sysctl). The yunos inherit them.
+#   memory, per user) and open files. The yunos inherit them.
+#   LimitNOFILE=infinity is NOT the fs.nr_open of the package's sysctl
+#   (4000000): systemd gives the limit it has itself, the fs.nr_open it
+#   raised at boot (2147483584), whatever a sysctl made of fs.nr_open
+#   since. Linux refuses every setrlimit() of a process whose hard limit is
+#   above fs.nr_open, so the agent lowers its hard limit to fs.nr_open at
+#   its start and says so in its log ("Hard limit of open files above
+#   fs.nr_open: lowered to it"); its yunos and the shells of its consoles
+#   inherit that one. Up to 7.33.0 it kept the limit of systemd, and none
+#   of them could change its limit of open files (`ulimit -Sn 1024`:
+#   "Operation not permitted"). No number is written here: it would be a
+#   second copy of the sysctl's, to be changed with it.
 LimitCORE=infinity
 LimitMEMLOCK=infinity
 LimitNOFILE=infinity

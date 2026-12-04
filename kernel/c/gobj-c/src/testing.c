@@ -87,6 +87,20 @@ PUBLIC int capture_log_write(void* v, int priority, const char* bf, size_t len)
         return 0;
     }
 
+    /*
+     *  So does the hard limit of open files the test was started with: a
+     *  yuno that finds it above fs.nr_open lowers it and says so (c_yuno.c,
+     *  set_limit_open_files()). It is the limit of the shell that runs the
+     *  suite (the console of an agent started with LimitNOFILE=infinity),
+     *  and every test with a yuno would fail there on a log it did not
+     *  expect.
+     */
+    if(strcmp(kw_get_str(0, msg, "msg", "", 0),
+            "Hard limit of open files above fs.nr_open: lowered to it")==0) {
+        JSON_DECREF(msg)
+        return 0;
+    }
+
     if(expected_log_messages && expected_unordered) {
         /*
          *  A WHITELIST: any entry, not only the head, and the entry stays
@@ -428,11 +442,18 @@ PUBLIC int test_file_permission_and_size(const char *path, mode_t permission, of
 }
 
 /***************************************************************************
- *  Raise the soft limit of open files to the hard one
+ *  Raise the soft limit of open files to the hard one. A hard limit above
+ *  fs.nr_open comes down to it first: Linux refuses every setrlimit() of
+ *  a process with such a limit (cap_open_files_limit_to_nr_open()).
  ***************************************************************************/
 PUBLIC int raise_open_files_limit(void)
 {
     struct rlimit rl;
+    if(cap_open_files_limit_to_nr_open(0, NULL, NULL) < 0) {
+        printf("%sERROR%s --> the hard limit of open files could not be checked against fs.nr_open\n",
+            On_Red BWhite, Color_Off);
+        return -1;
+    }
     if(getrlimit(RLIMIT_NOFILE, &rl) != 0) {
         printf("%sERROR%s --> getrlimit(RLIMIT_NOFILE) FAILED: %s\n",
             On_Red BWhite, Color_Off, strerror(errno));

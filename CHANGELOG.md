@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **A yuno started with a hard limit of open files above `fs.nr_open` lowers
+  it to `fs.nr_open`.** Linux refuses with `EPERM` every
+  `setrlimit(RLIMIT_NOFILE)` of a process whose hard limit is above
+  `fs.nr_open`, also the one that only lowers the soft limit, and the limit
+  is inherited. The agents had it: their units say `LimitNOFILE=infinity`,
+  which is not the `fs.nr_open` of the package's sysctl (4000000), as the
+  units' comment said, but the limit of systemd itself, the `fs.nr_open` it
+  raised at boot (2147483584). So the agent, every yuno it launched and
+  every shell of its consoles had soft and hard 2147483584 and could not
+  change them: `ulimit -Sn 1024` in a console answered *"cannot modify
+  limit: Operation not permitted"*, a yuno with a soft limit under such a
+  hard one logged *"setrlimit() FAILED: the soft limit of open files
+  stays"*, and `limit_open_files_done` said a number above what the kernel
+  gives (no descriptor is given from `fs.nr_open` on). `C_YUNO` now lowers
+  the hard limit to `fs.nr_open` first of all (lowering it needs no
+  privilege), and the soft one with it when it is above too, and says ONE
+  INFO, *"Hard limit of open files above fs.nr_open: lowered to it"* (`was`,
+  `nr_open`); `limit_open_files_done` then says `fs.nr_open`. What the yuno
+  launches inherits the limit and says nothing. **A node needs its agents
+  restarted** (one at a time) for the agent, the yunos launched from then on
+  and the console shells to have the limit; a yuno that runs keeps its own
+  until it is restarted. The units keep `LimitNOFILE=infinity`, with the
+  comment corrected. New in `helpers.h`:
+  `cap_open_files_limit_to_nr_open()`, which `raise_open_files_limit()`
+  (`testing.h`) now calls first. `test_fs_watcher_overflow` and
+  `test_rt_disk_emfile`, which lower their soft limit, failed in such a
+  shell with messages that did not name the cause (*"dir fds limit: half of
+  the limit not said"*, *"the descriptors could not be exhausted"*): they
+  lower their hard limit to `fs.nr_open` first and check every
+  `setrlimit()`. `capture_log_write()` drops the new INFO, which speaks of
+  the shell that runs the suite. Tests: `c_yuno_open_files_limit/test1`,
+  `test2`.
 - **Tests: a failed check of `testing.c` fails the process whatever the sum
   of its main says.** The mains
   ended with `return result<0? -1 : 0` over an int that every check was

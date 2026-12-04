@@ -168,6 +168,73 @@ The number of open file descriptors in the calling process. Returns 0 on non-Lin
 
 ---
 
+(cap_open_files_limit_to_nr_open)=
+## [`cap_open_files_limit_to_nr_open()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/gobj-c/src/helpers.c#L12286)
+
+`cap_open_files_limit_to_nr_open()` lowers the hard limit of open files of the
+process to `fs.nr_open` when it is above it, and the soft limit with it when
+it is above too.
+
+```C
+int cap_open_files_limit_to_nr_open(
+    hgobj gobj,
+    unsigned long long *hard_was,
+    unsigned long long *nr_open
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj of the error logs, or `0`. |
+| `hard_was` | `unsigned long long *` | Gets the hard limit found. May be `NULL`. |
+| `nr_open` | `unsigned long long *` | Gets `fs.nr_open`. May be `NULL`. |
+
+**Returns**
+
+`1` if the hard limit was lowered, `0` if it was not above `fs.nr_open` (and
+always out of Linux), `-1` if the limit or `/proc/sys/fs/nr_open` cannot be
+read or the limit cannot be set (an ERROR is logged). `hard_was` and
+`nr_open` are `0` when they could not be read.
+
+**Notes**
+
+- Linux refuses with `EPERM` every `setrlimit(RLIMIT_NOFILE)` whose hard limit
+  is above `fs.nr_open`, root included, and also the one that only lowers the
+  soft limit. So a process with such a limit cannot change its limit of open
+  files at all, and neither can its children. Lowering the hard limit to
+  `fs.nr_open` is the one change it can make.
+- A process gets there when `fs.nr_open` is lowered after its limit was
+  given. systemd raises `fs.nr_open` to 2147483584 at boot and takes it as
+  its own limit, and that is what `LimitNOFILE=infinity` gives a unit,
+  whatever a sysctl made of `fs.nr_open` since.
+- Nothing is lost: the kernel gives no descriptor from `fs.nr_open` on. A
+  process without `CAP_SYS_RESOURCE` cannot raise its hard limit again.
+- It says nothing when it lowers the limit: the caller does.
+  [`C_YUNO`](#gclass-c-yuno) calls it at its start, and
+  [`raise_open_files_limit()`](#raise_open_files_limit)
+  before it raises the soft limit.
+
+**Example**
+
+```C
+unsigned long long hard_was = 0;
+unsigned long long nr_open = 0;
+if(cap_open_files_limit_to_nr_open(gobj, &hard_was, &nr_open) > 0) {
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Hard limit of open files above fs.nr_open: lowered to it",
+        "was",          "%llu", hard_was,
+        "nr_open",      "%llu", nr_open,
+        NULL
+    );
+}
+```
+
+---
+
 (cpu_usage)=
 ## [`cpu_usage()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/gobj-c/src/helpers.c#L9857)
 

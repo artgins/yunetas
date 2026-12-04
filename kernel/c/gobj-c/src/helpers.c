@@ -39,6 +39,7 @@
 #include <sys/random.h> // For getrandom()
 #include <sys/un.h>
 #include <sys/syscall.h>    // SYS_close_range
+#include <sys/resource.h>   // getrlimit(), setrlimit()
 #include <syslog.h>
 #include <backtrace.h>
 #endif
@@ -12255,6 +12256,129 @@ PUBLIC int print_open_fds(const char *fmt, ...)
     closedir(dir);
 
     return n;
+#else
+    return 0;
+#endif
+}
+
+/***************************************************************************
+ *  The hard limit of open files of this process, down to fs.nr_open when
+ *  it is above it.
+ *
+ *  Linux refuses with EPERM every setrlimit(RLIMIT_NOFILE) whose hard limit
+ *  is above fs.nr_open (do_prlimit() in kernel/sys.c), root included, and
+ *  also the one that only lowers the soft limit: with such a hard limit a
+ *  process cannot change its limit of open files at all, and neither can
+ *  its children, which inherit it. A process gets there when fs.nr_open is
+ *  lowered after the limit was given: systemd raises fs.nr_open to
+ *  2147483584 at boot, takes that as its own limit, and gives it to a unit
+ *  with LimitNOFILE=infinity whatever a sysctl made of fs.nr_open since.
+ *  Above fs.nr_open the limit is worth nothing: the kernel gives no
+ *  descriptor from fs.nr_open on. Lowering a hard limit needs no privilege,
+ *  and cannot be undone by a process without CAP_SYS_RESOURCE.
+ *
+ *  The soft limit comes down with it when it is above fs.nr_open too.
+ *
+ *  Return 1 if the hard limit was lowered (`hard_was` and `nr_open` say
+ *  from what to what), 0 if it was not above fs.nr_open (and out of
+ *  Linux), -1 if error (logged). `hard_was` and `nr_open` may be NULL.
+ ***************************************************************************/
+PUBLIC int cap_open_files_limit_to_nr_open(
+    hgobj gobj,
+    unsigned long long *hard_was,
+    unsigned long long *nr_open
+)
+{
+    if(hard_was) {
+        *hard_was = 0;
+    }
+    if(nr_open) {
+        *nr_open = 0;
+    }
+
+#ifdef __linux__
+    const char *path = "/proc/sys/fs/nr_open";
+    struct rlimit rl;
+    if(getrlimit(RLIMIT_NOFILE, &rl) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "getrlimit() FAILED",
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    if(fd < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot open fs.nr_open: the hard limit of open files is not checked",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    char bf[NAME_MAX] = {0};
+    ssize_t n = read(fd, bf, sizeof(bf) - 1);
+    int read_errno = errno;
+    close(fd);
+    char *end = bf;
+    unsigned long long limit = 0;
+    if(n > 0) {
+        bf[n] = 0;
+        errno = 0;
+        limit = strtoull(bf, &end, 10);
+        read_errno = errno;
+    }
+    if(n <= 0 || end == bf || read_errno != 0 || limit == 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read fs.nr_open: the hard limit of open files is not checked",
+            "path",         "%s", path,
+            "errno",        "%d", read_errno,
+            "strerror",     "%s", strerror(read_errno),
+            NULL
+        );
+        return -1;
+    }
+
+    if(nr_open) {
+        *nr_open = limit;
+    }
+    if(hard_was) {
+        *hard_was = (unsigned long long)rl.rlim_max;
+    }
+    if(rl.rlim_max != RLIM_INFINITY && (unsigned long long)rl.rlim_max <= limit) {
+        return 0;
+    }
+
+    struct rlimit rl_new = rl;
+    rl_new.rlim_max = (rlim_t)limit;
+    if(rl_new.rlim_cur == RLIM_INFINITY || (unsigned long long)rl_new.rlim_cur > limit) {
+        rl_new.rlim_cur = (rlim_t)limit;
+    }
+    if(setrlimit(RLIMIT_NOFILE, &rl_new) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "setrlimit() FAILED: the hard limit of open files stays above fs.nr_open",
+            "rlim_cur",     "%llu", (unsigned long long)rl.rlim_cur,
+            "rlim_max",     "%llu", (unsigned long long)rl.rlim_max,
+            "nr_open",      "%llu", limit,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    return 1;
 #else
     return 0;
 #endif
