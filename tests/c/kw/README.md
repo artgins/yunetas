@@ -14,6 +14,14 @@ and a string `json_object_set_new()`'d into two places
 (`test_json_refcounts_report`). `json_nul_fault()` finds a NUL down a record,
 nothing in a clean one, and refuses a json 3000 levels deep.
 
+`test_match_simple_keys_and_texts` pins what `kw_match_simple()` reads a key
+of the filter as (a path first, then a whole key) and how it compares a text
+(with a text, a null, a number), and that the comparison allocates nothing.
+`test_kw_duplicate_is_faithful` checks that `kw_duplicate()` and
+`kw_filter_private()` copy a string with its bytes and its length, as
+`json_deep_copy()` does (up to 7.33.0 a text with a NUL inside was cut at the
+NUL, and a text or a key that is not UTF-8 was left out of the copy).
+
 `test_kw_binary_depth` checks that a binary field (`gbuffer`) counts only at
 the TOP level of a kw: `kw_duplicate()`, `kw_filter_metadata()` and
 `kw_filter_private()` take no reference of a gbuffer nested in a dict or a

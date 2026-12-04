@@ -98,6 +98,31 @@ command-yuno id=<id> service=treedbs command=save-schema treedb_name=treedb_x
 # -> -1 <role^name>: cannot save the schema of 'treedb_x': the version 'schema_version' would pass 2147483647, the largest version a command can publish
 ```
 
+(timeranger2-fd-cache)=
+**The descriptors a master keeps open** have a ceiling (after 7.33.0). A
+tranger keeps the descriptors of the files it writes and reads, two a key
+(its `.md2` and its `.json`), so that the next append or read of the key
+opens nothing. They were kept until the topic was closed: a topic of N keys
+written or loaded in the life of the process held 2*N of them, and a yuno
+with a limit of 20000 open files ran out with 10000 keys. The tranger
+reacts to that (it closes the descriptors of the topic, logs *"TOO MANY
+OPEN FILES"* and opens again), but whatever opened a file before it had
+failed: an `accept()`, the `topic_var.json` of a `rowid` create. Now the
+master counts the keys with descriptors kept, in all its topics, once every
+64 keys that enter, and at a quarter of the soft limit of open files
+(`RLIMIT_NOFILE`; never fewer than 64 keys) it closes them all. A closed
+file is opened again by its next append or read, so what the tranger answers
+does not change; below the ceiling nothing changes at all. A follower (a
+tranger that is not the master) keeps its descriptors as before: its
+`rt_disk` feeds check the life of a key against them.
+
+```bash
+# a yuno whose treedb has a topic of 9000 nodes, soft limit of 20000 open files
+ls /proc/$(pgrep -x <yuno>)/fd | wc -l
+# up to 7.33.0: 18000 and more, and *"TOO MANY OPEN FILES 2"* in its log
+# now: never more than about 10000 (5000 keys, two files each)
+```
+
 ## Filesystem watcher
 
 `src/fs_watcher.c` implements an inotify-based watcher (`fs_event_t`)

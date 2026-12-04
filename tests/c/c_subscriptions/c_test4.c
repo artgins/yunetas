@@ -24,6 +24,18 @@
  *         declares it gets every change of state, and one with a __filter__
  *         gets the changes its filter matches.
  *
+ *      4) The two lists of a subscription: the publisher's and the
+ *         subscriber's. A subscription or its withdrawal looks for the ones
+ *         of the pair in the shorter of the two, and for the one to remove
+ *         from both ends of a list. Whichever list is walked: the
+ *         subscribers get an event in the order they subscribed, with the
+ *         first, the last and one of the middle withdrawn, and subscribed
+ *         again; a repeat replaces its own subscription and no other; a
+ *         plain kw withdraws the two subscriptions of its pair (a plain one
+ *         and one with a __filter__) and no other; and so with the lists
+ *         the other way round (a publisher with one subscription, its
+ *         subscriber with 41).
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -311,6 +323,207 @@ PRIVATE int test_state_changed(hgobj gobj)
     return ret;
 }
 
+/***************************************************************************
+ *  Publish EV_ON_MESSAGE and check who got it, in which order: every
+ *  subscriber writes its index in the `order` list of the kw
+ ***************************************************************************/
+PRIVATE int check_order(hgobj gobj, const char *case_name, const int *expected, int n)
+{
+    json_t *kw = json_pack("{s:[], s:i}", "order", "k", 1);
+    gobj_publish_event(gobj, EV_ON_MESSAGE, kw_incref(kw));
+
+    json_t *order = json_object_get(kw, "order");
+    BOOL ok = ((int)json_array_size(order) == n);
+    for(int i = 0; ok && i < n; i++) {
+        if(json_integer_value(json_array_get(order, i)) != expected[i]) {
+            ok = FALSE;
+        }
+    }
+    if(!ok) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "wrong subscribers or wrong order of them",
+            "case",         "%s", case_name,
+            "order",        "%j", order,
+            "expected",     "%d", n,
+            NULL
+        );
+    }
+    KW_DECREF(kw)
+    return ok? 0 : -1;
+}
+
+/***************************************************************************
+ *  The subscriptions to the EV_ON_MESSAGE of the publisher must be `n`
+ ***************************************************************************/
+PRIVATE int check_subscriptions(hgobj gobj, const char *case_name, int n)
+{
+    json_t *dl_subs = gobj_find_subscriptions(gobj, EV_ON_MESSAGE, 0, 0);
+    int found = (int)json_array_size(dl_subs);
+    JSON_DECREF(dl_subs)
+    if(found != n) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "wrong count of subscriptions",
+            "case",         "%s", case_name,
+            "found",        "%d", found,
+            "expected",     "%d", n,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  4: the two lists of a subscription
+ ***************************************************************************/
+PRIVATE int test_pair_lists(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int expected[N_SUBSCRIBERS + 4];
+    int n = 0;
+    int ret = 0;
+
+    /*
+     *  The publisher's list is the long one (40), each subscriber's the
+     *  short one (1)
+     */
+    for(int i = 0; i < N_SUBSCRIBERS; i++) {
+        gobj_subscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[i]);
+        expected[n++] = i;
+    }
+    ret += check_order(gobj, "4. in the order subscribed", expected, n);
+
+    /*
+     *  Withdrawn: the first, the last, the second, the one before the last
+     *  and one of the middle
+     */
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[0]);
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[N_SUBSCRIBERS - 1]);
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[1]);
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[N_SUBSCRIBERS - 2]);
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[17]);
+    n = 0;
+    for(int i = 2; i < N_SUBSCRIBERS - 2; i++) {
+        if(i != 17) {
+            expected[n++] = i;
+        }
+    }
+    ret += check_order(gobj, "4. withdrawn from both ends and the middle", expected, n);
+    ret += check_subscriptions(gobj, "4. withdrawn from both ends and the middle", n);
+
+    /*
+     *  Subscribed again: at the end
+     */
+    gobj_subscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[17]);
+    expected[n++] = 17;
+    gobj_subscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[0]);
+    expected[n++] = 0;
+    ret += check_order(gobj, "4. subscribed again", expected, n);
+
+    /*
+     *  A repeat (logged) replaces the subscription of its pair, no other
+     */
+    gobj_subscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[5]);
+    n = 0;
+    for(int i = 2; i < N_SUBSCRIBERS - 2; i++) {
+        if(i != 17 && i != 5) {
+            expected[n++] = i;
+        }
+    }
+    expected[n++] = 17;
+    expected[n++] = 0;
+    expected[n++] = 5;
+    ret += check_order(gobj, "4. a repeat", expected, n);
+    ret += check_subscriptions(gobj, "4. a repeat", n);
+
+    /*
+     *  Two subscriptions of one pair, a plain one and one with a filter:
+     *  the event twice, and a plain kw withdraws the two, no other
+     */
+    gobj_subscribe_event(gobj, EV_ON_MESSAGE,
+        json_pack("{s:{s:i}}", "__filter__", "k", 1),
+        priv->subs[6]
+    );
+    expected[n++] = 6;
+    ret += check_order(gobj, "4. two subscriptions of a pair", expected, n);
+    ret += check_subscriptions(gobj, "4. two subscriptions of a pair", n);
+
+    gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[6]);
+    n = 0;
+    for(int i = 2; i < N_SUBSCRIBERS - 2; i++) {
+        if(i != 17 && i != 5 && i != 6) {
+            expected[n++] = i;
+        }
+    }
+    expected[n++] = 17;
+    expected[n++] = 0;
+    expected[n++] = 5;
+    ret += check_order(gobj, "4. the two of a pair withdrawn", expected, n);
+    ret += check_subscriptions(gobj, "4. the two of a pair withdrawn", n);
+
+    for(int i = 0; i < n; i++) {
+        gobj_unsubscribe_event(gobj, EV_ON_MESSAGE, 0, priv->subs[expected[i]]);
+    }
+    ret += check_subscriptions(gobj, "4. all withdrawn", 0);
+
+    /*
+     *  The lists the other way round: a child publishes to this gobj with
+     *  one subscription (made in its mt_create), and this gobj holds one
+     *  with each of its 41 children
+     */
+    hgobj child = priv->subs[7];
+    int subscribings = 0;
+    for(int step = 0; step < 3; step++) {
+        json_t *dl_child = gobj_find_subscriptions(child, NULL, 0, gobj);
+        json_t *dl_mine = gobj_find_subscribings(gobj, NULL, 0, 0);
+        int in_child = (int)json_array_size(dl_child);
+        int in_mine = (int)json_array_size(dl_mine);
+        json_t *last = json_array_get(dl_mine, json_array_size(dl_mine) - 1);
+        hgobj last_publisher = (hgobj)(uintptr_t)json_integer_value(
+            json_object_get(last, "publisher")
+        );
+        JSON_DECREF(dl_child)
+        JSON_DECREF(dl_mine)
+
+        BOOL ok = TRUE;
+        if(step == 0) {
+            subscribings = in_mine;
+            ok = (in_child == 1 && in_mine == N_SUBSCRIBERS + 1);
+            gobj_unsubscribe_event(child, NULL, 0, gobj);
+        } else if(step == 1) {
+            ok = (in_child == 0 && in_mine == subscribings - 1 && last_publisher != child);
+            gobj_subscribe_event(child, NULL, 0, gobj);
+        } else {
+            ok = (in_child == 1 && in_mine == subscribings && last_publisher == child);
+        }
+        if(!ok) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "wrong subscriptions of a child",
+                "step",         "%d", step,
+                "in_child",     "%d", in_child,
+                "in_mine",      "%d", in_mine,
+                NULL
+            );
+            ret += -1;
+        }
+    }
+
+    if(ret == 0) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "the two lists of a subscription ok",
+            NULL
+        );
+    }
+    return ret;
+}
+
 
 
 
@@ -328,6 +541,7 @@ PRIVATE int ac_test_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     test_publication(gobj);
     test_state_changed(gobj);
+    test_pair_lists(gobj);
 
     set_yuno_must_die();
 
@@ -344,6 +558,10 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     gobj_write_integer_attr(gobj, "messages", gobj_read_integer_attr(gobj, "messages") + 1);
 
     json_int_t index = gobj_read_integer_attr(gobj, "index");
+    json_t *order = json_object_get(kw, "order");
+    if(json_is_array(order)) {
+        json_array_append_new(order, json_integer(index));
+    }
     if(kw_has_key(kw, "actor") && kw_get_int(gobj, kw, "actor", -1, 0) == index) {
         char name[NAME_MAX];
         snprintf(name, sizeof(name), "sub-%d", (int)kw_get_int(gobj, kw, "unsubscribe", 0, KW_REQUIRED));

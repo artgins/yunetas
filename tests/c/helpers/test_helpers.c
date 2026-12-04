@@ -837,6 +837,153 @@ PRIVATE void test_base64_slice(void)
 }
 
 /***************************************************************************
+ *  What the base64 decoder takes and what it refuses, text by text: it
+ *  reads the value of a char in a table (up to 7.33.0 it searched the
+ *  alphabet for each one), and must answer as it did.
+ ***************************************************************************/
+PRIVATE void test_base64_vectors(void)
+{
+    static const struct {
+        const char *name;
+        const char *b64;
+        size_t b64_len;
+        const char *bin;    // NULL: refused
+        size_t bin_len;
+    } vectors[] = {
+        {"empty",                       "", 0,                      "", 0},
+        {"every char of the alphabet",
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", 64,
+            "\x00\x10\x83\x10\x51\x87\x20\x92\x8b\x30\xd3\x8f\x41\x14\x93\x51"
+            "\x55\x97\x61\x96\x9b\x71\xd7\x9f\x82\x18\xa3\x92\x59\xa7\xa2\x9a"
+            "\xab\xb2\xdb\xaf\xc3\x1c\xb3\xd3\x5d\xb7\xe3\x9e\xbb\xf3\xdf\xbf", 48},
+        {"one pad",                     "QUI=", 4,                  "AB", 2},
+        {"two pads",                    "QQ==", 4,                  "A", 1},
+        {"whitespace anywhere",         " Q\tU\nJ\rD\v\f ", 11,     "ABC", 3},
+        {"whitespace between the pads", "QQ= \n=\t ", 8,            "A", 1},
+        {"a NUL ends the text",         "QUJD\0QUJD", 9,            "ABC", 3},
+        {"a NUL ends it: not a quantum","QUJ\0D", 5,                NULL, 0},
+        {"a quote",                     "QUJD'", 5,                 NULL, 0},
+        {"url-safe '-'",                "QUJ-", 4,                  NULL, 0},
+        {"url-safe '_'",                "QUJ_", 4,                  NULL, 0},
+        {"a byte over 127",             "QUJ\xc3", 4,               NULL, 0},
+        {"a non-breaking space (0xa0)", "QUJD\xa0", 5,              NULL, 0},
+        {"a control char (0x1f)",       "QUJD\x1f", 5,              NULL, 0},
+        {"one char",                    "Q", 1,                     NULL, 0},
+        {"two chars, no pads",          "QQ", 2,                    NULL, 0},
+        {"three chars, no pad",         "QUI", 3,                   NULL, 0},
+        {"a pad in the first place",    "=QUJ", 4,                  NULL, 0},
+        {"a pad in the second place",   "Q===", 4,                  NULL, 0},
+        {"one pad where two are due",   "QQ=", 3,                   NULL, 0},
+        {"text after the pad",          "QUI=Q", 5,                 NULL, 0},
+        {"bits left after one pad",     "QUJ=", 4,                  NULL, 0},
+        {"bits left after two pads",    "QR==", 4,                  NULL, 0},
+    };
+
+    /*  Each refusal is a WARNING, and there are thousands below: not on the output  */
+    gobj_log_del_handler("stdout");
+
+    for(size_t i=0; i<ARRAY_SIZE(vectors); i++) {
+        char name[80];
+        snprintf(name, sizeof(name), "base64: %s", vectors[i].name);
+        gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(
+            0, vectors[i].b64, vectors[i].b64_len
+        );
+        BOOL ok;
+        if(vectors[i].bin) {
+            ok = gbuf && gbuffer_leftbytes(gbuf) == vectors[i].bin_len &&
+                memcmp(gbuffer_cur_rd_pointer(gbuf), vectors[i].bin, vectors[i].bin_len) == 0;
+        } else {
+            ok = gbuf? FALSE : TRUE;
+        }
+        if(ok) {
+            printf("ok   %-40s\n", name);
+        } else {
+            printf("FAIL %-40s\n", name);
+            global_result += -1;
+        }
+        GBUFFER_DECREF(gbuf)
+    }
+
+    /*
+     *  Every text of 4 chars made of 6 of the alphabet and 10 others (16^4):
+     *  decoded only when its chars are of the alphabet and its pads are in
+     *  their place, and then to the bytes that encode back to it. Of the
+     *  6, only '+' and '/' leave bits after the last byte of a padded text.
+     */
+    static const char chars[16] = {
+        'A', 'Q', 'g', 'w', '+', '/', '=', ' ', '\n', '-', '_', '\0', '\x7f', '\x80', '\xff', '@'
+    };
+    int wrong = 0;
+    for(int n=0; n<16*16*16*16; n++) {
+        char text[4] = {chars[n & 15], chars[(n>>4) & 15], chars[(n>>8) & 15], chars[(n>>12) & 15]};
+        /*  what the text must decode to, said without the decoder  */
+        char clean[4];
+        int n_clean = 0;
+        int n_pad = 0;
+        BOOL valid = TRUE;
+        BOOL ended = FALSE;
+        for(int k=0; k<4 && valid && !ended; k++) {
+            char c = text[k];
+            if(c == '\0') {
+                ended = TRUE;
+            } else if(c == ' ' || c == '\n') {
+                continue;
+            } else if(c == '=') {
+                n_pad++;
+            } else if(c == 'A' || c == 'Q' || c == 'g' || c == 'w' || c == '+' || c == '/') {
+                if(n_pad) {
+                    valid = FALSE;
+                }
+                clean[n_clean++] = c;
+            } else {
+                valid = FALSE;
+            }
+        }
+        size_t bin_len = 0;
+        if(valid) {
+            if(n_clean == 0 && n_pad == 0) {
+                bin_len = 0;
+            } else if(n_clean == 4 && n_pad == 0) {
+                bin_len = 3;
+            } else if(n_clean == 3 && n_pad == 1) {
+                bin_len = 2;
+            } else if(n_clean == 2 && n_pad == 2) {
+                bin_len = 1;
+            } else {
+                valid = FALSE;
+            }
+        }
+        gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(0, text, 4);
+        if(gbuf && valid && gbuffer_leftbytes(gbuf) == bin_len) {
+            /*  the bytes encode back to the clean text, or their last bits were not zero  */
+            gbuffer_t *gbuf_b64 = gbuffer_binary_to_base64(gbuffer_cur_rd_pointer(gbuf), bin_len);
+            if(!gbuf_b64 || gbuffer_leftbytes(gbuf_b64) != (bin_len? 4:0) ||
+                    memcmp(gbuffer_cur_rd_pointer(gbuf_b64), clean, n_clean) != 0) {
+                wrong++;
+            }
+            GBUFFER_DECREF(gbuf_b64)
+        } else if(gbuf) {
+            wrong++;
+        } else if(valid) {
+            /*  well formed and refused: only for bits left after the last byte  */
+            char last = n_pad? clean[n_clean - 1] : 'A';
+            if(last != '+' && last != '/') {
+                wrong++;
+            }
+        }
+        GBUFFER_DECREF(gbuf)
+    }
+    if(wrong == 0) {
+        printf("ok   %-40s\n", "base64: the 65536 texts of 4 chars");
+    } else {
+        printf("FAIL %-40s wrong=%d\n", "base64: the 65536 texts of 4 chars", wrong);
+        global_result += -1;
+    }
+
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
+}
+
+/***************************************************************************
  *  get_os_info(): every key there, a string; uname always answers on
  *  Linux, so kernel and machine are never empty; this machine has an
  *  os-release, so its pretty_name is not empty either.
@@ -883,6 +1030,7 @@ PRIVATE int do_test(void)
     test_rmrdir_deep_tree();
     test_find_files_with_suffix();
     test_base64_slice();
+    test_base64_vectors();
     test_split_basic();
     test_split_empties_excluded();
     test_split_null_size_arg();

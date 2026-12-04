@@ -2603,7 +2603,15 @@ PRIVATE json_t * _duplicate_array(json_t *kw, const char **keys, int underscores
             new_value = _duplicate_array(value, keys, underscores, FALSE);
             break;
         case JSON_STRING:
-            new_value = json_string(json_string_value(value));
+            /*
+             *  As json_deep_copy() copies a string: its bytes and its
+             *  length (json_string() read it up to its first NUL and
+             *  validated again, as UTF-8, bytes that already are a json).
+             */
+            new_value = json_stringn_nocheck(
+                json_string_value(value),
+                json_string_length(value)
+            );
             break;
         case JSON_INTEGER:
             {
@@ -2644,8 +2652,9 @@ PRIVATE json_t * _duplicate_object(json_t *kw, const char **keys, int underscore
     json_t *kw_dup_ = json_object();
 
     const char *key;
+    size_t key_len;
     json_t *value;
-    json_object_foreach(kw, key, value) {
+    json_object_keylen_foreach(kw, key, key_len, value) {
         if(underscores) {
             int u;
             for(u=0; u<strlen(key); u++) {
@@ -2670,7 +2679,15 @@ PRIVATE json_t * _duplicate_object(json_t *kw, const char **keys, int underscore
             new_value = _duplicate_array(value, keys, underscores, FALSE);
             break;
         case JSON_STRING:
-            new_value = json_string(json_string_value(value));
+            /*
+             *  As json_deep_copy() copies a string: its bytes and its
+             *  length (json_string() read it up to its first NUL and
+             *  validated again, as UTF-8, bytes that already are a json).
+             */
+            new_value = json_stringn_nocheck(
+                json_string_value(value),
+                json_string_length(value)
+            );
             break;
         case JSON_INTEGER:
             {
@@ -2697,7 +2714,7 @@ PRIVATE json_t * _duplicate_object(json_t *kw, const char **keys, int underscore
             new_value = json_null();
             break;
         }
-        json_object_set_new(kw_dup_, key, new_value);
+        json_object_setn_new_nocheck(kw_dup_, key, key_len, new_value);
     }
 
     return kw_dup_;
@@ -3022,7 +3039,7 @@ PRIVATE void warn_filter_path_too_long(const char *key)
 PRIVATE BOOL _kw_match_simple(
     json_t *kw,         // not owned
     json_t *jn_filter,  // owned
-    char *prefix_path
+    const char *prefix_path
 )
 {
     char path[NAME_MAX];
@@ -3062,15 +3079,22 @@ PRIVATE BOOL _kw_match_simple(
         // Object evaluate as TRUE, until a NOT match condition occurs.
         matched = TRUE;
         const char *key;
+        size_t key_len;
         json_t *jn_filter_value;
-        json_object_foreach(jn_filter, key, jn_filter_value) {
-            int ln;
-            if(empty_string(prefix_path)) {
-                ln = snprintf(path, sizeof(path), "%s", key);
-            } else {
-                ln = snprintf(path, sizeof(path), "%s`%s", prefix_path, key);
+        json_object_keylen_foreach(jn_filter, key, key_len, jn_filter_value) {
+            /*
+             *  At the top level the path IS the key: it is not copied (the
+             *  matcher runs per key of the filter and per record), and it
+             *  is refused past the same length as a path that is.
+             */
+            const char *key_path = key;
+            size_t ln = key_len;
+            if(!empty_string(prefix_path)) {
+                int ln_ = snprintf(path, sizeof(path), "%s`%s", prefix_path, key);
+                ln = (ln_ < 0)? sizeof(path) : (size_t)ln_;
+                key_path = path;
             }
-            if(ln < 0 || (size_t)ln >= sizeof(path)) {
+            if(ln >= sizeof(path)) {
                 /*  A filter (often a peer's) whose path does not fit: a
                  *  truncated path would compare another field.  */
                 warn_filter_path_too_long(key);
@@ -3085,7 +3109,7 @@ PRIVATE BOOL _kw_match_simple(
                 matched = _kw_match_simple(
                     kw, // not owned
                     json_incref(jn_filter_value),  // owned
-                    path
+                    key_path
                 );
                 if(!matched) {
                     break;
@@ -3097,10 +3121,10 @@ PRIVATE BOOL _kw_match_simple(
              *  Get the record value, firstly by path else by name
              */
             // Firstly try the key as pointers
-            json_t *jn_record_value = kw_get_dict_value(0, kw, path, 0, 0);
+            json_t *jn_record_value = kw_get_dict_value(0, kw, key_path, 0, 0);
             if(!jn_record_value) {
                 // Secondly try the key with points (.) as full key
-                jn_record_value = json_object_get(kw, path);
+                jn_record_value = json_object_get(kw, key_path);
             }
             if(!jn_record_value) {
                 matched = FALSE;

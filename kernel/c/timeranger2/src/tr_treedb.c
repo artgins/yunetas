@@ -7758,6 +7758,17 @@ PRIVATE BOOL inherit_links(
  *  (treedb_shoot_snap() asks it before it creates the row of a snap);
  *  get_next_rowid_id() hands out the next one.
  *
+ *  The scan is not done at every create: it walked every key of the topic,
+ *  so N creates cost N*N/2 key visits. get_next_rowid_id() leaves in the
+ *  open topic, in memory only, the id it handed out and the count of keys
+ *  the topic has once that node is written (`rowid_mark`): no key is past
+ *  that id. While the count of keys is that one, the mark is the scan's
+ *  answer. A key written with an id its caller chose can be past it:
+ *  treedb_create_node() forgets the mark then (forget_rowid_mark()), and
+ *  any other key that comes or goes moves the count, so the next ask
+ *  scans. The mark is compared with the counter as the scan was: a
+ *  topic_var written with a lower `last_rowid_id` hands out no id again.
+ *
  *  Return the id, 0 on error.
  ***************************************************************************/
 PRIVATE json_int_t last_rowid_id(
@@ -7778,6 +7789,14 @@ PRIVATE json_int_t last_rowid_id(
      *  real case was __graphs__).
      */
     json_t *topic_cache = json_object_get(topic, "cache");
+
+    json_t *jn_mark = json_object_get(topic, "rowid_mark");
+    if(jn_mark && json_integer_value(json_object_get(jn_mark, "keys")) ==
+            (json_int_t)json_object_size(topic_cache)) {
+        json_int_t key_max = json_integer_value(json_object_get(jn_mark, "max"));
+        return (key_max > last)? key_max : last;
+    }
+
     const char *id; json_t *cell;
     json_object_foreach(topic_cache, id, cell) {
         char *end = NULL;
@@ -7809,7 +7828,35 @@ PRIVATE json_int_t get_next_rowid_id(
     )<0) {
         return 0;   // Error already logged
     }
+
+    /*
+     *  The node of this id is a new key: one more than the topic has now
+     */
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    json_object_set_new(
+        topic,
+        "rowid_mark",
+        json_pack("{s:I, s:I}",
+            "max", last,
+            "keys", (json_int_t)json_object_size(json_object_get(topic, "cache")) + 1
+        )
+    );
     return last;
+}
+
+/***************************************************************************
+ *  A node is written with an id its caller chose: the keys of the topic
+ *  are scanned again by the next last_rowid_id()
+ ***************************************************************************/
+PRIVATE void forget_rowid_mark(
+    json_t *tranger,
+    const char *topic_name
+)
+{
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    if(json_object_get(topic, "rowid_mark")) {
+        json_object_del(topic, "rowid_mark");
+    }
 }
 
 /***************************************************************************
@@ -8199,6 +8246,8 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
             JSON_DECREF(kw)
             return 0;
         }
+    } else {
+        forget_rowid_mark(tranger, topic_name);
     }
 
     /*-----------------------------------------------*

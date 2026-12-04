@@ -64,6 +64,17 @@ Here's how the schema translates to mbedTLS:
  ***************************************************************/
 #define PEER_LOG_INTERVAL_MS (10*1000)  // one "TLS handshake rejected" per interval, with the count of the rest
 
+/*
+ *  The size the output buffer of a session is created with. It grows as
+ *  the records are appended (gbuffer_append() doubles it, up to the max
+ *  block of the yuno), so the output of an encrypt still goes out in one
+ *  write whatever its size. A new one is made at each flush, zeroed as
+ *  every gbmem block is: up to 7.33.0 it was created with 64 KB, so every
+ *  TLS write zeroed 64 KB to send a record of a few hundred bytes, and a
+ *  session held them while it was idle.
+ */
+#define OUTPUT_BUFFER_SIZE (4*1024)
+
 /***************************************************************
  *              Structures
  ***************************************************************/
@@ -1185,7 +1196,7 @@ PRIVATE hsskt new_secure_filter(
     }
 
     // Initialize output buffer (accumulates encrypted bytes from send_callback)
-    sskt->output_buffer = gbuffer_create(64 * 1024, gbmem_get_maximum_block());
+    sskt->output_buffer = gbuffer_create(OUTPUT_BUFFER_SIZE, gbmem_get_maximum_block());
     if(!sskt->output_buffer) {
         gobj_log_error(ytls->gobj, 0,
             "function",         "%s", __FUNCTION__,
@@ -1531,7 +1542,7 @@ PRIVATE int flush_encrypted_data(sskt_t *sskt)
      */
     gbuffer_t *to_send = sskt->output_buffer;
 
-    sskt->output_buffer = gbuffer_create(64 * 1024, gbmem_get_maximum_block());
+    sskt->output_buffer = gbuffer_create(OUTPUT_BUFFER_SIZE, gbmem_get_maximum_block());
     if(!sskt->output_buffer) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
@@ -1707,7 +1718,22 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
         gobj_trace_msg(gobj, "------- flush_clear_data(), userp %p", sskt->user_data);
     }
 
+    BOOL delivered = FALSE;
     while(TRUE) {
+        /*
+         *  After a read was delivered, with nothing left to read: the bytes
+         *  the transport gave are all consumed (encrypted_buffer), and
+         *  mbedTLS holds nothing read and not processed (the rest of a
+         *  record, another message of it). mbedtls_ssl_read() would answer
+         *  WANT_READ, and the gbuffer of rx_buffer_size (32 KB, zeroed)
+         *  made to ask it would be thrown away: up to 7.33.0 every read
+         *  delivered cost a second gbuffer for that.
+         */
+        if(delivered && gbuffer_chunk(sskt->encrypted_buffer) == 0 &&
+                !mbedtls_ssl_check_pending(&sskt->ssl)) {
+            break;
+        }
+
         gbuffer_t *gbuf = gbuffer_create(sskt->ytls->rx_buffer_size, sskt->ytls->rx_buffer_size);
         if(!gbuf) {
             gobj_log_error(gobj, 0,
@@ -1742,6 +1768,7 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
                  */
                 ret = -1;
             }
+            delivered = TRUE;
         } else {
             gbuffer_decref(gbuf);
 

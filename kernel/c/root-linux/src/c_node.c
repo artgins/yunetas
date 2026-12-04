@@ -63,6 +63,15 @@ PRIVATE int treedb_callback(
     json_t *node            // owned
 );
 PRIVATE int set_treedb_callback(hgobj gobj);
+PRIVATE json_t *list_nodes_views(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // owned
+    json_t *jn_options, // owned
+    json_int_t from,
+    json_int_t limit,
+    json_int_t *total_rows
+);
 
 PRIVATE json_t *fetch_node(  // WARNING Return is NOT YOURS, pure node
     hgobj gobj,
@@ -1931,78 +1940,7 @@ PRIVATE json_t *mt_list_nodes(
     hgobj src
 )
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    if(!jn_options) {
-        jn_options = json_object();
-    }
-
-    /*-----------------------------------*
-     *      Check appropriate topic
-     *-----------------------------------*/
-    if(!treedb_is_treedbs_topic(
-        priv->tranger,
-        priv->treedb_name,
-        topic_name
-    )) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TREEDB,
-            "msg",          "%s", "Topic name not found in treedbs",
-            "treedb_name",  "%s", priv->treedb_name,
-            "topic_name",   "%s", topic_name,
-            NULL
-        );
-        JSON_DECREF(jn_filter);
-        JSON_DECREF(jn_options)
-        return 0;
-    }
-
-    BOOL include_instances = kw_get_bool(gobj, jn_options, "include-instances", 0, KW_WILD_NUMBER);
-
-    /*
-     *  Search in main list
-     */
-    json_t *iter = treedb_list_nodes(
-        priv->tranger,
-        priv->treedb_name,
-        topic_name,
-        json_incref(jn_filter),
-        0
-    );
-
-    if(json_array_size(iter)==0 && include_instances) {
-        /*
-         *  Search in instances
-         */
-        json_decref(iter);
-        iter = treedb_list_instances(
-            priv->tranger,
-            priv->treedb_name,
-            topic_name,
-            "",
-            json_incref(jn_filter),
-            0
-        );
-    }
-
-    json_t *list = json_array();
-    int idx; json_t *node;
-    json_array_foreach(iter, idx, node) {
-        json_array_append_new(
-            list,
-            node_collapsed_view( // TODO añade opción "expand"
-                priv->tranger,
-                node,
-                json_incref(jn_options)
-            )
-        );
-    }
-    json_decref(iter);
-
-    JSON_DECREF(jn_filter)
-    JSON_DECREF(jn_options)
-
-    return list;
+    return list_nodes_views(gobj, topic_name, jn_filter, jn_options, 1, 0, NULL);
 }
 
 /***************************************************************************
@@ -4829,12 +4767,32 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return refused;
     }
 
-    json_t *nodes = gobj_list_nodes(
+    /*
+     *  KW_WILD_NUMBER: these travel as strings through the agent's
+     *  command-yuno forwarding, which does not coerce.
+     */
+    json_int_t from = (json_int_t)kw_get_int(gobj, kw, "from", 0, KW_WILD_NUMBER);
+    json_int_t limit = (json_int_t)kw_get_int(gobj, kw, "limit", 0, KW_WILD_NUMBER);
+    if(from < 1) {
+        from = 1;
+    }
+    if(limit < 0) {
+        limit = 0;
+    }
+
+    /*
+     *  With a `limit`, only the views of the page are built
+     *  (list_nodes_views()); with none, every one, as mt_list_nodes() does
+     */
+    json_int_t total_rows = 0;
+    json_t *nodes = list_nodes_views(
         gobj,
         topic_name,
         json_incref(_jn_filter),
         json_incref(_jn_options),
-        src
+        from,
+        limit,
+        &total_rows
     );
     if(!nodes) {
         return msg_iev_build_response(
@@ -4860,33 +4818,10 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
      *  client written before this keeps working; asking for a page gets the
      *  same envelope `get-page` uses, so a client pages nodes exactly as it
      *  pages records. `from` is 1-based.
-     *
-     *  KW_WILD_NUMBER: these travel as strings through the agent's
-     *  command-yuno forwarding, which does not coerce.
      */
-    json_int_t from = (json_int_t)kw_get_int(gobj, kw, "from", 0, KW_WILD_NUMBER);
-    json_int_t limit = (json_int_t)kw_get_int(gobj, kw, "limit", 0, KW_WILD_NUMBER);
-    if(from < 1) {
-        from = 1;
-    }
-    if(limit < 0) {
-        limit = 0;
-    }
-
-    json_int_t total_rows = (json_int_t)json_array_size(nodes);
     json_t *jn_result = nodes;
 
     if(limit > 0) {
-        json_t *jn_page = json_array();
-        json_int_t last = from + limit - 1;
-        for(json_int_t i = from; i <= last && i <= total_rows; i++) {
-            json_t *node = json_array_get(nodes, (size_t)(i - 1));
-            if(node) {
-                json_array_append(jn_page, node);
-            }
-        }
-        JSON_DECREF(nodes)
-
         json_int_t pages = (total_rows + limit - 1) / limit;
         if(pages < 1) {
             pages = 1;
@@ -4894,7 +4829,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         jn_result = json_pack("{s:I, s:I, s:o}",
             "total_rows", total_rows,
             "pages", pages,
-            "data", jn_page
+            "data", nodes
         );
     }
 
@@ -6401,6 +6336,113 @@ PRIVATE int set_treedb_callback(hgobj gobj)
         gobj,
         flags
     );
+}
+
+/***************************************************************************
+ *  The nodes of a topic that match the filter, as views: all of them
+ *  (`limit` 0, what mt_list_nodes() answers), or those of one page, the
+ *  `limit` nodes from the `from`-th (1-based, 1 or more). *total_rows, if
+ *  asked, is the count of the nodes matched.
+ *
+ *  The page is cut BEFORE the views are built: the match walks nodes that
+ *  are in memory, and a view (node_collapsed_view()) builds a json per
+ *  node, with its hooks and fkeys collapsed. Up to 7.33.0 a page of 50 of
+ *  a topic of 8000 nodes built the 8000 views and kept 50.
+ *
+ *  Return MUST be decref; NULL on error (logged).
+ ***************************************************************************/
+PRIVATE json_t *list_nodes_views(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // owned
+    json_t *jn_options, // owned, "include-instances" fkey,hook options
+    json_int_t from,
+    json_int_t limit,
+    json_int_t *total_rows
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(!jn_options) {
+        jn_options = json_object();
+    }
+
+    /*-----------------------------------*
+     *      Check appropriate topic
+     *-----------------------------------*/
+    if(!treedb_is_treedbs_topic(
+        priv->tranger,
+        priv->treedb_name,
+        topic_name
+    )) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Topic name not found in treedbs",
+            "treedb_name",  "%s", priv->treedb_name,
+            "topic_name",   "%s", topic_name,
+            NULL
+        );
+        JSON_DECREF(jn_filter);
+        JSON_DECREF(jn_options)
+        return 0;
+    }
+
+    BOOL include_instances = kw_get_bool(gobj, jn_options, "include-instances", 0, KW_WILD_NUMBER);
+
+    /*
+     *  Search in main list
+     */
+    json_t *iter = treedb_list_nodes(
+        priv->tranger,
+        priv->treedb_name,
+        topic_name,
+        json_incref(jn_filter),
+        0
+    );
+
+    if(json_array_size(iter)==0 && include_instances) {
+        /*
+         *  Search in instances
+         */
+        json_decref(iter);
+        iter = treedb_list_instances(
+            priv->tranger,
+            priv->treedb_name,
+            topic_name,
+            "",
+            json_incref(jn_filter),
+            0
+        );
+    }
+
+    json_int_t matched = (json_int_t)json_array_size(iter);
+    if(total_rows) {
+        *total_rows = matched;
+    }
+    json_int_t first = 1;
+    json_int_t last = matched;
+    if(limit > 0) {
+        first = from;
+        last = (limit > matched || from > matched - limit + 1)? matched : from + limit - 1;
+    }
+
+    json_t *list = json_array();
+    for(json_int_t i = first; i <= last; i++) {
+        json_array_append_new(
+            list,
+            node_collapsed_view( // TODO añade opción "expand"
+                priv->tranger,
+                json_array_get(iter, (size_t)(i - 1)),
+                json_incref(jn_options)
+            )
+        );
+    }
+    json_decref(iter);
+
+    JSON_DECREF(jn_filter)
+    JSON_DECREF(jn_options)
+
+    return list;
 }
 
 /***************************************************************************

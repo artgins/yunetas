@@ -993,10 +993,42 @@ PRIVATE size_t b64_encode(const char *src, size_t srclength, char *target, size_
  */
 #define B64_NEXT_CHAR() ((src < src_end)? *src++ : '\0')
 
+/*
+ *  The value of each char of the alphabet, by its code: one load per char
+ *  of input (up to 7.33.0 a strchr() over the alphabet, 32 compares on
+ *  average). SP is the whitespace of isspace() in the "C" locale, skipped
+ *  anywhere, whatever the locale of the process is; XX is a char that is
+ *  not base64 ('=' and '\0' among them: the decoder reads them first).
+ */
+#define B64_SP 64
+#define B64_XX 65
+#define SP B64_SP
+#define XX B64_XX
+PRIVATE const uint8_t b64_value[256] = {
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,SP,SP,SP,SP,SP,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    SP,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,62,XX,XX,XX,63,
+    52,53,54,55,56,57,58,59,60,61,XX,XX,XX,XX,XX,XX,
+    XX, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+    15,16,17,18,19,20,21,22,23,24,25,XX,XX,XX,XX,XX,
+    XX,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+    41,42,43,44,45,46,47,48,49,50,51,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+    XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,XX,
+};
+#undef SP
+#undef XX
+
 PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, size_t targsize)
 {
     size_t tarindex, state;
-    const char *pos;
+    size_t val;
     const char *src_end = src + srclength;
     char ch;
 
@@ -1004,22 +1036,24 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
     tarindex = 0;
 
     while ((ch = B64_NEXT_CHAR()) != '\0') {
-        if (isspace((int)ch))    /* Skip whitespace anywhere. */
+        val = b64_value[(uint8_t)ch];
+        if (val == B64_SP) {    /* Skip whitespace anywhere. */
             continue;
+        }
 
         if (ch == Pad64)
             break;
 
-        pos = strchr(Base64, ch);
-        if (pos == 0)       /* A non-base64 character. */
+        if (val == B64_XX) {    /* A non-base64 character. */
             return (size_t)(-1);
+        }
 
         switch (state) {
         case 0:
             if (target) {
                 if ((size_t)tarindex >= targsize)
                     return (size_t)(-1);
-                target[tarindex] = (uint8_t)((pos - Base64) << 2);
+                target[tarindex] = (uint8_t)(val << 2);
             }
             state = 1;
             break;
@@ -1027,8 +1061,8 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
             if (target) {
                 if ((size_t)tarindex + 1 >= targsize)
                     return (size_t)(-1);
-                target[tarindex]   |=  (uint8_t)(size_t)((pos - Base64) >> 4);
-                target[tarindex+1]  = (uint8_t)(size_t)(((pos - Base64) & 0x0f) << 4);
+                target[tarindex]   |=  (uint8_t)(size_t)(val >> 4);
+                target[tarindex+1]  = (uint8_t)(size_t)((val & 0x0f) << 4);
             }
             tarindex++;
             state = 2;
@@ -1037,8 +1071,8 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
             if (target) {
                 if ((size_t)tarindex + 1 >= targsize)
                     return (size_t)(-1);
-                target[tarindex]   |=  (uint8_t)(size_t)((pos - Base64) >> 2);
-                target[tarindex+1]  = (uint8_t)(size_t)(((pos - Base64) & 0x03) << 6);
+                target[tarindex]   |=  (uint8_t)(size_t)(val >> 2);
+                target[tarindex+1]  = (uint8_t)(size_t)((val & 0x03) << 6);
             }
             tarindex++;
             state = 3;
@@ -1047,7 +1081,7 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
             if (target) {
                 if ((size_t)tarindex >= targsize)
                     return (size_t)(-1);
-                target[tarindex] |= (uint8_t)(pos - Base64);
+                target[tarindex] |= (uint8_t)val;
             }
             tarindex++;
             state = 0;
@@ -1071,9 +1105,11 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
 
         case 2:     /* Valid, means one byte of info */
             /* Skip any number of spaces. */
-            for ((void)NULL; ch != '\0'; ch = B64_NEXT_CHAR())
-                if (!isspace((int)ch))
+            for ((void)NULL; ch != '\0'; ch = B64_NEXT_CHAR()) {
+                if (b64_value[(uint8_t)ch] != B64_SP) {
                     break;
+                }
+            }
             /* Make sure there is another trailing = sign. */
             if (ch != Pad64)
                 return (size_t)(-1);
@@ -1086,9 +1122,11 @@ PRIVATE size_t b64_decode(const char *src, size_t srclength, uint8_t *target, si
              * We know this char is an =.  Is there anything but
              * whitespace after it?
              */
-            for ((void)NULL; ch != '\0'; ch = B64_NEXT_CHAR())
-                if (!isspace((int)ch))
+            for ((void)NULL; ch != '\0'; ch = B64_NEXT_CHAR()) {
+                if (b64_value[(uint8_t)ch] != B64_SP) {
                     return (size_t)(-1);
+                }
+            }
 
             /*
              * Now make sure for cases 2 and 3 that the "extra"

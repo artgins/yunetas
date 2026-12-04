@@ -5431,12 +5431,15 @@ PUBLIC int cmp_two_simple_json(
     /*
      *  Try string
      */
-    char *val1 = jn2string(jn_var1);
-    char *val2 = jn2string(jn_var2);
-    int ret = strcmp(val1, val2);
-    GBMEM_FREE(val1)
-    GBMEM_FREE(val2)
-    return ret;
+    /*
+     *  Here each one is a string or a null (a real, an integer and a
+     *  boolean were compared above): the text of a string is its value and
+     *  that of a null is "", as jn2string() says, with no copy of either
+     *  (the matchers call this per key of a filter and per record).
+     */
+    const char *val1 = json_is_string(jn_var1)? json_string_value(jn_var1) : "";
+    const char *val2 = json_is_string(jn_var2)? json_string_value(jn_var2) : "";
+    return strcmp(val1, val2);
 }
 
 /***************************************************************************
