@@ -14,6 +14,97 @@
   accepted. `listening` reads false in between. `exitOnError` is not asked:
   the yuno goes on with any value. Test: `test_c_tcp_s_accept_fails`.
 - **Security:**
+    - **BREAKING: `C_IEVENT_SRV` takes the session cookie only from an
+      allowed `Origin`.** The websocket upgrade checked no `Origin`, and a
+      card with no `jwt` opened a session with the `access_token` cookie of
+      the upgrade. A browser sends that cookie whatever page opens the
+      websocket, and `SameSite=Strict` says same SITE: a page of a sibling
+      subdomain (or an XSS there) with an operator logged in opened a
+      session as that operator, with every command the operator has.
+      `C_WEBSOCKET` now passes `http_origin` and `http_host` up with
+      `http_cookie`, and there is a new attribute `allowed_origins` (a
+      list, default `[]`) in two places: on `C_IEVENT_SRV` (the `kw` of the
+      gate in its tree) and on the yuno (`"yuno": {"allowed_origins":
+      [...]}`), read by every gate with no list of its own. A gate is not a
+      service, so a `global` key does not reach it. With a list, the
+      `Origin` must be exactly one of it (scheme, host and port). With
+      none, the gate serves its own host only: `https://` and the host
+      name of the `Host` header, or `http://` and it on a connection that
+      is not TLS. Any other `Origin`, none, `null` (also when listed) or
+      two `Origin` lines: the card is refused with a negative
+      `EV_IDENTITY_CARD_ACK` (*"Origin not allowed to use the session
+      cookie"*), the authentication is not asked (so `C_AUTHZ` records
+      nothing of it), and ONE WARNING (`Auth`) per card says *"Identity
+      card refused: the Origin of the upgrade is not allowed to use the
+      session cookie"* with `origin`, `host`, `allowed_origins` and
+      `peername`. A card that carries its `jwt` (a yuno, `ycommand`, an SPA
+      that forwards the token) is not checked. The ESP32 port builds the
+      same sources.
+      **What stays open with no list:** the PORT is not compared (the SPA
+      on 443 and its gate on another port are one host name, and a cookie
+      is not scoped by port), so a page served from another port of the
+      gate's host name can still use the cookie. This is wider than the
+      BFF's rule, which compares the whole `Host`. A list closes it.
+      **What must be configured:** nothing for an SPA served over
+      `https://` from the host name of its gate (`https://app.example.com`
+      and `wss://app.example.com:1800`). These are refused until the yuno
+      of the gate names the origin of its SPA: an SPA on ANOTHER host name
+      than its gate (`cookie_domain`); a gate behind a proxy that does not
+      pass the `Host` on (or `proxy_set_header Host $http_host;`); and the
+      dev server (`http://localhost:5173`) with a `wss://localhost:<port>`
+      gate, when the session comes from the cookie:
+
+      ```json
+      "yuno": {
+          "allowed_origins": ["https://app.example.com"]
+      }
+      ```
+
+      Tests: `test_c_ievent_srv_cookie_origin` and its twin `_yuno`.
+    - **A column flagged `hidden` of a treedb is no longer read with `read`
+      through the commands of `C_NODE` and `C_AUTHZ`** (the `credentials` of a user and the `jwt_payload` of an access of
+      `treedb_authzs`). A view answers `null` for such a column, and that
+      was its only protection. In the commands of `C_NODE`:
+        - `show_hidden` in the `options` of `node`, `nodes`, `instances`,
+          `children`, `jtree` and `create-node` asks `update`. Without it
+          the answer is `-403` *"No permission to 'update' in service
+          '\<service>': the option 'show_hidden' asks for it"*. The options
+          are the peer's, and they were handed to the view as they came:
+          `nodes topic_name=users options={"show_hidden":true}` answered
+          the password hash, salt and iterations of every user to anyone
+          with `read`.
+        - a `filter` that reads a hidden column (its name, a path into it,
+          in a list of filters or in a `__filter__`) is refused to every
+          caller in `nodes`, `instances`, `children` and `jtree`: `-1`
+          *"\<role^name>: The filter reads a hidden column of topic
+          '\<topic>': '\<key>'"*, with the WARNING *"filter on a hidden
+          column, refused"*. A filter matches by equality, so it said what
+          the view masked, a guess a time. `C_AUTHZ` refuses it the same
+          way in `users`, `accesses` and `roles`. The filter of `children`
+          and `jtree` is matched as PATHS on each child as the treedb holds
+          it, and a hook holds the child's own children, so there it is
+          refused when any segment of a key, or any nested key, names a
+          hidden column of any topic of the treedb (``children
+          topic_name=roles hook=roles
+          filter={"users`<user>`credentials`0`secretData`salt":"<guess>"}``
+          read a column of another node). A node id spelled as a hidden
+          column is refused as a segment too.
+        - `snap-content topic_name=` answers the hidden columns of each
+          record as `null` (they came as they are on disk).
+        - `print-tranger` answers them as `null` wherever it shows a node,
+          of any treedb of the tranger; a path that ends in one answers
+          `null`, and a path below one is *"path not found"* (they came as
+          the tranger holds them: ``print-tranger
+          path=treedbs`treedb_authzs`users`id`<user>`credentials``).
+
+      A C caller is not asked: `gobj_get_node()` and the other methods take
+      `show_hidden` as before (`C_AUTHZ` checks a password with it), and a
+      filter of C code may read any column. New:
+      `treedb_filter_hidden_col()`, the key of a filter that reads a hidden
+      column (`paths`: for a filter of `kw_match_simple()`). `C_TRANGER` knows no column: the records of a topic of a
+      treedb are read whole with `read` on the `C_TRANGER` service of its
+      store (`tranger_authz` for the users), which is another permission to
+      grant. Test: `test_c_node_hidden`.
     - The line of a `SDF_WILD_CMD` command (`command-agent`, `command-yuno`,
       `stats-agent`, ...) never gives a key of the framework:
       `__username__`, `__operator_assertion__`, `__md_iev__`,

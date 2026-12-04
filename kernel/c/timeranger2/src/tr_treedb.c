@@ -15769,6 +15769,103 @@ PUBLIC json_t *node_collapsed_view( // Return MUST be decref
 }
 
 /***************************************************************************
+ *  Is name[0..ln) a column flagged 'hidden' of the topic?
+ ***************************************************************************/
+PRIVATE BOOL is_hidden_col_name(const topic_cols_t *tc, const char *name, size_t ln)
+{
+    for(size_t i=0; i<tc->n; i++) {
+        const topic_col_t *c = &tc->col[i];
+        if((c->flags & COLF_HIDDEN) && strlen(c->name)==ln && strncmp(c->name, name, ln)==0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The key of the filter that reads a hidden column of the topic, or NULL.
+ *  `paths`: the filter is one of kw_match_simple(), where every segment of
+ *  a key and every key of a nested dict is a step of a path.
+ ***************************************************************************/
+PRIVATE const char *filter_hidden_col(
+    const topic_cols_t *tc,
+    json_t *jn_filter,
+    BOOL paths,
+    int depth
+)
+{
+    if(depth > 32) {
+        return "";  // too deep to judge: the caller refuses it
+    }
+    if(json_is_array(jn_filter)) {
+        size_t idx; json_t *jn_item;
+        json_array_foreach(jn_filter, idx, jn_item) {
+            const char *key = filter_hidden_col(tc, jn_item, paths, depth + 1);
+            if(key) {
+                return key;
+            }
+        }
+        return NULL;
+    }
+    if(!json_is_object(jn_filter)) {
+        return NULL;
+    }
+
+    const char *key; json_t *jn_value;
+    json_object_foreach(jn_filter, key, jn_value) {
+        if(paths) {
+            const char *segment = key;
+            while(1) {
+                size_t ln = strcspn(segment, "`");
+                if(is_hidden_col_name(tc, segment, ln)) {
+                    return key;
+                }
+                if(segment[ln] == 0) {
+                    break;
+                }
+                segment += ln + 1;
+            }
+            const char *key2 = filter_hidden_col(tc, jn_value, paths, depth + 1);
+            if(key2) {
+                return key2;
+            }
+            continue;
+        }
+        if(strcmp(key, "__filter__")==0) {
+            const char *key2 = filter_hidden_col(tc, jn_value, paths, depth + 1);
+            if(key2) {
+                return key2;
+            }
+            continue;
+        }
+        if(is_hidden_col_name(tc, key, strcspn(key, "`"))) {
+            return key;
+        }
+    }
+    return NULL;
+}
+
+PUBLIC const char *treedb_filter_hidden_col(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    BOOL paths
+)
+{
+    if(!jn_filter || empty_string(topic_name) ||
+            !json_object_get(json_object_get(tranger, "topics"), topic_name)) {
+        return NULL;
+    }
+    topic_cols_t *tc = topic_cols_get(tranger, topic_name);
+    if(!tc) {
+        return NULL;    // Error already logged
+    }
+    const char *key = filter_hidden_col(tc, jn_filter, paths, 0);
+    topic_cols_put(tc);
+    return key;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PUBLIC json_t *treedb_list_nodes( // Return MUST be decref

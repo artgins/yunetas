@@ -648,7 +648,9 @@ PUBLIC int treedb_unlink_nodes(
         Don't "id" when is "rowid", by default it's returned
 
     "show_hidden"
-        Show hidden fields, be careful with its use
+        Show hidden fields, be careful with its use: only for options made
+        by C code. A gclass never hands a peer's `show_hidden` here without
+        asking a permission for it (C_NODE asks `update`)
 
     HACK id is converted in ids (using kwid_get_ids())
     HACK if __filter__ exists in jn_filter it will be used as filter
@@ -675,6 +677,39 @@ PUBLIC json_t *node_collapsed_view( // Return MUST be decref
     json_t *tranger, // NOT owned
     json_t *node, // NOT owned
     json_t *jn_options // owned fkey,hook,show_hidden options, see Other options
+);
+
+/*
+ *  The key of `jn_filter` that reads a column flagged 'hidden' of
+ *  `topic_name`, or NULL when it reads none. A filter matches by equality,
+ *  so the filter of a caller who may not see a hidden column tells them
+ *  what it holds, a guess a time: a gclass refuses such a filter of a peer
+ *  before it lists (C_NODE, C_AUTHZ). Nothing is logged.
+ *
+ *  `paths` says who will match the filter:
+ *
+ *      FALSE   treedb_list_nodes() / treedb_list_instances(): a key is a
+ *              column. The key, or what it has before a "`", is looked
+ *              up; a list of filters and the `__filter__` of a filter are
+ *              walked too.
+ *      TRUE    kw_match_simple() on the node as the treedb holds it
+ *              (treedb_node_children(), treedb_node_jtree()): a key is a
+ *              PATH and a nested dict or list goes on with it, and a hook
+ *              of that node holds its child nodes, so a path reaches the
+ *              columns of other nodes ("hook`<id>`col"). EVERY segment of
+ *              every key, at every depth, is looked up; call it for each
+ *              topic the path can reach (every topic of the treedb). The
+ *              price: a segment that only happens to be spelled as a
+ *              hidden column (a node id) is named too.
+ *
+ *  Return is NOT YOURS: a key of jn_filter, or "" for a filter nested too
+ *  deep to judge (refuse it).
+ */
+PUBLIC const char *treedb_filter_hidden_col(
+    json_t *tranger,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    BOOL paths
 );
 
 PUBLIC json_t *treedb_list_nodes( // Return MUST be decref

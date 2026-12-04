@@ -89,6 +89,24 @@ gui/
   }
   ```
 
+- **The backend takes the session cookie only from the `Origin` of its
+  SPA.**  A gate (`C_IEVENT_SRV`) with no list of origins opens a session
+  with the cookie only for `https://` and its own host name. The dev
+  server is `http://localhost:5173` and `config.json` points it at a
+  `wss://localhost:<port>` gate, so with a cookie session the backend
+  answers the identity card *"Origin not allowed to use the session
+  cookie"* and logs a WARNING that names the origin. Give the dev batch
+  of the backend the origin of the dev server:
+
+  ```json
+  "yuno": {
+      "allowed_origins": ["http://localhost:5173"]
+  }
+  ```
+
+  The same key names the SPA of a deployment that serves it from another
+  host name than its backend.
+
 - **Maps: point maplibre-gl at the worker the build emits.**  maplibre-gl
   6 loads its Web Worker from a file name it computes at run time, which
   the bundler cannot see, so `vite.config.js` emits the worker itself

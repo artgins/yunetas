@@ -118,6 +118,32 @@ PRIVATE const char *refuse_peer_record(
     const char *topic_name,
     json_t *record
 );
+PRIVATE json_t *refuse_peer_filter_on_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    json_t *kw          // owned only when refused
+);
+PRIVATE void mask_hidden_cols(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *record      // NOT owned
+);
+PRIVATE BOOL is_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    const char *col_name
+);
+PRIVATE void mask_hidden_cols_of_view(
+    hgobj gobj,
+    json_t *value,      // NOT owned
+    json_t *view        // NOT owned
+);
+PRIVATE json_t *find_tranger_path(
+    hgobj gobj,
+    const char *path,
+    BOOL *hidden_col
+);
 
 PRIVATE int apply_initial_load(hgobj gobj);
 PRIVATE const char *seed_ref_fault(hgobj gobj, const char *ref, const char *child_topic);
@@ -2550,6 +2576,41 @@ PRIVATE json_t *refuse_without_authz(
     );
 }
 
+/***************************************************************************
+ *  The response of a command whose options ask for `show_hidden` without
+ *  the permission for it, or NULL (kw untouched). The options of a command
+ *  are the PEER's, and `show_hidden` is what turns the null mask of a
+ *  column flagged 'hidden' (the credentials of a user) into its value: it
+ *  asks `update`, as the write that replaces that value does. Up to 7.33.0
+ *  the option was handed to the view as it came, so `read` -- the
+ *  permission to list -- read every hidden column. Only the commands ask:
+ *  the methods take the option of a C caller as it is (C_AUTHZ checks a
+ *  password with it).
+ ***************************************************************************/
+PRIVATE json_t *refuse_show_hidden_without_authz(
+    hgobj gobj,
+    json_t *jn_options, // NOT owned
+    json_t *kw,         // owned only when refused
+    hgobj src
+)
+{
+    if(!jn_options || !kw_get_bool(gobj, jn_options, "show_hidden", 0, KW_WILD_NUMBER)) {
+        return NULL;
+    }
+    if(gobj_user_has_authz(gobj, "update", kw_incref(kw), src)) {
+        return NULL;
+    }
+    return msg_iev_build_response(
+        gobj,
+        -403,
+        json_sprintf("No permission to '%s' in service '%s': the option 'show_hidden' asks for it",
+            "update", gobj_name(gobj)),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
 
             /***************************
              *      Commands
@@ -2938,6 +2999,12 @@ PRIVATE json_t *cmd_create_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             0,
             kw  // owned
         );
+    }
+    json_t *refused_hidden = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused_hidden) {
+        json_decref(jn_content);
+        GBUFFER_DECREF(gbuf_files)
+        return refused_hidden;
     }
 
     /*
@@ -4066,6 +4133,14 @@ PRIVATE json_t *cmd_jtree(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_peer_filter_on_hidden_col(gobj, NULL, _jn_filter, kw);
+    if(refused) {
+        return refused;
+    }
     if(empty_string(node_id)) {
         do {
             // Search the first "fkey" field
@@ -4610,6 +4685,14 @@ PRIVATE json_t *cmd_children(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_peer_filter_on_hidden_col(gobj, NULL, _jn_filter, kw);
+    if(refused) {
+        return refused;
+    }
 
     json_t *children = gobj_node_children( // Return MUST be decref
         gobj,
@@ -4685,6 +4768,14 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             0,
             kw  // owned
         );
+    }
+    json_t *refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_peer_filter_on_hidden_col(gobj, topic_name, _jn_filter, kw);
+    if(refused) {
+        return refused;
     }
 
     json_t *nodes = gobj_list_nodes(
@@ -4813,6 +4904,10 @@ PRIVATE json_t *cmd_get_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused) {
+        return refused;
+    }
     json_object_set_new(kw, "id", json_string(id)); // HACK remove 'id' field of ycli/ycommand
 
     json_t *node = gobj_get_node(
@@ -4908,6 +5003,17 @@ PRIVATE json_t *cmd_node_instances(hgobj gobj, const char *cmd, json_t *kw, hgob
                 kw  // owned
             );
         }
+    }
+
+    refused = refuse_show_hidden_without_authz(gobj, _jn_options, kw, src);
+    if(refused) {
+        return refused;
+    }
+    refused = refuse_peer_filter_on_hidden_col(
+        gobj, topic_name, kw_get_dict(gobj, kw, "filter", 0, 0), kw
+    );
+    if(refused) {
+        return refused;
     }
 
     /*
@@ -5360,6 +5466,15 @@ PRIVATE json_t *cmd_snap_content(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         );
     }
 
+    /*
+     *  The records come from the disk as they were written: their hidden
+     *  columns are answered as a view answers them, null
+     */
+    int idx_record; json_t *jn_record;
+    json_array_foreach(jn_data, idx_record, jn_record) {
+        mask_hidden_cols(gobj, topic_name, jn_record);
+    }
+
     return msg_iev_build_response(
         gobj,
         0,
@@ -5657,6 +5772,11 @@ PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  *  arrays by numeric index) to lazily drill into one subtree — the contract
  *  C_YUI_JSON's EV_EXPAND_PATH relies on. Here priv->tranger is the tranger
  *  the treedb lives on.
+ *
+ *  The tranger holds the NODES of its treedbs, with their columns flagged
+ *  'hidden' (the credentials of a user): they are answered null, as a view
+ *  answers them, wherever the walk meets a node, and a path that names one
+ *  answers null too. Up to 7.33.0 they came as they are stored.
  ***************************************************************************/
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -5678,7 +5798,15 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  is walked on the tranger itself. A path that is not there is said
      *  by the answer only.
      */
-    json_t *shown = tranger2_view_json(priv->tranger, path, expanded, lists_limit, dicts_limit);
+    json_t *shown = NULL;
+    BOOL hidden_col = FALSE;
+    json_t *value = find_tranger_path(gobj, path, &hidden_col);
+    if(hidden_col) {
+        shown = json_null();
+    } else if(value) {
+        shown = tranger2_view_json(priv->tranger, path, expanded, lists_limit, dicts_limit);
+        mask_hidden_cols_of_view(gobj, value, shown);
+    }
     if(!shown) {
         return msg_iev_build_response(gobj,
             -1,
@@ -7226,6 +7354,211 @@ PRIVATE const char *refuse_peer_record(
         NULL
     );
     return why;
+}
+
+/***************************************************************************
+ *  The filter a command hands over is the PEER's, and it matches by
+ *  equality: on a column flagged 'hidden' it says what the view masks, a
+ *  guess a time. A warning and a refusal, whatever the permissions of the
+ *  caller. `topic_name` NULL: the filter of `children` and `jtree`, matched
+ *  by kw_match_simple() on each child as the treedb holds it, where a key
+ *  is a path and a hook holds the child's own children ("hook`<id>`col"
+ *  reads a column of another node, of another topic). Every segment of it
+ *  is checked against every topic of this treedb. The response when
+ *  refused (kw owned), or NULL.
+ ***************************************************************************/
+PRIVATE json_t *refuse_peer_filter_on_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    json_t *kw          // owned only when refused
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!jn_filter) {
+        return NULL;
+    }
+
+    char hidden_topic[NAME_MAX] = "";
+    const char *key = NULL;
+    if(topic_name) {
+        key = treedb_filter_hidden_col(priv->tranger, topic_name, jn_filter, FALSE);
+        snprintf(hidden_topic, sizeof(hidden_topic), "%s", topic_name);
+    } else {
+        json_t *topics = treedb_topics(priv->tranger, priv->treedb_name, NULL);
+        int idx; json_t *jn_topic_name;
+        json_array_foreach(topics, idx, jn_topic_name) {
+            const char *name = json_string_value(jn_topic_name);
+            key = treedb_filter_hidden_col(priv->tranger, name, jn_filter, TRUE);
+            if(key) {
+                snprintf(hidden_topic, sizeof(hidden_topic), "%s", name);
+                break;
+            }
+        }
+        JSON_DECREF(topics)
+    }
+    if(!key) {
+        return NULL;
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "filter on a hidden column, refused",
+        "treedb_name",  "%s", priv->treedb_name,
+        "topic_name",   "%s", hidden_topic,
+        "key",          "%.64s", key,
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: The filter reads a hidden column of topic '%s': '%.*s'",
+            gobj_yuno_role_plus_name(), hidden_topic, utf8_prefix_len(key, 64), key),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The columns flagged 'hidden' that `record` holds, a record or a view of
+ *  a node of `topic_name`, set to null: what node_collapsed_view() answers
+ *  for them. A topic the tranger does not hold has none.
+ ***************************************************************************/
+PRIVATE void mask_hidden_cols(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *record      // NOT owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!json_is_object(record) ||
+            !json_object_get(json_object_get(priv->tranger, "topics"), topic_name)) {
+        return;
+    }
+    json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, topic_name);
+    const char *col_name; json_t *col;
+    json_object_foreach(cols, col_name, col) {
+        if(json_object_get(record, col_name) &&
+                kw_has_word(gobj, json_object_get(col, "flag"), "hidden", 0)) {
+            json_object_set_new(record, col_name, json_null());
+        }
+    }
+    JSON_DECREF(cols)
+}
+
+/***************************************************************************
+ *  Is `col_name` a column flagged 'hidden' of `topic_name`?
+ ***************************************************************************/
+PRIVATE BOOL is_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    const char *col_name
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!json_object_get(json_object_get(priv->tranger, "topics"), topic_name)) {
+        return FALSE;
+    }
+    json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, topic_name);
+    BOOL hidden = kw_has_word(
+        gobj, json_object_get(json_object_get(cols, col_name), "flag"), "hidden", 0
+    );
+    JSON_DECREF(cols)
+    return hidden;
+}
+
+/***************************************************************************
+ *  `view` is what tranger2_view_json() answered for `value`, a part of the
+ *  tranger: the same keys and items, a container collapsed or cut where the
+ *  view stops. Walked together, because only `value` says which dict is a
+ *  node (its __md_treedb__ names its topic; in the view it is collapsed):
+ *  the hidden columns of each node the view shows are set to null.
+ ***************************************************************************/
+PRIVATE void mask_hidden_cols_of_view(
+    hgobj gobj,
+    json_t *value,      // NOT owned
+    json_t *view        // NOT owned
+)
+{
+    if(json_is_object(value) && json_is_object(view)) {
+        const char *topic_name = json_string_value(
+            json_object_get(json_object_get(value, "__md_treedb__"), "topic_name")
+        );
+        if(topic_name) {
+            mask_hidden_cols(gobj, topic_name, view);
+        }
+        const char *key; json_t *jn_view;
+        json_object_foreach(view, key, jn_view) {
+            mask_hidden_cols_of_view(gobj, json_object_get(value, key), jn_view);
+        }
+
+    } else if(json_is_array(value) && json_is_array(view)) {
+        size_t idx; json_t *jn_view;
+        json_array_foreach(view, idx, jn_view) {
+            mask_hidden_cols_of_view(gobj, json_array_get(value, idx), jn_view);
+        }
+    }
+}
+
+/***************************************************************************
+ *  What `path` names in the tranger, walked as kw_find_path() walks it (a
+ *  segment is a key of a dict or an index of a list), or NULL when it is
+ *  not there. A segment that names a hidden column of a node ends the
+ *  walk: NULL, with *hidden_col TRUE when the path ends in that column (it
+ *  reads as null) and FALSE when it goes on below it (under a null there
+ *  is nothing). Nothing is logged. Return is NOT YOURS.
+ ***************************************************************************/
+PRIVATE json_t *find_tranger_path(
+    hgobj gobj,
+    const char *path,
+    BOOL *hidden_col
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    *hidden_col = FALSE;
+    json_t *jn = priv->tranger;
+    if(empty_string(path)) {
+        return jn;
+    }
+
+    const char *p = path;
+    while(1) {
+        size_t ln = strcspn(p, "`");
+        char *segment = gbmem_strndup(p, ln);
+        if(!segment) {
+            return NULL;    // Error already logged
+        }
+
+        json_t *child = NULL;
+        if(json_is_object(jn)) {
+            child = json_object_get(jn, segment);
+            const char *topic_name = json_string_value(
+                json_object_get(json_object_get(jn, "__md_treedb__"), "topic_name")
+            );
+            if(child && topic_name && is_hidden_col(gobj, topic_name, segment)) {
+                GBMEM_FREE(segment)
+                *hidden_col = (p[ln] == 0)? TRUE : FALSE;
+                return NULL;
+            }
+        } else {
+            child = json_array_get(jn, (size_t)atoi(segment));
+        }
+        GBMEM_FREE(segment)
+        if(p[ln] == 0) {
+            return child;
+        }
+        if(!json_is_object(child) && !json_is_array(child)) {
+            return NULL;
+        }
+        jn = child;
+        p += ln + 1;
+    }
 }
 
 /***************************************************************************

@@ -211,6 +211,12 @@ PRIVATE json_t *cmd_accesses(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_create_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *refuse_on_replica(hgobj gobj, json_t *kw);
 PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t *kw, hgobj src);
+PRIVATE json_t *refuse_filter_on_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    json_t *kw          // owned only when refused
+);
 PRIVATE json_t *refuse_jwk_without_authz(hgobj gobj, const char *permission, json_t *kw, hgobj src);
 PRIVATE BOOL users_store_written_here(hgobj gobj, const char *what, const char *username);
 PRIVATE json_t *cmd_update_user(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1945,6 +1951,11 @@ PRIVATE json_t *cmd_users(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         return refused_authz;
     }
     json_t *jn_filter = kw_get_dict(gobj, kw, "filter", 0, KW_EXTRACT);
+    json_t *refused_filter = refuse_filter_on_hidden_col(gobj, "users", jn_filter, kw);
+    if(refused_filter) {
+        JSON_DECREF(jn_filter)
+        return refused_filter;
+    }
     json_t *jn_users = gobj_list_nodes(
         priv->gobj_treedb,
         "users",
@@ -1976,6 +1987,11 @@ PRIVATE json_t *cmd_accesses(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         return refused_authz;
     }
     json_t *jn_filter = kw_get_dict(gobj, kw, "filter", 0, KW_EXTRACT);
+    json_t *refused_filter = refuse_filter_on_hidden_col(gobj, "users_accesses", jn_filter, kw);
+    if(refused_filter) {
+        JSON_DECREF(jn_filter)
+        return refused_filter;
+    }
     json_t *jn_users = gobj_list_nodes(
         priv->gobj_treedb,
         "users_accesses",
@@ -2069,6 +2085,47 @@ PRIVATE json_t *refuse_without_authz(hgobj gobj, const char *permission, json_t 
             permission,
             priv->gobj_treedb? gobj_name(priv->gobj_treedb) : "treedb_authzs"
         ),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The response to a list whose `filter` reads a column flagged 'hidden' of
+ *  the topic (the `credentials` of a user, the `jwt_payload` of an access),
+ *  or NULL. A filter matches by equality, so it would tell a caller with
+ *  `read` what the list masks. kw is owned only when refused.
+ ***************************************************************************/
+PRIVATE json_t *refuse_filter_on_hidden_col(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *jn_filter,  // NOT owned
+    json_t *kw          // owned only when refused
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->tranger || !jn_filter) {
+        return NULL;
+    }
+    const char *key = treedb_filter_hidden_col(priv->tranger, topic_name, jn_filter, FALSE);
+    if(!key) {
+        return NULL;
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "filter on a hidden column, refused",
+        "topic_name",   "%s", topic_name,
+        "key",          "%.64s", key,
+        NULL
+    );
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        json_sprintf("%s: The filter reads a hidden column of topic '%s': '%.*s'",
+            gobj_yuno_role_plus_name(), topic_name, utf8_prefix_len(key, 64), key),
         0,
         0,
         kw  // owned
@@ -2939,6 +2996,11 @@ PRIVATE json_t *cmd_roles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         return refused_authz;
     }
     json_t *jn_filter = kw_get_dict(gobj, kw, "filter", 0, KW_EXTRACT);
+    json_t *refused_filter = refuse_filter_on_hidden_col(gobj, "roles", jn_filter, kw);
+    if(refused_filter) {
+        JSON_DECREF(jn_filter)
+        return refused_filter;
+    }
     json_t *jn_roles = gobj_list_nodes(
         priv->gobj_treedb,
         "roles",
