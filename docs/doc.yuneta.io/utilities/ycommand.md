@@ -48,7 +48,8 @@ The default `ws://127.0.0.1:1991` is the agent's plain local control port and
 needs no credentials. The remote / TLS path (typically `wss://host:1993`) is
 gated by an OAuth2 JWT, supplied one of two ways:
 
-- **Pre-obtained token** — pass it directly with `--jwt`.
+- **Pre-obtained token** — name the environment variable that holds it with
+  `--jwt-env`, or pass it directly with `--jwt`.
 - **Fetch at connect** — pass `--user_id` + `--user_passw` together with an IdP
   (`--issuer` or `--token-endpoint`) and `--client-id`. `ycommand` obtains the
   JWT itself before opening the WebSocket.
@@ -70,6 +71,7 @@ serves every piped command.
 | `--user_id=<user>` | `-x` | Username for the token grant |
 | `--user_passw=<passw>` | `-X` | Password for the token grant |
 | `--jwt=<token>` | `-j` | Use a previously obtained JWT. Skips the token-fetch task |
+| `--jwt-env=<VARIABLE>` | | The same, the JWT taken from that environment variable: it is not on the command line |
 
 ```bash
 # Fetch a JWT via discovery, then connect to a remote agent
@@ -80,8 +82,24 @@ ycommand --url wss://host:1993 \
          -c 'list-yunos'
 
 # Reuse a JWT you already hold (no token-fetch round-trip)
+export YUNETA_OAUTH_JWT="$JWT"
+ycommand --url wss://host:1993 --jwt-env YUNETA_OAUTH_JWT -c 'stats'
+
+# The same with the token as an argument: every local user reads it in `ps`
 ycommand --url wss://host:1993 --jwt "$JWT" -c 'stats'
 ```
+
+**A credential given as an argument is public on the machine.** The command
+line of a process is readable by every local user (`ps`,
+`/proc/<pid>/cmdline`); its environment only by its owner
+(`/proc/<pid>/environ`). So prefer `--jwt-env`: `ycommand` reads the token
+from the variable named, takes the variable out of its own environment at
+once (it is not left in `environ`, nor inherited by the editor), and stops
+with an error when the variable is not set. `--jwt-env` and `--jwt` together
+are refused. With `--jwt` and `--user_passw` (after 7.33.0) `ycommand` writes
+`x` over the value on its command line as soon as it has read it: that
+shortens the exposure to the first moments of the process, it does not
+remove it. The `yunetas` CLI uses `--jwt-env` from its 1.1.2.
 
 The same flags work for [`ybatch`](ybatch.md) and [`ystats`](ystats.md).
 
@@ -196,6 +214,54 @@ client does, and tells its host nothing until one opens.
   `*cmd` prefix to force raw-JSON (form) mode instead.
 - **History dedup** — consecutive and prior occurrences of the same command are
   removed from history (bash `HISTCONTROL=erasedups` style).
+- **The history is the operator's alone, and keeps no secret that has a
+  name** — `~/.yuneta/history2.txt` is written `0600` (after 7.33.0; an older
+  file is set so at the next command; before, the mode of the umask, `0644`),
+  never through a link left under its name. A line is saved with the value of
+  every parameter whose name is a secret's masked, by the same rules as the
+  logs ([`mask_secrets_inline()`](#mask_secrets_inline)): a JWT and a
+  `Bearer x` too.
+
+  ```
+  create-user id=bob user_passw=hunter2 kc_admin_client_secret=s3cr3t realm=r
+  ```
+
+  is saved (and listed by `!history`, and re-run by `!N`) as
+
+  ```
+  create-user id=bob user_passw=******** kc_admin_client_secret=******** realm=r
+  ```
+
+  Up to 7.33.0 only a `password` or `passw` was known, and the line was cut
+  after it. That cut is kept for a line that names a password and gives it
+  with no name (`set-password bob hunter2` is saved as `set-password`).
+  What the history cannot know is a secret given by position to a command
+  whose name says nothing: give a secret as `name=value`.
+- **What a peer answers is text, never a control of your terminal (after
+  7.33.0)** — a comment, a table (header and cell), the description of a
+  command offered by TAB and the role and name of the yuno in the prompt are
+  printed with every control character as its `\u00XX`: an agent that answers
+  `"comment": "done\u001b]0;root@bank\u0007"` shows `done\u001B]0;root@bank\u0007`
+  and does not set the title of the terminal (nor write its clipboard with
+  OSC 52, nor move the cursor over what you read). A new line and a tab stay
+  in a comment. In a json answer, DEL and the C1 controls `U+0080..U+009F`,
+  which json leaves as they are and a terminal can take as ESC + a letter,
+  are written as their `\u00XX` too: it is the same json for a script that
+  parses it. An answer that is a string (`data`) is printed as text on a
+  terminal, and **as the peer wrote it to a pipe or a file**, where a script
+  keeps it.
+- **A remote console is a terminal, and only the one you asked for** —
+  `open-console name=<n>` (straight to the agent, or in the `cmd2agent` of a
+  `command-agent`) shows the output of that console as it comes, raw: a
+  shell, an editor, a full-screen program need it so. While it is open your
+  keys go to it. The events of a console (`EV_TTY_OPEN`, `EV_TTY_DATA`,
+  `EV_TTY_CLOSE`) are taken only for the name you asked, and only after you
+  asked (after 7.33.0): any other is ignored, with one WARNING *"event of a
+  console this ycommand did not open, ignored"* (`-l 1` shows it). Before,
+  any agent or control center you were connected to could write raw bytes on
+  your terminal, or take your keyboard, by sending them unasked. The output
+  of the console you DID open is trusted as the node is: do not open a
+  console on a node you would not give a terminal to.
 - **Safe local config filenames (since 7.6.0)** — when a `view-config` /
   `read-json` / `read-file` / `edit-config` answer is saved under
   `~/.yuneta/configs/`, the peer-supplied record name/id is sanitized first:

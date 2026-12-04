@@ -72,6 +72,26 @@ yuno restarted. `set-email-user ... url=` even started it on the old url.
 (Before this, a blank password made the service refuse to start, because
 both attrs were `SDF_REQUIRED`. So `set-email-user` had nothing to talk to.)
 
+The credentials go as `AUTH PLAIN`, the password in base64, over the
+transport that the scheme of the url gives. `smtps://` is TLS. `tcp://` has
+none: then the session logs one WARNING at each start when the server is
+another host (*"SMTP credentials sent WITHOUT TLS to another host"*), and
+sends them. With `"auth_requires_tls": true` in the `kw` of the service the
+session sends no credentials without TLS: it logs an ERROR and the emails
+wait in their queue. The default is `false`, because a relay of the same
+network reached with `tcp://` would stop sending.
+
+## Attachments
+
+The `attachment` of an email is a path of this host. The yuno reads the file
+and sends it to the recipients of the same email, so set `attachments_dir`
+(for example `"attachments_dir": "/yuneta/store/emailsender/attachments"`):
+then the file must be in that directory or below it, symlinks resolved.
+Empty, the default, any file that the yuno can read goes, as up to 7.33.0.
+With it or without, the attachment must be a regular file (up to 7.33.0 a
+FIFO held the yuno for ever). A refused attachment is a WARNING and its
+email goes to `emails_failed`; `send-email` answers `-1` and queues nothing.
+
 ## SMTP send path: retries, dead-letter, reconnection
 
 Outgoing mail lives in the persistent `emails_queue` topic. The yuno sends it

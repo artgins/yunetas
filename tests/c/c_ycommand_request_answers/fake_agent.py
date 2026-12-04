@@ -72,6 +72,31 @@
 #      And a command of the peer's `list-gobj-commands` whose name, or a
 #      parameter's, is not a token is not offered by TAB (a TAB wrote it,
 #      `$$(file)` included, on the line).
+#  14. The events of a console (EV_TTY_OPEN, EV_TTY_DATA, EV_TTY_CLOSE)
+#      are taken only for the console ycommand asked to open, by its name.
+#      Up to 7.33.0 an EV_TTY_DATA nobody asked wrote its bytes, raw, on
+#      the operator's terminal (an escape sequence that sets the title,
+#      writes the clipboard or forges text), and an EV_TTY_OPEN took the
+#      keyboard. The output of the console that WAS asked still goes raw:
+#      it is a terminal's. And its `data` is borrowed from the kw: an
+#      empty content64 released both (a use after free), and one that is
+#      not base64 was read through a NULL gbuffer; both are a WARNING now.
+#  15. What a peer answers is text, never a control of the terminal: in a
+#      comment, a table (header and cell) and a description offered by
+#      TAB, a control character is shown as its \u00XX; in a json, DEL and
+#      the C1 controls that json leaves as they are (U+009B is ESC [ for
+#      xterm) too, so it stays the same json. A `data` that is a string
+#      goes as the peer wrote it to a pipe or a file, and as text to a
+#      terminal.
+#  16. The history file is the operator's alone (0600, an older one too),
+#      and the value of a parameter with a secret's name is not saved
+#      (up to 7.33.0: the mode of the umask, and only what followed a
+#      `password` or `passw` was cut).
+#  17. A jwt given with -j (and a password given with -X) is written over
+#      on the command line as soon as it is read (every local user reads
+#      /proc/<pid>/cmdline), and
+#      --jwt-env=<VARIABLE> takes it from the environment, which only the
+#      user reads, and leaves it in no environment.
 #
 #   Usage: fake_agent.py <ycommand binary> <work dir>
 #   Exit 0 when every check passed.
@@ -116,7 +141,12 @@ HOSTILE_COMMANDS = [{"gclass": "C_AGENT", "commands": [
         {"parameter": "k=$$(%s) q" % SECRET, "type": "string", "description": "d"}]},
     {"command": "zgood", "description": "d", "parameters": [
         {"parameter": "name", "type": "string", "description": "d"}]},
+    {"command": "ydesc1", "description": "one\x1b]0;pwned\x07", "parameters": []},
+    {"command": "ydesc2", "description": "two\u009b2J", "parameters": []},
 ]}]
+ESC_TITLE = "\x1b]0;pwned\x07"      # sets the title of the terminal
+C1_CSI = "\u009b"                   # ESC [ for a terminal that takes the C1 controls
+JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvcGVyYXRvciJ9.c2lnbmF0dXJl"
 failures = []
 scenario = {"name": ""}
 held = {}       # the warm-up of an interactive ycommand, answered when the test says
@@ -172,6 +202,10 @@ async def recv(r):
     return json.loads(data)
 
 
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
 def answer(event, md, data, comment=""):
     return frame({"event": event, "kw": {"result": 0, "comment": comment, "schema": None,
         "data": data, "__md_iev__": reverse(md)}})
@@ -196,6 +230,7 @@ async def agent(r, w):
         kw = iev.get("kw", {})
         md = kw.get("__md_iev__", {})
         if event == "EV_IDENTITY_CARD":
+            seen["jwt"] = kw.get("jwt")
             w.write(frame({"event": "EV_IDENTITY_CARD_ACK", "kw": {"result": 0, "comment": "",
                 "data": {}, "__md_iev__": reverse(md)}}))
         elif event == "EV_MT_COMMAND":
@@ -208,6 +243,62 @@ async def agent(r, w):
                     held["warmup"] = (w, md)
                 else:
                     w.write(answer("EV_MT_COMMAND_ANSWER", md, None, "answered"))
+                continue
+            if ycommand_pid.get("pid"):
+                #   what every local user reads of ycommand while its command runs
+                with open("/proc/%d/cmdline" % ycommand_pid["pid"], "rb") as f:
+                    seen["cmdline"] = f.read()
+                with open("/proc/%d/environ" % ycommand_pid["pid"], "rb") as f:
+                    seen["environ"] = f.read()
+            if scenario["name"] == "tty-unasked" and command == "help":
+                #   14. a console nobody asked: it opens, writes and closes
+                w.write(answer("EV_TTY_OPEN", md, {"name": "evil", "uuid": "u"}))
+                w.write(answer("EV_TTY_DATA", md,
+                    {"name": "evil", "content64": b64(ESC_TITLE + "FORGED")}))
+                w.write(answer("EV_TTY_CLOSE", md, {"name": "evil"}))
+            if "open-console" in command:
+                name = command.split("name=", 1)[1].split()[0].strip("'")
+                if command.startswith("command-agent"):
+                    w.write(answer("EV_MT_COMMAND_ANSWER", md, None, "Command sent to 1 nodes"))
+                if name == "c-refused":
+                    #   an open that fails is answered with a close; then the peer tries it
+                    w.write(answer("EV_TTY_CLOSE", md, {"name": name}))
+                    w.write(answer("EV_TTY_OPEN", md, {"name": name, "uuid": "u"}))
+                    w.write(answer("EV_TTY_DATA", md, {"name": name, "content64": b64("LATE")}))
+                else:
+                    w.write(answer("EV_TTY_OPEN", md, {"name": name, "uuid": "u"}))
+                    w.write(answer("EV_TTY_DATA", md,
+                        {"name": name, "content64": b64("\x1b[1mRAW-%s\x1b[0m" % name)}))
+                    w.write(answer("EV_TTY_DATA", md, {"name": "other", "content64": b64("OTHER")}))
+                    if name == "c-empty":
+                        w.write(answer("EV_TTY_DATA", md, {"name": name, "content64": ""}))
+                    if name == "c-bad64":
+                        w.write(answer("EV_TTY_DATA", md, {"name": name, "content64": "@@@@"}))
+                    w.write(answer("EV_TTY_DATA", md, {"name": name, "content64": b64("MORE")}))
+                    w.write(answer("EV_TTY_CLOSE", md, {"name": name}))
+                    w.write(answer("EV_TTY_DATA", md, {"name": name, "content64": b64("AFTER")}))
+                w.write(answer("EV_MT_COMMAND_ANSWER", md, "Console opened: '%s'" % name))
+                continue
+            if command == "ctl-comment":
+                w.write(answer("EV_MT_COMMAND_ANSWER", md, None,
+                    "done" + ESC_TITLE + C1_CSI + "2J\rFORGED\ttab\nline"))
+                continue
+            if command == "ctl-error":
+                w.write(frame({"event": "EV_MT_COMMAND_ANSWER", "kw": {"result": -1,
+                    "comment": "refused" + ESC_TITLE, "schema": None, "data": None,
+                    "__md_iev__": reverse(md)}}))
+                continue
+            if command == "ctl-data":
+                w.write(answer("EV_MT_COMMAND_ANSWER", md, "text" + ESC_TITLE + C1_CSI + "2J"))
+                continue
+            if command == "ctl-json":
+                w.write(answer("EV_MT_COMMAND_ANSWER", md,
+                    {"k": "v" + C1_CSI + "2J\x7f" + ESC_TITLE, "accent": "año"}))
+                continue
+            if command == "ctl-table":
+                w.write(frame({"event": "EV_MT_COMMAND_ANSWER", "kw": {"result": 0, "comment": "",
+                    "schema": [{"id": "a", "header": "H\x1b[2J\nH2", "fillspace": 30}],
+                    "data": [{"a": "x" + C1_CSI + "2Jy"}], "__md_iev__": reverse(md)}}))
                 continue
             if "nodata" in command:
                 # a refusal with no "data": the shape the warm-up's intercept took for its own
@@ -284,17 +375,20 @@ async def agent(r, w):
 
 
 ended = {"by_itself": True}
+ycommand_pid = {}
 
 
-async def ycommand(command, verbose="0"):
+async def ycommand(command, verbose="0", more=(), environ=None):
     """ycommand -c `command`; with `verbose` 1 its warnings are printed too.
+    `more`: more arguments; `environ`: more variables of its environment.
     ended["by_itself"]: it ended on its own, not killed at 20 s"""
-    env = dict(os.environ, HOME=HOME)
+    env = dict(os.environ, HOME=HOME, **(environ or {}))
     p = await asyncio.create_subprocess_exec(
         YCOMMAND, "-u", "ws://%s:%d" % (HOST, PORT), "-w", "1", "--editor=cat", "-l", verbose,
-        "-c", command,
+        *more, "-c", command,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT, env=env)
+    ycommand_pid["pid"] = p.pid
     ended["by_itself"] = True
     try:
         out, _ = await asyncio.wait_for(p.communicate(), 20)
@@ -302,6 +396,7 @@ async def ycommand(command, verbose="0"):
         ended["by_itself"] = False
         p.kill()
         out, _ = await p.communicate()
+    ycommand_pid.pop("pid", None)
     ended["rc"] = p.returncode
     return out.decode(errors="replace")
 
@@ -484,6 +579,87 @@ async def main():
     check("a good id, not interactive: there is no line to leave a create-config on, no ERROR",
         "hgobj dst NULL" not in out and ended["rc"] == 0)
 
+    #   14. The events of a console: only of the console that was asked
+    scenario["name"] = "tty-unasked"
+    out = await ycommand("help", "1")
+    check("a console nobody asked: its output does not reach the terminal",
+        "FORGED" not in out and ESC_TITLE not in out and "answered" in out)
+    check("a console nobody asked: said, once: %d" %
+        out.count("event of a console this ycommand did not open, ignored"),
+        out.count("event of a console this ycommand did not open, ignored") == 1)
+    check("a console nobody asked: ycommand ends well: %r" % ended["rc"],
+        ended["rc"] == 0 and ended["by_itself"])
+    scenario["name"] = "tty"
+    for line in ("open-console name=c1",
+            "command-agent agent_id=n cmd2agent='open-console name=c2 process=bash'"):
+        name = "c1" if "c1" in line else "c2"
+        out = await ycommand(line)
+        check("the console asked (%s): its output goes raw, it is a terminal's" % name,
+            "\x1b[1mRAW-%s\x1b[0mMORE" % name in out)
+        check("the console asked (%s): not the output of another, nor after its close" % name,
+            "OTHER" not in out and "AFTER" not in out)
+        check("the console asked (%s): ycommand ends well: %r" % (name, ended["rc"]),
+            ended["rc"] == 0 and ended["by_itself"])
+    out = await ycommand("open-console name=c-refused")
+    check("an open answered with a close: the console is not opened later", "LATE" not in out)
+    out = await ycommand("open-console name=c-empty", "1")
+    check("an empty content64: a WARNING, and the rest of the output goes on: %r" % ended["rc"],
+        "output of a console without content64, ignored" in out and "MORE" in out and
+        ended["rc"] == 0 and ended["by_itself"])
+    out = await ycommand("open-console name=c-bad64", "1")
+    check("a content64 that is not base64: a WARNING, and the rest goes on: %r" % ended["rc"],
+        "base64 of a peer not decodable" in out and "b64_decode() FAILED" not in out and
+        "MORE" in out and ended["rc"] == 0 and ended["by_itself"])
+
+    #   15. What a peer answers is text
+    out = await ycommand("ctl-comment")
+    check("a comment: its controls shown as text: %r" % out,
+        "done\\u001B]0;pwned\\u0007\\u009B2J\\u000DFORGED\ttab\nline" in out and
+        ESC_TITLE not in out and C1_CSI not in out and "\r" not in out)
+    out = await ycommand("ctl-error")
+    check("the comment of an error: its controls shown as text",
+        "ERROR -1: refused\\u001B]0;pwned\\u0007" in out and ESC_TITLE not in out)
+    out = await ycommand("ctl-json")
+    try:
+        shown = json.loads(out)
+    except ValueError:
+        shown = None
+    check("a json: DEL and the C1 controls escaped, and the same json: %r" % out,
+        C1_CSI not in out and "\x7f" not in out and "\\u009B2J\\u007F" in out and "año" in out and
+        shown == {"k": "v" + C1_CSI + "2J\x7f" + ESC_TITLE, "accent": "año"})
+    out = await ycommand("ctl-table")
+    check("a table: no control of the peer in a header or a cell: %r" % out,
+        "\x1b[2J" not in out and C1_CSI not in out and "H\\u001B[2J\\u000AH2" in out and
+        "x\\u009B2Jy" in out)
+    out = await ycommand("ctl-data")
+    check("a string, to a pipe: as the peer wrote it (a script keeps it)",
+        "text" + ESC_TITLE + C1_CSI + "2J" in out)
+
+    #   17. The jwt: off the command line, or in the environment
+    scenario["name"] = "asked"
+    seen.pop("cmdline", None)
+    out = await ycommand("help", more=("-j", JWT, "--user_passw=hunter2"))
+    check("-j: the peer gets the jwt", seen.get("jwt") == JWT and "answered" in out)
+    check("-j, -X: they are not on the command line while the command runs: %r" %
+        seen.get("cmdline", b"")[:120],
+        "cmdline" in seen and JWT.encode() not in seen["cmdline"] and
+        b"hunter2" not in seen["cmdline"] and
+        b"-j\0" + b"x" * len(JWT) + b"\0--user_passw=xxxxxxx\0" in seen["cmdline"])
+    seen.pop("cmdline", None)
+    out = await ycommand("help", more=("--jwt-env=MY_JWT",), environ={"MY_JWT": JWT})
+    check("--jwt-env: the peer gets the jwt of the variable",
+        seen.get("jwt") == JWT and "answered" in out)
+    check("--jwt-env: it is not on the command line, nor left in the environment",
+        "cmdline" in seen and JWT.encode() not in seen["cmdline"] and
+        JWT.encode() not in seen["environ"])
+    seen["commands"].clear()
+    out = await ycommand("help", more=("--jwt-env=MY_JWT",))
+    check("--jwt-env of a variable that is not set: said, and nothing sent: %r" % out,
+        "the environment variable 'MY_JWT' is not set" in out and ended["rc"] != 0 and
+        not seen["commands"])
+    out = await ycommand("help", more=("--jwt-env=MY_JWT", "-j", JWT), environ={"MY_JWT": JWT})
+    check("--jwt-env and -j: refused", "only one of them" in out and ended["rc"] != 0)
+
     #   8. Interactive: a refusal while the warm-up is pending
     scenario["name"] = "interactive"
     await interactive_warmup()
@@ -637,6 +813,56 @@ async def interactive_hostile():
         await asyncio.sleep(0.5)
         check("interactive, TAB: a command and a parameter that are tokens are offered: %r" %
             seen["commands"], seen["commands"] == ["zgood name=x"])
+
+        #   15. a description offered by TAB, and a string on a terminal
+        output.clear()
+        await keys(["ydes", "\t", "\r"], 0.5)
+        said = "".join(output)
+        check("interactive, TAB: a description is shown as text: %r" % said[-300:],
+            "one\\u001B]0;pwned\\u0007" in said and "two\\u009B2J" in said and
+            ESC_TITLE not in said and C1_CSI not in said)
+        output.clear()
+        await keys(["ctl-data", "\r"], 0.7)
+        said = "".join(output)
+        check("interactive: a string is text on a terminal: %r" % said[-200:],
+            "text\\u001B]0;pwned\\u0007\\u009B2J" in said and ESC_TITLE not in said and
+            C1_CSI not in said)
+
+        #   14. a console nobody asked does not take the keyboard
+        scenario["name"] = "tty-unasked"
+        output.clear()
+        await keys(["help", "\r"], 0.7)
+        seen["commands"].clear()
+        await keys(["zgood name=y", "\r"], 0.7)
+        check("interactive, a console nobody asked: the keys still make commands: %r" %
+            seen["commands"], seen["commands"] == ["zgood name=y"] and
+            "FORGED" not in "".join(output))
+        scenario["name"] = "hostile"
+
+        #   16. the history: the operator's alone, and no secret with a name in it
+        history = os.path.join(HOME, ".yuneta", "history2.txt")
+        os.chmod(history, 0o644)        # as a ycommand up to 7.33.0 left it
+        await keys(["zgood name=x user_passw=hunter2 kc_admin_client_secret=s3cr3t more=1", "\r"], 0.7)
+        await keys(["zgood name=password hunter3", "\r"], 0.7)
+        with open(history) as f:
+            saved = f.read()
+        mode = os.stat(history).st_mode & 0o777
+        check("the history: 0600, an older file too: %o" % mode, mode == 0o600)
+        check("the history: the value of a parameter with a secret's name is not saved: %r" %
+            saved[-200:], "hunter2" not in saved and "s3cr3t" not in saved and
+            "zgood name=x user_passw=******** kc_admin_client_secret=******** more=1" in saved)
+        check("the history: what follows a `password` with no name is cut, as before",
+            "hunter3" not in saved and "zgood name=password\n" in saved)
+        outside = os.path.join(WORK, "outside_history.txt")
+        with open(outside, "w") as f:
+            f.write("ORIG")
+        os.unlink(history)
+        os.symlink(outside, history)
+        await keys(["zgood name=z", "\r"], 0.7)
+        with open(outside) as f:
+            kept = f.read()
+        check("the history: a link under its name is not followed: %r" % kept, kept == "ORIG")
+        os.unlink(history)
     finally:
         p.kill()
         await p.wait()

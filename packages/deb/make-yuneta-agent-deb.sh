@@ -1074,6 +1074,28 @@ filter   = yuneta-nginx-probe
 backend  = auto
 logpath  = /yuneta/bin/*/logs/access.log
            /yuneta/bin/*/nginx/logs/access.log
+#   WHAT THIS JAIL CANNOT TELL: who made the client ask. A page or an email
+#   of a third party that a user of this node opens can carry three
+#   <img src="https://this-node/x.php">, and the user's browser asks for
+#   them from the user's address: the jail bans a legitimate client for a
+#   day, and with it everybody behind the same address (an office). Nothing
+#   in the access.log tells that request from a scanner's. The Referer and
+#   the User-Agent are the sender's to choose, and an exemption that a
+#   browser can earn, a scanner can earn too. So the filter stays as it is
+#   and the remedy is ignoreip: write the addresses your users come from
+#   (the office, the VPN) in the file that enables the jail,
+#
+#       [yuneta-nginx-probe]
+#       enabled  = true
+#       ignoreip = 127.0.0.1/8 ::1 198.51.100.0/24 2001:db8:10::/48
+#
+#   ignoreip of a jail REPLACES the one of [DEFAULT]: repeat the loopback.
+#   A client banned this way is released with
+#
+#       sudo fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7
+#
+#   On a node whose users come from any address the risk stays for as long
+#   as the jail is on. Weigh it before you enable the jail there.
 #   Three is not a hair trigger here. The filter matches nothing a person or
 #   an honest crawler sends, so the first request is already the answer; three
 #   only covers a shared address whose neighbour is infected.

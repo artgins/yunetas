@@ -610,6 +610,28 @@ The enable goes in a separate file, because `jail.d/yuneta-nginx.conf` is a
 conffile, and an edit to it earns a prompt on every upgrade. fail2ban reads
 `jail.d` in alphabetical order.
 
+The filter cannot tell who caused a request. A page or an email of a third
+party that a user of the node opens can carry three
+`<img src="https://the-node/x.php">`. The browser asks for them from the
+address of the user, and `yuneta-nginx-probe` bans that address for a day
+(longer with `install-probe-ban-escalation.sh`), with everybody behind it. The
+`Referer` and the `User-Agent` are the sender's to choose, and an exemption
+that a browser can earn, a scanner can earn too. Thus the filter stays as it
+is, and the remedy is `ignoreip`. Put the addresses the users come from (the
+office, the VPN) in the same `zz-` file. The `ignoreip` of a jail replaces the
+one of `[DEFAULT]`, so repeat the loopback:
+
+```ini
+[yuneta-nginx-probe]
+enabled  = true
+ignoreip = 127.0.0.1/8 ::1 198.51.100.0/24 2001:db8:10::/48
+```
+
+`fail2ban-client get yuneta-nginx-probe ignoreip` shows the list in use, and
+`fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7` releases a client
+banned this way. On a node whose users come from any address, the risk stays
+while the jail is on.
+
 Two failures are worth knowing, because neither says what is wrong:
 
 - A jail can watch nothing and still report healthy. If the `[DEFAULT]` of the

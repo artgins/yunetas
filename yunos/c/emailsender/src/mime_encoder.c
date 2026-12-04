@@ -12,6 +12,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <limits.h>
@@ -273,62 +275,82 @@ PRIVATE int append_attachment_part(
     const char *inline_file_id
 )
 {
-    FILE *f = fopen(path, "rb");
-    if(!f) {
+    /*
+     *  The path comes with the message, and the message from whoever may
+     *  send EV_SEND_EMAIL: opened without blocking, and read only when it
+     *  is a regular file. Up to 7.33.0 it was an fopen(): a FIFO with no
+     *  writer held the yuno for ever, and a device was read until the
+     *  memory ended.
+     */
+    int fd = open(path, O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(fd < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "fopen() FAILED for attachment",
+            "msg",          "%s", "open() FAILED for attachment",
             "path",         "%s", path,
+            "serrno",       "%s", strerror(errno),
             NULL
         );
         return -1;
     }
-    if(fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
+    struct stat st;
+    if(fstat(fd, &st) != 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "fseek() FAILED",
+            "msg",          "%s", "fstat() FAILED for attachment",
             "path",         "%s", path,
+            "serrno",       "%s", strerror(errno),
             NULL
         );
+        close(fd);
         return -1;
     }
-    long sz = ftell(f);
-    if(sz < 0) {
-        fclose(f);
-        gobj_log_error(gobj, 0,
+    if(!S_ISREG(st.st_mode)) {
+        gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "ftell() FAILED",
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "attachment is not a regular file, refused",
             "path",         "%s", path,
             NULL
         );
+        close(fd);
         return -1;
     }
-    rewind(f);
-    char *buf = gbmem_malloc((size_t)sz);
+    size_t sz = (size_t)st.st_size;
+    char *buf = gbmem_malloc(sz);
     if(!buf) {
-        fclose(f);
+        close(fd);
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_MEMORY,
             "msg",          "%s", "gbmem_malloc() FAILED for attachment",
-            "size",         "%ld", sz,
+            "size",         "%lu", (unsigned long)sz,
             NULL
         );
         return -1;
     }
-    size_t got = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    if(got != (size_t)sz) {
+    size_t got = 0;
+    while(got < sz) {
+        ssize_t n = read(fd, buf + got, sz - got);
+        if(n < 0 && errno == EINTR) {
+            continue;
+        }
+        if(n <= 0) {
+            break;
+        }
+        got += (size_t)n;
+    }
+    close(fd);
+    if(got != sz) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "fread() short read for attachment",
-            "got",          "%d", (int)got,
-            "expected",     "%ld", sz,
+            "msg",          "%s", "read() short read for attachment",
+            "path",         "%s", path,
+            "got",          "%lu", (unsigned long)got,
+            "expected",     "%lu", (unsigned long)sz,
             NULL
         );
         gbmem_free(buf);

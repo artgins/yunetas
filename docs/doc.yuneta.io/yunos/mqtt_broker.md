@@ -271,7 +271,7 @@ json_t *jn_resp = gobj_command(priv->gobj_treedbs,
 | `mqtt_persistent_db` | `true` | Must be `true`: the clients, sessions, subscriptions, queues and retained messages live in the treedb. `false` is refused at the start (see [Persistence](#mqtt-broker-persistence)) |
 | `enable_new_clients` | `false` | Auto-create unknown clients on connect |
 | `enable_acl` | `false` | Enforce per-group publish/subscribe ACLs (see [Authorization](#mqtt-acl)) |
-| `deny_subscribes` | — | JSON list of topics for which SUBSCRIBE is refused |
+| `deny_subscribes` | — | JSON list of topic filters whose SUBSCRIBE is refused (SUBACK `0x80`), each compared exactly, also as the filter of a shared subscription: `["test/nosubscribe"]` refuses `test/nosubscribe` and `$share/g/test/nosubscribe`. It protects no topic: `test/+` and `#` are other filters and get its messages. To separate topics use the ACL (`enable_acl`) |
 | `max_retained_messages` | `0` | Retained messages (topics) the broker keeps, `0` no limit. With a limit, a retained PUBLISH to a new topic past it is delivered and not kept, with one WARNING every 10 s (see [`C_MQTT_BROKER`](../modules/mqtt.md)) |
 | `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps, `0` no limit. With a limit, a larger one is delivered and not kept |
 | `mqtt_service` | *(yuno_role)* | Service name (multi-service) |
@@ -509,7 +509,21 @@ The model (model A — group-based ACL in the treedb):
   list of MQTT topic-filter patterns (`+` / `#` wildcards).
 - A `clients` row fkeys to one or more `client_groups`. A client is allowed an
   access if **any** of its groups has a pattern matching the topic, using the
-  same `topic_matches_sub()` wildcard logic the broker uses for routing.
+  same wildcard logic the broker uses for routing.
+- A SUBSCRIBE asks for a filter, not for a topic: a pattern grants it only
+  when it covers every topic the filter can match. A `#` asked needs a `#`
+  of the pattern, a `+` asked a `+` or a `#`:
+
+  | `subscribe_acl` pattern | Filter asked | |
+  |---|---|---|
+  | `sensors/+/cmd` | `sensors/gw1/cmd`, `sensors/+/cmd`, `$share/g/sensors/+/cmd` | granted |
+  | `sensors/+` | `sensors/#` | refused (up to 7.33.0 granted) |
+  | `sensors/gw1/cmd` | `sensors/+/cmd` | refused |
+  | `sensors/#` | `sensors/+/cmd`, `sensors/#`, `sensors` | granted |
+
+  A shared subscription is granted by its filter, whatever its group. The
+  ACL is asked at the SUBSCRIBE and when a saved session is restored, not at
+  each delivery.
 
 ### Posture (backward-compatible, default off)
 
@@ -592,6 +606,9 @@ Regression test: [`tests/c/c_mqtt/acl`](https://github.com/artgins/yunetas/blob/
 the exact path the protocol gate uses — across matching/non-matching publish and
 subscribe, `#` wildcard (incl. the parent level), the two allow-all fallbacks,
 and the unknown-client deny.
+[`tests/c/c_mqtt/sub_acl`](https://github.com/artgins/yunetas/blob/7.33.0/tests/c/c_mqtt)
+(`main_sub_acl.c` + `c_sub_acl.c`) does it with raw clients: the SUBACK code
+of each filter, and what each subscriber gets afterwards.
 
 (mqtt-broker-users-sync)=
 ### The users of the treedb and the users of authz

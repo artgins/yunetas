@@ -172,7 +172,11 @@
  *  evicted from a full table leaves its key behind (`evicted`, capped by
  *  max_evicted_knocks, a ring): back with another key, its uuid is not
  *  kept. Both are in memory only: a restart forgets them, and the nodes
- *  knock again. Anything else is C_AUTHZ's.
+ *  knock again. Anything else is C_AUTHZ's. The WARNINGs of agents that are
+ *  not authenticated (a uuid that enters the table, a card that is not
+ *  valid) are at most max_knock_warnings per knocking_warning_period, the
+ *  rest counted (knock_warning_due()): anyone who reaches the port makes a
+ *  new uuid, or a bad card, at every connection.
  *
  *  NODE ENROLLMENT (7.31.15+). `open-enrollment minutes= max_nodes=`
  *  (permission `manage-nodes`) opens a window in which the key that the
@@ -668,6 +672,7 @@ PRIVATE void update_rates(hgobj gobj);
 PRIVATE void start_rates_tick(hgobj gobj);
 PRIVATE int check_drops_warning_window(hgobj gobj);
 PRIVATE BOOL drops_window_ended(hgobj gobj, uint64_t window_start);
+PRIVATE BOOL knock_warning_due(hgobj gobj);
 PRIVATE void count_dropped_stream(
     hgobj gobj,
     gobj_event_t event,
@@ -864,13 +869,14 @@ SDATA (DTP_INTEGER,     "max_knocking_nodes",SDF_RD,        "256",      "Nodes w
 SDATA (DTP_INTEGER,     "max_evicted_knocks",SDF_RD,        "1024",     "Uuids evicted from the knocking table (a full table) kept in memory with the key they knocked with: one that knocks again with another key is disputed, and an open enrollment refuses both keys; with its key alone it is accepted. A full ring overwrites the oldest, and that closes the open enrollment and opens none for mark_evicted_quarantine (a flood). 0: none kept, and every eviction does so"),
 SDATA (DTP_INTEGER,     "mark_evicted_quarantine",SDF_RD,   "3600",     "Seconds no enrollment opens after a flood of knocks evicted what keeps an enrollment from taking a uuid (a uuid of two keys, a live tombstone overwritten); the open one closes. 0: it closes, and another one can open at once. Each cause is a WARNING once in a window of this, or of knocking_warning_period when longer, 60 s at least"),
 SDATA (DTP_INTEGER,     "knocking_warning_period",SDF_RD,   "600",      "Seconds between the WARNINGs 'A node knocking' of a node that goes on knocking; 0: said once"),
+SDATA (DTP_INTEGER,     "max_knock_warnings",SDF_RD,        "256",      "WARNINGs of agents not authenticated (a uuid that enters the knocking table, an identity card that is not valid) said in one knocking_warning_period (600 s when that is 0); the rest are counted, with one WARNING when the first is held and one with the count when the period ends. 0: no bound, every one is said"),
 SDATA (DTP_BOOLEAN,     "allow_nodes_without_key",SDF_RD,   "1",        "Set in the config. Let in the agent of a node that presents no key and has none accepted (an agent before 7.30.10)"),
 SDATA (DTP_STRING,      "operator_assertion_key",SDF_RD,    "",         "File of the PRIVATE key (a JWK, EC P-256) that signs the operator assertions sent to the agents (__operator_assertion__). Empty: none is sent, and an agent that verifies its operator runs every request as its service principal"),
 SDATA (DTP_STRING,      "operator_assertion_issuer",SDF_RD, "controlcenter","iss of the operator assertions: the kid of their public key in the agents' C_AUTHZ assertion_jwks"),
 SDATA (DTP_INTEGER,     "operator_assertion_lifetime",SDF_RD,"60",      "Seconds an operator assertion lives (the agents refuse one of more than their max_assertion_lifetime)"),
 SDATA (DTP_INTEGER,     "client_max_tx_queue",SDF_WR,           "8192",     "Most messages a web client may have waiting to be sent when this yuno relays an agent's answer or stream to it (a console's output above all): over it the client is dropped, with a warning. 0: no bound"),
 SDATA (DTP_INTEGER,     "client_max_tx_bytes",SDF_WR,           "33554432", "Most bytes a web client may have waiting to be sent when this yuno relays an agent's answer or stream to it: over it the client is dropped, with a warning (the one of client_max_tx_queue). A message is a frame of any size: an answer of an agent can be up to 200 MB (the max_pkt_size of this yuno), so the messages alone do not bound the memory. 32 MB, many times the usual answer, and with one answer of the most on top a client that does not read holds some 232 MB of the 2 GB of this yuno. 0: no bound"),
-SDATA (DTP_INTEGER,     "drops_warning_window",SDF_WR,          "60000",    "Milliseconds of a capped warning's window (dropped streams, unrouted PTY, injected agent events): one warning per window, the rest counted and said when it ends"),
+SDATA (DTP_INTEGER,     "drops_warning_window",SDF_WR,          "60000",    "Milliseconds of a capped warning's window (dropped streams, unrouted PTY and answers, answers of a run's step that is over or not from its agent, injected agent events): one warning per window, the rest counted and said when it ends"),
 SDATA (DTP_BOOLEAN,     "drops_timer_armed",SDF_RD,             "0",        "A capped warning has a count to say when its window ends"),
 
 SDATA (DTP_INTEGER,     "timeout",          SDF_WR,             "1000",     "Period of the rate tick, ms: txMsgsec/rxMsgsec and their maxima are computed on it"),
@@ -959,6 +965,14 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_injected_log;        // msectimer: start of its window (0: none)
     uint64_t unasked;               // answers of an agent's request for a client that did not ask it
     uint64_t t_unasked_log;         // msectimer: start of its window (0: none)
+    uint64_t unrouted;              // answers of an agent routed to no requester
+    uint64_t t_unrouted_log;        // msectimer: start of its window (0: none)
+    uint64_t rerouted;              // answers of an agent for a channel that holds another connection now
+    uint64_t t_rerouted_log;        // msectimer: start of its window (0: none)
+    uint64_t run_over;              // answers of a step of a scenario run that is over
+    uint64_t t_run_over_log;        // msectimer: start of its window (0: none)
+    uint64_t run_forged;            // answers of a step of a run not from the agent of the step
+    uint64_t t_run_forged_log;      // msectimer: start of its window (0: none)
     hgobj drops_timer;              // says the counts above when their window ends
     BOOL drops_timer_armed;
     uint64_t drops_timer_end;       // msectimer the drops timer is armed for
@@ -975,6 +989,9 @@ typedef struct _PRIVATE_DATA {
     json_int_t evicted_next;        // the slot of evicted_ring the next one takes once it is full
     json_int_t enrollments;         // enrollments opened: a refusal is said the first time in each (enrollment_said)
     json_t *refused_knocks;         // node uuid -> {next_warning, knocks}: the knocks of a node in the store refused out of the knocking table (refused_knock_due())
+    json_int_t knock_warnings;      // WARNINGs of agents not authenticated said in the period (max_knock_warnings)
+    json_int_t knock_warnings_held; // those counted and not said in the period
+    uint64_t t_knock_warnings;      // msectimer: the end of that period (0: none)
     hgobj enrollment_timer;         // closes the open enrollment when its minutes are over
     json_t *enrollment;             // the open enrollment {opened_by, opened_at, until, max_nodes, accepted: [uuid]}, or NULL: in memory only
     uint64_t mark_evicted_until;    // msectimer: a flood evicted what keeps an enrollment from taking a uuid, no enrollment opens before it (0: none)
@@ -1192,15 +1209,17 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
             bad_card = card_texts_refused(kw);
         }
         if(bad_card) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_AUTH,
-                "msg",          "%s", "Agent not authenticated: its identity card is not valid",
-                "refusal",      "%s", bad_card,
-                "peername",     "%s", peername? peername : "",
-                "spki_sha256",  "%s", spki,
-                NULL
-            );
+            if(knock_warning_due(gobj)) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_AUTH,
+                    "msg",          "%s", "Agent not authenticated: its identity card is not valid",
+                    "refusal",      "%s", bad_card,
+                    "peername",     "%s", peername? peername : "",
+                    "spki_sha256",  "%s", spki,
+                    NULL
+                );
+            }
             json_t *jn_resp = json_pack("{s:i, s:s, s:s}",
                 "result", -1,
                 "comment", "The identity card is not valid",
@@ -6772,18 +6791,81 @@ PRIVATE const char *note_knocking_node(
     if(in_table) {
         *in_table = TRUE;
     }
-    gobj_log_warning(gobj, 0,
-        "function",     "%s", __FUNCTION__,
-        "msgset",       "%s", MSGSET_AUTH,
-        "msg",          "%s", knock_msg,
-        "node",         "%s", node_id,
-        "hostname",     "%s", hostname? hostname : "",
-        "peername",     "%s", peername? peername : "",
-        "spki_sha256",  "%s", kept_spki,
-        "knocks",       "%lld", (long long)knocks,
-        NULL
-    );
+    /*
+     *  A uuid that enters the table: a new one at every connection is free
+     *  for anyone who reaches the port, so these are bounded together
+     *  (max_knock_warnings). The knock is in the table all the same.
+     */
+    if(knock_warning_due(gobj)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", knock_msg,
+            "node",         "%s", node_id,
+            "hostname",     "%s", hostname? hostname : "",
+            "peername",     "%s", peername? peername : "",
+            "spki_sha256",  "%s", kept_spki,
+            "knocks",       "%lld", (long long)knocks,
+            NULL
+        );
+    }
     return refusal;
+}
+
+/***************************************************************************
+ *  May one more WARNING about an agent that is not authenticated be said?
+ *  An agent with a key nobody accepted and a uuid never seen, or with an
+ *  identity card that is not valid, is anyone who reaches the port of the
+ *  agents: a new uuid (or a bad card) at each connection was one WARNING
+ *  each, with no bound (up to 7.33.0). At most `max_knock_warnings` are
+ *  said in a period (knocking_warning_period, 600 s when that is 0); the
+ *  rest are counted, with ONE WARNING when the first is held, and one with
+ *  their count when the next period starts (at the next of them) or when
+ *  the bound is taken away. 0: no bound, nothing is counted. Nothing but
+ *  the WARNING is held: the knocking table, list-nodes and the answer to
+ *  the agent are the same.
+ ***************************************************************************/
+PRIVATE BOOL knock_warning_due(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t max_warnings = gobj_read_integer_attr(gobj, "max_knock_warnings");
+    json_int_t period = gobj_read_integer_attr(gobj, "knocking_warning_period");
+    if(period <= 0) {
+        period = 600;
+    }
+    if(max_warnings <= 0 || !priv->t_knock_warnings || test_msectimer(priv->t_knock_warnings)) {
+        if(priv->knock_warnings_held > 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "WARNINGs of agents not authenticated that were counted and not said (list-nodes shows the knocking table)",
+                "not_said",     "%lld", (long long)priv->knock_warnings_held,
+                NULL
+            );
+        }
+        priv->knock_warnings = 0;
+        priv->knock_warnings_held = 0;
+        priv->t_knock_warnings = max_warnings > 0? start_msectimer((uint64_t)period * 1000) : 0;
+    }
+    if(max_warnings <= 0) {
+        return TRUE;
+    }
+    if(priv->knock_warnings < max_warnings) {
+        priv->knock_warnings++;
+        return TRUE;
+    }
+    if(priv->knock_warnings_held++ == 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Too many agents not authenticated: their WARNINGs are counted and not said until the period ends (list-nodes shows the knocking table)",
+            "max_knock_warnings", "%lld", (long long)max_warnings,
+            "period",       "%lld", (long long)period,
+            NULL
+        );
+    }
+    return FALSE;
 }
 
 /***************************************************************************
@@ -7452,15 +7534,27 @@ PRIVATE int run_step_answered(hgobj gobj, json_t *kw)
             strcmp(run_id, kw_get_str(gobj, priv->run, "id", "", 0))!=0 ||
             (parallel? !run_channel_of_step(gobj, step_idx) :
                 step_idx != (int)kw_get_int(gobj, priv->run, "idx", 0, 0))) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_APP,
-            "msg",          "%s", "answer of a scenario run step that is over, dropped",
-            "run",          "%s", run_id,
-            "step",         "%d", step_idx,
-            "result",       "%d", result,
-            NULL
-        );
+        /*
+         *  The agent of a step can send it again for ever: the one that
+         *  opens a window (drops_warning_window) is said, the others
+         *  counted. Up to 7.33.0, one WARNING each.
+         */
+        priv->run_over++;
+        if(drops_window_ended(gobj, priv->t_run_over_log)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_APP,
+                "msg",          "%s", "answer of a scenario run step that is over, dropped",
+                "run",          "%s", run_id,
+                "step",         "%d", step_idx,
+                "result",       "%d", result,
+                "dropped",      "%lu", (unsigned long)priv->run_over,
+                NULL
+            );
+            priv->run_over = 0;
+            priv->t_run_over_log = start_msectimer(0);
+        }
+        arm_drops_timer(gobj);
         KW_DECREF(kw)
         return 0;
     }
@@ -8317,7 +8411,10 @@ PRIVATE hgobj requester_of_route(
 /***************************************************************************
  *  The requester of an answer (kw not owned), as requester_of_route()
  *  finds it; NULL, logged, when there is none, or when its channel is
- *  held by another connection now.
+ *  held by another connection now. The agent writes the route of what it
+ *  sends, and sends as many as it likes: each of the two is said by the
+ *  one that opens a window (drops_warning_window), the others counted. Up
+ *  to 7.33.0, one WARNING per frame.
  ***************************************************************************/
 PRIVATE hgobj requester_of_answer(
     hgobj gobj,
@@ -8327,30 +8424,45 @@ PRIVATE hgobj requester_of_answer(
     size_t dst_service_size
 )
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     BOOL reconnected;
     hgobj gobj_requester = requester_of_route(
         gobj, kw, dst_service, dst_service_size, &reconnected
     );
     if(reconnected) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_APP,
-            "msg",          "%s", "answer for a web client that is gone, dropped: its channel holds another connection now",
-            "service",      "%s", dst_service,
-            "event",        "%s", event,
-            NULL
-        );
+        priv->rerouted++;
+        if(drops_window_ended(gobj, priv->t_rerouted_log)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_APP,
+                "msg",          "%s", "answer for a web client that is gone, dropped: its channel holds another connection now",
+                "service",      "%s", dst_service,
+                "event",        "%s", event,
+                "dropped",      "%lu", (unsigned long)priv->rerouted,
+                NULL
+            );
+            priv->rerouted = 0;
+            priv->t_rerouted_log = start_msectimer(0);
+        }
+        arm_drops_timer(gobj);
         return NULL;
     }
     if(!gobj_requester) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PROTOCOL,
-            "msg",          "%s", "answer of an agent for no requester of this control center, dropped",
-            "service",      "%s", dst_service,
-            "event",        "%s", event,
-            NULL
-        );
+        priv->unrouted++;
+        if(drops_window_ended(gobj, priv->t_unrouted_log)) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "answer of an agent for no requester of this control center, dropped",
+                "service",      "%s", dst_service,
+                "event",        "%s", event,
+                "dropped",      "%lu", (unsigned long)priv->unrouted,
+                NULL
+            );
+            priv->unrouted = 0;
+            priv->t_unrouted_log = start_msectimer(0);
+        }
+        arm_drops_timer(gobj);
     }
     return gobj_requester;
 }
@@ -8636,7 +8748,7 @@ typedef struct {
     const char *msg;
 } drop_cap_t;
 
-#define DROP_CAPS 5
+#define DROP_CAPS 9
 
 PRIVATE void drop_caps(PRIVATE_DATA *priv, drop_cap_t caps[DROP_CAPS])
 {
@@ -8650,6 +8762,14 @@ PRIVATE void drop_caps(PRIVATE_DATA *priv, drop_cap_t caps[DROP_CAPS])
         "event of an agent not from the agents' side, dropped"};
     caps[4] = (drop_cap_t){&priv->unasked, &priv->t_unasked_log, MSGSET_PROTOCOL,
         "answer of an agent for a web client that did not ask that agent, dropped"};
+    caps[5] = (drop_cap_t){&priv->unrouted, &priv->t_unrouted_log, MSGSET_PROTOCOL,
+        "answer of an agent for no requester of this control center, dropped"};
+    caps[6] = (drop_cap_t){&priv->rerouted, &priv->t_rerouted_log, MSGSET_APP,
+        "answer for a web client that is gone, dropped: its channel holds another connection now"};
+    caps[7] = (drop_cap_t){&priv->run_over, &priv->t_run_over_log, MSGSET_APP,
+        "answer of a scenario run step that is over, dropped"};
+    caps[8] = (drop_cap_t){&priv->run_forged, &priv->t_run_forged_log, MSGSET_PROTOCOL,
+        "answer of a scenario run step not from the agent of the step, dropped"};
 }
 
 /***************************************************************************
@@ -9740,15 +9860,23 @@ PRIVATE int ac_command_yuno_answer(hgobj gobj, gobj_event_t event, json_t *kw, h
         hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
         int step_idx = (int)kw_get_int(gobj, kw, "__md_iev__`cc_step", -1, KW_WILD_NUMBER);
         if(priv->run && run_channel_of_step(gobj, step_idx) && channel_gobj != run_channel_of_step(gobj, step_idx)) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PROTOCOL,
-                "msg",          "%s", "answer of a scenario run step not from the agent of the step, dropped",
-                "run",          "%s", kw_get_str(gobj, kw, "__md_iev__`cc_run", "", 0),
-                "src",          "%s", gobj_short_name(src),
-                "channel",      "%s", channel_gobj? gobj_short_name(channel_gobj) : "",
-                NULL
-            );
+            // any agent in session can send them while a run is in flight: capped, as the drops
+            priv->run_forged++;
+            if(drops_window_ended(gobj, priv->t_run_forged_log)) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PROTOCOL,
+                    "msg",          "%s", "answer of a scenario run step not from the agent of the step, dropped",
+                    "run",          "%s", kw_get_str(gobj, kw, "__md_iev__`cc_run", "", 0),
+                    "src",          "%s", gobj_short_name(src),
+                    "channel",      "%s", channel_gobj? gobj_short_name(channel_gobj) : "",
+                    "dropped",      "%lu", (unsigned long)priv->run_forged,
+                    NULL
+                );
+                priv->run_forged = 0;
+                priv->t_run_forged_log = start_msectimer(0);
+            }
+            arm_drops_timer(gobj);
             KW_DECREF(kw);
             return 0;
         }

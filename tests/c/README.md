@@ -120,6 +120,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_tranger_hidden` | `C_TRANGER` answers no column flagged `hidden`: lists, pages, feeds and `print-tranger` of the tranger of a treedb |
 | `c_agent_find_new_yunos` | The rows of the agent's `find-new-yunos` against a real `C_NODE` with the agent's schema: a yuno already registered at the new release is marked, not listed as new |
 | `c_controlcenter_scenarios` | The control center's scenarios on its own source, between a fake web side and a real `C_IEVENT_SRV` of an agent: `save-scenario` with the scenario as a string answers with its id (freed memory poisoned, so a read after the free shows). A step parameter starting with `__` is refused at the save, and a scenario saved without the step checks is refused at the run, naming the step. A step's answer counts only from the step's agent (not through another client's `command-agent`, nor injected). What an agent sends back (answers, the PTY mirror) reaches a channel only while it is the connection that asked, and only from `__input_side__` (a client injecting them reaches nobody). An agent's close drops the client of each console mirrored through it. `EV_PERMISSIONS_CHANGED` only for an event of the users store whose source is the store |
+| `c_logcenter_summary_bound` | `C_LOGCENTER` with records that are well formed: with `max_summary_keys` the summary takes that many entries and counts the rest under `(others)` (one WARNING), and takes entries again after `reset-counters`; a record of the msgset `Queue` restarts the node only with a `queue_size` |
 | `c_treedb_system_schema` | `__system__`, the meta-treedb of `C_TREEDB`: projection, save, apply, delete |
 | `c_treedb_literal_wins` | `C_TREEDB`: a schema from C newer than the schema file in use wins whole, `__system__` is projected from it whole, the operator work it discards is reported once, and an unfinished or killed projection completes at the next open. `save-schema` of a node of two parents (and of one unshared again), of two topics of one name, and of a draft that shifts its siblings' places. A failed open keeps the saved schema |
 | `treedb_schema_fidelity` | Every real schema of the tree through `__system__` and back |
@@ -130,6 +131,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_task_authenticate` | `C_TASK_AUTHENTICATE`, the OIDC password-grant task |
 | `c_llhttp_parser` | The vendored llhttp and `ghttp_parser` |
 | `msg_interchange` | `msg_ievent` / `iev_msg` conversion |
+| `mqtt_tui_broker_text` | `mqtt_tui` in a pty against a broker in python: the C1 control characters and the DEL of a json payload are printed as `\u00XX`, never raw on the terminal |
 
 ### Directories with more than one binary
 

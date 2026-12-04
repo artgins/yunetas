@@ -38,7 +38,8 @@ The default `ws://127.0.0.1:1991` is the plain local control port of the agent.
 It needs no credentials. The remote / TLS path (usually `wss://host:1993`)
 requires an OAuth2 JWT. You can give the JWT in one of two ways:
 
-- A token that you already have: give it with `--jwt`.
+- A token that you already have: name the environment variable that holds
+  it with `--jwt-env`, or give it with `--jwt`.
 - A token fetched at connect: give `--user_id` + `--user_passw` with an IdP
   (`--issuer` or `--token-endpoint`) and `--client-id`. ycommand gets the JWT
   itself before it opens the WebSocket.
@@ -64,6 +65,7 @@ every piped command.
 | `--user_id=<user>`              | `-x`  | Username for the token grant                                                     |
 | `--user_passw=<passw>`          | `-X`  | Password for the token grant                                                     |
 | `--jwt=<token>`                 | `-j`  | Use a JWT that you already have. Skips the token-fetch task                      |
+| `--jwt-env=<VARIABLE>`          |       | The same, the JWT taken from that environment variable, not from the command line |
 | `--ssl-use-system-ca[=0\|1]`    |       | Validate the server cert against the OS CA store. Default: on. To disable, give `=0` |
 | `--ssl-trusted-certificate=<f>` |       | PEM file/dir of trusted CAs for a private-CA endpoint                            |
 | `--ssl-allow-insecure-client`   |       | Connect WITHOUT validation of the server cert (MITM risk, off by default)        |
@@ -84,8 +86,16 @@ ycommand --url wss://host:1993 \
          -c 'list-yunos'
 
 # Reuse a JWT you already hold (no token-fetch round-trip)
-ycommand --url wss://host:1993 --jwt "$JWT" -c 'stats'
+export YUNETA_OAUTH_JWT="$JWT"
+ycommand --url wss://host:1993 --jwt-env YUNETA_OAUTH_JWT -c 'stats'
 ```
+
+Every local user of the machine reads the command line of a process (`ps`).
+Only its owner reads its environment. So prefer `--jwt-env` to `--jwt`:
+ycommand reads the token from the variable, removes the variable from its own
+environment, and stops with an error if the variable is not set. With `--jwt`
+and `--user_passw`, ycommand writes `x` over the value on its command line
+when it has read it. The value was readable until then.
 
 ## Command line syntax
 
@@ -181,5 +191,20 @@ comments and blank lines. A line can contain `;`-chained commands.
 
 - History dedup: ycommand removes the consecutive and prior occurrences of
   the same command from the history (bash `HISTCONTROL=erasedups` style).
+
+- History file: `~/.yuneta/history2.txt` has the mode `0600`. ycommand saves
+  a line with the value of each parameter that has the name of a secret
+  masked: `user_passw=hunter2` is saved as `user_passw=********`. A secret
+  that you give by position, without a name, is not masked: give it as
+  `name=value`.
+
+- Text of the peer: ycommand prints a comment, a table and the description
+  of a command with each control character as its `\u00XX`. Thus an answer
+  cannot send an escape sequence to your terminal. An answer that is a
+  string goes as the peer wrote it to a pipe or a file.
+
+- Remote console: `open-console name=<n>` shows the output of that console
+  raw, because it is a terminal. ycommand ignores the events of a console
+  that you did not ask to open.
 
 For the planned features, see [TODO.md](TODO.md).

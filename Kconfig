@@ -69,6 +69,19 @@ config FULLY_STATIC
     help
         Link executables fully statically.
 
+config BUILD_WITHOUT_HARDENING
+    bool "Build without exploit mitigations"
+    default n
+    help
+        By default every C object of the SDK, of its yunos and of the
+        projects built with tools/cmake/project.cmake is compiled with
+        -fstack-protector-strong and, in the optimized build types, with
+        -D_FORTIFY_SOURCE=2 (unless the compiler already defines it), and
+        every executable is linked with -z relro -z now -z noexecstack.
+        Say y to build without them (to measure their cost, or for a
+        toolchain that does not have them). A .config that does not name
+        this symbol builds WITH the mitigations.
+
 endmenu
 
 #------------------------------#

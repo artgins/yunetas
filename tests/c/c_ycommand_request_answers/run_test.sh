@@ -39,7 +39,7 @@ cp "$HERE/fake_agent.py" "$WORK/"
 printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
 printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
 
-timeout 100 unshare -rmn bash -c "
+timeout 220 unshare -rmn bash -c "
     mount --bind '$WORK/passwd' /etc/passwd || exit 1
     mount --bind '$WORK/group' /etc/group || exit 1
     python3 -u -I '$WORK/fake_agent.py' '$YCOMMAND' '$WORK'

@@ -96,6 +96,42 @@ a `create-config` on its line). It must do so only for a request it made:
     TAB Enter and `zparam ` TAB Enter send no file (up to 7.33.0 both did),
     while `zgo` TAB ` ` TAB `x` Enter sends `zgood name=x`.
 
+14. The events of a console (`EV_TTY_OPEN`, `EV_TTY_DATA`, `EV_TTY_CLOSE`)
+    are taken only for the console ycommand asked to open, by its name.
+    With `help` the peer opens a console `evil` nobody asked, writes
+    `ESC ] 0 ; pwned BEL` and `FORGED` in it, and closes it: nothing of it
+    reaches the terminal, one WARNING *"event of a console this ycommand did
+    not open, ignored"*, and, interactive, the keys still make commands. Up
+    to 7.33.0 the bytes went raw to the terminal, and the open took the
+    keyboard. `open-console name=c1` (and through a control center, in a
+    `cmd2agent`): the output of `c1` goes raw (`ESC [ 1 m`, it is a
+    terminal's), not the output of a console `other`, nor what comes after
+    its close; an open answered with a close is not opened later. An
+    `EV_TTY_DATA` whose `content64` is empty, or is not base64, is a WARNING
+    and the output goes on: up to 7.33.0 the first released the borrowed
+    `data` and then the kw that owns it (a use after free: seen with an
+    ASan build of ycommand and jansson), and the second read a NULL gbuffer
+    (SIGSEGV, exit -11 here).
+15. What a peer answers is text. A comment with `ESC ] 0 ; pwned BEL`,
+    `U+009B`, a CR, a tab and a new line is printed with those as `\u001B`,
+    `\u0007`, `\u009B` and `\u000D`, the tab and the new line as they are;
+    so the comment of an error, the header and the cell of a table, and the
+    description of a command listed by TAB. A json answer has DEL and
+    `U+009B` as `\u007F` and `\u009B`, parses to the same value, and keeps
+    its `año`. An answer that is a string goes as the peer wrote it to a pipe
+    (`-c`), and as text in the pty.
+16. The history file, `0644` as a ycommand up to 7.33.0 left it, is `0600`
+    after the next command; `user_passw=hunter2 kc_admin_client_secret=s3cr3t`
+    is saved as `user_passw=******** kc_admin_client_secret=********`, the
+    rest of the line kept; `name=password hunter3` is cut after `password`,
+    as before; and a link left under its name is not written through.
+17. `-j <jwt> --user_passw=<password>`: the peer gets the jwt in the
+    identity card, and reads the `/proc/<pid>/cmdline` of ycommand while its
+    command runs: neither is there (`x` in their place). `--jwt-env=MY_JWT`: the peer gets the jwt of
+    the variable, which is in no argument and no longer in
+    `/proc/<pid>/environ`; with the variable not set, or with `-j` too,
+    ycommand says so and sends nothing.
+
 Mutants killed: no undo of a request refused after "Command sent to 1
 nodes" (10), the command ended before the file was written (9), the peer's
 base64 read with the ERROR decoder (11), no `O_NOFOLLOW` (7, 9, 12), the

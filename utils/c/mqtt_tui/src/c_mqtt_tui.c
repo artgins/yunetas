@@ -94,6 +94,7 @@ PRIVATE int create_mqtt_connector(hgobj gobj);
 PRIVATE int do_command(hgobj gobj, const char *command);
 PRIVATE int clear_input_line(hgobj gobj);
 PRIVATE char *get_history_file(char *bf, int bfsize);
+PRIVATE void print_broker_json(json_t *jn);
 PRIVATE int do_authenticate_task(hgobj gobj);
 
 /***************************************************************************
@@ -1339,6 +1340,53 @@ PRIVATE int ac_on_token(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  Print what the broker sent (a message with its payload, an ack), as
+ *  json. A json dump writes the C0 controls as \u00XX, and leaves as they
+ *  are DEL and the C1 controls U+0080..U+009F (0xC2 0x80..0x9F in UTF-8),
+ *  which a terminal can take as ESC + a letter (xterm: U+009B is ESC [,
+ *  U+009D is ESC ]): a payload published by anybody moved the cursor,
+ *  wrote the title or hid text of the operator's terminal. They are
+ *  written as their \u00XX too: the same json, and the rest of the text
+ *  (an accent, any other character) as it is.
+ ***************************************************************************/
+PRIVATE void print_broker_json(json_t *jn)
+{
+    char *text = json_dumps(jn, JSON_INDENT(4)|JSON_ENCODE_ANY);
+    if(!text) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "json_dumps() FAILED",
+            NULL
+        );
+        return;
+    }
+    const unsigned char *start = (const unsigned char *)text;
+    const unsigned char *p = start;
+    while(*p) {
+        unsigned control = 0;
+        int bytes = 0;
+        if(*p == 0x7F) {
+            control = *p;
+            bytes = 1;
+        } else if(*p == 0xC2 && p[1] >= 0x80 && p[1] <= 0x9F) {
+            control = p[1];
+            bytes = 2;
+        }
+        if(bytes) {
+            fwrite(start, 1, (size_t)(p - start), stdout);
+            printf("\\u%04X", control);
+            p += bytes;
+            start = p;
+        } else {
+            p++;
+        }
+    }
+    fwrite(start, 1, (size_t)(p - start), stdout);
+    gbmem_free(text);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -1351,7 +1399,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
         if(json_size(kw)) {
             kw_delete_metadata_keys(kw);
-            json_dumpf(kw, stdout, JSON_INDENT(4)|JSON_ENCODE_ANY);
+            print_broker_json(kw);
             printf("\n");
         }
     }
@@ -1476,7 +1524,7 @@ PRIVATE int ac_mqtt_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         }
         json_object_set_new(kw, "payload (gbuffer content)", data);
     }
-    json_dumpf(kw, stdout, JSON_INDENT(4)|JSON_ENCODE_ANY);
+    print_broker_json(kw);
 
     clear_input_line(gobj);
 
@@ -1491,7 +1539,7 @@ PRIVATE int ac_mqtt_puback(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 {
     kw_delete_metadata_keys(kw);
     printf("Publish ack\n");
-    json_dumpf(kw, stdout, JSON_INDENT(4)|JSON_ENCODE_ANY);
+    print_broker_json(kw);
     clear_input_line(gobj);
 
     KW_DECREF(kw)
@@ -1505,7 +1553,7 @@ PRIVATE int ac_mqtt_suback(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
 {
     kw_delete_metadata_keys(kw);
     printf("Subscribe ack\n");
-    json_dumpf(kw, stdout, JSON_INDENT(4)|JSON_ENCODE_ANY);
+    print_broker_json(kw);
     clear_input_line(gobj);
 
     KW_DECREF(kw)
@@ -1519,7 +1567,7 @@ PRIVATE int ac_mqtt_unsuback(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
 {
     kw_delete_metadata_keys(kw);
     printf("Unsubscribe ack\n");
-    json_dumpf(kw, stdout, JSON_INDENT(4)|JSON_ENCODE_ANY);
+    print_broker_json(kw);
     clear_input_line(gobj);
 
     KW_DECREF(kw)

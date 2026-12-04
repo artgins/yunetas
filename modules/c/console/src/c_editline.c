@@ -118,6 +118,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <pty.h>
 
 #include "help_ncurses.h"
@@ -192,6 +193,7 @@ typedef struct _PRIVATE_DATA {
     PANEL *panel;   // panel handler
 
     const char *history_file;
+    BOOL history_save_failed;   /* the ERROR of a history that cannot be saved was logged */
     int history_max_len;
     int history_len;
     char **history;
@@ -1720,31 +1722,87 @@ PRIVATE int linenoiseHistorySetMaxLen(PRIVATE_DATA *l, int len)
 }
 
 /***************************************************************************
+ *  A line of the history as it is kept: the value of every parameter with
+ *  a secret's name, a JWT and a "Bearer x" masked by the kernel's
+ *  mask_secrets_inline() (password=x, user_passw=x, token=x,
+ *  kc_admin_client_secret=x...; the rest of the line stays). And, as up to
+ *  7.33.0, a line that names a password and still shows what follows (a
+ *  secret given by position, with no name of its own) is cut after that
+ *  word. What it cannot know: a secret given by position to a command
+ *  whose name says nothing (the table of the command is the remote
+ *  yuno's).
+ *  Returns a gbmem string to replace the line, or NULL: nothing to mask.
+ ***************************************************************************/
+PRIVATE char *history_line_masked(const char *line)
+{
+    char *masked = mask_secrets_inline(line);
+    const char *text = masked? masked : line;
+
+    const char *p = strstr(text, "password");
+    size_t word = strlen("password");
+    if(!p) {
+        p = strstr(text, "passw");
+        word = strlen("passw");
+    }
+    if(p && p[word] && !strstr(p + word, "********")) {
+        if(!masked) {
+            masked = gbmem_strdup(line);
+            if(!masked) {
+                return NULL;    // Error already logged
+            }
+            p = masked + (p - line);
+        }
+        masked[(p - masked) + word] = 0;
+    }
+    return masked;
+}
+
+/***************************************************************************
  *  Save the history in the specified file. On success 0 is returned
  *  otherwise -1 is returned.
+ *  The file is the operator's alone (0600, an older one is set so), and a
+ *  link left under its name is not followed: the lines are the commands
+ *  typed, and a secret that history_line_masked() does not know stays in
+ *  them. Up to 7.33.0 it was created with the mode of the umask (0644).
+ *  A line is masked in the history in memory too: what is saved is what
+ *  the next session loads.
  ***************************************************************************/
 PRIVATE int linenoiseHistorySave(PRIVATE_DATA *l, const char *filename)
 {
-    FILE *fp = fopen(filename, "w");
-
-    if (fp == NULL)
+    FILE *fp = NULL;
+    int fd = open(filename, O_WRONLY|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0600);
+    if(fd >= 0) {
+        if(fchmod(fd, 0600) == 0 && ftruncate(fd, 0) == 0) {
+            fp = fdopen(fd, "w");
+        }
+    }
+    if(fp == NULL) {
+        if(!l->history_save_failed) {
+            l->history_save_failed = TRUE;  // said once, and again after a save that works
+            gobj_log_error(l->gobj_self, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot save the command history",
+                "path",         "%s", filename,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+        if(fd >= 0) {
+            close(fd);
+        }
         return -1;
+    }
+    l->history_save_failed = FALSE;
+
     for (int i = 0; i < l->history_len; i++) {
         if(!empty_string(l->history[i])) {
-            #define PASSW "password"
-            char *p = strstr(l->history[i], PASSW);
-            if(p) {
-                p += strlen(PASSW);
-                *p = 0;
-            } else {
-                #define PASSW2 "passw"
-                p = strstr(l->history[i], PASSW2);
-                if(p) {
-                    p += strlen(PASSW2);
-                    *p = 0;
-                }
+            char *masked = history_line_masked(l->history[i]);
+            if(masked) {
+                gbmem_free(l->history[i]);
+                l->history[i] = masked;
             }
-
             fprintf(fp, "%s\n", l->history[i]);
         }
     }

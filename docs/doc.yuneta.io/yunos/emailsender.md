@@ -43,6 +43,8 @@ external JSON. Inspect it at runtime with
 | `timeout_response` | `30000` | ms the server has to answer each command |
 | `timeout_inactivity` | `30000` | ms of silence after which the idle SMTP connection is closed. The next email opens it again |
 | `disable_alarm_emails` | `false` | Drop "ALERT Queuing" alarm emails |
+| `attachments_dir` | `""` | Directory the `attachment` of an email must be in, or below it. Empty: any file the yuno can read. See [Attachments](#emailsender-attachments) |
+| `auth_requires_tls` | `false` | `true`: the credentials are sent only over TLS (`smtps://`). See [Credentials and TLS](#emailsender-auth-tls) |
 | `tranger_path` / `tranger_database` | | TimeRanger2 store location |
 | `topic_emails_queue` | `emails_queue` | Pending-queue topic |
 | `topic_emails_failed` | `emails_failed` | Dead-letter topic |
@@ -79,7 +81,7 @@ to any logic in the current code. Setting them has no effect.
 
 | Command | Parameters | Description |
 |---------|------------|-------------|
-| `send-email` | `to`, `subject`, `body`, `reply-to`, `attachment`, `inline_file_id`, `is_html` | Enqueue an email. `to`/`cc`/`bcc` accept comma- **or** semicolon-separated lists. Recipients are deduplicated. |
+| `send-email` | `to`, `subject`, `body`, `reply-to`, `attachment`, `inline_file_id`, `is_html` | Enqueue an email. `to`/`cc`/`bcc` accept comma- **or** semicolon-separated lists. Recipients are deduplicated. An `attachment` that cannot be read, or is not in `attachments_dir`, is refused: the command answers `-1` and queues nothing (up to 7.33.0 it queued the email without the attachment and answered `0`). |
 | `list-queues` | — | Dump the messages in `emails_queue` and `emails_failed` with totals. Works while paused (queues are opened temporarily). |
 | `remove-emails-failed` | — | Purge the `emails_failed` dead-letter queue. Works while paused. |
 | `skip-email` | — | Move the email at the head of `emails_queue` (the one being tried, which every other waits behind) to `emails_failed` at once, with a WARNING. It answers with its `to` and `subject`. Works while paused, and while the email is in its mail transaction: the SMTP session is stopped and the next email goes on a new connection. Example: `ycommand -c 'command-yuno id=<id> service=emailsender command=skip-email'` |
@@ -98,6 +100,73 @@ open.
 
 Other yunos send mail by publishing `EV_SEND_EMAIL` to the `emailsender`
 service (for example `logcenter`'s summary report).
+
+(emailsender-attachments)=
+### Attachments
+
+`attachment` is a path of the host where the `emailsender` runs. The yuno
+reads that file and sends it to the recipients of the same email. So whoever
+may send `EV_SEND_EMAIL` or `send-email` to the service (any peer that
+`C_AUTHZ` lets into it) can ask for any file that the user `yuneta` can
+read, and choose who gets it. No yuno of the SDK sends an attachment.
+
+Two rules, checked when the email is sent (the queue is persistent, so a
+check at the time it was queued is not enough):
+
+- The attachment must be a **regular file**, always. The file is opened
+  without blocking. A FIFO, a device or a directory is refused with a WARNING
+  (*"attachment is not a regular file, refused"*) and the email goes to
+  `emails_failed`. Up to 7.33.0 a FIFO with no writer held the yuno for ever.
+- With `attachments_dir` set, the file must be **in that directory or below
+  it**. Both paths are resolved first, so a symlink or a `..` that leads
+  outside is outside. Any other path is refused with a WARNING (*"attachment
+  not in attachments_dir, refused"*) and the email goes to `emails_failed`.
+
+`attachments_dir` is empty by default, and then any path goes, as up to
+7.33.0: **the yuno sends any file it can read until you set it.** Set it in
+the `kw` of the service, in the batch config of the yuno:
+
+```json
+"kw": {
+    "attachments_dir": "/yuneta/store/emailsender/attachments"
+}
+```
+
+```bash
+ycommand -c 'command-yuno id=<id> service=emailsender command=send-email to=me@example.com subject=report body=attached attachment=/yuneta/store/emailsender/attachments/report.pdf'
+# -> "Email enqueue to 'me@example.com'."
+ycommand -c 'command-yuno id=<id> service=emailsender command=send-email to=me@example.com subject=x body=x attachment=/etc/passwd'
+# -> result -1: "Attachment refused, email NOT queued: it is not in attachments_dir."
+```
+
+(emailsender-auth-tls)=
+### Credentials and TLS
+
+`AUTH PLAIN` is the password in base64. The transport comes from the scheme
+of `url`: `smtps://` is TLS from the first byte, and `tcp://` (or `smtp://`,
+which C_TCP takes as plain TCP) has no TLS. STARTTLS is not implemented.
+
+- By default the credentials are sent over the transport that the url gives,
+  as up to 7.33.0. When that transport has no TLS and the server is another
+  host, the session logs one WARNING at each start (*"SMTP credentials sent
+  WITHOUT TLS to another host: use a smtps:// url"*). A server in this host
+  (`tcp://127.0.0.1:25`, a local relay) gets no WARNING: nothing leaves the
+  machine.
+- With `auth_requires_tls` the session sends no credentials over a transport
+  without TLS, whatever the host. It logs an ERROR (*"SMTP credentials NOT
+  sent: the transport has no TLS and auth_requires_tls is set"*) and ends
+  the session as a failure of the handshake: the emails wait in their queue,
+  no retry is spent, and the next connection is paced.
+
+```json
+"kw": {
+    "auth_requires_tls": true
+}
+```
+
+**Until `auth_requires_tls` is set, a url without TLS sends the password in
+clear.** It is not the default because a deployment that relays through a
+mail server of its own network with `tcp://` would stop sending.
 
 ## Delivery semantics
 

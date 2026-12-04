@@ -116,6 +116,7 @@ SDATA (DTP_LIST,        "connect_max_gaps", SDF_RD,             "[]",       "ms 
 SDATA (DTP_BOOLEAN,     "die_on_delivery",  SDF_RD,             "1",        "End the yuno die_delay ms after a message is delivered"),
 SDATA (DTP_INTEGER,     "die_delay",        SDF_RD,             "1000",     "ms from the delivery to the end of the yuno"),
 SDATA (DTP_INTEGER,     "idle_close_after", SDF_RD,             "0",        "ms after a delivery to end the idle session with a 421. 0: never"),
+SDATA (DTP_STRING,      "data_must_hold",   SDF_RD,             "",         "A line every message delivered must hold; one without it is an ERROR. Empty: no check"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,          "subscriber of output-events. Not a child gobj."),
 SDATA_END()
 };
@@ -139,6 +140,7 @@ typedef struct _PRIVATE_DATA {
     BOOL idle_close_pending;
     uint64_t die_at;            /* msectimer of the end of the yuno, with an idle close before it */
     BOOL in_data;
+    BOOL data_line_seen;        // the message in DATA holds the line of data_must_hold
     size_t auth_count;
     size_t rcpt_count;
     size_t ehlo_count;
@@ -365,8 +367,22 @@ PRIVATE int process_line(hgobj gobj, const char *line)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(priv->in_data) {
+        const char *must_hold = gobj_read_str_attr(gobj, "data_must_hold");
+        if(!empty_string(must_hold) && strcmp(line, must_hold) == 0) {
+            priv->data_line_seen = TRUE;
+        }
         if(strcmp(line, ".") == 0) {
             priv->in_data = FALSE;
+            if(!empty_string(must_hold) && !priv->data_line_seen) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "Fake smtp: message without the line of data_must_hold",
+                    "line",         "%s", must_hold,
+                    NULL
+                );
+            }
+            priv->data_line_seen = FALSE;
 
             if(priv->data_not_before && !test_msectimer(priv->data_not_before)) {
                 gobj_log_error(gobj, 0,

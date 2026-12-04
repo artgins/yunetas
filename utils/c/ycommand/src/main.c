@@ -43,6 +43,7 @@ struct arguments
     char *user_id;
     char *user_passw;
     char *jwt;
+    char *jwt_env;
     char *editor;
 
     int ssl_use_system_ca;
@@ -168,7 +169,8 @@ static struct argp_option options[] = {
 {"client-id",       'Z',    "CLIENT_ID",0,      "OAuth2 client_id (Keycloak/Auth0/Azure AD/...)", 20},
 {"user_id",         'x',    "USER_ID",  0,      "OAuth2 User Id (to get now a jwt)", 20},
 {"user_passw",      'X',    "USER_PASSW",0,     "OAuth2 User Password (to get now a jwt)", 20},
-{"jwt",             'j',    "JWT",      0,      "Jwt (previously got it)", 21},
+{"jwt",             'j',    "JWT",      0,      "Jwt (previously got it). Every local user reads the command line of a process (`ps`) until ycommand has parsed it: prefer --jwt-env", 21},
+{"jwt-env",         0x805,  "VARIABLE", 0,      "Name of the environment variable that holds the jwt (previously got it), e.g. --jwt-env=YUNETA_OAUTH_JWT. Only this user reads the environment of a process", 21},
 
 {0,                 0,      0,          0,      "Connection keys", 30},
 {"url",             'u',    "URL",      0,      "Url to connect (default 'ws://127.0.0.1:1991').", 30},
@@ -232,6 +234,9 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
         break;
     case 'j':
         arguments->jwt = arg;
+        break;
+    case 0x805:
+        arguments->jwt_env = arg;
         break;
     case 'e':
         arguments->editor = arg;
@@ -408,6 +413,7 @@ int main(int argc, char *argv[])
     arguments.user_id = "";
     arguments.user_passw = "";
     arguments.jwt = "";
+    arguments.jwt_env = "";
     arguments.editor = "vim";
     arguments.ssl_use_system_ca = 1;
     arguments.ssl_trusted_certificate = "";
@@ -428,6 +434,36 @@ int main(int argc, char *argv[])
      *  Parse arguments
      */
     argp_parse (&argp, argc, argv, 0, 0, &arguments);
+
+    /*
+     *  --jwt-env: the jwt comes in the environment variable named, which
+     *  only this user can read (/proc/<pid>/environ), and not in the
+     *  arguments, which every local user can (/proc/<pid>/cmdline). It is
+     *  taken out of the environment at once: not left in environ, nor
+     *  inherited by the editor. A variable asked for and not set is an
+     *  error: ycommand does not go on without the jwt it was told to use.
+     */
+    char *jwt_of_env = NULL;    // libc: gbmem is not set up yet
+    if(*arguments.jwt_env) {
+        if(*arguments.jwt) {
+            fprintf(stderr, "%s: --jwt and --jwt-env given, only one of them\n", APP_NAME);
+            exit(-1);
+        }
+        char *value = getenv(arguments.jwt_env);
+        if(!value || !*value) {
+            fprintf(stderr, "%s: --jwt-env: the environment variable '%s' is not set, or is empty\n",
+                APP_NAME, arguments.jwt_env);
+            exit(-1);
+        }
+        jwt_of_env = strdup(value);
+        if(!jwt_of_env) {
+            fprintf(stderr, "%s: no memory for the jwt\n", APP_NAME);
+            exit(-1);
+        }
+        memset(value, 0, strlen(value));
+        unsetenv(arguments.jwt_env);
+        arguments.jwt = jwt_of_env;
+    }
 
     /*
      *  If -c/--command was not given but positional arguments were,
@@ -516,6 +552,20 @@ int main(int argc, char *argv[])
         free(param1_);
         argvs[idx++] = param;
     }
+
+    /*
+     *  A jwt or a password given as an argument (-j, -X) is on the command
+     *  line of this process, which every local user reads while it runs
+     *  (`ps`, /proc/<pid>/cmdline): written over from here on. They were
+     *  readable until now: --jwt-env gives the jwt with no such moment.
+     */
+    if(*arguments.jwt) {
+        memset(arguments.jwt, 'x', strlen(arguments.jwt));
+    }
+    if(*arguments.user_passw) {
+        memset(arguments.user_passw, 'x', strlen(arguments.user_passw));
+    }
+    free(jwt_of_env);
 
     if(arguments.print) {
         argvs[idx++] = "-P";

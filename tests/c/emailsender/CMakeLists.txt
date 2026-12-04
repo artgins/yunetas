@@ -92,6 +92,8 @@ SET(SRCS
     skip_in_flight
     skip_no_credentials
     queued_gbuffer_key
+    attachments
+    auth_requires_tls
 )
 
 ##############################################

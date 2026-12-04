@@ -1319,6 +1319,301 @@
       written (before: a write to NULL). It takes a `realloc()` of a few KB
       that fails, so a process already out of memory. Tests:
       `glogger_utf8/test_glogger_utf8` (`--wrap=realloc`), red before.
+    - **Every build has the stack protector and the fortified libc calls,
+      on every distribution.** The release `.deb` and `.rpm` had neither,
+      in any yuno: nothing in the build asked for them, so a binary had
+      what the compiler of its build machine adds by itself, all of it on
+      Ubuntu (where the SDK is developed, tested and measured) and none of
+      it on Debian and on Rocky Linux (where the packages are built). Read
+      from the packages of 7.33.0: no object of `libyunetas-gobj.a` refers
+      to `__stack_chk_fail` or to a `__*_chk` function, in either; built
+      on Ubuntu, 13 and 33 references.
+      `tools/cmake/project.cmake` now compiles every object of the SDK, of
+      its yunos and of the projects that include it with
+      `-fstack-protector-strong`, and in the optimized build types with
+      `-D_FORTIFY_SOURCE=2` unless the compiler defines it by itself (a
+      `-D` would lower Ubuntu's 3), and links every executable with
+      `-z relro -z now -z noexecstack`. They work in a fully static binary,
+      with gcc and with clang. **A build on Ubuntu does not change; a
+      build on Debian or RHEL does:** a yuno or a project that overflowed
+      a buffer in silence now aborts (*"stack smashing detected"*,
+      *"buffer overflow detected"*). The opt-out is
+      `CONFIG_BUILD_WITHOUT_HARDENING=y` (Kconfig, *Build Configuration*;
+      a `.config` that does not name it builds with them). **Cost**,
+      against the same compiler with none of them, as Debian's is: no
+      figure of nine benchmarks outside its noise (10 alternated rounds,
+      19 figures, changes from -7.9% to +9.0%, every |t| <= 2.0, on a
+      shared virtual machine whose rounds spread 5 to 15%); what that
+      cannot resolve, the instructions executed (callgrind) say: +0.32%
+      `perf_ievent`, +0.39% `perf_tr_treedb`, +0.40%
+      `perf_tr_treedb_read`, +0.52% `perf_timeranger2` (two runs of one
+      binary differ by up to 0.17%). **What stays open:** a fully static
+      yuno is not a position independent executable (it loads at fixed
+      addresses; `-static-pie` needs every archive built `-fPIE`, the
+      external ones too, and no RUNPATH in the binary), and the external
+      libraries, `nginx` and `openresty` are built by `configure-libs.sh`
+      with the flags they had (the release `nginx` has no canary, no
+      fortified call and lazy binding, and on the `.rpm` it is not a
+      PIE). `-fcf-protection` is left out: with
+      `-fstack-clash-protection` it adds 0.9 to 1.4% of instructions, and
+      it protects nothing until every archive of a binary, the external
+      ones included, carries its mark. Not run: the release workflow
+      (Debian 13, Rocky Linux 9), the test suite with gcc as Debian ships
+      it. See
+      [Configure](docs/doc.yuneta.io/installation.md).
+    - **The `yuneta-nginx-probe` jail can be made to ban a legitimate
+      client, and its files now say so and how to exempt your users.**
+      The filter bans by WHAT is asked (`.php`, `/.env`, `/wp-`,
+      `/cgi-bin`), and a page or an email of a third party can make the
+      browser of a user of the node ask for it: three `<img>` and the
+      address of the user (an office, with everybody behind it) is banned
+      for a day. Reproduced with fail2ban 1.0.2 and the shipped filter and
+      jail. The filter is NOT changed: no field of the `access.log` tells
+      that request from a scanner's (the `Referer` and the `User-Agent`
+      are the sender's to choose), and an exemption that a browser can
+      earn, a scanner can earn too. The jail ships disabled, as before;
+      its comment and the docs give the remedy, an `ignoreip` with the
+      addresses the users come from in the `zz-` file that enables it
+      (the `ignoreip` of a jail replaces the one of `[DEFAULT]`), and
+      `fail2ban-client set yuneta-nginx-probe unbanip <address>`. **The
+      hole stays open** on a node whose users come from any address, for
+      as long as the jail is on. `/etc/fail2ban/jail.d/yuneta-nginx.conf`
+      is a conffile: only its comments change, so a node that did not
+      edit it takes the new one without a question. See
+      [The ban function](docs/doc.yuneta.io/installation.md).
+    - **MQTT broker: a `+` of a `subscribe_acl` pattern no longer grants a
+      `#`.** With `enable_acl` on, the filter of a SUBSCRIBE was compared
+      with each pattern of the client's groups by the function that
+      matches a TOPIC with a filter, where a `#` or a `+` asked would be
+      the name of a level: the pattern `room/+` granted `room/#`, and the
+      client got every topic under `room/`, of any depth (reproduced:
+      `room/a/deep` delivered). A pattern now grants a filter only when it
+      covers every topic the filter can match: a `#` asked needs a `#` of
+      the pattern, a `+` asked a `+` or a `#`. A PUBLISH and a will, which
+      have no wildcard, are answered as before. A client sees SUBACK
+      `0x87` (v5) or `0x80` and the WARNING *"Mqtt: Denied SUBSCRIBE
+      (ACL)"* for a filter granted by that error; a persistent session
+      that holds one loses it at the next start of the broker, with the
+      WARNING *"Saved subscription refused now (deny_subscribes or ACL),
+      not restored"*. Only a broker with `enable_acl` on and a pattern
+      that ends in `+` (or in `+/#`, which granted its parent level too)
+      is touched. The ACL is asked at the SUBSCRIBE and at the restore of
+      a session, never at the delivery. Test: `c_mqtt/sub_acl`.
+    - **MQTT broker: a topic level named `@subs` is a level like any
+      other.** A node of the subscription trees kept its subscribers under
+      the key `@subs`, beside the keys of its child levels, which are the
+      levels a client writes. The filter `T/@subs/X` went into the
+      subscribers of `T` and made the client id `X` one of them: with no
+      SUBSCRIBE of its own, and past `deny_subscribes` and the ACL, `X` got
+      every message of `T` (reproduced). `T/@subs/<a subscriber>/qos/z`
+      ended in the integer that holds a QoS: the SUBSCRIBE got no SUBACK
+      and the node made for it was released twice (`get_or_create_node()`
+      released it after `json_object_set_new()` had). The key is now
+      `/subs`, which no level can be, and the second release is gone. The
+      trees live in memory only. **The commands `normal-subs`,
+      `shared-subs` and `flatten-subs` show the key `/subs` where they
+      showed `@subs`.** Test: `c_mqtt/sub_acl`.
+    - **MQTT broker: `deny_subscribes` also refuses its filters as shared
+      subscriptions.** The list was compared with the filter as the client
+      wrote it, so `$share/<any group>/<filter>` got a filter of the list
+      and its messages. A shared subscription is now compared by the
+      filter it subscribes too (SUBACK `0x80`). The comparison stays
+      exact: `deny_subscribes` refuses filters and protects no topic, a
+      wildcard that covers a denied filter is another filter and is
+      granted (`denied/+`, `#`). What separates topics is the ACL
+      (`enable_acl`); the docs said *"topics for which SUBSCRIBE is
+      refused"*. Test: `c_mqtt/sub_acl`.
+    - **`ycommand`: the events of a remote console are taken only for the
+      console it asked to open** (SEC-56 and SEC-57 of the audit). The
+      output of a console (`EV_TTY_DATA`) is written raw on the operator's
+      terminal, and while one is open (`EV_TTY_OPEN`) the keys go to the
+      peer. Both were taken from whatever the peer chose to send: an agent,
+      or a control center relaying one, that was only asked `list-yunos`
+      could write an escape sequence on the terminal (its title, its
+      clipboard with OSC 52, text that hides or forges what the operator
+      reads) or take the keyboard. And `ac_tty_mirror_data` released the
+      borrowed `data` and then the kw that owns it when `content64` was
+      empty (a use after free the peer chose: reproduced with an ASan build
+      of ycommand and jansson, `heap-use-after-free` in `json_decref`), and
+      read a NULL gbuffer when it was not base64 (SIGSEGV). Now the three
+      events are taken only for the name of the `open-console` this
+      ycommand sent (straight to the agent, or in the `cmd2agent` of a
+      `command-agent`): the open for the name asked and not yet opened, the
+      output for the console that is open, the close for either. Any other
+      is ignored, with one WARNING per `open-console`: *"event of a console
+      this ycommand did not open, ignored"* (`event`, `console`, `url`). An
+      empty `content64` is the WARNING *"output of a console without
+      content64, ignored"*, one that is not base64 the kernel's *"base64 of
+      a peer not decodable, refused"*; nothing is released twice. The
+      output of the console that WAS asked still goes raw: it is a
+      terminal's (a shell, an editor), and is trusted as the node is. ycli
+      does not mirror consoles (its three actions are empty).
+    - **`ycommand`: what a peer answers is text, never a control of the
+      terminal** (SEC-57). A comment, the header and the cells of a table,
+      the description of a command listed by TAB and the role and name of
+      the yuno in *"Connected to"* and in the prompt were printed as the
+      peer wrote them. Now every control character in them (C0 but a new
+      line and a tab in a comment, DEL, and the C1 controls
+      `U+0080..U+009F`, which xterm takes as ESC + a letter) is shown as
+      its `\u00XX`: `"comment": "done\u001b]0;x\u0007"` prints
+      `done\u001B]0;x\u0007`. A json answer gets DEL and the C1 controls as
+      `\u00XX` too (json already escapes the C0 ones): the same json for a
+      script that parses it. **What a script sees differently:** a comment,
+      or a cell, that held a control character (none of the SDK's does).
+      An answer that is a string (`data`) is escaped only when stdout is a
+      terminal: to a pipe or a file it goes as the peer wrote it. ycli
+      prints through ncurses, which shows a control character as `^X` or
+      `~X` and sends none to the terminal (checked with its
+      `libncursesw.a`): not changed.
+    - **The command history of `ycommand`, `ycli` and `mqtt_tui` is the
+      operator's alone, and a secret with a name is not saved in it**
+      (SEC-58, `C_EDITLINE`). `~/.yuneta/history*.txt` was created with the
+      mode of the umask (`0644`: every local user read the commands typed),
+      and the only masking was to cut a line after `password` or `passw`,
+      so `kc_admin_client_secret=x`, `token=x`, `jwt=x` and a JWT were
+      saved in clear. Now the file is `0600` (an older one is set so at the
+      next command), is not written through a link left under its name,
+      and a line is kept, in the file and in memory, as
+      `mask_secrets_inline()` shows it in a log: `user_passw=hunter2
+      realm=r` is `user_passw=******** realm=r` (before: `user_passw`, the
+      rest lost). The old cut stays for a line that names a password and
+      gives it with no name. Not covered: a secret given by position to a
+      command whose name says nothing (`set-user-pwd bob hunter2`); the
+      table of the command is the remote yuno's. A history that cannot be
+      saved is one ERROR *"Cannot save the command history"* (before:
+      nothing). `~/.yuneta` itself is not touched.
+    - **`mqtt_tui`: the C1 control characters of what the broker sends are
+      printed escaped** (SEC-59). A message and each ack are printed as
+      json, which leaves DEL and `U+0080..U+009F` as they are; a payload
+      `{"a": "\u009b2J"}`, published by any client, cleared the screen of an
+      xterm that watched the topic. They are printed as their `\u00XX` now
+      (the same json), and any other character as it came (an accent is
+      not escaped). Test: `test_mqtt_tui_broker_text`, new.
+    - **`ycommand --jwt-env=<VARIABLE>`: the token off the command line**
+      (SEC-66). `-j <jwt>` puts the OAuth2 access token in the arguments of
+      the process, which every local user reads (`ps`,
+      `/proc/<pid>/cmdline`); the `yunetas` CLI and the agent tools run
+      every ycommand of a remote node that way. `--jwt-env` takes the jwt
+      from the environment variable named (only the owner of a process
+      reads its environment), removes it from ycommand's own environment at
+      once, and is an error when the variable is not set or `-j` is given
+      too:
+
+      ```
+      export YUNETA_OAUTH_JWT="$JWT"
+      ycommand -u wss://host:1993 --jwt-env YUNETA_OAUTH_JWT -c 'list-yunos'
+      ```
+
+      `-j` and `-X` work as before, and ycommand now writes `x` over their
+      value on its command line once it has read it: a shorter exposure,
+      not a closed one. The `yunetas` CLI uses `--jwt-env` from its 1.1.2,
+      when the ycommand it finds takes it. `mqtt_tui`, `ybatch`, `ystats`
+      and `ytests` still take a jwt and a password as arguments only.
+      Tests (SEC-56, 57, 58, 66): `test_c_ycommand_request_answers`
+      (scenarios 14 to 17), red with the previous binary (24 failed checks,
+      one of them the SIGSEGV).
+    - **`emailsender`: the attachment of an email is a regular file, and
+      can be kept to one directory (`attachments_dir`, opt-in).**
+      `attachment` is a path of the host of the yuno that comes with the
+      email (`EV_SEND_EMAIL`, a public event of the service, or
+      `send-email`), and the file is read and sent to the recipients that
+      the same email names: whoever `C_AUTHZ` lets into the service read any
+      file of the user `yuneta` that way. (1) Enforced: the file is opened
+      without blocking and must be a regular file; another one is a WARNING
+      (*"attachment is not a regular file, refused"*) and the email goes to
+      the failed queue. Up to 7.33.0 it was an `fopen()`: a FIFO with no
+      writer held the yuno for ever (reproduced: `fifo_open`, and SIGTERM
+      does not end it). (2) Opt-in: with the new attribute `attachments_dir`
+      the file must be in that directory or below it, both resolved
+      (`realpath()`: a symlink or a `..` that leads outside is outside);
+      checked when the email is SENT, because the queue is persistent.
+      Refused: a WARNING (*"attachment not in attachments_dir, refused"*)
+      and the failed queue. It is empty by default, any path as before, so
+      **the hole stays open until a deployment sets it**; no yuno of the
+      SDK sends an attachment (`webstats` does not, on purpose). (3)
+      `send-email` answers `-1` (*"Attachment refused, email NOT queued"*)
+      for an attachment it cannot read or that is not in the directory. Up
+      to 7.33.0 it queued the email WITHOUT the attachment and answered 0: a
+      script that names a file that is not there now gets the error instead
+      of an email without it. Test: `emailsender/attachments`, new, red
+      before (it hangs).
+    - **`emailsender`: `auth_requires_tls` (opt-in) keeps the credentials
+      off a transport without TLS, and without it they are said.**
+      `C_SMTP_SESSION` sends `AUTH PLAIN`, the password in base64, over
+      whatever the scheme of the url gives: `tcp://` (or `smtp://`) has no
+      TLS, and STARTTLS is not implemented. With the new attribute
+      `auth_requires_tls` (of `C_EMAILSENDER`, handed to its session) the
+      session sends no credentials over such a transport: one ERROR
+      (*"SMTP credentials NOT sent: the transport has no TLS and
+      auth_requires_tls is set"*) and the session ends as a failure of the
+      handshake (emails wait, no retry spent, the next connection paced).
+      Checked where the credentials are sent, on the `use_ssl` of the
+      connection in hand, not on the text of the url. The default is
+      `false`, as before, because a deployment that relays through a mail
+      server of its own with `tcp://` would stop sending: **the hole stays
+      open until it is set**. Without it there is now one WARNING at each
+      start of the session (*"SMTP credentials sent WITHOUT TLS to another
+      host"*) when the server is not this host (the two ends of the
+      connection have different addresses); a relay on `127.0.0.1` gets
+      none. Test: `emailsender/auth_requires_tls`, new, red before; the
+      other 48 tests of the directory send their credentials over
+      `tcp://127.0.0.1` and log nothing new.
+    - **`logcenter`: the summary can be bounded (`max_summary_keys`,
+      opt-in), and a `Queue` record without `queue_size` restarts
+      nothing.** The records come from any process that reaches the UDP
+      port. (1) The summary took one entry per msgset, msg and detail that
+      the records named, with no bound: a sender of a new `msg` per record
+      grew it until the memory of the yuno ended (with
+      `send_summary_disabled` nothing empties it). With the new attribute
+      `max_summary_keys` the summary takes that many entries between two
+      resets; a record with a new name is counted under `(others)` where
+      its own entry would be, with ONE WARNING (*"Summary full"*) until the
+      counters are reset. Records of the entries it has are counted as
+      always, and every record is still filed. Default 0, no bound, as
+      before: **open until it is set**. (2) Enforced: with
+      `restart_on_alarm`, a record of the msgset `Queue` with no
+      `queue_size` (or one that is no number) counted as 10000, the lowest
+      `queue_restart_limit` the command takes, so with that limit every
+      record of the msgset ran `restart_yuneta_command`: the INFO *"Queue
+      opened: the gate accepts messages"* of any `C_QIOGATE` that starts
+      too. It now restarts nothing, as the docs said (*"when a record
+      carries a `queue_size`"*). Not changed: a record WITH a `queue_size`
+      still restarts the node, from any sender that reaches the port, once
+      per `timeout_restart_yuneta`; the records are not authenticated, so
+      `url` stays on the loopback where `restart_on_alarm` is set. Test:
+      `test_logcenter_summary_bound`, new, red before.
+    - **`controlcenter`: four more drops of what an agent sends are capped
+      warnings.** An agent in session writes the route and the marks of
+      what it sends, and sends as many frames as it likes. Four drops were
+      one WARNING per frame: an answer for no requester, an answer for a
+      channel that holds another connection now, the answer of a step of a
+      scenario run that is over, and one not from the agent of the step.
+      They are now capped like the other five (`drops_warning_window`: the
+      one that opens a window is said, with `dropped`; the rest are counted
+      and said when the window ends or the control center stops). What is
+      dropped is the same. Not closed: a frame that the kernel refuses
+      before the control center sees it (no `__md_iev__`) is still one
+      WARNING of `C_IEVENT_SRV` each, and the channel of such an agent is
+      not dropped. Tests: cases 4, 5 and 9 of
+      `test_c_controlcenter_scenarios`, red before.
+    - **`controlcenter`: the WARNINGs of agents that are not authenticated
+      are bounded (`max_knock_warnings`, 256 per
+      `knocking_warning_period`).** The listener of the agents takes any
+      self-signed certificate, so anyone who reaches the port knocks. A
+      uuid that knocks again is paced since 7.31.10, but a NEW uuid at each
+      connection was one WARNING *"A node knocking"* each, and a card that
+      is not valid one *"Agent not authenticated: its identity card is not
+      valid"* each, with no bound. Both now share one budget: at most
+      `max_knock_warnings` (new attribute, 256) in a period (600 s when
+      `knocking_warning_period` is 0); the rest are counted, with ONE
+      WARNING when the first is held (*"Too many agents not
+      authenticated"*) and one with the count (`not_said`) when the next
+      period starts. Only the WARNING is held: the knocking table,
+      `list-nodes`, the evictions and the answer to the agent are the
+      same. A batch of more than 256 new boxes in ten minutes gets 256
+      WARNINGs and a count (`list-nodes` holds 256 of them too); `0` takes
+      the bound away. Test: case 25b of `test_c_controlcenter_scenarios`,
+      new, red before.
 
 ## v7.33.0 (2026-12-03)
 

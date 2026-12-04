@@ -170,6 +170,7 @@ after it logged an ERROR with a stack.
 | `max_evicted_knocks` | `1024` | The uuids evicted from a full knocking table, kept in memory with the key that each one knocked with. If such a uuid knocks again with another key, the uuid has two keys: the control center does not keep the knock (a WARNING, *"A uuid evicted from the knocking table has two keys under it"*), and an open enrollment refuses both keys. When the table is full, a new eviction overwrites the oldest uuid. That is a flood: an open enrollment closes, and no enrollment opens for `mark_evicted_quarantine` seconds (a WARNING, *"The tombstones of evicted knocks are full"*). `0`: none kept, and every eviction closes the enrollment so. |
 | `mark_evicted_quarantine` | `3600` | Seconds no enrollment opens after a flood of knocks evicted what keeps an enrollment from taking a uuid (a uuid of two keys, or a live tombstone overwritten). The open enrollment closes. `0`: it closes, and a new one can open at once. Each cause gives one WARNING in a window of this length, or of `knocking_warning_period` when that is longer. |
 | `knocking_warning_period` | `600` | Seconds between the WARNINGs *"A node knocking"* of a node that goes on knocking (7.31.10+). `0`: only the first. Not one per knock: anyone who reaches the port can knock. The same pace applies to the WARNING of a refused node, and to the refusals of an enrollment. |
+| `max_knock_warnings` | `256` | WARNINGs of agents that are not authenticated (a uuid that enters the knocking table, an identity card that is not valid) said in one `knocking_warning_period` (600 s when that is `0`). The rest are counted: one WARNING *"Too many agents not authenticated"* when the first is held, and one with `not_said` when the next period starts. `0`: no bound, as up to 7.33.0. Only the WARNING is held: the knock is in the table and in `list-nodes` all the same. Anyone who reaches the port makes a new uuid at each connection, and up to 7.33.0 each one was a WARNING. Example: `"max_knock_warnings": 64` |
 
 The three are read-only at run time: set them in the `kw` of the
 `controlcenter` service in its realm config, and restart it. For example, once
@@ -1183,7 +1184,11 @@ yuno stats for a web client that is gone, dropped (the agent's watch expires)  d
 ```
 
 Each capped warning (this one, the PTY of a client that is gone, PTY output
-routed to nobody, agent events sent by a web client) says what it counted when
+routed to nobody, agent events sent by a web client, an answer routed to no
+requester or to a channel that holds another connection now, and the answer
+of a step of a scenario run that is over or that does not come from the agent
+of the step: up to 7.33.0 these last four were one WARNING per frame, and an
+agent in session sends as many frames as it likes) says what it counted when
 it speaks next. So the count left since the last one is said when its window
 ends, or when the control center stops, with `when`:
 
