@@ -132,6 +132,21 @@ an ERROR for each json -- with max_refcount=1 that was every node of a treedb;
 by default it looks only for corrupted jsons. Every answer names the yuno
 first (-403 included).
 
+A column flagged 'hidden' is never answered. The tranger of a treedb is a
+service too (tranger_authz of C_AUTHZ, tranger_<treedb> of C_TREEDB), and
+its topics are the treedb's nodes as they are stored: the `credentials` of a
+user, which the treedb answers null to who has no `update` there. So every
+record that leaves this gclass -- the data of open-list and get-list-data,
+a page of get-page, the record of EV_TRANGER_RECORD_ADDED -- has the columns
+its topic flags 'hidden' as null (treedb_mask_hidden_cols(): the columns are
+the topic's, with or without a treedb open on the tranger), and print-tranger
+answers them null in every node of a treedb it shows
+(treedb_view_tranger_json()). To every caller, a C one too: C code reads the
+store with the tranger. `fields` picks from the masked record. Up to 7.33.0
+`read` here read them whole. print-tranger knows a node by its __md_treedb__:
+a message of a msg2db, or a record other code keeps in the tranger json, is
+shown as stored (no msg2db schema flags a column 'hidden').
+
 
  *          Copyright (c) 2020 Niyamaka.
  *          Copyright (c) 2024-2026, ArtGins.
@@ -152,6 +167,7 @@ first (-403 included).
 #include <helpers.h>
 #include <command_parser.h>
 #include <timeranger2.h>
+#include <tr_treedb.h>
 
 #include "msg_ievent.h"
 #include "c_yuno.h"
@@ -370,6 +386,7 @@ PRIVATE const char *refuse_peer_record(
     json_int_t __t__
 );
 PRIVATE BOOL refuse_peer_key(hgobj gobj, BOOL peer, const char *topic_name, const char *key);
+PRIVATE int mask_hidden_cols_of_page(hgobj gobj, const char *topic_name, json_t *page);
 PRIVATE BOOL path_is_not_a_directory(const char *path);
 PRIVATE void oneshot_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
@@ -1283,6 +1300,32 @@ PRIVATE const char *refuse_peer_record(
         NULL
     );
     return why;
+}
+
+/***************************************************************************
+ *  The records of a page of `topic_name` ({total_rows, pages, data}), each
+ *  with the columns its topic flags 'hidden' as null: they come from the
+ *  disk as they were written (treedb_mask_hidden_cols()). -1 when a record
+ *  could not be masked: the page is not to be answered.
+ ***************************************************************************/
+PRIVATE int mask_hidden_cols_of_page(hgobj gobj, const char *topic_name, json_t *page)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *data = json_object_get(page, "data");
+    size_t idx; json_t *record;
+    json_array_foreach(data, idx, record) {
+        json_t *shown = treedb_mask_hidden_cols(priv->tranger, topic_name, json_incref(record));
+        if(!shown) {
+            return -1;  // Error already logged
+        }
+        if(shown == record) {
+            json_decref(shown);
+            continue;
+        }
+        json_array_set_new(data, idx, shown);
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -2270,7 +2313,10 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  The tranger json, bounded, its addresses masked: tranger2_view_json()
+ *  The tranger json, bounded, its addresses masked: tranger2_view_json().
+ *  The nodes of the treedbs open on the tranger are in it as they are
+ *  stored: their columns flagged 'hidden' are answered null
+ *  (treedb_view_tranger_json(), as C_NODE's print-tranger).
  ***************************************************************************/
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -2303,7 +2349,9 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  is walked on the tranger itself. A path that is not there is said
      *  by the answer only.
      */
-    json_t *shown = tranger2_view_json(priv->tranger, path, expanded, lists_limit, dicts_limit);
+    json_t *shown = treedb_view_tranger_json(
+        priv->tranger, path, expanded, lists_limit, dicts_limit
+    );
     if(!shown) {
         return msg_iev_build_response(gobj,
             -1,
@@ -5293,6 +5341,11 @@ PRIVATE json_t *cmd_get_page(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             backward
         );
     }
+    if(page && mask_hidden_cols_of_page(
+            gobj, kw_get_str(gobj, jn_ptr, "topic_name", "", 0), page) < 0) {
+        // Error already logged
+        JSON_DECREF(page)
+    }
     if(!page) {
         return msg_iev_build_response(
             gobj,
@@ -5746,6 +5799,17 @@ PRIVATE int load_record_callback(
                 "system_flag", (int)md_record_ex->system_flag,
                 "user_flag", (int)md_record_ex->user_flag
         );
+    } else {
+        /*
+         *  Before `fields`, which reads paths: of a hidden column it picks
+         *  the null. A copy when it masks: an appended record is ONE json
+         *  for every list of the topic, the treedb's among them
+         */
+        jn_record = treedb_mask_hidden_cols(tranger, tranger2_topic_name(topic), jn_record);
+        if(!jn_record) {
+            // Error already logged
+            return -1;
+        }
     }
 
     const char *fields = kw_get_str(gobj, match_cond, "fields", "", 0);
@@ -5818,6 +5882,16 @@ PRIVATE int publish_rt_callback(
     if(!jn_record) {
         /*  content not available for this append — nothing to stream  */
         return 0;
+    }
+
+    /*
+     *  A copy when it masks: the record is ONE json for every list of the
+     *  topic, the treedb's among them
+     */
+    jn_record = treedb_mask_hidden_cols(tranger, tranger2_topic_name(topic), jn_record);
+    if(!jn_record) {
+        // Error already logged
+        return -1;
     }
 
     /*

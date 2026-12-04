@@ -129,21 +129,6 @@ PRIVATE void mask_hidden_cols(
     const char *topic_name,
     json_t *record      // NOT owned
 );
-PRIVATE BOOL is_hidden_col(
-    hgobj gobj,
-    const char *topic_name,
-    const char *col_name
-);
-PRIVATE void mask_hidden_cols_of_view(
-    hgobj gobj,
-    json_t *value,      // NOT owned
-    json_t *view        // NOT owned
-);
-PRIVATE json_t *find_tranger_path(
-    hgobj gobj,
-    const char *path,
-    BOOL *hidden_col
-);
 
 PRIVATE int apply_initial_load(hgobj gobj);
 PRIVATE const char *seed_ref_fault(hgobj gobj, const char *ref, const char *child_topic);
@@ -5776,7 +5761,8 @@ PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  *  The tranger holds the NODES of its treedbs, with their columns flagged
  *  'hidden' (the credentials of a user): they are answered null, as a view
  *  answers them, wherever the walk meets a node, and a path that names one
- *  answers null too. Up to 7.33.0 they came as they are stored.
+ *  answers null too (treedb_view_tranger_json(), as C_TRANGER's). Up to
+ *  7.33.0 they came as they are stored.
  ***************************************************************************/
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -5798,15 +5784,9 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
      *  is walked on the tranger itself. A path that is not there is said
      *  by the answer only.
      */
-    json_t *shown = NULL;
-    BOOL hidden_col = FALSE;
-    json_t *value = find_tranger_path(gobj, path, &hidden_col);
-    if(hidden_col) {
-        shown = json_null();
-    } else if(value) {
-        shown = tranger2_view_json(priv->tranger, path, expanded, lists_limit, dicts_limit);
-        mask_hidden_cols_of_view(gobj, value, shown);
-    }
+    json_t *shown = treedb_view_tranger_json(
+        priv->tranger, path, expanded, lists_limit, dicts_limit
+    );
     if(!shown) {
         return msg_iev_build_response(gobj,
             -1,
@@ -7448,117 +7428,6 @@ PRIVATE void mask_hidden_cols(
         }
     }
     JSON_DECREF(cols)
-}
-
-/***************************************************************************
- *  Is `col_name` a column flagged 'hidden' of `topic_name`?
- ***************************************************************************/
-PRIVATE BOOL is_hidden_col(
-    hgobj gobj,
-    const char *topic_name,
-    const char *col_name
-)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    if(!json_object_get(json_object_get(priv->tranger, "topics"), topic_name)) {
-        return FALSE;
-    }
-    json_t *cols = tranger2_dict_topic_desc_cols(priv->tranger, topic_name);
-    BOOL hidden = kw_has_word(
-        gobj, json_object_get(json_object_get(cols, col_name), "flag"), "hidden", 0
-    );
-    JSON_DECREF(cols)
-    return hidden;
-}
-
-/***************************************************************************
- *  `view` is what tranger2_view_json() answered for `value`, a part of the
- *  tranger: the same keys and items, a container collapsed or cut where the
- *  view stops. Walked together, because only `value` says which dict is a
- *  node (its __md_treedb__ names its topic; in the view it is collapsed):
- *  the hidden columns of each node the view shows are set to null.
- ***************************************************************************/
-PRIVATE void mask_hidden_cols_of_view(
-    hgobj gobj,
-    json_t *value,      // NOT owned
-    json_t *view        // NOT owned
-)
-{
-    if(json_is_object(value) && json_is_object(view)) {
-        const char *topic_name = json_string_value(
-            json_object_get(json_object_get(value, "__md_treedb__"), "topic_name")
-        );
-        if(topic_name) {
-            mask_hidden_cols(gobj, topic_name, view);
-        }
-        const char *key; json_t *jn_view;
-        json_object_foreach(view, key, jn_view) {
-            mask_hidden_cols_of_view(gobj, json_object_get(value, key), jn_view);
-        }
-
-    } else if(json_is_array(value) && json_is_array(view)) {
-        size_t idx; json_t *jn_view;
-        json_array_foreach(view, idx, jn_view) {
-            mask_hidden_cols_of_view(gobj, json_array_get(value, idx), jn_view);
-        }
-    }
-}
-
-/***************************************************************************
- *  What `path` names in the tranger, walked as kw_find_path() walks it (a
- *  segment is a key of a dict or an index of a list), or NULL when it is
- *  not there. A segment that names a hidden column of a node ends the
- *  walk: NULL, with *hidden_col TRUE when the path ends in that column (it
- *  reads as null) and FALSE when it goes on below it (under a null there
- *  is nothing). Nothing is logged. Return is NOT YOURS.
- ***************************************************************************/
-PRIVATE json_t *find_tranger_path(
-    hgobj gobj,
-    const char *path,
-    BOOL *hidden_col
-)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    *hidden_col = FALSE;
-    json_t *jn = priv->tranger;
-    if(empty_string(path)) {
-        return jn;
-    }
-
-    const char *p = path;
-    while(1) {
-        size_t ln = strcspn(p, "`");
-        char *segment = gbmem_strndup(p, ln);
-        if(!segment) {
-            return NULL;    // Error already logged
-        }
-
-        json_t *child = NULL;
-        if(json_is_object(jn)) {
-            child = json_object_get(jn, segment);
-            const char *topic_name = json_string_value(
-                json_object_get(json_object_get(jn, "__md_treedb__"), "topic_name")
-            );
-            if(child && topic_name && is_hidden_col(gobj, topic_name, segment)) {
-                GBMEM_FREE(segment)
-                *hidden_col = (p[ln] == 0)? TRUE : FALSE;
-                return NULL;
-            }
-        } else {
-            child = json_array_get(jn, (size_t)atoi(segment));
-        }
-        GBMEM_FREE(segment)
-        if(p[ln] == 0) {
-            return child;
-        }
-        if(!json_is_object(child) && !json_is_array(child)) {
-            return NULL;
-        }
-        jn = child;
-        p += ln + 1;
-    }
 }
 
 /***************************************************************************
