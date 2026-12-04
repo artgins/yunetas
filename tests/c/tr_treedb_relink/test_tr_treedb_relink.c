@@ -621,7 +621,8 @@ int main(int argc, char *argv[])
     gobj_log_register_handler("testing", 0, capture_log_write, 0);
     gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_INFO, 0);
 
-    int result = do_test();
+    int result = raise_open_files_limit();  // the chain of step 9 opens more than 1024 files
+    result += do_test();
 
     gobj_end();
 
