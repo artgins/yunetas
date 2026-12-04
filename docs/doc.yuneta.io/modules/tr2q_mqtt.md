@@ -49,6 +49,11 @@ typedef struct {            // a queue (fields to read, not to write)
     uint64_t first_rowid;
     BOOL load_failed;       // the last tr2q_load() did not read every pending message
     ...
+    size_t max_queued_messages; // limits of what waits, see tr2q_set_queued_limits()
+    size_t max_queued_bytes;
+    size_t inflight_bytes;  // bytes in the store of the messages in flight
+    size_t queued_bytes;    // bytes in the store of the queued messages
+    BOOL loaded;            // tr2q_load() ran: the two lists hold every pending message
 } tr2_queue_t;
 
 typedef struct {            // a message of the queue
@@ -215,6 +220,135 @@ if(gobj_trace_level(gobj) & MESSAGES2) {
 }
 tr2q_load(trq_in_msgs);
 ```
+
+---
+
+(tr2q_set_queued_limits)=
+## `tr2q_set_queued_limits()`
+
+`tr2q_set_queued_limits()` sets the limits of the messages that WAIT in the
+queue (mosquitto's `max_queued_messages` and `max_queued_bytes`) and saves
+them with the queue, in its `topic_var.json`, so that whoever opens the queue
+later without its owner finds them: [`tr2q_open()`](#tr2q_open) reads them.
+That is how a broker bounds the queue of a session that has no connection
+with the limits of its last connection. The file is written only when the
+limits change; a queue whose topic does not say them has none (`0` and `0`,
+the default of `C_PROT_MQTT2`), and setting those two writes nothing. The queue refuses nothing by itself: the limits are
+asked with [`tr2q_ready_for_queue()`](#tr2q_ready_for_queue).
+
+```C
+int tr2q_set_queued_limits(
+    tr2_queue_t *trq,
+    size_t max_queued_messages,
+    size_t max_queued_bytes
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `trq` | `tr2_queue_t *` | The queue. |
+| `max_queued_messages` | `size_t` | The most messages that wait. `0`: no limit. |
+| `max_queued_bytes` | `size_t` | The most bytes they take in the store (the size of their records). `0`: no limit. |
+
+**Returns** — `0`, or `-1` (logged) when `trq` is `NULL` or the limits could
+not be saved: the queue of this handle has them anyway.
+
+**Example** — `C_PROT_MQTT2`, as a server, at the open of the queue of a
+connection, with its `max_queued_messages` and `max_queued_bytes`:
+
+```C
+tr2q_load(trq_out_msgs);
+tr2q_set_queued_limits(trq_out_msgs, 1000, 50000000);
+```
+
+---
+
+(tr2q_ready_for_queue)=
+## `tr2q_ready_for_queue()`
+
+`tr2q_ready_for_queue()` says whether one more message may wait in the queue
+(mosquitto's `db__ready_for_queue()`). Ask it BEFORE
+[`tr2q_append()`](#tr2q_append), which appends whatever the limits say.
+
+What waits depends on the queue:
+
+- **loaded** ([`tr2q_load()`](#tr2q_load): the queue of a connection): its
+  queued messages, the ones above `max_inflight_messages`. With
+  `max_inflight_messages` 0 nothing is ever queued, and the messages in
+  flight are the ones that wait.
+- **not loaded** (opened to append to a session with no connection): every
+  pending message of its topic. They are counted once, by the metadata of
+  the records from `first_rowid` (no content is read), and the count is kept
+  in the topic in memory: each append adds to it, and the next
+  [`tr2q_load()`](#tr2q_load) forgets it.
+
+```C
+BOOL tr2q_ready_for_queue(tr2_queue_t *trq);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `trq` | `tr2_queue_t *` | The queue. |
+
+**Returns** — `TRUE` while fewer than `max_queued_messages` wait and they
+take less than `max_queued_bytes` (a limit of `0` is not asked; with both
+`0`, always). `FALSE` past either, and when `trq` is `NULL` (logged). When
+the pending messages of a queue not loaded cannot be counted (logged) it
+answers `TRUE`: the append then says what fails.
+
+**Example** — the broker, for a session with no connection:
+
+```C
+tr2_queue_t *trq_out_msgs = tr2q_open(tranger_queues, queue_name, "tm", 0, 0, 0);
+if(!tr2q_ready_for_queue(trq_out_msgs)) {
+    if(tr2q_count_dropped(trq_out_msgs) == 1) {
+        gobj_log_warning(gobj, 0,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped",
+            "client_id",    "%.64s", client_id,
+            NULL
+        );
+    }
+    tr2q_close(trq_out_msgs);
+    KW_DECREF(kw_mqtt_msg)
+    return 0;
+}
+tr2q_append(trq_out_msgs, tm, kw_mqtt_msg, user_flag);
+tr2q_close(trq_out_msgs);
+```
+
+---
+
+(tr2q_count_dropped)=
+## `tr2q_count_dropped()`
+
+`tr2q_count_dropped()` counts a message that was not appended to a queue NOT
+loaded because [`tr2q_ready_for_queue()`](#tr2q_ready_for_queue) said
+`FALSE`. The count lives with the count of what waits, in the topic in
+memory: the next [`tr2q_load()`](#tr2q_load) says it with an INFO (*"Queue
+loaded: messages were dropped while it was full, with no connection"*,
+`topic_name`, `dropped`) and forgets it. The owner of a loaded queue counts
+its own drops.
+
+```C
+uint64_t tr2q_count_dropped(tr2_queue_t *trq);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `trq` | `tr2_queue_t *` | The queue, not loaded. |
+
+**Returns** — how many since the queue began to refuse: `1` is the first
+one, the moment to say it in the log. `0` (logged) when `trq` is `NULL` or
+loaded, or when the pending messages cannot be counted.
+
+**Example** — see [`tr2q_ready_for_queue()`](#tr2q_ready_for_queue).
 
 ---
 

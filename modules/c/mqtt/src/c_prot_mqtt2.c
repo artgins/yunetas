@@ -253,9 +253,9 @@ SDATA (DTP_INTEGER,     "max_inflight_bytes",SDF_WR,        0,      "Outgoing Qo
 
 SDATA (DTP_INTEGER,     "max_inflight_messages",SDF_WR,     "20",   "The maximum number of outgoing QoS 1 or 2 messages that can be in the process of being transmitted simultaneously. This includes messages currently going through handshakes and messages that are being retried. Defaults to 20. Set to 0 for no maximum. If set to 1, this will guarantee in-order delivery of messages. mid is an uint16_t, max_inflight_messages (max_pending_acks) cannot be greater than 65535"),
 
-SDATA (DTP_INTEGER,     "max_queued_bytes", SDF_WR,         0,      "The number of outgoing QoS 1 and 2 messages above those currently in-flight will be queued (per client) by the broker. Once this limit has been reached, subsequent messages will be silently dropped. This is an important option if you are sending messages at a high rate and/or have clients who are slow to respond or may be offline for extended periods of time. Defaults to 0. (No maximum).See also the max_queued_messages option. If both max_queued_messages and max_queued_bytes are specified, packets will be queued until the first limit is reached."),
+SDATA (DTP_INTEGER,     "max_queued_bytes", SDF_WR,         0,      "Server: bytes that the QoS 1 and 2 messages waiting for a client may take in its queue, above the ones in flight: the size of their records in the store (the payload in base64 plus its fields). 0, the default: no limit. A message that arrives with that many bytes waiting is dropped, as past max_queued_messages. If both max_queued_messages and max_queued_bytes are set, messages are queued until the first limit is reached."),
 
-SDATA (DTP_INTEGER,     "max_queued_messages",SDF_WR,       "1000",   "The maximum number of QoS 1 or 2 messages to hold in the queue (per client) above those messages that are currently in flight. Defaults to 1000. Set to 0 for no maximum (not recommended). See also the queue_qos0_messages and max_queued_bytes options."),
+SDATA (DTP_INTEGER,     "max_queued_messages",SDF_WR,       0,      "Server: the maximum number of QoS 1 or 2 messages to hold in the queue (per client) above those messages that are currently in flight. 0, the default: no maximum, the queue of a client that takes nothing grows without bound, in memory and on disk (as up to 7.33.0, when this attribute was declared and not applied, with a default of 1000). With a maximum, a message that arrives with the queue full is dropped: the subscriber does not get it, and the publisher is not told (its PUBACK or PUBCOMP says the broker took the message), so a slow QoS 1 or 2 subscriber loses what is past it. Said with one WARNING when the dropping starts and one INFO, with the count, at the first message taken with the queue empty again; counted in msgs_dropped_queue_full. With a limit set, max_inflight_messages 0 and no Receive Maximum of the client, nothing is queued and the limit bounds the messages in flight. The limits are saved with the queue: while the session has no connection the broker applies them to every message that waits for it, in flight or not. See also max_queued_bytes."),
 
 SDATA (DTP_INTEGER,     "message_size_limit",SDF_WR,        0,      "This option sets the maximum publish payload size that the broker will allow. Received messages that exceed this size will not be accepted by the broker. This means that the message will not be forwarded on to subscribing clients, but the QoS flow will be completed for QoS 1 or QoS 2 messages. MQTT v5 clients using QoS 1 or QoS 2 will receive a PUBACK or PUBREC with the 'implementation specific error' reason code. The default value is 0, which means that all valid MQTT messages are accepted. MQTT imposes a maximum payload size of 268435455 bytes."),
 
@@ -285,6 +285,7 @@ SDATA (DTP_INTEGER,     "max_unwritten_bytes",SDF_WR,       "100000", "Server: m
 SDATA (DTP_BOOLEAN,     "in_session",       SDF_VOLATIL|SDF_STATS,0,    "CONNECT mqtt done"),
 SDATA (DTP_BOOLEAN,     "send_disconnect",  SDF_VOLATIL,        0,      "send DISCONNECT"),
 SDATA (DTP_INTEGER,     "last_mid",         SDF_VOLATIL,        0,      "Last mid"),
+SDATA (DTP_INTEGER,     "msgs_dropped_queue_full", SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 1 and 2 messages to the client dropped on this connection: its queue was full (max_queued_messages, max_queued_bytes)"),
 
 SDATA (DTP_STRING,      "protocol_name",    SDF_VOLATIL,        0,      "Protocol name"),
 SDATA (DTP_INTEGER,     "protocol_version", SDF_VOLATIL,        0,      "Protocol version"),
@@ -301,6 +302,7 @@ SDATA (DTP_STRING,      "auth_data",        SDF_VOLATIL|SDF_SECRET, 0,      "Aut
 SDATA (DTP_INTEGER,     "msgs_out_inflight_maximum", SDF_VOLATIL,0,     "Connect property"),
 SDATA (DTP_INTEGER,     "msgs_out_inflight_quota", SDF_VOLATIL, 0,      "Connect property"),
 SDATA (DTP_INTEGER,     "maximum_packet_size", SDF_VOLATIL,     0,      "Connect property"),
+SDATA (DTP_INTEGER,     "msgs_dropped_oversize", SDF_VOLATIL|SDF_STATS, 0, "PUBLISH packets not sent on this connection: larger than the Maximum Packet Size its peer announced. The first one is said with a WARNING"),
 
 SDATA (DTP_BOOLEAN,     "will",             SDF_VOLATIL,        0,      "Will"),
 SDATA (DTP_STRING,      "will_topic",       SDF_VOLATIL,        0,      "Will topic"),
@@ -422,6 +424,8 @@ typedef struct _PRIVATE_DATA {
     BOOL disconnect_received;       // the peer's DISCONNECT read, nothing after it is
     BOOL send_closing_said;         // a message refused while closing said on this connection
     BOOL too_large_said;            // server: a PUBLISH past message_size_limit said on this connection
+    BOOL oversize_said;             // an outgoing PUBLISH past the peer's Maximum Packet Size said on this connection
+    json_int_t msgs_dropped_oversize;   // how many of them on this connection
     BOOL acl_skipped_said;          // server: "ACL skipped, C_MQTT_BROKER service not found" said on this connection
     BOOL tx_pending;                // a packet sent and its transport's EV_TX_READY not come yet
     BOOL drop_after_tx;             // server: the drop waits for the EV_TX_READY (ws_close())
@@ -433,6 +437,9 @@ typedef struct _PRIVATE_DATA {
     json_int_t rx_hold_queue;       // server: the send queue at the last look of the pause
     json_int_t rx_hold_tx;          // server: tx_since_check at the last look of the pause
     json_t *jn_qos2_in_mids;        // server without queues: QoS 2 packet ids waiting for PUBREL
+    BOOL out_queue_full;            // server: messages to the client are being dropped, its queue full (said)
+    json_int_t out_queue_dropped;   // server: how many since out_queue_full
+    json_int_t msgs_dropped_queue_full; // server: how many on this connection
 } PRIVATE_DATA;
 
 
@@ -831,6 +838,18 @@ PRIVATE int open_queues(hgobj gobj)
     }
     tr2q_load(priv->trq_out_msgs);
 
+    if(priv->iamServer && priv->trq_out_msgs) {
+        /*
+         *  Saved with the queue: the broker applies them while the session
+         *  has no connection
+         */
+        tr2q_set_queued_limits(
+            priv->trq_out_msgs,
+            (priv->max_queued_messages > 0)? (size_t)priv->max_queued_messages : 0,
+            (priv->max_queued_bytes > 0)? (size_t)priv->max_queued_bytes : 0
+        );
+    }
+
     return 0;
 }
 
@@ -1211,6 +1230,75 @@ PRIVATE int message__queue(
     }
 
     return message__release_to_inflight(gobj, dir, FALSE);
+}
+
+/***************************************************************************
+ *  Server: is there room in the queue of the client for one more QoS 1 or
+ *  2 message? (mosquitto's db__message_insert: in flight, else queued
+ *  while db__ready_for_queue, else dropped). Asked BEFORE the message is
+ *  appended: a message dropped takes no record, so no packet id.
+ *
+ *  A subscriber that does not acknowledge, or does not read, fills its
+ *  queue: max_inflight_messages (or its Receive Maximum) in flight, and
+ *  max_queued_messages / max_queued_bytes waiting, on disk. Past that the
+ *  message is dropped here, and the caller releases it. The publisher is
+ *  not told: its PUBACK or PUBCOMP says the broker took the message, and
+ *  the other subscribers get it. Said ONCE when the dropping starts (a
+ *  WARNING: the peer makes it) and counted; one INFO with the count at the
+ *  first message taken with the queue empty again, and the next dropping
+ *  is said again. With no limit (0 and 0, the default) nothing is asked
+ *  and the queue grows without bound, as it did up to 7.33.0, when the
+ *  two limits were declared and never asked.
+ ***************************************************************************/
+PRIVATE BOOL out_queue_ready(hgobj gobj, const char *topic, int qos)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    tr2_queue_t *trq = priv->trq_out_msgs;
+
+    size_t max_queued_messages = (priv->max_queued_messages > 0)? (size_t)priv->max_queued_messages : 0;
+    size_t max_queued_bytes = (priv->max_queued_bytes > 0)? (size_t)priv->max_queued_bytes : 0;
+    tr2q_set_queued_limits(trq, max_queued_messages, max_queued_bytes);     // written while connected: saved now
+
+    if(tr2q_ready_for_queue(trq)) {
+        if(priv->out_queue_full && tr2q_queued_size(trq) == 0 &&
+                (trq->max_inflight_messages > 0 || tr2q_inflight_size(trq) == 0)) {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_MQTT,
+                "msg",          "%s", "Mqtt: the queue of the client is empty again, messages no longer dropped",
+                "client_id",    "%s", SAFE_PRINT(priv->client_id),
+                "peername",     "%s", peer_of(gobj),
+                "dropped",      "%ld", (long)priv->out_queue_dropped,
+                NULL
+            );
+            priv->out_queue_full = FALSE;
+            priv->out_queue_dropped = 0;
+        }
+        return TRUE;
+    }
+
+    priv->out_queue_dropped++;
+    priv->msgs_dropped_queue_full++;
+    gobj_write_integer_attr(gobj, "msgs_dropped_queue_full", priv->msgs_dropped_queue_full);
+    if(!priv->out_queue_full) {
+        priv->out_queue_full = TRUE;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: messages to the client past max_queued_messages or max_queued_bytes, dropped",
+            "client_id",    "%s", SAFE_PRINT(priv->client_id),
+            "peername",     "%s", peer_of(gobj),
+            "topic",        "%.64s", topic,
+            "qos",          "%d", qos,
+            "in_flight",    "%ld", (long)tr2q_inflight_size(trq),
+            "queued",       "%ld", (long)tr2q_queued_size(trq),
+            "queued_bytes", "%ld", (long)trq->queued_bytes,
+            "max_queued_messages", "%ld", (long)max_queued_messages,
+            "max_queued_bytes", "%ld", (long)max_queued_bytes,
+            NULL
+        );
+    }
+    return FALSE;
 }
 
 /***************************************************************************
@@ -4479,6 +4567,7 @@ PRIVATE int send__publish(
         packetlen += 2; /* For message id */
     }
     json_t *topic_alias_prop = NULL;
+    int new_alias_id = 0;   // the alias this packet gives to its topic, held when the packet is built
 
     if(priv->protocol_version == mqtt_p_mqtt5) {
         proplen = 0;
@@ -4523,14 +4612,16 @@ PRIVATE int send__publish(
                 topic = NULL;
             } else if(priv->next_outgoing_alias <= outgoing_alias_max) {
                 /*
-                 *  Assign a new alias for this topic
+                 *  Assign a new alias for this topic. It is held (the map,
+                 *  the next alias) only once the packet that tells it to
+                 *  the peer is built: up to 7.33.0 it was held here, and
+                 *  when this packet was then dropped by its size the next
+                 *  PUBLISH of the topic went out with an empty topic and
+                 *  an alias the peer never got (a protocol error for it).
                  */
-                int alias_id = priv->next_outgoing_alias++;
-                json_object_set_new(
-                    priv->jn_outgoing_alias_map, topic, json_integer(alias_id)
-                );
+                new_alias_id = priv->next_outgoing_alias;
                 topic_alias_prop = json_object();
-                mqtt_property_add_int16(gobj, topic_alias_prop, MQTT_PROP_TOPIC_ALIAS, alias_id);
+                mqtt_property_add_int16(gobj, topic_alias_prop, MQTT_PROP_TOPIC_ALIAS, new_alias_id);
                 proplen += property__get_length_all(topic_alias_prop);
             }
         }
@@ -4561,6 +4652,8 @@ PRIVATE int send__publish(
                 "packetlen",    "%d", packetlen,
                 NULL
             );
+            JSON_DECREF(expiry_prop)
+            JSON_DECREF(topic_alias_prop)
             return MQTT_ERR_OVERSIZE_PACKET;
         } else {
             packetlen += proplen + varbytes;
@@ -4569,18 +4662,30 @@ PRIVATE int send__publish(
     if(packet__check_oversize(gobj, packetlen)<0) {
         /*
          *  Over the Maximum Packet Size the peer announced: not sent [MQTT-3.1.2-25].
-         *  The caller drops it from the queue
+         *  The caller drops it from the queue. The peer chose the limit,
+         *  and what is published to it is not its choice: said once per
+         *  connection and counted (msgs_dropped_oversize). Up to 7.33.0
+         *  it was said for each one, and the two properties made above
+         *  were never freed.
          */
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_MQTT,
-            "msg",          "%s", "Dropping too large outgoing PUBLISH",
-            "client_id",    "%s", SAFE_PRINT(priv->client_id),
-            "topic",        "%s", SAFE_PRINT(topic),
-            "packetlen",    "%d", packetlen,
-            "maximum_packet_size", "%d", (int)priv->maximum_packet_size,
-            NULL
-        );
+        priv->msgs_dropped_oversize++;
+        gobj_write_integer_attr(gobj, "msgs_dropped_oversize", priv->msgs_dropped_oversize);
+        if(!priv->oversize_said) {
+            priv->oversize_said = TRUE;
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_MQTT,
+                "msg",          "%s", "Dropping too large outgoing PUBLISH",
+                "client_id",    "%s", SAFE_PRINT(priv->client_id),
+                "peername",     "%s", peer_of(gobj),
+                "topic",        "%s", SAFE_PRINT(topic),
+                "packetlen",    "%d", packetlen,
+                "maximum_packet_size", "%d", (int)priv->maximum_packet_size,
+                NULL
+            );
+        }
+        JSON_DECREF(expiry_prop)
+        JSON_DECREF(topic_alias_prop)
         return MQTT_ERR_OVERSIZE_PACKET;
     }
 
@@ -4589,7 +4694,19 @@ PRIVATE int send__publish(
     gbuffer_t *gbuf = build_mqtt_packet(gobj, command, packetlen);
     if(!gbuf) {
         // Error already logged
+        JSON_DECREF(expiry_prop)
+        JSON_DECREF(topic_alias_prop)
         return MQTT_ERR_NOMEM;
+    }
+
+    if(new_alias_id) {
+        /*
+         *  The packet goes: its topic has the alias from now on
+         */
+        priv->next_outgoing_alias = new_alias_id + 1;
+        json_object_set_new(
+            priv->jn_outgoing_alias_map, topic, json_integer(new_alias_id)
+        );
     }
 
     /* Variable header (topic string) */
@@ -9775,11 +9892,26 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->disconnect_received = FALSE;
     priv->send_closing_said = FALSE;
     priv->too_large_said = FALSE;
+    priv->oversize_said = FALSE;
+    priv->msgs_dropped_oversize = 0;
     priv->acl_skipped_said = FALSE;
     priv->tx_pending = FALSE;
     priv->drop_after_tx = FALSE;
     priv->tx_since_check = 0;
     priv->answers_since_check = 0;
+    if(priv->out_queue_full) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: connection closed with the queue of the client full, messages were dropped",
+            "client_id",    "%s", SAFE_PRINT(priv->client_id),
+            "dropped",      "%ld", (long)priv->out_queue_dropped,
+            NULL
+        );
+    }
+    priv->out_queue_full = FALSE;
+    priv->out_queue_dropped = 0;
+    priv->msgs_dropped_queue_full = 0;
     gobj_reset_volatil_attrs(gobj);
     restore_client_attributes(gobj);
 
@@ -10306,6 +10438,12 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw_mqtt_msg,
         }
         if(retain) {
             user_flag |= mqtt_m_retain;
+        }
+
+        if(priv->iamServer && !out_queue_ready(gobj, topic, qos)) {
+            // Said by out_queue_ready(): the queue of the client is full
+            KW_DECREF(kw_mqtt_msg)
+            return 0;
         }
 
         kw_delete_metadata_keys(kw_mqtt_msg);  // don't save __temp__

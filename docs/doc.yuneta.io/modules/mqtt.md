@@ -167,10 +167,50 @@ not discard the will of the session, which was published at the close all
 the same.
 
 **An outgoing PUBLISH over the Maximum Packet Size the client announced** is
-not sent [MQTT-3.1.2-25] and leaves the queue, with a WARNING *"Dropping too
-large outgoing PUBLISH"* (`client_id`, `topic`, `packetlen`,
-`maximum_packet_size`). Up to 7.31.1 it was an ERROR, and the message stayed
-queued and was tried again, with a new packet id each time.
+not sent [MQTT-3.1.2-25] and leaves the queue. The first one of a connection
+is said with a WARNING *"Dropping too large outgoing PUBLISH"* (`client_id`,
+`peername`, `topic`, `packetlen`, `maximum_packet_size`), and all of them are
+counted in `msgs_dropped_oversize` of the connection (a statistic: `stats`,
+`view-attrs`). Up to 7.31.1 it was an ERROR, and the message stayed
+queued and was tried again, with a new packet id each time. Up to 7.33.0 it
+was a WARNING for each one, each left the two MQTT 5 properties made for it
+unfreed (about 1 KB), and the Topic Alias of its topic was held although the
+client never got the packet that tells it:
+
+```text
+client:   CONNECT (MQTT 5), Maximum Packet Size 60, Topic Alias Maximum 10; SUBSCRIBE o/#
+broker:   a message of 100 bytes to o/a: not sent (WARNING, msgs_dropped_oversize 1)
+          "ok1" to o/a:  PUBLISH topic "o/a", Topic Alias 1    (7.33.0: topic "", Topic Alias 1)
+          "ok2" to o/a:  PUBLISH topic "",    Topic Alias 1
+```
+
+An alias is held, in the map of the connection, only by a PUBLISH that is
+built with its topic. `tests/c/c_mqtt` (`test_mqtt_publish_oversize`).
+
+**The QoS 1 and 2 messages that wait for a client are bounded when a limit
+is set** (`max_queued_messages` and `max_queued_bytes`, both 0 by default:
+no limit, the queue grows with every message its client does not take). With
+a limit, a server with queues sends up to `max_inflight_messages` of them,
+keeps the next ones queued on disk up to the limits, and drops a message
+that arrives past them, with ONE WARNING when the dropping starts (*"Mqtt:
+messages to the client past max_queued_messages or max_queued_bytes,
+dropped"*), the count in `msgs_dropped_queue_full`, and one INFO with the
+count when the queue is empty again or the connection closes: a slow QoS 1
+or 2 subscriber loses what is past the limit. The limits are saved with the
+queue, and a broker applies them to a session with no connection. The rule,
+what a client sees and the configuration are in the
+[broker's page](#mqtt-broker-queue-limits):
+
+```json
+"kw": {
+    "iamServer": true,
+    "max_queued_messages": 1000,
+    "max_queued_bytes": 10000000
+}
+```
+
+Up to 7.33.0 the two attributes were declared and not applied. A client
+(`iamServer` false) does not bound what its own user publishes.
 
 **An MQTT 5 PUBACK, PUBREC, PUBREL or PUBCOMP of 3 or 4 bytes** (the packet id
 and a reason code, with or without an empty Property Length) is accepted

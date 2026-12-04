@@ -3771,6 +3771,44 @@ PRIVATE int subs__send(
             0,  // max_inflight_messages
             0   // backup_queue_size
         );
+        if(!trq_out_msgs) {
+            // Error already logged
+            KW_DECREF(new_msg)
+            JSON_DECREF(session_view)
+            return -1;
+        }
+
+        /*
+         *  The queue of a session with no connection has the limits of its
+         *  last connection (max_queued_messages, max_queued_bytes of its
+         *  C_PROT_MQTT2, saved with the queue), and nothing of it is in
+         *  flight: they bound every message that waits. Past them the
+         *  message is dropped (mosquitto's db__message_insert), said once
+         *  per session until its next connection, and counted. With no
+         *  limit (the default, and a queue that saved none) nothing is
+         *  asked: a persistent session that never comes back (an MQTT
+         *  3.1.1 one never expires) takes every QoS 1 and 2 message of its
+         *  filters to the disk, as up to 7.33.0.
+         */
+        if(!tr2q_ready_for_queue(trq_out_msgs)) {
+            if(tr2q_count_dropped(trq_out_msgs) == 1) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_MQTT,
+                    "msg",          "%s", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped",
+                    "client_id",    "%.64s", client_id,
+                    "topic",        "%.64s", topic,
+                    "qos",          "%d", (int)msg_qos,
+                    "max_queued_messages", "%ld", (long)trq_out_msgs->max_queued_messages,
+                    "max_queued_bytes", "%ld", (long)trq_out_msgs->max_queued_bytes,
+                    NULL
+                );
+            }
+            tr2q_close(trq_out_msgs);
+            KW_DECREF(new_msg)
+            JSON_DECREF(session_view)
+            return 0;
+        }
 
         uint16_t user_flag = mqtt_mo_client | mqtt_md_out;
         if(msg_qos == 1) {

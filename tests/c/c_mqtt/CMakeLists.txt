@@ -78,6 +78,8 @@ SET(SRCS
     broker_treedb_src
     empty_property
     truncated_utf8
+    queue_limits
+    publish_oversize
 )
 
 ##############################################

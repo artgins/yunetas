@@ -505,12 +505,57 @@ continuation bytes past the string and accepted it, jansson refused it, and
 the broker died in `mqtt_write_string()` (SIGSEGV of the test, as
 `empty_property`).
 
+`test_mqtt_queue_limits` (`main_queue_limits.c` + `c_queue_limits.c`) is the
+bound of what a broker keeps for a subscriber that takes nothing
+(`max_queued_messages`, `max_queued_bytes`), when a limit is set. The broker's
+side has `max_inflight_messages` 5 and the default of the two limits (0,
+none); the limits of the test are in the `kw` of the driver
+(`max_queued_messages` 30, `max_queued_bytes` 2000), which writes them on
+the broker's side when a step says. Two RAW MQTT 3.1.1 clients on plain
+sockets of the driver (port 18131): S, a persistent session subscribed to
+`q/#` with QoS 1, and P, which publishes QoS 1 messages of 64 bytes to `q/x`
+and must get a PUBACK for every one. 0. The default: S does not acknowledge
+and P publishes 100: the queue lists the 100, S gets them all once it
+acknowledges, and nothing is logged. Then `max_queued_messages` 30 is
+written (S connected). A. S does not acknowledge and P publishes 100: `list-queues queue=ql_sub-OUT` lists 35 (5
+in flight, 30 queued), and S, once it acknowledges, gets the first 35 and
+nothing more. One more, published with the queue empty, is delivered. B. The
+same with 50 more: 35, and the dropping is said again. C. S disconnects, P
+publishes 100: the queue of the session keeps 30 (nothing is in flight for
+it), and S gets those 30 at its return (session present 1). D. The limits
+change with S connected, to no maximum of messages and `max_queued_bytes`
+2000: of 100 more, 5 go in flight and 7 are queued (records of 296 bytes;
+the test takes any count the bytes allow). E. S goes away with no DISCONNECT
+and P publishes 50: all dropped, the queue already holds its 2000 bytes (the
+limits a connection changed were saved with the queue). Five WARNINGs, one
+for each time a queue begins to drop (none in the step 0), and no leak. Red
+on 7.33.0: the two attributes were never asked. The queue held 100, 50, 100,
+100 and 150 messages in the steps A to E, S got them all, and no WARNING was
+said.
+
+`test_mqtt_publish_oversize` (`main_publish_oversize.c` +
+`c_publish_oversize.c`) uses two RAW MQTT 5 clients on plain sockets of the
+driver (port 18132). S connects with Maximum Packet Size 60 and Topic Alias
+Maximum 10 and subscribes to `o/#`. P publishes, each with a Message Expiry
+Interval: 50 messages of 100 bytes to `o/a` (none fits in 60), `ok1` and
+`ok2` to `o/a`, one of 100 bytes to `o/b`, and `ok3` to `o/b`. S must get
+three PUBLISH: `ok1` with the topic `o/a` and the alias 1, `ok2` with an
+empty topic and the alias 1, `ok3` with the topic `o/b` and the alias 2. The
+broker says the 51 drops with ONE WARNING (*"Dropping too large outgoing
+PUBLISH"*), counts them in `msgs_dropped_oversize` of the connection, and
+ends with no leak. Red on 7.33.0: `ok1` and `ok3` came with an EMPTY topic
+and an alias S was never told (the alias was held by the PUBLISH that was
+dropped), 51 WARNINGs, no `msgs_dropped_oversize`, and, with
+`CONFIG_DEBUG_TRACK_MEMORY`, *"system memory not free"*: 408 blocks, 53244
+bytes, the two properties of each drop.
+
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
-`broker_stop_dropped`, `broker_treedb_src`)
+`broker_stop_dropped`, `broker_treedb_src`,
+`queue_limits`, `publish_oversize`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

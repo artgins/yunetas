@@ -378,6 +378,112 @@
       gives the ids back, unless a `shoot-snap` of 7.33.0 or before was
       tried meanwhile: that one wrote the counter, `last_rowid_id` in
       `__snaps__/topic_var.json`, and its rows. Test: `test_c_node_snaps`.
+    - **`max_queued_messages` and `max_queued_bytes` of `C_PROT_MQTT2` are
+      applied when they are set; the default of `max_queued_messages` goes
+      from 1000 to 0, no limit.** The two attributes were declared (1000
+      and 0), documented and copied to the private data, and nothing read
+      them: the limit `C_PROT_MQTT` got in 7.30.24 was not in
+      `C_PROT_MQTT2`, the protocol of the broker and, since `C_PROT_MQTT`
+      was removed, the only one. A subscriber of QoS 1 or 2 that does not
+      acknowledge, or does not read, or a persistent session that never
+      comes back (an MQTT 3.1.1 one does not expire), takes every message
+      of its filters into its queue, without bound: measured on 7.33.0,
+      each message of 100 bytes kept for it is 376 bytes of disk, and 176
+      of memory while it is connected (10000 of them: 3.8 MB and 1.9 MB; in
+      QoS 2 the publisher's side doubles the disk), and nothing is logged.
+      Any client with a session can do it to the broker, with its own
+      publications.
+      **Nothing changes until a deployment sets a limit**: with the new
+      default the broker queues without bound, as every release did, and a
+      configuration that says nothing keeps doing so. The bound is opt-in,
+      in the `kw` of the `C_PROT_MQTT2` of the input gate:
+
+      ```json
+      "kw": {
+          "iamServer": true,
+          "max_queued_messages": 1000,
+          "max_queued_bytes": 50000000
+      }
+      ```
+
+      With a limit, as mosquitto (`db__message_insert()`,
+      `db__ready_for_queue()`):
+        - **To a connected client**: a QoS 1 or 2 message goes in flight
+          while there is room (`max_inflight_messages`, 20, or the Receive
+          Maximum of the client when it is lower), waits queued, on disk,
+          while fewer than `max_queued_messages` wait and they take less
+          than `max_queued_bytes` (a limit of 0 is not asked), and past
+          that it is DROPPED, before it takes a record or a packet id.
+          With a limit set, `max_inflight_messages` 0 and no Receive
+          Maximum, nothing is ever queued and the limits bound what is in
+          flight.
+        - **To a session with no connection**: `C_MQTT_BROKER` asks the same
+          before it appends. Nothing is in flight for it, so the limits
+          bound every message that waits, the ones that were in flight when
+          it went away too. The limits are the ones of the session's last
+          connection: `C_PROT_MQTT2` saves them with the queue (its
+          `topic_var.json`, written only when they change; a queue with no
+          limits writes nothing). A session that is away when the limit is
+          set has none until it connects again.
+        - **`max_queued_bytes` counts the records**, what the messages take
+          in the store (the payload in base64 plus the fields of the
+          message: 296 bytes for a payload of 64), not the payloads as
+          mosquitto does: it bounds the disk.
+        - **What a client sees:** a slow QoS 1 or 2 subscriber loses what
+          is past the limit: it does not get the dropped messages, and
+          nothing tells it. The publisher is not told either: its PUBACK or
+          PUBCOMP says the broker took the message (MQTT has no reason code
+          of a PUBLISH for the queue of somebody else; the other
+          subscribers get it). QoS 0 is not queued and is not touched.
+        - **What an operator sees:** ONE WARNING (`MSGSET_MQTT`) when the
+          dropping starts, *"Mqtt: messages to the client past
+          max_queued_messages or max_queued_bytes, dropped"* (`client_id`,
+          `peername`, `in_flight`, `queued`, `queued_bytes`, the limits),
+          then nothing per message: they are counted in the new statistic
+          `msgs_dropped_queue_full` of the connection, and ONE INFO says
+          the count at the first message taken with the queue empty again
+          (*"Mqtt: the queue of the client is empty again, messages no
+          longer dropped"*) or at the close. For a session with no
+          connection the broker says *"Mqtt: messages to a session with no
+          connection past max_queued_messages or max_queued_bytes,
+          dropped"* once until its next connection, whose load says the
+          count (INFO *"Queue loaded: messages were dropped while it was
+          full, with no connection"*).
+        - New in `tr2q_mqtt.h`: `tr2q_set_queued_limits()`,
+          `tr2q_ready_for_queue()` and `tr2q_count_dropped()`;
+          `tr2_queue_t` gains `inflight_bytes`, `queued_bytes` and `loaded`
+          at its end.
+        - **What stays open:** a broker with no limit set. And, with one,
+          the QoS 0 messages forwarded to a subscriber that does not read:
+          they wait in the send queue of its `C_TCP`, which has no bound
+          (measured: 10000 of 100 bytes hold 4.6 MB of memory), as the MQTT
+          page says. A `C_PROT_MQTT2` CLIENT does not bound what its own
+          user publishes.
+
+      Test: `c_mqtt/queue_limits`.
+    - **`C_PROT_MQTT2`: a PUBLISH dropped by the Maximum Packet Size of
+      its peer leaks nothing, is said once, and does not take the topic
+      alias.** `send__publish()` made two properties for each MQTT 5
+      PUBLISH (the Message Expiry Interval and the Topic Alias) before it
+      knew whether the packet fitted in the Maximum Packet Size the peer
+      announced [MQTT-3.1.2-25], and freed them only when it was sent: each
+      PUBLISH dropped by its size left them behind (measured: 1044 bytes in
+      8 blocks for each one, with both properties), and logged a WARNING.
+      The limit is the subscriber's choice and the traffic can be its own:
+      a client that connects with Maximum Packet Size 20 and subscribes to
+      `#` made the broker lose that memory, and write that line, for every
+      message published. And the alias of the topic was registered before
+      the check: when the FIRST PUBLISH of a topic was the one dropped, the
+      next ones went out with an EMPTY topic and an alias the peer had
+      never been told, a Protocol Error for it (measured on the wire:
+      `"ok1"` after 50 drops came as topic `''`, alias 1). Now the two
+      properties are freed on every exit, the alias is held (the map and
+      the next number) only once the packet that carries the topic is
+      built, the WARNING *"Dropping too large outgoing PUBLISH"* is said
+      once per connection (it gains `peername`), and the drops are counted
+      in the new statistic `msgs_dropped_oversize` of the connection. A
+      client and a server are the same code. Test:
+      `c_mqtt/publish_oversize`.
     - **BREAKING: `C_AUTHZ` keeps one session per connection.** A login with
       a token took the `sid` of the token (the session of the IdP;
       `session_state` in an old Keycloak) as the id of its session, and the
