@@ -272,6 +272,8 @@ json_t *jn_resp = gobj_command(priv->gobj_treedbs,
 | `enable_new_clients` | `false` | Auto-create unknown clients on connect |
 | `enable_acl` | `false` | Enforce per-group publish/subscribe ACLs (see [Authorization](#mqtt-acl)) |
 | `deny_subscribes` | — | JSON list of topics for which SUBSCRIBE is refused |
+| `max_retained_messages` | `0` | Retained messages (topics) the broker keeps, `0` no limit. With a limit, a retained PUBLISH to a new topic past it is delivered and not kept, with one WARNING every 10 s (see [`C_MQTT_BROKER`](../modules/mqtt.md)) |
+| `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps, `0` no limit. With a limit, a larger one is delivered and not kept |
 | `mqtt_service` | *(yuno_role)* | Service name (multi-service) |
 | `mqtt_tenant` | *(yuno_name)* | Tenant id (multi-tenant) |
 | `on_critical_error` | `2` | Log options of the broker's critical error (`mqtt_persistent_db` false): `2` = `LOG_OPT_EXIT_ZERO`, exit 0, no auto-restart. `0` = the yuno stays up, the broker does not play and its commands answer `-1` *"broker not playing"* |

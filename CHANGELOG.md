@@ -52,6 +52,28 @@
   (`EV_ACCEPT_RECOVERED`). `listening` reads false in between. The three events are sent between a
   clisrv and its server, never published: no host of a `C_TCP` declares
   them. Test: `test_c_tcp_clisrv_accept_fails`.
+- **Performance: a SUBSCRIBE of `C_MQTT_BROKER` no longer copies every
+  retained message.** For each filter of each SUBSCRIBE, also one the
+  client holds, `retain__queue()` asked the treedb for ALL the retained
+  messages (`gobj_list_nodes()`: a view, a copy, of each one), then copied
+  and tokenized the topic of each one, whatever the filter was, and read
+  the session of the client through a view too. One filter held the loop
+  1.7 ms with 1,000 retained messages, 27 ms with 10,000 (130,000
+  allocations) and 246 ms with 50,000; a SUBSCRIBE carries up to 100
+  filters. Now the index of `retained_msgs` is walked in place and each
+  stored topic is compared with the filter as it is, with no copy and no
+  allocation (`retain_topic_may_match()`); only the messages that can
+  match go on to the code that was there, which checks and sends them as
+  before, and the session is read in place as `subs__send()` reads it.
+  The same filter takes 0.036 ms, 0.57 ms and 3.6 ms (47 and
+  68 times less; 8 alternated rounds, filter `dev/+/nostate`,
+  no match), and makes no allocation per retained message. The cost is
+  still one comparison per retained message (about 60 ns): a filter that
+  matches many still sends them all, as MQTT asks (`#` with 10,000:
+  57 ms before, 35 ms now). What a SUBSCRIBE gets does not
+  change: the same messages, in the same order, with the same QoS, flag
+  and properties. Tests: `test_mqtt_retained`, new, green before and
+  after.
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and
@@ -484,6 +506,55 @@
       in the new statistic `msgs_dropped_oversize` of the connection. A
       client and a server are the same code. Test:
       `c_mqtt/publish_oversize`.
+    - **`C_MQTT_BROKER` can bound the retained messages it keeps** (opt-in:
+      both limits are 0, no limit, by default, and nothing changes for a
+      broker that does not set them). A broker keeps every retained
+      PUBLISH to a new topic for good, and any client that may publish
+      chooses how many and how large. Each retained topic costs the broker
+      about 6 KB of memory and 12 KB of disk (a directory and two files of
+      the treedb) plus its payload (in base64, 4/3 of it, in memory and on
+      disk) and two open files: 50,000 topics of 16 bytes were 294 MB of
+      memory, 603 MB of disk, and the ERROR *"TOO MANY OPEN FILES"* of
+      timeranger2 every 10,000 topics with 20,000 files allowed; one
+      PUBLISH can carry a payload of up to 256 MB (`message_size_limit`
+      and `max_packet_size` are 0 by default, and only the largest memory
+      block of the yuno, 1 GB in `mqtt_broker`, bounds it). And each one
+      makes every SUBSCRIBE of every client slower (see Performance above), and
+      the 1 s timer of the broker too (with 10,000, an idle broker uses 4%
+      to 5% of a core; with none, 0.5%). Two new attributes of
+      `C_MQTT_BROKER`, writable while it runs: `max_retained_messages`
+      (topics) and `max_retained_payload` (bytes). Set them in the `kw` of
+      the broker:
+
+      ```json
+      {
+          "name": "mqtt_broker",
+          "gclass": "C_MQTT_BROKER",
+          "kw": {
+              "max_retained_messages": 10000,
+              "max_retained_payload": 65536
+          }
+      }
+      ```
+
+      With them, a retained PUBLISH (or a retained will) to a topic that
+      holds no retained message, once the broker keeps
+      `max_retained_messages`, or with a payload above
+      `max_retained_payload`, is NOT kept. It is delivered to the
+      subscribers it has, and its QoS flow ends as usual (the PUBACK or
+      PUBCOMP of a message that was delivered): the publisher is not told,
+      in MQTT 5 or in 3.1.1. The broker says it with one WARNING every
+      10 s, *"Mqtt: retained message not kept, past the limit of the
+      broker"* (`limit`, `client_id`, `peername`, `topic`, `size`,
+      `retained`, and `suppressed`, the count of the ones it did not
+      write). The retained message of a topic that holds one is always
+      replaced, and an empty payload always deletes it. A message too
+      large leaves the one the topic held. The messages a broker keeps
+      when a limit is set stay, and none is removed. Not bounded: the
+      retained messages per client or per user (a retained message has no
+      owner: the next publisher of its topic replaces it, and the client
+      id is the client's choice), and the sum of the payloads (at most the
+      product of the two limits). Tests: `test_mqtt_retained_limit`, new.
     - **BREAKING: `C_AUTHZ` keeps one session per connection.** A login with
       a token took the `sid` of the token (the session of the IdP;
       `session_state` in an old Keycloak) as the id of its session, and the

@@ -26,6 +26,7 @@
 #define SUBS_KEY    "@subs"     /* Key for subscribers array in tree nodes */
 #define FOREIGN_TREEDB_LOG_INTERVAL_MS  (10*1000)   // one WARNING per interval, see treedb_event_is_mine()
 #define SESSION_QUOTA_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_session_quota()
+#define RETAIN_QUOTA_LOG_INTERVAL_MS    (10*1000)   // one WARNING per interval, see say_retain_quota()
 
 /***************************************************************************
  *              Structures
@@ -142,6 +143,8 @@ SDATA (DTP_STRING,  "mqtt_tenant",      SDF_RD,     "",         "Used for multi-
 // TODO a 0 cuando funcionen bien los out schemas
 
 SDATA (DTP_JSON,    "deny_subscribes",  0,          0,          "JSON list of topic strings to deny subscription"),
+SDATA (DTP_INTEGER, "max_retained_messages",SDF_WR, "0",        "Retained messages (topics) the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) to a topic that holds none, once the broker keeps that many, is NOT kept: it is delivered to the subscribers it has, as a message that is not retained would be, and its QoS flow ends as usual. The retained message of a topic that holds one is always replaced, and always deleted by an empty payload. The messages kept before the limit was set or lowered stay. Said with one WARNING every 10 s. To choose a number: each retained topic costs the broker about 6 KB of memory and 12 KB of disk plus its payload (4/3 of it, in memory and on disk), two open files, about 4 microseconds of the 1 s timer and about 60 ns of each filter of each SUBSCRIBE; 10000 topics of a few bytes are about 63 MB of memory, 122 MB of disk and 20000 open files"),
+SDATA (DTP_INTEGER, "max_retained_payload", SDF_WR, "0",        "Largest payload, in bytes, of a retained message the broker keeps, 0 no limit (the default). With a limit, a retained PUBLISH (or a retained will) with a larger payload is NOT kept: it is delivered to the subscribers it has, and the retained message the topic held, if any, stays. Said with the WARNING of max_retained_messages. Without a limit a retained payload is bounded by message_size_limit and max_packet_size of C_PROT_MQTT2 (0 by default) and by the largest memory block of the yuno. Only the two limits together bound what the store holds"),
 
 SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,     "2",        "Log options of a critical error of the broker (mqtt_persistent_db false): 2 = LOG_OPT_EXIT_ZERO, exit 0 so the agent does not restart it; 0 = stay up, not playing, and the commands that need the treedb answer -1 \"broker not playing\""),
 SDATA (DTP_STRING,  "__username__",     SDF_RD,     "",         "Username of the yuno: the authz of the commands this service sends to its C_TREEDB is asked with it (set before the open)"),
@@ -181,6 +184,8 @@ typedef struct _PRIVATE_DATA {
     int32_t timeout;
     BOOL enable_new_clients;
     BOOL enable_acl;
+    int32_t max_retained_messages;
+    int32_t max_retained_payload;
 
     hgobj gobj_authz;
     hgobj gobj_input_side;
@@ -209,6 +214,9 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t session_quota_t_next;      // brake of the WARNING of say_session_quota()
     uint32_t session_quota_suppressed;
+
+    uint64_t retain_quota_t_next;       // brake of the WARNING of say_retain_quota()
+    uint32_t retain_quota_suppressed;
 
     uint32_t shared_publishing;         // depth of the loops of sub__messages_queue() over shared_subs
     BOOL shared_prune_pending;          // a share group emptied during one of them, removed at its end
@@ -257,6 +265,8 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(enable_new_clients,        gobj_read_bool_attr)
     SET_PRIV(enable_acl,                gobj_read_bool_attr)
     SET_PRIV(deny_subscribes,           gobj_read_json_attr)
+    SET_PRIV(max_retained_messages,     gobj_read_integer_attr)
+    SET_PRIV(max_retained_payload,      gobj_read_integer_attr)
 }
 
 /***************************************************************************
@@ -270,6 +280,8 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(enable_new_clients,    gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(enable_acl,            gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(deny_subscribes,       gobj_read_json_attr)
+    ELIF_EQ_SET_PRIV(max_retained_messages, gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(max_retained_payload,  gobj_read_integer_attr)
     END_EQ_SET_PRIV()
 }
 
@@ -2679,6 +2691,120 @@ PRIVATE BOOL topic_matches_sub(
 }
 
 /***************************************************************************
+ *  retain_topic_may_match - Can this stored retained topic match the
+ *  subscription? The stored topic is read as it is in the treedb (its '/'
+ *  written as '#'), with no copy and no allocation.
+ *
+ *  It answers what topic_matches_sub() answers for the tokenized topic,
+ *  for every topic that does not start with '$'. One that does is always
+ *  TRUE: topic_tokenize() has rules of its own for them ($share), and
+ *  the caller asks it.
+ *
+ *  Parameters:
+ *      sub_levels  - Tokenized subscription pattern (may have '+' or '#')
+ *      stored      - The id of the retained message ("sport#tennis")
+ ***************************************************************************/
+PRIVATE BOOL retain_topic_may_match(
+    char **sub_levels,
+    const char *stored
+)
+{
+    if(stored[0] == '$') {
+        return TRUE;
+    }
+
+    /*
+     *  Level 0 of a topic that does not start with '$' is "" (see
+     *  topic_tokenize()); the others are what '#' (or '/') separates
+     */
+    const char *level = "";
+    size_t level_len = 0;
+    const char *next = stored;
+    int si = 0;
+
+    while(sub_levels[si] != NULL) {
+        const char *sub_level = sub_levels[si];
+
+        if(strcmp(sub_level, "#") == 0) {
+            return TRUE;
+        }
+        if(level == NULL) {
+            return FALSE;
+        }
+        if(strcmp(sub_level, "+") != 0) {
+            if(strlen(sub_level) != level_len || memcmp(sub_level, level, level_len) != 0) {
+                return FALSE;
+            }
+        }
+        si++;
+
+        level = next;
+        if(next) {
+            level_len = strcspn(next, "#/");
+            next = next[level_len]? next + level_len + 1 : NULL;
+        }
+    }
+
+    return (level == NULL);
+}
+
+/***************************************************************************
+ *  The retained messages a subscription can match: a list, yours, of the
+ *  nodes of the treedb themselves (NOT to be written), in the order of
+ *  its index, which is the order gobj_list_nodes() gives.
+ *
+ *  Up to 7.33.0 retain__queue() asked gobj_list_nodes() for ALL of them,
+ *  for each filter of each SUBSCRIBE: a view (a copy) of every retained
+ *  message, then a copy and a tokenization of every topic, whatever the
+ *  filter was. With 10,000 retained messages one filter held the loop
+ *  more than 20 ms and made 130,000 allocations; with 50,000, more than
+ *  200 ms.
+ *  Here the index is walked in place and nothing is copied: only the
+ *  messages retain_topic_may_match() lets through reach the caller, which
+ *  goes on checking each one as it did.
+ *  A treedb on its way out still answers through gobj_list_nodes(), and
+ *  logs as it did.
+ ***************************************************************************/
+PRIVATE json_t *retain__search(
+    hgobj gobj,
+    char **sub_levels
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->tranger_treedb_mqtt_broker || gobj_is_destroying(priv->gobj_treedb_mqtt_broker)) {
+        return gobj_list_nodes(
+            priv->gobj_treedb_mqtt_broker,
+            "retained_msgs",
+            NULL,   // no filter - get all
+            NULL,
+            gobj
+        );
+    }
+
+    json_t *retains = json_array();
+    json_t *indexx = treedb_get_id_index( // NOT YOURS
+        priv->tranger_treedb_mqtt_broker,
+        priv->treedb_mqtt_broker_name,
+        "retained_msgs"
+    );
+
+    /*
+     *  The key of the index is the id of the node, which the caller reads,
+     *  cut at the longest key of the treedb: a key that long goes to the
+     *  caller, which checks the whole id
+     */
+    const char *key; json_t *node;
+    json_object_foreach(indexx, key, node) {
+        if(retain_topic_may_match(sub_levels, key) || strlen(key) >= RECORD_KEY_VALUE_MAX - 1) {
+            json_array_append(retains, node);
+        }
+    }
+
+    return retains;
+}
+
+/***************************************************************************
  *  Queue retained messages matching subscription pattern to client
  ***************************************************************************/
 PRIVATE int retain__queue(
@@ -2717,14 +2843,33 @@ PRIVATE int retain__queue(
 
     /*------------------------------------------*
      *  Get the client's session
+     *
+     *  Only its `_gobj_channel` is read here: the node
+     *  is read in place, NOT YOURS and not to be
+     *  written, as subs__send() reads it. Up to 7.33.0
+     *  gobj_get_node() made a view of the whole session
+     *  for every filter of every SUBSCRIBE. A treedb on
+     *  its way out still answers through gobj_get_node()
      *------------------------------------------*/
-    json_t *session = gobj_get_node(
-        priv->gobj_treedb_mqtt_broker,
-        "sessions",
-        json_pack("{s:s}", "id", client_id),
-        NULL,
-        gobj
-    );
+    json_t *session_view = NULL;    // a copy, yours: only from gobj_get_node()
+    json_t *session = NULL;
+    if(!priv->tranger_treedb_mqtt_broker || gobj_is_destroying(priv->gobj_treedb_mqtt_broker)) {
+        session_view = gobj_get_node(
+            priv->gobj_treedb_mqtt_broker,
+            "sessions",
+            json_pack("{s:s}", "id", client_id),
+            NULL,
+            gobj
+        );
+        session = session_view;
+    } else {
+        session = treedb_get_node(
+            priv->tranger_treedb_mqtt_broker,
+            priv->treedb_mqtt_broker_name,
+            "sessions",
+            client_id
+        );
+    }
     if(!session) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2746,15 +2891,12 @@ PRIVATE int retain__queue(
     );
 
     /*------------------------------------------*
-     *  Get all retained messages
+     *  Get the retained messages the filter can
+     *  match: the nodes themselves, not to be
+     *  written. The list is made before the first
+     *  delivery: a delivery can change the store
      *------------------------------------------*/
-    json_t *retains = gobj_list_nodes(
-        priv->gobj_treedb_mqtt_broker,
-        "retained_msgs",
-        NULL,   // no filter - get all
-        NULL,
-        gobj
-    );
+    json_t *retains = retain__search(gobj, sub_levels);
 
     /*------------------------------------------*
      *  Iterate through retained messages
@@ -2946,10 +3088,68 @@ PRIVATE int retain__queue(
     }
 
     JSON_DECREF(retains)
-    JSON_DECREF(session)
+    JSON_DECREF(session_view)
     GBMEM_FREE(local_sub)
     GBMEM_FREE(sub_levels)
     return 0;
+}
+
+/***************************************************************************
+ *  A retained message was not kept, by max_retained_messages or by
+ *  max_retained_payload: one WARNING every RETAIN_QUOTA_LOG_INTERVAL_MS,
+ *  with the count of the ones not said. The client chooses how many it
+ *  sends. The peer is the one of the session of the publisher, when it is
+ *  connected (a will is published after its close)
+ ***************************************************************************/
+PRIVATE void say_retain_quota(
+    hgobj gobj,
+    const char *limit,
+    const char *topic,
+    size_t payloadlen,
+    size_t retained,
+    json_t *kw_mqtt_msg // not owned
+) {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->retain_quota_t_next && !test_msectimer(priv->retain_quota_t_next)) {
+        priv->retain_quota_suppressed++;
+        return;
+    }
+    priv->retain_quota_t_next = start_msectimer(RETAIN_QUOTA_LOG_INTERVAL_MS);
+
+    const char *client_id = kw_get_str(gobj, kw_mqtt_msg, "client_id", "", 0);
+    const char *peername = NULL;
+    if(!empty_string(client_id)) {
+        json_t *session = treedb_get_node( // NOT YOURS, read in place
+            priv->tranger_treedb_mqtt_broker,
+            priv->treedb_mqtt_broker_name,
+            "sessions",
+            client_id
+        );
+        hgobj gobj_channel = (hgobj)(uintptr_t)json_integer_value(
+            json_object_get(session, "_gobj_channel")
+        );
+        if(gobj_channel && gobj_has_bottom_attr(gobj_channel, "peername")) {
+            peername = gobj_read_str_attr(gobj_channel, "peername");
+        }
+    }
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_MQTT,
+        "msg",          "%s", "Mqtt: retained message not kept, past the limit of the broker",
+        "limit",        "%s", limit,
+        "max_retained_messages", "%d", (int)priv->max_retained_messages,
+        "max_retained_payload", "%d", (int)priv->max_retained_payload,
+        "retained",     "%lu", (unsigned long)retained,
+        "size",         "%lu", (unsigned long)payloadlen,
+        "client_id",    "%.64s", client_id,
+        "peername",     "%s", peername? peername : "",
+        "topic",        "%.128s", topic,
+        "suppressed",   "%u", (unsigned)priv->retain_quota_suppressed,
+        NULL
+    );
+    priv->retain_quota_suppressed = 0;
 }
 
 /***************************************************************************
@@ -3010,6 +3210,44 @@ PRIVATE int retain__store(
         GBMEM_FREE(topic2disk)
         return 0;
      }
+
+    /*--------------------------------------------------------------------*
+     *  The bounds of the store, when the broker has them (0, the default,
+     *  is no limit, as up to 7.33.0): each retained topic costs the broker
+     *  memory, disk and two open files for good, and any client that may
+     *  publish chooses how many there are.
+     *  A message past them is not kept, and that is all: the caller has
+     *  delivered it to the subscribers it had, and its QoS flow goes on.
+     *  A topic that holds a retained message is always replaced (the
+     *  count does not grow), and the delete above is never refused.
+     *  The count is the size of the index of the topic in the treedb, the
+     *  truth whoever writes it (an expiry, remove-retains, a command).
+     *--------------------------------------------------------------------*/
+    if(priv->tranger_treedb_mqtt_broker) {
+        size_t retained = treedb_topic_size(
+            priv->tranger_treedb_mqtt_broker,
+            priv->treedb_mqtt_broker_name,
+            "retained_msgs"
+        );
+        const char *limit = NULL;
+        if(priv->max_retained_payload > 0 && payloadlen > (size_t)priv->max_retained_payload) {
+            limit = "max_retained_payload";
+        } else if(priv->max_retained_messages > 0 &&
+                retained >= (size_t)priv->max_retained_messages &&
+                !treedb_get_node( // by key: the topic comes from the client
+                    priv->tranger_treedb_mqtt_broker,
+                    priv->treedb_mqtt_broker_name,
+                    "retained_msgs",
+                    topic2disk
+                )) {
+            limit = "max_retained_messages";
+        }
+        if(limit) {
+            say_retain_quota(gobj, limit, topic, payloadlen, retained, kw_mqtt_msg);
+            GBMEM_FREE(topic2disk)
+            return -1;  // Error already logged (or braked)
+        }
+    }
 
     /*----------------------------*
      *      Save retain msg

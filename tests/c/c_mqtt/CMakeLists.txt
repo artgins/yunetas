@@ -80,6 +80,8 @@ SET(SRCS
     truncated_utf8
     queue_limits
     publish_oversize
+    retained
+    retained_limit
 )
 
 ##############################################

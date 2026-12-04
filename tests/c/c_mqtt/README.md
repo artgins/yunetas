@@ -549,13 +549,51 @@ dropped), 51 WARNINGs, no `msgs_dropped_oversize`, and, with
 `CONFIG_DEBUG_TRACK_MEMORY`, *"system memory not free"*: 408 blocks, 53244
 bytes, the two properties of each drop.
 
+`test_mqtt_retained` (`main_retained.c` + `c_retained.c`, port 18140) pins
+what a SUBSCRIBE gets of the retained messages, so a change of how the broker
+finds them cannot change it. A raw MQTT 5 publisher stores retained messages
+(`r/a/1`, `r/a/2` QoS 1, `r/b/1` QoS 2, `r/b/1/x`, `r`, `/r`, `r/a/`,
+`$foo/x`, `other`, `$SYS/x`, `$share/g/q`). Then, for each filter, a new raw
+client subscribes and sends a PINGREQ: what it got before the PINGRESP must be
+the list of the step, entry by entry and in order (topic, payload, QoS, retain
+flag, Subscription Identifier, Message Expiry Interval). A filter without
+wildcards gets its topic. `+` takes one level, `#` the rest and the parent
+level. The order is the one the topics were first stored in. A filter that
+starts with a wildcard gets no `$` topic, and `$foo/#` gets them. `$SYS`
+topics are not stored. A shared subscription gets none. The QoS is the lower
+of the two. MQTT 3.1.1 gets them at every SUBSCRIBE; MQTT 5 with Retain
+Handling 1 only when the subscription is new, with 2 never. Two filters of
+one SUBSCRIBE get theirs one after the other. An empty payload deletes, a new
+payload replaces in place. A message past its expiry (2 s) is not sent. It
+also pins that `$share/g/q` published as retained reaches a subscription of
+`q`, `+` and `#`: the broker reads a published topic as it reads a filter,
+live and retained alike. About 7 s. Green on 7.33.0 too: it is the test that
+the new lookup of SEC-16 delivers what the old one did.
+
+`test_mqtt_retained_limit` (`main_retained_limit.c` + `c_retained_limit.c`,
+port 18141) runs the broker with its defaults first: both limits read 0, and
+five retained topics, one of 9 bytes, are all kept with no log. The test
+deletes them and writes `max_retained_messages` 3 and `max_retained_payload`
+8 with the yuno's `write-attr`. A raw subscriber of `t/#` stays connected and
+must get every message live. A raw MQTT 5 publisher stores `t/1`, `t/2`,
+`t/3`, then `t/4` (QoS 1): not kept, delivered live, PUBACK Success, with the
+one WARNING *"Mqtt: retained message not kept, past the limit of the
+broker"*. `t/2` again is replaced. `t/5` to `t/8` are not kept (their
+WARNINGs fall in the 10 s of the first). An empty payload deletes `t/1`, and
+then `t/9` is kept. `t/3` with 9 bytes is not kept, and `t/3` keeps the
+message it had. A retained will on `t/w` of a client that closes without
+DISCONNECT is delivered live and not kept. Then the test writes
+`max_retained_messages` 0, and `t/10` is kept. After each group a new client
+subscribes, and `list-retains` is counted. Red on 7.33.0: the broker has no
+such attributes and keeps all of them.
+
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
 `broker_stop_dropped`, `broker_treedb_src`,
-`queue_limits`, `publish_oversize`)
+`queue_limits`, `publish_oversize`, `retained`, `retained_limit`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

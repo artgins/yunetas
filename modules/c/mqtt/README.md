@@ -137,6 +137,8 @@ Selected broker attributes:
 |------------------------|---------|-------------------------------------------------------------------------------|
 | `enable_new_clients`   | `0`     | If true, auto-create unknown clients on first connect.                        |
 | `mqtt_persistent_db`   | `1`     | Must be `1`: clients / sessions / retained / queued messages live in treedb+timeranger2. The broker refuses `0` at start-up (one CRITICAL, exit as `on_critical_error` says). |
+| `max_retained_messages` | `0` | Retained messages (topics) the broker keeps, `0` no limit. With a limit, a retained PUBLISH to a new topic past it is delivered and not kept (one WARNING every 10 s); a topic that holds one is always replaced or deleted. |
+| `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps, `0` no limit. With a limit, a larger one is delivered and not kept. |
 | `mqtt_service`         | (yuno_role) | Service name. The default is the yuno role.                               |
 | `mqtt_tenant`          | (yuno_name) | Multi-tenant key. The default is the yuno name.                           |
 
