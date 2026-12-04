@@ -128,6 +128,30 @@
  *    OPTIONS *
  *      CORS preflight response.
  *
+ *  What a browser can make the BFF hold:
+ *  ========================================
+ *    Its browser side is open to anybody, before any login, and its
+ *    channels are a pool: a connection held is a channel nobody else logs
+ *    in by. So the BFF gives the limits of that side to the C_PROT_HTTP_SR
+ *    below it, at its start, whatever the configuration of that gobj says:
+ *      browser_max_body_size       its `max_body_size`. The bodies of the
+ *                                  endpoints are a few hundred bytes; a
+ *                                  longer one is answered 413. Without it
+ *                                  a body was held up to half the largest
+ *                                  memory block of the yuno (100 MB in
+ *                                  auth_bff), and parsed when json, before
+ *                                  the BFF saw the request.
+ *      browser_timeout_request     its `timeout_request`: a request that
+ *                                  does not arrive whole in this time is
+ *                                  answered 408, and a connection that
+ *                                  sends no request is dropped.
+ *      browser_timeout_inactivity  its `timeout_inactivity`: a connection
+ *                                  kept open with nothing asked. It also
+ *                                  runs while the browser waits for its
+ *                                  answer, so it is longer than the longest
+ *                                  wait for an IdP (idp_connect_timeout_ms
+ *                                  plus idp_timeout_ms).
+ *
  *  Failover between IdPs (`issuers`):
  *  ========================================
  *    Two IdPs that serve the same realm (one imported from the other,
@@ -241,6 +265,23 @@
  *  code or refresh_token, a few KB).
  */
 #define DEFAULT_PENDING_QUEUE_SIZE    16
+
+/*
+ *  The limits of the browser side (see "What a browser can make the BFF
+ *  hold"), and the texts of their defaults in attrs_table.
+ *  - The body: the longest one is that of /auth/callback, a code (IdPs
+ *    issue them of up to about 4 KB), a code_verifier (128 bytes at most,
+ *    RFC 7636) and a redirect_uri. Four times BFF_COOKIE_MAX.
+ *  - The request: as the TLS handshake before it (C_TCP's
+ *    `timeout_tls_handshake`, 10 s). A request fits in one or two segments.
+ *  - The inactivity: over idp_connect_timeout_ms plus idp_timeout_ms (60 s
+ *    with their defaults), the longest a browser waits for an answer.
+ */
+#define DEFAULT_BROWSER_MAX_BODY_SIZE       16384
+#define DEFAULT_BROWSER_TIMEOUT_REQUEST     10000   /* milliseconds */
+#define DEFAULT_BROWSER_TIMEOUT_INACTIVITY  75      /* seconds */
+#define BFF_TEXT_OF(x)                      BFF_TEXT_OF_(x)
+#define BFF_TEXT_OF_(x)                     #x
 #define MAX_PENDING_QUEUE_SIZE      1024
 #define COOKIE_NAME_AT      "access_token"
 #define COOKIE_NAME_RT      "refresh_token"
@@ -372,6 +413,7 @@ PRIVATE BOOL login_has_idp_up_to_go(hgobj gobj, json_t *request, int idx);
 PRIVATE void mark_idp_down(hgobj gobj, IDP_SLOT *slot, BOOL by_connect, const char *cause);
 PRIVATE void mark_idp_up(hgobj gobj, IDP_SLOT *slot);
 PRIVATE void arm_connect_watchdog(hgobj gobj);
+PRIVATE void set_browser_limits(hgobj gobj);
 PRIVATE void clear_logout_timeout(hgobj gobj);
 PRIVATE void flush_pending_with_error(hgobj gobj, int status_code,
     const char *error_code, const char *error_msg
@@ -472,6 +514,9 @@ SDATA (DTP_INTEGER,     "pending_queue_size",   SDF_RD,             "16",   "Max
 SDATA (DTP_INTEGER,     "idp_timeout_ms",        SDF_RD,             "30000","Outbound IdP watchdog timeout in milliseconds; 0 or less is the default, 30000 (a round-trip is always bounded). When a round-trip exceeds this, the BFF sends 504 to the browser and drains the task"),
 SDATA (DTP_INTEGER,     "idp_connect_timeout_ms",SDF_RD,             "30000","How long to wait for the outbound to CONNECT before giving up on the task in flight. Separate from idp_timeout_ms, which times the round-trip once connected: while unconnected C_TASK arms nothing, so without this a task waits forever (see ac_timeout). 0 disables"),
 SDATA (DTP_INTEGER,     "idp_logout_timeout_ms", SDF_RD,            "10000","The whole of a logout, in milliseconds: the wait for the discovery and the connection, the end-session and its resend. When it passes, the BFF answers (504, or 502 behind a discovery) with the cookies cleared. Keep it under the time a SPA waits (15 s). 0: only idp_timeout_ms and idp_connect_timeout_ms bound a logout"),
+SDATA (DTP_INTEGER,     "browser_max_body_size", SDF_RD,            BFF_TEXT_OF(DEFAULT_BROWSER_MAX_BODY_SIZE), "Largest body of a browser's request, in bytes: the max_body_size the BFF gives to the C_PROT_HTTP_SR below it at its start, whatever that gobj's configuration says. A longer one is answered 413, with ONE warning, and never reaches the BFF. 0 or less is the default, 16384 (a browser's body is always bounded: the bodies of the endpoints are a few hundred bytes)"),
+SDATA (DTP_INTEGER,     "browser_timeout_request", SDF_RD,          BFF_TEXT_OF(DEFAULT_BROWSER_TIMEOUT_REQUEST), "Milliseconds a browser's request has to arrive whole, the first one from the open of the connection: the timeout_request the BFF gives to the C_PROT_HTTP_SR below it. A late request is answered 408, with ONE warning; a connection with no byte of a request is dropped in silence. A connection is a channel of the pool: this is how long a peer that sends nothing, or a byte now and then, holds one. 0 or less is the default, 10000"),
+SDATA (DTP_INTEGER,     "browser_timeout_inactivity", SDF_RD,       BFF_TEXT_OF(DEFAULT_BROWSER_TIMEOUT_INACTIVITY), "SECONDS a browser's connection stays open with nothing received, between requests and while it waits for an answer: the timeout_inactivity the BFF gives to the C_PROT_HTTP_SR below it. Keep it over idp_connect_timeout_ms plus idp_timeout_ms, or a browser waiting for a slow IdP is dropped before its answer. 0 or less is the default, 75"),
 SDATA (DTP_POINTER,     "user_data",            0,                  0,      "user data"),
 SDATA (DTP_POINTER,     "user_data2",           0,                  0,      "more user data"),
 SDATA (DTP_POINTER,     "subscriber",           0,                  0,      "subscriber of output-events. If it's null then subscriber is the parent."),
@@ -910,6 +955,44 @@ PRIVATE BOOL start_oidc_discovery(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The limits of the browser side, given to the HTTP server below: see
+ *  "What a browser can make the BFF hold". The tree of a channel is made
+ *  by the configuration of the yuno, so the server exists at the start,
+ *  not at the creation; it takes them for its next connection.
+ ***************************************************************************/
+PRIVATE void set_browser_limits(hgobj gobj)
+{
+    hgobj browser = gobj_bottom_gobj(gobj);
+    if(!browser || gobj_gclass_name(browser) != C_PROT_HTTP_SR) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONFIGURATION,
+            "msg",          "%s", "👤BFF with no C_PROT_HTTP_SR below it: the limits of the browser side are not set",
+            "bottom",       "%s", browser? gobj_short_name(browser) : "",
+            NULL
+        );
+        return;
+    }
+
+    json_int_t max_body_size = gobj_read_integer_attr(gobj, "browser_max_body_size");
+    if(max_body_size <= 0) {
+        max_body_size = DEFAULT_BROWSER_MAX_BODY_SIZE;
+    }
+    json_int_t timeout_request = gobj_read_integer_attr(gobj, "browser_timeout_request");
+    if(timeout_request <= 0) {
+        timeout_request = DEFAULT_BROWSER_TIMEOUT_REQUEST;
+    }
+    json_int_t timeout_inactivity = gobj_read_integer_attr(gobj, "browser_timeout_inactivity");
+    if(timeout_inactivity <= 0) {
+        timeout_inactivity = DEFAULT_BROWSER_TIMEOUT_INACTIVITY;
+    }
+
+    gobj_write_integer_attr(browser, "max_body_size", max_body_size);
+    gobj_write_integer_attr(browser, "timeout_request", timeout_request);
+    gobj_write_integer_attr(browser, "timeout_inactivity", timeout_inactivity);
+}
+
+/***************************************************************************
  *      Framework Method start
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
@@ -917,6 +1000,8 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_start(priv->gobj_timer);
+
+    set_browser_limits(gobj);
 
     /*
      *  If `issuer` was configured (and the operator did not override the

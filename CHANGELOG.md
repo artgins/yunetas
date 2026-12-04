@@ -53,6 +53,43 @@
   clisrv and its server, never published: no host of a `C_TCP` declares
   them. Test: `test_c_tcp_clisrv_accept_fails`.
 - **Security:**
+    - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
+      browser side of a BFF is open to anybody, before any login, and
+      nothing bounded it but the defaults of `C_PROT_HTTP_SR`, whose `kw` is
+      empty in every batch. (1) A body was held up to half the largest
+      memory block of the yuno, 100 MB in `auth_bff`, and parsed when json,
+      before any check of the BFF: three connections that sent 90 MB each
+      held 280 MB, and ONE json of 20 MB (`[[],[],...`) took 1.1 GB while it
+      was parsed. (2) The channels are a pool (`"__range__": 25`) and a
+      connection was kept for as long as one byte came every 300 s
+      (`timeout_inactivity`, which every read puts back): 25 connections
+      that asked nothing left everybody without login, refresh and logout.
+      `C_AUTH_BFF` has three new attributes, and writes them at its start
+      into the `C_PROT_HTTP_SR` below it, whatever the `kw` of that gobj
+      says, so no batch has to change: `browser_max_body_size` (16384
+      bytes: a longer body gets `413`), `browser_timeout_request` (10000
+      ms for a request to arrive whole, the first one from the open of the
+      connection: a late one gets `408`, a connection that sends none is
+      dropped) and `browser_timeout_inactivity` (75 s, over
+      `idp_connect_timeout_ms` plus `idp_timeout_ms`). 0 or less is the
+      default of each. What changes for a client: a body over 16 KB, a
+      request slower than 10 s and a connection idle for 75 s (it was 300)
+      are refused or closed, and a `max_body_size`, `timeout_request` or
+      `timeout_inactivity` in the `kw` of a `C_PROT_HTTP_SR` under a
+      `C_AUTH_BFF` is replaced by the BFF's. The limits bound one
+      connection; they do not make the pool larger (see `YUNO_AUTH.md`
+      §2.8). Test: `test_c_auth_bff_browser_limits`.
+    - **`C_PROT_HTTP_SR`: `timeout_request`, the deadline of a whole
+      request.** Milliseconds for a request to arrive, head and body: the
+      first one of a connection from its open, the next ones from their
+      first byte. No read moves it. A request that began and is late is
+      answered `408 Request Timeout` and dropped after `timeout_linger`,
+      with ONE warning, *"HTTP request not received in its time, request
+      refused"*; a connection with no byte of a request is dropped in
+      silence. Default 0: no deadline, as before, so no other server
+      changes. `max_body_size` and `timeout_request` are now writable (the
+      parser in use takes a new `max_body_size`). `GHTTP_PARSER` has a new
+      field, `request_begun`.
     - **BREAKING: `C_IEVENT_SRV` takes the session cookie only from an
       allowed `Origin`.** The websocket upgrade checked no `Origin`, and a
       card with no `jwt` opened a session with the `access_token` cookie of

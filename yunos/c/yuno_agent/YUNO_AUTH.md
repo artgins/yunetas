@@ -262,6 +262,9 @@ Logout clears both with `Max-Age=0`, with a refresh_token cookie (whatever the I
 | `idp_failover_connect_ms` | default `4000`   | With `issuers`: the wait to connect before a login goes to the next IdP. The discovery of the first IdP at the start also uses it. See §2.7. |
 | `idp_failover_response_ms` | default `5000`  | With `issuers`: the wait for the answer before a login goes to the next IdP, when that IdP is up. The discovery that a login waits for, and the discovery at the start, also use it. See §2.7. |
 | `idp_down_retry_ms`    | default `60000`     | With `issuers`: the time the logins skip an IdP that failed one. See §2.7. |
+| `browser_max_body_size` | default `16384`    | Largest body of a browser's request, in bytes. A longer one gets `413`. See §2.8. |
+| `browser_timeout_request` | default `10000`  | Milliseconds a browser's request has to arrive whole. A late one gets `408`. See §2.8. |
+| `browser_timeout_inactivity` | default `75`  | SECONDS a browser's connection stays open with nothing received. See §2.8. |
 
 Discovery requires BOTH endpoints in the issuer's document: without
 `end_session_endpoint` it fails. Auth0 does not publish one (it has its own
@@ -411,6 +414,49 @@ illustrated by the localhost dev example (`batches/localhost/auth_bff.1801.json:
 
 In a production deployment, those four values are those of the client of the
 project's Keycloak realm. See §7 for the project conventions.
+
+**What a browser can make the BFF hold.** The browser side is open to
+anybody, before any login, and the batch gives it a pool of channels
+(`"__range__": 25`): with every channel taken, the next connection is closed
+at once and nobody logs in, refreshes or logs out. So the BFF bounds each
+connection. At its start `C_AUTH_BFF` writes three limits into the
+`C_PROT_HTTP_SR` below it, whatever the `kw` of that gobj says (the batches
+leave it empty), so a batch needs nothing to have them:
+
+| Attribute of `C_AUTH_BFF` | Default | Effect |
+|---|---|---|
+| `browser_max_body_size` | `16384` bytes | A longer body is answered `413 Content Too Large`, with ONE warning (*"HTTP body larger than its limit, message refused"*), and never reaches the BFF. |
+| `browser_timeout_request` | `10000` ms | A request that began and is not whole in this time is answered `408 Request Timeout`, with ONE warning (*"HTTP request not received in its time, request refused"*). A connection that sends no request is dropped in silence. The first request counts from the open of the connection. |
+| `browser_timeout_inactivity` | `75` s | A connection with nothing received is closed: between requests, and while it waits for an answer. Keep it over `idp_connect_timeout_ms` plus `idp_timeout_ms`. |
+
+To change one, set it in the `kw` of `C_AUTH_BFF` in the batch (and bump the
+`__version__` of the batch):
+
+```json
+"gclass": "C_AUTH_BFF",
+"kw": {
+    "issuer": "https://auth.artgins.com/realms/artgins/",
+    "client_id": "treedb.yunetas.com",
+    "browser_max_body_size": 16384,
+    "browser_timeout_request": 10000,
+    "browser_timeout_inactivity": 75
+}
+```
+
+Up to 7.33.0 none of them existed. A body was held up to half the largest
+memory block of the yuno (100 MB in `auth_bff`) and parsed when json, before
+any check of the BFF: three connections that sent 90 MB each held 280 MB, and
+one json of 20 MB took 1.1 GB while it was parsed. And a connection was kept
+for as long as one byte came every 300 s (`timeout_inactivity` of
+`C_PROT_HTTP_SR`, which every read puts back), so 25 idle connections left
+everybody without login.
+
+The limits bound what ONE connection holds and for how long. They do not make
+the pool larger: a peer that opens connections as fast as the BFF drops them
+still takes the channels. Size `__range__` for the browsers the BFF serves (a
+browser keeps up to six connections to a host), and limit the connections per
+address in front of a BFF open to the Internet. Test:
+`tests/c/c_auth_bff_browser_limits`.
 
 ### 2.9 Diagnose a failure of the IdP
 

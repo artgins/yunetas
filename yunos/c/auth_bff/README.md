@@ -232,7 +232,33 @@ and `https://<host>@evil/` never pass `https://<host>/`. If
 The `attrs_table` of `c_auth_bff.c` gives the full list of attributes
 (`crypto`, `pending_queue_size`, `idp_timeout_ms`, `idp_connect_timeout_ms`,
 `expose_access_token`, `idp_failover_connect_ms`, `idp_failover_response_ms`,
-`idp_down_retry_ms`).
+`idp_down_retry_ms`, `browser_max_body_size`, `browser_timeout_request`,
+`browser_timeout_inactivity`).
+
+The BFF bounds what a browser can make it hold. Its port is open to anybody,
+and each connection takes one channel of the pool of the batch
+(`"__range__": 25`). These three attributes of `C_AUTH_BFF` have defaults, so
+a batch needs none of them:
+
+```json
+"browser_max_body_size":      16384,
+"browser_timeout_request":    10000,
+"browser_timeout_inactivity": 75
+```
+
+- A body longer than `browser_max_body_size` bytes gets `413 Content Too
+  Large`. The bodies of the endpoints are a few hundred bytes.
+- A request that does not arrive whole in `browser_timeout_request`
+  milliseconds gets `408 Request Timeout`. A connection that sends no request
+  in that time is closed.
+- A connection with nothing received for `browser_timeout_inactivity`
+  seconds is closed. Keep it over `idp_connect_timeout_ms` plus
+  `idp_timeout_ms`, or a browser that waits for a slow IdP is closed before
+  its answer.
+
+The BFF writes them into the `C_PROT_HTTP_SR` below it at its start. A
+`max_body_size`, `timeout_request` or `timeout_inactivity` in the `kw` of
+that gobj is replaced. For more, read `YUNO_AUTH.md` §2.8.
 
 If two or more IdPs serve the realm (the realm imported with its keys), name
 them all in `issuers`, in order of preference. `issuers` replaces `issuer`:

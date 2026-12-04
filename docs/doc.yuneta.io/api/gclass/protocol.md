@@ -207,7 +207,8 @@ structured events for the application.
 |-----------|------|-------------|
 | `timeout_inactivity` | `integer` | Inactivity timeout in seconds. |
 | `max_header_size` | `integer` | Longest head of a request (target, header names and values, and 64 bytes for each header), in bytes (default `65536`, and `0` is that too. Never more than half the max block). |
-| `max_body_size` | `integer` | Longest body of a request, in bytes (default `0`: half the max block. A bigger value is capped to that half). |
+| `max_body_size` | `integer` | Longest body of a request, in bytes (default `0`: half the max block. A bigger value is capped to that half). A body is held whole, and parsed when it is json, before the application sees the request: a server open to anybody sets it. Writable: the parser in use takes it too. |
+| `timeout_request` | `integer` | Milliseconds a request has to arrive whole, head and body (default `0`: no deadline). See *A request that does not arrive* below. Writable. |
 | `max_tx_queue` | `integer` | Answers owed (not sent yet by the application, or waiting in the transport) from which what the peer sends is held, not parsed (default `64`, `0`: no limit). See *A peer that does not read* below. |
 | `timeout_tx_stall` | `integer` | Milliseconds with `max_tx_queue` answers waiting in the transport and no write seen to end (default `30000`, `0`: never). See *A peer that does not read* below. |
 | `max_rx_held` | `integer` | Most bytes held behind `max_tx_queue` answers owed (default `1048576`, `0`: no limit). |
@@ -232,6 +233,44 @@ sending does not lengthen the wait. A peer that breaks the protocol is dropped
 at once, with ONE warning. Up to 7.29.3 a head had no limit (an 8 MB header
 took seconds, the time growing with the square of its size), and a refused
 body was dropped with no answer.
+
+**A request that does not arrive.** `timeout_inactivity` is put back by every
+read: a peer that sends one byte now and then keeps its connection, and the
+channel of the server under it, for as long as it wants (a server whose
+channels are a pool is then full of peers that ask nothing). `timeout_request`
+is the deadline of a whole request, and no read moves it: the first request
+of a connection has it from the open, the next ones from their first byte.
+Past it:
+
+- A request that began is refused as the ones over a limit: `408 Request
+  Timeout`, `timeout_linger`, ONE warning (*"HTTP request not received in its
+  time, request refused"*, with `timeout_request`, `head_complete`, the bytes
+  of the head and of the body received, and `peername`).
+- With no byte of a request the connection is dropped, with no answer and no
+  log: a browser opens connections it never uses, and an answer nobody asked
+  for is taken for the answer of the next request.
+
+While a request has its deadline `timeout_inactivity` is not looked at, so
+`timeout_request` is the longest a silent peer holds a connection that owes a
+request. What is held behind `max_tx_queue` answers owed has no deadline (it
+is not the peer that is late): it starts again when it is parsed. Like the
+other timers of this gclass it is a minimum, up to two seconds more. Up to
+7.33.0 there was no deadline.
+
+```C
+/*  a server of small requests open to anybody: 16 KB bodies, a request
+    whole in 10 s, a connection with nothing asked closed after 75 s  */
+{
+    "name": "http-1",
+    "gclass": "C_PROT_HTTP_SR",
+    "kw": {
+        "max_body_size": 16384,
+        "timeout_request": 10000,
+        "timeout_inactivity": 75
+    },
+    "children": [{"name": "http-1", "gclass": "C_TCP"}]
+}
+```
 
 **A peer that does not read.** The queue of the transport moves only when a
 write ends, in the event loop, so while one read is parsed no answer leaves,
@@ -354,6 +393,10 @@ request held behind the answers owed is answered once, after them, even when
 the application answers them seconds later. A peer that keeps sending is not
 dropped at `timeout_inactivity`. An answer that cannot be built (a body that
 is not UTF-8, headers that fill the max block) leaves a 500 in its place.
+`tests/c/c_auth_bff_browser_limits`: under a `C_AUTH_BFF`, a request that
+drips is answered 408 at `timeout_request`, a connection that sends nothing
+is dropped at it with no answer, and a second request has its own deadline
+from its first byte.
 
 ---
 
