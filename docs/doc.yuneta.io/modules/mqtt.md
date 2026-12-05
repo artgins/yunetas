@@ -112,7 +112,27 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 ```
 
-**As a server** (`iamServer` true), **the close of a connection deletes its
+**As a server** (`iamServer` true), **the queues of a new session that ends
+with its connection are opened at its first QoS 1 or 2 message**, in either
+direction, not at its CONNECT: in MQTT 5 a session with Session Expiry
+Interval 0 that the broker does not resume (CONNACK with session present 0),
+in MQTT 3.1.1 a clean session. Until then the store holds no topic of the
+client, and nothing can wait for it. Any other session opens them at its
+CONNECT, where what waited for it is sent:
+
+```
+A  CONNECT a (3.1.1, clean session)                          no a-IN, no a-OUT in the store
+A  SUBSCRIBE p/# QoS 0; C publishes p/1                      delivered, still no topic
+A  SUBSCRIBE q/# QoS 1; C publishes q/1 with QoS 1           a-IN and a-OUT created, then delivered
+A  closes                                                    both topics deleted
+B  CONNECT b (5, Session Expiry 300)                         b-IN and b-OUT at the CONNECT
+```
+
+Up to 7.33.0 every CONNECT created both topics (4 `fsync`, more than 300
+system calls with their deletion at the close): 8.5 ms of the loop for each
+connection of a client that only used QoS 0, 1.45 ms now.
+
+**The close of a server connection deletes its
 queue topics only when its session ends with it:** in MQTT 5 when its Session
 Expiry Interval is 0 at the close (the one of the CONNECT, or the one of its
 DISCONNECT [MQTT-3.14.2.2.2]), in MQTT 3.1.1 when it came with a clean

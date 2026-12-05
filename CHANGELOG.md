@@ -140,6 +140,21 @@
   each key is another file. Tests: the timeranger2 ones that read records,
   and `test_md2_read_error`, `test_topic_pkey_integer_iterator3` and `4` for
   the refusals, green before and after.
+- **Performance: `C_QIOGATE` sends the message it has just queued without
+  reading it back.** With its bottom side open, each `EV_SEND_MESSAGE` saved
+  the message in the queue and then, to send it, read the record back from
+  the disk and parsed it (`trq_msg_json()`: an `fstat()`, a `pread()` and a
+  `json_loads()` of what `json_dumps()` had just written). The gate now keeps
+  the json it saved while its action lasts and sends that one; a message sent
+  later (when the bottom side opens, when an ack makes room, at the poll) is
+  still read from the queue. A message queued, sent and acked costs 22% fewer
+  instructions (176,400 -> 137,500 with a message of 300 bytes, callgrind)
+  and 9 system calls where it cost 11; 18.4 -> 14.3 us (means of 16
+  alternated rounds, spread 5% to 8% on a shared machine). The frame does
+  not change, byte for byte: the keys in their order, the numbers as text,
+  without the `__rowid__` and the `__md_tranger__` of the queue's store.
+  Test: `test_c_qiogate_send`, new, green before and after (it compares the
+  frame sent after the append with the frame sent again from the queue).
 - **Performance: a SUBSCRIBE of `C_MQTT_BROKER` no longer copies every
   retained message.** For each filter of each SUBSCRIBE, also one the
   client holds, `retain__queue()` asked the treedb for ALL the retained
@@ -162,6 +177,28 @@
   change: the same messages, in the same order, with the same QoS, flag
   and properties. Tests: `test_mqtt_retained`, new, green before and
   after.
+- **Performance: rewriting the flags of a record no longer asks for its
+  file by path.** `tranger2_set_user_flag()`, `tranger2_write_user_flag()`,
+  `tranger2_read_user_flag()` and `tranger2_delete_instance()` built the path
+  of the record's md2 file and asked `stat()` for it at every call, also
+  when the file was already open, and then moved the file position to read
+  the row: five system calls for a flag. The path and its `stat()` are now
+  paid only by the first row asked of a file (the check that keeps a read of
+  a row with no file from creating it), and the row is read at its offset
+  (`pread()`): three system calls. It is the ack of every message of a queue
+  (`trq_unload_msg()`, `C_QIOGATE`): a message queued, sent and acked costs
+  18.4 -> 16.8 us (means of 16 alternated rounds, spread 5% on a shared
+  machine; 0.65% fewer instructions, the gain is in the kernel), and with
+  the change above, 11 system calls -> 7 and 12.1 us. To know: an md2 file
+  removed from outside while this process holds it open is no longer
+  answered *"Record metadata file not found"* at the next flag, which goes
+  to the open file, as an append always did. A row that cannot be read is
+  still a critical, *"read FAILED"* or *"short read"* (the *"lseek() failed"*
+  of the read is gone with its `lseek()`); the write is as it was. Tests:
+  the ones of `tr_queue`, `timeranger2/test_read_never_exits` and
+  `test_delete_instance`, `test_c_qiogate_alert` (the forged acks), and
+  `test_c_qiogate_send` (the acks reach their rows: a queue loaded again
+  holds the messages not acked), green before and after.
 - **Performance: a create in a `rowid` topic of a treedb no longer walks
   every key of the topic.** `treedb_create_node()` of a node with no id asks
   the last id handed out, and each time the answer read every key of the
@@ -301,6 +338,136 @@
   stored value (and a value it writes is the one read), and a name nobody
   declares is still a WARNING. Tests: `test_attr_types` (new checks, green
   before and after).
+- **Performance: the broker opens the queues of a session that ends with
+  its connection at its first QoS 1 or 2 message, not at its CONNECT.**
+  Every CONNECT accepted opened the two queues of the client: two topics
+  created in the store (directories, their files, two durable writes each,
+  a watcher each), and the close of a session that ends with its connection
+  (MQTT 5: Session Expiry 0; MQTT 3.1.1: clean session, the default of
+  almost every client library) deleted them, also for the clients that only
+  ever use QoS 0. One CONNECT, SUBSCRIBE and DISCONNECT of such a client
+  held the loop 8.5 ms (4 `fsync`, more than 300 system calls, two inotify
+  instances taken while it stays connected). Now `C_PROT_MQTT2` opens the
+  queues of a NEW session with no expiry at its first QoS 1 or 2 message,
+  in either direction; until then every reader finds no message, as in
+  queues open and empty. The same cycle takes 1.45 ms (means of 8
+  alternated rounds of 200 cycles, spread 8 and 13%; 311 fewer system calls
+  and no `fsync`). A session that does not end with its connection, or one
+  that the broker resumes (session present), opens them at the CONNECT as
+  before, and the close deletes the topics by the same rule. A connected
+  client with no queue also costs the 1 second timer of its connection 270
+  instructions instead of 2,560 (the backup check of two queues). What an
+  operator sees: the store of the queues holds no `<client id>-IN` /
+  `<client id>-OUT` topic for a clean session until it uses QoS 1 or 2.
+  Tests: `c_mqtt/session_paths` (red before: the topics exist with QoS 0
+  only).
+- **Performance: the 1 second timer of `C_MQTT_BROKER` builds a view only
+  of the nodes it has something to do with.** Each second it asked the
+  treedb for a view (a copy) of EVERY retained message, to delete the
+  expired ones, and twice of EVERY session, the connected ones too, to
+  expire sessions and to send the delayed wills: 8,600 instructions a node,
+  18 million a second with 2,000 retained messages and 50 sessions and
+  nothing to expire, growing with both. Now the index of each topic is
+  walked in place, the two or three plain columns that decide are read
+  there (`list_due_nodes()`), and a view is built only of the nodes that
+  are due, which go on to the code that was there: 0.52 million
+  instructions for the same tick (97% less; about 200 a node). What
+  expires, when, in what order and what it logs do not change. Tests:
+  `c_mqtt/session_paths` (a delayed will, a retained message and a session
+  that expire; green before and after).
+- **Performance: the end of a session removes its subscriptions by its
+  filters, not by a walk of every subscription of the broker.**
+  `sub__remove_client()` (the close of a session that ends with its
+  connection, a session that expires, a take-over, `clean-queues`) visited
+  every node of the tree of subscriptions and of the tree of each share
+  group looking for the client: 200,000 instructions for each client that
+  left with 5,000 filters in the broker, whatever it had subscribed, and
+  growing with them. `C_MQTT_BROKER` now keeps the filters of each client
+  (written where the trees are: `sub__add()`, `sub__remove()`) and removes
+  each one as its UNSUBSCRIBE would: 7,900 instructions with one filter,
+  with 5,000 in the broker or with none (5,600 before with none). It costs
+  one more key per subscription in memory (the filter, about 100 bytes) and
+  46 instructions per SUBSCRIBE. The trees end as they did: the node of
+  each filter, the branches left empty, the share group left empty. Tests:
+  `c_mqtt/session_paths` (the trees answer `{}` when the last client has
+  gone; green before and after), `c_mqtt/broker_session_subs`.
+- **Performance: the fan-out of a PUBLISH reads the message once and
+  copies no subscription.** For each subscriber of each PUBLISH the broker
+  built an entry of its own (a dict, two integers and a list) from the
+  subscription in the tree, and read seven fields of the message again.
+  Now the subscription of the tree itself is used, with a reference, for a
+  client matched by one filter (an entry is built only for a client matched
+  by a second one, to keep the highest QoS and every Subscription
+  Identifier, as before), and the fields are read once per PUBLISH. To
+  deliver one PUBLISH to 20 subscribers the broker runs 19.6% fewer
+  instructions (29,800 to 23,900 per subscriber, callgrind); `perf_mqtt`,
+  with one subscriber, 2.5% fewer (inside the noise of its clock). What a
+  subscriber gets does not change: the QoS, the retain flag, the
+  identifiers, one copy for overlapping filters, one member of a share
+  group. Tests: `c_mqtt/session_paths` (green before and after).
+- **Performance: `C_GSS_UDP_S` takes a datagram by runs, not byte by
+  byte.** It joins the datagrams of each peer into frames that end at a
+  NUL, and it is the receiver of logcenter: every log record of every yuno
+  of the node goes through it. Each byte of each datagram was popped from
+  the gbuffer, checked against `max_pending_bytes` and `max_frame_size`,
+  and appended to the frame with a `gbuffer_append()` of one byte: 94
+  instructions per byte. Now the bytes up to the next NUL (found with
+  `memchr()`), or up to the room left in the frame and in the unfinished
+  frames of all the peers, go to the frame with one append. A datagram
+  with one record costs the same whatever its size: 10,700 instructions
+  for 24,500 with 150 bytes, for 66,800 with 600 and for 142,000 with
+  1,400 (callgrind, the action and its publication; on the clock 0.63 µs
+  for 3.35 µs with 600 bytes, means of 8 alternated rounds on a shared
+  machine). With `C_LOGCENTER` on top, a record of 525 bytes takes 50,200
+  instructions for 99,100 when its priority is counted in the summary
+  (3.9 µs for 6.6 µs), and 13,800 for 62,900 when it is not (a DEBUG:
+  1.1 µs for 3.8 µs). Nothing a peer or a subscriber sees changes: the
+  frames, where one is cut at `max_frame_size`, the datagram and the frame
+  dropped at `max_pending_bytes`, the empty frame of a NUL alone, the
+  warnings. Tests: `test_c_udp_s_rx` (the datagram over
+  `max_pending_bytes` is now ONE byte over it, so it fails if a run takes
+  more than fits; green before and after), `test_logcenter_search_tail`
+  (two records and a half in one datagram).
+- **Performance: `search` and `tail` of logcenter parse only the records
+  they can answer.** Both commands read the log file inside the event loop
+  of the yuno that receives the logs of the node, and both parsed every
+  record they read as json: `search` to look for the text in its string
+  values, `tail` to keep the last ones of the last 16 MB. While they run,
+  the records that arrive wait in the socket, and the ones that do not fit
+  are lost. Now `search` skips, without parsing it, a record whose text has
+  neither the text searched nor a backslash (with no backslash every
+  string of a json is written as it is read, so a value with the text
+  means a record with it; a record with an escape is parsed as before),
+  and `tail` keeps the last blocks as text and parses them from the newest
+  back, until it has the lines asked (up to 10,000 lines; a block that is
+  not json is not a record, and when too many of the last ones are not,
+  the file is read again as before). On a log of 40 MB with 77,000 records
+  (3% of them with an escape), a search that 1 record answers runs 0.31 G
+  instructions for 2.66 G, and `tail` of 100 lines 0.10 G for 1.01 G
+  (callgrind). On the clock, with a log of 200 MB: the search 159 ms for
+  903 ms, `tail` 12 ms for 73 ms (means of 8 alternated rounds on a shared
+  machine). A search that every record answers parses them all, as before
+  (+0.4% instructions). The answers do not change, record by record: a
+  differential of 2,560 commands over 40 files made to break it (escapes,
+  `\u` escapes of plain letters, cut records, NUL bytes, bytes that are
+  not UTF-8, no final newline) gives the same bytes before and after.
+  `search` still reads the whole file when `maxcount` is not given. Test:
+  `test_logcenter_search_tail` (new, green before and after: nothing
+  pinned what these commands answer).
+- **Performance: a publication to a remote subscriber copies only the top
+  level of its routing.** `C_IEVENT_SRV` and `C_IEVENT_CLI` write the message
+  type in the `__md_iev__` of what they send, and the `__md_iev__` of a
+  publication is the one its subscription keeps (`__global__`), so it was
+  copied whole (`json_deep_copy()`: its stack of hops, 7,000 instructions)
+  for each event sent to each remote subscriber. A message that carries its
+  routing back is sent as a response, which pushes nothing in the stacks, so
+  the copy is now of the top level (`json_copy()`); a request, a command and
+  a stats still get the deep copy. `perf_ievent` runs 3.4% fewer
+  instructions (279,500 -> 269,900 per round trip, callgrind); the clock
+  cannot show it on a shared machine (26.0 -> 25.5 us, means of 32
+  alternated rounds, spread 8%). Nothing a peer sees changes, and the
+  routing a subscription keeps is left as it was. Test:
+  `test_c_ievent_srv_peer_subs` (a new check, green before and after).
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and

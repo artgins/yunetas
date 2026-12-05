@@ -77,7 +77,11 @@
 PRIVATE int open_queue(hgobj gobj);
 PRIVATE void queue_not_ready(hgobj gobj, BOOL retry);
 PRIVATE void open_queue_again(hgobj gobj);
-PRIVATE int send_batch_messages(hgobj gobj, q_msg_t *msg);
+PRIVATE int send_batch_messages(
+    hgobj gobj,
+    q_msg_t *msg,
+    json_t *jn_queued   // not owned
+);
 PRIVATE int mark_queue_range(hgobj gobj, int64_t from_rowid, int64_t to_rowid, BOOL pending);
 PRIVATE int close_queue(hgobj gobj);
 PRIVATE void raise_timeout_poll_to_floor(hgobj gobj);
@@ -835,7 +839,7 @@ PRIVATE void open_queue_again(hgobj gobj)
     );
 
     if(priv->bottom_side_opened) {
-        send_batch_messages(gobj, 0);
+        send_batch_messages(gobj, 0, NULL);
         set_timeout(priv->timer, priv->timeout_poll);
         if(priv->timeout_backup > 0) {
             priv->t_backup = start_sectimer(priv->timeout_backup);
@@ -920,10 +924,12 @@ PRIVATE void lower_alert_level(hgobj gobj)
  ***************************************************************************/
 PRIVATE q_msg_t *enqueue_message(
     hgobj gobj,
-    json_t *kw  // not owned
+    json_t *kw,         // not owned
+    json_t **jn_queued  // the message as the queue saved it, YOURS; NULL when it is not queued
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    *jn_queued = NULL;
     if(!priv->trq_msgs) {
         priv->dropped_msgs++;
         return 0;   // Logged once, when the queue could not be opened (queue_not_ready())
@@ -952,11 +958,18 @@ PRIVATE q_msg_t *enqueue_message(
     }
     kw_serialize(gobj, kw_clean_clone);
 
+    /*
+     *  The json the queue saves is kept for the send that follows the
+     *  append (ac_send_message()): it is what trq_msg_json() would read
+     *  back and parse, without the read and the parse. It is json by now
+     *  (kw_serialize()), so its reference is a json one.
+     */
     q_msg_t *msg = trq_append(
         priv->trq_msgs,
-        kw_clean_clone
+        json_incref(kw_clean_clone)
     );
     if(!msg) {
+        JSON_DECREF(kw_clean_clone)
         // The cause is logged by timeranger2; the state is logged once
         start_refusing_messages(gobj, "the queue cannot save a message", -1);
         priv->dropped_msgs++;
@@ -1020,6 +1033,13 @@ PRIVATE q_msg_t *enqueue_message(
             send_alert(gobj, subject, alert);
         }
     }
+
+    /*
+     *  As trq_msg_json() gives it: without what the append wrote in it
+     */
+    json_object_del(kw_clean_clone, "__md_tranger__");
+    json_object_del(kw_clean_clone, "__rowid__");
+    *jn_queued = kw_clean_clone;
 
     return msg;
 }
@@ -1135,12 +1155,20 @@ PRIVATE int reset_soft_queue(hgobj gobj)
 
 /***************************************************************************
  *  Send message to bottom side
+ *  `jn_msg` is the message as the queue saved it, when the caller has it
+ *  (the send that follows the append); NULL: it is read from the queue.
  ***************************************************************************/
-PRIVATE int send_message_to_bottom_side(hgobj gobj, q_msg_t *msg)
+PRIVATE int send_message_to_bottom_side(
+    hgobj gobj,
+    q_msg_t *msg,
+    json_t *jn_msg  // owned
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *jn_msg = trq_msg_json(msg);
+    if(!jn_msg) {
+        jn_msg = trq_msg_json(msg);
+    }
     uint64_t rowid = trq_msg_rowid(msg);
     uint64_t __t__ = trq_msg_time(msg);
     md2_record_ex_t *md_record_ex = trq_msg_md(msg);
@@ -1176,7 +1204,11 @@ PRIVATE int send_message_to_bottom_side(hgobj gobj, q_msg_t *msg)
  *  // re-send al recibir ack:                 (*) <->
  *  // re-send por timeout periódico           (*) ->
  ***************************************************************************/
-PRIVATE int send_batch_messages(hgobj gobj, q_msg_t *msg)
+PRIVATE int send_batch_messages(
+    hgobj gobj,
+    q_msg_t *msg,
+    json_t *jn_queued   // not owned, the json of `msg` if the caller has it
+)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -1213,7 +1245,7 @@ PRIVATE int send_batch_messages(hgobj gobj, q_msg_t *msg)
             if(gobj_trace_level(gobj) & TRACE_QUEUE_PROT) {
                 gobj_trace_msg(gobj, "     (1) ->  - rowid %"PRIu64", t %"PRIu64"", rowid, t);
             }
-            send_message_to_bottom_side(gobj, msg);
+            send_message_to_bottom_side(gobj, msg, json_incref(jn_queued));
             priv->pending_acks++;
             trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);
             return 1; // Sent one message
@@ -1264,7 +1296,7 @@ PRIVATE int send_batch_messages(hgobj gobj, q_msg_t *msg)
                 if(gobj_trace_level(gobj) & TRACE_QUEUE_PROT) {
                     gobj_trace_msg(gobj, "     (-) ->  - rowid %"PRIu64", t %"PRIu64"", rowid, t);
                 }
-                send_message_to_bottom_side(gobj, msg);
+                send_message_to_bottom_side(gobj, msg, NULL);
                 sent++;
                 priv->pending_acks++;
                 trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);
@@ -1469,7 +1501,7 @@ PRIVATE int process_ack(
     KW_DECREF(kw)
 
     if(priv->bottom_side_opened) {
-        send_batch_messages(gobj, 0); // try to send more messages after receiving ack
+        send_batch_messages(gobj, 0, NULL); // try to send more messages after receiving ack
     }
     return 0;
 }
@@ -1496,7 +1528,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     } else if(src == priv->gobj_bottom_side) {
         priv->bottom_side_opened = TRUE;
-        send_batch_messages(gobj, 0);  // On open send or resend
+        send_batch_messages(gobj, 0, NULL);  // On open send or resend
         set_timeout(priv->timer, priv->timeout_poll);
 
         if(priv->timeout_backup > 0) {
@@ -1574,9 +1606,11 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_t *jn_queued = NULL;
     q_msg_t *msg = enqueue_message(
         gobj,
-        kw  // not owned
+        kw,  // not owned
+        &jn_queued
     );
 
     if(!msg) {
@@ -1586,9 +1620,10 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     }
 
     if(priv->bottom_side_opened) {
-        send_batch_messages(gobj, msg); // Send the received msg
+        send_batch_messages(gobj, msg, jn_queued); // Send the received msg
     }
 
+    JSON_DECREF(jn_queued)
     KW_DECREF(kw);
     return 0;
 }
@@ -1609,7 +1644,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     if(priv->bottom_side_opened) {
-        send_batch_messages(gobj, 0); // Resend by periodic timeout
+        send_batch_messages(gobj, 0, NULL); // Resend by periodic timeout
     }
 
     if(priv->refusing_msgs) {

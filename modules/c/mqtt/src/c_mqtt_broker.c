@@ -208,6 +208,7 @@ typedef struct _PRIVATE_DATA {
     json_t *normal_subs;
     json_t *shared_subs;
     json_t *shared_rr;      // {<share name>: the turn of the group, round robin}
+    json_t *client_subs;    // {<client id>: {<filter as subscribed>: true}}, what sub__remove_client() removes
     json_t *deny_subscribes;
 
     char treedb_mqtt_broker_name[80];
@@ -262,6 +263,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->normal_subs = json_object();
     priv->shared_subs = json_object();
     priv->shared_rr = json_object();
+    priv->client_subs = json_object();
 
     /*
      *  Do copy of heavy used parameters, for quick access.
@@ -301,6 +303,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->normal_subs)
     JSON_DECREF(priv->shared_subs)
     JSON_DECREF(priv->shared_rr)
+    JSON_DECREF(priv->client_subs)
 }
 
 /***************************************************************************
@@ -1733,42 +1736,70 @@ PRIVATE void collect_subscribers(hgobj gobj, json_t *node, json_t *subscribers)
     json_t *sub_info;
     json_object_foreach(subs, client_id, sub_info) {
         json_t *existing = json_object_get(subscribers, client_id);
-        if(existing) {
+        if(!existing) {
             /*
-             *  Client already matched another subscription
-             *  - Keep the highest QoS
-             *  - Append subscription ID to list
+             *  First match for this client, and for most the only one: the
+             *  subscription of the tree itself ({qos, id, options}), with a
+             *  reference, not a copy. Up to 7.33.0 an entry of its own was
+             *  built for each subscriber of each PUBLISH (a dict, two
+             *  integers and a list: 11% of what the broker runs to deliver
+             *  to one subscriber). subs__send() reads both forms.
              */
-            int existing_qos = (int)json_integer_value(json_object_get(existing, "qos"));
-            int new_qos = (int)json_integer_value(json_object_get(sub_info, "qos"));
-            if(new_qos > existing_qos) {
-                json_object_set_new(existing, "qos", json_integer(new_qos));
-            }
-            json_int_t new_id = json_integer_value(json_object_get(sub_info, "id"));
-            if(new_id > 0) {
-                json_t *ids = json_object_get(existing, "ids");
-                json_array_append_new(ids, json_integer(new_id));
-            }
-        } else {
+            json_object_set(subscribers, client_id, sub_info);
+            continue;
+        }
+
+        /*
+         *  Client already matched another subscription
+         *  - Keep the highest QoS
+         *  - Append subscription ID to list
+         */
+        json_t *ids = json_object_get(existing, "ids");
+        if(!ids) {
             /*
-             *  First match for this client
+             *  Second match: its entry, {qos, options, ids}, made of the
+             *  subscription matched first
              */
             json_t *entry = json_object();
-            int qos = (int)json_integer_value(json_object_get(sub_info, "qos"));
-            int options = (int)json_integer_value(json_object_get(sub_info, "options"));
+            int qos = (int)json_integer_value(json_object_get(existing, "qos"));
+            int options = (int)json_integer_value(json_object_get(existing, "options"));
             json_object_set_new(entry, "qos", json_integer(qos));
             json_object_set_new(entry, "options", json_integer(options));
-            json_t *ids = json_array();
+            ids = json_array();
             json_object_set_new(entry, "ids", ids);
 
-            int id = (int)json_integer_value(json_object_get(sub_info, "id"));
+            int id = (int)json_integer_value(json_object_get(existing, "id"));
             if(id > 0) {
                 json_array_append_new(ids, json_integer(id));
             }
             json_object_set_new(subscribers, client_id, entry);
+            existing = entry;
+        }
+        int existing_qos = (int)json_integer_value(json_object_get(existing, "qos"));
+        int new_qos = (int)json_integer_value(json_object_get(sub_info, "qos"));
+        if(new_qos > existing_qos) {
+            json_object_set_new(existing, "qos", json_integer(new_qos));
+        }
+        json_int_t new_id = json_integer_value(json_object_get(sub_info, "id"));
+        if(new_id > 0) {
+            json_array_append_new(ids, json_integer(new_id));
         }
     }
 }
+
+/***************************************************************************
+ *  What subs__send() reads of the message of a PUBLISH, read once for all
+ *  its subscribers (up to 7.33.0, seven lookups for each one)
+ ***************************************************************************/
+typedef struct {
+    const char *topic;
+    BOOL retain;
+    int qos;
+    json_int_t tm;
+    json_int_t expiry_interval;
+    gbuffer_t *gbuf;
+    json_t *properties;     // not yours
+} publish_fields_t;
 
 /***************************************************************************
  *  search_recursive - Recursive wildcard-aware search
@@ -2118,6 +2149,18 @@ PRIVATE int sub__add( // WARNING return 1 if subs already exists
         return -1;
     }
 
+    /*
+     *  The filters of each client, as it subscribed them: what the end of
+     *  its session removes (sub__remove_client()). The client id and the
+     *  filter come from the peer: keys, not paths
+     */
+    json_t *filters = json_object_get(priv->client_subs, client_id);
+    if(!filters) {
+        filters = json_object();
+        json_object_set_new(priv->client_subs, client_id, filters);
+    }
+    json_object_set_new(filters, topic, json_true());
+
     GBMEM_FREE(local_topic);
     GBMEM_FREE(levels);
     return ret;
@@ -2314,6 +2357,13 @@ PRIVATE int sub__remove(
      *  Remove subscriber (O(1) operation with dict)
      *------------------------------------------------*/
     json_object_del(subs, client_id);
+    json_t *filters = json_object_get(priv->client_subs, client_id);
+    if(filters) {
+        json_object_del(filters, topic);
+        if(json_object_size(filters) == 0) {
+            json_object_del(priv->client_subs, client_id);
+        }
+    }
 
     /*-----------------------------------------*
      *  If /subs is now empty, remove the key
@@ -2592,70 +2642,36 @@ PRIVATE int subs__restore(hgobj gobj)
  *  Example:
  *      int removed = sub__remove_client(gobj, "client_001");
  ***************************************************************************/
-PRIVATE int sub__remove_client_recursive(json_t *node, const char *client_id, int *count)
-{
-    const char *key;
-    json_t *child;
-    void *tmp;
-
-    /*
-     *  Check /subs in current node (O(1) lookup in dict)
-     */
-    json_t *subs = json_object_get(node, SUBS_KEY);
-    if(subs) {
-        if(json_object_get(subs, client_id)) {
-            json_object_del(subs, client_id);
-            (*count)++;
-
-            if(json_object_size(subs) == 0) {
-                json_object_del(node, SUBS_KEY);
-            }
-        }
-    }
-
-    /*
-     *  Recurse into children (use safe iteration for potential deletion)
-     */
-    json_object_foreach_safe(node, tmp, key, child) {
-        if(strcmp(key, SUBS_KEY) != 0) {
-            sub__remove_client_recursive(child, client_id, count);
-
-            /*
-             *  Remove empty child nodes
-             */
-            subs = json_object_get(child, SUBS_KEY);
-            size_t child_count = json_object_size(child);
-            if(subs) {
-                child_count--;
-            }
-            if(child_count == 0 && (!subs || json_object_size(subs) == 0)) {
-                json_object_del(node, key);
-            }
-        }
-    }
-
-    return 0;
-}
 PRIVATE int sub__remove_client(hgobj gobj, const char *client_id)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int count = 0;
 
     /*
-     *  Remove from normal_subs
+     *  Each filter the client holds is removed as its UNSUBSCRIBE would
+     *  (sub__remove(): the node of the filter, the branches left empty,
+     *  the share group left empty). client_subs has every filter of every
+     *  client in the trees: sub__add() is the only way into them.
+     *  Up to 7.33.0 the end of each session walked every node of
+     *  normal_subs and of the tree of every share group looking for the
+     *  client: with 5,000 filters in the broker, 200,000 instructions for
+     *  each client that left, whatever it had subscribed.
+     *  The list is taken out first: sub__remove() edits it.
      */
-    sub__remove_client_recursive(priv->normal_subs, client_id, &count);
+    json_t *filters = json_incref(json_object_get(priv->client_subs, client_id));
+    if(!filters) {
+        return 0;
+    }
+    json_object_del(priv->client_subs, client_id);
 
-    /*
-     *  Remove from the tree of each share group, and the groups left empty
-     */
-    const char *sharename; json_t *tree; void *tmp;
-    json_object_foreach_safe(priv->shared_subs, tmp, sharename, tree) {
-        sub__remove_client_recursive(tree, client_id, &count);
-        if(json_object_size(tree) == 0) {
-            shared_group_remove(gobj, sharename);
+    const char *filter; json_t *value;
+    json_object_foreach(filters, filter, value) {
+        mqtt5_reason_codes_t reason = MQTT_RC_SUCCESS;
+        if(sub__remove(gobj, filter, client_id, &reason) == 0 && reason == MQTT_RC_SUCCESS) {
+            count++;
         }
     }
+    JSON_DECREF(filters)
 
     return count;
 }
@@ -3356,6 +3372,127 @@ PRIVATE int retain__store(
 }
 
 /***************************************************************************
+ *  The nodes of a topic that the 1 second timer has something to do with,
+ *  as gobj_list_nodes() gives them (views, yours), in the order of the
+ *  topic.
+ *  Up to 7.33.0 each tick asked the treedb for a view of EVERY retained
+ *  message and, twice, of EVERY session, the connected ones too, to read
+ *  two or three plain columns of each and go on: 8,600 instructions a
+ *  node, 18 million each second with 2,000 retained messages and nothing
+ *  to expire.
+ *  Here the index of the topic is walked in place (the columns `is_due`
+ *  reads are plain: they read the same in the node as in its view) and a
+ *  view is built only of the nodes that are due, which the caller checks
+ *  again as it did.
+ *  A treedb on its way out still answers through gobj_list_nodes(), and
+ *  logs as it did.
+ ***************************************************************************/
+typedef BOOL (*node_is_due_fn)(hgobj gobj, json_t *node, time_t now);
+
+PRIVATE json_t *list_due_nodes(
+    hgobj gobj,
+    const char *topic_name,
+    node_is_due_fn is_due,
+    time_t now
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->tranger_treedb_mqtt_broker || gobj_is_destroying(priv->gobj_treedb_mqtt_broker)) {
+        return gobj_list_nodes(
+            priv->gobj_treedb_mqtt_broker,
+            topic_name,
+            NULL,
+            NULL,
+            gobj
+        );
+    }
+
+    json_t *due = json_array();
+    json_t *indexx = treedb_get_id_index( // NOT YOURS
+        priv->tranger_treedb_mqtt_broker,
+        priv->treedb_mqtt_broker_name,
+        topic_name
+    );
+
+    const char *key; json_t *node;
+    json_object_foreach(indexx, key, node) {
+        if(is_due(gobj, node, now)) {
+            json_array_append_new(
+                due,
+                node_collapsed_view(priv->tranger_treedb_mqtt_broker, node, json_object())
+            );
+        }
+    }
+
+    return due;
+}
+
+/***************************************************************************
+ *  A retained message whose Message Expiry Interval has passed
+ *  (the test of retain__expire())
+ ***************************************************************************/
+PRIVATE BOOL retain_is_due(hgobj gobj, json_t *node, time_t now)
+{
+    json_int_t expiry_interval = kw_get_int(gobj, node, "expiry_interval", 0, 0);
+    if(expiry_interval == 0) {
+        return FALSE;
+    }
+    json_int_t tm = kw_get_int(gobj, node, "tm", 0, 0);
+    if(tm == 0) {
+        return FALSE;
+    }
+    return ((now - (time_t)tm) < (time_t)expiry_interval)? FALSE : TRUE;
+}
+
+/***************************************************************************
+ *  A session with no connection whose Session Expiry Interval has passed
+ *  (the test of session_expiry__check())
+ ***************************************************************************/
+PRIVATE BOOL session_is_due(hgobj gobj, json_t *node, time_t now)
+{
+    if(kw_get_int(gobj, node, "_gobj_channel", 0, 0)) {
+        return FALSE;
+    }
+    uint32_t session_expiry_interval = (uint32_t)kw_get_int(
+        gobj, node, "session_expiry_interval", 0, 0
+    );
+    if(session_expiry_interval == 0 || session_expiry_interval == UINT32_MAX) {
+        return FALSE;
+    }
+    json_int_t disconnect_time = kw_get_int(gobj, node, "will_delay_time", 0, 0);
+    if(disconnect_time == 0) {
+        return FALSE;
+    }
+    return ((now - disconnect_time) < session_expiry_interval)? FALSE : TRUE;
+}
+
+/***************************************************************************
+ *  A session with no connection whose Will Delay Interval has passed
+ *  (the test of will_delay__check())
+ ***************************************************************************/
+PRIVATE BOOL will_is_due(hgobj gobj, json_t *node, time_t now)
+{
+    if(kw_get_int(gobj, node, "_gobj_channel", 0, 0)) {
+        return FALSE;
+    }
+    if(empty_string(kw_get_str(gobj, node, "will_topic", "", 0))) {
+        return FALSE;
+    }
+    uint32_t will_delay_interval = (uint32_t)kw_get_int(
+        gobj, node, "will_delay_interval", 0, 0
+    );
+    if(will_delay_interval == 0) {
+        return FALSE;
+    }
+    json_int_t will_delay_time = kw_get_int(gobj, node, "will_delay_time", 0, 0);
+    if(will_delay_time == 0) {
+        return FALSE;
+    }
+    return ((now - will_delay_time) > will_delay_interval)? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  Remove expired retained messages from the store.
  *
  *  Called periodically from ac_timeout(). Scans all retained_msgs in treedb
@@ -3375,13 +3512,7 @@ PRIVATE void retain__expire(hgobj gobj)
 
     time_t now = mqtt_time();
 
-    json_t *retains = gobj_list_nodes(
-        priv->gobj_treedb_mqtt_broker,
-        "retained_msgs",
-        NULL,
-        NULL,
-        gobj
-    );
+    json_t *retains = list_due_nodes(gobj, "retained_msgs", retain_is_due, now);
 
     int idx; json_t *retain;
     json_array_foreach(retains, idx, retain) {
@@ -3431,15 +3562,9 @@ PRIVATE void session_expiry__check(hgobj gobj)
     time_t now = mqtt_time();
 
     /*
-     *  Get all sessions
+     *  Get the sessions that expired
      */
-    json_t *sessions = gobj_list_nodes(
-        priv->gobj_treedb_mqtt_broker,
-        "sessions",
-        NULL,
-        NULL,
-        gobj
-    );
+    json_t *sessions = list_due_nodes(gobj, "sessions", session_is_due, now);
 
     int idx; json_t *session;
     json_array_foreach(sessions, idx, session) {
@@ -3772,20 +3897,12 @@ PRIVATE int will__process_disconnect(hgobj gobj, json_t *session, BOOL send_will
  ***************************************************************************/
 PRIVATE void will_delay__check(hgobj gobj)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     time_t now = mqtt_time();
 
     /*
-     *  Get all sessions that are disconnected (no channel)
+     *  Get the sessions that are disconnected (no channel) with a will due
      */
-    json_t *sessions = gobj_list_nodes(
-        priv->gobj_treedb_mqtt_broker,
-        "sessions",
-        NULL,
-        NULL,
-        gobj
-    );
+    json_t *sessions = list_due_nodes(gobj, "sessions", will_is_due, now);
 
     int idx; json_t *session;
     json_array_foreach(sessions, idx, session) {
@@ -3879,8 +3996,9 @@ PRIVATE void will_delay__check(hgobj gobj)
 PRIVATE int subs__send(
     hgobj gobj,
     const char *client_id,
-    json_t *sub,        // not owned
-    json_t *kw_mqtt_msg // not owned
+    json_t *sub,        // not owned: the subscription of the tree, or the entry of collect_subscribers()
+    json_t *kw_mqtt_msg,// not owned
+    const publish_fields_t *msg // kw_mqtt_msg, read
 ) {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -3941,21 +4059,18 @@ PRIVATE int subs__send(
     /*----------------------------------------------*
      *  Get parameters of message and subscription
      *----------------------------------------------*/
-    const char *topic = kw_get_str(gobj, kw_mqtt_msg, "topic", "", KW_REQUIRED);
-    BOOL retain = kw_get_bool(gobj, kw_mqtt_msg, "retain", 0, KW_REQUIRED);
-    int qos = (int)kw_get_int(gobj, kw_mqtt_msg, "qos", 0, KW_REQUIRED);
-    json_int_t tm = kw_get_int(gobj, kw_mqtt_msg, "tm", 0, KW_REQUIRED);
-    json_int_t expiry_interval = kw_get_int(
-        gobj, kw_mqtt_msg, "expiry_interval", 0, KW_REQUIRED
-    );
-    gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(
-        gobj, kw_mqtt_msg, "gbuffer", 0, KW_REQUIRED
-    );
+    const char *topic = msg->topic;
+    BOOL retain = msg->retain;
+    int qos = msg->qos;
+    json_int_t tm = msg->tm;
+    json_int_t expiry_interval = msg->expiry_interval;
+    gbuffer_t *gbuf = msg->gbuf;
 
     int options = (int)kw_get_int(gobj, sub, "options", 0, KW_REQUIRED);
     BOOL retain_as_published = options & 0x08;
     uint8_t client_qos = (int)kw_get_int(gobj, sub, "qos", 0, KW_REQUIRED);
-    json_t *ids = kw_get_list(gobj, sub, "ids", 0, 0); // TODO don't save ids if no id, save mem/perf
+    json_t *ids = json_object_get(sub, "ids");  // only a client matched by several filters
+    json_int_t one_id = ids? 0 : json_integer_value(json_object_get(sub, "id"));
 
     /*-------------------------------------------------*
      *  [MQTT-3.8.3-3] noLocal: if set, the Server
@@ -4016,17 +4131,21 @@ PRIVATE int subs__send(
      *  Create the message
      *-----------------------*/
     json_t *properties;
-    if(json_array_size(ids)) {
+    if(json_array_size(ids) || one_id > 0) {
         /*
          *  Copy properties and add subscription identifiers
          *  [MQTT-3.3.4-3] Each subscriber may have different subscription IDs,
          *  so we must make a copy before adding them.
          */
-        json_t *orig_properties = kw_get_dict(gobj, kw_mqtt_msg, "properties", 0, 0);
+        json_t *orig_properties = msg->properties;
         properties = orig_properties ? json_copy(orig_properties) : json_object();
-        json_object_set(properties, "subscription-identifier", ids);
+        if(ids) {
+            json_object_set(properties, "subscription-identifier", ids);
+        } else {
+            json_object_set_new(properties, "subscription-identifier", json_pack("[I]", one_id));
+        }
     } else {
-        properties = json_incref(kw_get_dict(gobj, kw_mqtt_msg, "properties", 0, 0));
+        properties = json_incref(msg->properties);
     }
 
     /*
@@ -4305,9 +4424,19 @@ PRIVATE size_t sub__messages_queue(
         search_recursive(gobj, priv->normal_subs, levels, 1, normal_subscribers);
     }
 
+    publish_fields_t msg = {
+        .topic = topic,
+        .retain = retain,
+        .qos = qos,
+        .tm = kw_get_int(gobj, kw_mqtt_msg, "tm", 0, KW_REQUIRED),
+        .expiry_interval = kw_get_int(gobj, kw_mqtt_msg, "expiry_interval", 0, KW_REQUIRED),
+        .gbuf = gbuf,
+        .properties = kw_get_dict(gobj, kw_mqtt_msg, "properties", 0, 0)
+    };
+
     const char *client_id; json_t *sub;
     json_object_foreach(normal_subscribers, client_id, sub) {
-        if(subs__send(gobj, client_id, sub, kw_mqtt_msg)==0) {
+        if(subs__send(gobj, client_id, sub, kw_mqtt_msg, &msg)==0) {
             total_sent++;
         }
     }
@@ -4367,7 +4496,7 @@ PRIVATE size_t sub__messages_queue(
                     );
                     continue;
                 }
-                if(subs__send(gobj, member, member_sub, kw_mqtt_msg)==0) {
+                if(subs__send(gobj, member, member_sub, kw_mqtt_msg, &msg)==0) {
                     total_sent++;
                     json_object_set_new(priv->shared_rr, group, json_integer((json_int_t)(pos + 1)));
                     break; // one member of the group

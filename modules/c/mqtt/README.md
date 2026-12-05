@@ -84,6 +84,10 @@ gets DISCONNECT `0x8E`. The queues close at once. If the event also has
 take-over starts empty. The broker sends `"delete_session": true` when it does
 not keep the session. Without it, the topics stay for the new connection.
 
+A server opens the queues of a new session that ends with its connection
+(MQTT 5: Session Expiry 0; MQTT 3.1.1: clean session) at its first QoS 1 or 2
+message, not at its CONNECT. Any other session opens them at its CONNECT.
+
 The close of a server connection deletes its queue topics only when its
 session ends with it. In MQTT 5, that is Session Expiry 0 at the close (a
 DISCONNECT can change it). In MQTT 3.1.1, it is a clean session. Clean Start

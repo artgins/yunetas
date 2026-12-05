@@ -39,8 +39,9 @@
  *                  P3, P4 "y"      -> dropped: a fourth peer, ONE warning
  *                  P0 40 x "a"     -> "x" and 31 "a" delivered cut at 32
  *                                     (warning), 9 "a" left
- *                  P1 40 x "b"     -> over the 40 pending bytes of all the
- *                                     peers: P1's frame and the rest of the
+ *                  P1 30 x "b"     -> ONE byte over the 40 pending bytes of
+ *                                     all the peers (11 held, 29 fit):
+ *                                     P1's frame and the rest of the
  *                                     datagram dropped (warning)
  *                  P1 "B\0", P2 "\0", P0 "\0" -> "B", "x", 9 "a"
  *              and its memory grows by far less than 1 MB per source port
@@ -454,7 +455,7 @@ PRIVATE void send_to_caps(hgobj gobj)
         {3, "y",    1},     // a fourth peer: dropped
         {4, "y",    1},     // a fifth: dropped, not said again
         {0, a40,    40},    // cut at max_frame_size
-        {1, b40,    40},    // over max_pending_bytes: dropped
+        {1, b40,    30},    // one byte over max_pending_bytes (29 fit): dropped
         {1, "B",    2},
         {2, "",     1},
         {0, "",     1},

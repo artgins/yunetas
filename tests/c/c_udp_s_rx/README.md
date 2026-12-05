@@ -29,9 +29,9 @@ A driver gclass (`C_TEST_UDP_RX`) creates two children:
    one-byte datagrams from five source ports (the fourth and fifth are
    dropped, *"Too many peers, ..."* once), 40 bytes with no NUL from the
    first (delivered cut at 32, *"Frame without end within max_frame_size,
-   ..."*), and 40 from the second, which passes the 40 pending bytes of all
-   the peers (its frame is dropped, *"Too many bytes in unfinished frames,
-   ..."*). The frames that come out are `x`+31 `a`, `B`, `x` and 9 `a`, and
+   ..."*), and 30 from the second, one more than fit in the 40 pending bytes
+   of all the peers, 11 held by then (its frame is dropped, *"Too many bytes
+   in unfinished frames, ..."*). The frames that come out are `x`+31 `a`, `B`, `x` and 9 `a`, and
    the memory grows by far less than 1 MB per source port (a frame buffer
    starts at 4 KB, and up to 7.25.4 every peer shared one channel with a fixed
    1 MB buffer).

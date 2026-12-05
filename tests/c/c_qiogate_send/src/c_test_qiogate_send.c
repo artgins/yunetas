@@ -1,0 +1,665 @@
+/***********************************************************************
+ *          C_TEST_QIOGATE_SEND.C
+ *
+ *          GClass to test what a C_QIOGATE sends to its bottom side
+ *
+ *          A C_QIOGATE saves each message in its queue and sends it to its
+ *          bottom side: at once when the bottom side is open and the
+ *          messages before it are sent, and again from the queue when the
+ *          bottom side opens, or an ack makes room. The frame of a message
+ *          must be the same whichever send it is: the message as it was
+ *          queued, plus its `__md_trq__` (`__msg_rowid__`,
+ *          `__msg_md_rowid__`, `__msg_t__`), which the peer sends back as
+ *          its ack. The send that follows the append sends the json it
+ *          has just saved (up to 7.33.0 it read it back from the disk and
+ *          parsed it); the sends from the queue read it.
+ *
+ *          This gclass is the bottom side of the two gates of the yuno
+ *          (it sets itself as their bottom gobj): `output-q` (the metadata
+ *          of a message is filtered, the default) and `output-qm`
+ *          (`with_metadata`). It keeps the frames they send, as text.
+ *
+ *          Tasks, for each gate
+ *          - Bottom side open. Each message of MESSAGES is sent at once:
+ *            one frame, the message (without the keys of the queue's
+ *            store, `__rowid__` and `__md_tranger__`, and without its
+ *            metadata, or only without `__temp__` in `output-qm`) plus its
+ *            `__md_trq__`. The kw of the sender is left as it was.
+ *          - Bottom side closed and open again: the gate sends them all
+ *            again, from the queue. Each frame has the same BYTES as the
+ *            one sent after the append.
+ *          - A message with a gbuffer: the same.
+ *          - All acked but two, and the gate stopped and started: the
+ *            queue loads the two not acked (the acks reached their rows on
+ *            disk), and sends them again, the same bytes.
+ *          - Bottom side closed: a message is queued and not sent; sent
+ *            when it opens.
+ *          - `max_pending_acks` 1: of two messages the first is sent, the
+ *            second when the ack of the first comes.
+ *
+ *          No warning nor error is expected.
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ***********************************************************************/
+#include <string.h>
+
+#include "c_test_qiogate_send.h"
+
+/***************************************************************************
+ *              Constants
+ ***************************************************************************/
+#define N_MESSAGES  4
+
+/***************************************************************************
+ *              Structures
+ ***************************************************************************/
+
+/***************************************************************************
+ *              Prototypes
+ ***************************************************************************/
+PRIVATE void check(hgobj gobj, const char *what, const char *gate, BOOL ok);
+PRIVATE json_t *build_message(int i);
+PRIVATE json_t *expected_content(json_t *jn_msg, BOOL with_metadata);
+PRIVATE void check_frame(
+    hgobj gobj,
+    const char *gate,
+    const char *frame,
+    json_t *jn_expected,    // owned
+    json_int_t rowid
+);
+PRIVATE void send_ack(hgobj gobj, hgobj q, const char *frame);
+PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata);
+
+/***************************************************************************
+ *          Data: config, public data, private data
+ ***************************************************************************/
+int test_qiogate_send_failed = 0;
+
+/*---------------------------------------------*
+ *      Attributes
+ *---------------------------------------------*/
+PRIVATE sdata_desc_t attrs_table[] = {
+/*-ATTR-type------------name----------------flag----------------default-----description--*/
+SDATA (DTP_POINTER,     "user_data",        0,                  0,          "user data"),
+SDATA (DTP_POINTER,     "user_data2",       0,                  0,          "more user data"),
+SDATA (DTP_POINTER,     "subscriber",       0,                  0,          "subscriber of output-events. Not a child gobj."),
+SDATA_END()
+};
+
+/*---------------------------------------------*
+ *      GClass trace levels
+ *---------------------------------------------*/
+PRIVATE const trace_level_t s_user_trace_level[16] = {
+{0, 0},
+};
+
+/*---------------------------------------------*
+ *              Private data
+ *---------------------------------------------*/
+typedef struct _PRIVATE_DATA {
+    hgobj timer;
+    json_t *frames;     // the frames the gates sent, as text, in order
+} PRIVATE_DATA;
+
+
+
+
+
+                    /******************************
+                     *      Framework Methods
+                     ******************************/
+
+
+
+
+/***************************************************************************
+ *      Framework Method create
+ ***************************************************************************/
+PRIVATE void mt_create(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    priv->frames = json_array();
+}
+
+/***************************************************************************
+ *      Framework Method destroy
+ ***************************************************************************/
+PRIVATE void mt_destroy(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->frames)
+}
+
+/***************************************************************************
+ *      Framework Method start
+ ***************************************************************************/
+PRIVATE int mt_start(hgobj gobj)
+{
+    return 0;
+}
+
+/***************************************************************************
+ *      Framework Method stop
+ ***************************************************************************/
+PRIVATE int mt_stop(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->timer);
+
+    return 0;
+}
+
+/***************************************************************************
+ *      Framework Method play
+ *  The gates are started here, with this gobj as their bottom side
+ ***************************************************************************/
+PRIVATE int mt_play(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_set_bottom_gobj(gobj_find_service("output-q", TRUE), gobj);
+    gobj_set_bottom_gobj(gobj_find_service("output-qm", TRUE), gobj);
+    gobj_start_tree(gobj_find_service("output-q", TRUE));
+    gobj_start_tree(gobj_find_service("output-qm", TRUE));
+    set_timeout(priv->timer, 100);
+
+    return 0;
+}
+
+/***************************************************************************
+ *      Framework Method pause
+ ***************************************************************************/
+PRIVATE int mt_pause(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->timer);
+
+    return 0;
+}
+
+
+
+
+                    /***************************
+                     *      Commands
+                     ***************************/
+
+
+
+
+                    /***************************
+                     *      Local Methods
+                     ***************************/
+
+
+
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void check(hgobj gobj, const char *what, const char *gate, BOOL ok)
+{
+    if(!ok) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST FAIL",
+            "what",         "%s", what,
+            "gate",         "%s", gate,
+            NULL
+        );
+        test_qiogate_send_failed++;
+    }
+}
+
+/***************************************************************************
+ *  The messages: values whose text must come back as it went (reals, a
+ *  NUL in a string, an integer over 2^53), keys in no order, metadata of
+ *  the sender, and the two keys the queue's store writes in a record
+ ***************************************************************************/
+PRIVATE json_t *build_message(int i)
+{
+    switch(i) {
+        case 0:
+            return json_pack(
+                "{s:s, s:i, s:f, s:f, s:f, s:f, s:I, s:b, s:b, s:n, s:s, s:o,"
+                " s:{s:[i, i, {s:[]}], s:{}}}",
+                "zeta", "the keys are in no order",
+                "id", 1,
+                "latitude", 40.416775,
+                "longitude", -3.70379,
+                "big", 1e22,
+                "tenth", 0.1,
+                "over_2_53", (json_int_t)9007199254740993LL,
+                "yes", 1,
+                "no", 0,
+                "nothing",
+                "utf8", "a\xc3\xb1o \xe2\x98\x83",
+                "nul", json_stringn("a\0b", 3),
+                "alpha",
+                    "list", 1, 2, "empty_list",
+                    "empty_dict"
+            );
+        case 1:
+            return json_object();
+        case 2:
+            return json_pack("{s:s, s:{s:i}, s:{s:[{s:s}]}, s:{s:s}, s:{s:i}, s:s}",
+                "id", "with metadata",
+                "__temp__", "channel", 1,
+                "__md_iev__", "ievent_gate_stack", "dst_service", "x",
+                "__md_yuno__", "yuno_role", "r",
+                "__md_tranger__", "rowid", 7,
+                "__rowid__", "the sender's"
+            );
+        default:
+            return json_pack("{s:s, s:I}",
+                "id", "last",
+                "tm", (json_int_t)1700000000
+            );
+    }
+}
+
+/***************************************************************************
+ *  What a gate sends of a message, without its __md_trq__
+ ***************************************************************************/
+PRIVATE json_t *expected_content(json_t *jn_msg, BOOL with_metadata)
+{
+    json_t *jn_expected = json_deep_copy(jn_msg);
+    if(with_metadata) {
+        json_object_del(jn_expected, "__temp__");
+        json_object_del(jn_expected, "__md_tranger__");
+        json_object_del(jn_expected, "__rowid__");
+    } else {
+        void *n; const char *key; json_t *v;
+        json_object_foreach_safe(jn_expected, n, key, v) {
+            if(strncmp(key, "__", 2)==0) {
+                json_object_del(jn_expected, key);
+            }
+        }
+    }
+    return jn_expected;
+}
+
+/***************************************************************************
+ *  A frame: the content expected, and the __md_trq__ of its rowid
+ ***************************************************************************/
+PRIVATE void check_frame(
+    hgobj gobj,
+    const char *gate,
+    const char *frame,
+    json_t *jn_expected,    // owned
+    json_int_t rowid
+)
+{
+    json_t *jn_frame = json_loads(frame? frame : "", JSON_ALLOW_NUL, NULL);
+    check(gobj, "the frame is a json dict", gate, json_is_object(jn_frame));
+
+    json_t *trq_md = json_object_get(jn_frame, "__md_trq__");
+    check(gobj, "__md_trq__ has its three keys", gate, json_object_size(trq_md) == 3);
+    check(gobj, "__msg_rowid__", gate,
+        json_is_integer(json_object_get(trq_md, "__msg_rowid__")) &&
+        json_integer_value(json_object_get(trq_md, "__msg_rowid__")) == rowid
+    );
+    check(gobj, "__msg_md_rowid__", gate,
+        json_is_integer(json_object_get(trq_md, "__msg_md_rowid__")) &&
+        json_integer_value(json_object_get(trq_md, "__msg_md_rowid__")) == rowid
+    );
+    check(gobj, "__msg_t__", gate, json_integer_value(json_object_get(trq_md, "__msg_t__")) > 0);
+
+    json_object_del(jn_frame, "__md_trq__");
+    check(gobj, "the frame is the message as it was queued", gate,
+        json_equal(jn_frame, jn_expected)
+    );
+    if(!json_equal(jn_frame, jn_expected)) {
+        gobj_trace_json(gobj, jn_frame, "frame");
+        gobj_trace_json(gobj, jn_expected, "expected");
+    }
+
+    JSON_DECREF(jn_frame)
+    JSON_DECREF(jn_expected)
+}
+
+/***************************************************************************
+ *  The ack of a frame, as the peer answers it: its __md_trq__, and a result
+ ***************************************************************************/
+PRIVATE void send_ack(hgobj gobj, hgobj q, const char *frame)
+{
+    json_t *jn_frame = json_loads(frame? frame : "", JSON_ALLOW_NUL, NULL);
+    json_t *jn_ack = trq_answer(jn_frame, 0);
+    JSON_DECREF(jn_frame)
+
+    gbuffer_t *gbuf = json2gbuf(0, jn_ack, JSON_COMPACT);
+    gobj_send_event(
+        q,
+        EV_ON_MESSAGE,
+        json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf),
+        gobj
+    );
+}
+
+/***************************************************************************
+ *  The whole test of one gate
+ ***************************************************************************/
+PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+    char first[N_MESSAGES + 1][2048];
+    json_int_t rowid = 0;
+
+    /*
+     *  Each message sent at once, after its append
+     */
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    for(int i = 0; i < N_MESSAGES; i++) {
+        json_t *kw_msg = build_message(i);
+        json_t *kw_before = json_deep_copy(kw_msg);
+        json_t *kw_kept = kw_incref(kw_msg);
+
+        check(gobj, "the gate takes the message", gate,
+            gobj_send_event(q, EV_SEND_MESSAGE, kw_msg, gobj) == 0
+        );
+        check(gobj, "the sender's kw is left as it was", gate, json_equal(kw_kept, kw_before));
+        check(gobj, "a message is sent at once", gate, json_array_size(priv->frames) == i + 1);
+
+        const char *frame = json_string_value(json_array_get(priv->frames, i));
+        snprintf(first[i], sizeof(first[i]), "%s", frame? frame : "");
+        check_frame(gobj, gate, frame, expected_content(kw_before, with_metadata), ++rowid);
+
+        KW_DECREF(kw_kept)
+        JSON_DECREF(kw_before)
+    }
+
+    /*
+     *  A message with a gbuffer
+     */
+    {
+        gbuffer_t *gbuf = gbuffer_create(64, 64);
+        gbuffer_append_string(gbuf, "binary payload");
+        json_t *kw_bin = json_pack("{s:s, s:I}",
+            "id", "bin",
+            "gbuffer", (json_int_t)(uintptr_t)gbuf
+        );
+        check(gobj, "the gate takes a message with a gbuffer", gate,
+            gobj_send_event(q, EV_SEND_MESSAGE, kw_bin, gobj) == 0
+        );
+        check(gobj, "a message with a gbuffer is sent at once", gate,
+            json_array_size(priv->frames) == N_MESSAGES + 1
+        );
+        const char *frame = json_string_value(json_array_get(priv->frames, N_MESSAGES));
+        snprintf(first[N_MESSAGES], sizeof(first[N_MESSAGES]), "%s", frame? frame : "");
+        check(gobj, "the frame carries the bytes of the gbuffer, in base64", gate,
+            strstr(first[N_MESSAGES], "\"data\":\"YmluYXJ5IHBheWxvYWQ=\"") != NULL
+        );
+        rowid++;
+    }
+    check(gobj, "the queue holds them all", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == N_MESSAGES + 1 &&
+        gobj_read_integer_attr(q, "pending_acks") == N_MESSAGES + 1
+    );
+
+    /*
+     *  All of them again, from the queue: the same bytes
+     */
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "the gate sends them all again when its bottom side opens", gate,
+        json_array_size(priv->frames) == N_MESSAGES + 1
+    );
+    for(int i = 0; i < N_MESSAGES + 1; i++) {
+        const char *frame = json_string_value(json_array_get(priv->frames, i));
+        check(gobj, "the frame sent after the append is the frame read from the queue", gate,
+            frame && strcmp(frame, first[i])==0
+        );
+        if(frame && strcmp(frame, first[i])!=0) {
+            gobj_trace_msg(gobj, "after the append: %s", first[i]);
+            gobj_trace_msg(gobj, "from the queue  : %s", frame);
+        }
+    }
+
+    /*
+     *  All acked but the second and the last of MESSAGES; the gate stopped
+     *  and started loads those two, and sends them
+     */
+    for(int i = 0; i < N_MESSAGES + 1; i++) {
+        if(i != 1 && i != N_MESSAGES - 1) {
+            send_ack(gobj, q, first[i]);
+        }
+    }
+    check(gobj, "two messages wait for their ack", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 2 &&
+        gobj_read_integer_attr(q, "pending_acks") == 2
+    );
+    send_ack(gobj, q, first[0]);    // an ack repeated is nothing
+    check(gobj, "an ack repeated changes nothing", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 2
+    );
+
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    gobj_stop_tree(q);
+    gobj_start_tree(q);
+    check(gobj, "the queue loads the two messages not acked", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 2 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "the two messages loaded are sent", gate, json_array_size(priv->frames) == 2);
+    check(gobj, "the first loaded is the second sent", gate,
+        strcmp(json_string_value(json_array_get(priv->frames, 0)), first[1])==0
+    );
+    check(gobj, "the second loaded is the last sent", gate,
+        strcmp(json_string_value(json_array_get(priv->frames, 1)), first[N_MESSAGES - 1])==0
+    );
+    send_ack(gobj, q, first[1]);
+    send_ack(gobj, q, first[N_MESSAGES - 1]);
+    check(gobj, "the queue is empty", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+
+    /*
+     *  Bottom side closed: queued, and sent when it opens
+     */
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    {
+        json_t *kw_msg = build_message(0);
+        json_t *jn_expected = expected_content(kw_msg, with_metadata);
+        gobj_send_event(q, EV_SEND_MESSAGE, kw_msg, gobj);
+        check(gobj, "bottom side closed: nothing is sent", gate, json_array_size(priv->frames) == 0);
+        check(gobj, "bottom side closed: the message is queued", gate,
+            gobj_read_integer_attr(q, "msgs_in_queue") == 1
+        );
+        gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+        check(gobj, "sent when the bottom side opens", gate, json_array_size(priv->frames) == 1);
+        const char *frame = json_string_value(json_array_get(priv->frames, 0));
+        check_frame(gobj, gate, frame, jn_expected, ++rowid);
+        send_ack(gobj, q, frame);
+    }
+
+    /*
+     *  max_pending_acks 1: the second message waits for the ack of the first
+     */
+    json_array_clear(priv->frames);
+    gobj_write_integer_attr(q, "max_pending_acks", 1);
+    {
+        json_t *kw_msg = build_message(3);
+        json_t *jn_expected = expected_content(kw_msg, with_metadata);
+        gobj_send_event(q, EV_SEND_MESSAGE, kw_msg, gobj);
+        gobj_send_event(q, EV_SEND_MESSAGE, build_message(0), gobj);
+        check(gobj, "max_pending_acks: only the first is sent", gate,
+            json_array_size(priv->frames) == 1
+        );
+        check_frame(gobj, gate,
+            json_string_value(json_array_get(priv->frames, 0)), jn_expected, ++rowid
+        );
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 0)));
+        check(gobj, "max_pending_acks: the second is sent after the ack", gate,
+            json_array_size(priv->frames) == 2
+        );
+        kw_msg = build_message(0);
+        check_frame(gobj, gate,
+            json_string_value(json_array_get(priv->frames, 1)),
+            expected_content(kw_msg, with_metadata),
+            ++rowid
+        );
+        JSON_DECREF(kw_msg)
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 1)));
+    }
+    check(gobj, "the queue is empty at the end", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    gobj_stop_tree(q);
+}
+
+
+
+
+                    /***************************
+                     *      Actions
+                     ***************************/
+
+
+
+
+/***************************************************************************
+ *  The whole test, once the gates are started
+ ***************************************************************************/
+PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    test_gate(gobj, gobj_find_service("output-q", TRUE), FALSE);
+    test_gate(gobj, gobj_find_service("output-qm", TRUE), TRUE);
+
+    set_yuno_must_die();
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  A frame of a gate, to its bottom side: kept as text
+ ***************************************************************************/
+PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, KW_REQUIRED);
+    if(gbuf) {
+        json_array_append_new(
+            priv->frames,
+            json_stringn(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf))
+        );
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *                          FSM
+ ***************************************************************************/
+/*---------------------------------------------*
+ *          Global methods table
+ *---------------------------------------------*/
+PRIVATE const GMETHODS gmt = {
+    .mt_create = mt_create,
+    .mt_destroy = mt_destroy,
+    .mt_start = mt_start,
+    .mt_stop = mt_stop,
+    .mt_play = mt_play,
+    .mt_pause = mt_pause,
+};
+
+/*------------------------*
+ *      GClass name
+ *------------------------*/
+GOBJ_DEFINE_GCLASS(C_TEST_QIOGATE_SEND);
+
+/*------------------------*
+ *      States
+ *------------------------*/
+
+/*------------------------*
+ *      Events
+ *------------------------*/
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int create_gclass(gclass_name_t gclass_name)
+{
+    static hgclass __gclass__ = 0;
+    if(__gclass__) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "GClass ALREADY created",
+            "gclass",       "%s", gclass_name,
+            NULL
+        );
+        return -1;
+    }
+
+    /*----------------------------------------*
+     *          Define States
+     *----------------------------------------*/
+    ev_action_t st_idle[] = {
+        {EV_TIMEOUT,                ac_timeout,                 0},
+        {EV_SEND_MESSAGE,           ac_send_message,            0},
+        {0,0,0}
+    };
+
+    states_t states[] = {
+        {ST_IDLE,                   st_idle},
+        {0, 0}
+    };
+
+    event_type_t event_types[] = {
+        {EV_TIMEOUT,                0},
+        {EV_SEND_MESSAGE,           0},
+        {0, 0}
+    };
+
+    /*----------------------------------------*
+     *          Create the gclass
+     *----------------------------------------*/
+    __gclass__ = gclass_create(
+        gclass_name,
+        event_types,
+        states,
+        &gmt,
+        0,  // lmt,
+        attrs_table,
+        sizeof(PRIVATE_DATA),
+        0,  // authz_table,
+        0,  // command_table,
+        s_user_trace_level,
+        0   // gcflag_t
+    );
+    if(!__gclass__) {
+        // Error already logged
+        return -1;
+    }
+
+    return 0;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC int register_c_test_qiogate_send(void)
+{
+    return create_gclass(C_TEST_QIOGATE_SEND);
+}
