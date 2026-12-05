@@ -2218,7 +2218,7 @@ PRIVATE int test_gc_guard_that_cannot_read_refuses(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
 
     return result;
 }
@@ -2396,7 +2396,7 @@ PRIVATE int test_gc_guard_reads_a_partial_walk(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
 
     return result;
 }
@@ -2533,7 +2533,7 @@ PRIVATE int test_gc_with_a_node_that_did_not_load(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
     return result;
 }
 
@@ -2589,7 +2589,7 @@ PRIVATE int test_sweep_with_a_row_that_did_not_load(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
     return result;
 }
 
@@ -2650,7 +2650,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
 
     test = "26. after a restart: the sweep does not take the bytes of an asset row that did not load";
     char id_c[SHA256_HEX_LEN + 1];
@@ -2661,7 +2661,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
         path_root, "tr_files_gc_restart_row", "item-26", PNG_C, sizeof(PNG_C)-1,
         TREEDB_ASSETS_TOPIC, id_c, TRUE
     );
-    discard_expected_results();
+    discard_expected_results();    // the setup logs, and the load of the cut row, are not what is tested
 
     set_expected_results_unordered(test,
         json_pack("[{s:s},{s:s},{s:s}]",
@@ -2694,7 +2694,7 @@ PRIVATE int test_gc_after_a_restart(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
     return result;
 }
 
@@ -2780,7 +2780,7 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
     treedb_activate_snap(tranger, TREEDB_NAME, "__clear__");
     treedb_close_db(tranger, TREEDB_NAME);
     treedb_open_db(tranger, TREEDB_NAME, legalstring2json(schema_sample, TRUE), 0);
-    discard_expected_results();
+    result += test_json(NULL);    // the deactivation and the open log nothing
     set_expected_results(test, NULL, NULL, NULL, 1);
     json_t *dev_b = treedb_get_node(tranger, TREEDB_NAME, "items", "item-27b");
     if(!dev_b || strcmp(fkey_id(dev_b, "image"), id_b) != 0 ||
@@ -2794,7 +2794,7 @@ PRIVATE int test_gc_refuses_with_a_snap_active(const char *path_root)
     set_expected_results(test, NULL, NULL, NULL, 0);
     treedb_close_db(tranger, TREEDB_NAME);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);    // a close and a shutdown log nothing
     return result;
 }
 

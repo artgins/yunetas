@@ -18,6 +18,7 @@ closed, and then:
 | `reopen` | The open of the treedb: every node and its links. | per node |
 | `list_nodes` | `treedb_list_nodes()` of every user. | per user listed |
 | `list_filter` | The same with a filter of one column (`{"enabled": false}`). | per user looked at |
+| `list_filter_text` | The same with a filter of a text column (`{"username": "user000007"}`): the text of every user is compared, and one matches. | per user looked at |
 | `view_users` | The views of every user, as a list (`node_collapsed_view()`, the default options): each has its departments as references. | per user |
 | `view_departments` | The views of every department: each has about 50 users in its hook. | per department |
 | `get_view` | `treedb_get_node()` and `node_collapsed_view()` of every user, one by one. | per user |

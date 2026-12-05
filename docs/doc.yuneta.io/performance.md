@@ -134,6 +134,10 @@ and reads every row of the key (a topic 7.25.22 did not mark took 402 ms).
 | Parse of an HTTP request | `ghttp_parser` alone, with one read or with reads of 16 bytes, and one huge header: what a peer can make the event loop do. From 7.30.0 on. |
 | Secret masking | What a dump or a trace pays to mask its credentials. Only with a trace on. From 7.30.0 on. |
 | rkey of a store | What an append pays while a list with an `rkey` (a PCRE2 regex that selects keys) is open, and how a costly `rkey` ends: given up at its budget, or refused at 2 s. From 7.32.0 on (`perf_timeranger2 rkey`). |
+| Timer arm and disarm | What a protocol pays to arm and disarm a `C_TIMER` with every frame, in a yuno that keeps 100, 1 000 or 10 000 timers armed (one or more for each connection). The only figure that grows with the connections of a yuno. No release has a study of it yet (`perf_c_timer`). |
+| Message through a queue gate | A message saved in the persistent queue of a `C_QIOGATE`, sent to its peer and acked: what a gate that must not lose a message pays for each one. No release has a study of it yet (`perf_qiogate`). |
+| MQTT connection | A device that connects to the embedded broker, subscribes a topic and disconnects: its session, its subscription and its queues opened and closed. Wall clock, most of it the disk. No release has a study of it yet (`perf_mqtt_churn`). |
+| Create in a `rowid` topic, keys of a store | A node created in a treedb topic whose ids the treedb gives (`perf_tr_treedb`, `create_rowid`), and a store of 4 000 keys: the first append of each, the load of all of them, and the descriptors the process keeps open (`perf_timeranger2 keys`). No release has a study of them yet. |
 | Binary size | Each yuno is one fully static executable. The size includes OpenSSL and the whole framework. |
 
 ## 7.33.0 against 7.32.3

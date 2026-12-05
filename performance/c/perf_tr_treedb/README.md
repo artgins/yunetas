@@ -15,6 +15,7 @@ events it gets are counted.
 | `reopen` | The open of the treedb: every node and its links. |
 | `delete_force` | N/50 forced deletes, half of them linked. |
 | `delete_parent` | N/5000 forced deletes of a parent with 200 children: each child is unlinked and saved. `us_per_op` is per parent. Only the delete is timed. |
+| `create_rowid` | N/50 creates with no id in a topic whose ids are given by the treedb (the `rowid` flag of its pkey): each one asks for the next id. It runs in a treedb of its own (`treedb_perf_rowid`, one topic), after the others. Up to 7.33.0 each create read every key of the topic, so its time per create grew with the topic. |
 
 N is 100 000.
 

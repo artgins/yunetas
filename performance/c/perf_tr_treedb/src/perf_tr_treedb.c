@@ -17,6 +17,9 @@
  *            delete_force      N/50 forced deletes (half of them linked)
  *            delete_parent     N/5000 forced deletes of a parent with 200
  *                              children (each child is unlinked and saved)
+ *            create_rowid      N/50 creates in a topic of a treedb of its
+ *                              own whose ids are given by the treedb (the
+ *                              `rowid` flag): each one asks for the next id
  *          N is 100000 by default; --small is N 10000 (for ctest: it checks
  *          that the benchmark builds and runs, its figures are not the
  *          reference). A link callback is set, as C_NODE does, and every
@@ -50,6 +53,7 @@
 #include <helpers.h>
 #include <kwid.h>
 #include <tr_treedb.h>
+#include <testing.h>
 
 /***************************************************************
  *              Constants
@@ -58,6 +62,7 @@
 #define DATABASE    "perf_tr_treedb"
 #define TREEDB_NAME "treedb_perf"
 #define DELETE_PARENT_CHILDREN  200
+#define TREEDB_ROWID_NAME "treedb_perf_rowid"
 
 /*
  *  users.departments is a list fkey to departments.users;
@@ -125,6 +130,35 @@ PRIVATE char schema_perf[]= "\
                     'hook': {                                       \n\
                         'users': 'departments'                      \n\
                     }                                               \n\
+                }                                                   \n\
+            }                                                       \n\
+        }                                                           \n\
+    ]                                                               \n\
+}                                                                   \n\
+";
+
+/*
+ *  events.id is given by the treedb: the `rowid` flag
+ */
+PRIVATE char schema_rowid[]= "\
+{                                                                   \n\
+    'id': 'treedb_perf_rowid',                                      \n\
+    'schema_version': 1,                                            \n\
+    'topics': [                                                     \n\
+        {                                                           \n\
+            'topic_name': 'events',                                 \n\
+            'pkey': 'id',                                           \n\
+            'system_flag': 'sf_string_key',                         \n\
+            'cols': {                                               \n\
+                'id': {                                             \n\
+                    'header': 'Id',                                 \n\
+                    'type': 'string',                               \n\
+                    'flag': ['persistent','required','rowid']       \n\
+                },                                                  \n\
+                'name': {                                           \n\
+                    'header': 'Name',                               \n\
+                    'type': 'string',                               \n\
+                    'flag': ['persistent']                          \n\
                 }                                                   \n\
             }                                                       \n\
         }                                                           \n\
@@ -216,6 +250,46 @@ PRIVATE int open_treedb(json_t *tranger)
     }
     treedb_set_callback(tranger, TREEDB_NAME, treedb_callback, NULL, TREEDB_CALLBACK_LINK_EVENTS);
     return 0;
+}
+
+/***************************************************************
+ *  create_rowid: creates with no id, in a treedb of its own, so
+ *  the other cases measure what they did before this one was
+ *  added. The last id must be the count of the creates.
+ ***************************************************************/
+PRIVATE int bench_create_rowid(json_t *tranger)
+{
+    helper_quote2doublequote(schema_rowid);
+    json_t *jn_schema = legalstring2json(schema_rowid, TRUE);
+    if(!treedb_open_db(tranger, TREEDB_ROWID_NAME, jn_schema, "persistent")) {
+        return -1;  // Error already logged
+    }
+
+    int result = 0;
+    int nc = N/50;
+    json_int_t last_id = 0;
+
+    events_told = 0;
+    clock_mark_t t0 = clock_now();
+    for(int i = 0; i < nc; i++) {
+        json_t *event = treedb_create_node(tranger, TREEDB_ROWID_NAME, "events",
+            json_pack("{s:s}", "name", "x"));
+        if(!event) {
+            result = -1;  // Error already logged
+            break;
+        }
+        last_id = atoll(kw_get_str(0, event, "id", "", 0));
+    }
+    result_line_since("create_rowid", t0, nc);
+
+    if(result == 0 && last_id != nc) {
+        printf("{\"bench\": \"%s\", \"error\": \"create_rowid: the last id is %lld, %d expected\"}\n",
+            BENCH, (long long)last_id, nc);
+        result = -1;
+    }
+
+    treedb_close_db(tranger, TREEDB_ROWID_NAME);
+    return result;
 }
 
 /***************************************************************
@@ -377,6 +451,11 @@ PRIVATE int do_bench(const char *path_root)
     result_line("delete_parent", spent, np);
 
     treedb_close_db(tranger, TREEDB_NAME);
+
+    if(result == 0) {
+        result = bench_create_rowid(tranger);
+    }
+
     tranger2_shutdown(tranger);
     return result;
 }
@@ -396,6 +475,15 @@ int main(int argc, char *argv[])
 
     gobj_start_up(argc, argv, NULL, NULL, NULL, NULL, NULL, NULL);
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
+
+    /*
+     *  A topic keeps two files open for each key it wrote: the 2000 keys
+     *  of create_rowid are over a soft limit of 1024
+     */
+    if(raise_open_files_limit() < 0) {
+        gobj_end();
+        return -1;  // Error already printed
+    }
 
     for(int i = 1; i < argc; i++) {
         if(strcmp(argv[i], "--small") == 0) {
