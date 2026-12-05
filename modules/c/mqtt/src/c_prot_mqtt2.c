@@ -279,6 +279,8 @@ SDATA (DTP_INTEGER,     "max_topic_filter_length",SDF_WR,   "256",  "Server: max
 
 SDATA (DTP_INTEGER,     "max_unwritten_bytes",SDF_WR,       "100000", "Server: memory that the answers of the protocol (PINGRESP, PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK...) may hold in the send queue of the transport before the reading of the peer is paused, 0 no limit. Each answer counts its size plus the ~300 bytes of its buffer. Past it, nothing more of the peer is read (rx_paused of its C_TCP) until the transport has written everything (EV_TX_READY): a peer that reads, however much it pipelines, is slowed and never dropped. A peer that takes nothing of what waits for it during timeout_close is dropped, with one WARNING. A connection holds about this of answers plus the rest of one read. The messages a broker sends to a subscriber are not answers: they do not count."),
 
+SDATA (DTP_INTEGER,     "max_qos0_unwritten_bytes",SDF_WR,  0,      "Server: memory that may wait in the send queue of the transport of a client before the QoS 0 messages to it are dropped. 0, the default: no limit, the QoS 0 messages forwarded to a subscriber that does not read its socket wait in the transport without bound, in memory (as up to 7.33.0). What waits counts every packet for the client (its QoS 0, 1 and 2 PUBLISH and its answers): the bytes of each plus the ~300 bytes of its buffer. With a limit, a QoS 0 message that arrives with that much or more waiting is dropped: the subscriber does not get it (QoS 0, at most once), nobody else is touched, and QoS 1 and 2 messages are not dropped by it (see max_queued_messages). Said with one WARNING when the dropping starts and one INFO, with the count, at the first QoS 0 message sent with the send queue empty again; counted in msgs_dropped_qos0. The transport writes one packet per turn of the loop, so a subscriber that reads holds for a moment what the publishers sent in one turn: set it well above that (megabytes), or a burst is dropped for a client that reads."),
+
 /*
  *  Dynamic Data
  */
@@ -286,6 +288,7 @@ SDATA (DTP_BOOLEAN,     "in_session",       SDF_VOLATIL|SDF_STATS,0,    "CONNECT
 SDATA (DTP_BOOLEAN,     "send_disconnect",  SDF_VOLATIL,        0,      "send DISCONNECT"),
 SDATA (DTP_INTEGER,     "last_mid",         SDF_VOLATIL,        0,      "Last mid"),
 SDATA (DTP_INTEGER,     "msgs_dropped_queue_full", SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 1 and 2 messages to the client dropped on this connection: its queue was full (max_queued_messages, max_queued_bytes)"),
+SDATA (DTP_INTEGER,     "msgs_dropped_qos0", SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 0 messages to the client dropped on this connection: it did not read, and max_qos0_unwritten_bytes or more waited in the send queue of its transport"),
 
 SDATA (DTP_STRING,      "protocol_name",    SDF_VOLATIL,        0,      "Protocol name"),
 SDATA (DTP_INTEGER,     "protocol_version", SDF_VOLATIL,        0,      "Protocol version"),
@@ -385,6 +388,7 @@ typedef struct _PRIVATE_DATA {
     int max_subscriptions_per_client;
     int max_topic_filter_length;
     json_int_t max_unwritten_bytes;
+    json_int_t max_qos0_unwritten_bytes;
 
     /*
      *  Dynamic data (reset per connection)
@@ -429,7 +433,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t msgs_dropped_oversize;   // how many of them on this connection
     BOOL acl_skipped_said;          // server: "ACL skipped, C_MQTT_BROKER service not found" said on this connection
     BOOL tx_pending;                // a packet sent and its transport's EV_TX_READY not come yet
-    BOOL drop_after_tx;             // server: the drop waits for the EV_TX_READY (ws_close())
+    BOOL drop_after_tx;             // the drop waits for the EV_TX_READY (ws_close()): a server's answers, a client's DISCONNECT
     json_int_t tx_since_check;      // server: packets handed to the transport since the last check
     json_int_t answers_since_check; // server: memory of the answers handed since the last check
     BOOL rx_hold;                   // server: the read paused until the answers are written
@@ -441,6 +445,10 @@ typedef struct _PRIVATE_DATA {
     BOOL out_queue_full;            // server: messages to the client are being dropped, its queue full (said)
     json_int_t out_queue_dropped;   // server: how many since out_queue_full
     json_int_t msgs_dropped_queue_full; // server: how many on this connection
+    json_int_t tx_bytes_since_empty;    // server: memory of the packets handed to the transport since its send queue was last empty
+    BOOL qos0_dropping;             // server: QoS 0 messages to the client are being dropped, it does not read (said)
+    json_int_t qos0_dropped;        // server: how many since qos0_dropping
+    json_int_t msgs_dropped_qos0;   // server: how many on this connection
 } PRIVATE_DATA;
 
 
@@ -516,6 +524,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(max_subscriptions_per_client, gobj_read_integer_attr)
     SET_PRIV(max_topic_filter_length,   gobj_read_integer_attr)
     SET_PRIV(max_unwritten_bytes,       gobj_read_integer_attr)
+    SET_PRIV(max_qos0_unwritten_bytes,  gobj_read_integer_attr)
 
     SET_PRIV(protocol_name,             gobj_read_str_attr)
     SET_PRIV(protocol_version,          gobj_read_integer_attr)
@@ -572,6 +581,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(max_subscriptions_per_client, gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(max_topic_filter_length,   gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(max_unwritten_bytes,       gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(max_qos0_unwritten_bytes,  gobj_read_integer_attr)
 
     ELIF_EQ_SET_PRIV(protocol_name,             gobj_read_str_attr)
     ELIF_EQ_SET_PRIV(protocol_version,          gobj_read_integer_attr)
@@ -1263,6 +1273,94 @@ PRIVATE int message__queue(
     }
 
     return message__release_to_inflight(gobj, dir, FALSE);
+}
+
+/***************************************************************************
+ *  Server: may one more QoS 0 message be handed to the transport of the
+ *  client? A QoS 0 message is not queued by the protocol: it goes to the
+ *  send queue of the transport at once, and the transport of a subscriber
+ *  that does not read its socket keeps every one of them, in memory,
+ *  without bound (10000 of 100 bytes hold 4.6 MB). The transport cannot
+ *  bound it: it does not know which packet may be lost (its max_tx_queue
+ *  discards the oldest, an answer or a QoS 1 PUBLISH as well). The
+ *  protocol knows: QoS 0 is at most once.
+ *
+ *  With max_qos0_unwritten_bytes (0, the default: no limit, as up to
+ *  7.33.0) the message is dropped when the transport holds that much or
+ *  more: the bytes of what waits (cur_tx_bytes) plus the cost of the
+ *  buffer of each packet (cur_tx_queue). As mosquitto's
+ *  db__ready_for_flight() does for QoS 0, with the packets waiting for the
+ *  socket; here in bytes, and with a limit of its own, because the
+ *  transport writes one packet per turn of the loop and a subscriber that
+ *  reads holds for a moment what was published in one turn.
+ *
+ *  The transport is asked only when what was handed to it since its queue
+ *  was last empty (tx_bytes_since_empty, never less than what it holds)
+ *  is over the limit: a client that reads costs a comparison.
+ *
+ *  Said ONCE when the dropping starts (a WARNING: the peer makes it) and
+ *  counted; one INFO with the count at the first QoS 0 message sent with
+ *  the send queue empty again, and the next dropping is said again. A
+ *  client that reads slowly, whose queue moves around the limit, loses
+ *  some messages and gets others, with that one WARNING.
+ ***************************************************************************/
+PRIVATE BOOL tx_ready_for_qos0(hgobj gobj, const char *topic)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->max_qos0_unwritten_bytes <= 0) {
+        return TRUE;
+    }
+
+    json_int_t unwritten_packets = 0;
+    json_int_t unwritten_bytes = 0;
+    if(priv->tx_bytes_since_empty >= priv->max_qos0_unwritten_bytes) {
+        hgobj bottom = gobj_bottom_gobj(gobj);
+        if(!bottom || !gobj_has_attr(bottom, "cur_tx_queue") || !gobj_has_attr(bottom, "cur_tx_bytes")) {
+            priv->tx_bytes_since_empty = 0;     // a transport with no send queue to read: no bound
+            return TRUE;
+        }
+        unwritten_packets = gobj_read_integer_attr(bottom, "cur_tx_queue");
+        unwritten_bytes = gobj_read_integer_attr(bottom, "cur_tx_bytes");
+        json_int_t held = unwritten_bytes + unwritten_packets * (json_int_t)ANSWER_BUFFER_COST;
+        if(held >= priv->max_qos0_unwritten_bytes) {
+            priv->qos0_dropped++;
+            priv->msgs_dropped_qos0++;
+            gobj_write_integer_attr(gobj, "msgs_dropped_qos0", priv->msgs_dropped_qos0);
+            if(!priv->qos0_dropping) {
+                priv->qos0_dropping = TRUE;
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_MQTT,
+                    "msg",          "%s", "Mqtt: the client does not read, QoS 0 messages to it past max_qos0_unwritten_bytes dropped",
+                    "client_id",    "%s", SAFE_PRINT(priv->client_id),
+                    "peername",     "%s", peer_of(gobj),
+                    "topic",        "%.64s", topic,
+                    "unwritten_packets", "%ld", (long)unwritten_packets,
+                    "unwritten_bytes", "%ld", (long)unwritten_bytes,
+                    "max_qos0_unwritten_bytes", "%ld", (long)priv->max_qos0_unwritten_bytes,
+                    NULL
+                );
+            }
+            return FALSE;
+        }
+        priv->tx_bytes_since_empty = held;  // what the transport holds now
+    }
+
+    if(priv->qos0_dropping && priv->tx_bytes_since_empty == 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: the client reads again, QoS 0 messages no longer dropped",
+            "client_id",    "%s", SAFE_PRINT(priv->client_id),
+            "peername",     "%s", peer_of(gobj),
+            "dropped",      "%ld", (long)priv->qos0_dropped,
+            NULL
+        );
+        priv->qos0_dropping = FALSE;
+        priv->qos0_dropped = 0;
+    }
+    return TRUE;
 }
 
 /***************************************************************************
@@ -3914,6 +4012,7 @@ PRIVATE int send_packet(hgobj gobj, gbuffer_t *gbuf)
     priv->tx_pending = TRUE;    // before the send: its EV_TX_READY may come inside it
     if(priv->iamServer) {
         priv->tx_since_check++;
+        priv->tx_bytes_since_empty += (json_int_t)(gbuffer_leftbytes(gbuf) + ANSWER_BUFFER_COST);
         if((*(const uint8_t *)gbuffer_cur_rd_pointer(gbuf) & 0xF0) != CMD_PUBLISH) {
             priv->answers_since_check += (json_int_t)(gbuffer_leftbytes(gbuf) + ANSWER_BUFFER_COST);
         }
@@ -9108,8 +9207,28 @@ PRIVATE void ws_close(hgobj gobj, int reason)
                 // sending event EV_DROP, WARNING case of event's feedback (EV_DISCONNECTED)
                 send_drop(gobj, reason);
             }
+        } else if(!priv->iamServer) {
+            /*
+             *  A client: the sender of a DISCONNECT closes the network
+             *  connection [MQTT-3.14.4-2] (3.1.1: 3.14.4), and a server
+             *  waits for it (handle__disconnect_s()). The transport is
+             *  dropped when the DISCONNECT is written: at its EV_TX_READY
+             *  (ac_tx_ready() posts the drop, ac_drop_closing() sends it),
+             *  or now if it came inside the send. A server that does not
+             *  take the write is left at timeout_close, as before. Up to
+             *  7.33.0 the client waited timeout_close for the server to
+             *  close: with this broker each waited for the other, and
+             *  every disconnection of a C client took timeout_close (3 s)
+             *  and two WARNINGs
+             */
+            if(priv->tx_pending) {
+                priv->drop_after_tx = TRUE;
+            } else {
+                send_drop(gobj, reason);
+            }
         }
-        // else: timeout_close timer will handle the drop after DISCONNECT is flushed
+        // else: a server that sent its DISCONNECT (MQTT 5) lets the client close
+        // first; timeout_close drops one that does not
     }
 }
 
@@ -9798,6 +9917,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->drop_after_tx = FALSE;
     priv->tx_since_check = 0;
     priv->answers_since_check = 0;
+    priv->tx_bytes_since_empty = 0;
     release_held_read(gobj);
     GBUFFER_DECREF(priv->gbuf_will_payload);
     JSON_DECREF(priv->jn_will_properties)
@@ -9954,6 +10074,20 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->out_queue_full = FALSE;
     priv->out_queue_dropped = 0;
     priv->msgs_dropped_queue_full = 0;
+    if(priv->qos0_dropping) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: connection closed with a client that did not read, QoS 0 messages were dropped",
+            "client_id",    "%s", SAFE_PRINT(priv->client_id),
+            "dropped",      "%ld", (long)priv->qos0_dropped,
+            NULL
+        );
+    }
+    priv->qos0_dropping = FALSE;
+    priv->qos0_dropped = 0;
+    priv->msgs_dropped_qos0 = 0;
+    priv->tx_bytes_since_empty = 0;
     gobj_reset_volatil_attrs(gobj);
     restore_client_attributes(gobj);
 
@@ -10480,6 +10614,11 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw_mqtt_msg,
     }
 
     if(qos == 0) {
+        if(priv->iamServer && !tx_ready_for_qos0(gobj, topic)) {
+            // Said by tx_ready_for_qos0(): the client does not read
+            KW_DECREF(kw_mqtt_msg)
+            return 0;
+        }
         uint16_t mid = mqtt_mid_generate(gobj);
         send__publish(
             gobj,
@@ -11236,6 +11375,7 @@ PRIVATE int ac_tx_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->tx_pending = FALSE;
     priv->tx_since_check = 0;       // the send queue is empty: a check
     priv->answers_since_check = 0;
+    priv->tx_bytes_since_empty = 0;
     if(priv->rx_hold && !priv->rx_resume_posted) {
         priv->rx_resume_posted = TRUE;
         gobj_post_event(gobj, EV_RX_RESUME, 0, gobj);   // to ac_rx_resume()

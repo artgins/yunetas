@@ -63,6 +63,7 @@ SET(SRCS
     will_acl
     gate_limits
     client_noqueue
+    client_drop
     broker_no_db
     gate_cut
     gate_flood
@@ -79,12 +80,14 @@ SET(SRCS
     empty_property
     truncated_utf8
     queue_limits
+    qos0_not_read
     publish_oversize
     retained
     retained_limit
     sub_acl
     session_paths
     queue_watchers
+    broker_restart
 )
 
 ##############################################
@@ -118,3 +121,7 @@ endforeach()
 # Alone under ctest -j: its phases are 0.2 to 0.4 s apart and it asserts what
 # the broker has done, and not yet done, at each one (timeout_payload of 1 s)
 set_tests_properties("${current_directory_name}/session_paths" PROPERTIES RUN_SERIAL TRUE)
+
+# Alone under ctest -j: it checks what the second run of the broker has done,
+# and not yet done, 2 to 8 s of wall clock after its start
+set_tests_properties("${current_directory_name}/broker_restart" PROPERTIES RUN_SERIAL TRUE)

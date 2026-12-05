@@ -437,6 +437,26 @@
   expires, when, in what order and what it logs do not change. Tests:
   `c_mqtt/session_paths` (a delayed will, a retained message and a session
   that expire; green before and after).
+- **`C_PROT_MQTT2`: a client that is dropped closes its connection when its
+  DISCONNECT is written.** A C client of `C_PROT_MQTT2` (`iamServer` false)
+  that got `EV_DROP` sent its DISCONNECT and then waited `timeout_close`
+  (3 s) for the SERVER to close. MQTT says the opposite: the sender of a
+  DISCONNECT closes the network connection ([MQTT-3.14.4-2]; 3.14.4 in
+  3.1.1), and a server waits for it. This broker does wait, so each side
+  waited for the other: every disconnection of a C client from the C broker
+  took `timeout_close`, with two WARNINGs, *"Client did not close after its
+  DISCONNECT, closed by the server"* (the broker) and *"Timeout waiting mqtt
+  disconnected"* (the client). Against a broker that closes at the
+  DISCONNECT (mosquitto) it did not show. Now the client drops its
+  transport when the DISCONNECT is written (the `EV_TX_READY` of its
+  `C_TCP`, or at once when the write ended inside the send); a server that
+  does not take the write is still left at `timeout_close`. `EV_ON_CLOSE`
+  reaches the user of the client about 3 s sooner, and neither WARNING is
+  said. The broker gets the DISCONNECT as before: the will is discarded.
+  A client that got a DISCONNECT of the server already closed at once, and
+  a server that sends one (MQTT 5) still lets the client close first.
+  Test: `c_mqtt/client_drop`, new (port 18153; red before: the two WARNINGs
+  and the close after 3 s).
 - **`C_MQTT_BROKER`: a session whose delayed will was published expires.**
   A persistent session of MQTT 5 with a finite Session Expiry Interval and a
   will with a Will Delay Interval never expired once its will had been
@@ -456,6 +476,62 @@
   stays as it was, until its client connects or it is deleted. Tests:
   `c_mqtt/session_paths` (`pp_e`; red before: *"the session that expired
   after its delayed will is in the store"*).
+- **`C_MQTT_BROKER`: a session that was connected when the broker died is
+  closed at its next start, and a connected session has no time of close.**
+  The broker counts the Session Expiry Interval and the Will Delay Interval
+  of a session from the time its connection closed, kept in its record
+  (`will_delay_time`), and nothing wrote that the session was connected
+  again: the record of a connected session kept the time of its PREVIOUS
+  close, and a new session the time of its creation (a `time` column with
+  no value takes the current time). The CONNECT zeroed it, but in a copy of
+  the record that was not saved. Two effects:
+    - **A take-over lost the session.** A second connection of a client id
+      whose first one was still open, and older than its Session Expiry
+      Interval, found the session "expired": CONNACK with session present
+      0, the subscriptions and the queued messages deleted ([MQTT-4.1.0-1]:
+      the session state is not discarded while the connection is open). A
+      client behind a NAT that reconnects before the broker sees its old
+      connection die does exactly that.
+    - **After a death of the broker** (a crash, a SIGKILL, a power cut: no
+      connection is closed, and `_gobj_channel` is not persistent) the
+      sessions that were connected looked closed at that old time. One with
+      a finite Session Expiry Interval, connected for longer than it, was
+      deleted at the first tick of the new broker, with what it had queued,
+      before its client could come back. A will with no delay was never
+      published (only the close of a connection publishes it). And a
+      session that ends with its connection (MQTT 5 Session Expiry 0, 3.1.1
+      clean session) stayed in the store with its will, which was published
+      when its client id connected again.
+
+  Now a CONNECT writes the time 0 in the record, "no close", and when the
+  database opens the broker closes every session it finds with time 0, as
+  of that moment (for the session the death of the server was the close
+  of its connection, and its time is not known: now is the latest it can
+  be, so no session ends before its time): a session that ends with its
+  connection ends there (its will published, the session, its queues and
+  its assigned client id deleted); any other has its will published there,
+  or after its Will Delay Interval counted from the start, and its Session
+  Expiry Interval counts from the start (as mosquitto's
+  `session_expiry__add_from_persistence()` does with a session saved with
+  no expiry time). MQTT lets a server publish the wills at its restart
+  (§3.1.2.5). The wills pass the publish ACL in force then, as every will.
+  **What an operator sees** at a start after a death: ONE INFO *"Sessions
+  with no time of close (connected when the broker died): closed now"*
+  (`kept`, `ended`), the wills in their subscribers' queues, and later the
+  INFO *"Session expired"* of each session whose client did not come back.
+  **At the first start on a store of an older broker** the sessions with
+  time 0 are the ones a broker up to 7.33.0 left after publishing a delayed
+  will, which never expired: that INFO counts them in `kept`, they have no
+  will left, and each expires its Session Expiry Interval after that start
+  (*"Session expired"*, its subscriptions and its queue on disk deleted).
+  Every other record of an older broker has a time and is left as it is:
+  an older broker stopped in order closed its sessions, and what one that
+  died left connected cannot be told from a session it closed. No change of
+  the schema. Test: `c_mqtt/broker_restart`, new (port 18151; the yuno runs
+  twice on one store, the first run killed with SIGKILL with five clients
+  connected; red before: the session that ends with its connection in the
+  store, two sessions expired at the first tick, two wills not published,
+  and the take-over with session present 0).
 - **Performance: the end of a session removes its subscriptions by its
   filters, not by a walk of every subscription of the broker.**
   `sub__remove_client()` (the close of a session that ends with its
@@ -570,6 +646,16 @@
   false}`. **Until a broker is configured so, it holds two instances per
   session with queues, as before.** Tests: `c_mqtt/queue_watchers` (new,
   port 18150; red before).
+- **Tests: `c_mqtt/will_acl` fails when a step does not come.** Its checks
+  are made when the last packet has come, and a step that does not come is
+  said by a guard timer of 15 s. The auto kill of its main was 10 s: the
+  guard never fired, the yuno was stopped in order, and when the WARNING it
+  expects had already been logged the test ended as passed with three of
+  its four checks not made (reproduced: the subscription of `will_late`
+  changed to another topic, exit 0 in 11 s). The auto kill is now 30 s, so
+  the guard names the step, and the driver says *"TEST: stopped before its
+  end"* if the yuno stops before its last check, as `c_mqtt/sub_acl` does.
+  No other test of `c_mqtt` has a guard above its auto kill.
 - **The mbedTLS backend takes all the encrypted data of a call, whatever its
   size.** `decrypt_data()` copied what it was given into a buffer of 32 KB
   before driving the TLS engine, and dropped what did not fit with an ERROR,
@@ -2186,6 +2272,46 @@
       with the new method of `C_TCP_S` and with `child_tree_filter`; red
       before, and red at its own step with any one of the five left
       unchecked).
+    - **`C_PROT_MQTT2`: the QoS 0 messages to a subscriber that does not
+      read can be bounded (`max_qos0_unwritten_bytes`, off by default).** A
+      QoS 0 message is not queued by the protocol: it goes at once to the
+      send queue of the client's `C_TCP`, and when the client does not read
+      its socket that queue keeps every message forwarded to it, in memory
+      and with no bound (reproduced: a subscriber of `f/#` that reads
+      nothing, 16 MB published with QoS 0, 12.8 MB held in its transport;
+      the rest was in the socket buffers). Any client allowed to subscribe
+      can do it to a broker, and so does a device that hangs. The limits of
+      this audit do not reach it: `max_queued_messages` bounds the QoS 1
+      and 2 queues, `max_unwritten_bytes` the answers, and `max_tx_queue`
+      of `C_TCP` discards the oldest packet, whatever it is. New attribute
+      `max_qos0_unwritten_bytes` of `C_PROT_MQTT2` (a server): with it, a
+      QoS 0 message for a client whose transport holds that much or more
+      (the bytes that wait, plus about 300 for each packet) is dropped, as
+      mosquitto drops a QoS 0 message past the packets waiting for the
+      socket (`db__ready_for_flight()`). QoS 1 and 2 messages, the answers
+      and every other client are not touched. **What a client sees:** a
+      subscriber that does not read loses the QoS 0 messages past the
+      limit (QoS 0 is at most once); one that reads loses nothing while
+      what waits for it stays under the limit. **What an operator sees:**
+      ONE WARNING (`MSGSET_MQTT`) when the dropping starts, *"Mqtt: the
+      client does not read, QoS 0 messages to it past
+      max_qos0_unwritten_bytes dropped"* (`client_id`, `peername`,
+      `unwritten_packets`, `unwritten_bytes`), the count in the new
+      statistic `msgs_dropped_qos0` of the connection, and ONE INFO with
+      the count at the first QoS 0 message sent with the send queue empty
+      again (*"Mqtt: the client reads again, QoS 0 messages no longer
+      dropped"*) or at the close; a client whose queue moves around the
+      limit is said once, not at each turn.
+      **Opt-in, by the rule of this audit for a new limit: the default is 0,
+      no limit, and until a broker sets it the hole stays open.** It has an
+      attribute of its own, in bytes, and not `max_queued_messages`,
+      because the `C_TCP` writes one packet per turn of the loop: a
+      subscriber that reads holds for a moment all that was published in
+      one turn, and a small count would drop a burst for a client that
+      reads. Set it well above that (megabytes). With no limit a client
+      that reads costs nothing more; with one, a comparison per QoS 0
+      message. Test: `c_mqtt/qos0_not_read`, new (port 18152; red before:
+      12.8 MB held).
 
 ## v7.33.0 (2026-12-03)
 

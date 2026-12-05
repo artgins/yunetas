@@ -60,7 +60,7 @@
  ***************************************************************************/
 #define BROKER_URL      "tcp://127.0.0.1:18118"
 #define TREEDB_SERVICE  "treedb_mqtt_broker"
-#define GUARD_MSEC      15000   // a step that does not come in this time fails the test
+#define GUARD_MSEC      15000   // a step that does not come in this time fails the test; under the 30 s of the auto kill
 
 #define RETAINED_TOPIC  "allowed/retained"
 #define RETAINED_DATA   "kept"
@@ -186,6 +186,21 @@ PRIVATE int mt_start(hgobj gobj)
 PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->done) {
+        /*
+         *  The yuno goes (its auto-kill, a signal) before finish(): the
+         *  counts were not checked. Up to 7.33.0 the test then passed
+         *  with whatever had come
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            "waiting",      "%s", priv->waiting? priv->waiting : "",
+            NULL
+        );
+    }
 
     clear_timeout(priv->timer);
     gobj_stop(priv->timer);

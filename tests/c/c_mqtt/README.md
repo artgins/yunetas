@@ -6,6 +6,17 @@ MQTT GClass test. Spins up an embedded MQTT broker and a client inside the same 
 
 `test_mqtt_malformed` sends malformed MQTT packets to the broker.
 
+`test_mqtt_client_drop` (`main_client_drop.c` + `c_client_drop.c`, port
+18153) pins the close of a C client: a `C_PROT_MQTT2` client (MQTT 5, a
+retained will to `cd/will`) connects, and at its CONNACK the driver sends it
+`EV_DROP`. Its `EV_ON_CLOSE` must come in less than 1 s (`timeout_close` is
+3 s), with no WARNING of either side, and 300 ms later the broker holds no
+retained message: it got the DISCONNECT and discarded the will. Red up to
+7.33.0: the client waited `timeout_close` for the broker to close and the
+broker for the client (*"Client did not close after its DISCONNECT, closed by
+the server"*, *"Timeout waiting mqtt disconnected"*). It keeps its store in
+a dir of its own run, as the tests listed below. About 1 s.
+
 `test_mqtt_will_acl` (`main_will_acl.c` + `c_will_acl.c`) uses RAW MQTT 3.1.1
 clients against the broker with `enable_acl` on. The group of `will_bad` and
 `will_ok` can publish only to `allowed/#`. `will_sub` (a group with no
@@ -19,7 +30,10 @@ bypassed the ACL (red: `will_sub` got the will to `forbidden/will`). Then
 subscribes it afterwards: it must get it flagged retained, with its payload.
 Each step waits for the packet it depends on (CONNACK, SUBACK, PUBACK, the
 PUBLISH the subscriber gets). The timer is only a guard that names the step
-that did not come. The memory check at the end caught a second defect: each
+that did not come: it fires at 15 s, under the 30 s of the auto kill of the
+main (10 s up to 7.33.0: the guard never fired, and a run with a step
+missing ended as passed), and the driver says *"TEST: stopped before its
+end"* if the yuno stops before its last check. The memory check at the end caught a second defect: each
 CONNECT with a will, and each retained PUBLISH with a payload, leaked its
 payload (`C_NODE` handed the treedb the event's shared kw, whose `gbuffer` the
 treedb takes. Red: 3 x 357 bytes not freed). Last, `will_deny`, an MQTT 3.1
@@ -608,6 +622,20 @@ granted, `room/a/deep` delivered to `acl_plus`, `t/x` delivered to
 node"*). Its driver says *"TEST: stopped before its end"* if the yuno is
 stopped (the auto kill of the main) before its last check. About 1.5 s.
 
+`test_mqtt_qos0_not_read` (`main_qos0_not_read.c` + `c_qos0_not_read.c`,
+port 18152) pins `max_qos0_unwritten_bytes` (1000000 on the broker's side).
+`nr_stall` and `nr_read` subscribe `f/#` with QoS 0; `nr_read` reads every
+20 ms and `nr_stall` does not read (its socket has a small receive buffer).
+`nr_pub` publishes 16000 QoS 0 messages of 1000 bytes, 100 every 20 ms.
+`nr_read` gets the 16000 and none of its messages is dropped. The transport
+of `nr_stall` (`cur_tx_bytes` of its `C_TCP`) holds no more than the limit
+and one message, and the rest is counted in `msgs_dropped_qos0` of its
+connection, with ONE WARNING. Then `nr_stall` reads: what it gets plus what
+was dropped is the 16000, and one more message published reaches both
+(nothing more is dropped). Each step waits for what it needs (up to 30 s).
+Red without the limit (*"GClass Attribute NOT FOUND"*, and 12.8 MB held in
+the transport of `nr_stall`). About 4 s.
+
 `test_mqtt_queue_watchers` (`main_queue_watchers.c` + `c_queue_watchers.c`,
 port 18150, the yuno ticking every 0.1 s) pins `watch_rt_disks` false of the
 tranger of the queues (`'tranger_queues.watch_rt_disks': false` in `global`).
@@ -621,6 +649,26 @@ has gone the instances are still those of the start. Each phase waits for
 what it needs (up to 10 s), so it does not depend on the load. Red without
 the attribute (*"GClass Attribute NOT FOUND"*, and 34 instances against 18:
 two per session, also with the clients gone). About 2 s.
+
+`test_mqtt_broker_restart` (`main_broker_restart.c` + `c_broker_restart.c`,
+port 18151) pins what a broker does, at its start, with the sessions that
+were connected when it died. The yuno runs TWICE on one work dir. The first
+run is a child process: `rs_w` (3.1.1, a persistent session) subscribes
+`w/#` with QoS 1 and disconnects; `rs_r` (5, Session Expiry 4) connects,
+disconnects and resumes its session; `rs_a` (5, Session Expiry 4), `rs_b`
+(5, Session Expiry 60, a will to `w/b`), `rs_c` (the same, a will to `w/c`
+with Will Delay 1) and `rs_d` (3.1.1, clean session, a will to `w/d`)
+connect; 5 s after the DISCONNECT of `rs_r` the driver kills the process
+with SIGKILL (any other end of the child fails the test). The second run
+starts on that store: the session of `rs_d` is not there, `rs_w` finds the
+wills `w/b` and `w/d` in its queue and not `w/c`, which comes after its
+delay; 2 s later `rs_r` and `rs_a` are still there, and both expire after
+their 4 s counted from the start; `rs_t` (5, Session Expiry 1) is taken
+over by a second connection when its first is 6 s old, and resumes its
+session. Red up to 7.33.0 (the session of `rs_d` in the store, `rs_r` and
+`rs_a` expired at the first tick, `w/b` and `w/d` not published, session
+present 0 for `rs_t`). It runs alone (`RUN_SERIAL`): its checks are 2 to 8 s
+of wall clock after the start. About 13 s.
 
 `test_mqtt_session_paths` (`main_session_paths.c` + `c_session_paths.c`,
 port 18143, `timeout_payload` 1 s, the yuno ticking every 0.1 s) pins what a
@@ -648,14 +696,14 @@ and `shared-subs` answer `{}`. Red before the queues were opened on demand
 expiry; every other check is green before and after. It runs alone
 (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
-The tests that keep a store (`acl`, `queued_in`, `client_queues`,
+The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
 `broker_stop_dropped`, `broker_treedb_src`,
 `queue_limits`, `publish_oversize`, `retained`, `retained_limit`,
-`sub_acl`, `session_paths`, `queue_watchers`)
+`sub_acl`, `session_paths`, `queue_watchers`, `broker_restart`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

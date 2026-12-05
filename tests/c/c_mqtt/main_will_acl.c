@@ -204,9 +204,13 @@ static int register_yuno_and_more(void)
     gobj_set_global_no_trace("timer_periodic", TRUE);
 
     /*------------------------------------------------*
-     *  Safety: kill the yuno after 10 s if stuck
+     *  Safety: kill the yuno after 30 s if stuck: after
+     *  the guard of the driver (15 s), which names the
+     *  step that did not come. Up to 7.33.0 it was 10 s:
+     *  the guard never fired, and a yuno killed with a
+     *  step missing ended as a test passed
      *------------------------------------------------*/
-    set_auto_kill_time(10);
+    set_auto_kill_time(30);
 
     /*------------------------------*
      *  Capture only errors

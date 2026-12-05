@@ -48,6 +48,7 @@ PRIVATE size_t sub__messages_queue(hgobj gobj, json_t *kw_mqtt_msg);
 PRIVATE int sub__remove_client(hgobj gobj, const char *client_id);
 PRIVATE void shared_group_remove(hgobj gobj, const char *sharename);
 PRIVATE int subs__restore(hgobj gobj);
+PRIVATE int sessions__close_orphans(hgobj gobj);
 PRIVATE BOOL session_subscription_set(json_t *session, const char *topic_filter, json_t *jn_entry);
 PRIVATE int will__send(hgobj gobj, json_t *session);
 PRIVATE BOOL mqtt_acl_check(hgobj gobj, const char *client_id, const char *topic, const char *access);
@@ -1328,6 +1329,12 @@ PRIVATE int open_database(hgobj gobj)
     gobj_start(priv->gobj_tranger_queues);
 
     priv->tranger_queues = gobj_read_pointer_attr(priv->gobj_tranger_queues, "tranger");
+
+    /*
+     *  The sessions whose connection the broker never closed (it died):
+     *  with the queues open, a will published here reaches them
+     */
+    sessions__close_orphans(gobj);
 
     return 0;
 }
@@ -3893,6 +3900,135 @@ PRIVATE int will__process_disconnect(hgobj gobj, json_t *session, BOOL send_will
 }
 
 /***************************************************************************
+ *  Close, when the database opens, the sessions that no connection of the
+ *  broker closed. The record of a session has `will_delay_time` 0 while it
+ *  is connected and the time of its close from then on, and
+ *  `_gobj_channel` is not persistent: so a record that comes from the disk
+ *  with time 0 is a session that was CONNECTED when the broker died (a
+ *  crash, a SIGKILL, a power cut), and nothing ever closed it. It is also
+ *  a session whose delayed will a broker up to 7.33.0 published
+ *  (will__clear() zeroed the time): the checks of the timer skip a session
+ *  with no time, and it never expired.
+ *
+ *  Up to 7.33.0 the record of a connected session kept the time of its
+ *  previous close, or of its creation. After a death of the broker its
+ *  Session Expiry was counted from that time (a session connected for
+ *  longer than its Session Expiry was deleted at the first tick, with what
+ *  it had queued), a will with no delay was not published, and a session
+ *  that ends with its connection stayed in the store, with its will, until
+ *  its client id came back. Such records of an older broker cannot be told
+ *  from those of a session it closed, and are left as they are.
+ *
+ *  For a session the stop of the server is the close of its connection,
+ *  and the time of that close is not known: it is taken as NOW, the
+ *  latest it can be. So a session is never ended before its time:
+ *      - a session that ends with its connection (MQTT 5: Session Expiry
+ *        0; 3.1.1: clean session) ends here: its will is published, and
+ *        the session, its queues and its assigned client id are deleted;
+ *      - any other gets its will published here, or after its Will Delay
+ *        counted from now, and its Session Expiry counts from now.
+ *  [MQTT 3.1.1 and 5, 3.1.2.5] "In the case of a Server shutdown or
+ *  failure, the Server MAY defer publication of Will Messages until a
+ *  subsequent restart".
+ *
+ *  Return the number of sessions closed.
+ ***************************************************************************/
+PRIVATE int sessions__close_orphans(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int kept = 0;
+    int ended = 0;
+
+    json_t *sessions = gobj_list_nodes(
+        priv->gobj_treedb_mqtt_broker,
+        "sessions",
+        NULL,
+        NULL,
+        gobj
+    );
+
+    int idx; json_t *session;
+    json_array_foreach(sessions, idx, session) {
+        if(kw_get_int(gobj, session, "will_delay_time", 0, 0) != 0) {
+            continue;   // closed by its broker, at that time
+        }
+        const char *client_id = kw_get_str(gobj, session, "id", "", 0);
+        if(empty_string(client_id)) {
+            continue;
+        }
+
+        if(session_is_temporary(gobj, session)) {
+            will__send(gobj, session);
+
+            gobj_delete_node(
+                priv->gobj_treedb_mqtt_broker,
+                "sessions",
+                json_pack("{s:s}", "id", client_id),  // owned
+                json_pack("{s:b}", "force", 1), // owned
+                gobj
+            );
+
+            json_t *client = gobj_get_node(
+                priv->gobj_treedb_mqtt_broker,
+                "clients",
+                json_pack("{s:s}", "id", client_id),
+                NULL,
+                gobj
+            );
+            if(client) {
+                if(kw_get_bool(gobj, client, "assigned_id", FALSE, 0)) {
+                    gobj_delete_node(
+                        priv->gobj_treedb_mqtt_broker,
+                        "clients",
+                        json_pack("{s:s}", "id", client_id),  // owned
+                        json_pack("{s:b}", "force", 1), // owned
+                        gobj
+                    );
+                }
+                JSON_DECREF(client)
+            }
+
+            sub__remove_client(gobj, client_id);
+
+            if(priv->tranger_queues) {
+                char queue_name[NAME_MAX];
+                build_queue_name(queue_name, sizeof(queue_name), client_id, mqtt_md_in);
+                tranger2_delete_topic(priv->tranger_queues, queue_name);
+                build_queue_name(queue_name, sizeof(queue_name), client_id, mqtt_md_out);
+                tranger2_delete_topic(priv->tranger_queues, queue_name);
+            }
+            ended++;
+
+        } else {
+            will__process_disconnect(gobj, session, TRUE);
+
+            json_object_set_new(session, "will_delay_time", json_integer((json_int_t)mqtt_time()));
+            json_decref(gobj_update_node(
+                priv->gobj_treedb_mqtt_broker,
+                "sessions",
+                json_incref(session),  // owned
+                json_pack("{}"),
+                gobj
+            ));
+            kept++;
+        }
+    }
+    JSON_DECREF(sessions)
+
+    if(kept || ended) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Sessions with no time of close (connected when the broker died): closed now",
+            "kept",         "%d", kept,
+            "ended",        "%d", ended,
+            NULL
+        );
+    }
+    return kept + ended;
+}
+
+/***************************************************************************
  *  will_delay__check - Check for expired will delays and send will messages
  *
  *  Called periodically from ac_timeout to check if any disconnected sessions
@@ -5095,6 +5231,18 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     //connection_check_acl(context, &context->msgs_in.queued);
     //connection_check_acl(context, &context->msgs_out.inflight);
     //connection_check_acl(context, &context->msgs_out.queued);
+
+    /*
+     *  A session with a connection has no time of close: 0, in its record
+     *  too. It was zeroed above only in a view that nobody saved, so the
+     *  record of a connected session kept the time of its previous close,
+     *  and a new one the time of its creation (a `time` column with no
+     *  value): a take-over of a connection older than its Session Expiry
+     *  found the session expired, and after a death of the broker the
+     *  Session Expiry and the Will Delay were counted from that time
+     *  (sessions__close_orphans())
+     */
+    json_object_set_new(kw, "will_delay_time", json_integer(0));
 
     json_object_set_new(kw, "_gobj_channel", json_integer((json_int_t)gobj_channel));
     json_object_set_new(kw, "in_session", json_true());
