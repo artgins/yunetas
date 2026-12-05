@@ -822,6 +822,19 @@ PRIVATE int do_test(void)
     build_path(path_database, sizeof(path_database), path_root, DATABASE, NULL);
     rmrdir(path_database);
 
+    /*
+     *  The test lowers its soft limit and keeps its hard one. With a hard
+     *  limit above fs.nr_open Linux refuses that (EPERM): a shell of the
+     *  console of an agent started with LimitNOFILE=infinity has one. So
+     *  the hard limit comes down to fs.nr_open first, as a yuno does at its
+     *  start.
+     */
+    if(cap_open_files_limit_to_nr_open(0, NULL, NULL) < 0) {
+        printf("%sERROR%s --> the hard limit of open files cannot be lowered to fs.nr_open: %s\n",
+            On_Red BWhite, Color_Off, strerror(errno));
+        return -1;
+    }
+
     struct rlimit rl_saved;
     if(getrlimit(RLIMIT_NOFILE, &rl_saved) < 0 || rl_saved.rlim_cur < SOFT_LIMIT) {
         printf("%sERROR%s --> the soft limit of open files is under %d, or cannot be read\n",
