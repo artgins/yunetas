@@ -20,6 +20,19 @@
  *                      Names
  ***************************************************************************/
 #define APP_NAME        "test_tcps_" "test9"
+
+/*
+ *  What the backend says of a trusted certificate it cannot load: this test
+ *  runs on the backend TLS_LIBRARY_NAME prefers (OpenSSL when both are
+ *  compiled in), and each one names its own call. Up to 7.33.0 only the
+ *  message of OpenSSL was expected, and a build with mbedTLS alone failed
+ *  the test on a log it did not expect, with the backend doing its job.
+ */
+#ifdef CONFIG_HAVE_OPENSSL
+    #define TEST9_TRUST_ERROR   "SSL_CTX_load_verify_locations() FAILED"
+#else
+    #define TEST9_TRUST_ERROR   "mbedtls_x509_crt_parse_file() FAILED for trusted cert"
+#endif
 #define APP_DOC         "Test C_TCPS"
 
 #define APP_VERSION     "1.0.0"
@@ -172,7 +185,7 @@ static int register_yuno_and_more(void)
      *  loaded, once (the next attempt would be in 2000 ms)
      */
     json_t *errors_list = json_pack("[{s:s}]",
-        "msg", "SSL_CTX_load_verify_locations() FAILED"
+        "msg", TEST9_TRUST_ERROR
     );
 
     set_expected_results( // Check that no logs happen

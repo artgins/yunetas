@@ -138,6 +138,12 @@ with it is refused too, and so is 4294967297 (it was cut to 1: a hash of ONE
 round); `hashIterations` 0 is the default. Up to 7.33.0 the OpenSSL build
 answered 0 to the -1 and saved what the stack held as the hash.
 
+Case 18: the iterations have a maximum, 2000000. `set-user-pwd` with 2000001
+is refused; a credential written in `treedb_authzs` with 2000001 rounds and
+the true hash of its password refuses the login, with an ERROR; one with
+2000000 logs in. Up to 7.33.0 the maximum was `INT_MAX`, and the login of
+2000001 rounds ran them inside the loop of the yuno and was let in.
+
 ```bash
 ctest -R authz_login --output-on-failure --test-dir build
 ```

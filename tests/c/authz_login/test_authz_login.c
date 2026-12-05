@@ -69,6 +69,13 @@
  *               is a number over INT_MAX (4294967297 was read as 1: a
  *               hash of ONE round, answered 0); hashIterations 0 is the
  *               default, as before
+ *           18. the iterations have a maximum, 2000000 (the rounds run
+ *               inside the loop of the yuno): set-user-pwd with 2000001 is
+ *               refused; a stored credential that holds 2000001 (written
+ *               in treedb_authzs, with the true hash of its password)
+ *               refuses the login with an ERROR, and one that holds
+ *               2000000 logs in. Up to 7.33.0 the maximum was INT_MAX,
+ *               and that login ran its 2000001 rounds and was let in
  *          and no memory is left.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
@@ -669,6 +676,98 @@ PRIVATE void check_hash_iterations(hgobj gobj)
     check_int("17. errors of a good set-user-pwd", s_errors - errors_before, 0);
 }
 
+/*
+ *  18. The maximum of the iterations, where a hash is made and where one
+ *  is checked. The two hashes are the PBKDF2-HMAC-SHA256 of DORA_PASSWORD
+ *  with DORA_SALT, of 2000001 and of 2000000 rounds
+ *  (python3: hashlib.pbkdf2_hmac('sha256', password, salt, rounds)).
+ */
+#define DORA                "dora@example.com"
+#define DORA_PASSWORD       "dora-password-of-the-test"
+#define DORA_SALT           "MDEyMzQ1Njc4OTo7PD0+Pw=="
+#define DORA_HASH_OVER_MAX  "3iNQkbdeMKCO5KAZJuHKazGzkQc8VVxcynDMx+l6Gwc="
+#define DORA_HASH_AT_MAX    "keYl/KB4HmVTiSWkAOx1Wbu47++lefQsLs3IVCyZIgk="
+#define MAX_ITERATIONS      2000000
+
+PRIVATE void store_credential(hgobj gobj, const char *hash, json_int_t iterations)
+{
+    json_t *user = gobj_update_node(
+        gobj_find_service("treedb_authzs", TRUE),
+        "users",
+        json_pack("{s:s, s:[{s:s, s:{s:s, s:s}, s:{s:I, s:s, s:{}}}]}",
+            "id", DORA,
+            "credentials",
+                "type", "password",
+                "secretData",
+                    "value", hash,
+                    "salt", DORA_SALT,
+                "credentialData",
+                    "hashIterations", iterations,
+                    "algorithm", "sha256",
+                    "additionalParameters"
+        ),
+        0,
+        gobj
+    );
+    check_int("18. the credential of dora is stored", user? 1 : 0, 1);
+    JSON_DECREF(user)
+}
+
+PRIVATE void check_max_iterations(hgobj gobj)
+{
+    hgobj authz = gobj_find_service("authz", TRUE);
+
+    int errors_before = s_errors;
+    json_t *r = gobj_command(authz, "set-user-pwd",
+        json_pack("{s:s, s:s, s:i}",
+            "username", BOB,
+            "password", "one-more-password",
+            "hashIterations", MAX_ITERATIONS + 1
+        ),
+        gobj
+    );
+    check_int("18. set-user-pwd bob, hashIterations over the maximum: result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), -1);
+    JSON_DECREF(r)
+    check_int("18. set-user-pwd bob, hashIterations over the maximum: it is logged",
+        (s_errors - errors_before) > 0? 1 : 0, 1);
+
+    r = gobj_command(authz, "create-user",
+        json_pack("{s:s, s:s, s:s}",
+            "username", DORA,
+            "role", "roles^operator^users",
+            "password", DORA_PASSWORD
+        ),
+        gobj
+    );
+    check_int("18. create-user dora: result",
+        (int)kw_get_int(gobj, r, "result", -99, 0), 0);
+    JSON_DECREF(r)
+
+    hgobj peer = open_peer(gobj, "peer-dora-18", "10.1.2.3:40006");
+    check_int("18. dora, the hash of create-user: result",
+        login_by_password(peer, DORA, DORA_PASSWORD), 0);
+    close_peer(peer);
+
+    store_credential(gobj, DORA_HASH_OVER_MAX, MAX_ITERATIONS + 1);
+    errors_before = s_errors;
+    peer = open_peer(gobj, "peer-dora-18b", "10.1.2.3:40007");
+    check_int("18. dora, a stored credential over the maximum: result",
+        login_by_password(peer, DORA, DORA_PASSWORD), -1);
+    close_peer(peer);
+    check_int("18. dora, a stored credential over the maximum: it is logged",
+        (s_errors - errors_before) > 0? 1 : 0, 1);
+
+    store_credential(gobj, DORA_HASH_AT_MAX, MAX_ITERATIONS);
+    errors_before = s_errors;
+    peer = open_peer(gobj, "peer-dora-18c", "10.1.2.3:40008");
+    check_int("18. dora, a stored credential at the maximum: result",
+        login_by_password(peer, DORA, DORA_PASSWORD), 0);
+    close_peer(peer);
+    check_int("18. dora, a stored credential at the maximum: errors",
+        s_errors - errors_before, 0);
+}
+
 PRIVATE void run_checks(hgobj gobj)
 {
 #ifdef NO_PEER_IP
@@ -816,6 +915,7 @@ PRIVATE void run_checks(hgobj gobj)
 
     check_password_login_events(gobj);
     check_hash_iterations(gobj);
+    check_max_iterations(gobj);
 
     gobj_unsubscribe_event(authz_, EV_AUTHZ_USER_LOGIN, 0, gobj);
     gobj_unsubscribe_event(authz_, EV_AUTHZ_USER_LOGOUT, 0, gobj);

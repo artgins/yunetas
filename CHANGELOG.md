@@ -570,9 +570,6 @@
   false}`. **Until a broker is configured so, it holds two instances per
   session with queues, as before.** Tests: `c_mqtt/queue_watchers` (new,
   port 18150; red before).
-- **Security:**
-    - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
-      browser side of a BFF is open to anybody, before any login, and
 - **The mbedTLS backend takes all the encrypted data of a call, whatever its
   size.** `decrypt_data()` copied what it was given into a buffer of 32 KB
   before driving the TLS engine, and dropped what did not fit with an ERROR,
@@ -605,6 +602,16 @@
   with no log file at all (`log_filename` empty) the comment is `No log
   file` and nothing is logged. Test: `test_logcenter_search_tail` (the log
   file removed before each command; red before).
+- **Tests: `c_tcps/test9` passes in a build with mbedTLS alone.** The test
+  gives a TLS client a `ssl_trusted_certificate` that does not exist and
+  expects ONE ERROR, the connection refused and the yuno alive. The mbedTLS
+  backend does exactly that, but the test expected the message of OpenSSL
+  (*"SSL_CTX_load_verify_locations() FAILED"*) whatever the backend, so
+  with `CONFIG_HAVE_MBEDTLS` alone it failed on *"Unexpected error:
+  mbedtls_x509_crt_parse_file() FAILED for trusted cert"*. It now expects
+  the message of the backend it runs on (the one `TLS_LIBRARY_NAME`
+  prefers), as `test14` does. No change in `ytls`: both backends refuse
+  the missing file the same way.
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and
@@ -2113,6 +2120,72 @@
       WARNINGs and a count (`list-nodes` holds 256 of them too); `0` takes
       the bound away. Test: case 25b of `test_c_controlcenter_scenarios`,
       new, red before.
+    - **`C_AUTHZ`: the iterations of a password hash have a maximum,
+      2000000.** The PBKDF2 of a password runs inside the loop of the yuno,
+      which does nothing else meanwhile, and its rounds were bounded only
+      by `INT_MAX`: `set-user-pwd username=bob password=...
+      hashIterations=2147483647` (an operator with the permission of the
+      command), or a credential written in `treedb_authzs` with that
+      number, made each login attempt of that user hold the yuno for about
+      a quarter of an hour (0.4 s per million rounds of sha512 on a desktop
+      core), and anyone who can try a password for that user can ask for
+      it. Now `create-user`, `update-user` and `set-user-pwd` refuse more
+      than 2000000 (`-1`, *"cannot hash the password of user"*), and a
+      login against a stored credential that holds more is refused, both
+      with the ERROR *"PBKDF2 iterations out of range"* (`iterations`,
+      `max`). 2000000 is above what is recommended for any digest (OWASP:
+      210000 for sha512, 600000 for sha256, 1300000 for sha1; the default
+      is 27500). **A credential stored with more than 2000000 rounds no
+      longer logs in: set its password again.** No peer chooses the
+      number: it comes from the command or from the store. Test:
+      `test_authz_login` (case 18, red before).
+    - **BREAKING for a reader outside group `yuneta`: the global log file
+      of `logcenter` is `0660`, not `0664`.** The log files of each yuno
+      went to `0660` above, and the file of the `logcenter` yuno, which
+      holds the records of EVERY yuno of the node, stayed `0664`
+      (`yuneta_rpermission()`): every account of the machine still read
+      there what it no longer read in the files of the yunos. It is now
+      made with the `rpermission` of the environment without the bits of
+      the other users, and one that is already there is narrowed when
+      logcenter opens it (at its play and at each new file; no bit is ever
+      added). Who sees it: the user and the group of the yuno read as
+      before (the operators of group `yuneta`, a `tail`), and `search` and
+      `tail` of logcenter read its own file; an account that is NOT in
+      group `yuneta` no longer reads it: add it to the group, or give
+      logcenter its own mode, the new attribute `rpermission` (config
+      only, a decimal number): `"global": {"Logcenter.rpermission": 436}`
+      is `0664`. The `logs` directory stays `02775`, and the old files
+      that logcenter does not open again keep their mode (`chmod o-r` them
+      by hand). Test: `test_logcenter_file_mode` (new, UDP port 24330; red
+      before).
+    - **`C_TCP`: a read or an accept that does not start is not left as
+      if it had.** `yev_start_event()` answers `-1` when it submitted
+      nothing (no memory to keep the submission, no buffer to read into),
+      with its ERROR. `C_TCP` checked that of a write and of a connect, and
+      ignored it in five places. A read that did not start, at a
+      connection, after a read, or when the host resumed `rx_paused`: the
+      connection stayed up and never read again, not even its end, and the
+      host held it for ever (a server's channel, a client that never
+      reconnected). The accept of a clisrv of the new method that did not
+      start, at its start or at the end of a connection: the clisrv waited
+      with no accept, and its channel never accepted again. Now a read
+      that does not start drops the connection, with ONE ERROR (*"Cannot
+      start the read: the connection is dropped"*, `disconnect_cause`
+      *"Cannot start the read"*) and the end of any other drop
+      (`EV_DISCONNECTED` when the host was told of the connection; none,
+      and no `EV_CONNECTED`, for the first read of a connection; a client
+      connects again, a clisrv accepts again). An accept that does not
+      start is an accept that failed: its `C_TCP_S` says it (*"Accept
+      failed: not accepting, trying again"*, `errno` 12) and starts it
+      again from 1 s (`EV_ACCEPT_AGAIN` now also starts an accept that was
+      never started). Nothing changes while every start works. It takes a
+      yuno out of memory, or a kernel that takes no submission, to get
+      there: not something a peer does by itself. Tests:
+      `test_c_tcp_start_fails` and `test_c_tcp_start_fails_legacy` (new,
+      ports 24331 and 24332: `yev_start_event()` wrapped to fail on demand,
+      with the new method of `C_TCP_S` and with `child_tree_filter`; red
+      before, and red at its own step with any one of the five left
+      unchecked).
 
 ## v7.33.0 (2026-12-03)
 

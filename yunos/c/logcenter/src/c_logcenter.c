@@ -158,6 +158,7 @@ SDATA (DTP_STRING,      "from",                 SDF_WR|SDF_PERSIST|SDF_REQUIRED,
 SDATA (DTP_STRING,      "to",                   SDF_WR|SDF_PERSIST|SDF_REQUIRED, "", "to email field"),
 SDATA (DTP_STRING,      "subject",              SDF_WR|SDF_PERSIST|SDF_REQUIRED, "Log Center Summary", "subject email field"),
 SDATA (DTP_STRING,      "log_filename",         SDF_WR, "W.log", "Log filename. Available mask: DD/MM/CCYY-W-ZZZ"),
+SDATA (DTP_INTEGER,     "rpermission",          SDF_RD, "0", "Mode of the log file, set in the config only. 0: the rpermission of the environment without the bits of the other users (0660): the file holds the logs of every yuno of the node, and is read by the user and the group of the yuno. Another mode in decimal: 436 is 0664, what the file was up to 7.33.0. A file already there loses the bits this mode does not give when it is opened; none is added"),
 SDATA (DTP_INTEGER,     "max_rotatoryfile_size",SDF_WR|SDF_PERSIST|SDF_REQUIRED, MAX_ROTATORYFILE_SIZE, "Maximum log files size (in Megas)"),
 SDATA (DTP_INTEGER,     "rotatory_bf_size",     SDF_WR|SDF_PERSIST|SDF_REQUIRED, ROTATORY_BUFFER_SIZE, "Buffer size of rotatory (in Megas)"),
 SDATA (DTP_INTEGER,     "min_free_disk",        SDF_WR|SDF_PERSIST|SDF_REQUIRED, MIN_FREE_DISK, "Minimun free percent disk"),
@@ -335,13 +336,28 @@ PRIVATE int mt_play(hgobj gobj)
             priv->log_filename,
             TRUE
         );
+        /*
+         *  The file holds the records of every yuno of the node: it is of
+         *  the user and the group of the yuno, as the log files of each
+         *  yuno are (entry_point.c), not of every user of the machine. Up
+         *  to 7.33.0 it was made with the rpermission of the environment,
+         *  0664. The attribute `rpermission` says another mode.
+         */
+        int log_rpermission = (int)gobj_read_integer_attr(gobj, "rpermission");
+        if(log_rpermission <= 0) {
+            log_rpermission = yuneta_rpermission();
+            if(log_rpermission <= 0) {
+                log_rpermission = 0664; // what rotatory_open() takes for 0
+            }
+            log_rpermission &= ~0007;
+        }
         priv->global_rotatory = rotatory_open(
             destination,
             gobj_read_integer_attr(gobj, "rotatory_bf_size") * 1024L*1024L,
             gobj_read_integer_attr(gobj, "max_rotatoryfile_size"),
             gobj_read_integer_attr(gobj, "min_free_disk"),
             yuneta_xpermission(),   // permission for directories and executable files. 0 = default 02775
-            yuneta_rpermission(),   // permission for regular files. 0 = default 0664
+            log_rpermission,        // permission of the log file. Default 0660
             FALSE
         );
         if(priv->global_rotatory) {
