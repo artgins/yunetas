@@ -157,6 +157,18 @@ Inspect the effective config at runtime with
 | `restart-yuneta-on-queue-alarm` | `enable`, `queue_restart_limit`, `timeout_restart_yuneta` | Configure the queue-alarm self-heal |
 | `help` | `cmd`, `level` | Command help |
 
+`search` and `tail` read the log file (`log_filename`). When it cannot be
+read they answer `result` -1 and the cause in `comment`, and log an ERROR
+(*"Cannot open log file"*, with `path` and `serrno`); with no log file at all
+(`log_filename` empty) the comment is *"No log file"*. Up to 7.33.0 they
+answered `result` 0 and an empty list, the same as a search that matches
+nothing:
+
+```
+$ ycommand -c 'command-yuno yuno_role=logcenter service=logcenter command=search text=Queue'
+ERROR -1: logcenter^mynode: Cannot open log file '/yuneta/realms/.../logs/logcenter.log': No such file or directory
+```
+
 The summary report (from `display-summary` / `send-summary`) looks like:
 
 ```json

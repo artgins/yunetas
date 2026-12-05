@@ -14,6 +14,7 @@
  *                      publishes to the others
  *              pp_d    MQTT 5, Session Expiry 2, three normal subscriptions
  *                      and a shared one
+ *              pp_e    MQTT 5, Session Expiry 3, a will with Will Delay 1
  *
  *          1. The payload timer (timeout_payload, 1 s here). CONNECT,
  *             SUBSCRIBE and a PUBLISH in ONE write: every packet whole in
@@ -34,7 +35,9 @@
  *             with a Message Expiry Interval of 3 s leaves the store; the
  *             session of pp_d expires, and takes its subscriptions (the
  *             normal one and the shared one, its group with it) and the
- *             topics of its queues. The session of pp_b stays.
+ *             topics of its queues. The session of pp_b stays. The
+ *             session of pp_e expires AFTER its delayed will was
+ *             published: the time of its disconnect outlives its will.
  *          4. The subscriptions of a session that ends leave the trees,
  *             and the branches left empty with them: when the last client
  *             has gone, `normal-subs` and `shared-subs` answer {}.
@@ -69,9 +72,10 @@ enum {
     CL_B,
     CL_C,
     CL_D,
+    CL_E,
     N_CLIENTS
 };
-PRIVATE const char *client_ids[N_CLIENTS] = {"pp_a", "pp_b", "pp_c", "pp_d"};
+PRIVATE const char *client_ids[N_CLIENTS] = {"pp_a", "pp_b", "pp_c", "pp_d", "pp_e"};
 
 #define A_QOS1_MID          7
 #define C_QOS2_MID          11
@@ -111,6 +115,8 @@ typedef struct _CLIENT {
     int pubrecs;            // PUBRECs of C_QOS2_MID
     int pubcomps;           // PUBCOMPs of C_QOS2_MID
     int publishes;          // PUBLISH packets got
+    int wills_b;            // PUBLISH packets got of the topic w/b
+    int wills_e;            // PUBLISH packets got of the topic w/e
     int qos1_mid;           // packet id of the last QoS 1 PUBLISH got, -1 none
     char last_topic[64];
     char last_payload[64];
@@ -400,7 +406,7 @@ PRIVATE void parse_rx(hgobj gobj, int idx)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     CLIENT *cl = &priv->clients[idx];
-    BOOL mqtt5 = (idx == CL_B || idx == CL_D);
+    BOOL mqtt5 = (idx == CL_B || idx == CL_D || idx == CL_E);
 
     while(gbuffer_leftbytes(cl->rx) >= 2) {
         const uint8_t *p = gbuffer_cur_rd_pointer(cl->rx);
@@ -445,6 +451,11 @@ PRIVATE void parse_rx(hgobj gobj, int idx)
                         (int)(remaining - n), v + n
                     );
                     cl->publishes++;
+                    if(strcmp(cl->last_topic, "w/b") == 0) {
+                        cl->wills_b++;
+                    } else if(strcmp(cl->last_topic, "w/e") == 0) {
+                        cl->wills_e++;
+                    }
                 }
                 break;
             case 4:     // PUBACK
@@ -579,6 +590,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     CLIENT *b = &priv->clients[CL_B];
     CLIENT *c = &priv->clients[CL_C];
     CLIENT *d = &priv->clients[CL_D];
+    CLIENT *e = &priv->clients[CL_E];
     uint8_t bf[256];
     size_t n;
 
@@ -678,11 +690,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
             gobj_start(b->tcp);
             gobj_start(d->tcp);
+            gobj_start(e->tcp);
             set_timeout(priv->timer, 400);
             break;
 
         case 6:
-            if(b->connack != 0 || d->connack != 0) {
+            if(b->connack != 0 || d->connack != 0 || e->connack != 0) {
                 test_error(gobj, "TEST: CONNECT of MQTT 5 not accepted", d->connack, 0);
             }
             if(d->subacks != 4 || c->subacks != 2) {
@@ -752,10 +765,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             send_bytes(gobj, c->tcp, bf, n);
 
             /*
-             *  3. pp_b and pp_d go with no DISCONNECT
+             *  3. pp_b, pp_d and pp_e go with no DISCONNECT
              */
             gobj_stop(b->tcp);
             gobj_stop(d->tcp);
+            gobj_stop(e->tcp);
             set_timeout(priv->timer, 1300);
             break;
 
@@ -792,13 +806,19 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
         case 10:
             /*
-             *  3. 4.5 s after pp_b and pp_d went. The broker counts in
+             *  3. 4.5 s after pp_b, pp_d and pp_e went. The broker counts in
              *  whole seconds and looks once a second: an interval of N
              *  seconds ends between N-1 and N+1 seconds later (the will,
              *  "more than" its delay: between N and N+2)
              */
-            if(c->publishes != 2 || strcmp(c->last_topic, "w/b") != 0 || strcmp(c->last_payload, "bye") != 0) {
-                test_error(gobj, "TEST: the delayed will was not published once", c->publishes, 2);
+            if(c->publishes != 3 || c->wills_b != 1 || strcmp(c->last_payload, "bye") != 0) {
+                test_error(gobj, "TEST: the delayed will was not published once", c->wills_b, 1);
+            }
+            if(c->wills_e != 1) {
+                test_error(gobj, "TEST: the delayed will of the session that expired was not published once", c->wills_e, 1);
+            }
+            if(node_exists(gobj, "sessions", client_ids[CL_E])) {
+                test_error(gobj, "TEST: the session that expired after its delayed will is in the store", 1, 0);
             }
             if(node_exists(gobj, "retained_msgs", RETAINED_ID)) {
                 test_error(gobj, "TEST: the retained message that expired is in the store", 1, 0);
@@ -894,6 +914,9 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     } else if(src == priv->clients[CL_B].tcp) {
         n = build_connect5(bf, client_ids[CL_B], 60, "w/b");
         n += build_publish5_retained(bf + n, "r/exp", "soon", 3);
+
+    } else if(src == priv->clients[CL_E].tcp) {
+        n = build_connect5(bf, client_ids[CL_E], 3, "w/e");
 
     } else if(src == priv->clients[CL_D].tcp) {
         n = build_connect5(bf, client_ids[CL_D], 2, NULL);

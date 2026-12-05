@@ -157,6 +157,50 @@ command-yuno id=<id> service=<tranger> command=open-iterator iterator_id=it4 top
 # -> 0 <role^name>: Iterator opened: 'it4'
 ```
 
+(c-tranger-watch-rt-disks)=
+**`watch_rt_disks`** (`boolean`, `SDF_RD`, default `true`) says whether a
+master watches the `disks/` directory of each topic it opens. The watch is
+how a master learns of the realtime readers of OTHER processes (`rt_by_disk`
+followers: a replica yuno, `tr2list --follow`), to feed them at every append.
+It costs one inotify instance (and its descriptor) per open topic, held until
+the topic is closed, and the instances are counted per USER
+(`fs.inotify.max_user_instances`, 4096 with the package, 128 by default in
+Linux), for all the processes of `yuneta` together. A store of many topics
+spends them: at the limit every new watcher of every yuno of the node fails
+with the CRITICAL *"inotify_init1() FAILED"* (errno 24), and what it would
+have watched is not heard.
+
+With `false` a master's tranger is started with no loop: it watches no
+topic and holds no instance. The lists, iterators and realtime feeds of the
+yuno itself, the ones of its commands included, are fed from memory and do
+not change. A reader of another process still opens the topic and reads
+what is on disk at its open; it gets no record after that, and no error is
+said on either side. Set it only for a store nobody follows from outside.
+A tranger with `master` false ignores it: its own feeds need the loop.
+
+```json
+"kw": {
+    "path": "/yuneta/store/queues/myapp",
+    "master": true,
+    "watch_rt_disks": false
+}
+```
+
+A tranger that a gclass creates for itself is set by its service name in
+`global`. The queues of the MQTT broker (two topics per session, see
+[its page](#mqtt-broker-queue-watchers)):
+
+```json
+"global": {
+    "tranger_queues.watch_rt_disks": false
+}
+```
+
+```bash
+# inotify instances of a yuno
+ls -l /proc/<pid>/fd | grep -c inotify
+```
+
 ### Commands
 
 | Command | Description |

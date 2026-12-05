@@ -608,10 +608,24 @@ granted, `room/a/deep` delivered to `acl_plus`, `t/x` delivered to
 node"*). Its driver says *"TEST: stopped before its end"* if the yuno is
 stopped (the auto kill of the main) before its last check. About 1.5 s.
 
+`test_mqtt_queue_watchers` (`main_queue_watchers.c` + `c_queue_watchers.c`,
+port 18150, the yuno ticking every 0.1 s) pins `watch_rt_disks` false of the
+tranger of the queues (`'tranger_queues.watch_rt_disks': false` in `global`).
+Eight raw MQTT 3.1.1 clients with a persistent session connect: the store
+holds the two topics of each, and the yuno holds as many inotify instances
+as before them (it counts the `inotify` links of `/proc/self/fd`). The
+queues work as with the watch: `qw_0` subscribes `k/#` with QoS 1 and goes,
+`qw_1` publishes `k/1` with QoS 1, `list-queues` lists the message that
+waits, `qw_0` comes back, finds its session and gets it. When every client
+has gone the instances are still those of the start. Each phase waits for
+what it needs (up to 10 s), so it does not depend on the load. Red without
+the attribute (*"GClass Attribute NOT FOUND"*, and 34 instances against 18:
+two per session, also with the clients gone). About 2 s.
+
 `test_mqtt_session_paths` (`main_session_paths.c` + `c_session_paths.c`,
 port 18143, `timeout_payload` 1 s, the yuno ticking every 0.1 s) pins what a
 client sees of the paths of a session that the performance round of 7.33
-changed, with four raw clients. `pp_a` (3.1.1, clean session) sends CONNECT,
+changed, with five raw clients. `pp_a` (3.1.1, clean session) sends CONNECT,
 SUBSCRIBE and a PUBLISH in one write (all processed), a PUBLISH cut in two
 writes 0.3 s apart (delivered at its last byte, not before), and a PUBLISH
 whose payload never comes (*"Timeout waiting mqtt PAYLOAD data"*, closed).
@@ -625,10 +639,14 @@ with Will Delay 1) and `pp_d` leave with no DISCONNECT: the will is
 published once, the retained message with a Message Expiry Interval of 3 s
 leaves the store, the session of `pp_d` expires and takes its subscriptions,
 its share group and the topics of its queues, and the session of `pp_b`
-stays. When the last client has gone `normal-subs` and `shared-subs` answer
-`{}`. Red before the queues were opened on demand (the topics of `pp_a`
-exist with QoS 0 only); every other check is green before and after. It runs
-alone (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
+stays. `pp_e` (5, Session Expiry 3, a will with Will Delay 1) leaves with
+them: its will is published once, and then its session expires (red up to
+7.33.0: publishing the delayed will erased the time of the disconnect, and
+the session stayed for ever). When the last client has gone `normal-subs`
+and `shared-subs` answer `{}`. Red before the queues were opened on demand
+(the topics of `pp_a` exist with QoS 0 only) and before that fix of the
+expiry; every other check is green before and after. It runs alone
+(`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
 The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
@@ -637,7 +655,7 @@ The tests that keep a store (`acl`, `queued_in`, `client_queues`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,
 `broker_stop_dropped`, `broker_treedb_src`,
 `queue_limits`, `publish_oversize`, `retained`, `retained_limit`,
-`sub_acl`, `session_paths`)
+`sub_acl`, `session_paths`, `queue_watchers`)
 work in a dir of
 their own run, `<$TMPDIR or /tmp>/test_mqtt_<name>.<pid>.<n>`
 (`test_work_dir.c`), removed at the end. Each binary has a port of its own.

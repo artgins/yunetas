@@ -54,6 +54,14 @@ change that made them parse only the records they can answer (after 7.33.0:
 a search skips a record whose text has neither the text searched nor a
 backslash, a tail parses the last records only).
 
+Then the driver removes the log file and asks again: `search text=zq-alpha`
+and `tail` must each answer `result` -1, no `data`, and a `comment` that
+starts with the yuno (`gobj_yuno_role_plus_name()`) and names the file; each
+one logs an ERROR, *"Cannot open log file"*. The file is removed before each
+command: that ERROR goes to the same log file, and the handler makes it
+again. Up to 7.33.0 both answered `result` 0 and an empty list, as a search
+that matches nothing: this part is red there.
+
 ## Run
 
 ```bash

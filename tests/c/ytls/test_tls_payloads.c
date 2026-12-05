@@ -16,8 +16,7 @@
  *      3. Two messages whose encrypted data arrives in one read of the
  *         transport: both are delivered, in order.
  *         (The transport of the test hands over 16 KB at most in a read,
- *         as C_TCP does with its rx_buffer_size: the mbedTLS backend takes
- *         32 KB of encrypted data at most in one call.)
+ *         as C_TCP does with its rx_buffer_size; see 9 for larger reads.)
  *      4. The encrypted data of a message arrives cut in two reads of the
  *         transport: nothing wrong is delivered at the first, the message
  *         is whole at the second.
@@ -38,6 +37,15 @@
  *         was left to read, and thrown away.
  *
  *  Nothing of 1 to 6 changed when those two went away.
+ *
+ *  And a transport that reads more than 16 KB (a C_TCP with a larger
+ *  `rx_buffer_size`, any other caller of ytls_decrypt_data()):
+ *
+ *      9. the encrypted data of a payload of 200 000 bytes handed over in
+ *         ONE call arrives whole, and so does the message after it; and
+ *         in reads of 40 000 bytes, in the other direction. Up to 7.33.0
+ *         the mbedTLS backend kept 32 KB of a call and dropped the rest
+ *         ("encrypted_buffer full, dropping data"): the session broke.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -86,6 +94,7 @@ typedef struct {
 
 PRIVATE peer_t client;
 PRIVATE peer_t server;
+PRIVATE size_t transport_read = TRANSPORT_READ; // the most a read of the transport hands over
 
 /*
  *  The bytes asked to gbmem, counted by the allocators of the test
@@ -179,7 +188,7 @@ PRIVATE int generate_self_signed(void)
 
 /*
  *  `len` of the bytes one peer sent (0: all of them), into the other one,
- *  in reads of TRANSPORT_READ bytes at most, as a transport hands them
+ *  in reads of `transport_read` bytes at most, as a transport hands them
  *  over (C_TCP reads into a gbuffer of its rx_buffer_size)
  */
 PRIVATE int deliver(peer_t *from, peer_t *to, size_t len)
@@ -190,7 +199,7 @@ PRIVATE int deliver(peer_t *from, peer_t *to, size_t len)
         len = left;
     }
     while(len > 0) {
-        size_t chunk = len > TRANSPORT_READ? TRANSPORT_READ : len;
+        size_t chunk = len > transport_read? transport_read : len;
         gbuffer_t *gbuf = gbuffer_create(chunk, chunk);
         gbuffer_append(gbuf, gbuffer_get(from->out, chunk), chunk);
         len -= chunk;
@@ -231,15 +240,20 @@ PRIVATE gbuffer_t *make_payload(size_t len, unsigned seed)
     return gbuf;
 }
 
+/*
+ *  All the bytes written in `sent`, from its head: ytls_encrypt_data()
+ *  reads them out, so nothing is left to read in a payload that was sent
+ *  (up to 7.33.0 this compared what was left, no byte at all)
+ */
 PRIVATE BOOL same_bytes(gbuffer_t *received, size_t offset, gbuffer_t *sent)
 {
-    size_t len = gbuffer_leftbytes(sent);
-    if(gbuffer_leftbytes(received) < offset + len) {
+    size_t len = gbuffer_totalbytes(sent);
+    if(len == 0 || gbuffer_leftbytes(received) < offset + len) {
         return FALSE;
     }
     return memcmp(
         (char *)gbuffer_cur_rd_pointer(received) + offset,
-        gbuffer_cur_rd_pointer(sent),
+        gbuffer_head_pointer(sent),
         len
     ) == 0? TRUE : FALSE;
 }
@@ -404,6 +418,36 @@ PRIVATE int test_backend(const char *library)
         ret == 0 && nothing_yet && gbuffer_leftbytes(server.in) == 2000 &&
         same_bytes(server.in, 0, sent));
     GBUFFER_DECREF(sent)
+    reset_counters();
+
+    /*
+     *  9. Reads of the transport above 32 KB
+     */
+    sent = make_payload(BIG_PAYLOAD, 10);
+    sent2 = make_payload(300, 11);
+    ret = ytls_encrypt_data(client.ytls, client.sskt, gbuffer_incref(sent));
+    transport_read = MAX_BUFFER;
+    ret += deliver(&client, &server, 0);
+    result += check(library, "a payload of 200000 bytes whose encrypted data arrives in one call arrives whole",
+        ret == 0 && gbuffer_leftbytes(server.in) == BIG_PAYLOAD && same_bytes(server.in, 0, sent));
+    ret = ytls_encrypt_data(client.ytls, client.sskt, gbuffer_incref(sent2));
+    ret += deliver(&client, &server, 0);
+    result += check(library, "and the message after it too",
+        ret == 0 && gbuffer_leftbytes(server.in) == BIG_PAYLOAD + 300 &&
+        same_bytes(server.in, BIG_PAYLOAD, sent2));
+    reset_counters();
+    gbuffer_reset_rd(sent);     // sent again, the other way
+    gbuffer_reset_rd(sent2);
+    ret = ytls_encrypt_data(server.ytls, server.sskt, gbuffer_incref(sent));
+    ret += ytls_encrypt_data(server.ytls, server.sskt, gbuffer_incref(sent2));
+    transport_read = 40000;
+    ret += deliver(&server, &client, 0);
+    result += check(library, "a payload of 200000 bytes and a message arrive whole in reads of 40000 bytes",
+        ret == 0 && gbuffer_leftbytes(client.in) == BIG_PAYLOAD + 300 &&
+        same_bytes(client.in, 0, sent) && same_bytes(client.in, BIG_PAYLOAD, sent2));
+    transport_read = TRANSPORT_READ;
+    GBUFFER_DECREF(sent)
+    GBUFFER_DECREF(sent2)
     reset_counters();
 
     /*

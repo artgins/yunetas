@@ -84,6 +84,7 @@ SET(SRCS
     retained_limit
     sub_acl
     session_paths
+    queue_watchers
 )
 
 ##############################################

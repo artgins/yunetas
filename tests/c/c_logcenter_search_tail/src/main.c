@@ -120,7 +120,7 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
-        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]", // errors_list
+        json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
             "msg", "Open global rotatory",
@@ -134,6 +134,8 @@ static int register_yuno_and_more(void)
             "msg", "zq-gamma seven",
             "msg", "zq-gamma eight",
             "msg", "zq-alpha nine",
+            "msg", "Cannot open log file",  // search, with the file removed
+            "msg", "Cannot open log file",  // tail
             "msg", "TEST: search and tail answer the records of the log file",
             "msg", "Exit to die",
             "msg", "Pausing yuno",

@@ -1848,61 +1848,91 @@ PRIVATE int decrypt_data(
     hgobj gobj = sskt->ytls->gobj;
 
     /*
-     * Feed encrypted bytes into the recv buffer so that recv_callback
-     * (mbedtls_ssl_recv_callback) can supply them to the TLS engine.
+     *  The encrypted bytes reach the TLS engine through encrypted_buffer
+     *  (mbedtls_ssl_recv_callback reads them from there), which holds 32 KB.
+     *  What the caller hands over is fed in pieces of the room it has, and
+     *  the engine is driven after each piece, which empties it: so a gbuf of
+     *  any size is taken whole and the memory stays at those 32 KB.
+     *  Up to 7.33.0 the bytes beyond the room were dropped with an ERROR
+     *  ("encrypted_buffer full, dropping data") and the session broke at the
+     *  next record: a C_TCP with an rx_buffer_size above 32 KB lost the
+     *  connection at its first full read.
+     *
+     *  Drive the TLS engine:
+     *  - During handshake: delegate to do_handshake() (same pattern as
+     *    openssl backend). recv_callback pulls data from encrypted_buffer;
+     *    send_callback forwards outgoing handshake bytes via on_encrypted_data_cb.
+     *  - After handshake: read decrypted application data via flush_clear_data.
      */
-    size_t len;
-    while((len = gbuffer_chunk(gbuf)) > 0) {
-        /* Reset the buffer when empty to reclaim linear space */
-        if(gbuffer_leftbytes(sskt->encrypted_buffer) == 0) {
-            gbuffer_clear(sskt->encrypted_buffer);
+    int result = 0;
+    do {
+        size_t len = gbuffer_chunk(gbuf);
+        if(len > 0) {
+            /* Reset the buffer when empty to reclaim linear space */
+            if(gbuffer_leftbytes(sskt->encrypted_buffer) == 0) {
+                gbuffer_clear(sskt->encrypted_buffer);
+            }
+
+            size_t room = gbuffer_freebytes(sskt->encrypted_buffer);
+            if(len > room) {
+                len = room;
+            }
+            if(len == 0) {
+                /*
+                 *  The engine left the buffer full: it takes what it is
+                 *  given until it has no more, so this is not expected.
+                 *  The stream cannot go on with a hole in it.
+                 */
+                snprintf(sskt->last_error, sizeof(sskt->last_error), "%s",
+                    "encrypted_buffer full, the TLS engine does not read it"
+                );
+                gobj_log_error(gobj, 0,
+                    "function",         "%s", __FUNCTION__,
+                    "msgset",           "%s", MSGSET_MBEDTLS,
+                    "msg",              "%s", "encrypted_buffer full, the TLS engine does not read it",
+                    "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
+                    NULL
+                );
+                GBUFFER_DECREF(gbuf);
+                return -1111; // Mark as TLS error
+            }
+
+            gbuffer_append(sskt->encrypted_buffer, gbuffer_cur_rd_pointer(gbuf), len);
+            gbuffer_get(gbuf, len);
+
+            if(sskt->ytls->trace_tls) {
+                gobj_trace_msg(gobj, "------- <== decrypt_data, userp %p, len %zu", sskt->user_data, len);
+            }
         }
 
-        const char *src = gbuffer_cur_rd_pointer(gbuf);
-
-        size_t appended = gbuffer_append(sskt->encrypted_buffer, (void *)src, len);
-        if(appended == 0) {
-            /* Buffer full — this should not happen with a 32 KB buffer for TLS */
-            gobj_log_error(gobj, 0,
-                "function",         "%s", __FUNCTION__,
-                "msgset",           "%s", MSGSET_MBEDTLS,
-                "msg",              "%s", "encrypted_buffer full, dropping data",
-                "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
-                NULL
-            );
-            break;
+        if(!mbedtls_ssl_is_handshake_over(&sskt->ssl)) {
+            int ret = do_handshake(sskt);
+            if(ret < 0) {
+                // Error already logged; callback already invoked (-2222: the session is gone)
+                GBUFFER_DECREF(gbuf);
+                return ret == -2222? -2222 : -1111; // Mark as TLS error (must be < -1000 for c_tcp to close the socket)
+            }
+        } else {
+            /* Handshake already done — read decrypted application data */
+            int ret = flush_clear_data(sskt);
+            if(ret < -1000) {
+                // Error already logged in flush_clear_data() (or silenced for close_notify)
+                // (-2222: the session is gone)
+                GBUFFER_DECREF(gbuf);
+                return ret;
+            }
+            if(ret < 0) {
+                /*
+                 *  A subscriber's own error: the session is whole, and the
+                 *  rest of the bytes are its stream too
+                 */
+                result = ret;
+            }
         }
-        gbuffer_get(gbuf, appended);
+    } while(gbuffer_chunk(gbuf) > 0);
 
-        if(sskt->ytls->trace_tls) {
-            gobj_trace_msg(gobj, "------- <== decrypt_data, userp %p, len %zu", sskt->user_data, appended);
-        }
-    }
     GBUFFER_DECREF(gbuf);
-
-    /*
-     * Drive the TLS engine.
-     * - During handshake: delegate to do_handshake() (same pattern as
-     *   openssl backend). recv_callback pulls data from encrypted_buffer;
-     *   send_callback forwards outgoing handshake bytes via on_encrypted_data_cb.
-     * - After handshake: read decrypted application data via flush_clear_data.
-     */
-    if(!mbedtls_ssl_is_handshake_over(&sskt->ssl)) {
-        int ret = do_handshake(sskt);
-        if(ret < 0) {
-            // Error already logged; callback already invoked (-2222: the session is gone)
-            return ret == -2222? -2222 : -1111; // Mark as TLS error (must be < -1000 for c_tcp to close the socket)
-        }
-    } else {
-        /* Handshake already done — read decrypted application data */
-        int ret = flush_clear_data(sskt);
-        if(ret < 0) {
-            // Error already logged in flush_clear_data() (or silenced for close_notify)
-            return ret;
-        }
-    }
-
-    return 0;
+    return result;
 }
 
 

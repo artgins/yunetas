@@ -80,8 +80,14 @@ PRIVATE void note_refused_record(
 PRIVATE void run_restart_yuneta_command(hgobj gobj);
 PRIVATE int reset_counters(hgobj gobj);
 PRIVATE int truncate_data_log_file(hgobj gobj);
-PRIVATE json_t *search_log_message(hgobj gobj, const char *text, uint32_t maxcount);
-PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines);
+PRIVATE json_t *search_log_message(
+    hgobj gobj,
+    const char *text,
+    uint32_t maxcount,
+    json_t **jn_comment
+);
+PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment);
+PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -556,11 +562,12 @@ PRIVATE json_t *cmd_search(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    json_t *jn_log_msg = search_log_message(gobj, text, maxcount);
+    json_t *jn_comment = 0;
+    json_t *jn_log_msg = search_log_message(gobj, text, maxcount, &jn_comment);
     return msg_iev_build_response(
         gobj,
-        0,
-        0,
+        jn_log_msg? 0:-1,
+        jn_comment,     // the cause, when the log file cannot be read
         0,
         jn_log_msg,
         kw  // owned
@@ -577,11 +584,12 @@ PRIVATE json_t *cmd_tail(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     if(lines <= 0) {
         lines = 100;
     }
-    json_t *jn_log_msg = tail_log_message(gobj, lines);
+    json_t *jn_comment = 0;
+    json_t *jn_log_msg = tail_log_message(gobj, lines, &jn_comment);
     return msg_iev_build_response(
         gobj,
-        0,
-        0,
+        jn_log_msg? 0:-1,
+        jn_comment,     // the cause, when the log file cannot be read
         0,
         jn_log_msg,
         kw  // owned
@@ -1570,22 +1578,63 @@ PRIVATE json_t *tail_records(hgobj gobj, FILE *file, uint32_t lines, json_t *jn_
 }
 
 /***************************************************************************
- *  Search text in log file
+ *  The log file, open to read it. If it cannot be read: NULL, and the
+ *  cause in `jn_comment`, for the answer of the command. Up to 7.33.0 the
+ *  cause was set as keys of the LIST of records, which takes none, and
+ *  `search` and `tail` answered an empty list with result 0: as if no
+ *  record matched.
  ***************************************************************************/
-PRIVATE json_t *search_log_message(hgobj gobj, const char *text, uint32_t maxcount)
+PRIVATE FILE *open_log_file_to_read(hgobj gobj, json_t **jn_comment)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *jn_logmsgs = json_array();
-
     const char *path = rotatory_path(priv->global_rotatory);
-    FILE *file = fopen(path, "r");
-    if(!file) {
-        json_object_set_new(jn_logmsgs, "msg", json_string("Cannot open log filename"));
-        json_object_set_new(jn_logmsgs, "path", json_string(path));
-        return jn_logmsgs;
+    if(empty_string(path)) {
+        // No log file: none configured (log_filename), or it could not be opened (logged then)
+        *jn_comment = json_sprintf("%s: No log file", gobj_yuno_role_plus_name());
+        return NULL;
     }
 
+    FILE *file = fopen(path, "r");
+    if(!file) {
+        int error = errno;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot open log file",
+            "path",         "%s", path,
+            "errno",        "%d", error,
+            "serrno",       "%s", strerror(error),
+            NULL
+        );
+        *jn_comment = json_sprintf("%s: Cannot open log file '%s': %s",
+            gobj_yuno_role_plus_name(),
+            path,
+            strerror(error)
+        );
+        return NULL;
+    }
+    return file;
+}
+
+/***************************************************************************
+ *  Search text in log file
+ *  Return the list of records, or NULL (the cause in `jn_comment`)
+ ***************************************************************************/
+PRIVATE json_t *search_log_message(
+    hgobj gobj,
+    const char *text,
+    uint32_t maxcount,
+    json_t **jn_comment
+)
+{
+    FILE *file = open_log_file_to_read(gobj, jn_comment);
+    if(!file) {
+        // Error already logged
+        return NULL;
+    }
+
+    json_t *jn_logmsgs = json_array();
     extrae_json(gobj, file, maxcount, jn_logmsgs, text, 0);
 
     fclose(file);
@@ -1594,21 +1643,17 @@ PRIVATE json_t *search_log_message(hgobj gobj, const char *text, uint32_t maxcou
 
 /***************************************************************************
  *  Tail last lines of log file
+ *  Return the list of records, or NULL (the cause in `jn_comment`)
  ***************************************************************************/
-PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines)
+PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines, json_t **jn_comment)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *jn_logmsgs = json_array();
-
-    const char *path = rotatory_path(priv->global_rotatory);
-    FILE *file = fopen(path, "r");
+    FILE *file = open_log_file_to_read(gobj, jn_comment);
     if(!file) {
-        json_object_set_new(jn_logmsgs, "msg", json_string("Cannot open log filename"));
-        json_object_set_new(jn_logmsgs, "path", json_string(path));
-        return jn_logmsgs;
+        // Error already logged
+        return NULL;
     }
 
+    json_t *jn_logmsgs = json_array();
     tail_records(gobj, file, lines, jn_logmsgs);
 
     fclose(file);

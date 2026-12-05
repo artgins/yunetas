@@ -64,10 +64,11 @@ extern void jsonp_free(void *ptr); // json low level
 #define VIEW_MAX_DEPTH          128
 
 /*
- *  The keys a master keeps descriptors of, in all the topics of a tranger:
- *  a quarter of the soft limit of open files (two files a key: half of the
- *  descriptors of the process), never fewer than FD_CACHE_MIN_KEYS. They
- *  are counted once every FD_CACHE_CHECK_EVERY keys that enter a cache.
+ *  The keys a tranger keeps descriptors of, in all its topics: a quarter of
+ *  the soft limit of open files (two files a key: half of the descriptors
+ *  of the process), never fewer than FD_CACHE_MIN_KEYS. They are counted
+ *  once every FD_CACHE_CHECK_EVERY keys that enter a cache. A follower
+ *  counts, and closes, only the keys no feed checked the life of.
  *  See trim_fd_files().
  */
 #define FD_CACHE_LIMIT_DIVISOR  4
@@ -4130,9 +4131,7 @@ PRIVATE int get_topic_rd_fd(
         /*-----------------------------*
          *      Open content file
          *-----------------------------*/
-        if(json_boolean_value(json_object_get(tranger, "master"))) {
-            trim_fd_files(gobj, tranger, topic, json_object_get(topic, "rd_fd_files"), key);
-        }
+        trim_fd_files(gobj, tranger, topic, json_object_get(topic, "rd_fd_files"), key);
         fd = open(full_path, O_RDONLY|O_CLOEXEC, 0);
         if(fd < 0) {
             if(errno == EMFILE) {
@@ -4307,7 +4306,7 @@ PRIVATE int close_fd_files(
 }
 
 /***************************************************************************
- *  MASTER: the descriptors a tranger keeps open have a ceiling.
+ *  The descriptors a tranger keeps open have a ceiling.
  *
  *  A descriptor is kept from the first write or read of its file until
  *  its topic is closed, two a key (its md2 and its content; more when the
@@ -4328,8 +4327,15 @@ PRIVATE int close_fd_files(
  *  closed file is opened again by its next write or read. Below the
  *  ceiling nothing changes.
  *
- *  Only the master: the read descriptors of a follower are also what its
- *  rt_disk feeds check the life of a key against (keys_are_the_life_of()).
+ *  A FOLLOWER has only descriptors to read, and some of them are more than
+ *  a cache: the ones an rt_disk feed checked to be the life of a link
+ *  (keys_are_the_life_of(), `rd_fd_life`) hold the files of that life, and
+ *  the next records of the key are read through them whatever keys/<key>/
+ *  is by then. Those are neither counted nor closed. The others were opened
+ *  by path, by a load or a page, checked against nothing: closed, the next
+ *  read opens the path again, as the first one did. The key whose new
+ *  records the feeds are being told (`publishing_key`) is left too: a
+ *  callback of the batch may read another key.
  ***************************************************************************/
 PRIVATE void trim_fd_files(
     hgobj gobj,
@@ -4357,14 +4363,46 @@ PRIVATE void trim_fd_files(
         max_keys = FD_CACHE_MIN_KEYS;
     }
 
+    BOOL master = json_boolean_value(json_object_get(tranger, "master"));
     json_t *topics = json_object_get(tranger, "topics");
     size_t keys = 0;
     const char *topic_name; json_t *topic_;
     json_object_foreach(topics, topic_name, topic_) {
-        keys += json_object_size(json_object_get(topic_, "wr_fd_files"));
-        keys += json_object_size(json_object_get(topic_, "rd_fd_files"));
+        if(master) {
+            keys += json_object_size(json_object_get(topic_, "wr_fd_files"));
+            keys += json_object_size(json_object_get(topic_, "rd_fd_files"));
+        } else {
+            size_t kept = json_object_size(json_object_get(topic_, "rd_fd_files"));
+            size_t lives = json_object_size(json_object_get(topic_, "rd_fd_life"));
+            if(kept > lives) {
+                keys += kept - lives;
+            }
+        }
     }
     if(keys < max_keys) {
+        return;
+    }
+
+    if(!master) {
+        json_object_foreach(topics, topic_name, topic_) {
+            json_t *cache = json_object_get(topic_, "rd_fd_files");
+            json_t *fd_life = json_object_get(topic_, "rd_fd_life");
+            json_t *jn_value;
+            const char *key_;
+            void *tmp;
+            json_object_foreach_safe(cache, tmp, key_, jn_value) {
+                if(json_object_get(fd_life, key_)) {
+                    continue;   // the life of a link: what a feed reads the key through
+                }
+                if(key_is_publishing(topic_, key_)) {
+                    continue;
+                }
+                if(topic_ == topic && strcmp(key_, key) == 0) {
+                    continue;
+                }
+                close_key_fd_files(gobj, cache, key_, jn_value);
+            }
+        }
         return;
     }
 

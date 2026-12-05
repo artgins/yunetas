@@ -25,6 +25,20 @@
  *         under a writer or a reader is the same file when opened again).
  *      4. The shutdown leaves no descriptor.
  *
+ *  A FOLLOWER (a tranger that is not the master) has the same ceiling for
+ *  the descriptors it opened by path, and keeps the ones an rt_disk feed
+ *  reads a key through (checked to be the life of the key: `rd_fd_life`):
+ *      5. A feed of the follower is handed a new record of 10 keys: their
+ *         files stay open, as the life of each key.
+ *      6. A keyless list of the follower loads the 400 keys, twice: no
+ *         EMFILE, never more than the ceiling held on top of what it held,
+ *         and the descriptors of the 10 keys are the same ones. Up to
+ *         7.33.0 a follower kept two descriptors of every key it read: it
+ *         ran out, logged "TOO MANY OPEN FILES 3" and closed them all,
+ *         those of the feed too.
+ *      7. One record more of the 10 keys reaches the feed, and the
+ *         shutdown leaves no descriptor.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -50,6 +64,7 @@
 #define SOFT_LIMIT  512
 #define CEILING     (SOFT_LIMIT/2 + 2*64)   // descriptors: half of the limit, and 64 keys between two counts
 #define DAY1        946684800   // 2000-01-01
+#define FEED_KEYS   10          // the keys the follower's feed is handed records of
 
 /***************************************************************
  *              Data
@@ -58,6 +73,7 @@ PRIVATE yev_loop_h yev_loop;
 PRIVATE int records_of_key[KEYS];
 PRIVATE int records_out_of_order = 0;
 PRIVATE int records_unknown = 0;
+PRIVATE int feed_records = 0;
 
 /***************************************************************
  *              Helpers
@@ -178,6 +194,208 @@ PRIVATE int expect_held(const char *what, int base)
     return 0;
 }
 
+/*
+ *  A keyless list with no realtime of the follower: the first FEED_KEYS
+ *  keys must give `per_feed_key` records, the others 2
+ */
+PRIVATE int load_all_follower(json_t *tranger, const char *what, int per_feed_key)
+{
+    int result = 0;
+    memset(records_of_key, 0, sizeof(records_of_key));
+    records_out_of_order = 0;
+    records_unknown = 0;
+
+    json_t *list = tranger2_open_list(
+        tranger, TOPIC_NAME,
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,     // no realtime
+            "load_record_callback", (json_int_t)(uintptr_t)count_record
+        ),
+        json_object(), "", FALSE, ""
+    );
+    if(!list) {
+        printf("%sERROR%s --> %s: the list did not open\n", On_Red BWhite, Color_Off, what);
+        return -1;
+    }
+    if(json_object_get(list, "load_failed")) {
+        printf("%sERROR%s --> %s: the list says load_failed\n", On_Red BWhite, Color_Off, what);
+        result += -1;
+    }
+    tranger2_close_list(tranger, list);
+
+    int wrong = 0;
+    for(int k = 0; k < KEYS; k++) {
+        if(records_of_key[k] != (k < FEED_KEYS? per_feed_key : 2)) {
+            wrong++;
+        }
+    }
+    if(wrong || records_out_of_order || records_unknown) {
+        printf("%sERROR%s --> %s: %d keys without their records, %d records out of order, %d of unknown keys\n",
+            On_Red BWhite, Color_Off, what, wrong, records_out_of_order, records_unknown);
+        result += -1;
+    }
+    return result;
+}
+
+PRIVATE int count_feed_record(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record_ex,
+    json_t *jn_record
+)
+{
+    feed_records++;
+    JSON_DECREF(jn_record)
+    return 0;
+}
+
+PRIVATE void drain(int turns)
+{
+    for(int i = 0; i < turns; i++) {
+        yev_loop_run_once(yev_loop);
+    }
+}
+
+/*
+ *  The descriptor the follower keeps to read the md2 of the day file of a
+ *  key; 0 if it keeps none
+ */
+PRIVATE int md2_fd_kept(json_t *tranger, int k)
+{
+    char key[32];
+    snprintf(key, sizeof(key), "key%04d", k);
+    json_t *topic = tranger2_topic(tranger, TOPIC_NAME);
+    return (int)json_integer_value(
+        json_object_get(
+            json_object_get(json_object_get(topic, "rd_fd_files"), key),
+            "2000-01-01.md2"
+        )
+    );
+}
+
+/*
+ *  The descriptors a feed reads its keys through are the ones it had
+ */
+PRIVATE int expect_feed_fds_kept(const char *what, json_t *tranger, const int *fds)
+{
+    int lost = 0;
+    for(int k = 0; k < FEED_KEYS; k++) {
+        if(fds[k] <= 0 || md2_fd_kept(tranger, k) != fds[k]) {
+            lost++;
+        }
+    }
+    json_t *fd_life = json_object_get(tranger2_topic(tranger, TOPIC_NAME), "rd_fd_life");
+    if(lost || json_object_size(fd_life) != FEED_KEYS) {
+        printf("%sERROR%s --> %s: %d of the %d keys of the feed lost the descriptors it reads them through (%d lives known)\n",
+            On_Red BWhite, Color_Off, what, lost, FEED_KEYS, (int)json_object_size(fd_life));
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  A follower, with the soft limit of do_test() still on
+ ***************************************************************************/
+PRIVATE int do_test_follower(const char *path_root, int base)
+{
+    int result = 0;
+
+    set_expected_results("fd cache: a follower's feed keeps the files of its keys", NULL, NULL, NULL, 1);
+    json_t *tm = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
+        "path", path_root,
+        "database", DATABASE,
+        "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK,
+        "filename_mask", "%Y-%m-%d"
+    ), yev_loop);
+    json_t *tf = tm? tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root,
+        "database", DATABASE,
+        "master", 0,
+        "on_critical_error", 0
+    ), yev_loop) : NULL;
+    if(!tm || !tranger2_open_topic(tm, TOPIC_NAME, TRUE) ||
+            !tf || !tranger2_open_topic(tf, TOPIC_NAME, TRUE)) {
+        printf("%sERROR%s --> the master and the follower did not open\n", On_Red BWhite, Color_Off);
+        if(tf) {
+            tranger2_shutdown(tf);
+        }
+        if(tm) {
+            tranger2_shutdown(tm);
+        }
+        return -1;
+    }
+    json_t *feed = tranger2_open_rt_disk(
+        tf, TOPIC_NAME, "", NULL, count_feed_record, "rtFD", "", NULL
+    );
+    if(!feed) {
+        printf("%sERROR%s --> the feed of the follower did not open\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    drain(20);
+    feed_records = 0;
+    for(int k = 0; k < FEED_KEYS; k++) {
+        if(append_one(tm, k, 3) < 0) {
+            result += -1;
+        }
+    }
+    drain(40);
+    int feed_fds[FEED_KEYS];
+    for(int k = 0; k < FEED_KEYS; k++) {
+        feed_fds[k] = md2_fd_kept(tf, k);
+    }
+    if(feed_records != FEED_KEYS) {
+        printf("%sERROR%s --> the feed was handed %d records, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, FEED_KEYS);
+        result += -1;
+    }
+    result += expect_feed_fds_kept("after the feed read its keys", tf, feed_fds);
+    result += test_json(NULL);
+
+    set_expected_results("fd cache: a follower loads the 400 keys", NULL, NULL, NULL, 1);
+    int base_open = count_open_fds();   // with what the master, the feed and its keys hold
+    result += load_all_follower(tf, "first load of the follower", 3);
+    result += expect_held("after the first load of the follower", base_open);
+    result += expect_feed_fds_kept("after the first load of the follower", tf, feed_fds);
+    result += load_all_follower(tf, "second load of the follower", 3);
+    result += expect_held("after the second load of the follower", base_open);
+    result += expect_feed_fds_kept("after the second load of the follower", tf, feed_fds);
+    result += test_json(NULL);
+
+    set_expected_results("fd cache: the feed goes on, and the shutdown", NULL, NULL, NULL, 1);
+    feed_records = 0;
+    for(int k = 0; k < FEED_KEYS; k++) {
+        if(append_one(tm, k, 4) < 0) {
+            result += -1;
+        }
+    }
+    drain(40);
+    if(feed_records != FEED_KEYS) {
+        printf("%sERROR%s --> after the loads the feed was handed %d records, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, FEED_KEYS);
+        result += -1;
+    }
+    result += expect_feed_fds_kept("after one record more", tf, feed_fds);
+    result += load_all_follower(tf, "third load of the follower", 4);
+    if(feed) {
+        tranger2_close_rt_disk(tf, feed);
+    }
+    drain(10);
+    tranger2_shutdown(tf);
+    tranger2_shutdown(tm);
+    drain(10);
+    if(count_open_fds() != base) {
+        printf("%sERROR%s --> %d descriptors left open by the shutdown of the follower\n",
+            On_Red BWhite, Color_Off, count_open_fds() - base);
+        result += -1;
+    }
+    result += test_json(NULL);
+    return result;
+}
+
 /***************************************************************************
  *  do_test
  ***************************************************************************/
@@ -295,6 +513,8 @@ PRIVATE int do_test(void)
         result += -1;
     }
     result += test_json(NULL);
+
+    result += do_test_follower(path_root, base);
 
     setrlimit(RLIMIT_NOFILE, &rl_saved);
     return result;
