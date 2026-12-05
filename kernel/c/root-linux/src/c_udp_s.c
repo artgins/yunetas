@@ -44,6 +44,18 @@
 #define RETRY_FIRST_MSEC        1000
 #define RETRY_MAX_MSEC          60000
 
+/*
+ *  An address in use, with exitOnError: tried again each ADDR_IN_USE_RETRY_MSEC
+ *  for ADDR_IN_USE_WAIT_MSEC before the yuno exits. A yuno killed and launched
+ *  again at once finds its port held by the dead one for some milliseconds
+ *  (its io_uring ring holds the socket after the process is gone), and a
+ *  socket of 7.33.0 or before (SO_REUSEADDR) and one of now (SO_REUSEPORT)
+ *  cannot be bound side by side: the first relaunch of a node on a new
+ *  release met it.
+ */
+#define ADDR_IN_USE_RETRY_MSEC  200
+#define ADDR_IN_USE_WAIT_MSEC   5000
+
 typedef enum {
     REFUSAL_DENIED = 0,     // the peer is in denied_ips
     REFUSAL_NOT_ALLOWED,    // only_allowed_ips, and the peer is not in allowed_ips
@@ -170,6 +182,7 @@ typedef struct _PRIVATE_DATA {
     hgobj gobj_timer;               // the tries of a listen that failed
     BOOL listen_down;               // its listen failed, and it was said: until it listens, or stops
     json_int_t listen_backoff_msec; // the wait of the next try of a failed listen; 0: no try armed
+    uint64_t t_addr_in_use;         // end of the wait for an address in use (msectimer); 0: none
 
     yev_event_h yev_server_udp;
     yev_event_h yev_reading;
@@ -483,6 +496,16 @@ PRIVATE int start_listening(hgobj gobj)
         );
         priv->listen_down = FALSE;
     }
+    if(priv->t_addr_in_use) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",          "%s", "Listening after an address in use",
+            "url",          "%s", priv->url,
+            NULL
+        );
+        priv->t_addr_in_use = 0;
+    }
     priv->listen_backoff_msec = 0;
 
     gobj_change_state(gobj, ST_IDLE);
@@ -499,6 +522,7 @@ PRIVATE int mt_stop(hgobj gobj)
 
     priv->listen_down = FALSE;      // a stop takes back the tries of its start
     priv->listen_backoff_msec = 0;
+    priv->t_addr_in_use = 0;
     clear_timeout(priv->gobj_timer);
 
     try_to_stop_yevents(gobj);
@@ -926,6 +950,25 @@ PRIVATE int send_data(hgobj gobj, gbuffer_t *gbuf)
 PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int err, BOOL retry)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->exitOnError && retry && err == EADDRINUSE) {
+        if(!priv->t_addr_in_use) {
+            priv->t_addr_in_use = start_msectimer(ADDR_IN_USE_WAIT_MSEC);
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+                "msg",          "%s", "Address in use: listening again",
+                "url",          "%s", priv->url,
+                "wait_msec",    "%d", ADDR_IN_USE_WAIT_MSEC,
+                NULL
+            );
+        }
+        if(!test_msectimer(priv->t_addr_in_use)) {
+            priv->listen_backoff_msec = ADDR_IN_USE_RETRY_MSEC;
+            set_timeout(priv->gobj_timer, priv->listen_backoff_msec);
+            return 0;
+        }
+    }
 
     if(priv->exitOnError) {
         gobj_log_error(gobj, 0,

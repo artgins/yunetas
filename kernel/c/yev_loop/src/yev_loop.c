@@ -3975,8 +3975,10 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
              *  It is set with or without `shared`, because a yuno
              *  launched again at once must bind while the dead one's
              *  socket is still there (its io_uring ring holds it some
-             *  milliseconds after the process is gone), and a C_UDP_S
-             *  does not wait for an address in use as C_TCP_S does.
+             *  milliseconds after the process is gone). A dead socket of
+             *  7.33.0 or before has SO_REUSEADDR, and the kernel does not
+             *  bind the two kinds side by side: C_UDP_S waits a while for
+             *  an address in use (ADDR_IN_USE_WAIT_MSEC).
              */
             int on = 1;
             setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));
