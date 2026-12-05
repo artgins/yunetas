@@ -10,7 +10,7 @@
  *          retained message and a session that expire) and the
  *          subscriptions of a session that ends. See c_session_paths.c.
  *
- *          Embedded C_AUTHZ + C_MQTT_BROKER, an input gate on port 8031
+ *          Embedded C_AUTHZ + C_MQTT_BROKER, an input gate on port 18143
  *          (timeout_payload 1 s), and four raw MQTT clients (C_TCP of the
  *          driver) that write the packets by hand. The yuno ticks every
  *          0.1 s (timeout_periodic): the timers of the test, and the one
@@ -46,7 +46,7 @@
  *  end: fresh every run, and two runs at once do not share it
  */
 #define WORK_DIR        "@WORK_DIR@"   // placeholder: the dir of this run (test_work_dir.c)
-#define MQTT_TEST_PORT  "8031"
+#define MQTT_TEST_PORT  "18143"
 
 /***************************************************************************
  *                      Default config
