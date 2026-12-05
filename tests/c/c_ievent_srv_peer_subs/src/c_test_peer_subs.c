@@ -969,6 +969,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
         case 3:
             check(gobj, "EV_TEST_OPEN to alice", priv->opens_to_alice == 1);
+            /*
+             *  The publication sent to her wrote nothing in the routing
+             *  her subscriptions keep (its message type goes in a copy)
+             */
+            check_alice_routing(gobj);
             check(gobj, "EV_TEST_BIN: the gbuffer has only the publisher's reference",
                 bin_refcount_after == 1
             );

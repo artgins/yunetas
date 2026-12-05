@@ -83,7 +83,7 @@ PRIVATE int send_static_iev(
     json_t *kw, // owned and serialized,
     hgobj src
 );
-PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw);
+PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw, BOOL message);
 PRIVATE BOOL transport_closing(hgobj gobj);
 PRIVATE json_t *build_srv_ievent_request(
     hgobj gobj,
@@ -443,7 +443,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
         );
     }
 
-    kw = own_kw_to_send(gobj, kw);
+    kw = own_kw_to_send(gobj, kw, FALSE);
     if(!kw) {
         // Error already logged
         return NULL;
@@ -521,7 +521,7 @@ PRIVATE json_t *mt_command(hgobj gobj, const char *command, json_t *kw, hgobj sr
         );
     }
 
-    kw = own_kw_to_send(gobj, kw);
+    kw = own_kw_to_send(gobj, kw, FALSE);
     if(!kw) {
         // Error already logged
         return NULL;
@@ -606,7 +606,7 @@ PRIVATE int mt_inject_event(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         KW_DECREF(kw)
         return -1;
     }
-    kw = own_kw_to_send(gobj, kw);
+    kw = own_kw_to_send(gobj, kw, TRUE);
     if(!kw) {
         // Error already logged
         return -1;
@@ -754,8 +754,15 @@ PRIVATE int drop(hgobj gobj)
  *  subscriber after it; up to 7.30.17 mt_command() and mt_stats() wrote
  *  in the caller's kw, and took away its gbuffer, whose reference was then
  *  never released.
+ *
+ *  The copy of __md_iev__ is of its top level when that is all that is
+ *  written: a `message` (mt_inject_event()) that carries its routing back
+ *  -- a publication to a subscription of the peer, every one of them -- is
+ *  sent as a response, which pushes nothing in its stacks and only sets
+ *  `__msg_type__`. The stacks stay those of the holder, read and never
+ *  written. Any other kw gets a deep copy: a request pushes in its stacks.
  ***************************************************************************/
-PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw)
+PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw, BOOL message)
 {
     if(!kw) {
         return json_object();
@@ -771,7 +778,11 @@ PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw)
     }
     json_t *md_iev = json_object_get(kw, "__md_iev__");
     if(md_iev && md_iev->refcount > 1) {
-        json_object_set_new(kw, "__md_iev__", json_deep_copy(md_iev));
+        if(message && msg_iev_get_stack(gobj, kw, IEVENT_STACK_ID, FALSE)) {
+            json_object_set_new(kw, "__md_iev__", json_copy(md_iev));
+        } else {
+            json_object_set_new(kw, "__md_iev__", json_deep_copy(md_iev));
+        }
     }
     return kw;
 }

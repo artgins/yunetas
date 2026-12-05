@@ -417,6 +417,7 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_will_properties;
     int out_packet_count;
 
+    BOOL queues_deferred;           // server: queues not open yet, see open_deferred_queues()
     json_t *jn_subscriptions;       // server: filters held on this connection (filter -> true)
     BOOL subscriptions_capped;      // server: max_subscriptions_per_client said on this connection
     BOOL filters_capped;            // server: max_topic_filter_length said on this connection
@@ -854,6 +855,31 @@ PRIVATE int open_queues(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Server: the queues of a NEW session that ends with its connection (MQTT
+ *  5: Session Expiry 0; MQTT 3.1.1: clean session) are not opened at its
+ *  CONNECT, but here, at its first QoS 1 or 2 message in either direction.
+ *  Opening them creates two topics in the store (directories, files,
+ *  durable writes, a watcher each) and its close deletes them: more than
+ *  300 system calls and 4 fsync for each connection, also for the clients
+ *  that only ever use QoS 0. Nothing can wait in them before that message: the
+ *  session is new (the broker deleted what a previous one of the client id
+ *  left), and a session with Session Expiry 0 cannot become persistent
+ *  [MQTT-3.14.2.2.2]. Until they are open every reader finds no message,
+ *  as in queues open and empty.
+ ***************************************************************************/
+PRIVATE void open_deferred_queues(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->queues_deferred) {
+        priv->queues_deferred = FALSE;
+        if(priv->tranger_queues) {
+            open_queues(gobj);
+        }
+    }
+}
+
+/***************************************************************************
  *  Does the session of the connection end with it? As a server: in MQTT 5
  *  when its Session Expiry Interval is 0 at the close (a DISCONNECT may
  *  have changed it [MQTT-3.14.2.2.2]), in MQTT 3.1.1 when it has a clean
@@ -891,6 +917,13 @@ PRIVATE void close_queues(hgobj gobj, BOOL delete_topics)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char queue_name[NAME_MAX];
     delete_topics = delete_topics && priv->tranger_queues;
+
+    /*
+     *  Queues not opened yet are not opened after their close: the
+     *  connection is going, and after a take-over the topics of the client
+     *  id are the taker's
+     */
+    priv->queues_deferred = FALSE;
 
     if(priv->trq_in_msgs) {
         tr2q_close(priv->trq_in_msgs);
@@ -5835,8 +5868,13 @@ PRIVATE int handle__connect(hgobj gobj, gbuffer_t *gbuf, hgobj src)
     /*----------------*
      *  Open queues
      *----------------*/
+    priv->queues_deferred = FALSE;
     if(priv->tranger_queues) {
-        open_queues(gobj);
+        if(priv->session_expiry_interval == 0 && !(connect_ack & 0x01)) {
+            priv->queues_deferred = TRUE;   // see open_deferred_queues()
+        } else {
+            open_queues(gobj);
+        }
     }
 
     /*
@@ -7866,6 +7904,9 @@ PRIVATE int handle__publish_s(
      *  Not good for performance, better to have a periodic gobj_timer that cleans incomplete mid's
      *  and searching in the inflight queue ONLY if the message has the DUP flag.
      */
+    if(qos == 2) {
+        open_deferred_queues(gobj);
+    }
     if(qos == 2 && !priv->trq_in_msgs) {
         return deliver_qos2_without_queue(gobj, kw_mqtt_msg, mid);
     }
@@ -9845,6 +9886,7 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     if(priv->trq_in_msgs || priv->trq_out_msgs) {
         close_queues(gobj, session_ends_with_connection(gobj));
     }
+    priv->queues_deferred = FALSE;
 
     GBUFFER_DECREF(priv->gbuf_will_payload);
     JSON_DECREF(priv->jn_will_properties)
@@ -10411,6 +10453,9 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw_mqtt_msg,
 
     if(qos > priv->max_qos) {
         qos = priv->max_qos;
+    }
+    if(qos > 0) {
+        open_deferred_queues(gobj);
     }
     if(!priv->trq_out_msgs) {
         qos = 0;    // without queues a message to the client cannot wait for its ack

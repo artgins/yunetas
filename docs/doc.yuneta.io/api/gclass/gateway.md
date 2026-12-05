@@ -421,6 +421,25 @@ json_t *kw = json_pack("{s:s, s:s, s:{s:I}}",
 gobj_send_event(qiogate, EV_SEND_MESSAGE, kw, gobj);   // queued as {"id": "1", "__md_x__": "kept"}
 ```
 
+### What the gate sends
+
+Each message goes to the bottom side as one frame of JSON: the message as
+the queue keeps it, plus `__md_trq__`, which the peer sends back as its ack
+(with a `result`). The frame is the same whenever it is sent: at once after
+its append (the bottom side open, the messages before it sent, and less
+than `max_pending_acks` waiting), or later from the queue (when the bottom
+side opens, when an ack makes room, at the poll). The send that follows the
+append sends the json it has just saved; the others read it from the queue.
+Up to 7.33.0 that send read the record back and parsed it too.
+
+```C
+gobj_send_event(qiogate, EV_SEND_MESSAGE, json_pack("{s:s, s:I}", "id", "1", "tm", (json_int_t)1700000000), gobj);
+// frame: {"id":"1","tm":1700000000,"__md_trq__":{"__msg_rowid__":7,"__msg_md_rowid__":7,"__msg_t__":1796427154}}
+// ack:   {"__md_trq__":{"__msg_rowid__":7,"__msg_md_rowid__":7,"__msg_t__":1796427154,"result":0}}
+```
+
+Test: `tests/c/c_qiogate_send`.
+
 ### Commands
 
 | Command | Description |

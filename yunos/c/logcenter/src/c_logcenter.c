@@ -31,6 +31,8 @@
 #define MIN_FREE_MEM            "20"       /* % percent */
 #define REFUSED_WARN_MSEC       60000      /* at most one warning of each refusal cause in this time */
 #define SUMMARY_OTHERS          "(others)" /* the entry of the summary that counts what max_summary_keys leaves out */
+#define TAIL_DEFER_MAX          10000      /* a tail of up to these records parses only the ones it answers */
+#define TAIL_SLACK(lines)       (16 + (lines)/8) /* blocks kept beyond the records asked, for the ones that are not json */
 
 /***************************************************************************
  *              Structures
@@ -49,6 +51,15 @@ typedef enum {  // why a record of a peer is refused, see note_refused_record()
     REFUSED_BAD_FIELD,
     REFUSED_CAUSES
 } refused_cause_t;
+
+typedef struct {    // the last records of a tail, as text, see tail_records()
+    char **blocks;
+    uint32_t size;
+    uint32_t first;     // the oldest
+    uint32_t count;
+    BOOL dropped;       // an older record left the ring
+    BOOL failed;        // a record could not be kept
+} tail_ring_t;
 
 /***************************************************************************
  *              Prototypes
@@ -1308,8 +1319,14 @@ PRIVATE BOOL is_record_start(const char *line)
  *      text == NULL : tail mode, keep only the last `maxcount` records.
  *      text != NULL : search mode, collect records whose any string value
  *                     contains `text`; stop at `maxcount` (sets *fin).
+ *      ring != NULL : tail mode, keep the last records as text, not parsed.
  *  A truncated/corrupt block fails legalstring2json and is silently skipped —
  *  it NEVER aborts.
+ *
+ *  A search parses only the records that can have the text. In a block with
+ *  no backslash every string is written as it is read (the escapes of json
+ *  all begin with one), so a value with the text means a block with the
+ *  text: a block with neither is skipped without parsing it.
  ***************************************************************************/
 PRIVATE void collect_record(
     hgobj gobj,
@@ -1318,11 +1335,33 @@ PRIVATE void collect_record(
     uint32_t maxcount,
     const char *text,
     int *currcount,
-    BOOL *fin
+    BOOL *fin,
+    tail_ring_t *ring
 )
 {
     const char *start = block? strchr(block, '{') : 0;
     if(!start) {
+        return;
+    }
+    if(ring) {
+        char *copy = gbmem_strdup(start);
+        if(!copy) {
+            // Error already logged
+            ring->failed = TRUE;
+            return;
+        }
+        if(ring->count == ring->size) {
+            GBMEM_FREE(ring->blocks[ring->first])
+            ring->blocks[ring->first] = copy;
+            ring->first = (ring->first + 1) % ring->size;
+            ring->dropped = TRUE;
+        } else {
+            ring->blocks[(ring->first + ring->count) % ring->size] = copy;
+            ring->count++;
+        }
+        return;
+    }
+    if(text && !strstr(start, text) && !strchr(start, '\\')) {
         return;
     }
     json_t *jn_dict = legalstring2json(start, FALSE);
@@ -1356,7 +1395,14 @@ PRIVATE void collect_record(
  *  daemon down on a read-only search. Now a corrupt/truncated record just
  *  fails to parse and is skipped, bounded by the next record's prefix.
  ***************************************************************************/
-PRIVATE json_t *extrae_json(hgobj gobj, FILE *file, uint32_t maxcount, json_t *jn_list, const char *text)
+PRIVATE json_t *extrae_json(
+    hgobj gobj,
+    FILE *file,
+    uint32_t maxcount,
+    json_t *jn_list,
+    const char *text,
+    tail_ring_t *ring
+)
 {
     int currcount = 0;
     BOOL fin = FALSE;
@@ -1417,7 +1463,7 @@ PRIVATE json_t *extrae_json(hgobj gobj, FILE *file, uint32_t maxcount, json_t *j
             if(is_record_start(line_str)) {
                 // A new record begins: flush the one accumulated so far.
                 collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-                    maxcount, text, &currcount, &fin);
+                    maxcount, text, &currcount, &fin, ring);
                 gbuffer_clear(record);
             }
             /*
@@ -1449,13 +1495,13 @@ PRIVATE json_t *extrae_json(hgobj gobj, FILE *file, uint32_t maxcount, json_t *j
             char *line_str = gbuffer_cur_rd_pointer(line);
             if(is_record_start(line_str)) {
                 collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-                    maxcount, text, &currcount, &fin);
+                    maxcount, text, &currcount, &fin, ring);
                 gbuffer_clear(record);
             }
             gbuffer_append(record, line_str, (int)gbuffer_leftbytes(line));
         }
         collect_record(gobj, gbuffer_cur_rd_pointer(record), jn_list,
-            maxcount, text, &currcount, &fin);
+            maxcount, text, &currcount, &fin, ring);
     }
 
     if(readbuf) {
@@ -1465,6 +1511,62 @@ PRIVATE json_t *extrae_json(hgobj gobj, FILE *file, uint32_t maxcount, json_t *j
     gbuffer_decref(record);
 
     return jn_list;
+}
+
+/***************************************************************************
+ *  The last `lines` records of the file. Only the records it answers are
+ *  parsed: the scan keeps the last blocks as text, and they are parsed at
+ *  the end, from the newest back, until `lines` of them are json. Up to
+ *  7.33.0 every record of the window was parsed, to keep the last ones.
+ *  A block that is not json is not a record (a datagram that came cut, the
+ *  last one when the file ends in the middle of a write), so the ring holds
+ *  TAIL_SLACK() blocks more than asked. If the answer comes short even so,
+ *  and older blocks left the ring, the file is read again parsing every
+ *  record, as before.
+ ***************************************************************************/
+PRIVATE json_t *tail_records(hgobj gobj, FILE *file, uint32_t lines, json_t *jn_list)
+{
+    if(lines > 0 && lines <= TAIL_DEFER_MAX) {
+        tail_ring_t ring = {0};
+        ring.blocks = gbmem_malloc((lines + TAIL_SLACK(lines)) * sizeof(char *));
+        json_t **records = gbmem_malloc(lines * sizeof(json_t *));
+        if(ring.blocks && records) {
+            ring.size = lines + TAIL_SLACK(lines);
+            extrae_json(gobj, file, lines, jn_list, 0, &ring);
+
+            uint32_t found = 0;
+            for(uint32_t i=ring.count; i>0 && found<lines && !ring.failed; i--) {
+                char *block = ring.blocks[(ring.first + i - 1) % ring.size];
+                json_t *jn_dict = legalstring2json(block, FALSE);
+                if(jn_dict) {
+                    records[found++] = jn_dict;
+                }
+            }
+            for(uint32_t i=0; i<ring.count; i++) {
+                GBMEM_FREE(ring.blocks[(ring.first + i) % ring.size])
+            }
+
+            BOOL complete = !ring.failed && (found == lines || !ring.dropped);
+            for(uint32_t i=found; i>0; i--) {
+                if(complete) {
+                    json_array_append_new(jn_list, records[i-1]);
+                } else {
+                    json_decref(records[i-1]);
+                }
+            }
+            GBMEM_FREE(ring.blocks)
+            GBMEM_FREE(records)
+            if(complete) {
+                return jn_list;
+            }
+        } else {
+            // Error already logged
+            GBMEM_FREE(ring.blocks)
+            GBMEM_FREE(records)
+        }
+    }
+
+    return extrae_json(gobj, file, lines, jn_list, 0, 0);
 }
 
 /***************************************************************************
@@ -1484,7 +1586,7 @@ PRIVATE json_t *search_log_message(hgobj gobj, const char *text, uint32_t maxcou
         return jn_logmsgs;
     }
 
-    extrae_json(gobj, file, maxcount, jn_logmsgs, text);
+    extrae_json(gobj, file, maxcount, jn_logmsgs, text, 0);
 
     fclose(file);
     return jn_logmsgs;
@@ -1507,7 +1609,7 @@ PRIVATE json_t *tail_log_message(hgobj gobj, uint32_t lines)
         return jn_logmsgs;
     }
 
-    extrae_json(gobj, file, lines, jn_logmsgs, 0);
+    tail_records(gobj, file, lines, jn_logmsgs);
 
     fclose(file);
     return jn_logmsgs;

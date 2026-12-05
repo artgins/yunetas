@@ -7672,52 +7672,55 @@ PRIVATE int get_md_record_for_wr(
     }
     char filename[NAME_MAX*2];
     snprintf(filename, sizeof(filename), "%s.md2", file_id);
-    char full_path[PATH_MAX];
-    if(!build_path(full_path, sizeof(full_path),
-            json_string_value(json_object_get(topic, "directory")), "keys", key, filename, NULL)) {
-        return -1;  // Error already logged
-    }
-    if(!is_regular_file(full_path)) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "Record metadata file not found",
-            "topic",        "%s", tranger2_topic_name(topic),
-            "key",          "%s", key,
-            "__t__",        "%lu", (unsigned long)__t__,
-            "path",         "%s", full_path,
-            NULL
-        );
-        return -1;
-    }
 
-    int md2_fd = get_topic_wr_fd(gobj, tranger, topic, key, FALSE, file_id, FALSE);
-    if(md2_fd < 0) {
-        // Error already logged
-        return -1;
+    /*
+     *  A file this process holds open is there: only the first row asked of
+     *  a file pays the path and its stat() (each ack of a queue paid them).
+     */
+    int md2_fd = (int)json_integer_value(
+        json_object_get(
+            json_object_get(
+                json_object_get(topic, "wr_fd_files"),
+                key
+            ),
+            filename
+        )
+    );
+    if(md2_fd <= 0) {
+        char full_path[PATH_MAX];
+        if(!build_path(full_path, sizeof(full_path),
+                json_string_value(json_object_get(topic, "directory")), "keys", key, filename, NULL)) {
+            return -1;  // Error already logged
+        }
+        if(!is_regular_file(full_path)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "Record metadata file not found",
+                "topic",        "%s", tranger2_topic_name(topic),
+                "key",          "%s", key,
+                "__t__",        "%lu", (unsigned long)__t__,
+                "path",         "%s", full_path,
+                NULL
+            );
+            return -1;
+        }
+
+        md2_fd = get_topic_wr_fd(gobj, tranger, topic, key, FALSE, file_id, FALSE);
+        if(md2_fd < 0) {
+            // Error already logged
+            return -1;
+        }
     }
 
     off_t offset = (off_t) ((i_rowid-1) * sizeof(md2_record_t));
-    off_t offset_ = lseek(md2_fd, offset, SEEK_SET);
-    if(offset != offset_) {
-        gobj_log_critical(gobj, LOG_OPT_TRACE_STACK,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "lseek() failed, topic_idx.md corrupted",
-            "topic",        "%s", kw_get_str(gobj, topic, "directory", 0, KW_REQUIRED),
-            "offset",       "%lu", (unsigned long)offset,
-            "offset_",      "%lu", (unsigned long)offset_,
-            NULL
-        );
-        return -1;
-    }
-
     *p_offset = offset;
 
-    ssize_t ln = read( // read direct md
+    ssize_t ln = pread( // read direct md
         md2_fd,
         md_record,
-        sizeof(md2_record_t)
+        sizeof(md2_record_t),
+        offset
     );
     if(ln < 0) {
         gobj_log_critical(gobj, LOG_OPT_TRACE_STACK,

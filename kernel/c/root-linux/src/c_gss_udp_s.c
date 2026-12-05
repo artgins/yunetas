@@ -598,12 +598,21 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
 
-    char *p;
-    while((p=gbuffer_get(gbuf, 1))) {
+    /*
+     *  The datagram is taken by runs: the bytes up to the next NUL, or up
+     *  to the room left in the frame (max_frame_size) and in all the
+     *  unfinished frames (max_pending_bytes), go to the frame with one
+     *  append. Up to 7.33.0 each byte was popped, checked and appended
+     *  alone.
+     */
+    size_t left;
+    while((left = gbuffer_leftbytes(gbuf)) > 0) {
+        char *p = gbuffer_cur_rd_pointer(gbuf);
         if(*p==0) {
             /*
              *  End of frame
              */
+            gbuffer_get(gbuf, 1);
             if(!ch->gbuf) {
                 ch->gbuf = gbuffer_create(0, 1);
                 if(!ch->gbuf) {
@@ -616,7 +625,7 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
 
         /*
-         *  Room for one byte more, of all the peers together
+         *  Room for one byte more, at least, of all the peers together
          */
         if(priv->max_pending_bytes > 0 && priv->pending_bytes >= priv->max_pending_bytes) {
             priv->pending_drops++;
@@ -681,11 +690,28 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             }
         }
-        if(gbuffer_append(ch->gbuf, p, 1)!=1) {
+
+        /*
+         *  The run: never empty, the frame and the pending bytes have room
+         *  for one byte at least here
+         */
+        size_t len = left;
+        char *nul = memchr(p, 0, left);
+        if(nul) {
+            len = (size_t)(nul - p);
+        }
+        len = MIN(len, priv->max_frame_size - gbuffer_totalbytes(ch->gbuf));
+        if(priv->max_pending_bytes > 0) {
+            len = MIN(len, (size_t)(priv->max_pending_bytes - priv->pending_bytes));
+        }
+        gbuffer_get(gbuf, len);
+
+        size_t appended = gbuffer_append(ch->gbuf, p, len);
+        priv->pending_bytes += (json_int_t)appended;
+        if(appended != len) {
             // Error already logged
             break;
         }
-        priv->pending_bytes++;
     }
 
     KW_DECREF(kw);

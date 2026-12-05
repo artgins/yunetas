@@ -62,7 +62,9 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
    frame carries a 4 KB key of her own in `__md_iev__`, and the stored
    subscription holds only the reversed hop of her frame (up to 7.25.4 the
    whole `__md_iev__`, unmeasured). A subscription whose routing (a 1 KB
-   `host`) is over the 512 bytes is refused, logged once.
+   `host`) is over the 512 bytes is refused, logged once. And after an
+   `EV_TEST_OPEN` is published to her, the routing stored is as it was: the
+   gate writes the message type in a copy of its top level.
 7. `alice` repeats her `EV_TEST_BIN` subscription 3 times: it is kept as it
    is (the publisher's `mt_subscription_added` is not called again), one
    warning. Up to 7.25.4 each repeat was deleted and made again, with a
