@@ -8,11 +8,16 @@ costs. `perf_mqtt` holds one connection and measures its publications.
 The client (`C_PERF_MQTT_CHURN`, over `C_IOGATE` -> `C_CHANNEL` ->
 `C_PROT_MQTT2` -> `C_TCP`) connects (CONNECT, CONNACK), subscribes
 `perf/topic` (SUBSCRIBE, SUBACK) and disconnects (DISCONNECT, and it closes
-its transport), `connections` times (2 000), timed from the first CONNACK.
-It has a clean session and the same client id every time, so the broker
-opens and closes its session, its subscription and its queues in each
-connection. An error, or a connection closed before its SUBACK, fails it.
-The broker's store goes in `/tmp/store/perf_mqtt_churn`.
+its transport when the DISCONNECT is written), `connections` times (2 000),
+timed from the first CONNACK. An error, or a connection closed before its
+SUBACK, fails it. The broker's store goes in `/tmp/store/perf_mqtt_churn`.
+
+The client uses MQTT 5 with Clean Start 1 and the same client id every
+time. Its Session Expiry Interval is 0xFFFFFFFF, the default `-1` of
+`mqtt_session_expiry_interval`, so its session does not end with its
+connection. So the broker opens the session, its subscription and its two
+queues at each CONNECT, and the Clean Start of the next CONNECT deletes
+them.
 
 The transport of the client connects on demand
 (`timeout_between_connections` -1): `C_PERF_MQTT_CHURN` asks for the next
@@ -48,3 +53,10 @@ makes and removes directories and files of the store, with their `fsync()`
 `unlink()` a connection). So the figure depends on the disk of `/tmp`:
 compare releases on one machine, with `strace -c -w` or
 `valgrind --tool=callgrind` beside the clock.
+
+These figures are for a session whose queues the broker opens at its
+CONNECT, as for this client. The broker opens the queues of a session that
+ends with its connection (MQTT 5 with Session Expiry 0, MQTT 3.1.1 with a
+clean session) only at its first QoS 1 or 2 message. So the figures do not
+apply to such a client that uses only QoS 0: the broker creates no queues
+for it.

@@ -7,13 +7,16 @@
  *            1. The timer fires: start the MQTT client (`__output_side__`)
  *            2. EV_ON_OPEN (CONNACK): subscribe to "perf/topic"
  *            3. EV_MQTT_SUBSCRIBE (SUBACK): drop the connection (the
- *               client sends its DISCONNECT) and close the transport
+ *               client sends its DISCONNECT, and closes its transport once
+ *               the DISCONNECT is written)
  *            4. EV_ON_CLOSE: the next connection, from an event posted to
  *               itself (the close is published by the tree that connects)
  *          `connections` times, timed from the first CONNACK; then it
- *          dies. The client has a clean session and the same client id in
- *          every connection: the broker opens and closes its session, its
- *          subscription and its queues each time. An error fails it.
+ *          dies. The client has Clean Start 1, the same client id in every
+ *          connection, and the Session Expiry Interval 0xFFFFFFFF (the
+ *          default `-1` of mqtt_session_expiry_interval): the broker opens
+ *          its session, its subscription and its queues at each CONNECT,
+ *          and the next CONNECT deletes them. An error fails it.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -257,10 +260,10 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
 /***************************************************************************
  *  Subscribed (SUBACK): disconnect. The drop of the gate makes the client
- *  send its DISCONNECT; C_PROT_MQTT2 then waits `timeout_close` for the
- *  broker to close, and the broker waits the same for the client: so this
- *  client closes its transport itself, as a device does after its
- *  DISCONNECT (C_TCP writes what is in flight before it closes)
+ *  send its DISCONNECT, and C_PROT_MQTT2 drops its transport when the
+ *  DISCONNECT is written (ws_close()), as a device closes the connection
+ *  after its DISCONNECT. Up to 7.33.0 the client waited `timeout_close`
+ *  for the broker to close, and this driver dropped the C_TCP itself
  ***************************************************************************/
 PRIVATE int ac_suback(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -268,7 +271,6 @@ PRIVATE int ac_suback(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     priv->subscribed = TRUE;
     gobj_send_event(priv->gobj_output_side, EV_DROP, json_object(), gobj);
-    gobj_send_event(priv->gobj_tcp, EV_DROP, 0, gobj);
 
     KW_DECREF(kw)
     return 0;

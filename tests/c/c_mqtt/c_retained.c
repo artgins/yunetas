@@ -201,6 +201,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_step;        // the deadline of the step
     uint64_t t_settle;
     BOOL failed;
+    BOOL done;              // the script reached its end
     uint16_t mid;
     int pings;              // PINGREQs the client of the step has sent
     client_t pub;
@@ -256,6 +257,21 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->done) {
+        /*
+         *  The auto kill of the main, before the end of the script:
+         *  without this, a test that checked nothing would end with no
+         *  error
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            "step",         "%d", priv->step,
+            "phase",        "%d", priv->phase,
+            NULL
+        );
+    }
     clear_timeout(priv->timer);
     gobj_stop(priv->timer);
     close_clients(gobj);
@@ -809,6 +825,7 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
     client_read(gobj, &priv->sub);
 
     if(script[priv->step].op == OP_END) {
+        priv->done = TRUE;
         clear_timeout(priv->timer);
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,

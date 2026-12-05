@@ -112,6 +112,7 @@ typedef struct _PRIVATE_DATA {
     raw_client_t pub;       // P
     int phase;
     uint64_t t_limit;       // guard of the step
+    BOOL done;              // every step was checked
 } PRIVATE_DATA;
 
 
@@ -166,6 +167,19 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->done) {
+        /*
+         *  The auto kill of the main, before the last step: without this,
+         *  a test that checked nothing would end with no error
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            "phase",        "%d", priv->phase,
+            NULL
+        );
+    }
     clear_timeout(priv->timer);
     gobj_stop(priv->timer);
 
@@ -578,6 +592,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     "msg",          "%s", "TEST: publish oversize done",
                     NULL
                 );
+                priv->done = TRUE;
                 done = TRUE;
             }
             break;

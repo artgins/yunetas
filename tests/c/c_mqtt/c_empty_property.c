@@ -63,6 +63,7 @@ typedef struct _PRIVATE_DATA {
     hgobj gobj_output_side;
     hgobj transport;
     BOOL message_received;
+    BOOL done;              // the message came back and was checked
 } PRIVATE_DATA;
 
 
@@ -103,6 +104,18 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->done) {
+        /*
+         *  The auto kill of the main, before the message came back: without
+         *  this, a test that checked nothing would end with no error
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            NULL
+        );
+    }
     gobj_stop(priv->timer);
     return 0;
 }
@@ -260,6 +273,7 @@ PRIVATE int ac_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*
      *  Disconnect and finish
      */
+    priv->done = TRUE;
     gobj_send_event(priv->gobj_output_side, EV_DROP, json_object(), gobj);
     set_yuno_must_die();
 

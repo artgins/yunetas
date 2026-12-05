@@ -129,6 +129,7 @@ typedef struct _CLIENT {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     int phase;
+    BOOL done;              // the last phase was checked
     CLIENT clients[N_CLIENTS];
 } PRIVATE_DATA;
 
@@ -195,6 +196,19 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->done) {
+        /*
+         *  The auto kill of the main, before the last phase: without this,
+         *  a test that checked nothing would end with no error
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            "phase",        "%d", priv->phase,
+            NULL
+        );
+    }
     clear_timeout(priv->timer);
     gobj_stop(priv->timer);
     for(int i=0; i<N_CLIENTS; i++) {
@@ -863,6 +877,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             break;
 
         default:
+            priv->done = TRUE;
             if(!in_subs(gobj, "normal-subs", NULL) || !in_subs(gobj, "shared-subs", NULL)) {
                 char *normal = subs_tree(gobj, "normal-subs");
                 char *shared = subs_tree(gobj, "shared-subs");

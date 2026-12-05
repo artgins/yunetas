@@ -64,6 +64,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_output_side;
     hgobj transport;
+    BOOL done;              // the broker outlived the packet
 } PRIVATE_DATA;
 
 
@@ -104,6 +105,18 @@ PRIVATE int mt_stop(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->done) {
+        /*
+         *  The auto kill of the main, before the survival timer: without
+         *  this, a test that checked nothing would end with no error
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: stopped before its end",
+            NULL
+        );
+    }
     gobj_stop(priv->timer);
     return 0;
 }
@@ -253,6 +266,9 @@ PRIVATE int ac_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE int ac_survived(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->done = TRUE;
     set_yuno_must_die();
 
     JSON_DECREF(kw)
