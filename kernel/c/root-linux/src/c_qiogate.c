@@ -1427,10 +1427,10 @@ PRIVATE int dequeue_msg(
         /*
          *  Not in the queue: acked before (a message sent again that the
          *  peer acks twice), which the disk knows, and it is nothing. Any
-         *  other answer of the disk is an ack of what this gate did not
-         *  send: the rowid and the time are the peer's. timeranger2 says
-         *  its own ERROR or critical of a rowid or a time that is no
-         *  record's ("short read", "__t__ not match"); the gate adds none.
+         *  other answer of the queue is an ack of what this gate did not
+         *  send: the rowid and the time are the peer's, and the queue
+         *  answers them with no log (-1: no record has that rowid and
+         *  that time).
          */
         if(trq_check_pending_rowid(
             priv->trq_msgs,

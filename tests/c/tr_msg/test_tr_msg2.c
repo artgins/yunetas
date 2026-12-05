@@ -57,8 +57,8 @@ static int test(json_t *tranger, int caso, const char *desc)
 
             /*
              *  No log: 1000 keys under a limit of 2000 open files. The
-             *  tranger keeps the descriptors of 500 keys at most (a
-             *  quarter of the soft limit). Up to 7.33.0 it kept two of
+             *  tranger keeps 1000 descriptors at most, two a key (half
+             *  of the soft limit). Up to 7.33.0 it kept two of
              *  every key, ran out at each pass over the devices and said
              *  "TOO MANY OPEN FILES 2" 100 times, which this list
              *  expected.

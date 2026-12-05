@@ -64,16 +64,19 @@ extern void jsonp_free(void *ptr); // json low level
 #define VIEW_MAX_DEPTH          128
 
 /*
- *  The keys a tranger keeps descriptors of, in all its topics: a quarter of
- *  the soft limit of open files (two files a key: half of the descriptors
- *  of the process), never fewer than FD_CACHE_MIN_KEYS. They are counted
- *  once every FD_CACHE_CHECK_EVERY keys that enter a cache. A follower
- *  counts, and closes, only the keys no feed checked the life of.
+ *  The descriptors a tranger keeps, in all its topics: half of the soft
+ *  limit of open files, never fewer than FD_CACHE_MIN_FILES. They are
+ *  counted when the tranger has opened as many files as it had room for at
+ *  the last count, and never before a part (FD_CACHE_CHECK_DIVISOR) of the
+ *  ceiling: a count walks the keys kept. A follower counts, and closes,
+ *  only the files no feed checked the life of. FD_CACHE_TRANGERS: the
+ *  trangers whose room is remembered; one more counts at every open.
  *  See trim_fd_files().
  */
-#define FD_CACHE_LIMIT_DIVISOR  4
-#define FD_CACHE_MIN_KEYS       64
-#define FD_CACHE_CHECK_EVERY    64
+#define FD_CACHE_LIMIT_DIVISOR  2
+#define FD_CACHE_MIN_FILES      128
+#define FD_CACHE_CHECK_DIVISOR  8
+#define FD_CACHE_TRANGERS       8
 
 PRIVATE const char *topic_fields[] = {
     "topic_name",
@@ -417,9 +420,10 @@ PRIVATE void trim_fd_files(
     hgobj gobj,
     json_t *tranger,
     json_t *topic,
-    json_t *fd_files,
-    const char *key
+    const char *key,
+    const char *file_id
 );
+PRIVATE size_t *fd_cache_room(const json_t *tranger);
 
 PRIVATE int json_array_find_idx(
     json_t *jn_list,
@@ -1271,6 +1275,8 @@ PUBLIC json_t *tranger2_startup(
     kw_set_dict_value(gobj, tranger, "topics", json_object());
     kw_set_subdict_value(gobj, tranger, "fd_opened_files", "__timeranger2__.json", json_integer(fd));
     kw_set_dict_value(gobj, tranger, "yev_loop", json_integer((json_int_t)(uintptr_t)yev_loop));
+
+    *fd_cache_room(tranger) = 0;    // a tranger gone had this address: counted at the first open
 
     return tranger;
 }
@@ -4018,7 +4024,7 @@ PRIVATE int get_topic_wr_fd( // optimized
         }
 
         if(master) {
-            trim_fd_files(gobj, tranger, topic, json_object_get(topic, "wr_fd_files"), key);
+            trim_fd_files(gobj, tranger, topic, key, file_id);
             fd = open(full_path, O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0);
             if(fd < 0) {
                 if(errno == EMFILE) {
@@ -4131,7 +4137,7 @@ PRIVATE int get_topic_rd_fd(
         /*-----------------------------*
          *      Open content file
          *-----------------------------*/
-        trim_fd_files(gobj, tranger, topic, json_object_get(topic, "rd_fd_files"), key);
+        trim_fd_files(gobj, tranger, topic, key, file_id);
         fd = open(full_path, O_RDONLY|O_CLOEXEC, 0);
         if(fd < 0) {
             if(errno == EMFILE) {
@@ -4309,23 +4315,30 @@ PRIVATE int close_fd_files(
  *  The descriptors a tranger keeps open have a ceiling.
  *
  *  A descriptor is kept from the first write or read of its file until
- *  its topic is closed, two a key (its md2 and its content; more when the
- *  key has several files). A topic of N keys written, or loaded, in the
- *  life of the process held 2*N of them, and the process ran out (EMFILE)
- *  in whatever opened a file next -- an accept(), the topic_var.json of a
- *  rowid create -- before the timeranger did, the only one that reacts to
- *  it (it closes the descriptors of that topic and opens again).
+ *  its topic is closed, two a file of a key (its md2 and its content). A
+ *  topic of N keys written, or loaded, in the life of the process held
+ *  2*N of them, and so did ONE key read across N files (a file a day, read
+ *  over its history): the process ran out (EMFILE) in whatever opened a
+ *  file next -- an accept(), the topic_var.json of a rowid create --
+ *  before the timeranger did, the only one that reacts to it (it closes
+ *  the descriptors of that topic and opens again).
  *
- *  Called when a file of `key` is going to be opened and kept in
- *  `fd_files`, one of the two caches of `topic`. If `key` is new in that
- *  cache, one call in FD_CACHE_CHECK_EVERY counts the keys of every cache
- *  of the tranger; at the ceiling (FD_CACHE_LIMIT_DIVISOR) they are all
- *  closed but those of `key` in `topic`, to write and to read: a caller
- *  can hold a descriptor of the key while it asks for another. No
- *  descriptor is held across a callback, and nothing is kept IN a
+ *  Called when a file of `key` (`file_id`: its md2 or its content) is
+ *  going to be opened and kept in a cache of `topic`. The tranger has a
+ *  room: the files it can open before its descriptors are counted again
+ *  (fd_cache_room()). With no room left the descriptors kept in every
+ *  cache of the tranger are counted, and at the ceiling
+ *  (FD_CACHE_LIMIT_DIVISOR) they are all closed but those of `file_id` of
+ *  `key` in `topic`, to write and to read: a caller can hold one of them
+ *  while it asks for the other (an append: its content, then its md2).
+ *  No descriptor is held across a callback, and nothing is kept IN a
  *  descriptor (an append seeks the end, a read gives its offset): a
  *  closed file is opened again by its next write or read. Below the
- *  ceiling nothing changes.
+ *  ceiling nothing changes. Up to 7.33.0 nothing was counted; then the
+ *  KEYS were, when one entered a cache, and a key of many files was one.
+ *
+ *  The key whose new records the feeds are being told (`publishing_key`)
+ *  is left: a callback of the batch may read another key.
  *
  *  A FOLLOWER has only descriptors to read, and some of them are more than
  *  a cache: the ones an rt_disk feed checked to be the life of a link
@@ -4333,98 +4346,163 @@ PRIVATE int close_fd_files(
  *  the next records of the key are read through them whatever keys/<key>/
  *  is by then. Those are neither counted nor closed. The others were opened
  *  by path, by a load or a page, checked against nothing: closed, the next
- *  read opens the path again, as the first one did. The key whose new
- *  records the feeds are being told (`publishing_key`) is left too: a
- *  callback of the batch may read another key.
+ *  read opens the path again, as the first one did.
+ *
+ *  A MASTER that feeds itself by disk (a configuration of tests) has those
+ *  marks too, and needs none: keys/<key>/ is what it wrote, and it forgets
+ *  the descriptors of a key when it deletes it. Its files are closed like
+ *  any other, and their mark with them (`rd_fd_life` says what the
+ *  descriptors KEPT were checked to be).
  ***************************************************************************/
+typedef struct {
+    const json_t *tranger;  // compared, never read: a tranger gone leaves its slot to be reused
+    size_t room;            // the files it can still open before its descriptors are counted
+} fd_cache_room_t;
+
+PRIVATE size_t *fd_cache_room(const json_t *tranger)
+{
+    static fd_cache_room_t rooms[FD_CACHE_TRANGERS];
+    static unsigned int next_slot = 0;
+
+    for(int i = 0; i < FD_CACHE_TRANGERS; i++) {
+        if(rooms[i].tranger == tranger) {
+            return &rooms[i].room;
+        }
+    }
+    fd_cache_room_t *slot = &rooms[next_slot++ % FD_CACHE_TRANGERS];
+    slot->tranger = tranger;
+    slot->room = 0;     // counted at its next open
+    return &slot->room;
+}
+
+PRIVATE size_t fd_files_kept(json_t *fd_files)
+{
+    size_t kept = 0;
+    const char *key_; json_t *jn_value;
+    json_object_foreach(fd_files, key_, jn_value) {
+        kept += json_is_object(jn_value)? json_object_size(jn_value) : 1;
+    }
+    return kept;
+}
+
+PRIVATE BOOL fd_file_is_of(const char *filename, const char *file_id)
+{
+    size_t ln = strlen(file_id);
+    return (strncmp(filename, file_id, ln) == 0 && filename[ln] == '.')? TRUE : FALSE;
+}
+
 PRIVATE void trim_fd_files(
     hgobj gobj,
     json_t *tranger,
     json_t *topic,
-    json_t *fd_files,
-    const char *key
+    const char *key,
+    const char *file_id
 )
 {
-    static unsigned int new_keys = 0;
-
-    if(json_object_get(fd_files, key)) {
-        return;     // another file of a key already counted
-    }
-    if((++new_keys % FD_CACHE_CHECK_EVERY) != 0) {
+    size_t *room = fd_cache_room(tranger);
+    if(*room > 0) {
+        (*room)--;
         return;
     }
 
     struct rlimit rl = {0};
     if(getrlimit(RLIMIT_NOFILE, &rl) < 0 || rl.rlim_cur == RLIM_INFINITY) {
+        *room = FD_CACHE_MIN_FILES;
         return;     // no limit known: the reaction to EMFILE stays
     }
-    size_t max_keys = (size_t)(rl.rlim_cur / FD_CACHE_LIMIT_DIVISOR);
-    if(max_keys < FD_CACHE_MIN_KEYS) {
-        max_keys = FD_CACHE_MIN_KEYS;
+    size_t max_files = (size_t)(rl.rlim_cur / FD_CACHE_LIMIT_DIVISOR);
+    if(max_files < FD_CACHE_MIN_FILES) {
+        max_files = FD_CACHE_MIN_FILES;
     }
 
+    if(!file_id) {
+        file_id = "";   // Error already logged (build_file_name())
+    }
     BOOL master = json_boolean_value(json_object_get(tranger, "master"));
     json_t *topics = json_object_get(tranger, "topics");
-    size_t keys = 0;
+    const char *caches[] = {"wr_fd_files", "rd_fd_files", NULL};
+
+    size_t kept = 0;
     const char *topic_name; json_t *topic_;
     json_object_foreach(topics, topic_name, topic_) {
-        if(master) {
-            keys += json_object_size(json_object_get(topic_, "wr_fd_files"));
-            keys += json_object_size(json_object_get(topic_, "rd_fd_files"));
-        } else {
-            size_t kept = json_object_size(json_object_get(topic_, "rd_fd_files"));
-            size_t lives = json_object_size(json_object_get(topic_, "rd_fd_life"));
-            if(kept > lives) {
-                keys += kept - lives;
-            }
+        size_t of_topic = fd_files_kept(json_object_get(topic_, "wr_fd_files")) +
+            fd_files_kept(json_object_get(topic_, "rd_fd_files"));
+        if(!master) {
+            /*  The md2 and the content of each file checked to be a life  */
+            size_t of_lives = 2 * fd_files_kept(json_object_get(topic_, "rd_fd_life"));
+            of_topic = (of_topic > of_lives)? of_topic - of_lives : 0;
         }
-    }
-    if(keys < max_keys) {
-        return;
+        kept += of_topic;
     }
 
-    if(!master) {
+    if(kept >= max_files) {
+        kept = 0;
         json_object_foreach(topics, topic_name, topic_) {
-            json_t *cache = json_object_get(topic_, "rd_fd_files");
             json_t *fd_life = json_object_get(topic_, "rd_fd_life");
-            json_t *jn_value;
-            const char *key_;
-            void *tmp;
-            json_object_foreach_safe(cache, tmp, key_, jn_value) {
-                if(json_object_get(fd_life, key_)) {
-                    continue;   // the life of a link: what a feed reads the key through
+            for(int i = 0; caches[i]; i++) {
+                json_t *cache = json_object_get(topic_, caches[i]);
+                json_t *files;
+                const char *key_;
+                void *tmp;
+                json_object_foreach_safe(cache, tmp, key_, files) {
+                    if(key_is_publishing(topic_, key_)) {
+                        kept += json_is_object(files)? json_object_size(files) : 1;
+                        continue;
+                    }
+                    BOOL in_hand = (topic_ == topic && strcmp(key_, key) == 0)? TRUE : FALSE;
+                    json_t *life = (i == 1)? json_object_get(fd_life, key_) : NULL;
+                    if(!json_is_object(files) || (!in_hand && (master || !life))) {
+                        if(life) {
+                            json_object_del(fd_life, key_);
+                        }
+                        close_key_fd_files(gobj, cache, key_, files);
+                        continue;
+                    }
+
+                    json_t *jn_fd;
+                    const char *filename;
+                    void *tmp2;
+                    json_object_foreach_safe(files, tmp2, filename, jn_fd) {
+                        if(in_hand && fd_file_is_of(filename, file_id)) {
+                            kept++;
+                            continue;
+                        }
+                        const char *ext = strrchr(filename, '.');
+                        size_t ln_id = ext? (size_t)(ext - filename) : strlen(filename);
+                        json_t *checked = life? json_object_getn(life, filename, ln_id) : NULL;
+                        if(checked && !master) {
+                            continue;   // of the life of a link: what a feed reads the key through
+                        }
+                        if(checked) {
+                            json_object_deln(life, filename, ln_id);
+                        }
+                        int fd = json_is_integer(jn_fd)? (int)json_integer_value(jn_fd) : -1;
+                        if(fd >= 0) {
+                            close(fd);
+                        }
+                        last_content_fd = -1;   // a closed number can be another file's next
+                        json_object_del(files, filename);
+                    }
+                    if(json_object_size(files) == 0) {
+                        json_object_del(cache, key_);
+                    }
+                    if(life && json_object_size(life) == 0) {
+                        json_object_del(fd_life, key_);
+                    }
                 }
-                if(key_is_publishing(topic_, key_)) {
-                    continue;
-                }
-                if(topic_ == topic && strcmp(key_, key) == 0) {
-                    continue;
-                }
-                close_key_fd_files(gobj, cache, key_, jn_value);
             }
         }
-        return;
     }
 
-    json_object_foreach(topics, topic_name, topic_) {
-        if(topic_ == topic) {
-            continue;
-        }
-        close_fd_files(gobj, json_object_get(topic_, "wr_fd_files"), "");
-        close_fd_files(gobj, json_object_get(topic_, "rd_fd_files"), "");
-    }
-
-    const char *caches[] = {"wr_fd_files", "rd_fd_files", NULL};
-    for(int i = 0; caches[i]; i++) {
-        json_t *cache = json_object_get(topic, caches[i]);
-        json_t *jn_value;
-        const char *key_;
-        void *tmp;
-        json_object_foreach_safe(cache, tmp, key_, jn_value) {
-            if(strcmp(key_, key) != 0) {
-                close_key_fd_files(gobj, cache, key_, jn_value);
-            }
-        }
+    /*
+     *  The open that follows takes one. What could not be closed can leave
+     *  no room: the count comes back after a part of the ceiling, not at
+     *  every open (it walks the keys kept)
+     */
+    size_t min_room = max_files / FD_CACHE_CHECK_DIVISOR;
+    *room = (kept + 1 < max_files)? max_files - kept - 1 : 0;
+    if(*room < min_room) {
+        *room = min_room;
     }
 }
 

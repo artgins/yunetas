@@ -32,6 +32,14 @@
 /***************************************************************
  *              Structures
  ***************************************************************/
+/*
+ *  The row of a rowid, as the disk has it (trq_check_pending_rowid)
+ */
+typedef struct {
+    BOOL read;
+    uint64_t __t__;
+    uint16_t user_flag;
+} rowid_probe_t;
 
 /***************************************************************
  *              Prototypes
@@ -698,26 +706,79 @@ PUBLIC q_msg_t *trq_get_by_rowid(tr_queue_t * trq, uint64_t rowid)
 }
 
 /***************************************************************************
+ *  The row of trq_check_pending_rowid(): its time and its flags
+ ***************************************************************************/
+PRIVATE int probe_record_callback(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list, // iterator or rt_list/rt_disk id, don't own
+    json_int_t rowid,   // global rowid of key
+    md2_record_ex_t *md_record,
+    json_t *jn_record // must be owned, can be null if only_md
+) {
+    rowid_probe_t *probe = (rowid_probe_t *)(uintptr_t)json_integer_value(
+        json_object_get(list, "probe")
+    );
+    if(probe) {
+        probe->read = TRUE;
+        probe->__t__ = md_record->__t__;
+        probe->user_flag = md_record->user_flag;
+    }
+    JSON_DECREF(jn_record)
+    return 0;
+}
+
+/***************************************************************************
     Check pending status of a rowid (low level)
+
+    The rowid and the time can be a PEER's: the gate asks here for the ack
+    of a message it does not hold. So what is no record of the queue is an
+    answer, -1, and the caller says it: a rowid past the last one is not
+    asked to the disk, and the row of the rowid is read with its own time,
+    which must be the time given. Up to 7.33.0 both went to
+    tranger2_read_user_flag(), where a row that cannot be read, or has
+    another time, is a store damaged: a critical with a stack for each ack
+    made up, and the answer was 1 (its 0xFFFF taken for the flags).
  ***************************************************************************/
 PUBLIC int trq_check_pending_rowid(
     tr_queue_t * trq,
     uint64_t __t__,
     uint64_t rowid
 ) {
-    uint16_t __user_flag__ = tranger2_read_user_flag(
+    if(rowid == 0 || rowid > tranger2_topic_size(trq->tranger, trq->topic_name)) {
+        return -1;  // no record of the queue
+    }
+
+    rowid_probe_t probe = {0};
+    json_t *match_cond = json_pack("{s:I, s:I, s:b, s:I}",
+        "from_rowid", (json_int_t)rowid,
+        "to_rowid", (json_int_t)rowid,
+        "only_md", 1,
+        "load_record_callback", (json_int_t)(uintptr_t)probe_record_callback
+    );
+    json_t *jn_extra = json_pack("{s:s, s:I}",
+        "topic_name", trq->topic_name,
+        "probe", (json_int_t)(uintptr_t)&probe
+    );
+    json_t *tr_list = tranger2_open_list(
         trq->tranger,
         trq->topic_name,
-        "",
-        __t__,
-        rowid
+        match_cond, // owned
+        jn_extra,   // owned
+        NULL,       // rt_id
+        FALSE,
+        NULL        // creator
     );
-
-    if(__user_flag__ & TRQ_MSG_PENDING) {
-        return 1;
-    } else {
-        return 0;
+    if(!tr_list) {
+        return -1;  // Error already logged
     }
+    tranger2_close_list(trq->tranger, tr_list);
+
+    if(!probe.read || probe.__t__ != __t__) {
+        return -1;  // the row was not read (logged by the list), or it is another record's
+    }
+    return (probe.user_flag & TRQ_MSG_PENDING)? 1 : 0;
 }
 
 /***************************************************************************

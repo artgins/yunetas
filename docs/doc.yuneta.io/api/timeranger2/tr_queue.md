@@ -202,7 +202,25 @@ int trq_check_pending_rowid(
 
 **Returns**
 
-Returns `-1` if the `rowid` does not exist, `1` if the message is pending, and `0` if it is not pending.
+Returns `-1` if the queue has no record with that `rowid` and that `__t__`, `1` if the message is pending, and `0` if it is not pending.
+
+The pair can come from outside: `C_QIOGATE` asks with the rowid and the time of
+the ack of a peer, when it holds no message with that rowid. So `-1` is an
+answer, given with no log, and the caller says what it means there. A rowid
+past the last of the queue is not asked to the disk, and the row of the rowid
+is read with its own time, which must be `__t__`. Up to 7.33.0 both went to
+`tranger2_read_user_flag()`, which takes a row that cannot be read, or has
+another time, for a damaged store (a critical with a stack for each ack made
+up), and the answer was `1`.
+
+```C
+int pending = trq_check_pending_rowid(trq, __t__, rowid);
+if(pending < 0) {
+    // not a message of this queue: an ack made up, or of a queue backed up since
+} else if(pending == 0) {
+    // acked before: nothing to do
+}
+```
 
 **Notes**
 
