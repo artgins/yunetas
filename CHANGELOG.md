@@ -735,6 +735,19 @@
   the message of the backend it runs on (the one `TLS_LIBRARY_NAME`
   prefers), as `test14` does. No change in `ytls`: both backends refuse
   the missing file the same way.
+- **External libraries, `configure-libs.sh` 1.34: openresty's tarball is in
+  the repository.** `extrae.sh` downloaded the release tarball of openresty
+  as its last step, with one `curl`: openresty.org answered 502 for a day
+  (2026-12-05) and the round stopped there, after every clone was done, on
+  every node that had to run it. The tarball is now kept as
+  `kernel/c/linux-ext-libs/sources/openresty-<tag>.tar.gz` and `extrae.sh`
+  takes it from there, checked against `SHA256_OPENRESTY` as before; it is
+  downloaded, into `sources/`, only when `sources/` has none of the tag (a
+  bump of `TAG_OPENRESTY`: the new tarball is committed with it and the old
+  one removed). The same tarball as 1.33, so the installed openresty comes
+  out the same and nothing needs a rebuild. **Every node that builds from
+  source runs `./extrae.sh && ./configure-libs.sh` again** (the scripts
+  changed).
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and

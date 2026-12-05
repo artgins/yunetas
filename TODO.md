@@ -417,9 +417,6 @@ application's gate (one application).
   and so are nginx and openresty; no `static-pie`. A patch for
   `configure-libs.sh` exists and was not applied: it bumps the ext-libs
   `VERSION`, so every node that builds from source runs the round again.
-- **`extrae.sh` downloads openresty with one `curl` and no retry.** A 502 of
-  openresty.org stops the round after every clone is done (2026-12-05), and
-  running it again clones everything again. A `--retry` bumps `VERSION` too.
 - **The release workflow does not check what it downloads against the pins**
   the ext-libs round now records (`COMMIT_<LIB>`, the hashed mbedtls lock
   files, `scripts/release_pins.sh`). Not touched in the audit, by decision.
@@ -1095,7 +1092,8 @@ nothing is merged, tagged or published.
   `perf_qiogate`, `perf_mqtt_churn`, and the cases `create_rowid`, `keys`
   and `list_filter_text`.
 - **Every node that builds from source runs the ext-libs round again**
-  (`VERSION` 1.33: each library at a recorded commit).
+  (`VERSION` 1.34: each library at a recorded commit, and openresty's
+  tarball taken from `sources/`).
 - **First start of the new `mqtt_broker` on a store:** one INFO, *"Sessions
   with no time of close (connected when the broker died): closed now"*; the
   sessions a broker up to 7.33.0 left with time 0 expire their Session

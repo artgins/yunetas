@@ -21,8 +21,12 @@ TAG_OPENRESTY="1.31.9.1"    # nginx 1.31.9 core (was 1.31.8.1 / nginx 1.31.8); w
 # openresty comes as its release tarball, not as a git clone: building from the
 # git tag runs util/mirror-tarballs, which fetches ~45 modules as tarballs from
 # github.com. The release tarball is the output of that same step, with the same
-# module versions. When bumping TAG_OPENRESTY, update its sha256 too:
-#   curl -sSL https://openresty.org/download/openresty-<tag>.tar.gz | sha256sum
+# module versions. The tarball is kept in sources/ (extrae.sh takes it from
+# there and checks it against SHA256_OPENRESTY). When bumping TAG_OPENRESTY,
+# save the new tarball, update its sha256 and remove the old one, all in the
+# same commit:
+#   curl -fsSL -o sources/openresty-<tag>.tar.gz https://openresty.org/download/openresty-<tag>.tar.gz
+#   sha256sum sources/openresty-<tag>.tar.gz
 SHA256_OPENRESTY="71d49935bdc186dafc1f4b0a8ba44dba1bf4abc8ca52d4621f2039ec8fdcc95f"
 TAG_NGINX="release-1.31.10" # CVE-2026-132779, ssl_early_data (was release-1.31.9); mainline branch
 

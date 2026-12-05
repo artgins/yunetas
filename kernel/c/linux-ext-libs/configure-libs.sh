@@ -378,7 +378,19 @@
 #       2026-09-03 gets its newer master. Every node that builds from source
 #       must run `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.33"
+#   version 1.34
+#       openresty's release tarball is kept in sources/, in the repository,
+#       and extrae.sh takes it from there: openresty.org answered 502 for a
+#       day (2026-12-05) and the round stopped at the download, after every
+#       clone was done. The tarball is checked against SHA256_OPENRESTY as
+#       before, whatever it comes from; extrae.sh downloads it, into
+#       sources/, only when sources/ has none of the tag (a bump of
+#       TAG_OPENRESTY not saved yet). The same tarball as 1.33 (same
+#       sha256): the installed openresty comes out the same, and nothing
+#       needs a rebuild for it. Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.34"
 
 
 source ./repos2clone.sh
