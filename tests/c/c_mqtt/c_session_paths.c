@@ -59,7 +59,7 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define BROKER_URL          "tcp://127.0.0.1:8031"
+#define BROKER_URL          "tcp://127.0.0.1:18143"
 #define BROKER_SERVICE      "mqtt_broker"
 #define TREEDB_SERVICE      "treedb_mqtt_broker"
 #define QUEUES_SERVICE      "tranger_queues"

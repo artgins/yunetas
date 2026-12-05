@@ -609,7 +609,7 @@ node"*). Its driver says *"TEST: stopped before its end"* if the yuno is
 stopped (the auto kill of the main) before its last check. About 1.5 s.
 
 `test_mqtt_session_paths` (`main_session_paths.c` + `c_session_paths.c`,
-port 8031, `timeout_payload` 1 s, the yuno ticking every 0.1 s) pins what a
+port 18143, `timeout_payload` 1 s, the yuno ticking every 0.1 s) pins what a
 client sees of the paths of a session that the performance round of 7.33
 changed, with four raw clients. `pp_a` (3.1.1, clean session) sends CONNECT,
 SUBSCRIBE and a PUBLISH in one write (all processed), a PUBLISH cut in two
