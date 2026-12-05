@@ -5,7 +5,7 @@ Tests what the commands `search` and `tail` of `C_LOGCENTER`
 its log file.
 
 The yuno has two services: `logcenter` (`C_LOGCENTER` on
-`udp://127.0.0.1:8041`, no summary by email, its log file
+`udp://127.0.0.1:24304`, no summary by email, its log file
 `/tmp/c_logcenter_search_tail/test/logs/logcenter.log`, removed at the start
 of each run) and the driver `C_TEST_SEARCH_TAIL`, the default one. From a
 plain UDP socket the driver sends records in the sender's format
