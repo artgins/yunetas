@@ -21,17 +21,21 @@
  *            3. disable-user alice: the second peer is dropped (it was not:
  *               the command answered "User disabled" and the peer stayed
  *               in session)
- *            4. max_sessions 2, three peers with one token: the first one
- *               is dropped, two sessions stay (none was dropped)
- *            5. max_sessions 1, two peers with one token: the first one is
- *               dropped; it closes; a third peer logs in: the second one is
- *               dropped (it was not: the close of the first had removed
- *               the entry of the second, and two sessions lived with a
- *               maximum of one)
+ *            4. max_sessions counts sessions of the IdP, not
+ *               connections: max_sessions 2, three peers with one token:
+ *               none is dropped (the agents that share a token, the tabs
+ *               of a browser); three tokens of three sessions of the IdP:
+ *               the oldest one is dropped
+ *            5. max_sessions 1, two peers with two sessions of the IdP: the
+ *               first one is dropped; it closes; a third peer logs in: the
+ *               second one is dropped (it was not: the close of the first
+ *               had removed the entry of the second, and two sessions lived
+ *               with a maximum of one)
  *            6. a token with no `sid` (an IdP that gives none), two peers:
- *               two sessions with an id; EV_REJECT_USER drops both; their
- *               close logs no error (it was ONE entry of key "", and
- *               "__session_id__ not found", an ERROR, at each close)
+ *               two sessions with an id, and an empty `sid`; EV_REJECT_USER
+ *               drops both; their close logs no error (it was ONE entry of
+ *               key "", and "__session_id__ not found", an ERROR, at each
+ *               close)
  *            7. delete-user of a user in session on two peers of one token:
  *               both dropped
  *          and no error is logged, and no memory is left.
@@ -68,7 +72,7 @@
 #define ALICE           "alice@example.com"
 #define ALICE_SID       "sid-of-the-idp-0451"
 #define BOB             "bob@example.com"
-#define MAX_TOKENS      4
+#define MAX_TOKENS      6
 
 /*
  *  The key of the test issuer (its jwks is in the config, the same `k`):
@@ -465,11 +469,29 @@ PRIVATE void run_checks(hgobj gobj)
     peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001");
     peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002");
     peer_c = open_peer(gobj, "peer-c", "10.1.2.3:40003");
+    warnings_before = s_warnings;
     check_int("4. alice from peer a: result", login(peer_a, token, NULL, 0), 0);
     check_int("4. alice from peer b: result", login(peer_b, token, NULL, 0), 0);
+    check_int("4. alice from peer c, the same token: result", login(peer_c, token, NULL, 0), 0);
+    check_int("4. one session of the IdP: peer a not dropped", drops_of(peer_a), 0);
+    check_int("4. one session of the IdP: peer b not dropped", drops_of(peer_b), 0);
+    check_int("4. one session of the IdP: no warning", s_warnings - warnings_before, 0);
+    check_int("4. three connections of alice", alice_sessions_count(gobj), 3);
+    close_peer(peer_a);
+    close_peer(peer_b);
+    close_peer(peer_c);
+    check_int("4. no session of alice left", alice_sessions_count(gobj), 0);
+
+    const char *token_2 = user_token(3, ALICE, "sid-of-the-idp-0452");
+    const char *token_3 = user_token(4, ALICE, "sid-of-the-idp-0453");
+    peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001");
+    peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002");
+    peer_c = open_peer(gobj, "peer-c", "10.1.2.3:40003");
+    check_int("4. alice from peer a, session 1 of the IdP: result", login(peer_a, token, NULL, 0), 0);
+    check_int("4. alice from peer b, session 2 of the IdP: result", login(peer_b, token_2, NULL, 0), 0);
     warnings_before = s_warnings;
-    check_int("4. alice from peer c: result", login(peer_c, token, NULL, 0), 0);
-    check_int("4. peer a, the oldest, dropped", drops_of(peer_a), 1);
+    check_int("4. alice from peer c, session 3 of the IdP: result", login(peer_c, token_3, NULL, 0), 0);
+    check_int("4. peer a, the oldest session, dropped", drops_of(peer_a), 1);
     check_int("4. peer b not dropped", drops_of(peer_b), 0);
     check_int("4. one warning (the drop)", s_warnings - warnings_before, 1);
     check_int("4. two sessions of alice", alice_sessions_count(gobj), 2);
@@ -493,12 +515,14 @@ PRIVATE void run_checks(hgobj gobj)
     peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002");
     peer_c = open_peer(gobj, "peer-c", "10.1.2.3:40003");
     check_int("5. alice from peer a: result", login(peer_a, token, NULL, 0), 0);
-    check_int("5. alice from peer b: result", login(peer_b, token, NULL, 0), 0);
+    check_int("5. alice from peer b, another session of the IdP: result",
+        login(peer_b, token_2, NULL, 0), 0);
     check_int("5. peer a dropped", drops_of(peer_a), 1);
     close_peer(peer_a);
     check_int("5. peer b keeps its session after the close of peer a",
         has_session_of(gobj, peer_b), 1);
-    check_int("5. alice from peer c: result", login(peer_c, token, NULL, 0), 0);
+    check_int("5. alice from peer c, a third session of the IdP: result",
+        login(peer_c, token_3, NULL, 0), 0);
     check_int("5. peer b dropped", drops_of(peer_b), 1);
     check_int("5. one session of alice", alice_sessions_count(gobj), 1);
     close_peer(peer_b);
@@ -517,8 +541,8 @@ PRIVATE void run_checks(hgobj gobj)
     check_int("6. alice from peer a, a token with no sid: result",
         login(peer_a, token_no_sid, id_a, sizeof(id_a)), 0);
     check_int("6. its session has an id", empty_string(id_a)? 0 : 1, 1);
-    check_int("6. its session has no sid",
-        kw_has_key(kw_get_dict(gobj, s_login_kw, "session", 0, 0), "sid")? 1 : 0, 0);
+    check_str("6. its session has an empty sid",
+        kw_get_str(gobj, s_login_kw, "session`sid", "(none)", 0), "");
     check_int("6. alice from peer b, the same token: result",
         login(peer_b, token_no_sid, id_b, sizeof(id_b)), 0);
     check_int("6. two sessions of alice", alice_sessions_count(gobj), 2);

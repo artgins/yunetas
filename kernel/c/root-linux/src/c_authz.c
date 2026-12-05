@@ -202,6 +202,17 @@ PRIVATE void password_login_failed(
     const char *sockname
 );
 PRIVATE void password_login_passed(hgobj gobj, const char *key);
+PRIVATE const char *idp_session_of(json_t *session);
+PRIVATE void drop_oldest_idp_sessions(
+    hgobj gobj,
+    json_t *sessions,
+    json_int_t max_sessions,
+    const char *new_idp_session,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+);
 PRIVATE int check_password(
     hgobj gobj,
     const char *username,
@@ -1533,8 +1544,9 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
      *  `sid`: two tabs, a reconnection or a copied token are several
      *  connections of one session of the IdP. Up to 7.33.0 the `sid` WAS
      *  the id, so those connections shared one entry: the close of any of
-     *  them removed it, and max_sessions, disable-user, delete-user and
-     *  EV_REJECT_USER, which walk `__sessions`, did not reach the others.
+     *  them removed it, and disable-user, delete-user and EV_REJECT_USER,
+     *  which walk `__sessions`, did not reach the others. max_sessions
+     *  still counts sessions of the IdP (drop_oldest_idp_sessions()).
      */
     char uuid[60];
     create_random_uuid(uuid, sizeof(uuid));  // Error already logged
@@ -1597,32 +1609,16 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
     }
 
     if(max_sessions > 0) {
-        json_object_foreach_safe(sessions, n, k, session) {
-            if(json_object_size(sessions) < max_sessions) {
-                break;
-            }
-            /*-------------------------------*
-             *  Check max sessions allowed
-             *  Drop the old sessions
-             *-------------------------------*/
-            hgobj prev_channel_gobj = (hgobj)(uintptr_t)kw_get_int(
-                gobj, session, "channel_gobj", 0, KW_REQUIRED
-            );
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_AUTH,
-                "msg",          "%s", "Drop session, max sessions reached",
-                "max_sessions", "%d", max_sessions,
-                "username",     "%s", username,
-                "service",      "%s", dst_service,
-                "peername",     "%s", peername,
-                "sockname",     "%s", sockname,
-                "session",      "%j", session,
-                NULL
-            );
-            gobj_send_event(prev_channel_gobj, EV_DROP, 0, gobj);
-            json_object_del(sessions, k);
-        }
+        drop_oldest_idp_sessions(
+            gobj,
+            sessions,
+            max_sessions,
+            jwt_payload? idp_sid : session_id,
+            username,
+            dst_service,
+            peername,
+            sockname
+        );
     }
 
     /*----------------------------------------------------------------------*
@@ -1642,7 +1638,7 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
         "id", session_id,
         "channel_gobj", (json_int_t)(uintptr_t)src
     );
-    if(!empty_string(idp_sid)) {
+    if(jwt_payload) {
         json_object_set_new(session, "sid", json_string(idp_sid));
     }
     json_object_set(sessions, session_id, session);
@@ -4518,6 +4514,111 @@ PRIVATE void password_login_passed(hgobj gobj, const char *key)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_object_del(priv->password_failures, key);
+}
+
+/***************************************************************************
+ *  The session of the IdP of an entry of `__sessions`: the `sid` of its
+ *  token ("" for a token that names none), or, for a login by password,
+ *  the id of the entry itself (a session of its own)
+ ***************************************************************************/
+PRIVATE const char *idp_session_of(json_t *session)
+{
+    json_t *jn_sid = json_object_get(session, "sid");
+    if(json_is_string(jn_sid)) {
+        return json_string_value(jn_sid);
+    }
+    return kw_get_str(0, session, "id", "", 0);
+}
+
+/***************************************************************************
+ *  max_sessions counts sessions of the IdP, not connections: the
+ *  connections of one token (the tabs of a browser, the agents that share
+ *  a token) are one session, as up to 7.33.0, when the `sid` was the key of
+ *  the entry. While the user has max_sessions or more sessions of the IdP
+ *  other than the one of the new login, the oldest one goes, with every
+ *  connection it holds.
+ ***************************************************************************/
+PRIVATE void drop_oldest_idp_sessions(
+    hgobj gobj,
+    json_t *sessions,
+    json_int_t max_sessions,
+    const char *new_idp_session,
+    const char *username,
+    const char *dst_service,
+    const char *peername,
+    const char *sockname
+) {
+    const char *k;
+    json_t *session;
+
+    json_t *idp_sessions = json_object();
+    json_object_foreach(sessions, k, session) {
+        json_object_set_new(idp_sessions, idp_session_of(session), json_true());
+    }
+    json_object_del(idp_sessions, new_idp_session);
+
+    while((json_int_t)json_object_size(idp_sessions) >= max_sessions) {
+        /*
+         *  The first entry is the oldest one
+         */
+        json_t *jn_oldest = NULL;
+        json_object_foreach(sessions, k, session) {
+            const char *idp_session = idp_session_of(session);
+            if(strcmp(idp_session, new_idp_session) != 0) {
+                jn_oldest = json_string(idp_session);
+                break;
+            }
+        }
+        if(!jn_oldest) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "No session to drop, while counted",
+                "username",     "%s", username,
+                NULL
+            );
+            break;
+        }
+        const char *oldest = json_string_value(jn_oldest);
+
+        json_t *keys = json_array();
+        json_object_foreach(sessions, k, session) {
+            if(strcmp(idp_session_of(session), oldest) == 0) {
+                json_array_append_new(keys, json_string(k));
+            }
+        }
+
+        size_t idx;
+        json_t *jn_key;
+        json_array_foreach(keys, idx, jn_key) {
+            const char *key = json_string_value(jn_key);
+            session = json_object_get(sessions, key);
+            hgobj prev_channel_gobj = (hgobj)(uintptr_t)kw_get_int(
+                gobj, session, "channel_gobj", 0, KW_REQUIRED
+            );
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "Drop session, max sessions reached",
+                "max_sessions", "%d", (int)max_sessions,
+                "username",     "%s", username,
+                "service",      "%s", dst_service,
+                "peername",     "%s", peername,
+                "sockname",     "%s", sockname,
+                "session",      "%j", session,
+                NULL
+            );
+            json_object_del(sessions, key);
+            if(prev_channel_gobj) {
+                gobj_send_event(prev_channel_gobj, EV_DROP, 0, gobj);
+            }
+        }
+        JSON_DECREF(keys)
+
+        json_object_del(idp_sessions, oldest);
+        JSON_DECREF(jn_oldest)
+    }
+    JSON_DECREF(idp_sessions)
 }
 
 /***************************************************************************
