@@ -420,6 +420,36 @@ progress for ever, the event and its gbuffer leaked, the connection stayed
 up with every later write stuck behind it, and a stop waited in
 `ST_WAIT_STOPPED` for ever. `tests/c/c_tcp` (`test_tcp_test5`).
 
+### A read or an accept that does not start
+
+The same `-1` of `yev_start_event()` for a read means that nothing more
+will come from the peer, not even the end of the connection: the host would
+hold a connection that is deaf for ever. `C_TCP` drops it, with ONE ERROR,
+*"Cannot start the read: the connection is dropped"* (`disconnect_cause`
+*"Cannot start the read"*), in the three places a read starts:
+
+- at a connection: nobody was told of it, so there is no `EV_CONNECTED` and
+  no `EV_DISCONNECTED`. A client connects again after
+  `timeout_between_connections`, a clisrv waits for the next connection;
+- after a read, and when the host resumes the reading it paused
+  (`rx_paused`): `EV_DISCONNECTED`, as after any drop.
+
+```C
+// a read that does not start, as the log says it:
+// ERROR "Cannot start event: ..." or "No memory to keep a submission: event NOT started" (yev_loop, the cause),
+// ERROR "Cannot start the read: the connection is dropped", then EV_DISCONNECTED
+```
+
+The accept of a clisrv of the new method that does not start, at its start
+or at the end of a connection, is an accept that failed (see *An accept
+that fails*): its `C_TCP_S` says it (*"Accept failed: not accepting, trying
+again"*, `errno` 12) and starts it again from 1 s.
+
+Up to 7.33.0 these `-1` were ignored: the connection stayed up and read
+nothing, and the channel of the clisrv never accepted again.
+`tests/c/c_tcp_start_fails` makes each of them fail, with the new method of
+`C_TCP_S` and with `child_tree_filter`.
+
 ### One write in flight
 
 A connection never has more than one write in flight, TLS included. io_uring

@@ -132,6 +132,7 @@ Inspect the effective config at runtime with
 | `to` | *(required)* | Recipient(s) of the summary e-mail (`,`/`;` separated) |
 | `subject` | `Log Center Summary` | Summary e-mail subject |
 | `log_filename` | `W.log` | Rotatory file name (mask `DD/MM/CCYY-W-ZZZ`) |
+| `rpermission` | `0` | Mode of the log file, set in the config only. `0`: `0660`, the `rpermission` of the environment without the bits of the other users. Another mode as a decimal number: `436` is `0664`. See [The mode of the log file](#logcenter-file-mode) |
 | `max_rotatoryfile_size` | `600` | Max log file size (MB) before rotating |
 | `rotatory_bf_size` | `10` | Rotatory write buffer (MB) |
 | `min_free_disk` | `20` | Stop writing / warn below this % free disk |
@@ -143,6 +144,30 @@ Inspect the effective config at runtime with
 | `queue_restart_limit` | `0` | Only restart if reported `queue_size` ≥ this (cmd enforces ≥ 10000) |
 | `timeout_restart_yuneta` | `3600` | Min seconds between restarts (must be ≥ 3600) |
 | `timeout` | `1000` | Monitor tick (ms) |
+
+(logcenter-file-mode)=
+### The mode of the log file
+
+The file holds the records of every yuno of the node (peers, users,
+commands, the kw of the events a yuno traces), so it is made for the user
+and the group of the yuno: mode `0660`, as the log files of each yuno. A
+file that is already there with a wider mode is narrowed when logcenter
+opens it (at its play, and at each new file); no bit is ever added. Up to
+7.33.0 it was `0664`: every account of the machine read it.
+
+An account that is not in group `yuneta` and reads the file (a log shipper
+of its own) no longer does: add it to the group, or give logcenter another
+mode in its config, a decimal number (json has no octal):
+
+```json
+"global": {
+    "Logcenter.rpermission": 436
+}
+```
+
+`436` is `0664`, `416` is `0640`. The `logs` directory keeps the
+`xpermission` of the environment (`02775`). `search` and `tail` are not
+affected: logcenter reads its own file.
 
 ## Commands
 

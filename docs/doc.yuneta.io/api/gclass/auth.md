@@ -46,7 +46,7 @@ user 'pepe@example.com' (see the log)`: `create-user`, `update-user` and
 the last ERROR of anybody. The test walks C_AUTHZ's command table
 (`tests/c/command_delete_user`, case 11).
 
-**The `hashIterations` of a password are 1 to 2147483647**, and 0 is the
+**The `hashIterations` of a password are 1 to 2000000**, and 0 is the
 default (the attribute `hashIterations`, 27500). `create-user`,
 `update-user` and `set-user-pwd` refuse another number, and so does a login
 against a stored credential that holds one:
@@ -61,6 +61,25 @@ password he had. Up to 7.33.0 the OpenSSL build answered `0` and saved a
 hash nobody could match (the failure of the PBKDF2 was overwritten), the
 mbedTLS build ran 4294967295 rounds, and a number over 2147483647 was cut
 (4294967297 gave a hash of ONE round). `tests/c/authz_login`, case 17.
+
+The maximum is there because the rounds run inside the loop of the yuno,
+which does nothing else meanwhile (about 0.4 s per million rounds of sha512
+on a desktop core): 2000000 is above what is recommended for any digest
+(OWASP: 210000 for sha512, 600000 for sha256, 1300000 for sha1). Up to
+7.33.0 the maximum was 2147483647: a credential stored with it (by
+`set-user-pwd`, or written in `treedb_authzs`) kept the yuno busy for
+minutes at each login of that user.
+
+```text
+ycommand> command-yuno id=<id> service=authz command=set-user-pwd username=pepe@example.com password=... hashIterations=600000
+0: ...
+ycommand> command-yuno id=<id> service=authz command=set-user-pwd username=pepe@example.com password=... hashIterations=2000001
+-1: <role^name>: cannot hash the password of user 'pepe@example.com' (see the log)
+```
+
+A credential imported with more than 2000000 rounds no longer logs in
+(ERROR *"PBKDF2 iterations out of range"*, with `iterations` and `max`):
+set the password again. `tests/c/authz_login`, case 18.
 
 **`master` is configuration, default `false`, never set by the service.** With
 an empty `tranger_path` the path is built from `authz_service` (or the yuno

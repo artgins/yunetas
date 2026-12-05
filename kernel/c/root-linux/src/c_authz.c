@@ -324,7 +324,7 @@ SDATAPM (DTP_STRING,    "role",         0,      0,          "ROLE format: roles^
 SDATAPM (DTP_BOOLEAN,   "disabled",     0,      0,          "Disabled"),
 
 SDATAPM (DTP_STRING,    "password",     SDF_SECRET, 0,      "Password"),
-SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password"),
+SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password. 1 to 2000000: another number is refused"),
 SDATAPM (DTP_STRING,    "algorithm",    0,      "sha256",   "Default To build a password"),
 SDATA_END()
 };
@@ -350,7 +350,7 @@ PRIVATE sdata_desc_t pm_set_passw[] = {
 /*-PM----type-----------name------------flag----default-----description---------- */
 SDATAPM (DTP_STRING,    "username",     0,      0,          "Username"),
 SDATAPM (DTP_STRING,    "password",     SDF_SECRET, 0,      "Password"),
-SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password"),
+SDATAPM (DTP_INTEGER,   "hashIterations",0,     "27500",    "Default To build a password. 1 to 2000000: another number is refused"),
 SDATAPM (DTP_STRING,    "algorithm",    0,      "sha256",   "Default To build a password"),
 SDATA_END()
 };
@@ -511,7 +511,7 @@ SDATA (DTP_LIST,    "token_age_exempt_users",SDF_RD,        "[]",   "Users (the 
 SDATA (DTP_JSON,    "initial_load",         SDF_RD,         "{}",       "Initial data for treedb"),
 SDATA (DTP_BOOLEAN, "with_link_events", SDF_RD,     "1",        "Copied to the C_NODE of treedb_authzs: a link/unlink publishes EV_TREEDB_NODE_LINKED/UNLINKED, 0 the parent's EV_TREEDB_NODE_UPDATED (what the v1 SPAs read). Set in the config only"),
 
-SDATA (DTP_INTEGER, "hashIterations",   0,          "27500",    "Default To build a password"),
+SDATA (DTP_INTEGER, "hashIterations",   0,          "27500",    "Default To build a password. 1 to 2000000: with another number no password can be set"),
 SDATA (DTP_STRING,  "algorithm",        0,          "sha256",   "Default To build a password"),
 
 /*  Role linked to a user created from EV_IDP_USER_CREATED when the event
@@ -3898,7 +3898,7 @@ PRIVATE int gen_salt(hgobj gobj, uint8_t *salt, size_t salt_len)
  *  password    : NUL-terminated string
  *  salt        : salt bytes
  *  salt_len    : length of salt
- *  iterations  : cost factor, 1 to INT_MAX (what both backends take)
+ *  iterations  : cost factor, 1 to PBKDF2_MAX_ITERATIONS
  *  digest_name : e.g. "sha256", "sha3-512", "sm3"
  *  out_key     : output buffer
  *  out_len     : its size, the digest's at least
@@ -3909,7 +3909,19 @@ PRIVATE int gen_salt(hgobj gobj, uint8_t *salt, size_t salt_len)
  *  took what their buffer held (the stack) for the key. `iterations` was an
  *  unsigned int: a -1 was 4294967295, refused by OpenSSL (that failure) and
  *  run by mbedTLS, inside the loop of the yuno.
+ *
+ *  The rounds run inside the loop of the yuno, which does nothing else
+ *  meanwhile: about 0.4 s per million with sha512 on a desktop core. So
+ *  the count is bounded here, where a hash is made (create-user,
+ *  update-user, set-user-pwd) and where one is checked (a login against a
+ *  stored credential, whoever wrote it): PBKDF2_MAX_ITERATIONS is above
+ *  every published recommendation (OWASP 2023: 210000 for sha512, 600000
+ *  for sha256, 1300000 for sha1) and under one second of work. Up to 7.33.0
+ *  the bound was INT_MAX: one login against a credential holding it kept
+ *  the yuno busy for a quarter of an hour.
  ***************************************************************************/
+#define PBKDF2_MAX_ITERATIONS   2000000
+
 PRIVATE int pbkdf2_any(
     hgobj gobj,
     const char *password,
@@ -3922,12 +3934,13 @@ PRIVATE int pbkdf2_any(
 ) {
     int ret = 0;
 
-    if(iterations < 1 || iterations > INT_MAX) {
+    if(iterations < 1 || iterations > PBKDF2_MAX_ITERATIONS) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
             "msg",          "%s", "PBKDF2 iterations out of range",
             "iterations",   "%" JSON_INTEGER_FORMAT, iterations,
+            "max",          "%d", PBKDF2_MAX_ITERATIONS,
             "digest",       "%s", digest_name,
             NULL
         );

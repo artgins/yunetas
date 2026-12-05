@@ -183,6 +183,17 @@
     published: the hosts above see nothing, as they see nothing of an
     accept that waits. Up to 7.33.0 the failure was only traced, and
     nothing started the accept again: the channel never accepted again.
+
+    A read or an accept that does not start. yev_start_event() answers -1
+    when it submitted nothing (no memory to keep the submission, no buffer
+    to read into), with its own ERROR. As for a write (start_write_event()),
+    a read that does not start drops the connection (start_read_event(),
+    and set_connected() for the first read of a connection, of which
+    nobody was told yet): it would never complete, and nothing more would
+    come from the peer, not even its end. An accept of a clisrv that does
+    not start, at its start or at the end of a connection, is an accept
+    that failed: its server is told (start_accept_event()). Up to 7.33.0
+    these -1 were ignored.
  */
 
 /***************************************************************
@@ -218,6 +229,8 @@ PRIVATE void resume_reading(hgobj gobj);
 PRIVATE void say_suppressed_handshakes(hgobj gobj);
 PRIVATE int start_pending_writes(hgobj gobj);
 PRIVATE int start_write_event(hgobj gobj, yev_event_h yev_write_event);
+PRIVATE int start_read_event(hgobj gobj);
+PRIVATE void start_accept_event(hgobj gobj);
 PRIVATE void release_the_write(hgobj gobj, yev_event_h yev_write_event);
 PRIVATE void take_the_message_to_write(hgobj gobj, gbuffer_t *gbuf);
 PRIVATE void release_the_message_written(hgobj gobj);
@@ -526,7 +539,6 @@ PRIVATE int mt_start(hgobj gobj)
                     gobj
                 );
                 if(priv->yev_accept) {
-                    yev_start_event(priv->yev_accept);
                     /*
                      *  Waiting for its accept, as set_disconnected() leaves
                      *  it. Up to 7.25.20 a start after a stop stayed in
@@ -536,6 +548,7 @@ PRIVATE int mt_start(hgobj gobj)
                      *  of its C_TCP_S bound.
                      */
                     gobj_change_state(gobj, ST_DISCONNECTED);
+                    start_accept_event(gobj);
                 }
 
             } else {
@@ -893,7 +906,7 @@ PRIVATE void resume_reading(hgobj gobj)
     if(priv->yev_reading && yev_event_is_idle(priv->yev_reading) &&
             gobj_in_this_state(gobj, ST_CONNECTED)) {
         gbuffer_clear(yev_get_gbuf(priv->yev_reading));
-        yev_start_event(priv->yev_reading); // on failure: logged by yev_loop
+        start_read_event(gobj);     // on failure the connection is dropped
     }
 }
 
@@ -997,7 +1010,32 @@ PRIVATE void set_connected(hgobj gobj, int fd)
         }
 
         priv->rx_held = FALSE;
-        yev_start_event(priv->yev_reading);
+    }
+
+    /*
+     *  A connection whose read does not start ends here, before anybody is
+     *  told of it (no EV_CONNECTED, so no EV_DISCONNECTED), as one whose
+     *  TLS filter cannot be made: a client connects again at its time, a
+     *  clisrv waits for the next connection. ST_WAIT_CONNECTED, where a
+     *  client already is, is not yet connected for its host: from it the
+     *  stop ends through set_disconnected(), which a clisrv waiting in
+     *  ST_DISCONNECTED would not reach. Up to 7.33.0 the -1 was ignored:
+     *  the host was told of a connection that never read.
+     */
+    if(!priv->yev_reading || yev_start_event(priv->yev_reading) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot start the read: the connection is dropped",
+            "url",          "%s", gobj_read_str_attr(gobj, "url"),
+            "remote-addr",  "%s", gobj_read_str_attr(gobj, "peername"),
+            "local-addr",   "%s", gobj_read_str_attr(gobj, "sockname"),
+            NULL
+        );
+        gobj_change_state(gobj, ST_WAIT_CONNECTED);
+        set_disconnect_cause(gobj, "Cannot start the read");
+        try_to_stop_yevents(gobj);
+        return;     // the connection is over, and the gobj may be gone
     }
 
     /*---------------------------*
@@ -1347,7 +1385,7 @@ PRIVATE void set_disconnected(hgobj gobj)
                  *  New method
                  */
                 gobj_change_state(gobj, ST_DISCONNECTED);
-                yev_start_event(priv->yev_accept);
+                start_accept_event(gobj);
 
             } else {
                 /*
@@ -1487,6 +1525,59 @@ PRIVATE int start_write_event(hgobj gobj, yev_event_h yev_write_event)
         priv->max_tx_in_progress = priv->tx_in_progress;
     }
     return 0;
+}
+
+/***************************************************************************
+ *  Start the read of the connection. A read that does not start (no memory
+ *  to keep its submission, no buffer to read into: logged by
+ *  yev_start_event) will never complete: nothing more would come from the
+ *  peer, not even the end of the connection, and the host would hold a
+ *  connection that is deaf for ever. So the connection is dropped, as for
+ *  a write that does not start: ONE error, and the end every other drop
+ *  has (EV_DISCONNECTED if the host was told of the connection, a client
+ *  connects again, a clisrv accepts again, a stop publishes EV_STOPPED).
+ *  Up to 7.33.0 the -1 was ignored in the three places a read starts.
+ *
+ *  -1: the connection is over, and its host may have destroyed the gobj
+ *  (a volatile clisrv): nothing of it is touched after this.
+ ***************************************************************************/
+PRIVATE int start_read_event(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(yev_start_event(priv->yev_reading) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot start the read: the connection is dropped",
+            "url",          "%s", gobj_read_str_attr(gobj, "url"),
+            "remote-addr",  "%s", gobj_read_str_attr(gobj, "peername"),
+            "local-addr",   "%s", gobj_read_str_attr(gobj, "sockname"),
+            NULL
+        );
+        set_disconnect_cause(gobj, "Cannot start the read");
+        try_to_stop_yevents(gobj);
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Start the accept of a running clisrv of the new method, in
+ *  ST_DISCONNECTED: at its start and at the end of each connection. One
+ *  that does not start (no memory to keep its submission: logged by
+ *  yev_start_event) is an accept that failed by itself: its server is
+ *  told, which says it and starts it again later (ac_accept_again()). Up
+ *  to 7.33.0 the -1 was ignored: the clisrv waited for a connection with
+ *  no accept, and its channel never accepted again.
+ ***************************************************************************/
+PRIVATE void start_accept_event(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(yev_start_event(priv->yev_accept) < 0) {
+        tell_accept_failed(gobj, ENOMEM);
+    }
 }
 
 /***************************************************************************
@@ -2432,7 +2523,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                         if(priv->rx_paused && gobj_in_this_state(gobj, ST_CONNECTED)) {
                             priv->rx_held = TRUE;
                         } else {
-                            yev_start_event(yev_event);
+                            start_read_event(gobj); // on failure the connection is dropped, the gobj may be gone
                         }
                     }
 
@@ -3146,8 +3237,12 @@ PRIVATE int ac_accept_again(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 
     if(priv->yev_accept && gobj_is_running(gobj)) {
         priv->tell_accept = TRUE;
-        if(yev_event_is_stopped(priv->yev_accept)) {
-            if(yev_start_event(priv->yev_accept) < 0 || yev_event_is_stopped(priv->yev_accept)) {
+        /*
+         *  Stopped: it failed, or its start after a connection did not
+         *  start. Idle: the start of a new one did not start (mt_start).
+         */
+        if(yev_event_is_stopped(priv->yev_accept) || yev_event_is_idle(priv->yev_accept)) {
+            if(yev_start_event(priv->yev_accept) < 0 || !yev_event_is_running(priv->yev_accept)) {
                 ret = -1;   // Error already logged, or the ERROR of the server stands
             }
         }

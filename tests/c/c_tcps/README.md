@@ -99,8 +99,10 @@ ctest -R '^c_tcps/' --output-on-failure --test-dir build
 
 `test9` gives a TLS client a `ssl_trusted_certificate` that does not exist
 (`ssl_verify_mode: required`, no server). Its ytls is built when it connects:
-one ERROR (*"SSL_CTX_load_verify_locations() FAILED"*), the connection is
-refused, and the yuno goes on. After 1000 ms, before the next attempt, the test
+one ERROR (*"SSL_CTX_load_verify_locations() FAILED"* on OpenSSL,
+*"mbedtls_x509_crt_parse_file() FAILED for trusted cert"* in a build with
+mbedTLS alone: the test expects the one of the backend it runs on), the
+connection is refused, and the yuno goes on. After 1000 ms, before the next attempt, the test
 ends. Up to 7.30.3 the OpenSSL backend exited the yuno there with code 0 (the
 exit that a server unable to load its certificate at its first start took up
 to 7.30.17, see `test14`), while the mbedTLS backend only refused the

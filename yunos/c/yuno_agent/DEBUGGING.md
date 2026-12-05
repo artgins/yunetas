@@ -554,6 +554,10 @@ The `logs` directory keeps the `xpermission` of the environment (`02775`),
 and the handler's `rpermission` only narrows a file that is already there,
 it never widens it (`chmod` the old files by hand).
 
+The global file of the `logcenter` yuno, which copies the records of every
+yuno of the node, follows the same rule: `0660`, and its own attribute says
+another mode (`"Logcenter.rpermission": 436` in its `global`).
+
 To add or remove handlers at run time, use the `add-log-handler` and
 `del-log-handler` commands of [`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_yuno.c).
 
