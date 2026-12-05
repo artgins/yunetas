@@ -1516,12 +1516,14 @@ PRIVATE int do_test(void)
      *  timeranger2 keeps the files of every key open, as a yuno does, and a
      *  yuno raises its limit of open files at start up: so does the test.
      *  Where even the hard limit is short, the overflow cannot be reached.
+     *  (raise_open_files_limit() lowers first a hard limit above fs.nr_open,
+     *  with which Linux refuses every setrlimit(): the raise was then
+     *  refused and its answer not looked at.)
      */
-    struct rlimit rl;
-    if(getrlimit(RLIMIT_NOFILE, &rl) == 0) {
-        rl.rlim_cur = rl.rlim_max;
-        setrlimit(RLIMIT_NOFILE, &rl);
+    if(raise_open_files_limit() < 0) {
+        return -1;  // Error already printed
     }
+    struct rlimit rl;
     if(getrlimit(RLIMIT_NOFILE, &rl) != 0 ||
             rl.rlim_cur < (rlim_t)n_keys * FDS_PER_KEY) {
         printf("     SKIPPED: %d keys need ~%d open files, the limit is %lu\n",
