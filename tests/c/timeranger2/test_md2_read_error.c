@@ -235,6 +235,7 @@ PRIVATE int test_fault(const char *case_name, fault_t fault_, const char *msg, c
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

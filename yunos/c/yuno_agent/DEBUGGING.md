@@ -561,10 +561,10 @@ another mode (`"Logcenter.rpermission": 436` in its `global`).
 To add or remove handlers at run time, use the `add-log-handler` and
 `del-log-handler` commands of [`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_yuno.c).
 
-Only the `udp` type can be added. `bf_size` (the longest record, in bytes; 0
-is the default, 256 KB; the limit is 64 MB), `udp_frame_size` (the largest
-datagram; 0 is the default, 1500; the limit is 65507), `output_format` and
-`bindip` are optional:
+Only the `udp` type can be added. `bf_size` (the longest record, in bytes: 0
+is the default, 256 KB, and the limit is 64 MB), `udp_frame_size` (the
+largest datagram: 0 is the default, 1500, and the limit is 65507),
+`output_format` and `bindip` are optional:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=__yuno__ command=add-log-handler name=to_lab type=udp url=udp://10.0.0.7:1992 bf_size=65536 udp_frame_size=1400'

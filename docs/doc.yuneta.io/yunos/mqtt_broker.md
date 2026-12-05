@@ -325,10 +325,10 @@ Per-connection limits live on `C_PROT_MQTT2` and apply to each client:
 | `max_inflight_messages` | `20` | Outgoing QoS 1/2 in flight (1 = strict in-order, 0 = no maximum of the broker's own: the client's Receive Maximum still applies) |
 | `max_inflight_bytes` | `0` | Byte cap on in-flight messages (0 = no limit) |
 | `max_queued_messages` | `0` | QoS 1 and 2 messages that wait for a client above the ones in flight. `0`, the default: no maximum, the queue is not bounded. With a maximum, one more is dropped (see [below](#mqtt-broker-queue-limits)) |
-| `max_queued_bytes` | `0` | Bytes those waiting messages may take in the store, the size of their records (0 = no limit). The first of the two limits reached drops |
+| `max_queued_bytes` | `0` | Bytes those waiting messages can take in the store, the size of their records (0 = no limit). The first of the two limits reached drops |
 | `message_size_limit` | `0` | Max publish payload accepted (0 = MQTT max) |
 | `max_packet_size` | `0` | Max MQTT packet (v5 advertises it, 0 = no limit) |
-| `max_qos0_unwritten_bytes` | `0` | Memory that may wait in the send queue of a client (`cur_tx_bytes` of its `C_TCP`, plus about 300 bytes per packet) before the QoS 0 messages to it are dropped, with one WARNING and the count in `msgs_dropped_qos0`. `0`, the default: no limit, a subscriber that does not read its socket grows the broker with every QoS 0 message of its filters. Megabytes: `4000000`. See [a subscriber that does not read](#mqtt-qos0-not-read). |
+| `max_qos0_unwritten_bytes` | `0` | Memory that can wait in the send queue of a client (`cur_tx_bytes` of its `C_TCP`, plus about 300 bytes per packet) before the QoS 0 messages to it are dropped, with one WARNING and the count in `msgs_dropped_qos0`. `0`, the default: no limit, a subscriber that does not read its socket grows the broker with every QoS 0 message of its filters. Megabytes: `4000000`. See [a subscriber that does not read](#mqtt-qos0-not-read). |
 | `max_unwritten_bytes` | `100000` | Memory that the answers to a client (PINGRESP, PUBACK, SUBACK...) can hold in its send queue (`cur_tx_queue` of its `C_TCP`) before its reading is paused until they are written (backpressure): a client that reads is slowed, never dropped, however much it pipelines (1000 QoS 1 in one write, as a client with no in-flight window sends). One that takes nothing during `timeout_close` is dropped with the WARNING *"Mqtt: the peer does not read its answers, connection dropped"*. 0 = no limit. The messages the broker forwards to a subscriber are not answers: they do not count (see the [MQTT page](../modules/mqtt.md)) |
 
 `max_inflight_messages` also bounds the INCOMING QoS 2 messages that wait for
@@ -365,7 +365,7 @@ connection, has its messages kept for it. **By default (both 0) there is no
 limit**: every message is kept, on disk and, while it is connected, in memory
 (376 and 176 bytes for a message of 100: 10000 of them are 3.8 MB and 1.9
 MB), for as long as the session lives, and an MQTT 3.1.1 session does not
-expire. A broker open to clients it does not control should set a limit, in
+expire. Set a limit on a broker open to clients that you do not control, in
 the `kw` of the `C_PROT_MQTT2` of its input gate:
 
 ```json
@@ -384,10 +384,10 @@ the `kw` of the `C_PROT_MQTT2` of its input gate:
 With a limit, as in mosquitto, a message for a subscriber:
 
 1. goes in flight while there is room: `max_inflight_messages` (20), or the
-   Receive Maximum of the client when it is lower;
+   Receive Maximum of the client when it is lower.
 2. else waits QUEUED, while fewer than `max_queued_messages` wait and they
    take less than `max_queued_bytes` in the store (a limit of 0 is not
-   asked);
+   asked).
 3. else is DROPPED: it takes no record and no packet id.
 
 A session with no connection has nothing in flight: the two limits bound

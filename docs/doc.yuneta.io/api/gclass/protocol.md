@@ -502,7 +502,7 @@ each announced the max block reserved it each with a few bytes sent.
 `max_payload_size` is of ONE frame. A message that comes in several frames
 (fragmented) is put together in one gbuffer, so its maximum is what a
 gbuffer holds: the max block of the yuno less one byte (16 MB by default),
-whatever `max_payload_size` is. The frame that would pass it is refused
+whatever `max_payload_size` is. A frame that takes the message past it is refused
 before it is added: ONE warning (*"Websocket fragmented message bigger than
 the max message, connection closed"*, with `message_length`, `frame_length`
 and `max_message`), the frames kept are dropped, and the connection is
@@ -519,7 +519,7 @@ message below that: the max block is the yuno's, the argument of
 Every frame that comes in one read is decoded in one loop, at a constant
 depth of the stack. Up to 7.33.0 each frame with payload cost two nested
 `gobj_send_event()`, so a read full of small frames (a TLS record of 16 KB
-holds 5461 frames of 3 bytes) took megabytes of the stack; the `machine`
+holds 5461 frames of 3 bytes) took megabytes of the stack. The `machine`
 trace showed an `EV_RX_DATA` per frame, and now shows the one of the read.
 `tests/c/c_websocket` (`test9`).
 

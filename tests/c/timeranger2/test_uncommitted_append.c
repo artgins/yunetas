@@ -284,6 +284,7 @@ PRIVATE int test_uncommitted_file(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

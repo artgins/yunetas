@@ -232,7 +232,7 @@ them with the queue, in its `topic_var.json`, so that whoever opens the queue
 later without its owner finds them: [`tr2q_open()`](#tr2q_open) reads them.
 That is how a broker bounds the queue of a session that has no connection
 with the limits of its last connection. The file is written only when the
-limits change; a queue whose topic does not say them has none (`0` and `0`,
+limits change. A queue whose topic does not say them has none (`0` and `0`,
 the default of `C_PROT_MQTT2`), and setting those two writes nothing. The queue refuses nothing by itself: the limits are
 asked with [`tr2q_ready_for_queue()`](#tr2q_ready_for_queue).
 
@@ -252,8 +252,8 @@ int tr2q_set_queued_limits(
 | `max_queued_messages` | `size_t` | The most messages that wait. `0`: no limit. |
 | `max_queued_bytes` | `size_t` | The most bytes they take in the store (the size of their records). `0`: no limit. |
 
-**Returns** — `0`, or `-1` (logged) when `trq` is `NULL` or the limits could
-not be saved: the queue of this handle has them anyway.
+**Returns** — `0`, or `-1` (logged) when `trq` is `NULL` or the limits cannot
+be saved: the queue of this handle has them anyway.
 
 **Example** — `C_PROT_MQTT2`, as a server, at the open of the queue of a
 connection, with its `max_queued_messages` and `max_queued_bytes`:
@@ -268,7 +268,7 @@ tr2q_set_queued_limits(trq_out_msgs, 1000, 50000000);
 (tr2q_ready_for_queue)=
 ## `tr2q_ready_for_queue()`
 
-`tr2q_ready_for_queue()` says whether one more message may wait in the queue
+`tr2q_ready_for_queue()` says whether one more message can wait in the queue
 (mosquitto's `db__ready_for_queue()`). Ask it BEFORE
 [`tr2q_append()`](#tr2q_append), which appends whatever the limits say.
 
@@ -295,7 +295,7 @@ BOOL tr2q_ready_for_queue(tr2_queue_t *trq);
 | `trq` | `tr2_queue_t *` | The queue. |
 
 **Returns** — `TRUE` while fewer than `max_queued_messages` wait and they
-take less than `max_queued_bytes` (a limit of `0` is not asked; with both
+take less than `max_queued_bytes` (a limit of `0` is not asked: with both
 `0`, always). `FALSE` past either, and when `trq` is `NULL` (logged). When
 the pending messages of a queue not loaded cannot be counted (logged) it
 answers `TRUE`: the append then says what fails.

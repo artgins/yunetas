@@ -244,7 +244,7 @@ certificate of the server and then accepts it whatever the result: it is
 open to a man in the middle as much as a client with `none`, and it is
 refused as that one is (`ytls_init()` fails, with an ERROR: *"TLS client
 refused: ssl_verify_mode 'optional' accepts a server certificate that does
-not verify..."*) unless `ssl_allow_insecure_client` is `true`; then it is
+not verify..."*) unless `ssl_allow_insecure_client` is `true`. Then it is
 made with ONE warning (*"TLS client with ssl_verify_mode 'optional': a
 server certificate that does not verify is ACCEPTED (MITM surface): set
 'required'"*), besides the warning of each handshake that tolerates a
@@ -265,7 +265,7 @@ the certificate of the client is verified in each one. Up to 7.33.0 such a
 server sent tickets and then aborted the handshake of the client that came
 back with one (*"session id context uninitialized"*, logged as *"TLS
 handshake rejected"*): a browser, Python, curl or another OpenSSL client
-could connect once, and failed for as long as it offered the ticket. `C_TCP`
+connected once, and failed for as long as it offered the ticket. `C_TCP`
 keeps no session, so a link between yunos never met it. A server that does
 not verify resumes as always. The mbed-TLS backend never resumed: it sets
 no session cache and no ticket key.

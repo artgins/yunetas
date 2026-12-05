@@ -282,6 +282,7 @@ PRIVATE int test_short_write(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -337,6 +338,7 @@ PRIVATE int test_append_cut_fails(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

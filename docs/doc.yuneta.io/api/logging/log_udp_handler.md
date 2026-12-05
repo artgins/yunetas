@@ -133,7 +133,7 @@ Returns a `udpc_t` handle to the UDP client on success, or `NULL` on failure.
 If `url` is empty or invalid, [`udpc_open()`](#udpc_open) returns `NULL`.
 Memory is allocated dynamically for the buffer. Make sure that proper cleanup with [`udpc_close()`](#udpc_close).
 If the socket cannot be created, the function logs an error and returns `NULL`.
-A `bf_size` or an `udp_frame_size` above its limit is refused: one line in syslog, and `NULL`. A negative number given to these `size_t` is such a size, so read a size that comes from outside as signed and check it first. Up to 7.33.0 a `bf_size` of `SIZE_MAX` reserved `bf_size + 1` = 0 bytes, and every record was written past that block.
+A `bf_size` or an `udp_frame_size` above its limit is refused: one line in syslog, and `NULL`. A negative number given to these `size_t` is such a size, so read a size that a caller gives as signed and check it first. Up to 7.33.0 a `bf_size` of `SIZE_MAX` reserved `bf_size + 1` = 0 bytes, and every record was written past that block.
 
 **Example**
 
@@ -213,6 +213,6 @@ If the message length exceeds the buffer size, the function returns an error.
 The function makes sure that the message is properly formatted based on the selected `output_format_t`.
 If the UDP socket is not open, [`udpc_write()`](#udpc_write) attempts to reopen it before sending the message.
 Messages are sent in chunks of `udp_frame_size` if they exceed the frame size.
-A `sendto()` that fails closes the socket and returns `-1`; the next call opens it again (and returns `-1` too, without sending). Up to 7.33.0 the failed call also closed the descriptor 0 of the process.
+A `sendto()` that fails closes the socket and returns `-1`. The next call opens it again (and returns `-1` too, without sending). Up to 7.33.0 the failed call also closed the descriptor 0 of the process.
 
 ---

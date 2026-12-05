@@ -53,8 +53,8 @@ WARNING: {..., "function": "yev_loop_create", "msg": "io_uring_queue_init_params
 Neither is *"Hard limit of open files above fs.nr_open: lowered to it"*, the
 INFO of a yuno that was started with a hard limit above `fs.nr_open` (see
 [`cap_open_files_limit_to_nr_open()`](#cap_open_files_limit_to_nr_open)). It
-is the limit of the shell that runs the suite, and every test with a yuno
-would fail there on a log it did not expect.
+is the limit of the shell that runs the suite, and without the drop every
+test with a yuno fails there on a log it did not expect.
 
 ---
 
@@ -318,7 +318,7 @@ int main(int argc, char *argv[])
 
 Up to 7.33.0 the mains ended with `return result<0? -1 : 0`, and the verdict was a sum. A sum cancels: in `test_logcenter_bad_priority` an out-of-bounds write of the code under test added 1 to `result`, the failed `test_json(NULL)` added -1, and the failed test exited 0. So:
 
-- a `result` above 0 is a failure (no check adds a positive number), printed as *"TEST FAILED: result 1, and no check adds a positive number"*;
+- a `result` above 0 is a failure (no check adds a positive number), printed as *"TEST FAILED: result 1, and no check adds a positive number"*.
 - a failed check of `testing.c` fails the process also when `result` is 0, printed as *"TEST FAILED: 1 failed check(s) of testing.c, and result 0"*.
 
 Only `test_json()`, `test_json_file()` and `test_list()` are counted. A failure a test adds by hand (`result += -1`, its own check helpers) still reaches the verdict through `result` alone: a +1 written on `result` fails the test by itself, but one that meets a hand-added -1 still gives 0.

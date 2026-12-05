@@ -1259,7 +1259,7 @@ loopback addresses. To release a client that was banned this way:
 sudo fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7
 ```
 
-On a node whose users come from any address, the risk stays while the jail is
+On a node whose users connect from any address, the risk stays while the jail is
 on. Decide with that in mind before you enable the jail there.
 
 Then test the **firewall**, not the jail. If `banaction` names a command that

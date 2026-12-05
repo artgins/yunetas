@@ -120,18 +120,14 @@ Moved to the TODO of each project on 2026-10-02: `msg2db_id_incomplete()` in
 the db_history alarms (four applications), and the url in the logs of an
 application's gate (one application).
 
----
-
-
 ### From the audit of 7.33.0 (2026-12)
 
 - **A master's own `rt_disk` feed was handed no record in a test.** While
   the descriptor ceiling was tested (`test_fd_cache_limit`, the phase of a
-  master fed by disk), the analyst saw a master tranger with an in-process
-  `rt_disk` feed handed 0 records, before and after the change; the test
-  checks only the `rd_fd_life` marks, and nobody looked at why. A master
-  fed by disk is a test configuration (a yuno's master uses `rt_mem`): low
-  priority.
+  master fed by disk), a master tranger with an in-process `rt_disk` feed
+  was handed 0 records, before and after the change. The test checks only
+  the `rd_fd_life` marks, and nobody looked at why. A master fed by disk is
+  a test configuration (a yuno's master uses `rt_mem`): low priority.
 - **`yev_events/test_yevent_sq_nomem` aborted once** inside a full run of the
   suite (`-j4`, a shared VM, 2026-12-05): `yev_loop_run` logged
   *"io_uring_wait_cqe() FAILED"*, err 53, in its phase 2. 43 of 43 alone.
@@ -157,6 +153,8 @@ application's gate (one application).
   was connected when it died carries the time of its previous close (or of
   its creation) and cannot be told from a closed one: its Session Expiry is
   counted from that stale time. An orderly upgrade leaves none.
+
+---
 
 ## 2. Missing tests
 
@@ -201,17 +199,11 @@ application's gate (one application).
   `build_yuno_release_name()` refuses (the refusal itself is pinned by
   `c_agent_find_new_yunos`). Not exercised live: a form Save through a real
   websocket drop.
----
-
 
 ### From the audit of 7.33.0 (2026-12)
 
-- **Tests that this audit could not run where they matter.** Each is green
-  where it ran; the place it did not run is the one its defect needs.
-    - The tests of the agent's sandbox (`test_c_agent_*`,
-      `test_c_agent22_*`, `test_c_controlcenter_scenarios`) are SKIPPED in a
-      container that runs as root with no agent binary in its tree: the
-      audit's own suites never ran them. They pass on the dev machine.
+- **Tests that still need a run where their defect lives.** Each one is
+  green where it ran.
     - The refusal of `setrlimit()` with a hard limit above `fs.nr_open`
       (`c_yuno_open_files_limit`, `test_fd_cache_limit`,
       `test_rt_disk_emfile`, `test_fs_watcher_overflow`,
@@ -238,33 +230,26 @@ application's gate (one application).
     - `ycommand -c "*list-yunos realm_id=..." | jq` (the example of
       `REALMS.md`): read in the code, not run against an agent.
     - The release workflow with the hardening flags of `project.cmake`
-      (Debian 13, Rocky 9), and `yunetas` 1.1.1's ssh tunnel
+      (Debian 13, Rocky 9), and the ssh tunnel of `yunetas` 1.1.2
       (`ssh -N -L 127.0.0.1:... -- <target>`) against a real OpenSSH.
-- **15 tests of `tests/c/c_mqtt` exit 0 when the auto-kill ends them right
+- **11 tests of `tests/c/c_mqtt` exit 0 when the auto-kill ends them right
   after "Playing yuno":** acl, broker_answers, broker_no_db, broker_no_play,
-  broker_treedb_src, client_queues, empty_property, gate_flood, gate_reader,
-  malformed, queue_watchers, queued_in, retained, test1, truncated_utf8 (a
-  lower bound: others pass if ended after their expected logs). A run slower
-  than its auto-kill passes having checked nothing; `will_acl` did, and is
-  fixed. The fix for all is in the kernel: the alarm of
-  `set_auto_kill_time()` ends the process with an error code, or each test
-  says *"stopped before its end"* in its `mt_stop` as `c_sub_acl` and
-  `c_will_acl` do.
+  broker_treedb_src, client_queues, gate_flood, gate_reader, malformed,
+  queued_in, test1 (a lower bound: others pass if ended after their expected
+  logs). A run slower than its auto-kill passes with nothing checked. The
+  eight tests that the audit added and `will_acl` say *"TEST: stopped before
+  its end"* in their `mt_stop`, as `c_sub_acl` does. The fix for the rest is
+  in the kernel: the alarm of `set_auto_kill_time()` ends the process with
+  an error code.
 - **No test forces the reaction of a master tranger to `EMFILE` any more.**
-  `test_tr_msg2` expected its 100 *"TOO MANY OPEN FILES 2"*; with the
-  ceiling of descriptors they never happen and it expects no log. The
+  `test_tr_msg2` expected its 100 *"TOO MANY OPEN FILES 2"*. With the
+  ceiling of descriptors they never happen, and it expects no log. The
   reaction is still the backstop (another tranger of the process, a process
   with more than its share of descriptors).
 - **`c_tcp/test10` failed once in 27 runs** with the `c_tcp.c` that reacts to
-  a read that does not start, under the load of four other jobs; its output
+  a read that does not start, under the load of four other jobs. Its output
   was not kept, and 26 more runs (20 under load) passed, as 26 of the
   original. Not tied to the change, not ruled out.
-- **30 `discard_expected_results()` of `tests/c/timeranger2` say nothing of
-  why.** Each is the exit of a setup that failed (the test is red already):
-  `test_md2_read_error.c`, `test_unlistable_dirs.c`,
-  `test_torn_tail_check_fails.c`, `test_uncommitted_append.c`,
-  `test_torn_md2_tail.c`, `test_md2_short_write.c`,
-  `test_unreadable_at_open.c`. One comment line each.
 - **`c_tcps/test9` has no `_mbedtls` twin** for a build with both backends
   (tests 6, 7, 10, 11 and 14 have one): there it runs on OpenSSL only.
 - **`perf_mqtt_churn` has one client.** The growth with the sessions that
@@ -273,6 +258,8 @@ application's gate (one application).
 - **The legitimate duplicate ack of a queue message** (a rowid the gate no
   longer holds, with its right time) is pinned by `test_tr_queue1` only:
   `test_c_qiogate_alert` cannot know the time of a message.
+
+---
 
 ## 3. Decisions pending
 
@@ -335,15 +322,12 @@ application's gate (one application).
   token to each backend that it browses. To decide: a list of the clients
   (`azp`) that each yuno accepts, empty for any, as today.
 
----
-
-
 ### From the audit of 7.33.0 (2026-12)
 
 - **`run-yuno` waits for the launcher of a yuno with no timeout.**
   `run_yuno()` (`c_agent.c`) calls `run_process2()`: `posix_spawn` and a
   `waitpid()` with no bound, inside the agent's loop. For a real yuno the
-  launcher forks its watcher and exits in milliseconds; a binary that hangs
+  launcher forks its watcher and exits in milliseconds. A binary that hangs
   before `yuneta_entry_point()` daemonizes, or a filesystem that hangs under
   its `work_dir`, stops the agent for as long (no control channel, no
   timers). Only a binary an administrator installed gets there
@@ -351,8 +335,8 @@ application's gate (one application).
   Proposed: `run_process2_timeout()` beside `run_command_timeout()` (its own
   process group, a `WNOHANG` loop, `SIGKILL` of the group and an ERROR at the
   deadline) with an attribute `timeout_run_yuno`. To decide first: what the
-  agent records for a launch killed at its deadline, since the watcher may
-  have forked and called `setsid()` already and the yuno then comes up. The
+  agent records for a launch killed at its deadline, since the watcher can
+  have forked and called `setsid()` already, and the yuno then comes up. The
   same wait is in `exec_startup_command()` and in the cert-sync tick (the
   first entry of section 6). Needs a test with a slow launcher on a node.
 - **A change of an MQTT ACL does not reach the subscriptions that are
@@ -364,27 +348,27 @@ application's gate (one application).
   the old subscription. A check at each delivery costs about 78,000
   instructions against 23,000 of the delivery itself. Proposed instead:
   check the subscriptions again when `clients` or `client_groups` change
-  (the broker subscribes `EV_TREEDB_NODE_UPDATED`; the link and unlink
+  (the broker subscribes `EV_TREEDB_NODE_UPDATED`, and the link and unlink
   events are not in its FSM). UNSUBSCRIBE and CONNECT carry the same TODO.
 - **Whether `watch_rt_disks` is off for the queues of `mqtt_broker` by
   default.** Decided 2026-12-05: opt-in. With it on (the default) a broker
   holds two inotify instances per session with queues, and about 2,000
   sessions spend `fs.inotify.max_user_instances` for every yuno of the
   node. The structural fix is one inotify instance per loop in `fs_watcher`
-  (see *Share one rt_disk feed per topic* in section 5), which would also
-  take the broker's 18 of its treedb topics.
+  (see *Share one rt_disk feed per topic* in section 5). It also takes the
+  18 instances of the treedb topics of the broker.
 - **The lazy unsubscribe of `C_TIMER`.** Declined 2026-12-05. A disarm
-  would stop the timer at once and withdraw its subscription to the yuno's
-  tick at the next tick, a re-arm before it reusing it: -11% instructions on
+  stops the timer at once and withdraws its subscription to the yuno's tick
+  at the next tick, and a re-arm before it reuses it: -11% instructions on
   `perf_ievent` on top of what is in. It changes what an operator sees (a
   disarmed timer in `__yuno__`'s subscriptions for a tick, one tick received
   while stopped). The other road, with no change of lifecycle: arm the
   payload timer only for an incomplete frame in `C_WEBSOCKET` and
-  `C_PROT_TCP4H`, as `C_PROT_MQTT2` does after 7.33.0; not studied.
+  `C_PROT_TCP4H`, as `C_PROT_MQTT2` does after 7.33.0. Not studied.
 - **Performance findings of the audit that are design decisions**, each
   studied and left as it is:
     - Queues of QoS 1/2 in memory for a connected clean session (a QoS 1
-      delivery is about 40,000 instructions and 10 file system calls); it
+      delivery is about 40,000 instructions and 10 file system calls). It
       changes `tr2q_mqtt.c` and what a crash leaves on disk.
     - One `io_uring_submit()` per cycle instead of per SQE: the enters are
       halved (4 per round trip to 2) and `perf_yev_ping_pong` gains 6%, but
@@ -404,7 +388,7 @@ application's gate (one application).
       instructions per client-second for a client with queues).
     - gobj-ui: lazy import of the routes' views (G6 404 kB, the json editor
       301 kB, xterm 88 kB of gzip in gui_agent's bundle) is the only way to
-      cut what loads before the login; it needs an asynchronous registry of
+      cut what loads before the login. It needs an asynchronous registry of
       a route's gclasses. And a created, deleted or moved record still
       rebuilds the fold model of `C_G6_NODES_TREE` (4 ms each with 3,000
       records).
@@ -413,8 +397,8 @@ application's gate (one application).
   mbedTLS). Reading into a scratch, as OpenSSL does since 7.28.0, was
   declined then for mbedTLS.
 - **The external libraries are built without the hardening flags** the SDK
-  asks for since 7.33.0 (stack protector, `_FORTIFY_SOURCE`, relro, now),
-  and so are nginx and openresty; no `static-pie`. A patch for
+  asks for after 7.33.0 (stack protector, `_FORTIFY_SOURCE`, relro, now),
+  and so are nginx and openresty. No `static-pie`. A patch for
   `configure-libs.sh` exists and was not applied: it bumps the ext-libs
   `VERSION`, so every node that builds from source runs the round again.
 - **The release workflow does not check what it downloads against the pins**
@@ -423,6 +407,8 @@ application's gate (one application).
 - **The `yunetas` CLI validates the target of its ssh tunnel and nothing
   else of that finding.** The rest of the patch (host key policy, the
   control socket) was left out, by decision.
+
+---
 
 ## 4. Accepted limitations
 
@@ -590,14 +576,11 @@ application's gate (one application).
   that only looks does not. Written in `GOBJ.md` §8.13. C_IOGATE's "send to
   all" copies per channel because each channel's transport consumes.
 
----
-
-
 ### From the audit of 7.33.0 (2026-12)
 
 - **Limits delivered off: each hole stays open until a deployment sets the
   attribute.** Decided limit by limit during the audit: a new limit that
-  would change what a deployment does ships with its default as before.
+  changes what a deployment does ships with its default as before.
     - `C_PROT_MQTT2` / `mqtt_broker`: `max_queued_messages` and
       `max_queued_bytes` (the QoS 1/2 queue of a session),
       `max_retained_messages` and `max_retained_payload`,
@@ -611,9 +594,9 @@ application's gate (one application).
     - emailsender: `attachments_dir`, `auth_requires_tls`.
     - logcenter: `max_summary_keys`.
 - **The findings of the audit in `kernel/c/root-esp32` are not addressed**
-  (six, out of scope by decision; the report is kept outside this
+  (six, out of scope by decision, and the report is kept outside this
   repository). Some files there are links to sources of `root-linux` and
-  `gobj-c` and got those fixes; nothing of the port was built or run.
+  `gobj-c` and got those fixes. Nothing of the port was built or run.
 - **The ceiling of descriptors of a tranger is per tranger**, half of the
   soft limit of open files each: a yuno with several (treedb, msg2db,
   queues) can hold that much in each, and the reaction to `EMFILE` is the
@@ -629,11 +612,13 @@ application's gate (one application).
   `"global": {"Logcenter.rpermission": 436}`.
 - **`search` of logcenter has no default `maxcount`.** A search that every
   record answers still parses the whole file inside the loop that receives
-  the node's logs; a selective one costs a sixth of what it did.
+  the node's logs. A selective one costs a sixth of what it did.
 - **`C_GSS_UDP_S` makes a zeroed buffer of 4 KB per frame** (about 4,800 of
   the 10,700 instructions left of a datagram).
 - **The failure answers of logcenter's older commands** (*"What text?"*,
-  *"What enable?..."*) do not start with the yuno identity; the new ones do.
+  *"What enable?..."*) do not start with the yuno identity. The new ones do.
+
+---
 
 ## 5. Future features and improvements
 
@@ -704,8 +689,8 @@ application's gate (one application).
   control center's web clients bound themselves with it; the bound in the transport
   itself, for every protocol, is still not there. After 7.33.0 the QoS 0 messages a
   broker forwards have a bound of their own, off by default
-  (`max_qos0_unwritten_bytes` of `C_PROT_MQTT2`, see *Limits delivered off* in section 4);
-  a retained burst of QoS 1/2 and the other protocols still have none.
+  (`max_qos0_unwritten_bytes` of `C_PROT_MQTT2`, see *Limits delivered off* in section 4).
+  A retained burst of QoS 1/2 and the other protocols still have none.
 - **`mqtt_broker` sets no `max_packet_size`, and the `0` of `C_PROT_MQTT2` is no limit:**
   a client with a session makes the broker hold a packet of up to 256 MB per connection
   before `message_size_limit` is checked. Same family as the send queue of `C_TCP` above
@@ -1067,37 +1052,39 @@ be weighed again, not as settled.
 
 ### From the audit of 7.33.0 (2026-12)
 
-Everything of the audit is on the branch `claude/practical-lovelace-lg5agz`
-of `yunetas`, `gobj-js`, `gobj-ui.js`, `yunos-js` and `tui_yunetas.py`:
-nothing is merged, tagged or published.
+The audit is on the main line of each repository (2026-12-05): `yunetas`,
+`gobj-js` 7.33.0, `gobj-ui` 7.33.2, `yunos-js` (gui_agent 1.6.1 and
+gui_treedb 1.5.5, tagged and deployed) and `tui_yunetas` 1.1.2, with the
+submodule pointers of yunetas. What remains:
 
-- **Merge and release.** For each repository: review, merge to its main
-  line, version and tag by its own rule. `gobj-js` 7.33.0 and `gobj-ui`
-  7.33.2 are to publish (npm), then `npm run deploy-round`; the `yunetas`
-  CLI 1.1.2 to PyPI; `gui_agent` 1.6.2 and `gui_treedb` 1.5.6 are tagged on
-  the commit that reaches `main`; then the submodule pointers of yunetas.
-  Before publishing gobj-ui: its policy now carries `form-action 'self'`
-  and `base-uri 'self'`, so check the private apps for a `<form action>` to
-  another origin or a foreign `<base>`.
-- **After gobj-ui 7.33.2 is published:** `gui_treedb` imports
-  `yui_csv.js` from the library and deletes its copy (`csv_safe.js`); and
-  the Monitor of `gui_agent` can use `EV_APPEND_DATA` (a patch was written
-  and not applied: about 10 ms less per period with 40 yunos, nothing
-  measurable with 10).
+- **Publish.** `gobj-js` 7.33.0 and `gobj-ui` 7.33.2 go to npm, then `npm run
+  deploy-round` and `scripts/verify_js_api_coverage.py --repin` and
+  `--write`. The `yunetas` CLI 1.1.2 goes to PyPI. Before gobj-ui is
+  published: its policy now carries `form-action 'self'` and `base-uri
+  'self'`, so check the private apps for a `<form action>` to another origin
+  or a foreign `<base>`.
+- **After gobj-ui 7.33.2 is published:** `gui_treedb` imports `yui_csv.js`
+  from the library and deletes its copy (`csv_safe.js`). The Monitor of
+  `gui_agent` can use `EV_APPEND_DATA` (a patch was written and not applied:
+  about 10 ms less per period with 40 yunos, nothing measurable with 10).
 - **The performance study of the release** (`performance/reports/<version>`,
   its row in `docs/doc.yuneta.io/performance.md`): not done. Every figure of
-  the audit's CHANGELOG entries is an instruction count or an A/B on a
-  shared VM; the study is measured on the dev machine against the last
-  studied release. The benchmarks added for it: `perf_c_timer`,
-  `perf_qiogate`, `perf_mqtt_churn`, and the cases `create_rowid`, `keys`
-  and `list_filter_text`.
+  the audit is an instruction count or an A/B on a shared VM. The study is
+  measured on the dev machine against the last studied release. The
+  benchmarks added for it: `perf_c_timer`, `perf_qiogate`,
+  `perf_mqtt_churn`, and the cases `create_rowid`, `keys` and
+  `list_filter_text`.
 - **Every node that builds from source runs the ext-libs round again**
-  (`VERSION` 1.34: each library at a recorded commit, and openresty's
-  tarball taken from `sources/`).
-- **First start of the new `mqtt_broker` on a store:** one INFO, *"Sessions
-  with no time of close (connected when the broker died): closed now"*; the
-  sessions a broker up to 7.33.0 left with time 0 expire their Session
-  Expiry after that start.
+  (`VERSION` 1.34: each library at a recorded commit, and the tarball of
+  openresty taken from `sources/`).
+- **The first start of the new `mqtt_broker`:** stop the broker of 7.33.0 in
+  order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL. The
+  start says one INFO, *"Sessions with no time of close (connected when the
+  broker died): closed now"*. The sessions that a broker up to 7.33.0 left
+  with time 0 expire their Session Expiry after that start.
+- **The first start of the new `logcenter`:** it waits up to 5 s for its UDP
+  port, held by the socket of the old one. After a rollback to 7.33.0 the
+  old binary does not wait: if logcenter is down, `run-yuno` it.
 - **Restart the agents to take the open-files fix** (a hard limit above
   `fs.nr_open` is lowered to it), then check from the console of the control
   center: `ulimit -Hn; ulimit -Sn 1024`.
@@ -1105,14 +1092,15 @@ nothing is merged, tagged or published.
   section 4), at least on a broker open to clients:
   `max_queued_messages`, `max_retained_messages`,
   `max_qos0_unwritten_bytes` and `"tranger_queues.watch_rt_disks": false`.
+- **`allowed_origins` for a vite dev server on `http://localhost`.** A
+  backend whose SPA runs in a dev server (`http://localhost:5173`) and logs
+  in with the session cookie refuses the card until the batch of the backend
+  names that origin: `"yuno": {"allowed_origins": ["http://localhost:5173"]}`
+  (and the port of a preview server, when it is another one).
 - **Before the tag:** the docs build (`myst`) of the pages the audit
-  touched was never run; `scripts/check_doc_line_refs.py`,
-  `scripts/api_index.py --check`, `scripts/verify_api_coverage.py` and
-  `scripts/verify_js_api_coverage.py` on the merged tree; and the
-  `CHANGELOG.md` `## Unreleased` section, where some entries of the audit
-  supersede earlier ones of the same audit (the two of the descriptors
-  ceiling say "counts the keys ... every 64 keys"; the entry of SEC-47 has a
-  "What stays" that the last Security entry resolves): fold them.
+  touched, and `scripts/check_doc_line_refs.py`, `scripts/api_index.py
+  --check`, `scripts/verify_api_coverage.py` and
+  `scripts/verify_js_api_coverage.py` on the merged tree.
 - **`CLAUDE.md` of yunetas** still says the protocol implements no
   publish/subscribe ACL (*Module notes*, MQTT). Not touched in the audit, by
   decision.

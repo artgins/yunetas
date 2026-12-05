@@ -216,7 +216,7 @@ The command does these steps:
 2. It runs the binary with `--print-role`. If the role is not
    `yuneta_agent`, it deletes the binary and refuses the command. The
    binary has `timeout_print_role` milliseconds to answer (default 10000,
-   0 for no limit; `"agent22.timeout_print_role": 30000` in the `global` of
+   0 for no limit: `"agent22.timeout_print_role": 30000` in the `global` of
    the config). Over it the binary is killed, the log gets an ERROR
    *"Command killed: it did not end in its time"*, and the command is
    refused as for a binary of another role. Up to 7.33.0 `agent22` waited

@@ -38,7 +38,7 @@ username/password is used. See [Authentication (OAuth2 / OIDC)](#ycommand-auth).
 ## What the broker sends is printed as text
 
 A message, with its payload, and each ack are printed as json. A json dump
-escapes the C0 control characters; `mqtt_tui` also writes DEL and the C1
+escapes the C0 control characters. `mqtt_tui` also writes DEL and the C1
 controls `U+0080..U+009F` as their `\u00XX` (after 7.33.0), because a
 terminal can take one as ESC + a letter (`U+009B` is `ESC [` for xterm) and a
 payload is published by any client of the broker:

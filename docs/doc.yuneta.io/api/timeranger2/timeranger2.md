@@ -109,17 +109,17 @@ reacts to that (it closes the descriptors of the topic, logs *"TOO MANY
 OPEN FILES"* and opens again), but whatever opened a file before it had
 failed: an `accept()`, the `topic_var.json` of a `rowid` create. Now the
 master counts the descriptors it keeps, in all its topics, and at half of
-the soft limit of open files (`RLIMIT_NOFILE`; never fewer than 128
+the soft limit of open files (`RLIMIT_NOFILE`, never fewer than 128
 descriptors) it closes them all but the two of the file in hand. A closed
 file is opened again by its next append or read, so what the tranger answers
-does not change; below the ceiling nothing changes at all.
+does not change. Below the ceiling nothing changes at all.
 
 The ceiling counts FILES, whatever keys they are of: a key read across many
 files (a topic with a file per day, read over its history) holds two
 descriptors per file, and they count like those of any other key. (The
 first version of the ceiling counted keys, each once, when it entered the
 cache: a master with a limit of 1024 that loaded 10 keys of 300 files each
-with a keyless list logged *"TOO MANY OPEN FILES 3"* 5 times; now, none.)
+with a keyless list logged *"TOO MANY OPEN FILES 3"* 5 times, and now none.)
 The count is not made at every open: after a count the tranger knows how
 many files it can open before the next one, and it never counts again
 before an eighth of the ceiling, so it can hold that eighth above the
@@ -139,7 +139,7 @@ each key written while a feed of the key is open (its `.md2`, its `.json`
 and the key's directory in `disks/<rt_id>/`), one more for each other feed
 of the key, and two more for each new file of the key: that part still
 grows with the keys, and a follower of very many live keys needs a limit of
-open files to match (a yuno takes its hard limit at start; the watcher warns
+open files to match (a yuno takes its hard limit at start, and the watcher warns
 at half of it, *"Directories watched through descriptors: half of the
 open-files limit"*).
 
@@ -1288,7 +1288,7 @@ disk id already in use by the same creator, refused"*. A second feed used to
 take the first one's directory over, and its close removed it.
 
 **And one id, one feed, across the followers of the store.** That guard reads
-the feeds of this tranger; the feed of another process, or of another
+the feeds of this tranger. The feed of another process, or of another
 tranger of this one, is not among them. So a feed opened with a loop holds a
 **lock on its directory** (`flock()`, as the master holds the store's) until
 it is closed or its process ends, and a directory is deleted only by who has
@@ -1296,10 +1296,10 @@ its lock:
 
 - locked by another follower: the id is in use. The open answers NULL with a
   warning, *"rt disk id already in use by another follower of the store,
-  refused"*, and nothing is touched;
+  refused"*, and nothing is touched.
 - not locked: its owner is gone (a process that died without closing it), or
   it is a process older than this lock. The directory is deleted and made
-  again, as it always was, and locked;
+  again, as it always was, and locked.
 - a directory that cannot be taken under its lock (it cannot be opened or
   made, `flock()` fails otherwise) is an ERROR, *"Cannot take the directory
   of the rt_disk feed under its lock: feed not opened"*, and NULL.

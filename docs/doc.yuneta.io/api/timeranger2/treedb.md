@@ -309,7 +309,7 @@ const char *treedb_filter_hidden_col(
 | `tranger` | `json_t *` | The tranger that holds the topic. |
 | `topic_name` | `const char *` | The topic whose hidden columns are looked up. |
 | `jn_filter` | `json_t *` | The filter: a dict, a list of filters, a dict with a `__filter__`. Not owned. |
-| `paths` | `BOOL` | Who will match the filter. `FALSE`: [`treedb_list_nodes()`](#treedb_list_nodes) or `treedb_list_instances()`, where a key is a column; the key, or what it has before a `` ` ``, is looked up. `TRUE`: `kw_match_simple()` on the node as the treedb holds it (`treedb_node_children()`, `treedb_node_jtree()`), where a key is a path, a nested dict or list goes on with it, and a hook holds the child nodes; every segment of every key, at every depth, is looked up. |
+| `paths` | `BOOL` | Who will match the filter. `FALSE`: [`treedb_list_nodes()`](#treedb_list_nodes) or `treedb_list_instances()`, where a key is a column. The key, or what it has before a `` ` ``, is looked up. `TRUE`: `kw_match_simple()` on the node as the treedb holds it (`treedb_node_children()`, `treedb_node_jtree()`), where a key is a path, a nested dict or list goes on with it, and a hook holds the child nodes. Every segment of every key, at every depth, is looked up. |
 
 **Returns**
 
@@ -326,7 +326,7 @@ a filter on it still says what it holds, a guess a time. So a gclass that
 lists nodes with the filter of a peer asks this first and refuses the
 filter: `C_NODE` does (`nodes`, `instances`, `children`, `jtree`) and
 `C_AUTHZ` too (`users`, `accesses`, `roles`). The filter of C code is not
-checked by [`treedb_list_nodes()`](#treedb_list_nodes): it may read any
+checked by [`treedb_list_nodes()`](#treedb_list_nodes): it can read any
 column.
 
 With `paths` `TRUE` the path of a filter is not tied to one topic: it starts
@@ -370,8 +370,8 @@ JSON_DECREF(jn_path)
 (treedb_mask_hidden_cols)=
 ## `treedb_mask_hidden_cols()`
 
-A record of a topic as a reader who may not see its columns flagged `hidden`
-is answered.
+A record of a topic as it is answered to a reader that must not see its
+columns flagged `hidden`.
 
 ```C
 json_t *treedb_mask_hidden_cols(
@@ -2776,7 +2776,7 @@ A JSON object representing the hierarchical tree of child nodes. The caller must
 
 **Notes**
 
-The function recursively traverses child nodes using the specified `hook`. Each node of the tree is its collapsed view, with its `__path__` (the ids from the root, joined by `` ` ``). The children of a node go, whole, in its `hook` -- or in `rename_hook` when given, the `hook` itself then left out. Each child appears ONCE: up to 7.25.22, without `rename_hook`, the hook kept the refs of the collapsed view and the children were appended after them, so every child was there twice. **The tree holds `TREEDB_JTREE_MAX_LEVELS` (1000) levels of nodes below its root**: a node at that level stays a leaf (its hook an empty list), and the cut is said once for the whole tree, an ERROR, *"Tree too deep, cut: the nodes of its last level stay leaves"*. A level of nodes is two levels of json (the node, the list of its hook) and jansson writes, copies and compares no json deeper than `JSON_PARSER_MAX_DEPTH` (2048), so a deeper tree could not be answered; up to 7.33.0 the recursion had no limit, and a chain of some 12000 nodes overflowed the stack.
+The function recursively traverses child nodes using the specified `hook`. Each node of the tree is its collapsed view, with its `__path__` (the ids from the root, joined by `` ` ``). The children of a node go, whole, in its `hook` -- or in `rename_hook` when given, the `hook` itself then left out. Each child appears ONCE: up to 7.25.22, without `rename_hook`, the hook kept the refs of the collapsed view and the children were appended after them, so every child was there twice. **The tree holds `TREEDB_JTREE_MAX_LEVELS` (1000) levels of nodes below its root**: a node at that level stays a leaf (its hook an empty list), and the cut is said once for the whole tree, an ERROR, *"Tree too deep, cut: the nodes of its last level stay leaves"*. A level of nodes is two levels of json (the node, the list of its hook) and jansson writes, copies and compares no json deeper than `JSON_PARSER_MAX_DEPTH` (2048), so no answer carries a deeper tree. Up to 7.33.0 the recursion had no limit, and a chain of some 12000 nodes overflowed the stack.
 
 ```C
 // departments: top -> dev, ops (the self hook "departments")

@@ -422,15 +422,15 @@ up with every later write stuck behind it, and a stop waited in
 
 ### A read or an accept that does not start
 
-The same `-1` of `yev_start_event()` for a read means that nothing more
-will come from the peer, not even the end of the connection: the host would
-hold a connection that is deaf for ever. `C_TCP` drops it, with ONE ERROR,
+The same `-1` of `yev_start_event()` for a read means that the peer sends
+nothing more that is read, not even the end of the connection: the host
+holds a connection that is deaf for ever. `C_TCP` drops it, with ONE ERROR,
 *"Cannot start the read: the connection is dropped"* (`disconnect_cause`
 *"Cannot start the read"*), in the three places a read starts:
 
 - at a connection: nobody was told of it, so there is no `EV_CONNECTED` and
   no `EV_DISCONNECTED`. A client connects again after
-  `timeout_between_connections`, a clisrv waits for the next connection;
+  `timeout_between_connections`, a clisrv waits for the next connection.
 - after a read, and when the host resumes the reading it paused
   (`rx_paused`): `EV_DISCONNECTED`, as after any drop.
 
@@ -746,7 +746,7 @@ false: with `exitOnError` `0` the process does not exit for it.
 (tcp_s_accept_fails)=
 ### An accept that fails
 
-With `child_tree_filter` the server holds the accept of its port; with the
+With `child_tree_filter` the server holds the accept of its port. With the
 new method each clisrv (the `C_TCP` of a channel) holds an accept of its own
 on the socket of the server. An accept that fails by itself -- the process
 or the system is out of files (`EMFILE`, `ENFILE`) or of memory (`ENOBUFS`,
@@ -1372,14 +1372,15 @@ and `tests/c/c_udp_s_rx` for the receive side.
 |-----------|------|-------------|
 | `url` | `string` | Listening URL: `udp://0.0.0.0:5000`, or an IPv6 literal in brackets, `udp://[::1]:5000` (since 7.25.5: an IPv6 peer is kept with its real length and answered, and up to 7.25.4 its address was cut to 16 bytes and the reply refused, `-EINVAL`). A secure url (`udps://`) is REFUSED at the start: TLS over datagrams is DTLS, which ytls does not implement. An ERROR, *"A secure url (udps://) is not supported by C_UDP_S: there is no DTLS"*, and the yuno exits with code 0 (`exitOnError`, the default), or with `exitOnError` false the start fails and the yuno goes on. Up to 7.25.4 it was accepted, the server listened with no TLS session, and the first datagram crashed the yuno. |
 | `use_ssl` | `bool` | Always `false` (see `url`). The commands `reload-certs` and `view-cert` answer -1, *"Listener is not TLS-enabled or not running"*. |
-| `shared` | `bool` | Not used. A UDP port is always opened with `SO_REUSEPORT` and without `SO_REUSEADDR`: another socket of the SAME user can bind it (a yuno launched again at once, while the socket of the dead one is still there), and no other user can. Up to 7.33.0 it had `SO_REUSEADDR`, and any local account could bind the port and take its datagrams. Two `C_UDP_S` of one user on the same address share the datagrams by sender: give each its own port. See [`yev_create_accept_event()`](#yev_create_accept_event). |
+| `shared` | `bool` | Not used. A UDP port is always opened with `SO_REUSEPORT` and without `SO_REUSEADDR`: another socket of the SAME user can bind it (a yuno launched again at once, while the socket of the dead one is still there), and no other user can. Up to 7.33.0 it had `SO_REUSEADDR`, and any local account was able to bind the port and take its datagrams. A socket of 7.33.0 and one of now cannot be bound side by side: see *A listen that fails* for the first relaunch after an upgrade. Two `C_UDP_S` of one user on the same address share the datagrams by sender: give each its own port. See [`yev_create_accept_event()`](#yev_create_accept_event). |
 | `set_broadcast` | `bool` | Enable broadcast. |
 | `only_allowed_ips` | `bool` | Hear only the peers in the yuno's `allowed_ips` (see *Receive*, and `denied_ips` applies with or without it). Writable, it takes effect at the next datagram. |
 | `rx_buffer_size` | `integer` | Receive buffer size: the gbuffer of each read (a new one when the host kept the previous one, see *Transmit*). |
 | `txMsgs` / `rxMsgs` / `txBytes` / `rxBytes` | `integer` | Counters (stats). |
 | `rxRefusedMsgs` | `integer` | Datagrams dropped by the ip lists (stats, see *Receive*). |
 | `listening` | `bool` | Listening now (stat). False while stopped, and with `exitOnError` false while a failed listen is tried again, and when its url is bad. See *A listen that fails*. |
-| `exitOnError` | `bool` | What a listen that fails does to the yuno (default `true`): `true`, the yuno exits with code 0 (its watcher does not launch it again). `false`, the server degrades and the yuno goes on. 7.30.18 ignored it and degraded every yuno. `C_GSS_UDP_S` passes its own `exitOnError` to its `C_UDP_S`. |
+| `listen_retry_msec` | `integer` | With `exitOnError` true: how long a listen whose address is in use is tried again, each 200 ms, before the yuno exits (default 5000; 0: no retry). See *A listen that fails*. |
+| `exitOnError` | `bool` | What a listen that fails does to the yuno (default `true`): `true`, the yuno exits with code 0 (its watcher does not launch it again), after `listen_retry_msec` of tries when the address is in use. `false`, the server degrades and the yuno goes on. 7.30.18 ignored it and degraded every yuno. `C_GSS_UDP_S` passes its own `exitOnError` to its `C_UDP_S`. |
 
 ### A listen that fails
 
@@ -1388,6 +1389,20 @@ What a listen that fails does is the yuno's choice, with `exitOnError`. With
 (its `then` says *"exiting with code 0 (exitOnError)"*), and code 0 tells its
 watcher NOT to launch it again: the UDP listener of logcenter is its role. As
 up to 7.30.17. 7.30.18 degraded every yuno and ignored `exitOnError`.
+
+**An address in use is tried again first.** With `exitOnError` true, a listen
+that meets `EADDRINUSE` is tried again each 200 ms for `listen_retry_msec` (5000 by default), and the yuno exits
+only when the address is still in use after that. ONE WARNING says it at the
+first failure, *"Address in use: listening again"* (`url`, `wait_msec`), and
+ONE INFO when it listens, *"Listening after an address in use"*. Each try
+writes the WARNING *"bind() FAILED"* of `yev_create_accept_event()`. A yuno
+killed with SIGKILL holds its socket for some milliseconds after it is gone
+(its io_uring ring), and a socket of 7.33.0 (`SO_REUSEADDR`) and one of now
+(`SO_REUSEPORT`) cannot be bound side by side. The wait covers the first
+relaunch after an upgrade (`deactivate-snap`, `yunetas upgrade-yunos`), while
+the socket of the old logcenter is still there. A rollback to 7.33.0 can
+still meet it, because the old binary does not wait: if logcenter is down
+after a rollback, start it with `run-yuno`. `tests/c/c_udp_s_addr_in_use`.
 
 With `exitOnError` false the server stays running in `ST_STOPPED`,
 `listening` false (its start answers `-1` for a bad url, `0` when a try is

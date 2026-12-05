@@ -402,7 +402,8 @@ hgobj gss = gobj_create("logs", C_GSS_UDP_S, kw_gss, gobj);    // gobj hears EV_
 
 `exitOnError` (default `true`) is passed to its `C_UDP_S`: a listen that
 fails, at the start or at a restart, exits the yuno with code 0 (logcenter:
-hearing the logs is its role). A yuno for which the UDP listener is
+hearing the logs is its role), after `listen_retry_msec` of tries (5 s by default) when the address is in
+use. A yuno for which the UDP listener is
 secondary sets it `false`, and the `C_UDP_S` degrades instead (see
 [`C_UDP_S`](#gclass-c-udp-s), *A listen that fails*):
 
@@ -467,8 +468,8 @@ tells it from a stop made from outside. `C_GSS_UDP_S` then:
 - Starts the `C_UDP_S` again after that backoff, and says *"UDP server
   started again"*, INFO, with `tx_dropped`, the sends refused meanwhile --
   only when it LISTENS (its `listening` attr). A start whose listen fails (its
-  port held by another socket) exits the yuno with code 0 (`exitOnError`, the
-  default). With `exitOnError` false, it is said and tried again by the
+  port held by another socket for more than 5 s) exits the yuno with code 0
+  (`exitOnError`, the default). With `exitOnError` false, it is said and tried again by the
   `C_UDP_S` (*"yev_create_accept_event() FAILED"*, ERROR, then *"UDP
   listening ..."* when it listens). Up to 7.30.18, *"UDP server started
   again"* came too, for a server that did not listen. The

@@ -699,7 +699,7 @@ the gate's own host, so its batch sets `"allowed_origins":
 | **The password goes only to the BFF** | `/auth/login` over HTTPS. The SPA does not keep it, the BFF does not log it (traces redact it) |
 | **Code interception protection** (`/auth/callback`) | PKCE S256. Intercepted authorization codes are useless without `code_verifier` |
 | **CSRF protection** | `SameSite=Strict` cookies, and the `Origin` of the SPA on every request that reads or changes the session (a sibling subdomain is same-site). For `/auth/callback`, the `state` nonce checked by the SPA |
-| **No cross-site websocket hijacking** | `C_IEVENT_SRV` takes the cookie of the upgrade only from its own host name (any port) or from its `allowed_origins`; a card of another `Origin` with no `jwt` is refused |
+| **No cross-site websocket hijacking** | `C_IEVENT_SRV` takes the cookie of the upgrade only from its own host name (any port) or from its `allowed_origins`. A card of another `Origin` with no `jwt` is refused |
 | **No open redirect of the code** | `allowed_redirect_uri`: exactly it, or a path under it that no server reads out of it (no dot-segment, also before a `;`, no `\`, no `#`, no `%XX` of a dot, a slash or a byte out of visible ASCII). Its host cannot be extended |
 | **A request is sent to the IdP once** | Not sent again when the IdP closes the connection before it answers (`502`) |
 | **Token theft protection** | `Secure` flag (HTTPS only). `SameSite=Strict` (no cross-site requests) |

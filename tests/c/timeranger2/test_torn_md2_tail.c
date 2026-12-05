@@ -358,6 +358,7 @@ PRIVATE int test_master_cuts(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -405,6 +406,7 @@ PRIVATE int test_replica_reads(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -485,6 +487,7 @@ PRIVATE int test_running_master_append(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -567,6 +570,7 @@ PRIVATE int test_flagged_and_torn(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -625,6 +629,7 @@ PRIVATE int test_delete_key_reload(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -685,6 +690,7 @@ PRIVATE int test_replica_feed_converges(void)
         if(replica) {
             tranger2_shutdown(replica);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -792,6 +798,7 @@ PRIVATE int test_replica_feed_half_written(void)
         if(master) {
             tranger2_shutdown(master);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -874,6 +881,7 @@ PRIVATE int test_replica_only_row_torn(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -911,6 +919,7 @@ PRIVATE int check_list_flagged(json_t *tranger, const char *what)
     json_t *list = tranger2_open_list(tranger, TOPIC_NAME, match_cond, json_object(), "", FALSE, "");
     if(!list) {
         printf("%sERROR%s --> %s: list REFUSED\n", On_Red BWhite, Color_Off, what);
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1054,6 +1063,7 @@ PRIVATE int test_725_shape(BOOL master)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1133,6 +1143,7 @@ PRIVATE int test_last_row_not_valid(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1165,6 +1176,7 @@ PRIVATE int test_725_shape_at_append(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1276,6 +1288,7 @@ PRIVATE json_t *build_store_nt(char *rows)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return NULL;
     }
@@ -1453,6 +1466,7 @@ PRIVATE int test_725_shape_trailing_content(void)
             );
             tranger = open_nt(TRUE);
             if(!tranger) {
+                // The exit of a setup that failed: the test is red already
                 discard_expected_results();
                 return -1;
             }
@@ -1580,6 +1594,7 @@ PRIVATE int test_torn_row_trailing_content(void)
         );
         tranger = open_nt(TRUE);
         if(!tranger) {
+            // The exit of a setup that failed: the test is red already
             discard_expected_results();
             return -1;
         }
@@ -1648,6 +1663,7 @@ PRIVATE int expect_last_bad(const char *what, const char *cause, off_t row_at)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1729,6 +1745,7 @@ PRIVATE int test_last_row_zeroed_instance(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -1753,6 +1770,7 @@ PRIVATE int test_last_row_zeroed_instance(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

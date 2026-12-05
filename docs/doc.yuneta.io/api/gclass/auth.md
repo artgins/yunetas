@@ -58,7 +58,7 @@ ycommand> command-yuno id=<id> service=authz command=set-user-pwd username=pepe@
 
 with the ERROR *"PBKDF2 iterations out of range"*, and the user keeps the
 password he had. Up to 7.33.0 the OpenSSL build answered `0` and saved a
-hash nobody could match (the failure of the PBKDF2 was overwritten), the
+hash that nobody was able to match (the failure of the PBKDF2 was overwritten), the
 mbedTLS build ran 4294967295 rounds, and a number over 2147483647 was cut
 (4294967297 gave a hash of ONE round). `tests/c/authz_login`, case 17.
 
@@ -363,13 +363,24 @@ one CONNECTION. Its id is a uuid made at the login, written in the
 ```
 
 `sid` is the session of the identity provider, the `sid` of the login token
-(`session_state` when the token has no `sid`); a login without a token, or
-with a token that has neither, has no `sid`. Two tabs of a browser, a
-reconnection or a copied token are several sessions with one `sid`.
+(`session_state` when the token has no `sid`). A login with a token that has
+neither has an empty `sid`, and a login without a token has no `sid`. Two
+tabs of a browser, a reconnection or a copied token are several entries with
+one `sid`.
 
-`max_sessions` (of the user, else `max_sessions_per_user`), `disable-user`,
-`delete-user` and `EV_REJECT_USER` walk these entries, and each one names a
-channel: every connection of the user is counted and dropped.
+`disable-user`, `delete-user` and `EV_REJECT_USER` walk these entries, and
+each one names a channel: every connection of the user is dropped.
+
+`max_sessions` (of the user, else `max_sessions_per_user`) counts sessions of
+the identity provider, not connections. The entries with one `sid` are one
+session (the tabs of a browser, the agents that share one token), the
+entries with an empty `sid` are one session, and a login by password is a
+session of its own. A new login does not count its own session. When the
+user holds `max_sessions` other sessions, the oldest one goes with every
+connection it holds: a WARNING, *"Drop session, max sessions reached"*,
+and an `EV_DROP` for each of its connections. With `max_sessions` 2, three
+tabs of one token stay connected, and the login of a third token drops the
+connections of the first one.
 
 ```bash
 ycommand -c 'command-yuno id=<yuno> service=authz command=set-max-sessions username=alice@example.com max_sessions=2'
@@ -379,7 +390,7 @@ ycommand -c 'command-yuno id=<yuno> service=authz command=disable-user username=
 Up to 7.33.0 the `sid` of the token was the id of the session, so the
 connections of one token shared one entry: the close of any of them removed
 it, and the others stayed in session where `disable-user`, `delete-user`
-and `max_sessions` did not reach them.
+and `EV_REJECT_USER` did not reach them.
 
 ### The brake of the password logins (`max_password_failures`)
 
@@ -410,12 +421,12 @@ All four are set in the config only:
 - Until a wait ends, a password login of that user from that address is
   refused and **not checked**, the right password too: `result` -1,
   *"Too many failed logins, try again later."* When the wait is over ONE
-  login is checked; if it fails, the next wait starts.
+  login is checked. If it fails, the next wait starts.
 - With the defaults a pair gets 5 checks, then one after 1, 2, 4, 8, 16 and
   32 s, then one a minute: some 70 in the first hour and 1440 a day.
 - A login that passes forgets the failures of its pair.
 - A name that is no user is counted as a user is.
-- The address is the peer's without its port; an ipv6 is its /64.
+- The address is the peer's without its port. An ipv6 is its /64.
 - A login with a token, and the login by the peer's address
   (`trust_peer_ip`), are neither counted nor refused.
 
@@ -455,7 +466,7 @@ and the denies of ALL the roles of a user are weighed into one table, in
 the order the roles are read, and by default the ORDER decides:
 
 - for one permission the last entry weighed stays, so a grant after a deny
-  lifts it (in one list, or in a role read later);
+  lifts it (in one list, or in a role read later).
 - between `*` and the permission asked, the first one weighed answers, so a
   role `*` with a deny of one permission still grants it.
 
@@ -674,13 +685,13 @@ gobj says, so every configuration has them:
 | Attribute of the BFF | Written to `C_PROT_HTTP_SR` | Default | What a browser gets |
 |---|---|---|---|
 | `browser_max_body_size` | `max_body_size` | 16384 bytes | `413 Content Too Large` for a longer body, which never reaches the BFF |
-| `browser_timeout_request` | `timeout_request` | 10000 ms | `408 Request Timeout` for a request that began and did not arrive whole; a connection that sends no request is dropped with no answer |
+| `browser_timeout_request` | `timeout_request` | 10000 ms | `408 Request Timeout` for a request that began and did not arrive whole. A connection that sends no request is dropped with no answer |
 | `browser_timeout_inactivity` | `timeout_inactivity` | 75 s | the connection is closed after that silence, between requests or while it waits for an answer |
 
 The reason of each default: the longest body of an endpoint is that of
 `/auth/callback` (a code, of up to about 4 KB in some IdPs, a `code_verifier`
 of at most 128 bytes and a `redirect_uri`), and 16 KB is four times the
-largest cookie. A request fits in one or two segments, and 10 s is what the
+largest cookie. A request takes one or two segments, and 10 s is what the
 TLS handshake before it has (`timeout_tls_handshake` of `C_TCP`). The
 inactivity also runs while the browser waits for its answer, so it is over
 the longest wait for an IdP, `idp_connect_timeout_ms` plus `idp_timeout_ms`
@@ -735,7 +746,7 @@ client. By default the BFF sends every login it gets. Two opt-in answers:
   is taken, so the ones in flight count.
 - `idp_forward_client_address`: each request to the IdP carries
   `X-Forwarded-For: 198.51.100.7`, the one address the BFF found. Keycloak
-  reads it with `--proxy-headers xforwarded`; set its
+  reads it with `--proxy-headers xforwarded`. Set its
   `--proxy-trusted-addresses` to the BFF, or it takes the header from anybody.
 - `client_address_header`: only for a BFF behind a proxy, whose peers all
   have the address of the proxy. The proxy must write the header (nginx:

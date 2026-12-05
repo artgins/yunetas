@@ -106,7 +106,7 @@ service (for example `logcenter`'s summary report).
 
 `attachment` is a path of the host where the `emailsender` runs. The yuno
 reads that file and sends it to the recipients of the same email. So whoever
-may send `EV_SEND_EMAIL` or `send-email` to the service (any peer that
+can send `EV_SEND_EMAIL` or `send-email` to the service (any peer that
 `C_AUTHZ` lets into it) can ask for any file that the user `yuneta` can
 read, and choose who gets it. No yuno of the SDK sends an attachment.
 
@@ -142,8 +142,8 @@ ycommand -c 'command-yuno id=<id> service=emailsender command=send-email to=me@e
 (emailsender-auth-tls)=
 ### Credentials and TLS
 
-`AUTH PLAIN` is the password in base64. The transport comes from the scheme
-of `url`: `smtps://` is TLS from the first byte, and `tcp://` (or `smtp://`,
+`AUTH PLAIN` is the password in base64. The scheme of `url` gives the
+transport: `smtps://` is TLS from the first byte, and `tcp://` (or `smtp://`,
 which C_TCP takes as plain TCP) has no TLS. STARTTLS is not implemented.
 
 - By default the credentials are sent over the transport that the url gives,
@@ -165,8 +165,8 @@ which C_TCP takes as plain TCP) has no TLS. STARTTLS is not implemented.
 ```
 
 **Until `auth_requires_tls` is set, a url without TLS sends the password in
-clear.** It is not the default because a deployment that relays through a
-mail server of its own network with `tcp://` would stop sending.
+clear.** It is not the default because with it a deployment that relays
+through a mail server of its own network with `tcp://` stops sending.
 
 ## Delivery semantics
 

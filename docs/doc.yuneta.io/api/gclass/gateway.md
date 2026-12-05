@@ -435,7 +435,7 @@ the queue keeps it, plus `__md_trq__`, which the peer sends back as its ack
 its append (the bottom side open, the messages before it sent, and less
 than `max_pending_acks` waiting), or later from the queue (when the bottom
 side opens, when an ack makes room, at the poll). The send that follows the
-append sends the json it has just saved; the others read it from the queue.
+append sends the json it has just saved. The others read it from the queue.
 Up to 7.33.0 that send read the record back and parsed it too.
 
 ```C

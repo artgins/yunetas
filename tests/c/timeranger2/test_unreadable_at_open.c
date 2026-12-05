@@ -259,6 +259,7 @@ PRIVATE int test_damage(const char *case_name, const char *damage)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

@@ -260,6 +260,7 @@ PRIVATE int test_key_unlistable_at_open(void)
         printf("%sERROR%s --> 2. the topic did not open\n", On_Red BWhite, Color_Off);
         chmod(key_dir, 02770);
         tranger2_shutdown(tranger);
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

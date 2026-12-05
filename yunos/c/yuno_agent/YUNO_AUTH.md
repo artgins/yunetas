@@ -435,7 +435,7 @@ To change one, set it in the `kw` of `C_AUTH_BFF` in the batch (and bump the
 ```json
 "gclass": "C_AUTH_BFF",
 "kw": {
-    "issuer": "https://auth.artgins.com/realms/artgins/",
+    "issuer": "https://auth.example.com/realms/myrealm/",
     "client_id": "treedb.yunetas.com",
     "browser_max_body_size": 16384,
     "browser_timeout_request": 10000,
@@ -459,8 +459,8 @@ address in front of a BFF open to the Internet. Test:
 `tests/c/c_auth_bff_browser_limits`.
 
 **The brake of `/auth/login`, and the address of the browser.** A login is
-a password grant at the IdP, and the BFF sends it from its own address: to
-the IdP every login of every browser comes from one client. Keycloak counts
+a password grant at the IdP, and the BFF sends it from its own address: the
+IdP sees every login of every browser as one client. Keycloak counts
 failed logins per user, not per address (its brute force detection locks the
 account, and is off by default), so what tells clients apart is a limit per
 address in front of it (a proxy, a WAF, Fail2Ban on its events), and that
@@ -480,7 +480,7 @@ itself took as many logins as came. Both answers are opt-in:
 ```json
 "gclass": "C_AUTH_BFF",
 "kw": {
-    "issuer": "https://auth.artgins.com/realms/artgins/",
+    "issuer": "https://auth.example.com/realms/myrealm/",
     "client_id": "treedb.yunetas.com",
     "max_login_failures": 5,
     "idp_forward_client_address": true
@@ -516,7 +516,7 @@ How it counts:
 **Behind a proxy on the same host** every browser has the address of the
 proxy, `127.0.0.1`: with `max_login_failures` alone, five wrong logins of
 `alice` by anybody keep `alice` out (for `login_failure_max_wait` at most
-after the last one), and `X-Forwarded-For` would say `127.0.0.1`. Tell the
+after the last one), and `X-Forwarded-For` says `127.0.0.1`. Tell the
 BFF which header the proxy writes:
 
 ```nginx
@@ -645,11 +645,15 @@ and no cookie.
 The SPA of the batches is served from the host name of its gate
 (`https://app.example.com`, `wss://app.example.com:1800`) and needs nothing.
 Three layouts are refused until the yuno of the gate names the origin of its
-SPA: an SPA on another host name (`cookie_domain`); a proxy in front of the
-gate that does not pass the `Host` on (or nginx: `proxy_set_header Host
-$http_host;`); and the dev server (`http://localhost:5173`) with a
-`wss://localhost:<port>` gate, an `http://` Origin on a TLS connection. In
-the batch of the yuno:
+SPA:
+
+- an SPA on another host name (`cookie_domain`),
+- a proxy in front of the gate that does not pass the `Host` on (or nginx:
+  `proxy_set_header Host $http_host;`),
+- the dev server (`http://localhost:5173`) with a `wss://localhost:<port>`
+  gate, an `http://` Origin on a TLS connection.
+
+In the batch of the yuno:
 
 ```json
 "yuno": {
@@ -769,7 +773,8 @@ as the default `authz` service in the `yuno_citizen` template, see
 `__sessions` is not persistent: it holds the live sessions of the user, **one
 entry per connection**, keyed by an id made at the login (a uuid). Each entry
 names its channel (`channel_gobj`) and, for a login with a token, the session
-of the IdP (`sid`, the token's `sid` or `session_state`):
+of the IdP (`sid`: the `sid` of the token, or its `session_state`, or `""`
+when it has neither):
 
 ```json
 "__sessions": {
@@ -781,11 +786,20 @@ of the IdP (`sid`, the token's `sid` or `session_state`):
 }
 ```
 
-It is what `max_sessions`, `disable-user`, `delete-user` and `EV_REJECT_USER`
-walk, so every connection of the user is counted and dropped. Up to 7.33.0
-the `sid` was the key: two tabs, a reconnection or a copied token shared one
-entry, the close of any of them removed it, and the others stayed in session
-out of reach of all four.
+It is what `disable-user`, `delete-user` and `EV_REJECT_USER` walk, so they
+drop every connection of the user. Up to 7.33.0 the `sid` was the key: two
+tabs, a reconnection or a copied token shared one entry, the close of any of
+them removed it, and the others stayed in session out of reach of all three.
+
+`max_sessions` counts sessions of the IdP, not connections, as up to 7.33.0:
+the connections of one token are one session (the tabs of a browser, the
+agents that share a token), the logins with a token that has no `sid` are
+one session, and a login by password is a session of its own. A new login
+does not count its own session of the IdP. When the user holds
+`max_sessions` other sessions, the oldest one goes, with every connection it
+holds (one WARNING, *"Drop session, max sessions reached"*, for each). With
+`max_sessions` 2, three tabs of one token stay, and a third token drops the
+connections of the first one.
 
 Roles can inherit from a parent (`parent_role_id`) — [`get_user_roles()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c#L4219)
 at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c) walks the chain and accumulates effective
@@ -889,7 +903,7 @@ grants and the denies of all the roles of a user go into one table in the
 order the roles are read: for one permission the last entry weighed stays,
 and between `*` and the permission asked the first one weighed answers. So
 the deny above holds because it comes AFTER the plain `run-scenarios` of its
-role; a grant after it (or in a role read later) lifts it, and a role
+role. A grant after it (or in a role read later) lifts it, and a role
 `"permission": "*"` with an entry `{"permission": "delete", "deny": true}`
 still grants `delete`. A check allowed over a deny logs a WARNING (*"A deny
 of the user's roles is not applied"*, at most one a minute). With
@@ -971,6 +985,10 @@ connect from an address out of `127.0.0.*`, in every `location` it proxies:
 location /ws {
     proxy_bind 127.0.1.1;
     proxy_pass https://127.0.0.1:1840/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $http_host;
 }
 ```
 
@@ -1278,7 +1296,7 @@ the other two gates:
 }
 ```
 
-A read needs `__read_stats__` in the service; a reset needs it and
+A read needs `__read_stats__` in the service. A reset needs it and
 `__reset_stats__`. Without them the request is answered `-403` and logged
 (WARNING, `MSGSET_AUTH`, one per channel and 10 s). The yuno's own
 `gobj_stats()` is never gated. It is a gate of its own, and not
@@ -1321,26 +1339,26 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 
 | Key                       | Status                | Purpose                                                                                  |
 |---------------------------|-----------------------|------------------------------------------------------------------------------------------|
-| `authz.master`            | bool, default `false` | Whether this instance owns the authz treedb (writer) or follows another (reader). **The service never sets it**: an empty `tranger_path` only builds the path, and the directory is created only by a master. Without it, a store that does not exist yet gives *"No authz db, authz only to local access"* and no treedb. A store that another yuno owns is opened as a READ-ONLY replica. The agent says `'Authz.master': true` in its `main.c`. |
-| `authz.authz_service`     | preferred             | Service name under which to build/look up the authz tree. Empty → defaults to `yuno_role`. |
-| `authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `authz.authz_service`. |
-| `authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
-| `authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
-| `authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
-| `authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
-| `authz.allow_anonymous_in_localhost` | bool, default `false` | With it `true`, a peer logged in by its address can name ANY user, with no password. Leave it `false`. See [§4.2](#yuno-auth-login-by-address). |
-| `authz.max_password_failures` | int, default `5` | Failed password logins of one user from one address checked with no wait; then each next one waits. `0`: no brake. See below. |
-| `authz.password_failure_wait` | int, default `1000` | Milliseconds of the first wait; each failure after it waits twice the one before. |
-| `authz.password_failure_max_wait` | int, default `60000` | Milliseconds of the longest wait. The failures of a pair are forgotten ten times this after the last one. |
-| `authz.max_password_failure_records` | int, default `10000` | Pairs (user, address) kept in memory; a full table forgets the oldest failure. `0`: no limit. |
-| `authz.deny_wins` | bool, default `false` | `true`: a `deny` of a role (of the permission asked, or of `*`) refuses the check whatever grant the user holds. `false`: the order of the roles decides, and a deny not applied is said in a WARNING. See [§4.1](#authz-scoped-permissions). |
-| `authz.on_critical_error` | int, default `2` (`LOG_OPT_EXIT_ZERO`) | What a failure of the authz store does to the yuno. `2`: a write the store refuses (a full disk) exits with code 0, and so does a store that is there and does not open at start up. `0`: a refused write is ONE ERROR and the logins go on, and a store that does not open puts the yuno in the *local access only* mode (below). The agent and agent22 set `0` in their `main.c` (`'Authz.on_critical_error': 0`): their store is secondary to their role. Set in the config only. |
+| `Authz.master`            | bool, default `false` | Whether this instance owns the authz treedb (writer) or follows another (reader). **The service never sets it**: an empty `tranger_path` only builds the path, and the directory is created only by a master. Without it, a store that does not exist yet gives *"No authz db, authz only to local access"* and no treedb. A store that another yuno owns is opened as a READ-ONLY replica. The agent says `'Authz.master': true` in its `main.c`. |
+| `Authz.authz_service`     | preferred             | Service name under which to build/look up the authz tree. Empty → defaults to `yuno_role`. |
+| `Authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `Authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `Authz.authz_service`. |
+| `Authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
+| `Authz.max_token_age`     | int, default `0`      | The maximum age, in seconds (`now - iat`), of a login token that opens a session. `0`: no limit (7.30.14+). |
+| `Authz.token_age_exempt_users` | list, default `[]` | Users (the token's `email`) whose token `max_token_age` does not check (7.30.14+). |
+| `Authz.trust_peer_ip`     | bool, default `true`  | A peer with no token and no password logs in by its address (`127.0.0.*` as `yuneta`, or `allowed_ips`). `false` in a yuno behind a proxy on the same host (7.30.15+). See [§4.2](#yuno-auth-login-by-address). |
+| `Authz.allow_anonymous_in_localhost` | bool, default `false` | With it `true`, a peer logged in by its address can name ANY user, with no password. Leave it `false`. See [§4.2](#yuno-auth-login-by-address). |
+| `Authz.max_password_failures` | int, default `5` | Failed password logins of one user from one address checked with no wait. Then each next one waits. `0`: no brake. See below. |
+| `Authz.password_failure_wait` | int, default `1000` | Milliseconds of the first wait. Each failure after it waits twice the one before. |
+| `Authz.password_failure_max_wait` | int, default `60000` | Milliseconds of the longest wait. The failures of a pair are forgotten ten times this after the last one. |
+| `Authz.max_password_failure_records` | int, default `10000` | Pairs (user, address) kept in memory. A full table forgets the oldest failure. `0`: no limit. |
+| `Authz.deny_wins` | bool, default `false` | `true`: a `deny` of a role (of the permission asked, or of `*`) refuses the check whatever grant the user holds. `false`: the order of the roles decides, and a deny not applied is said in a WARNING. See [§4.1](#authz-scoped-permissions). |
+| `Authz.on_critical_error` | int, default `2` (`LOG_OPT_EXIT_ZERO`) | What a failure of the authz store does to the yuno. `2`: a write the store refuses (a full disk) exits with code 0, and so does a store that is there and does not open at start up. `0`: a refused write is ONE ERROR and the logins go on, and a store that does not open puts the yuno in the *local access only* mode (below). The agent and agent22 set `0` in their `main.c` (`'Authz.on_critical_error': 0`): their store is secondary to their role. Set in the config only. |
 
 **The brake of the password logins.** A password is for an MQTT device (a
 human account logs in with a token), and each check of one is a PBKDF2 inside
 the loop of the yuno, some 4.5 ms. `C_AUTHZ` counts the failed password
 logins of each user from each address (an ipv6 by its /64). The first
-`max_password_failures` are checked at once; from then on a login of that
+`max_password_failures` are checked at once. From then on a login of that
 pair is checked only when a wait has ended (1 s, 2 s, 4 s ... up to a
 minute), and refused without a check in between, the right password too
 (*"Too many failed logins, try again later."*). A login that passes forgets
@@ -1357,7 +1375,7 @@ not counted. To change the defaults, in the config of the yuno:
 ```
 
 It is by user AND address so that the failures of an attacker do not keep
-out a device that logs in from elsewhere; behind a proxy on the same host all
+out a device that logs in from elsewhere. Behind a proxy on the same host all
 the peers have one address, and there they do, for a minute at most after the
 last one. A device with a wrong password ends at one check a minute, so after
 `set-user-pwd` it can take a minute to log in. And a connection of
@@ -1407,9 +1425,10 @@ code 0 at its `open-treedb`, and agent22 refused every forwarded command. The
 page of [`C_AUTHZ`](../../../docs/doc.yuneta.io/api/gclass/auth.md) has the
 whole table, and `tests/c/authz_login` pins it.
 
-Same `Authz.*` keys (capital A) appear in some legacy configs — both
-spellings are accepted by jansson's path resolution, but the canonical
-form is the lowercase `authz.*` used in [`yuno_agent/src/main.c`](https://github.com/artgins/yunetas/blob/7.33.0/yunos/c/yuno_agent/src/main.c).
+The prefix names the service, and the case of its letters does not
+matter: `authz.*` works too. The table uses `Authz.*`, as
+[`yuno_agent/src/main.c`](https://github.com/artgins/yunetas/blob/7.33.0/yunos/c/yuno_agent/src/main.c)
+does.
 
 There is also a JWKS migration analogous to §2.5:
 
@@ -1445,9 +1464,9 @@ Two keys are not always there:
   dropped before its channel closed (`max_sessions` reached, `logout-user`).
   Up to 7.30.26 that close also published an EMPTY kw.
 - **`session`** is `{"id", "channel_gobj"}`, with `"sid"` (the session of the
-  IdP) when the login token has one. Its `id` is the session of ONE
-  connection, the `__session_id__` of its channel, not the `sid` (it was the
-  `sid` up to 7.33.0, for a login with a token).
+  IdP, `""` when the token names none) for a login with a token. Its `id` is
+  the session of ONE connection, the `__session_id__` of its channel, not the
+  `sid` (it was the `sid` up to 7.33.0, for a login with a token).
 
 So read `username` (always there) and test the optional ones:
 

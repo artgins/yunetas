@@ -1203,7 +1203,7 @@ The output buffer is sized based on the expected decoded length. The caller is r
 
 It reads `base64_len` characters at most, or up to a `'\0'` if one comes first, so a slice of a longer text can be decoded in place. Up to 7.25.4 the length was ignored and the decoder read up to the `'\0'`: a slice followed by other text (the value of `content64='...'` inside a command line) failed on the closing quote.
 
-The alphabet is that of RFC 4648 section 4 (`A-Z a-z 0-9 + /`, padded with `=`); the url-safe `-` and `_` are refused. Whitespace (space, `\t`, `\n`, `\v`, `\f`, `\r`) is skipped anywhere, also between the two pads, whatever the locale of the process is. A text that is not a whole number of quanta, a pad out of its place, text after the padding, or bits left after the last byte (`"QUJ="`) is refused. The decoder reads the value of each char in a table (up to 7.33.0 it searched the alphabet for each one, five times slower on a large binary): what it takes and what it refuses did not change.
+The alphabet is that of RFC 4648 section 4 (`A-Z a-z 0-9 + /`, padded with `=`). The url-safe `-` and `_` are refused. Whitespace (space, `\t`, `\n`, `\v`, `\f`, `\r`) is skipped anywhere, also between the two pads, whatever the locale of the process is. A text that is not a whole number of quanta, a pad out of its place, text after the padding, or bits left after the last byte (`"QUJ="`) is refused. The decoder reads the value of each char in a table (up to 7.33.0 it searched the alphabet for each one, five times slower on a large binary): what it takes and what it refuses did not change.
 
 ```C
 gbuffer_base64_to_binary("QU JD\n", 6);     // "ABC": the whitespace is skipped

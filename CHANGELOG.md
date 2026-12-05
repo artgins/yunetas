@@ -2,2391 +2,914 @@
 
 ## Unreleased
 
-- **A yuno started with a hard limit of open files above `fs.nr_open` lowers
-  it to `fs.nr_open`.** Linux refuses with `EPERM` every
-  `setrlimit(RLIMIT_NOFILE)` of a process whose hard limit is above
-  `fs.nr_open`, also the one that only lowers the soft limit, and the limit
-  is inherited. The agents had it: their units say `LimitNOFILE=infinity`,
-  which is not the `fs.nr_open` of the package's sysctl (4000000), as the
-  units' comment said, but the limit of systemd itself, the `fs.nr_open` it
-  raised at boot (2147483584). So the agent, every yuno it launched and
-  every shell of its consoles had soft and hard 2147483584 and could not
-  change them: `ulimit -Sn 1024` in a console answered *"cannot modify
-  limit: Operation not permitted"*, a yuno with a soft limit under such a
-  hard one logged *"setrlimit() FAILED: the soft limit of open files
-  stays"*, and `limit_open_files_done` said a number above what the kernel
-  gives (no descriptor is given from `fs.nr_open` on). `C_YUNO` now lowers
-  the hard limit to `fs.nr_open` first of all (lowering it needs no
-  privilege), and the soft one with it when it is above too, and says ONE
-  INFO, *"Hard limit of open files above fs.nr_open: lowered to it"* (`was`,
-  `nr_open`); `limit_open_files_done` then says `fs.nr_open`. What the yuno
-  launches inherits the limit and says nothing. **A node needs its agents
-  restarted** (one at a time) for the agent, the yunos launched from then on
-  and the console shells to have the limit; a yuno that runs keeps its own
-  until it is restarted. The units keep `LimitNOFILE=infinity`, with the
-  comment corrected. New in `helpers.h`:
-  `cap_open_files_limit_to_nr_open()`, which `raise_open_files_limit()`
-  (`testing.h`) now calls first. `test_fs_watcher_overflow` and
-  `test_rt_disk_emfile`, which lower their soft limit, failed in such a
-  shell with messages that did not name the cause (*"dir fds limit: half of
-  the limit not said"*, *"the descriptors could not be exhausted"*): they
-  lower their hard limit to `fs.nr_open` first and check every
-  `setrlimit()`. `capture_log_write()` drops the new INFO, which speaks of
-  the shell that runs the suite. Tests: `c_yuno_open_files_limit/test1`,
-  `test2`.
-- **A master tranger no longer keeps two descriptors of every key it ever
-  wrote or read.** timeranger2 kept the descriptors of a key's files (its
-  `.md2` and its `.json`) from the first write or read until the topic was
-  closed: a topic of N keys written, or loaded by a keyless list (the open
-  of a treedb), held 2*N of them. With the 20,000 open files of a test
-  shell, 9,000 keys took 18,001 descriptors and each pass of appends over
-  them logged *"TOO MANY OPEN FILES 2"* nine times (the tranger then closes
-  those of the topic and opens again), and whatever else opened a file in
-  the process had failed before, as an `accept()` would: a `rowid` topic
-  could not take its 10,000th node in one run (*"Cannot replace
-  topic_var.json ... Too many open files"*, the create refused). Now the
-  master counts the keys with descriptors kept, in all its topics, once
-  every 64 keys that enter, and at a quarter of the soft limit of open
-  files (never fewer than 64 keys) closes them all but those of the key in
-  hand; a closed file is opened again by its next append or read. The same
-  9,000 keys never hold more than 8,000 descriptors and log nothing, and
-  50,000 nodes are created in a `rowid` topic in one run. Below the ceiling
-  nothing changes (2,000 keys: the same descriptors, the same times). Past
-  it a file closed is a file to open again: with 9,000 keys under 20,000
-  files a second load of the whole topic takes 14 us a key instead of 7 to
-  9, and a round of appends the same as before (11.5 against 11.3 us; CPU
-  time of one run each). A follower: see the next entry. See
-  [the descriptors a master keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
-  Tests: `test_fd_cache_limit`, new (red before: EMFILE under a limit of
-  512 files); `test_tr_msg2` expected the 100 *"TOO MANY OPEN FILES 2"* of
-  its 1,000 keys under 2,000 files, and now expects no log.
-- **A follower tranger no longer keeps two descriptors of every key it
-  loaded.** A follower (a tranger that is not the master) was left out of
-  the ceiling above: it kept the read descriptors of every file it read,
-  and with a soft limit of 2,048 open files the load of a topic of 5,000
-  keys logged *"TOO MANY OPEN FILES 3"* four times. Each of them closed
-  every read descriptor of the topic, also the ones an `rt_disk` feed reads
-  its keys through (the files of the life of a key, checked against its
-  link). Now a follower has the master's ceiling for the descriptors it
-  opened by path (a load, a page): the same 5,000 keys hold 658 of them
-  and log nothing. The descriptors a feed checked to be the life of a key
-  are neither counted nor closed, so what a feed is handed does not change;
-  they, and the descriptor of each key directory a feed watches, still
-  grow with the keys written while the feed is open (three a key, one more
-  for each other feed and for each new file of the key). Below the ceiling
-  nothing changes. Test: `test_fd_cache_limit`, its phases 5 to 7 (red
-  before: EMFILE, and the descriptors of the feed's keys closed).
-- **The ceiling of the descriptors a tranger keeps counts files, not
-  keys.** The two entries above counted the KEYS with descriptors kept, and
-  a key only when it entered a cache. A key read across many files (a file
-  a day, read over its history) holds two descriptors a file and was
-  counted once: a master with a soft limit of 1,024 open files that loaded
-  10 keys of 300 day files each with a keyless list logged *"TOO MANY OPEN
-  FILES 3"* 5 times, and 100 keys of 20 files, 4 times; a follower did not
-  count at all the keys a feed had checked the life of, whatever files of
-  them a load opened. Now each tranger counts the descriptors it keeps, in
-  all its topics, and at half of the soft limit (never fewer than 128)
-  closes them all but the two of the file in hand (its `.md2` and its
-  `.json`) and those of the key whose new records are being told. The same
-  two loads log nothing. A follower still neither counts nor closes the
-  descriptors a feed checked to be the life of a key: now the two of each
-  file checked, not every file of that key. The count walks the keys kept,
-  so it is not made at every open: after a count the tranger knows how many
-  files it can open before the next one, and never counts again before an
-  eighth of the ceiling (so it can hold that eighth above it for a moment;
-  the state is per tranger, in the library, for up to 8 trangers that open
-  files in turn). Below the ceiling nothing changes, and it costs the same:
-  instructions of `perf_timeranger2` 40,641 M before and 40,477 M after,
-  of its phase `keys` 3,503 M and 3,488 M, of `perf_tr_treedb` 12,689 M
-  and 12,662 M, of `test_topic_pkey_integer` 7,833 M and 7,838 M
-  (callgrind; two runs of one binary differ by 0.1%), and the check itself
-  18.3 M -> 16.1 M, 114.9 M -> 114.1 M, 15.6 M -> 15.0 M and 3,064 ->
-  1,621. The times of the phase `keys` (4,000 keys, 16 alternated rounds on
-  a shared machine) do not tell the two apart: a load 7.3 against 7.6 us a
-  key, each spread 30%.
-  A master that feeds itself by disk (`rt_disk`, a configuration of tests)
-  kept the mark of a file checked (`rd_fd_life`) after the ceiling closed
-  its descriptors: harmless there (its `keys/<key>/` is what it wrote, and
-  the next read opened and checked the `.md2` again), and now the mark goes
-  with the descriptors. Still per tranger: a yuno with several can hold
-  half of its limit in each. See
-  [the descriptors a tranger keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
-  Test: `test_fd_cache_limit`, its phases 4, 8 and 9 (red before: EMFILE in
-  the master and in the follower, and 40 marks without descriptors).
-- **Benchmarks: three new ones, and four new cases, for paths no benchmark
-  ran.** The analysts of the audit wrote them to measure their changes;
-  they are now in `performance/c`, and ctest runs them small and
-  `RUN_SERIAL` as the others. `perf_c_timer`: a `C_TIMER` armed and
-  disarmed (the last one armed, the oldest one, one at random) in a yuno
-  that keeps 100, 1,000 and 10,000 timers armed, the only benchmark that
-  shows a cost that grows with the armed timers. `perf_qiogate`: 100,000
-  messages queued in a `C_QIOGATE`, sent to its bottom side and acked, one
-  by one and in batches of 100. `perf_mqtt_churn`: a client that connects
-  to the embedded broker (port 24340), subscribes a topic and disconnects,
-  2,000 times. `perf_tr_treedb` has the case `create_rowid` (2,000 creates
-  in a topic whose ids the treedb gives, in a treedb of its own),
-  `perf_timeranger2` the phase `keys` (a topic of 4,000 keys: the first
-  append of each, the loads of a keyless list, one more append to each,
-  and the descriptors held open after each step), and
-  `perf_tr_treedb_read` the case `list_filter_text` (a filter on a text
-  column). The cases the benchmarks already had are not touched, so their
-  figures compare with the releases before. No release has a study of the
-  new figures yet.
-- **Tests: a failed check of `testing.c` fails the process whatever the sum
-  of its main says.** The mains
-  ended with `return result<0? -1 : 0` over an int that every check was
-  added to. In `test_logcenter_bad_priority` an out-of-bounds write of the
-  code under test added 1 to that int, the failed `test_json(NULL)` added -1,
-  and the failed test exited 0. `testing.c` now counts every failed
-  `test_json()`, `test_json_file()` and `test_list()` of the process, and
-  the mains end with `return test_exit_code(result)`: 0 only with `result` 0
-  and nothing counted; a `result` above 0 is a failure. New in `testing.h`:
-  `test_exit_code()`, `test_failures()` and `discard_expected_results()`
-  (the logs of a setup, thrown away with no verdict: before, a
-  `test_json(NULL)` whose answer nobody read, 91 of them in 17 tests).
-  Only those three functions are counted: a failure a test adds by hand
-  (`result += -1`, its own check helpers) still reaches the verdict through
-  `result` alone. 365 mains of `tests/c`, `performance/c` and `stress/c`
-  changed by `scripts/harden_test_mains.py`, and with them the three forked
-  children that ended with `_exit(result < 0? 1 : 0)` and the nine mains
-  that returned `s_result + result` (now
-  `(s_result != 0 || result != 0)? -1 : 0`). The suite runs the script as
-  `helpers/test_mains_verdict`: a main in an old form is a red test. A test of a project built on the SDK
-  keeps working as it is; to get the new verdict it ends its main the same
-  way, and a `test_json()` it throws away becomes a
-  `discard_expected_results()`. Tests: `helpers/test_exit_code`,
-  `helpers/test_mains_verdict`.
-- **Tests: `test_tr_treedb_files` checks the log of eight teardowns it
-  threw away.** Of the `discard_expected_results()` left without a reason
-  by the change above, eight of `test_tr_treedb_files` (the close of the
-  treedb and the shutdown of its tranger at the end of the gc cases, and
-  the deactivation of a snap) discarded a log that is always empty: they
-  are `result += test_json(NULL);` again, so an ERROR or a WARNING of a
-  close fails the test. Three more keep their discard and say why. The
-  30 of `tests/c/timeranger2` are all exits of a setup that failed, which
-  return -1.
-- **Performance: a page of `nodes` of `C_NODE` builds only the views of its
-  page.** With `from`/`limit` the command built the view of EVERY node
-  matched (`node_collapsed_view()`: a json per node, with its hooks and
-  fkeys collapsed) and then kept `limit` of them: each page of 50 of a topic
-  of 4,000 nodes built 4,000 views. The page is now cut before the views are
-  built (`list_nodes_views()`, which `mt_list_nodes()` shares): a page of 50
-  costs 262 -> 48 us with 400 nodes and 1,756 -> 101 us with 2,000 (CPU
-  time, 8 alternated rounds, spread 10% to 40% on a shared machine), and
-  11.2 -> 0.6 million instructions with 2,000. What is left grows with the
-  topic too, much slower: the match of the filter walks every node. The
-  answer does not change (`total_rows`, `pages`, the nodes and their order;
-  the plain list with no `limit`). Test: `test_c_node_paged_nodes`, green
-  before and after.
-- **`C_TCP_S`: an accept that fails no longer closes the port of a running
-  yuno.** With `child_tree_filter` (the listeners of the agent, auth_bff,
-  sgateway, emailsender) an accept that failed by itself -- `EMFILE`,
-  `ENFILE`, `ENOBUFS`, `ENOMEM` -- was taken for the end of a stop: the
-  listen socket closed, `ST_STOPPED`, no log and no retry, until the yuno
-  was restarted. The server now keeps its socket and stays in `ST_IDLE`,
-  says it with ONE ERROR, *"Accept failed: not accepting, trying again"*
-  (`errno`), starts the accept again from 1 s up to each 60 s, and says one
-  INFO, *"Accepting again after a failed accept"*, when a connection is
-  accepted. `listening` reads false in between. `exitOnError` is not asked:
-  the yuno goes on with any value. Test: `test_c_tcp_s_accept_fails`.
-- **`C_TCP_S`, new method: a clisrv whose accept fails accepts again.**
-  Without `child_tree_filter` each channel's `C_TCP` holds an accept of its
-  own, and one that failed by itself (`EMFILE`, `ENFILE`, `ENOBUFS`,
-  `ENOMEM`) was only traced: the clisrv stayed in `ST_DISCONNECTED` with
-  its accept stopped and nothing started it again. The server lost one
-  channel for each connection that came while no file was free, with
-  `listening` true. The clisrv now tells its server (`EV_ACCEPT_FAILED`),
-  which says the same ONE ERROR, *"Accept failed: not accepting, trying
-  again"*, starts the accepts again from 1 s up to each 60 s
-  (`EV_ACCEPT_AGAIN`, to every clisrv of its own that waits for a
-  connection), and says the INFO *"Accepting again after a failed accept"*
-  at the first connection one of them takes after that
-  (`EV_ACCEPT_RECOVERED`). `listening` reads false in between. The three events are sent between a
-  clisrv and its server, never published: no host of a `C_TCP` declares
-  them. Test: `test_c_tcp_clisrv_accept_fails`.
-- **Performance: reading the records of a file asks its size once, not at
-  every record.** `read_record_content()` of timeranger2 called `fstat()`
-  for each record it read, only to check the offset and the size of the md2
-  row against the file. The size is now kept with its descriptor and asked
-  again when a record does not fit in it (the file grew) or the descriptor
-  changes; the check is made on every record as before, and a content cut
-  back since is still caught by the check of the bytes read. The read phase
-  of `perf_timeranger2` makes 136 `fstat()` instead of 140,014;
-  `read_page100_master` (a page of 100 records) takes 148.5 -> 138.0 us in
-  the median of 14 alternated rounds (-7%; the means, 149.5 and 146.4, are
-  inside their spread, 8% and 19%, on a shared machine), and one `fstat()`
-  measures 110 ns there, of the 1.3 to 1.5 us a record of that page costs. A
-  load that reads one record a key (the open of a treedb) gains nothing:
-  each key is another file. Tests: the timeranger2 ones that read records,
-  and `test_md2_read_error`, `test_topic_pkey_integer_iterator3` and `4` for
-  the refusals, green before and after.
-- **Performance: `C_QIOGATE` sends the message it has just queued without
-  reading it back.** With its bottom side open, each `EV_SEND_MESSAGE` saved
-  the message in the queue and then, to send it, read the record back from
-  the disk and parsed it (`trq_msg_json()`: an `fstat()`, a `pread()` and a
-  `json_loads()` of what `json_dumps()` had just written). The gate now keeps
-  the json it saved while its action lasts and sends that one; a message sent
-  later (when the bottom side opens, when an ack makes room, at the poll) is
-  still read from the queue. A message queued, sent and acked costs 22% fewer
-  instructions (176,400 -> 137,500 with a message of 300 bytes, callgrind)
-  and 9 system calls where it cost 11; 18.4 -> 14.3 us (means of 16
-  alternated rounds, spread 5% to 8% on a shared machine). The frame does
-  not change, byte for byte: the keys in their order, the numbers as text,
-  without the `__rowid__` and the `__md_tranger__` of the queue's store.
-  Test: `test_c_qiogate_send`, new, green before and after (it compares the
-  frame sent after the append with the frame sent again from the queue).
-- **Performance: a SUBSCRIBE of `C_MQTT_BROKER` no longer copies every
-  retained message.** For each filter of each SUBSCRIBE, also one the
-  client holds, `retain__queue()` asked the treedb for ALL the retained
-  messages (`gobj_list_nodes()`: a view, a copy, of each one), then copied
-  and tokenized the topic of each one, whatever the filter was, and read
-  the session of the client through a view too. One filter held the loop
-  1.7 ms with 1,000 retained messages, 27 ms with 10,000 (130,000
-  allocations) and 246 ms with 50,000; a SUBSCRIBE carries up to 100
-  filters. Now the index of `retained_msgs` is walked in place and each
-  stored topic is compared with the filter as it is, with no copy and no
-  allocation (`retain_topic_may_match()`); only the messages that can
-  match go on to the code that was there, which checks and sends them as
-  before, and the session is read in place as `subs__send()` reads it.
-  The same filter takes 0.036 ms, 0.57 ms and 3.6 ms (47 and
-  68 times less; 8 alternated rounds, filter `dev/+/nostate`,
-  no match), and makes no allocation per retained message. The cost is
-  still one comparison per retained message (about 60 ns): a filter that
-  matches many still sends them all, as MQTT asks (`#` with 10,000:
-  57 ms before, 35 ms now). What a SUBSCRIBE gets does not
-  change: the same messages, in the same order, with the same QoS, flag
-  and properties. Tests: `test_mqtt_retained`, new, green before and
-  after.
-- **Performance: rewriting the flags of a record no longer asks for its
-  file by path.** `tranger2_set_user_flag()`, `tranger2_write_user_flag()`,
-  `tranger2_read_user_flag()` and `tranger2_delete_instance()` built the path
-  of the record's md2 file and asked `stat()` for it at every call, also
-  when the file was already open, and then moved the file position to read
-  the row: five system calls for a flag. The path and its `stat()` are now
-  paid only by the first row asked of a file (the check that keeps a read of
-  a row with no file from creating it), and the row is read at its offset
-  (`pread()`): three system calls. It is the ack of every message of a queue
-  (`trq_unload_msg()`, `C_QIOGATE`): a message queued, sent and acked costs
-  18.4 -> 16.8 us (means of 16 alternated rounds, spread 5% on a shared
-  machine; 0.65% fewer instructions, the gain is in the kernel), and with
-  the change above, 11 system calls -> 7 and 12.1 us. To know: an md2 file
-  removed from outside while this process holds it open is no longer
-  answered *"Record metadata file not found"* at the next flag, which goes
-  to the open file, as an append always did. A row that cannot be read is
-  still a critical, *"read FAILED"* or *"short read"* (the *"lseek() failed"*
-  of the read is gone with its `lseek()`); the write is as it was. Tests:
-  the ones of `tr_queue`, `timeranger2/test_read_never_exits` and
-  `test_delete_instance`, `test_c_qiogate_alert` (the forged acks), and
-  `test_c_qiogate_send` (the acks reach their rows: a queue loaded again
-  holds the messages not acked), green before and after.
-- **Performance: a create in a `rowid` topic of a treedb no longer walks
-  every key of the topic.** `treedb_create_node()` of a node with no id asks
-  the last id handed out, and each time the answer read every key of the
-  topic (tranger2's cache) to step over a numeric id written by hand: N
-  creates in a topic of N nodes visited N*N/2 keys. With 1,000, 10,000 and
-  50,000 nodes in the topic one create spent 59 us, 545 us and 2,967 us of
-  user time (the rest of a create, a directory and two files, is the
-  kernel's), and 3,000 creates executed 1,313 million instructions, 77% of
-  them in that walk. Now the id handed out is kept in the open topic, in
-  memory, with the count of keys the topic then has (`rowid_mark`; a
-  `topic_var` cannot carry the name): no key is past that id, and the keys
-  are read again only when the count moved or after a node was created with
-  an id its caller chose. A create spends 24 to 74 us of user time at any of
-  those sizes (it does not grow), and the 3,000 creates execute 310 million
-  instructions (-76%; 1,500 creates: 396 -> 158 million). The ids handed out
-  do not change: a numeric id alive and past the counter is stepped over,
-  one created and deleted is not, and a `topic_var` written with a lower
-  `last_rowid_id` hands out no id again. Test: `test_tr_treedb_rowid`, with
-  those cases new, green before and after.
-- **Performance: an accept of `C_TCP_S` with `child_tree_filter` no longer
-  matches every busy channel.** To find the free channel, each accept ran
-  the json match of the filter (`gobj_match_gobj()`: about 3,200
-  instructions) on every channel in front of it, and asked only afterwards
-  whether its `C_TCP` was running: the k-th connection of a server paid
-  k matches, and a server of N channels N*N/2 to fill up (the agent has
-  300; a refused connection of a full server paid all N). The running
-  `C_TCP` is now asked first, three pointers, and the filter only for a
-  channel that is not busy. The channel taken is the same: both conditions
-  must hold, in either order. Instructions of the accept callback, per
-  connection (callgrind, N connections to a server of N channels): 246,000
-  -> 88,500 with 100 channels, 557,000 -> 94,300 with 300, 1,687,000 ->
-  113,500 with 1,000 (501,500 matches -> 2,000). Wall clock of the N
-  connections, client and server in one yuno, 8 alternated rounds: 75.6 ms
-  (sd 45.6) -> 33.9 ms (sd 10.5) with 300, 357 ms (sd 53) -> 103 ms (sd 28)
-  with 1,000. The new method (no `child_tree_filter`) never walked. Tests,
-  green before and after: `test_c_tcp_s_busy_channel`, `test_c_tcp_s_stats`,
-  `c_tcp/test1` - `13`, `c_tcps/test1` - `14`.
-- **Performance: the mbedTLS backend no longer zeroes 128 KB to move a
-  message.** A session made a new output buffer of 64 KB at each write
-  (every gbmem block is zeroed), and each read delivered was followed by a
-  second gbuffer of `rx_buffer_size` (32 KB) made only to learn that
-  nothing was left to read, and thrown away. The output buffer is now
-  created with 4 KB and grows as the records are appended (the output of an
-  encrypt still goes out in one write, whatever its size), and after a
-  delivered read the next gbuffer is made only if something is left: bytes
-  of the transport not consumed, or data mbedTLS holds
-  (`mbedtls_ssl_check_pending()`). A message of 300 bytes asked gbmem for
-  65,777 bytes to be written and 66,584 to be read; now 4,337 and 33,575
-  (the gbuffer delivered to the reader is still of `rx_buffer_size`). An
-  idle session holds 36 KB of buffers instead of 96 KB. `perf_c_tcps`
-  test4 built with mbedTLS, 100,000 round trips, 8 alternated rounds: CPU
-  time 2.47 s (sd 0.14) -> 2.12 s (sd 0.08), 19,870 -> 23,290 round trips
-  per second, faster in the 8 rounds; instructions (callgrind, 20,000 round
-  trips) 10,761 M -> 6,943 M. What a peer and a reader get does not change.
-  The OpenSSL backend is not touched (it reads into a scratch since
-  7.28.0). Test: `ytls/test_tls_payloads`, new, for every backend compiled
-  in: its checks of the payloads are green before and after, its two checks
-  of the memory asked (mbedTLS only) are red before.
-- **Performance: a filter is matched without copying its keys and its
-  texts.** `kw_match_simple()` (the `__filter__` of a subscription, per
-  publication; the filters of `tr_msg` and of `C_NODE`) copied each key of
-  the filter into a buffer with `snprintf()`, also at the top level where
-  the key is the path; and `cmp_two_simple_json()` (the same matcher, and
-  each column of the filter of a treedb list, per node) duplicated the two
-  texts to compare them. A filter of three keys over a record takes 98 ns
-  where it took 234 ns (1,360 instructions for 3,456), one whose first key
-  does not match 31 ns for 87 ns; `treedb_list_nodes()` with a filter on a
-  text column runs 29% fewer instructions in its matcher (16% in the whole
-  list). What a filter matches does not change, nor the refusal of a path
-  that does not fit. Tests: `test_kw1` (green before and after).
-- **Performance: the base64 decoder reads the value of a char in a table.**
-  `b64_decode()` (`gbuffer.c`: every `content64` of a command, every
-  serialized gbuffer of an inter-event, `gbuffer_base64_to_binary()`)
-  searched the alphabet with a `strchr()` for each char of input. The
-  base64 of a 46 MB binary (an `install-binary`, during which the agent
-  does nothing else) took 688 ms to decode and takes 143 ms (10 alternated
-  rounds on one CPU of a shared machine, spread 10-17%; 69 instructions
-  per char before, 30 now). What the decoder takes and what it refuses
-  does not change (57 million texts compared against the decoder of
-  7.33.0, every text of up to 3 bytes among them); the whitespace it skips
-  is that of the "C" locale whatever the locale of the process is. Tests:
-  `test_helpers` (the decoder text by text, green before and after).
-- **`kw_duplicate()` copies a string as it is.** It copied each string
-  with `json_string(json_string_value())`: the twin of a text with a NUL
-  inside (a frame of a peer is decoded with `JSON_ALLOW_NUL`) ended at the
-  NUL, and a text or a key that is not UTF-8 (made with a `_nocheck`
-  function of jansson) was left out of the twin with nothing said -- in a
-  list, the items after it moved down one place. Now a string is copied
-  with its bytes and its length, and a key the same way, as
-  `json_deep_copy()` does; `kw_filter_private()` and
-  `kw_filter_metadata()` copy with the same code. It also saves the
-  `strlen()` and the UTF-8 validation of every string and every key: the
-  twin of a kw of 40 strings takes 24% fewer instructions (2.34 us for
-  2.80 us). Tests: `test_kw1` (red before).
-- **Performance: arming a `C_TIMER` costs the same whatever the number of
-  timers armed in the yuno.** An armed `C_TIMER` is a subscription to the
-  `EV_TIMEOUT_PERIODIC` of the yuno, made when it is armed and withdrawn
-  when it is disarmed, and a protocol arms its payload timer and disarms it
-  for every frame it receives (`C_WEBSOCKET`, `C_PROT_TCP4H`,
-  `C_PROT_MQTT2`). `gobj_subscribe_event()` and `gobj_unsubscribe_event()`
-  looked for the subscriptions of the pair in the list of the publisher,
-  here the yuno's, which holds one entry per armed timer, and the removal
-  looked twice more, from its start, for the entry to remove: four walks,
-  per frame, of a list as long as the connections of the yuno (each one
-  keeps a keepalive or an inactivity timer armed). One arm and disarm ran
-  20,961 instructions with 1 timer armed, 37,898 with 100, 191,822 with
-  1,000 and 1,730,812 with 10,000 (callgrind; on the clock 1.5 µs, 4.0 µs,
-  13 µs and 161 µs, means of 8 alternated rounds on a shared machine).
-  Now the subscriptions of a pair are looked for in the shorter of its two
-  lists (the publisher's and the subscriber's hold them in the same order),
-  the entry to remove is looked for from both ends of a list at once, and
-  only once when no `mt_subscription_deleted()` ran in between; an empty kw
-  is not read by path four times; and `gobj_start()` makes the list of the
-  required attributes that are missing only when one is. One arm and
-  disarm runs 19,000 instructions with 1 to 10,000 timers armed
-  (1.2 to 1.6 µs). Disarming a timer that is not the last one armed still
-  moves the entries after it, as before (two `memmove()`: 178,976
-  instructions for the oldest of 10,000, 1,260,656 before; 6.5 µs and 126 µs).
-  `perf_ievent` runs 1.8% fewer instructions and `perf_mqtt` 2.5%; they
-  hold one connection and cannot show the growth. Nothing a caller sees
-  changes: the subscriptions a call finds, their order, the order in which
-  the subscribers get an event, the logs. Tests: `c_subscriptions/test4`
-  (a new case, green before and after).
-- **Performance: an attribute is read with one lookup.** Every
-  `gobj_read_*_attr()` and `gobj_write_*_attr()` found the gobj that holds
-  the attribute by walking the attribute table of each gclass of the chain
-  of bottoms, a `strcmp()` per entry, and then asked the hsdata of that
-  gobj (a dict made from that same table) for the value: 470 instructions
-  per read of `C_PROT_MQTT2`, and the 74 attributes of `C_YUNO` on every
-  `gobj_yuno_role()`. Now the hsdata is asked first and what it answers is
-  the value read; the table is walked only for a name the hsdata does not
-  hold. `perf_mqtt` runs 2.8% fewer instructions and `perf_ievent` 1.25%
-  (callgrind; four reads and one write of the bench take 145 ns, 319 ns
-  before, means of 8 alternated rounds on a shared machine). Nothing a caller
-  sees changes: the attribute of a gobj still hides the one its bottom
-  declares under the same name, `mt_reading()` still answers before the
-  stored value (and a value it writes is the one read), and a name nobody
-  declares is still a WARNING. Tests: `test_attr_types` (new checks, green
-  before and after).
-- **Performance: `C_PROT_MQTT2` arms its payload timer only for a packet
-  that does not come whole.** At the header of every packet with a payload
-  the protocol armed `timeout_payload` and passed the rest of the read to
-  the action of the payload, which stopped the timer as its first step: a
-  `C_TIMER` armed and stopped (a subscription to the tick of the yuno made
-  and withdrawn) for every PUBLISH, SUBSCRIBE and ack received, almost
-  always with the whole packet already in the read. Now the timer is armed
-  at the header only when the read holds fewer bytes than the packet
-  announces; the action of the payload still stops it first and arms it
-  again while bytes are missing, so a packet cut in several reads has the
-  same `timeout_payload` between each one, and a payload that never comes
-  is closed with the same WARNING (*"Timeout waiting mqtt PAYLOAD data"*).
-  The timer of the handshake, the ones of `timeout_close` and the keepalive
-  are not touched. `perf_mqtt` runs 18.5% fewer instructions
-  (1,940 to 1,581 million for 10,000 round trips, callgrind: 18,000 fewer
-  for each packet received) and 25% more round trips a second (53,200 to
-  66,700, means of 8 alternated rounds on a shared machine, spread 5 to
-  8%). Tests: `c_mqtt/session_paths`, new (packets whole in one read, a
-  packet cut in two, a payload that never comes).
-- **Performance: the broker opens the queues of a session that ends with
-  its connection at its first QoS 1 or 2 message, not at its CONNECT.**
-  Every CONNECT accepted opened the two queues of the client: two topics
-  created in the store (directories, their files, two durable writes each,
-  a watcher each), and the close of a session that ends with its connection
-  (MQTT 5: Session Expiry 0; MQTT 3.1.1: clean session, the default of
-  almost every client library) deleted them, also for the clients that only
-  ever use QoS 0. One CONNECT, SUBSCRIBE and DISCONNECT of such a client
-  held the loop 8.5 ms (4 `fsync`, more than 300 system calls, two inotify
-  instances taken while it stays connected). Now `C_PROT_MQTT2` opens the
-  queues of a NEW session with no expiry at its first QoS 1 or 2 message,
-  in either direction; until then every reader finds no message, as in
-  queues open and empty. The same cycle takes 1.45 ms (means of 8
-  alternated rounds of 200 cycles, spread 8 and 13%; 311 fewer system calls
-  and no `fsync`). A session that does not end with its connection, or one
-  that the broker resumes (session present), opens them at the CONNECT as
-  before, and the close deletes the topics by the same rule. A connected
-  client with no queue also costs the 1 second timer of its connection 270
-  instructions instead of 2,560 (the backup check of two queues). What an
-  operator sees: the store of the queues holds no `<client id>-IN` /
-  `<client id>-OUT` topic for a clean session until it uses QoS 1 or 2.
-  Tests: `c_mqtt/session_paths` (red before: the topics exist with QoS 0
-  only).
-- **Performance: the 1 second timer of `C_MQTT_BROKER` builds a view only
-  of the nodes it has something to do with.** Each second it asked the
-  treedb for a view (a copy) of EVERY retained message, to delete the
-  expired ones, and twice of EVERY session, the connected ones too, to
-  expire sessions and to send the delayed wills: 8,600 instructions a node,
-  18 million a second with 2,000 retained messages and 50 sessions and
-  nothing to expire, growing with both. Now the index of each topic is
-  walked in place, the two or three plain columns that decide are read
-  there (`list_due_nodes()`), and a view is built only of the nodes that
-  are due, which go on to the code that was there: 0.52 million
-  instructions for the same tick (97% less; about 200 a node). What
-  expires, when, in what order and what it logs do not change. Tests:
-  `c_mqtt/session_paths` (a delayed will, a retained message and a session
-  that expire; green before and after).
-- **`C_PROT_MQTT2`: a client that is dropped closes its connection when its
-  DISCONNECT is written.** A C client of `C_PROT_MQTT2` (`iamServer` false)
-  that got `EV_DROP` sent its DISCONNECT and then waited `timeout_close`
-  (3 s) for the SERVER to close. MQTT says the opposite: the sender of a
-  DISCONNECT closes the network connection ([MQTT-3.14.4-2]; 3.14.4 in
-  3.1.1), and a server waits for it. This broker does wait, so each side
-  waited for the other: every disconnection of a C client from the C broker
-  took `timeout_close`, with two WARNINGs, *"Client did not close after its
-  DISCONNECT, closed by the server"* (the broker) and *"Timeout waiting mqtt
-  disconnected"* (the client). Against a broker that closes at the
-  DISCONNECT (mosquitto) it did not show. Now the client drops its
-  transport when the DISCONNECT is written (the `EV_TX_READY` of its
-  `C_TCP`, or at once when the write ended inside the send); a server that
-  does not take the write is still left at `timeout_close`. `EV_ON_CLOSE`
-  reaches the user of the client about 3 s sooner, and neither WARNING is
-  said. The broker gets the DISCONNECT as before: the will is discarded.
-  A client that got a DISCONNECT of the server already closed at once, and
-  a server that sends one (MQTT 5) still lets the client close first.
-  Test: `c_mqtt/client_drop`, new (port 18153; red before: the two WARNINGs
-  and the close after 3 s).
-- **`C_MQTT_BROKER`: a session whose delayed will was published expires.**
-  A persistent session of MQTT 5 with a finite Session Expiry Interval and a
-  will with a Will Delay Interval never expired once its will had been
-  published. The broker counts both intervals from the time of the
-  disconnect, kept in the session (`will_delay_time`), and `will__clear()`,
-  called after the will is sent, set it to 0 with the fields of the will:
-  from then on the 1 second timer skipped the session (a time of 0 is "not
-  known"), and so did the check of a CONNECT that resumes it. The session
-  kept its subscriptions, every QoS 1 and 2 message of them was written to
-  its queue on disk with no end, and a client that came back long after its
-  Session Expiry got session present 1. A will with no delay, a session
-  with no will and a normal DISCONNECT were not affected (the time is
-  written again after them). Now the time of the disconnect stays when the
-  will is cleared: the session expires its Session Expiry Interval after
-  the close of its connection, as MQTT 5 says (3.1.2.11.2, 3.1.3.2.2). No
-  change of the schema. A session left without that time by an older broker
-  stays as it was, until its client connects or it is deleted. Tests:
-  `c_mqtt/session_paths` (`pp_e`; red before: *"the session that expired
-  after its delayed will is in the store"*).
-- **`C_MQTT_BROKER`: a session that was connected when the broker died is
-  closed at its next start, and a connected session has no time of close.**
-  The broker counts the Session Expiry Interval and the Will Delay Interval
-  of a session from the time its connection closed, kept in its record
-  (`will_delay_time`), and nothing wrote that the session was connected
-  again: the record of a connected session kept the time of its PREVIOUS
-  close, and a new session the time of its creation (a `time` column with
-  no value takes the current time). The CONNECT zeroed it, but in a copy of
-  the record that was not saved. Two effects:
-    - **A take-over lost the session.** A second connection of a client id
-      whose first one was still open, and older than its Session Expiry
-      Interval, found the session "expired": CONNACK with session present
-      0, the subscriptions and the queued messages deleted ([MQTT-4.1.0-1]:
-      the session state is not discarded while the connection is open). A
-      client behind a NAT that reconnects before the broker sees its old
-      connection die does exactly that.
-    - **After a death of the broker** (a crash, a SIGKILL, a power cut: no
-      connection is closed, and `_gobj_channel` is not persistent) the
-      sessions that were connected looked closed at that old time. One with
-      a finite Session Expiry Interval, connected for longer than it, was
-      deleted at the first tick of the new broker, with what it had queued,
-      before its client could come back. A will with no delay was never
-      published (only the close of a connection publishes it). And a
-      session that ends with its connection (MQTT 5 Session Expiry 0, 3.1.1
-      clean session) stayed in the store with its will, which was published
-      when its client id connected again.
-
-  Now a CONNECT writes the time 0 in the record, "no close", and when the
-  database opens the broker closes every session it finds with time 0, as
-  of that moment (for the session the death of the server was the close
-  of its connection, and its time is not known: now is the latest it can
-  be, so no session ends before its time): a session that ends with its
-  connection ends there (its will published, the session, its queues and
-  its assigned client id deleted); any other has its will published there,
-  or after its Will Delay Interval counted from the start, and its Session
-  Expiry Interval counts from the start (as mosquitto's
-  `session_expiry__add_from_persistence()` does with a session saved with
-  no expiry time). MQTT lets a server publish the wills at its restart
-  (§3.1.2.5). The wills pass the publish ACL in force then, as every will.
-  **What an operator sees** at a start after a death: ONE INFO *"Sessions
-  with no time of close (connected when the broker died): closed now"*
-  (`kept`, `ended`), the wills in their subscribers' queues, and later the
-  INFO *"Session expired"* of each session whose client did not come back.
-  **At the first start on a store of an older broker** the sessions with
-  time 0 are the ones a broker up to 7.33.0 left after publishing a delayed
-  will, which never expired: that INFO counts them in `kept`, they have no
-  will left, and each expires its Session Expiry Interval after that start
-  (*"Session expired"*, its subscriptions and its queue on disk deleted).
-  Every other record of an older broker has a time and is left as it is:
-  an older broker stopped in order closed its sessions, and what one that
-  died left connected cannot be told from a session it closed. No change of
-  the schema. Test: `c_mqtt/broker_restart`, new (port 18151; the yuno runs
-  twice on one store, the first run killed with SIGKILL with five clients
-  connected; red before: the session that ends with its connection in the
-  store, two sessions expired at the first tick, two wills not published,
-  and the take-over with session present 0).
-- **Performance: the end of a session removes its subscriptions by its
-  filters, not by a walk of every subscription of the broker.**
-  `sub__remove_client()` (the close of a session that ends with its
-  connection, a session that expires, a take-over, `clean-queues`) visited
-  every node of the tree of subscriptions and of the tree of each share
-  group looking for the client: 200,000 instructions for each client that
-  left with 5,000 filters in the broker, whatever it had subscribed, and
-  growing with them. `C_MQTT_BROKER` now keeps the filters of each client
-  (written where the trees are: `sub__add()`, `sub__remove()`) and removes
-  each one as its UNSUBSCRIBE would: 7,900 instructions with one filter,
-  with 5,000 in the broker or with none (5,600 before with none). It costs
-  one more key per subscription in memory (the filter, about 100 bytes) and
-  46 instructions per SUBSCRIBE. The trees end as they did: the node of
-  each filter, the branches left empty, the share group left empty. Tests:
-  `c_mqtt/session_paths` (the trees answer `{}` when the last client has
-  gone; green before and after), `c_mqtt/broker_session_subs`.
-- **Performance: the fan-out of a PUBLISH reads the message once and
-  copies no subscription.** For each subscriber of each PUBLISH the broker
-  built an entry of its own (a dict, two integers and a list) from the
-  subscription in the tree, and read seven fields of the message again.
-  Now the subscription of the tree itself is used, with a reference, for a
-  client matched by one filter (an entry is built only for a client matched
-  by a second one, to keep the highest QoS and every Subscription
-  Identifier, as before), and the fields are read once per PUBLISH. To
-  deliver one PUBLISH to 20 subscribers the broker runs 19.6% fewer
-  instructions (29,800 to 23,900 per subscriber, callgrind); `perf_mqtt`,
-  with one subscriber, 2.5% fewer (inside the noise of its clock). What a
-  subscriber gets does not change: the QoS, the retain flag, the
-  identifiers, one copy for overlapping filters, one member of a share
-  group. Tests: `c_mqtt/session_paths` (green before and after).
-- **Performance: `C_GSS_UDP_S` takes a datagram by runs, not byte by
-  byte.** It joins the datagrams of each peer into frames that end at a
-  NUL, and it is the receiver of logcenter: every log record of every yuno
-  of the node goes through it. Each byte of each datagram was popped from
-  the gbuffer, checked against `max_pending_bytes` and `max_frame_size`,
-  and appended to the frame with a `gbuffer_append()` of one byte: 94
-  instructions per byte. Now the bytes up to the next NUL (found with
-  `memchr()`), or up to the room left in the frame and in the unfinished
-  frames of all the peers, go to the frame with one append. A datagram
-  with one record costs the same whatever its size: 10,700 instructions
-  for 24,500 with 150 bytes, for 66,800 with 600 and for 142,000 with
-  1,400 (callgrind, the action and its publication; on the clock 0.63 µs
-  for 3.35 µs with 600 bytes, means of 8 alternated rounds on a shared
-  machine). With `C_LOGCENTER` on top, a record of 525 bytes takes 50,200
-  instructions for 99,100 when its priority is counted in the summary
-  (3.9 µs for 6.6 µs), and 13,800 for 62,900 when it is not (a DEBUG:
-  1.1 µs for 3.8 µs). Nothing a peer or a subscriber sees changes: the
-  frames, where one is cut at `max_frame_size`, the datagram and the frame
-  dropped at `max_pending_bytes`, the empty frame of a NUL alone, the
-  warnings. Tests: `test_c_udp_s_rx` (the datagram over
-  `max_pending_bytes` is now ONE byte over it, so it fails if a run takes
-  more than fits; green before and after), `test_logcenter_search_tail`
-  (two records and a half in one datagram).
-- **Performance: `search` and `tail` of logcenter parse only the records
-  they can answer.** Both commands read the log file inside the event loop
-  of the yuno that receives the logs of the node, and both parsed every
-  record they read as json: `search` to look for the text in its string
-  values, `tail` to keep the last ones of the last 16 MB. While they run,
-  the records that arrive wait in the socket, and the ones that do not fit
-  are lost. Now `search` skips, without parsing it, a record whose text has
-  neither the text searched nor a backslash (with no backslash every
-  string of a json is written as it is read, so a value with the text
-  means a record with it; a record with an escape is parsed as before),
-  and `tail` keeps the last blocks as text and parses them from the newest
-  back, until it has the lines asked (up to 10,000 lines; a block that is
-  not json is not a record, and when too many of the last ones are not,
-  the file is read again as before). On a log of 40 MB with 77,000 records
-  (3% of them with an escape), a search that 1 record answers runs 0.31 G
-  instructions for 2.66 G, and `tail` of 100 lines 0.10 G for 1.01 G
-  (callgrind). On the clock, with a log of 200 MB: the search 159 ms for
-  903 ms, `tail` 12 ms for 73 ms (means of 8 alternated rounds on a shared
-  machine). A search that every record answers parses them all, as before
-  (+0.4% instructions). The answers do not change, record by record: a
-  differential of 2,560 commands over 40 files made to break it (escapes,
-  `\u` escapes of plain letters, cut records, NUL bytes, bytes that are
-  not UTF-8, no final newline) gives the same bytes before and after.
-  `search` still reads the whole file when `maxcount` is not given. Test:
-  `test_logcenter_search_tail` (new, green before and after: nothing
-  pinned what these commands answer).
-- **Performance: a publication to a remote subscriber copies only the top
-  level of its routing.** `C_IEVENT_SRV` and `C_IEVENT_CLI` write the message
-  type in the `__md_iev__` of what they send, and the `__md_iev__` of a
-  publication is the one its subscription keeps (`__global__`), so it was
-  copied whole (`json_deep_copy()`: its stack of hops, 7,000 instructions)
-  for each event sent to each remote subscriber. A message that carries its
-  routing back is sent as a response, which pushes nothing in the stacks, so
-  the copy is now of the top level (`json_copy()`); a request, a command and
-  a stats still get the deep copy. `perf_ievent` runs 3.4% fewer
-  instructions (279,500 -> 269,900 per round trip, callgrind); the clock
-  cannot show it on a shared machine (26.0 -> 25.5 us, means of 32
-  alternated rounds, spread 8%). Nothing a peer sees changes, and the
-  routing a subscription keeps is left as it was. Test:
-  `test_c_ievent_srv_peer_subs` (a new check, green before and after).
-- **`C_TRANGER`, new attribute `watch_rt_disks`: a master's store that
-  nobody follows from outside can hold no inotify instance** (opt-in:
-  nothing changes until it is set). A master tranger watches `disks/` of
-  EACH topic it opens, to feed the realtime readers of other processes (a
-  replica, `tr2list --follow`): one inotify instance and one descriptor per
-  open topic, until the topic is closed, and the instances are counted per
-  user (`fs.inotify.max_user_instances`, 4096 with the package). The queues
-  of `C_MQTT_BROKER` are two topics per session, open from the first use of
-  the session until its end, with or without a connection: measured, 18
-  instances with no client and 58 with 20 persistent sessions (34 against
-  18 with 8), so about 2,000 sessions with queues spent the limit for every
-  yuno of the node, and each new watcher failed with the CRITICAL
-  *"inotify_init1() FAILED"*. With `watch_rt_disks` false (default true, as
-  up to 7.33.0) a tranger asked as master is started with no loop: no topic
-  is watched and no instance is held (18 with 20 sessions). The lists,
-  iterators and feeds of the yuno itself do not change; a reader of ANOTHER
-  process gets what is on disk at its open and nothing after, with no
-  error. For the broker: `"global": {"tranger_queues.watch_rt_disks":
-  false}`. **Until a broker is configured so, it holds two instances per
-  session with queues, as before.** Tests: `c_mqtt/queue_watchers` (new,
-  port 18150; red before).
-- **Tests: `c_mqtt/will_acl` fails when a step does not come.** Its checks
-  are made when the last packet has come, and a step that does not come is
-  said by a guard timer of 15 s. The auto kill of its main was 10 s: the
-  guard never fired, the yuno was stopped in order, and when the WARNING it
-  expects had already been logged the test ended as passed with three of
-  its four checks not made (reproduced: the subscription of `will_late`
-  changed to another topic, exit 0 in 11 s). The auto kill is now 30 s, so
-  the guard names the step, and the driver says *"TEST: stopped before its
-  end"* if the yuno stops before its last check, as `c_mqtt/sub_acl` does.
-  No other test of `c_mqtt` has a guard above its auto kill.
-- **The mbedTLS backend takes all the encrypted data of a call, whatever its
-  size.** `decrypt_data()` copied what it was given into a buffer of 32 KB
-  before driving the TLS engine, and dropped what did not fit with an ERROR,
-  *"encrypted_buffer full, dropping data"* (and two of `gbuffer`, *"MAXIMUM
-  SIZE REACHED"* and *"NOT ENOUGH SPACE"*): the stream then had a hole, the
-  next record failed (*"mbedtls_ssl_read() FAILED"*) and the connection
-  closed. So a `C_TCP` with an `rx_buffer_size` above 32 KB over mbedTLS
-  lost the connection at its first read of more than 32 KB (the default is
-  4 KB), as did any other caller of `ytls_decrypt_data()` with that much.
-  The data is now passed to the engine in pieces of the room the buffer has,
-  the engine driven after each piece, which empties it: nothing is dropped
-  and the memory of a session stays the same (the buffer is still 32 KB).
-  A subscriber's own error (-1 of `on_clear_data_cb`) does not stop the
-  rest of the call's data from being read; a TLS error and a session freed
-  inside a callback (-2222) end the call as before. The OpenSSL backend
-  never had the limit (its read BIO is a memory BIO, which grows) and is
-  not touched. Test: `ytls/test_tls_payloads` (new checks: the encrypted
-  data of 200,000 bytes in ONE call, and in reads of 40,000 bytes; red
-  before on mbedTLS). Its comparison of the bytes received with the bytes
-  sent compared no byte (an encrypt reads its gbuffer out, and what was
-  left of it was compared): it now compares all of them, and the checks it
-  already had are green with it.
-- **`search` and `tail` of logcenter say when the log file cannot be
-  read.** They set the cause (*"Cannot open log filename"*) with
-  `json_object_set_new()` on the LIST of records, which takes no key, so
-  the answer was `result` 0 and an empty list: what a search that matches
-  nothing answers. Now both answer `result` -1 and a comment with the yuno,
-  the path and the cause (`logcenter^name: Cannot open log file '<path>':
-  No such file or directory`), and log an ERROR, *"Cannot open log file"*;
-  with no log file at all (`log_filename` empty) the comment is `No log
-  file` and nothing is logged. Test: `test_logcenter_search_tail` (the log
-  file removed before each command; red before).
-- **Tests: `c_tcps/test9` passes in a build with mbedTLS alone.** The test
-  gives a TLS client a `ssl_trusted_certificate` that does not exist and
-  expects ONE ERROR, the connection refused and the yuno alive. The mbedTLS
-  backend does exactly that, but the test expected the message of OpenSSL
-  (*"SSL_CTX_load_verify_locations() FAILED"*) whatever the backend, so
-  with `CONFIG_HAVE_MBEDTLS` alone it failed on *"Unexpected error:
-  mbedtls_x509_crt_parse_file() FAILED for trusted cert"*. It now expects
-  the message of the backend it runs on (the one `TLS_LIBRARY_NAME`
-  prefers), as `test14` does. No change in `ytls`: both backends refuse
-  the missing file the same way.
-- **External libraries, `configure-libs.sh` 1.34: openresty's tarball is in
-  the repository.** `extrae.sh` downloaded the release tarball of openresty
-  as its last step, with one `curl`: openresty.org answered 502 for a day
-  (2026-12-05) and the round stopped there, after every clone was done, on
-  every node that had to run it. The tarball is now kept as
-  `kernel/c/linux-ext-libs/sources/openresty-<tag>.tar.gz` and `extrae.sh`
-  takes it from there, checked against `SHA256_OPENRESTY` as before; it is
-  downloaded, into `sources/`, only when `sources/` has none of the tag (a
-  bump of `TAG_OPENRESTY`: the new tarball is committed with it and the old
-  one removed). The same tarball as 1.33, so the installed openresty comes
-  out the same and nothing needs a rebuild. **Every node that builds from
-  source runs `./extrae.sh && ./configure-libs.sh` again** (the scripts
-  changed).
 - **Security:**
-    - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
-      browser side of a BFF is open to anybody, before any login, and
-      nothing bounded it but the defaults of `C_PROT_HTTP_SR`, whose `kw` is
-      empty in every batch. (1) A body was held up to half the largest
-      memory block of the yuno, 100 MB in `auth_bff`, and parsed when json,
-      before any check of the BFF: three connections that sent 90 MB each
-      held 280 MB, and ONE json of 20 MB (`[[],[],...`) took 1.1 GB while it
-      was parsed. (2) The channels are a pool (`"__range__": 25`) and a
-      connection was kept for as long as one byte came every 300 s
-      (`timeout_inactivity`, which every read puts back): 25 connections
-      that asked nothing left everybody without login, refresh and logout.
-      `C_AUTH_BFF` has three new attributes, and writes them at its start
-      into the `C_PROT_HTTP_SR` below it, whatever the `kw` of that gobj
-      says, so no batch has to change: `browser_max_body_size` (16384
-      bytes: a longer body gets `413`), `browser_timeout_request` (10000
-      ms for a request to arrive whole, the first one from the open of the
-      connection: a late one gets `408`, a connection that sends none is
-      dropped) and `browser_timeout_inactivity` (75 s, over
-      `idp_connect_timeout_ms` plus `idp_timeout_ms`). 0 or less is the
-      default of each. What changes for a client: a body over 16 KB, a
-      request slower than 10 s and a connection idle for 75 s (it was 300)
-      are refused or closed, and a `max_body_size`, `timeout_request` or
-      `timeout_inactivity` in the `kw` of a `C_PROT_HTTP_SR` under a
-      `C_AUTH_BFF` is replaced by the BFF's. The limits bound one
-      connection; they do not make the pool larger (see `YUNO_AUTH.md`
-      §2.8). Test: `test_c_auth_bff_browser_limits`.
-    - **`C_PROT_HTTP_SR`: `timeout_request`, the deadline of a whole
-      request.** Milliseconds for a request to arrive, head and body: the
-      first one of a connection from its open, the next ones from their
-      first byte. No read moves it. A request that began and is late is
-      answered `408 Request Timeout` and dropped after `timeout_linger`,
-      with ONE warning, *"HTTP request not received in its time, request
-      refused"*; a connection with no byte of a request is dropped in
-      silence. Default 0: no deadline, as before, so no other server
-      changes. `max_body_size` and `timeout_request` are now writable (the
-      parser in use takes a new `max_body_size`). `GHTTP_PARSER` has a new
-      field, `request_begun`.
+    - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** Up
+      to 7.33.0 a browser, before any login, sent a body of up to 100 MB and
+      held a channel of the pool with one byte every 300 s. Three new
+      attributes of `C_AUTH_BFF`: `browser_max_body_size` (16384 bytes: a
+      longer body gets `413`), `browser_timeout_request` (10000 ms for a
+      whole request: a late one gets `408`, a connection that sends none is
+      dropped) and `browser_timeout_inactivity` (75 s, it was 300). 0 or
+      less is the default. The BFF writes them at its start into its
+      `C_PROT_HTTP_SR`, over `max_body_size`, `timeout_request` and
+      `timeout_inactivity` in the `kw` of that gobj: no batch has to change.
+      They bound one connection, not the pool. Test:
+      `test_c_auth_bff_browser_limits`.
     - **BREAKING: `C_IEVENT_SRV` takes the session cookie only from an
-      allowed `Origin`.** The websocket upgrade checked no `Origin`, and a
-      card with no `jwt` opened a session with the `access_token` cookie of
-      the upgrade. A browser sends that cookie whatever page opens the
-      websocket, and `SameSite=Strict` says same SITE: a page of a sibling
-      subdomain (or an XSS there) with an operator logged in opened a
-      session as that operator, with every command the operator has.
-      `C_WEBSOCKET` now passes `http_origin` and `http_host` up with
-      `http_cookie`, and there is a new attribute `allowed_origins` (a
-      list, default `[]`) in two places: on `C_IEVENT_SRV` (the `kw` of the
-      gate in its tree) and on the yuno (`"yuno": {"allowed_origins":
-      [...]}`), read by every gate with no list of its own. A gate is not a
-      service, so a `global` key does not reach it. With a list, the
-      `Origin` must be exactly one of it (scheme, host and port). With
-      none, the gate serves its own host only: `https://` and the host
-      name of the `Host` header, or `http://` and it on a connection that
-      is not TLS. Any other `Origin`, none, `null` (also when listed) or
-      two `Origin` lines: the card is refused with a negative
-      `EV_IDENTITY_CARD_ACK` (*"Origin not allowed to use the session
-      cookie"*), the authentication is not asked (so `C_AUTHZ` records
-      nothing of it), and ONE WARNING (`Auth`) per card says *"Identity
-      card refused: the Origin of the upgrade is not allowed to use the
-      session cookie"* with `origin`, `host`, `allowed_origins` and
-      `peername`. A card that carries its `jwt` (a yuno, `ycommand`, an SPA
-      that forwards the token) is not checked. The ESP32 port builds the
-      same sources.
-      **What stays open with no list:** the PORT is not compared (the SPA
-      on 443 and its gate on another port are one host name, and a cookie
-      is not scoped by port), so a page served from another port of the
-      gate's host name can still use the cookie. This is wider than the
-      BFF's rule, which compares the whole `Host`. A list closes it.
-      **What must be configured:** nothing for an SPA served over
-      `https://` from the host name of its gate (`https://app.example.com`
-      and `wss://app.example.com:1800`). These are refused until the yuno
-      of the gate names the origin of its SPA: an SPA on ANOTHER host name
-      than its gate (`cookie_domain`); a gate behind a proxy that does not
-      pass the `Host` on (or `proxy_set_header Host $http_host;`); and the
-      dev server (`http://localhost:5173`) with a `wss://localhost:<port>`
-      gate, when the session comes from the cookie:
-
-      ```json
-      "yuno": {
-          "allowed_origins": ["https://app.example.com"]
-      }
-      ```
-
-      Tests: `test_c_ievent_srv_cookie_origin` and its twin `_yuno`.
-    - **A column flagged `hidden` of a treedb is no longer read with `read`
-      through the commands of `C_NODE` and `C_AUTHZ`** (the `credentials` of a user and the `jwt_payload` of an access of
-      `treedb_authzs`). A view answers `null` for such a column, and that
-      was its only protection. In the commands of `C_NODE`:
-        - `show_hidden` in the `options` of `node`, `nodes`, `instances`,
-          `children`, `jtree` and `create-node` asks `update`. Without it
-          the answer is `-403` *"No permission to 'update' in service
-          '\<service>': the option 'show_hidden' asks for it"*. The options
-          are the peer's, and they were handed to the view as they came:
-          `nodes topic_name=users options={"show_hidden":true}` answered
-          the password hash, salt and iterations of every user to anyone
-          with `read`.
-        - a `filter` that reads a hidden column (its name, a path into it,
-          in a list of filters or in a `__filter__`) is refused to every
-          caller in `nodes`, `instances`, `children` and `jtree`: `-1`
-          *"\<role^name>: The filter reads a hidden column of topic
-          '\<topic>': '\<key>'"*, with the WARNING *"filter on a hidden
-          column, refused"*. A filter matches by equality, so it said what
-          the view masked, a guess a time. `C_AUTHZ` refuses it the same
-          way in `users`, `accesses` and `roles`. The filter of `children`
-          and `jtree` is matched as PATHS on each child as the treedb holds
-          it, and a hook holds the child's own children, so there it is
-          refused when any segment of a key, or any nested key, names a
-          hidden column of any topic of the treedb (``children
-          topic_name=roles hook=roles
-          filter={"users`<user>`credentials`0`secretData`salt":"<guess>"}``
-          read a column of another node). A node id spelled as a hidden
-          column is refused as a segment too.
-        - `snap-content topic_name=` answers the hidden columns of each
-          record as `null` (they came as they are on disk).
-        - `print-tranger` answers them as `null` wherever it shows a node,
-          of any treedb of the tranger; a path that ends in one answers
-          `null`, and a path below one is *"path not found"* (they came as
-          the tranger holds them: ``print-tranger
-          path=treedbs`treedb_authzs`users`id`<user>`credentials``).
-
-      A C caller is not asked: `gobj_get_node()` and the other methods take
-      `show_hidden` as before (`C_AUTHZ` checks a password with it), and a
-      filter of C code may read any column. New:
-      `treedb_filter_hidden_col()`, the key of a filter that reads a hidden
-      column (`paths`: for a filter of `kw_match_simple()`). Test:
-      `test_c_node_hidden`.
-    - **`C_TRANGER` answers no column flagged `hidden`.** The tranger of a
-      treedb is a service of the yuno too (`tranger_authz` of `C_AUTHZ`,
-      `tranger_<treedb>` of `C_TREEDB`), its topics are the nodes as they
-      are stored, and `C_TRANGER` knew no column: `read` on that service,
-      or on service `*`, read the password hash, salt and iterations of
-      every user (`command-yuno id=<yuno> service=tranger_authz
-      command=open-list list_id=x topic_name=users return_data=1`), which
-      `read` on `treedb_authzs` no longer answers. Now every record that
-      leaves `C_TRANGER` has the columns its topic flags `hidden` as
-      `null`: the data of `open-list` and `get-list-data` (`fields` picks
-      the `null`), the pages of `get-page`, and the record of
-      `EV_TRANGER_RECORD_ADDED` (a feed of `open-rt`, the pushes of a live
-      list). `print-tranger` answers them `null` in every node of a treedb
-      it shows, as `C_NODE`'s does; a path that ends in one answers `null`
-      and a path below one is *"path not found"* (it knows a node by its
-      `__md_treedb__`: a message of a msg2db, or a record other code keeps
-      in the tranger json, is shown as stored). To every caller, with
-      any permission, and to C code that uses the commands: the value is
-      read through the treedb (`node ... options={"show_hidden":true}`,
-      which asks `update`) or, in C, with the tranger. The columns are
-      those of the topic (its `cols`), so a topic with a `hidden` column
-      is masked with no treedb open on the tranger too; a topic with no
-      columns is answered as before. The record on disk and the node in
-      memory are not touched: what is answered is a copy. New:
-      `treedb_mask_hidden_cols()` (a record) and
-      `treedb_view_tranger_json()` (what `print-tranger` answers, now one
-      code for `C_TRANGER` and `C_NODE`). Test: `test_c_tranger_hidden`.
-    - The line of a `SDF_WILD_CMD` command (`command-agent`, `command-yuno`,
-      `stats-agent`, ...) never gives a key of the framework:
-      `__username__`, `__operator_assertion__`, `__md_iev__`,
-      `__md_command__`, `__temp__` or `gbuffer`. The keys of the line are
-      written before those of kw, so `command-agent agent_id=<node>
-      cmd2agent='run-yuno' __username__=<an admin>` took the place of the
-      user that `C_IEVENT_SRV` stamped: an authenticated user of the
-      control center ran commands on the nodes, and was audited, as
-      another one. The line is now refused, `-1` *"\<gobj>: command
-      '\<cmd>': '__username__' is a key of the framework, not a
-      parameter"*, with the WARNING *"Command line with a key of the
-      framework, refused"* (an ERROR with a stack from C code). Any other
-      free key passes as before (`add-record __t__=...` through
-      `command-yuno`). Test: `test_command_parameter_types`.
-    - MQTT: one PUBLISH of an admitted v5 client no longer kills the
-      broker. Two ways led to a string property kept with no value, and the
-      broker died (`strlen(NULL)` in `mqtt_write_string()`) when it wrote
-      the message to a v5 subscriber -- again at every restart when the
-      message was retained or queued:
-        - an EMPTY string property (a Content Type `03 00 00`, legal) was
-          read as NULL. It is kept as `""`. Test: `c_mqtt/empty_property`.
-        - `mqtt_validate_utf8()` only saw a sequence short of exactly ONE
-          byte: a 3-byte lead as the last byte (or a 4-byte lead in the
-          last two) made it read its continuation bytes past the string,
-          in the bytes of the packet that follow, and accept a string that
-          jansson refuses. It now refuses every truncated sequence, for
-          every string of a packet (topics, filters, client ids).
-          Test: `c_mqtt/truncated_utf8`.
-      A property whose string jansson refuses is a malformed packet
-      (WARNING *"Mqtt property with a string that is no json string"*).
-      And `mqtt_write_string()` writes a NULL as an empty string, with an
-      ERROR, as the binary properties do without their base64: the
-      messages already stored with such a property no longer kill the
-      broker.
-    - logcenter: the first byte of a datagram no longer indexes
-      `priority_counter[]` out of bounds. Only the upper bound was checked,
-      so a byte below `'0'` (any process that reaches the UDP port, default
-      `udp://127.0.0.1:1992`; the CRC is not enforced) added 1 to a word up
-      to 376 bytes before the array, once per datagram. A record whose
-      first byte is not `'0'`..`'9'` is now said: WARNING *"Log record with
-      an invalid priority, not written"* (`peername`, `priority_byte` as a
-      number, `len`, `records`), the first one and then at most one per
-      minute. As before, such a record is written to no log and counted in
-      no stat. A yuno whose `to_udp` handler does not use the Yuneta output
-      format (raw: first byte `{`; lumberjack: `<`) gets this warning too:
-      its records were already not written, in silence.
-      Test: `test_logcenter_bad_priority`.
-    - logcenter: a peer can no longer make it log once per record. Three
-      logs had no limit, for any process that reaches the UDP port. Every
-      frame under 17 bytes was an ERROR *"gbuffer too small"* (`Jansson`):
-      `C_GSS_UDP_S` cuts frames at each NUL, so ONE datagram of NUL bytes
-      was one error per byte. Every record whose body starts with `{` and
-      is not json was a WARNING *"frame is not json"* with a dump of 256
-      bytes. And every record whose `msgset`, `msg`, `path`, `attr`,
-      `event` or `queue_size` has another type than its own
-      (`{"msgset":1,"msg":"x"}`) was an ERROR *"path MUST BE a json str"*
-      (or *integer*) with a stack and the record. Each cause is now one
-      WARNING (`Protocol`, no stack; `peername`, `priority_byte`, `len`,
-      `records`), the first one and then at most one per minute with the
-      count, as the invalid priority: *"Log record too short, not
-      written"*, *"Log record is not json, not in the summary"* and *"Log
-      record with a field of the wrong type"* (the last two are still
-      written and counted by their priority). The parser's error and the
-      dump are no longer logged: the record is in the log file. A record
-      is parsed only when its priority is one of the summary (alert,
-      critical, error, warning, info): a cut DEBUG, AUDIT or MONITOR
-      record says nothing any more, nor does a record with an invalid
-      priority.
-      Test: `test_logcenter_refused_records`.
-    - **`C_IEVENT_SRV`: a frame of a session is measured before it is
-      parsed** (new `max_frame_values`, default `1000000`). Only a frame
-      before the session had a limit (`max_pre_session_frame`); in session a
-      frame was parsed whole, up to the max block of the yuno (200 MB in the
-      agent and the control center), and what a frame costs to parse is not
-      its bytes but its json values: an empty dict takes 232 bytes of heap
-      for the 3 of its text. A frame of 15 MB of lists of `{}`, sent by a
-      peer with a session and no role, took 1.16 GB of the yuno (measured;
-      200 MB would ask for 15 GB): the yuno is killed by the system, or
-      aborts at its memory limit. Now the gate counts the json values of the
-      text of each frame (dicts, lists, strings, numbers, `true`, `false`,
-      `null`; the key of a dict is not one) and a frame with more than
-      `max_frame_values` is not parsed: one WARNING, *"Frame with more json
-      values than max_frame_values, channel closed"* (`peername`,
-      `username`, `size`, `max_frame_values`; the frame is not dumped), and
-      the channel is dropped. A string is one value whatever its size, so
-      the upload of a binary is not touched (`install-binary`,
-      `update-binary`: a `content64` of 48 MB for the biggest yuno is a
-      frame of some 25 values), nor is a list of 200 records of 75 fields
-      (15000 values in 400 KB). The default lets a frame cost some 240 MB
-      over its bytes; it is as many values as 25 MB of such records hold
-      (which take 160 MB parsed). No frame
-      under 2 MB is counted, so the frames of every day cost nothing more
-      (`perf_ievent`, 8 alternated runs: 32300 round trips per second
-      before, 34500 after, inside the spread of both). **What changes for a
-      peer:** a yuno or an agent that sends ONE frame with more than a
-      million values (the answer of a command that lists a whole big
-      treedb) loses its channel, and the answer; the gate that must take
-      such frames raises `max_frame_values` in the `kw` of its
-      `C_IEVENT_SRV` (0: no limit). A gate that only serves browsers can
-      lower it. Test: `test_c_ievent_srv_frame_values`.
-    - **`C_IEVENT_SRV`: the `__first_shot__` of a peer's subscription is a
-      flag, and its `__config__` is measured.** Of a peer's `__config__` only
-      the key `__first_shot__` is kept, but it was kept with whatever value
-      the peer gave it, of any type and size, and `max_subscription_size`
-      measured the `__filter__`, the `__global__` and the routing, not the
-      `__config__`. Two subscriptions that differ in that value are two, so
-      a peer with a session and no role stored as much as it wanted in the
-      publisher: 200 frames with a `__first_shot__` of 1 MB left 211 MB
-      (measured), and `max_subscriptions` lets it hold 5000 (5 GB against
-      the 240 MB the two limits were meant to add up to). Now the key is
-      kept only with a boolean or an integer; with any other value it is
-      dropped and named in the WARNING that already says the keys dropped,
-      *"SUBSCRIBING __config__ keys a peer may not set, ignored"* (`keys`:
-      `["__first_shot__ (its value is not a boolean)"]`; at most one per
-      10 s per channel), and the subscription is made without it: the
-      publisher sends its first shot, its default. A withdrawal is filtered
-      the same way, so one that repeats the value dropped still matches.
-      The `__config__` that is stored is measured against
-      `max_subscription_size` too, like the other parts (today it holds one
-      flag: the check is for a key added to the list later). **What changes
-      for a peer:** a client that sent `__first_shot__` as a string
-      (`"false"`) or anything but `true`, `false` or an integer gets the
-      first shot it meant to refuse, and the gate says so. `C_IEVENT_CLI`
-      and gobj-js send what the application wrote, which is a boolean in
-      every use of the SDK and of its yunos. Test:
-      `test_c_ievent_srv_peer_config`.
-    - **The snaps of a treedb are written by its snap commands only.** A
-      row of `__snaps__` is the state of the treedb, not data: its id IS
-      the tag of the records the snap froze (16 bits), and its `active`
-      says which records the next open loads. The node commands of `C_NODE`
-      wrote it as any other topic, so a peer with `create` alone on a
-      treedb could send `create-node topic_name=__snaps__
-      record={"id":"4242","name":"x","date":"x","active":true}`: no record
-      carries the tag 4242, and at the next start every topic of the treedb
-      was empty, with `shoot-snap` refused. With the id `"70000"` the
-      counter of the snap ids was raised for good, and every later
-      `shoot-snap` (the one of `yunetas upgrade-yunos` too) ended in the
-      critical *"rowid for tag too big"*: the end of the yuno with
-      `on_critical_error` 2. And `delete-node` erased a snap, the active
-      one included, with `delete` alone. Now:
-        - `create-node`, `update-node` and `import-db` on `__snaps__` answer
-          `-1` *"\<role^name>: Topic '__snaps__' is written by the snap
-          commands only (shoot-snap, activate-snap, deactivate-snap,
-          remove-snap)"*, with the WARNING *"__snaps__ is written by the
-          snap commands only, refused"*. `import-db` counts it in
-          `errores` and, in the default mode, stops there; `export-db`
-          never wrote the topic.
-        - `delete-node topic_name=__snaps__ record={"id":"<snap id>"}`
-          stays (it removes a snap by its id, where `remove-snap` takes its
-          name) and asks what `remove-snap` asks: `create` besides
-          `delete`, and a snap that is active, or that the treedb is loaded
-          from, is refused, *"cannot delete snap '\<name>': it is active,
-          deactivate it first"*. **BREAKING** for a role that removed snaps
-          this way with `delete` alone: `-403`.
-        - `treedb_shoot_snap()` asks whether an id is left BEFORE it writes
-          anything: with the ids spent (65534 handed out) it answers `-1`
-          with the ERROR *"Cannot shoot a snap: the ids of __snaps__ are
-          spent, a snap id is a tag of 16 bits and is never reused"*,
-          creates no row and does not raise the counter. It created the
-          row, raised the counter and logged the critical, at every shot.
-
-      A C caller is not asked: `gobj_create_node()`, `gobj_update_node()`
-      and `gobj_delete_node()` write `__snaps__` as before (the tests of
-      `C_TREEDB` delete a snapshot of the schemas that way). `__graphs__`,
-      `__icons__` and the topics of `__system__` are written by the GUIs
-      through these commands, and are not touched. A store that already
-      holds such a row: an `active` one is undone with `deactivate-snap`
-      and a restart (the records come back), and then removed with
-      `remove-snap` or `delete-node`; removing a row with an id past 65534
-      gives the ids back, unless a `shoot-snap` of 7.33.0 or before was
-      tried meanwhile: that one wrote the counter, `last_rowid_id` in
-      `__snaps__/topic_var.json`, and its rows. Test: `test_c_node_snaps`.
-    - **`max_queued_messages` and `max_queued_bytes` of `C_PROT_MQTT2` are
-      applied when they are set; the default of `max_queued_messages` goes
-      from 1000 to 0, no limit.** The two attributes were declared (1000
-      and 0), documented and copied to the private data, and nothing read
-      them: the limit `C_PROT_MQTT` got in 7.30.24 was not in
-      `C_PROT_MQTT2`, the protocol of the broker and, since `C_PROT_MQTT`
-      was removed, the only one. A subscriber of QoS 1 or 2 that does not
-      acknowledge, or does not read, or a persistent session that never
-      comes back (an MQTT 3.1.1 one does not expire), takes every message
-      of its filters into its queue, without bound: measured on 7.33.0,
-      each message of 100 bytes kept for it is 376 bytes of disk, and 176
-      of memory while it is connected (10000 of them: 3.8 MB and 1.9 MB; in
-      QoS 2 the publisher's side doubles the disk), and nothing is logged.
-      Any client with a session can do it to the broker, with its own
-      publications.
-      **Nothing changes until a deployment sets a limit**: with the new
-      default the broker queues without bound, as every release did, and a
-      configuration that says nothing keeps doing so. The bound is opt-in,
-      in the `kw` of the `C_PROT_MQTT2` of the input gate:
-
-      ```json
-      "kw": {
-          "iamServer": true,
-          "max_queued_messages": 1000,
-          "max_queued_bytes": 50000000
-      }
-      ```
-
-      With a limit, as mosquitto (`db__message_insert()`,
-      `db__ready_for_queue()`):
-        - **To a connected client**: a QoS 1 or 2 message goes in flight
-          while there is room (`max_inflight_messages`, 20, or the Receive
-          Maximum of the client when it is lower), waits queued, on disk,
-          while fewer than `max_queued_messages` wait and they take less
-          than `max_queued_bytes` (a limit of 0 is not asked), and past
-          that it is DROPPED, before it takes a record or a packet id.
-          With a limit set, `max_inflight_messages` 0 and no Receive
-          Maximum, nothing is ever queued and the limits bound what is in
-          flight.
-        - **To a session with no connection**: `C_MQTT_BROKER` asks the same
-          before it appends. Nothing is in flight for it, so the limits
-          bound every message that waits, the ones that were in flight when
-          it went away too. The limits are the ones of the session's last
-          connection: `C_PROT_MQTT2` saves them with the queue (its
-          `topic_var.json`, written only when they change; a queue with no
-          limits writes nothing). A session that is away when the limit is
-          set has none until it connects again.
-        - **`max_queued_bytes` counts the records**, what the messages take
-          in the store (the payload in base64 plus the fields of the
-          message: 296 bytes for a payload of 64), not the payloads as
-          mosquitto does: it bounds the disk.
-        - **What a client sees:** a slow QoS 1 or 2 subscriber loses what
-          is past the limit: it does not get the dropped messages, and
-          nothing tells it. The publisher is not told either: its PUBACK or
-          PUBCOMP says the broker took the message (MQTT has no reason code
-          of a PUBLISH for the queue of somebody else; the other
-          subscribers get it). QoS 0 is not queued and is not touched.
-        - **What an operator sees:** ONE WARNING (`MSGSET_MQTT`) when the
-          dropping starts, *"Mqtt: messages to the client past
-          max_queued_messages or max_queued_bytes, dropped"* (`client_id`,
-          `peername`, `in_flight`, `queued`, `queued_bytes`, the limits),
-          then nothing per message: they are counted in the new statistic
-          `msgs_dropped_queue_full` of the connection, and ONE INFO says
-          the count at the first message taken with the queue empty again
-          (*"Mqtt: the queue of the client is empty again, messages no
-          longer dropped"*) or at the close. For a session with no
-          connection the broker says *"Mqtt: messages to a session with no
-          connection past max_queued_messages or max_queued_bytes,
-          dropped"* once until its next connection, whose load says the
-          count (INFO *"Queue loaded: messages were dropped while it was
-          full, with no connection"*).
-        - New in `tr2q_mqtt.h`: `tr2q_set_queued_limits()`,
-          `tr2q_ready_for_queue()` and `tr2q_count_dropped()`;
-          `tr2_queue_t` gains `inflight_bytes`, `queued_bytes` and `loaded`
-          at its end.
-        - **What stays open:** a broker with no limit set. And, with one,
-          the QoS 0 messages forwarded to a subscriber that does not read:
-          they wait in the send queue of its `C_TCP`, which has no bound
-          (measured: 10000 of 100 bytes hold 4.6 MB of memory), as the MQTT
-          page says. A `C_PROT_MQTT2` CLIENT does not bound what its own
-          user publishes.
-
-      Test: `c_mqtt/queue_limits`.
-    - **`C_PROT_MQTT2`: a PUBLISH dropped by the Maximum Packet Size of
-      its peer leaks nothing, is said once, and does not take the topic
-      alias.** `send__publish()` made two properties for each MQTT 5
-      PUBLISH (the Message Expiry Interval and the Topic Alias) before it
-      knew whether the packet fitted in the Maximum Packet Size the peer
-      announced [MQTT-3.1.2-25], and freed them only when it was sent: each
-      PUBLISH dropped by its size left them behind (measured: 1044 bytes in
-      8 blocks for each one, with both properties), and logged a WARNING.
-      The limit is the subscriber's choice and the traffic can be its own:
-      a client that connects with Maximum Packet Size 20 and subscribes to
-      `#` made the broker lose that memory, and write that line, for every
-      message published. And the alias of the topic was registered before
-      the check: when the FIRST PUBLISH of a topic was the one dropped, the
-      next ones went out with an EMPTY topic and an alias the peer had
-      never been told, a Protocol Error for it (measured on the wire:
-      `"ok1"` after 50 drops came as topic `''`, alias 1). Now the two
-      properties are freed on every exit, the alias is held (the map and
-      the next number) only once the packet that carries the topic is
-      built, the WARNING *"Dropping too large outgoing PUBLISH"* is said
-      once per connection (it gains `peername`), and the drops are counted
-      in the new statistic `msgs_dropped_oversize` of the connection. A
-      client and a server are the same code. Test:
-      `c_mqtt/publish_oversize`.
-    - **`C_MQTT_BROKER` can bound the retained messages it keeps** (opt-in:
-      both limits are 0, no limit, by default, and nothing changes for a
-      broker that does not set them). A broker keeps every retained
-      PUBLISH to a new topic for good, and any client that may publish
-      chooses how many and how large. Each retained topic costs the broker
-      about 6 KB of memory and 12 KB of disk (a directory and two files of
-      the treedb) plus its payload (in base64, 4/3 of it, in memory and on
-      disk) and two open files: 50,000 topics of 16 bytes were 294 MB of
-      memory, 603 MB of disk, and the ERROR *"TOO MANY OPEN FILES"* of
-      timeranger2 every 10,000 topics with 20,000 files allowed; one
-      PUBLISH can carry a payload of up to 256 MB (`message_size_limit`
-      and `max_packet_size` are 0 by default, and only the largest memory
-      block of the yuno, 1 GB in `mqtt_broker`, bounds it). And each one
-      makes every SUBSCRIBE of every client slower (see Performance above), and
-      the 1 s timer of the broker too (with 10,000, an idle broker uses 4%
-      to 5% of a core; with none, 0.5%). Two new attributes of
-      `C_MQTT_BROKER`, writable while it runs: `max_retained_messages`
-      (topics) and `max_retained_payload` (bytes). Set them in the `kw` of
-      the broker:
-
-      ```json
-      {
-          "name": "mqtt_broker",
-          "gclass": "C_MQTT_BROKER",
-          "kw": {
-              "max_retained_messages": 10000,
-              "max_retained_payload": 65536
-          }
-      }
-      ```
-
-      With them, a retained PUBLISH (or a retained will) to a topic that
-      holds no retained message, once the broker keeps
-      `max_retained_messages`, or with a payload above
-      `max_retained_payload`, is NOT kept. It is delivered to the
-      subscribers it has, and its QoS flow ends as usual (the PUBACK or
-      PUBCOMP of a message that was delivered): the publisher is not told,
-      in MQTT 5 or in 3.1.1. The broker says it with one WARNING every
-      10 s, *"Mqtt: retained message not kept, past the limit of the
-      broker"* (`limit`, `client_id`, `peername`, `topic`, `size`,
-      `retained`, and `suppressed`, the count of the ones it did not
-      write). The retained message of a topic that holds one is always
-      replaced, and an empty payload always deletes it. A message too
-      large leaves the one the topic held. The messages a broker keeps
-      when a limit is set stay, and none is removed. Not bounded: the
-      retained messages per client or per user (a retained message has no
-      owner: the next publisher of its topic replaces it, and the client
-      id is the client's choice), and the sum of the payloads (at most the
-      product of the two limits). Tests: `test_mqtt_retained_limit`, new.
-    - **BREAKING: `C_AUTHZ` keeps one session per connection.** A login with
-      a token took the `sid` of the token (the session of the IdP;
-      `session_state` in an old Keycloak) as the id of its session, and the
-      `__sessions` of a user holds one entry per id. So two connections
-      that logged in with ONE token (two tabs of a browser, a
-      reconnection, a token somebody copied) shared one entry: the second
-      login replaced it, and the close of EITHER removed it. The other
-      connection stayed in session and out of `__sessions`, which is all
-      that `disable-user`, `delete-user`, `EV_REJECT_USER` and
-      `max_sessions` walk. `disable-user` answered *"User disabled"* and
-      that connection went on with its commands; `max_sessions` 2 or more
-      let in any number of connections of one token; with `max_sessions`
-      1, once the dropped connection had closed, the next login found no
-      session to drop, and two lived. A token with no `sid` gave the id
-      `""`: one entry for every such login of the user, and the ERROR
-      *"__session_id__ not found"* at each close. Now every login gets an
-      id of its own, a uuid, as a login by password always did, and the
-      `sid` of the token is kept in the entry:
-
-      ```json
-      "__sessions": {
-          "48d81f30-ead2-4368-9834-cef82bf60bc0": {
-              "id": "48d81f30-ead2-4368-9834-cef82bf60bc0",
-              "channel_gobj": 343148672,
-              "sid": "aa4fb7ce-2c11-4e7f-8f4e-0d1c6f3b9a55"
-          }
-      }
-      ```
-
-      The close of a channel removes its own entry only, and a channel
-      that logs in again replaces the entry it had. **What changes for a
-      reader:** for a login with a token, the `__session_id__` of the
-      channel (`C_IEVENT_SRV`, `C_PROT_MQTT2`), the `session_id` of the
-      answer of `gobj_authenticate()` (so of `EV_IDENTITY_CARD_ACK`), the
-      `session`.`id` of `EV_AUTHZ_USER_LOGIN` / `EV_AUTHZ_USER_LOGOUT`,
-      the `session_id` of the *"Login"* and *"Logout"* logs and the keys
-      of `__sessions` are that uuid, not the `sid`. Who wants the session
-      of the IdP reads `sid` in the entry, or the `jwt_payload` of the
-      channel. Nothing in the SDK, its yunos or its SPAs read the id as a
-      `sid`; the users view of `gui_agent` counts the entries, so a user
-      with two tabs now counts 2. Nothing to configure, and the store is
-      not touched (`__sessions` is in memory only). Test:
+      allowed `Origin`.** A card with no `jwt` opened a session with the
+      `access_token` cookie of the websocket upgrade, whatever page opened
+      it: a page of a sibling subdomain opened a session as the operator
+      logged in there. `C_WEBSOCKET` now passes `http_origin` and `http_host`
+      up, and the new attribute `allowed_origins` (a list, default `[]`) is
+      on `C_IEVENT_SRV` (the `kw` of the gate) and on the yuno (`"yuno":
+      {"allowed_origins": [...]}`, for each gate with no list of its own). A
+      `global` key does not reach a gate. With a list, the `Origin` must be
+      exactly one of it. With none, the gate serves its own host name only:
+      `https://` and the host of the `Host` header, or `http://` on a
+      connection without TLS (the port is not compared). Any other `Origin`,
+      none, `null` (also when listed) or two of them: the authentication is
+      not asked, the card gets a negative `EV_IDENTITY_CARD_ACK`, and ONE
+      WARNING (`Auth`) says *"Identity card refused: the Origin of the
+      upgrade is not allowed to use the session cookie"*. A card with its
+      own `jwt` is not checked. **What to configure:** nothing for an SPA
+      served over `https://` from the host name of its gate. For an SPA on
+      another host name (`cookie_domain`) or a dev server that uses the
+      cookie, name its origin in the yuno of the gate,
+      `"yuno": {"allowed_origins": ["http://localhost:5173"]}`. A gate behind
+      nginx needs `proxy_set_header Host $http_host;`, or the list. Tests:
+      `test_c_ievent_srv_cookie_origin` and its twin `_yuno`.
+    - **BREAKING: `C_AUTHZ` keeps one session per connection.** Up to 7.33.0
+      the `sid` of the login token was the id of the session: the
+      connections of one token (two tabs, a reconnection, a copied token)
+      shared one entry of `__sessions`, the close of any of them removed it,
+      and `disable-user`, `delete-user` and `EV_REJECT_USER` did not reach
+      the others. Now every login gets an id of its own (a uuid), the entry
+      of a login with a token keeps the `sid` of the token (`""` when it has
+      none), and the close of a channel removes its own entry only (a token
+      with no `sid` logged *"__session_id__ not found"* at each close).
+      `max_sessions` still counts sessions of the IdP, as up to 7.33.0: the
+      connections of one token count once (the tabs of a browser, the agents
+      that share a token), the tokens with no `sid` count as one, and a
+      login by password is a session of its own. At the limit the oldest
+      session of the IdP goes, with every connection it holds. **What
+      changes for a reader:** for a login with a token, the `__session_id__`
+      of the channel, the `session_id` of the answer of `gobj_authenticate()`
+      (and of `EV_IDENTITY_CARD_ACK`), the `session`.`id` of
+      `EV_AUTHZ_USER_LOGIN` and `EV_AUTHZ_USER_LOGOUT`, the `session_id` of
+      the *"Login"* and *"Logout"* logs and the keys of `__sessions` are that
+      uuid. The session of the IdP is the `sid` of the entry. The users view
+      of `gui_agent` counts entries: two tabs count 2. Test:
       `test_authz_sessions`.
-    - **BREAKING: the logins by password have a brake.** A login by
-      password (an identity card or an MQTT CONNECT with `username` and
-      `password`) is checked with a PBKDF2 inside the loop of the yuno:
-      27500 rounds of sha256, 4.3 to 4.9 ms on a 2.1 GHz core with
-      OpenSSL. Nothing counted the wrong ones, and `C_IEVENT_SRV` took any
-      number of cards on one connection: a refused card was answered and
-      the wait for a card started again. Measured: 1000 cards written at
-      once on ONE websocket were all checked, 251 per second, and the yuno
-      did nothing else for the 4 seconds they took. So any peer that
-      reached the port tried some 21 million passwords a day against a
-      user, or stopped the yuno with a stream of cards, or held a channel
-      of the pool for ever with a card every few seconds. Two changes:
-        - **`C_IEVENT_SRV`: one identity card per connection.** A card the
-          authentication refuses (or refused for the `Origin` of its
-          cookie) gets its negative `EV_IDENTITY_CARD_ACK` and the
-          connection is closed at `timeout_idgot`, as before. A card that
-          follows it is not authenticated: the connection is closed at
-          once, with ONE WARNING, *"Identity card after a refused one,
-          channel closed"* (`MSGSET_PROTOCOL`, the kw masked and capped).
-          `C_IEVENT_CLI` and gobj-js close the connection themselves when
-          they read a negative ACK and log in again on a new one, so no
-          client of the SDK changes; a client of another make that sent a
-          second card on the same connection must connect again.
-        - **`C_AUTHZ`: the failed password logins of a user from an
-          address are counted.** `max_password_failures` of them (default
-          5) are checked with no wait. From the one that reaches it, the
-          next password login of that user from that address is checked
-          only after a wait: `password_failure_wait` (1000 ms), then twice
-          the one before, up to `password_failure_max_wait` (60000 ms).
-          Until the wait ends such a login is refused and NOT checked, the
-          right password too: `result` -1, *"Too many failed logins, try
-          again later."* A login that passes forgets the failures of its
-          pair, and so do ten times `password_failure_max_wait` with no
-          failure. A name that is no user is counted as a user is. Logs:
-          ONE WARNING (`Auth`) when a wait starts, *"Too many failed
-          password logins of a user from an address: its next one is not
-          checked until a wait ends"* (`username`, `peername`, `failures`,
-          `wait_ms`, and `not_checked`, the logins refused in the wait
-          before), and ONE for the first login refused in each wait,
-          *"Password login refused and not checked: too many failed logins
-          of this user from this address"*. The pairs are kept in memory,
-          `max_password_failure_records` at most (10000, some 900 bytes
-          each); a full table forgets the pair whose last failure is the
-          oldest, with a WARNING at most once a minute.
+    - **BREAKING: the logins by password have a brake.** A password is
+      checked with a PBKDF2 inside the loop of the yuno (about 4.5 ms), and
+      nothing counted the failures.
+        - **`C_IEVENT_SRV`: one identity card per connection.** A card that
+          is refused gets its negative `EV_IDENTITY_CARD_ACK`, as before. A
+          card after it is not authenticated: the connection closes at once,
+          with ONE WARNING, *"Identity card after a refused one, channel
+          closed"*. The clients of the SDK open a new connection after a
+          refusal. Another client must do the same.
+        - **`C_AUTHZ` counts the failed password logins of a user from an
+          address** (an ipv6 by its /64). After `max_password_failures` (5),
+          the next login of the pair is checked only after a wait:
+          `password_failure_wait` (1000 ms), doubled each time up to
+          `password_failure_max_wait` (60000 ms). In the wait it is refused
+          unchecked, the right password too: *"Too many failed logins, try
+          again later."* A login that passes forgets the pair, and so do ten
+          times `password_failure_max_wait` with no failure. ONE WARNING
+          (`Auth`) when a wait starts, and one for the first login refused in
+          it. At most `max_password_failure_records` (10000) pairs.
 
-      With the defaults a pair gets 5 checks, then one after 1, 2, 4, 8,
-      16 and 32 s, then one a minute: some 70 in the first hour and 1440 a
-      day, where it had 900000 an hour. The four are set in the config
-      only:
-
-      ```json
-      "global": {
-          "Authz.max_password_failures": 5,
-          "Authz.password_failure_wait": 1000,
-          "Authz.password_failure_max_wait": 60000,
-          "Authz.max_password_failure_records": 10000
-      }
-      ```
-
-      `max_password_failures` 0 counts nothing, as before. **By user AND
-      address** (an ipv6 by its /64), so that who fails from one address
-      does not keep the user out from another: a device whose password is
-      right logs in while somebody else tries its name from elsewhere.
-      Behind a proxy on the same host every peer has the proxy's address,
-      and there the failures of anybody make that user wait, for
-      `password_failure_max_wait` at most after the last one. A login with
-      a token and the login by the peer's address (`trust_peer_ip`) are
-      neither counted nor refused. **What it does not stop:** guesses of
-      one user from many addresses (each address has its own count), and
-      the cost of the first checks of many users or addresses; and a name
-      that is no user is still answered without a PBKDF2, so the time of
-      the answer tells it from a user with a password. A device with a
-      wrong password now waits up to a minute between two checks: after
-      `set-user-pwd`, it can take that long to log in. Tests:
-      `test_authz_password_failures` (and its twin `_off`),
+      Set in the config only (`"global": {"Authz.max_password_failures":
+      5}`). 0 counts nothing, as before. Behind a proxy on the same host
+      every peer has the address of the proxy, so the failures of anybody
+      make that user wait. A login with a token or by the address of the
+      peer is not counted. A device with a wrong password waits up to a
+      minute between two checks, also after `set-user-pwd`. Not stopped:
+      guesses of one user from many addresses. Tests:
+      `test_authz_password_failures` (and `_off`),
       `test_c_ievent_srv_refused_card`.
+    - **BREAKING: the snaps of a treedb are written by its snap commands
+      only.** A peer with `create` wrote a row of `__snaps__` with
+      `create-node`, and at the next start every topic was empty, or every
+      later `shoot-snap` ended the yuno. Now `create-node`, `update-node` and
+      `import-db` on `__snaps__` answer `-1` *"\<role^name>: Topic
+      '__snaps__' is written by the snap commands only (shoot-snap,
+      activate-snap, deactivate-snap, remove-snap)"*, with a WARNING.
+      `delete-node` on `__snaps__` asks `create` besides `delete`, as
+      `remove-snap` does, and refuses an active snap: a role that removed
+      snaps with `delete` alone gets `-403`. With the 65534 ids spent,
+      `treedb_shoot_snap()` writes nothing and logs the ERROR *"Cannot shoot
+      a snap: the ids of __snaps__ are spent, a snap id is a tag of 16 bits
+      and is never reused"*. C callers are not asked. To clean a store that
+      holds such a row: `deactivate-snap` and a restart, then `remove-snap`
+      or `delete-node`. Test: `test_c_node_snaps`.
+    - **BREAKING: `export-db` of `C_NODE` asks `create` besides `read`.** It
+      writes a whole dump under `temp/` of the realm as many times as asked,
+      and nothing removes the files. A role with `read` alone gets `-403`
+      *"No permission to 'create' in service '\<treedb>'"*. C callers are not
+      asked.
+    - **BREAKING: a TLS client with `ssl_verify_mode` `"optional"` is
+      refused without `ssl_allow_insecure_client`.** It accepted any server
+      certificate with only a warning. Now `ytls_init()` answers NULL for it,
+      in both backends, with an ERROR (*"TLS client refused: ssl_verify_mode
+      'optional' accepts a server certificate that does not verify. Set
+      'required' (recommended), or ssl_allow_insecure_client=true to accept
+      the MITM risk"*): the connection fails, the yuno goes on. With
+      `"ssl_allow_insecure_client": true` it works as before, with ONE
+      warning. No client of the tree uses it. Test: `test_tls_verify_openssl`.
+    - **BREAKING for a reader outside group `yuneta`: the log files of a
+      yuno and the global file of `logcenter` are `0660`, not `0664`.** A
+      log file is made with the `rpermission` of the environment without the
+      bits of the other users, and a file that is there loses those bits when
+      it is opened. No bit is ever added. The user and the group of the yuno
+      read as before. To give an account outside group `yuneta` (a log
+      shipper) its access back, add it to the group, or set
+      `"rpermission": 436` (`0664`) in the handler of `daemon_log_handlers`,
+      and `"global": {"Logcenter.rpermission": 436}` (a new attribute) for
+      logcenter. The `logs` directories stay `02775`. The old files that
+      nothing opens again keep their mode (`chmod o-r` them). Tests:
+      `c_yuno_log_file_mode/test1`, `helpers/test_rotatory`,
+      `test_logcenter_file_mode`.
+    - **BREAKING for a credential of more than 2,000,000 rounds: the PBKDF2
+      of `C_AUTHZ` takes 1 to 2,000,000 rounds, and a failure is a
+      failure.** In the OpenSSL build a failed PBKDF2 saved the bytes of the
+      stack as the hash (`hashIterations=-1` locked the user out), and
+      2147483647 rounds held the yuno a quarter of an hour at each login. Now
+      `create-user`, `update-user` and `set-user-pwd` answer `-1` (*"cannot
+      hash the password of user"*) for a failure or a number out of the
+      range, and keep the old password. A login against a stored credential
+      out of the range is refused. Both log *"PBKDF2 iterations out of
+      range"*. The default is still 27500. **A credential of more than
+      2,000,000 rounds no longer logs in: set its password again.** Test:
+      `test_authz_login`.
+    - **BREAKING for an app whose page posts a form to another origin, or
+      has a `<base>` to one: gobj-ui 7.33.2 bounds forms, `<base>` and
+      plugins.** The Content-Security-Policy that `yunetaHtmlPlugin` writes
+      into `index.html` carries `object-src 'none'`, `base-uri 'self'` and
+      `form-action 'self'`. With markup injected in a page, a `<base href>`
+      moved every relative url to another origin, and a `<form action>` sent
+      there what the user typed. An app takes the policy at its next build on
+      that version. gui_agent, gui_treedb, the demo and the project template
+      post no form to another origin. The header `frame-ancestors 'self'` is
+      the web server's to send (README of gobj-ui, "index.html").
+    - **`C_PROT_HTTP_SR`: new `timeout_request`, the deadline of a whole
+      request** (default 0, none). The first request counts from the open of
+      the connection, the next ones from their first byte. A late request
+      gets `408 Request Timeout`, with ONE WARNING, *"HTTP request not
+      received in its time, request refused"*. A connection with no byte of
+      a request is dropped with no log. `max_body_size` and `timeout_request`
+      are writable. `GHTTP_PARSER` has a new field, `request_begun`.
+    - **The line of a `SDF_WILD_CMD` command (`command-agent`,
+      `command-yuno`, `stats-agent` and more) gives no key of the
+      framework.** `command-agent ... __username__=<an admin>` replaced the
+      user that `C_IEVENT_SRV` stamped. A line with `__username__`,
+      `__operator_assertion__`, `__md_iev__`, `__md_command__`, `__temp__`
+      or `gbuffer` is refused: `-1` *"\<gobj>: command '\<cmd>':
+      '__username__' is a key of the framework, not a parameter"*, with the
+      WARNING *"Command line with a key of the framework, refused"*. Test:
+      `test_command_parameter_types`.
+    - **A column flagged `hidden` of a treedb is no longer read with `read`
+      through the commands of `C_NODE` and `C_AUTHZ`** (the `credentials` of
+      a user, the `jwt_payload` of an access). `show_hidden` in the
+      `options` of `node`, `nodes`, `instances`, `children`, `jtree` and
+      `create-node` asks `update` (`-403` *"No permission to 'update' in
+      service '\<service>': the option 'show_hidden' asks for it"*). A
+      `filter` that reads a hidden column is refused to every caller in
+      `nodes`, `instances`, `children`, `jtree`, and in `users`, `accesses`
+      and `roles` of `C_AUTHZ` (`-1` *"\<role^name>: The filter reads a
+      hidden column of topic '\<topic>': '\<key>'"*, and the WARNING
+      *"filter on a hidden column, refused"*). `snap-content` and
+      `print-tranger` answer them as `null`. C callers are not asked. New:
+      `treedb_filter_hidden_col()`. Test: `test_c_node_hidden`.
+    - **`C_TRANGER` answers no column flagged `hidden`.** `read` on
+      `tranger_authz` (or on service `*`) read every password hash with
+      `open-list ... return_data=1`. Every record that leaves `C_TRANGER`
+      now has the hidden columns of its topic as `null` (`open-list`,
+      `get-list-data`, `get-page`, `EV_TRANGER_RECORD_ADDED`,
+      `print-tranger`), for every caller with any permission. Read such a
+      value through the treedb (`show_hidden`, which asks `update`) or, in
+      C, with the tranger. New: `treedb_mask_hidden_cols()`,
+      `treedb_view_tranger_json()`. Test: `test_c_tranger_hidden`.
+    - **MQTT: one PUBLISH of an admitted v5 client no longer kills the
+      broker** (again at each restart when the message was kept). An empty
+      string property (legal) was read as NULL, and `mqtt_validate_utf8()`
+      took a sequence cut at the end of a string. Both left a property with
+      no value, and its write crashed. An empty property is now `""`, every
+      truncated sequence is refused, and a property whose string jansson
+      refuses is a malformed packet (WARNING *"Mqtt property with a string
+      that is no json string"*). A NULL that is stored is written as an
+      empty string with an ERROR. Tests: `c_mqtt/empty_property`,
+      `c_mqtt/truncated_utf8`.
+    - **logcenter: the first byte of a datagram no longer indexes
+      `priority_counter[]` out of bounds.** A byte below `'0'` added 1 to a
+      word before the array. A record whose first byte is not `'0'`..`'9'`
+      is now said: WARNING *"Log record with an invalid priority, not
+      written"*, at most one per minute. A yuno whose `to_udp` handler uses
+      another output format (raw, lumberjack) gets it too: its records were
+      never written. Test: `test_logcenter_bad_priority`.
+    - **logcenter: a peer can no longer make it log once per record.** A
+      frame under 17 bytes was an ERROR (*"gbuffer too small"*), a body that
+      is not json a WARNING with a dump, a field of the wrong type an ERROR
+      with a stack. Each cause is now one WARNING (`Protocol`), at most one
+      per minute with the count: *"Log record too short, not written"*,
+      *"Log record is not json, not in the summary"*, *"Log record with a
+      field of the wrong type"*. Only a record of a priority of the summary
+      (alert to info) is parsed. Test: `test_logcenter_refused_records`.
+    - **`C_IEVENT_SRV`: a frame of a session is measured before it is
+      parsed** (new `max_frame_values`, default `1000000`). A frame was
+      parsed whole up to the max block (200 MB in the agent), and its json
+      values are what it costs: 15 MB of `{}` took 1.16 GB. A frame with more
+      json values is not parsed: ONE WARNING, *"Frame with more json values
+      than max_frame_values, channel closed"*, and the channel is dropped. A
+      string is one value, so an `install-binary` is not touched. **It
+      applies to every `C_IEVENT_SRV`, also to the answers that a yuno sends
+      to its agent and an agent to the control center:** an answer of more
+      than a million values (a whole big treedb) loses its channel. Raise it
+      in the `kw` of the `C_IEVENT_SRV` of such a gate (0: no limit). Test:
+      `test_c_ievent_srv_frame_values`.
+    - **`C_IEVENT_SRV`: the `__first_shot__` of a peer's subscription is a
+      flag.** It was kept with any value and size (200 subscriptions with 1
+      MB each held 211 MB). Now only a boolean or an integer is kept. Any
+      other value is dropped and named in the WARNING *"SUBSCRIBING
+      __config__ keys a peer may not set, ignored"*, and the publisher sends
+      its first shot. The stored `__config__` counts in
+      `max_subscription_size`. A client that sent `"false"` as a string now
+      gets the first shot. Test: `test_c_ievent_srv_peer_config`.
+    - **`max_queued_messages` and `max_queued_bytes` of `C_PROT_MQTT2` are
+      applied, and the default of `max_queued_messages` goes from 1000 to 0,
+      no limit.** Nothing read them: a QoS 1 or 2 subscriber that does not
+      acknowledge, or a persistent session that does not connect again, took
+      every message into its queue on disk with no bound. **Nothing changes
+      until a deployment sets a limit** in the `kw` of the `C_PROT_MQTT2` of
+      the input gate (`"max_queued_messages": 1000, "max_queued_bytes":
+      50000000`). With a limit, as mosquitto: a QoS 1 or 2 message goes in
+      flight while there is room, waits queued while the queue is under both
+      limits, and past them is DROPPED. A session with no connection keeps
+      the limits of its last one. `max_queued_bytes` counts the records in
+      the store. Nobody is told but the operator: ONE WARNING (`MSGSET_MQTT`)
+      when the drops start, *"Mqtt: messages to the client past
+      max_queued_messages or max_queued_bytes, dropped"* (*"Mqtt: messages to
+      a session with no connection past max_queued_messages or
+      max_queued_bytes, dropped"* for a session), the count in the new
+      statistic `msgs_dropped_queue_full`, and ONE INFO with the count when the
+      queue is empty again (for a session with no connection, at its next
+      load).
+      QoS 0 is not queued and not touched. New in `tr2q_mqtt.h`:
+      `tr2q_set_queued_limits()`, `tr2q_ready_for_queue()`,
+      `tr2q_count_dropped()`, and `tr2_queue_t` gains `inflight_bytes`,
+      `queued_bytes` and `loaded` at its end. Test: `c_mqtt/queue_limits`.
+    - **`C_PROT_MQTT2`: a PUBLISH dropped by the Maximum Packet Size of its
+      peer leaks nothing, is said once, and does not take the topic
+      alias.** Each one leaked 1044 bytes and logged a WARNING, and when the
+      first PUBLISH of a topic was the one dropped, the next ones went out
+      with an empty topic and an alias the peer never got. Now *"Dropping too
+      large outgoing PUBLISH"* is said once per connection, the drops are in
+      the new statistic `msgs_dropped_oversize`, and the alias is held only
+      once its packet is built. Test: `c_mqtt/publish_oversize`.
+    - **`C_MQTT_BROKER` can bound the retained messages it keeps** (opt-in:
+      both limits are 0, no limit). Any client that can publish chooses how
+      many retained topics the broker keeps: 50,000 topics of 16 bytes took
+      294 MB of memory and 603 MB of disk. Two new attributes, writable while
+      it runs: `max_retained_messages` (topics) and `max_retained_payload`
+      (bytes), in the `kw` of the broker (`"max_retained_messages": 10000`).
+      A retained message to a topic that holds none, past the count, or one
+      with a larger payload, is delivered and NOT kept, and the publisher is
+      not told. One WARNING every 10 s, *"Mqtt: retained message not kept,
+      past the limit of the broker"*. The retained message of a topic that
+      holds one is always replaced, an empty payload always deletes it, and
+      a message too large leaves the old one. Test:
+      `test_mqtt_retained_limit`.
     - **`ycommand`, `ycli`: what a peer answers is never a piece of the
-      operator's line.** After an `edit-config` the two leave on the line
-      `create-config id='<id>' content64=$$(<file>)` for the operator to
-      press Enter, and `$$(<file>)` on a line is replaced by the base64 of
-      that LOCAL file. The `<id>` was the one of the answer, as the peer
-      wrote it. A compromised node (directly, or through a control center
-      that relays its answers) answered an id such as `x'
-      k=$$(/home/op/.ssh/id_ed25519) pad='`, and the operator's Enter sent
-      it `create-config id='x' k='<base64 of the key>' pad=''
-      content64=...`; with a `;` the id added commands of its own
-      (ycommand splits a line there). Reproduced with both tools. Now the
-      id of an `EV_EDIT_CONFIG` / `EV_EDIT_YUNO_CONFIG` answer must be ONE
-      token: ASCII letters and digits and `._-^@:+`, `NAME_MAX` bytes at
-      most, no `^^`. Another is refused: nothing is written, the editor is
-      not opened, no line is left, a non-interactive ycommand ends with an
-      exit code that is not 0, and the operator reads who gave it (the
-      `cc_answered_by` node of a relayed answer, else the peer) and the id
-      with its control bytes as `\xNN`:
-
-      ```text
-      ERROR -1: the config id answered by node 'web-01' (6f1c2e4a-...) is not an id, refused: 'x' k=$$(/home/op/.ssh/id_ed25519) pad=''
-      ```
-
-      with ONE WARNING (`MSGSET_PROTOCOL`), *"config id of a peer's answer
-      that is not an id, refused"*. The same rule for the TAB completion,
-      which writes on the line the names of the commands and parameters
-      the peer listed (`list-gobj-commands`): a command whose name, or a
-      parameter's, is not a token of letters, digits, `_` and `-` is not
-      offered (WARNING *"command of a peer with a name that is not a
-      token, not offered by TAB"*); up to now `zle` TAB Enter sent the
-      file a command named `zleak k=$$(file)` chose. **What changes for an
-      operator:** a configuration whose id has another character (a space,
-      a quote, a letter that is not ASCII; the agent puts no rule on a
-      config id) can no longer be edited with `edit-config`: read it with
-      `view-config` and install it with a `create-config` typed by hand.
-      And a non-interactive `ycommand -c 'edit-config id=...'` no longer
-      logs the ERROR *"hgobj dst NULL"*: it has no line to leave the
-      `create-config` on. Tests: `test_c_ycommand_request_answers` (13),
-      `test_c_ycli_request_answers` (11), which now bring the loopback of
-      their namespace up themselves and are no longer skipped where there
-      is no `ip`.
+      line of the operator.** After an `edit-config` both tools leave
+      `create-config id='<id>' content64=$$(<file>)` on the line, where
+      `$$(<file>)` is the base64 of a LOCAL file. A compromised node gave an
+      id that added `k=$$(~/.ssh/id_ed25519)`, and the Enter of the operator
+      sent it the key. Now the id must be ONE token: ASCII letters and
+      digits and `._-^@:+`, `NAME_MAX` bytes at most, no `^^`. Another is
+      refused, with nothing on the line, an exit code that is not 0, a
+      message that names the node and shows the id with its control bytes as
+      `\xNN`, and ONE WARNING (*"config id of a peer's answer that is not an
+      id, refused"*). TAB offers no command or parameter of the peer whose
+      name is not a token of letters, digits, `_` and `-`. **For an
+      operator:** a configuration whose id has another character can no
+      longer be edited with `edit-config`: use `view-config` and a
+      `create-config` typed by hand. Tests: `test_c_ycommand_request_answers`,
+      `test_c_ycli_request_answers`.
     - **`C_TRANGER` can bound the records one command of a peer reads**
-      (opt-in: `max_command_records`, default 0, no limit).
-      A command runs whole inside the loop of the yuno, and every record
-      it reads is a json held until the answer is sent. `open-list
-      return_data=1` read
-      every record of every key of the topic in one command (its budget of
-      2 s is for the judgement of an `rkey`, not for the read), a live
-      `open-list` read the same and kept it, with every append after, until
-      it was closed, and `get-page` took its `limit` from the peer with no
-      maximum. Measured on 7.33.0, records of 170 bytes: 4 us and 2.2 KB a
-      record, so one command over 100,000 records holds the yuno 0.4 s and
-      222 MB, and over a million 4.2 s and 2.2 GB. A build that tracks its
-      memory (`CONFIG_DEBUG_TRACK_MEMORY`) aborts at its maximum,
-      *"REACHED MAX_SYSTEM_MEMORY"*: with the default of 64 MB, at fewer
-      than 100,000 such records. Any peer with `read` on the service could
-      ask it.
-      **Nothing changes until a deployment sets it**: with the default
-      a peer reads without bound, as every release did. Set in the `kw` of
-      the service (10000 is 20 times the largest page `gui_treedb` asks
-      for, 500 records, and about 0.05 s and 25 MB a command for such
-      records):
-
-      ```json
-      "kw": {
-          "path": "/yuneta/store/raw_events/myapp",
-          "max_command_records": 10000
-      }
-      ```
-
-      With a maximum, for a command of a peer (a kw with `__username__`;
-      C code of the yuno is not bounded):
-        - **`get-page`** with a `limit` above it is refused before anything
-          is read: `-1` *"limit 20000 is above max_command_records (10000):
-          ask for pages of at most that many records"*, and a WARNING,
-          *"page of more records than max_command_records, refused"*.
-          Refused and not cut down: a client that computes its next
-          `from_rowid` with the limit it asked would skip the rows that were
-          not sent.
-        - **`open-list`** that matches more records is refused whole, a
-          one-shot and the history of a live list alike: `-1` *"list 'x'
-          matches more than max_command_records (10000) records of topic
-          'pp': narrow it (key, from_rowid/to_rowid, from_t/to_t), or page
-          it with open-iterator and get-page"*, no data, and a WARNING,
-          *"list of more records than max_command_records, refused"*. The
-          read stops one record past the maximum.
-        - **A live list** whose appends take it to the maximum stops
-          keeping records and drops the ones it kept, with ONE WARNING,
-          *"live list past max_command_records: its records are no longer
-          kept, its appends are still published"*; `get-list-data` answers
-          `-1` from then on, and its `EV_TRANGER_RECORD_ADDED` go on.
-      **What stays open:** a `C_TRANGER` with no maximum set. And, with
-      one: `list-keys limit=0` answers every key of a topic (no
-      record is read), and a filtered `open-iterator` indexes its key at
-      the open (0.06 s and 4 MB for a million rows). Test:
+      (opt-in: `max_command_records`, default 0, no limit). One `open-list
+      return_data=1` of a million records of 170 bytes held the yuno 4.2 s
+      and 2.2 GB. **Nothing changes until a deployment sets it** in the `kw`
+      of the service (`"max_command_records": 10000`). Then, for a command
+      of a peer, a `get-page` with a larger `limit` is refused before it
+      reads. An `open-list` that matches more records is refused whole. A live
+      list that grows past it drops what it kept (its appends are still
+      published). Each with a `-1` that says what to do, and a WARNING. Test:
       `c_tranger/test_c_tranger_command_records`.
-    - **An rt_disk feed holds a lock on its directory, and the id a peer
-      gives a feed of `C_TRANGER` is not that directory's name.** A
-      follower of a store (a replica) hears the appends through a
-      directory of the store named after the id of its feed,
-      `<topic>/disks/<id>/`, and the open of a feed deleted that directory
-      and made it again, whoever had it: the guard against two feeds with
-      one id read only the feeds of its own tranger. A `C_TRANGER` that is
-      a replica passed the `rt_id` of a peer's `open-rt` (and the
-      `list_id` of a live `open-list`) as that id. So a peer with `read`
-      on one yuno that gave the id of the feed of ANOTHER process that
-      follows the store -- the ids of a treedb's feeds are made of its
-      names -- took its directory, and its `close-rt` removed it: the
-      other process heard nothing more of the topic until it was
-      restarted, and logged nothing (its watcher is on a directory that is
-      not there). Two fixes, neither needs a configuration:
-        - **timeranger2**: `tranger2_open_rt_disk()` takes the directory
-          under a lock (`flock()` on the directory itself, as the master
-          holds the store's; no file is added) and keeps it until the feed
-          is closed or its process ends. A directory locked by another
-          follower -- another process, or another tranger of this one -- is
-          not touched: the open answers NULL with a WARNING, *"rt disk id
-          already in use by another follower of the store, refused"*. One
-          with no lock (what a dead process left, or a process older than
-          this lock) is deleted and made again, as before. A directory
-          that cannot be taken under its lock is an ERROR, *"Cannot take
-          the directory of the rt_disk feed under its lock: feed not
-          opened"*, and NULL: up to now a `mkdir()` that failed was logged
-          and a deaf feed was returned.
-        - **`C_TRANGER`**: the id of a PEER's feed (a kw with
-          `__username__`) goes behind a prefix the peer does not choose,
-          `tranger-<role>^<name>-<service>-`, on a replica and on a master
-          alike, so it names no feed of another creator: before, a peer's
-          feed opened with the id of a feed that was not open yet (a yuno
-          that was restarting) held the name, and its owner could not open
-          it. The peer sees its own id, in its commands and in the `rt_id`
-          of `EV_TRANGER_RECORD_ADDED`. An id that does not fit in a
-          directory entry behind the prefix is refused, `-1` *"rt_id too
-          long: with the prefix of this service it is longer than 255
-          bytes"*, with a WARNING: a peer's `rt_id` can no longer be 255
-          bytes long (`gui_treedb`'s are `spa-<token>-rt-<n>`). The id of
-          C code is used as it is.
-
-      **What changes for an application:** two processes that follow one
-      store and open a feed with the SAME id (two replicas of one yuno
-      with the same role and name) broke each other silently; now the
-      second one is refused, with the warning. A node where one of them
-      runs an older SDK is as before for that pair: the older one takes no
-      lock and honours none. The directory of a replica's peer feeds has a
-      new name, so the ones a process left at its last crash under the old
-      names stay until removed by hand (they are empty of use: the master
-      links into them and nobody reads). **What stays open:** a directory
-      removed by something that honours no lock (an operator's `rm`, an
-      older SDK) still leaves its feed deaf with no log. Tests:
-      `timeranger2/test_rt_disk_id_in_use` (two trangers of a process, and
-      a second process), `c_tranger/test_c_tranger_feed_ids`.
-    - **The external libraries are pinned by commit, not only by tag.**
-      `SHA256SUMS` certifies a package, not what it was built from: the
-      libraries were cloned at a TAG (a name upstream can move) and never
-      compared with a commit, libbacktrace at whatever its `master` was
-      that day, and the Python modules of mbedtls' build took the newest
-      versions. Now each `TAG_<LIB>` of `repos2clone.sh` has its
-      `COMMIT_<LIB>`, and `extrae.sh` and `configure-libs.sh` stop with
-      both commits when they differ (`checkout_pinned`); libbacktrace is
-      pinned to a commit; those Python modules are installed with
-      `--require-hashes` from `kernel/c/linux-ext-libs/requirements/`.
-      `scripts/release_pins.sh` checks the pins against upstream (exit 1 on
-      a tag that moved) and is the only writer of them.
-      `configure-libs.sh` 1.33: the same commits and versions as a 1.32
-      built on 2026-12-03, so the same libraries and no yuno to rebuild,
-      but **every node that builds from source must run `./extrae.sh &&
-      ./configure-libs.sh` again**. **What stays unpinned:**
-      `release-packages.yml` names its actions and its container images
-      by tag and runs `pip install kconfiglib yunetas` with no version,
-      and the OS packages come from `apt-get` / `dnf`.
+    - **An rt_disk feed holds a lock on its directory, and the id that a peer
+      gives a feed of `C_TRANGER` is not that directory's name.** A peer with
+      `read` that gave the id of the feed of ANOTHER process that follows the
+      store took its directory (`<topic>/disks/<id>/`), and that process
+      heard nothing more of the topic, with no log. Now
+      `tranger2_open_rt_disk()` takes the directory under a `flock()` until
+      the feed closes. A directory locked by another follower is not
+      touched: NULL and the WARNING *"rt disk id already in use by another
+      follower of the store, refused"*, and one that cannot be locked is an
+      ERROR. And the id of the feed of a peer goes behind the prefix
+      `tranger-<role>^<name>-<service>-` (the peer sees its own id). An id
+      too long with it is refused (`-1` *"rt_id too long: with the prefix of
+      this service it is longer than 255 bytes"*). Two replicas with the same
+      role and name broke each other in silence: now the second one is
+      refused. The peer feed directories of a replica have new names, and the
+      old ones that a crash left stay until removed by hand. Tests:
+      `timeranger2/test_rt_disk_id_in_use`,
+      `c_tranger/test_c_tranger_feed_ids`.
+    - **External libraries: each one pinned by commit, and the tarball of
+      openresty kept in the repository (`configure-libs.sh` 1.34).** Each
+      `TAG_<LIB>` of `repos2clone.sh` has its `COMMIT_<LIB>` (libbacktrace
+      too), `extrae.sh` and `configure-libs.sh` stop when the two differ
+      (`checkout_pinned`), and the Python modules of the mbedtls build are
+      installed with `--require-hashes` from
+      `kernel/c/linux-ext-libs/requirements/`. `scripts/release_pins.sh`
+      checks the pins against upstream and is the only writer of them. The
+      tarball of openresty is now `sources/openresty-<tag>.tar.gz`, checked
+      against `SHA256_OPENRESTY` (openresty.org answered 502 for a day). The
+      libraries come out the same, so no yuno needs a rebuild, but **each
+      node that builds from source runs `./extrae.sh && ./configure-libs.sh`
+      again** (once, from 1.32). Not pinned: what `release-packages.yml`
+      takes (actions, images, `pip install`) and the packages of the OS.
     - **The SSH tunnel of the `yunetas` CLI (`register-node --ssh`,
-      `--tunnel`) checks its target and says its bind address (CLI 1.1.1).**
-      The target is `host` or `user@host`: one that starts with `-` (ssh
-      read `-oProxyCommand=...` as an option and ran it), or has a blank or
-      a control character, is refused at `register-node` and at use, and
-      ssh gets `--` before it. The forward is now `-L
-      127.0.0.1:<port>:127.0.0.1:1991`, so `GatewayPorts yes` of the
-      operator's `ssh_config` cannot open it to the network. **What stays
-      open:** the agent takes a peer of its loopback for the local user
-      `yuneta`, and the tunnel brings that loopback to a TCP port of the
-      operator's machine: while a command runs, any local account there can
-      use the port to command the node, and one that binds the port before
-      ssh does receives what the CLI sends. On a shared workstation use
-      `--url wss://...`. See
-      [Deploy targets](docs/doc.yuneta.io/yunetas-cli.md).
+      `--tunnel`) checks its target and binds the loopback only (CLI
+      1.1.2).** A target that starts with `-` (ssh ran `-oProxyCommand=...`)
+      or that has a blank or a control character is refused, and ssh gets
+      `--` before it. The forward is `-L 127.0.0.1:<port>:127.0.0.1:1991`.
+      **What stays open:** while a command runs, any local account of the
+      machine of the operator can use the port to command the node. On a
+      shared workstation use `--url wss://...`. See [Deploy
+      targets](docs/doc.yuneta.io/yunetas-cli.md).
     - **The agents no longer wait without limit for a binary, a FIFO or a
-      command that is not there.** Three ways an authorized requester (or a
-      file planted under `/yuneta`) held an agent, which answers nobody
-      while it waits:
-      `install-binary`, `update-binary` (agent) and `upgrade-agent`
-      (agent22) run `<binary> --print-role` of the uploaded binary, and
-      waited for it as long as it ran. The binary now has
-      `timeout_print_role` milliseconds (new attribute of both agents,
-      default 10000, 0 for no limit as before): over it, it is killed with
-      its whole process group, the command answers `-1` and the log says
-      *"Command killed: it did not end in its time"*. New
-      `run_command_timeout(command, timeout_ms)` in `run_command.h`;
-      `run_command()` is not changed. The agent still waits for the binary,
-      up to that time.
-      `read-file`, `read-json` and `read-binary-file` opened whatever the
-      path was: a FIFO with no writer under `/yuneta` held the agent in
-      `open()`. They now open with `O_NONBLOCK` and read regular files only
-      (those of `/proc` are): anything else answers *"not a regular file"*
-      at once. A directory given to `read-binary-file` answers `-202` and
-      no longer `-204`.
-      `replicate-node`, `upgrade-node` and `replicate-binaries`, whose v6
-      code is commented out, answered nothing and freed nothing: the
-      requester waited for its own timeout and each call left its kw in
-      memory. They answer `-1` *"…: <command> is not implemented"*.
-      **What stays open:** `run-yuno` starts a yuno with `run_process2()`
-      and waits for its `--start` to return, and the startup command and
-      the certificate copy command are run the same way: a program that an
-      administrator installed or configured and that does not return still
-      holds the agent. `C_OTA` (SEC-28 of the audit) is not changed: no
-      yuno of the Linux tree registers it. Tests:
-      `tests/c/helpers/test_spawn_copy`, `test_c_agent_file_content`,
+      command that is not there.** `install-binary`, `update-binary` and
+      `upgrade-agent` run `<binary> --print-role` for at most
+      `timeout_print_role` ms (a new attribute of both agents, default
+      10000, 0 for no limit): then the binary and its process group are
+      killed, and the command answers `-1` with *"Command killed: it did not
+      end in its time"* (new `run_command_timeout()` in `run_command.h`).
+      `read-file`, `read-json` and `read-binary-file` read regular files only
+      (those of `/proc` are): anything else answers *"not a regular file"*,
+      and a directory given to `read-binary-file` answers `-202`, not `-204`.
+      `replicate-node`, `upgrade-node` and `replicate-binaries`, which
+      answered nothing, answer `-1` *"…: <command> is not implemented"*.
+      `run-yuno` and the startup and certificate commands still wait. Tests:
+      `helpers/test_spawn_copy`, `test_c_agent_file_content`,
       `test_c_agent_command_loop`.
     - **`jtree` and `children recursive` of a treedb end on any depth of a
-      hook.** Both walks (`treedb_node_jtree()`, `treedb_node_children()`)
-      were recursions with no limit, some 600 bytes of stack a level, and
-      the depth of a hook is data: a link makes a chain one node longer,
-      and the chain is persistent. With the stack of 8 MB, a `jtree` on a
-      chain of about 12000 nodes and a `children` with `recursive` on one
-      of about 15000 ended the yuno with a SIGSEGV, asked by a peer with
-      `read`, at each restart again. `children recursive` is a loop now,
-      with a stack of its own: the same flat list in the same order,
-      whatever the depth. A `jtree` holds 1000 levels of nodes below its
-      root (`TREEDB_JTREE_MAX_LEVELS`): a node at that level stays a leaf,
-      with ONE ERROR for the whole tree, *"Tree too deep, cut: the nodes of
-      its last level stay leaves"*. A level of nodes is two levels of json
-      and jansson writes no json deeper than 2048, so a tree of 1023 levels
-      or more was already one no answer could carry; a C caller that read
-      a deeper tree in memory gets it cut. Test: `test_tr_treedb_relink`
-      (a chain of 4000 nodes with a stack of 1 MB).
-    - **`export-db` of `C_NODE` refuses a `filename` that does not fit in
-      a file name.** The name is the `filename` and `.trdb.json`, and one
-      longer than 254 bytes was cut and the file written under the cut
-      name, with no extension. Now `-1` *"\<role^name>: Filename too long:
-      with '.trdb.json' it is longer than 254 bytes"*, and nothing is
-      written. Test: `test_c_node_commands`.
-    - **BREAKING: `export-db` of `C_NODE` asks `create` besides `read`.**
-      It writes a whole dump of the treedb under the realm's `temp/`, under
-      the name the caller gives, as many times as it is asked, and nothing
-      removes the files: with `read` alone a reader filled the disk of the
-      node. A role that exported with `read` alone gets `-403` *"No
-      permission to 'create' in service '\<treedb>'"*. C callers are not
-      asked.
+      hook.** A chain of about 12,000 linked nodes ended the yuno with a
+      SIGSEGV, asked by a peer with `read`. `children recursive` is a loop
+      now, with the same answer. A `jtree` holds 1000 levels below its root
+      (`TREEDB_JTREE_MAX_LEVELS`): a node at that level stays a leaf, with
+      ONE ERROR, *"Tree too deep, cut: the nodes of its last level stay
+      leaves"*. Test: `test_tr_treedb_relink`.
+    - **`export-db` of `C_NODE` refuses a `filename` that is too long.** A
+      name longer than 254 bytes with `.trdb.json` was cut and written with
+      no extension. Now `-1` *"\<role^name>: Filename too long: with
+      '.trdb.json' it is longer than 254 bytes"*. Test: `test_c_node_commands`.
     - **`C_TRANGER` can bound the handles one owner holds open** (opt-in:
-      nothing changes until it is set). A peer with `read` opened as many
-      lists, iterators and realtime feeds as it wanted: an iterator keeps
-      its row index, a live list every record it collects, a feed is asked
-      at every append of its topic, and on a replica each feed is a
-      directory of the store and an inotify instance of the yuno's user
-      (4000 of them spend `fs.inotify.max_user_instances` for all its
-      processes). And the handles of a `command-yuno` relayed by the agent
-      are closed by nobody when the operator's session ends. New attribute
-      `max_owner_handles`, 0 by default (no limit, as up to 7.33.0),
-      applied to peers only: an `open-list` (live), `open-iterator` or
-      `open-rt` of an owner -- the channel the command came by and its
-      user, as for a handle refused to another session -- that already
-      holds that many is refused before anything is opened, `-1` *"cannot
-      open iterator 'it4': you hold 3 handles open (lists, iterators and
-      realtime feeds) and max_owner_handles is 3: close one first"*, with
-      the WARNING *"owner with max_owner_handles handles open, one more
-      refused"*. Only the handles that are alive count; a one-shot
-      `open-list` and C code of the yuno are not bounded. It bounds one
-      owner, not the yuno. Set it in the `kw` of the service
-      (`"max_owner_handles": 100`). Test: `test_c_tranger_owner_handles`.
+      `max_owner_handles`, 0 by default, no limit). Set in the `kw` of the
+      service (`"max_owner_handles": 100`), it refuses a live `open-list`, an
+      `open-iterator` or an `open-rt` of a peer (its channel and its user)
+      that holds that many: `-1` *"cannot open iterator 'it4': you hold 3
+      handles open (lists, iterators and realtime feeds) and
+      max_owner_handles is 3: close one first"*, with a WARNING. Test:
+      `test_c_tranger_owner_handles`.
     - **`open-topic` and `create-topic` of `C_TRANGER` answer the
-      description of the topic.** Their `data` was the topic the tranger
-      works with (`json_incref(topic)`): its `cache` of every key and file,
-      its open files, and its `lists`, `disks` and `iterators` with their
-      pointers and the ids every session gave its handles, to any peer
-      with `read` (`open-topic`) or `create` (`create-topic`); and to a C
-      caller, a json of the tranger to write on. Now it is what `desc`
-      answers (`tranger2_topic_desc()`: `topic_name`, `pkey`, `pkey2s`,
-      `tkey`, `system_flag`, `topic_version`, `cols`). A caller that read
-      another key of that `data` no longer finds it: none does in the SDK,
-      the yunos and the GUIs. Test: `test_c_tranger`.
-    - **`C_QIOGATE`: an ack that names no message of the queue is one
-      WARNING.** The ack is the peer's: the `__md_trq__` the gate sent,
-      answered back. It was read as a contract of this yuno: a frame
-      without it logged nine ERRORs, eight with a stack (the metadata and
-      each of its keys *"path NOT FOUND"*, *"rowid 0"*, *"Message not found
-      in the queue"*), at each frame. Now a frame with no `__md_trq__`, one
-      whose rowid or time is 0 or is not a number, and one that names a
-      message that is not in the queue and that the disk does not know as
-      acked, is refused with the WARNING *"Ack of a peer refused: it names
-      no message of the queue"* (`why`, `peername`, `rowid`, `t`), at most
-      one a minute, with the acks refused since the last one. A well made
-      ack does what it did, a missing `result` is 0 as before, and an ack
-      of a message acked before is still nothing. **What stays:** for an
-      ack with a rowid and a time that are not 0 and are no record's the
-      gate still asks the disk, and timeranger2 says its own ERROR or
-      critical with a stack for each frame (*"Cannot read record metadata,
-      short read"*, *"__t__ not match"*); `tranger2_read_user_flag()` still
-      answers `0xFFFF` when the record cannot be read. Test:
-      `test_c_qiogate_alert`.
-    - **`C_AUTH_BFF`: `/auth/login` can be braked, and can tell the IdP
-      the address of the browser (both opt-in).** Each login was a password
-      grant at the IdP with nothing counting them, and all of them left
-      from the address of the BFF: the IdP's events, and any limit per
-      address in front of it, saw one client. New attributes, all with the
-      behaviour of before as their default, so **the hole stays open until
-      a batch sets them**:
-      `max_login_failures` (0: none). Over 0, the logins of one user from
-      one address (the username in lower case, an ipv6 by its /64) that
-      the IdP has not accepted are counted when they are taken; so many go
-      with no wait, and from the one that reaches it the next goes only
-      after `login_failure_wait` (1000 ms), twice the one before each time
-      up to `login_failure_max_wait` (60000 ms). In between a login of the
-      pair is answered `429 auth_rate_limited` with `Retry-After`, the IdP
-      not asked, the right password too. A login the IdP accepts forgets
-      the pair. The table is one for all the channels of the yuno, in
-      memory, of `max_login_failure_records` (10000) pairs. One WARNING per
-      wait, and the `logins_braked` stat.
-      `idp_forward_client_address` (false): the requests to the IdP carry
-      `X-Forwarded-For` with ONE address, the one the BFF found; nothing a
-      browser sent is passed on. Keycloak needs `--proxy-headers
-      xforwarded` and `--proxy-trusted-addresses` with the BFF.
-      `client_address_header` (empty) and `trusted_proxies`
-      (`["127.0.0.1", "::1"]`): behind a proxy every browser has the
-      address of the proxy, so the brake alone would let anybody keep a
-      user out, and count all the browsers as one. With the header set
-      (`X-Real-IP`, `X-Forwarded-For`) the address is its LAST one, read
-      only on a connection whose peer is a trusted proxy; the proxy must
-      write it (nginx: `proxy_set_header X-Real-IP $remote_addr;`), a
-      header it only passes on is the browser's. Not covered: one password
-      tried over many users, and an attacker with many addresses.
-      Test: `c_auth_bff/test37_login_brake` (ports 7965-7967, `RUN_SERIAL`).
+      description of the topic** (what `desc` answers: `topic_name`, `pkey`,
+      `pkey2s`, `tkey`, `system_flag`, `topic_version`, `cols`). They gave the
+      topic that the tranger works with, its open files and the handles of
+      every session. Nothing in the SDK or the GUIs read another key. Test:
+      `test_c_tranger`.
+    - **`C_QIOGATE`: an ack of a peer that names no message of the queue is
+      one WARNING, and no critical of timeranger2.** An ack with no
+      `__md_trq__` logged nine ERRORs with stacks, and a rowid and a time
+      made up reached `tranger2_read_user_flag()`: a critical with a stack
+      for each frame (*"Cannot read record metadata, short read"*, *"__t__
+      not match, topic_idx.md corrupted"*). Now such an ack gets the WARNING
+      *"Ack of a peer refused: it names no message of the queue"* (`why`,
+      `peername`, `rowid`, `t`), at most one a minute with the count, and the
+      queue answers it without the disk: `trq_check_pending_rowid()` answers
+      -1 with no log, as its header always said, also for a queue whose
+      topic is missing. Test: `test_c_qiogate_alert`.
+    - **`C_AUTH_BFF`: `/auth/login` can be braked, and can tell the IdP the
+      address of the browser (both opt-in).** Each login was a password grant
+      at the IdP with nothing counting it, sent from the address of the BFF.
+      **The hole stays open until a batch sets the new attributes:**
+        - `max_login_failures` (0: none): the logins of one user from one
+          address that the IdP did not accept are counted. Past that many,
+          the next one waits `login_failure_wait` (1000 ms), doubled up to
+          `login_failure_max_wait` (60000 ms). In the wait it gets `429
+          auth_rate_limited` with `Retry-After`, and the IdP is not asked.
+          One WARNING per wait, the stat `logins_braked`, and
+          `max_login_failure_records` (10000) pairs.
+        - `idp_forward_client_address` (false): the requests to the IdP carry
+          `X-Forwarded-For` with the address the BFF found. Keycloak needs
+          `--proxy-headers xforwarded` and `--proxy-trusted-addresses`.
+        - `client_address_header` (empty) and `trusted_proxies`
+          (`["127.0.0.1", "::1"]`): behind a proxy, the address of the
+          browser is the last one of that header, read only from a trusted
+          proxy (nginx: `proxy_set_header X-Real-IP $remote_addr;`).
+
+      Test: `c_auth_bff/test37_login_brake`.
     - **`C_AUTH_BFF`: a username or email claim of more than 255 bytes no
-      longer turns a login into a `500`.** The claims of the access_token
-      were copied into buffers of 256 bytes, cut at a byte: with multibyte
-      characters the cut left half a character, the answer could not be
-      built, and a login, callback or refresh that the IdP had accepted was
-      answered `500` with no `Set-Cookie` (the tokens lost, for that
-      account every time). The claims are now answered whole, with no
-      copy. Test: `c_auth_bff/test38_long_claim` (ports 7968-7969).
-    - **`C_IEVENT_CLI`: a link can refuse the commands and the stats
-      requests of its server (opt-in).** The client side serves
-      `EV_MT_COMMAND` and `EV_MT_STATS` of the server of ANY link, in the
-      service the frame names: the central a gate links to can send
-      `{"service": "__yuno__", "__command__": "shutdown"}` to the gate
-      (exit code 0: the watcher does not launch it again), or `write-attr`,
-      the traces, the commands of a treedb, a reset of the stats. The
-      play/pause of 7.30.27 was closed; this goes round it. It cannot be
-      closed for every link: the agent commands its yunos over the link they
-      open to it, and the control center commands the agent over the link
-      the agent opens (`wanted_yuno_role` `controlcenter`). So it is a new
-      attribute of the link, `refuse_server_requests` (false): with it true
-      both requests are answered `result` -1, *"this link serves no command
-      and no stats of its server"*, whatever service they name, the channel
-      kept, with ONE WARNING per session (*"command or stats of the server
-      refused: this link serves none (refuse_server_requests)"*,
-      `MSGSET_AUTH`). **The default changes nothing: a link is closed only
-      where its config says so.** Set it in the `kw` of every link to a
-      yuno that must not command this one:
-
-      ```json
-      {"name": "central_client", "gclass": "C_IEVENT_CLI",
-       "kw": {"remote_yuno_role": "central", "refuse_server_requests": true}}
-      ```
-
-      Never on the link to the agent, nor on the agent's link to its control
-      center. The events a server sends to a public event of a service are
-      not touched (an answer, a publication). gobj-js needs nothing: its
-      `C_IEVENT_CLI` never served them. Test: new
+      longer turns a login into a `500`.** It was cut inside a multibyte
+      character, and an accepted login, callback or refresh got `500` with no
+      `Set-Cookie`, every time. Test: `c_auth_bff/test38_long_claim`.
+    - **`C_IEVENT_CLI`: a link can refuse the commands and the stats requests
+      of its server** (opt-in: `refuse_server_requests`, false). The server of
+      any link can send `shutdown`, `write-attr` or a reset of the stats to
+      any service of the client. With it true, both requests answer `-1`,
+      *"this link serves no command and no stats of its server"*, with ONE
+      WARNING (`MSGSET_AUTH`) per session. Set it in the `kw` of a link to a
+      yuno that must not command this one, never on the link to the agent nor
+      on the link of the agent to its control center. Test:
       `c_ievent_cli_server_requests`.
-    - **`C_AUTHZ`: a `deny` can be made to win (`deny_wins`, opt-in), and
-      a deny that is not applied is said.** The grants and the denies of a
-      user's roles are weighed into ONE dict in the order the roles are
-      read: for one permission the last entry stays, and between `*` and
-      the permission asked the first one weighed answers. So a role "all
-      but delete" (`"permission": "*"` and an entry `{"permission":
-      "delete", "deny": true}`) lets delete, a grant after a deny in the
-      same list lifts it, and of two roles the last one linked decides.
-      Nothing said so. Now a check allowed over a deny in whose scope it
-      falls logs a WARNING, at most one a minute with the count of the
-      others (*"A deny of the user's roles is not applied: a grant weighed
-      before or after it wins (see deny_wins)"*, `MSGSET_AUTH`: `username`,
-      `service`, `authz`), and `"Authz.deny_wins": true` makes such a deny,
-      of the permission asked or of `*`, refuse the check whatever grants
-      it and wherever it is. **The default keeps the order, so the role
-      "all but delete" still lets delete until `deny_wins` is set**: a
-      store may count on a later grant to lift a deny, and with `deny_wins`
-      that user loses the permission. No role of the SDK uses `deny`. Test:
-      `test_authz_scoped_permissions` (case 10) and its new twin
-      `test_authz_scoped_permissions_deny_wins`.
-    - **`C_AUTHZ`: a PBKDF2 that fails is a failure.** In the OpenSSL
-      build `pbkdf2_any()` set its error and then overwrote it with the
-      size of the digest, and its callers hashed into a buffer of the
-      stack they never cleared. `set-user-pwd username=bob password=...
-      hashIterations=-1` (an operator with `update`; -1 is 4294967295 as
-      the unsigned it was read into, which OpenSSL refuses) answered
-      `result` 0 and saved what the stack held as the hash: bob was locked
-      out, with no word, and `create-user` did the same to a new user. With
-      mbedTLS the same -1 ran 4294967295 rounds inside the loop of the
-      yuno. And a number over 2147483647 was cut to an int: 4294967297
-      was 1, a hash of ONE round, answered 0 by both builds.
-      Now the iterations are read with their sign and must be 1 to
-      2147483647, in a new hash and in a login (`hashIterations` 0 is
-      still the default, 27500): out of it, and on any failure of the
-      PBKDF2, the command answers -1 (*"cannot hash the password of
-      user"*) with an ERROR (*"PBKDF2 iterations out of range"*) and the
-      user keeps the password he had; both buffers start at zero. That
-      refusal of `set-user-pwd` (a bad `algorithm` reached it too) leaked
-      the user's node: freed. Test: `test_authz_login` (case 17).
-    - **A stats request of a peer can be authorized
-      (`enable_stats_authz`, opt-in).** `__read_stats__` and
-      `__reset_stats__` are declared and documented, and nothing asked
-      them (two TODO in `stats_parser.c`): any session of a service read
-      its stats and RESET them (`"__stats__": "__reset__"` in an
-      `EV_MT_STATS`), also with `enable_command_authz` on, which gates
-      commands only. `C_IEVENT_SRV` now asks them at the entry of a peer's
-      request when the yuno sets `enable_stats_authz` (a new attribute of
-      `C_YUNO`, false, config only): `__read_stats__` of the service to
-      read, and `__reset_stats__` too to reset; the checker gets the
-      `stats` name and the kw of the request, what the two permissions
-      declare. A refusal is answered `result` -403 (*"No permission to
-      read stats"* / *"... reset stats"*) with a WARNING (`MSGSET_AUTH`:
-      `service`, `permission`, `username`), at most one per channel and 10
-      s. The yuno's own `gobj_stats()` is never asked, nor the stats the
-      agent asks its yunos (`stats-yuno` is a command of the agent, and
-      the request goes down the yuno's link). **Off by default, so the
-      hole stays open until the yuno sets it**: `enable_command_authz` was
-      not reused, because a role that holds only `__execute_command__`
-      would lose its stats. Like the other two gates it needs a `C_AUTHZ`
-      role model:
-
-      ```json
-      {"yuno": {"enable_stats_authz": true}}
-      ```
-
-      Test: new `c_ievent_srv_stats_authz`.
-    - **`C_IDP_KEYCLOAK`: a queued request keeps the gbuffer of its
-      kw.** `queue_request()` kept the request with `json_incref()` and
-      gave the caller's reference back with `KW_DECREF`, which also gives
-      back the gbuffer of a kw that carries one (a peer writes it with
-      `"__gbuffer___"`): the gbuffer was freed when the command returned,
-      and the answer, later, gave it back once more (*"BAD
-      gbuf_decref()"*, a freed block read and written). Only a user with
-      `manage-idp-users` reaches the queue. The request is now kept as the
-      kw it is, and given back with `kw_incref` / `KW_DECREF`. Test:
-      `test18_idp_keycloak` (step 17).
-    - **Transports and TLS: a UDP port is its user's, a verifying server
-      resumes no session, websocket and tcp4h decode a read at a constant
-      depth of the stack.** Six findings of low severity.
-        - **A UDP listener is opened with `SO_REUSEPORT`, never
-          `SO_REUSEADDR`** (`yev_create_accept_event()`). Beside a UDP
-          socket with `SO_REUSEADDR` Linux lets ANY user bind the same
-          address with the same option, and the last socket bound gets the
-          datagrams: a local account with no privilege bound
-          `127.0.0.1:1992` and took the log lines of every yuno (logcenter
-          logged nothing more), and the same for every `C_UDP_S` /
-          `C_GSS_UDP_S` gate. `SO_REUSEPORT` is checked against the uid:
-          another user gets `EADDRINUSE` whatever options it sets. It is
-          set with or without `shared` (now not used for UDP), because the
-          socket of a dead yuno stays bound for some milliseconds after the
-          process is gone (its io_uring ring holds it: 10 to 15 ms measured
-          here, every time), and with no option a yuno launched again at
-          once would get `EADDRINUSE` and, with the default `exitOnError`
-          of `C_UDP_S`, exit with code 0. What changes for one user: two
-          listeners on one UDP address still both bind, and the kernel now
-          shares the datagrams between them by sender (before, the last one
-          bound got them all), also during those milliseconds of a
-          relaunch. A third-party program of ANOTHER user that shared a
-          UDP port with a yuno through `SO_REUSEADDR` (a broadcast port)
-          no longer binds it. TCP listeners are as they were. Test:
-          `test_yevent_udp_other_user`.
-        - **An OpenSSL server that verifies its clients resumes no TLS
-          session.** A context with `ssl_verify_mode` `"required"`,
-          `"optional"` (the default with a CA) or `"request"` had no
-          session id context: OpenSSL went on sending session tickets, and
-          aborted with a fatal alert the handshake of the client that came
-          back with one (*"session id context uninitialized"*, logged as
-          *"TLS handshake rejected"*), in TLS 1.2 and 1.3 (reproduced with
-          the OpenSSL 3.6.5 of the SDK). `C_TCP` keeps no session, so no
-          link between yunos met it; a browser, Python, curl or another
-          OpenSSL client connected once and then failed for as long as it
-          offered the ticket. Such a context now has no session cache and
-          sends no ticket (`SSL_SESS_CACHE_OFF`, `SSL_OP_NO_TICKET`, 0
-          tickets): every connection is a full handshake, and the
-          certificate of the client is verified in each one. Setting a
-          session id context instead would resume, and a resumed handshake
-          runs no verify callback. A server that does not verify resumes as
-          always. The mbedTLS backend never resumed. Test:
-          `test_verifying_server_resume`.
-        - **BREAKING: a TLS client with `ssl_verify_mode` `"optional"` is
-          refused without `ssl_allow_insecure_client`.** The fail-closed
-          gate of 7.6.0 refuses a client that verifies nothing (`"none"`,
-          or no CA); `"optional"`, a mode of a server, passed it, and such
-          a client ends the handshake with any certificate (another host
-          name, self-signed, expired) with only the warning of that
-          handshake. Now `ytls_init()` answers NULL for it, in both
-          backends, with an ERROR (*"TLS client refused: ssl_verify_mode
-          'optional' accepts a server certificate that does not verify. Set
-          'required' (recommended), or ssl_allow_insecure_client=true to
-          accept the MITM risk"*): its connection fails, the yuno goes on.
-          With `"ssl_allow_insecure_client": true` it is made as before,
-          with ONE warning (*"TLS client with ssl_verify_mode 'optional': a
-          server certificate that does not verify is ACCEPTED (MITM
-          surface): set 'required'"*). A client configured with
-          `"optional"` must move to `"required"` or add the opt-in; no
-          client and no batch of the tree uses it. Servers are not
-          touched. Test: `test_tls_verify_openssl` (5, 5b, 5c).
-        - **`C_WEBSOCKET` and `C_PROT_TCP4H` decode the frames of a read in
-          one loop.** Each frame with payload cost two nested
-          `gobj_send_event()` (the header's action sent the rest of the
-          read to the payload's, which sent it back), with nothing to bound
-          the depth: it was the peer's to choose, before any
-          authentication. Measured here: 320 bytes of stack per frame, so
-          180 KB for a 4 KB read of 7-byte websocket frames and 260 KB of
-          5-byte tcp4h frames; a server takes frames with no mask, of 3
-          bytes, and a TLS record of 16 KB of them is 5461 frames. The
-          default stack of 8 MB held; a larger `rx_buffer_size` or a
-          smaller stack did not. The payload that came in the read is now
-          taken in the loop of the header, at a constant depth; the timers
-          are armed as before, and what is left of a read after a frame
-          closes the session goes to the state it left, as before. The
-          `machine` trace shows the `EV_RX_DATA` of the read, no longer one
-          per frame. Tests: `c_websocket/test9`, `c_prot_tcp4h/test1`.
-        - **`C_WEBSOCKET` refuses a fragmented message that does not fit,
-          instead of delivering it cut.** The frames of a message are put
-          together in a gbuffer of the max block of the yuno, and
-          `max_payload_size` is of one frame. The append was not checked:
-          each frame past the max wrote three errors with a stack, and the
-          final frame published the message cut at the max as if it were
-          whole. Now the frame that would pass the max (the max block less
-          one byte) is refused before it is added: ONE warning
-          (*"Websocket fragmented message bigger than the max message,
-          connection closed"*, with `peername`, `message_length`,
-          `frame_length`, `max_message`), the frames kept are freed and the
-          connection is closed with `1009`. No new limit: a message can
-          still be as big as the max block (16 MB by default, 200 MB in the
-          agent) whatever `max_payload_size` says, and nothing times out a
-          message left half sent. Test: `c_websocket/test9`.
-        - **`C_UART` opens its tty with `O_NONBLOCK`.** The open of a line
-          that is not `CLOCAL` yet waits for its carrier (DCD), and with it
-          the whole yuno; `set_nonblocking()` came after the open. Not
-          reproduced here (it needs a serial line without carrier). The
-          pty tests of `c_prot_modbus_m` and `c_prot_mbus_m` pass.
-    - **`add-log-handler` and `udpc_open()` refuse a size out of range; a
-      failed send of the UDP log no longer closes the descriptor 0.** (1)
-      `add-log-handler` (of `__yuno__`, every yuno) read `bf_size`,
-      `udp_frame_size`, `output_format` and `bindip` from kw without
-      declaring them, into `size_t`: `bf_size: -1` became `SIZE_MAX`, and
-      `udpc_open()` reserved `bf_size + 1` = 0 bytes. The answer was `0`,
-      and every record the yuno logged after it was written past that
-      block of the heap (reproduced: *"1 handlers added"*). The command now
-      declares the four parameters (so the parser types them, and they can
-      be given on the line: `bf_size=65536`), reads the sizes as signed and
-      answers `-1`, *"bf_size (0..67108864) or udp_frame_size (0..65507)
-      out of range"*; and `udpc_open()` itself answers NULL, with one line
-      in syslog, above `UDPC_MAX_BUFFER_SIZE` (64 MB) or
-      `UDPC_MAX_UDP_FRAME_SIZE` (65507), for its three callers (the command,
-      the `udp` handlers of a yuno's config, and a direct caller). A yuno
-      whose config has such a size starts without that handler. (2)
-      `udpc_write()` closed its socket a second time after a `sendto()`
-      that failed, when `_udpc_write()` had already closed it and set it to
-      0: a `close(0)`. In a yuno the descriptor 0 was then free, and the
-      next thing opened (a socket, a file of a store) took it and was
-      closed by the next failed send. A send fails with no attacker: a
-      logcenter with no route, a firewall that refuses the datagram,
-      `ENOBUFS`. Who sees it: an operator who gave an out-of-range size
-      (refused now), nobody else. `root-esp32` has its own copy of the
-      command and is not changed; `log_udp_handler.c` is shared with it.
-      Tests: `helpers/test_log_udp_handler` and
-      `c_yuno_log_handlers/test1`, new, red before.
-    - **BREAKING for a reader outside group `yuneta`: the log files of a
-      yuno are `0660`, not `0664`.** The `file` log handler of a yuno made
-      its files with the `rpermission` of the environment, `0664`, in
-      directories `02775`: every account of the machine read every log, and
-      a log carries what the yunos trace (peers, users, commands, the kw of
-      events with `ev_kw`). A log is now made with that `rpermission`
-      without the bits of the other users (`0660`), and a file that is
-      already there loses the bits its handle does not give when it is
-      opened (`rotatory_open()` and every later open: a `W` or `DD` name is
-      emptied, never made again, so it would have stayed `0664` for good).
-      No bit is ever added. Who sees it: the user and the group of the
-      yuno read as before (the operators of group `yuneta`, the agent, a
-      `tail`); the logcenter gets the records by UDP and is not affected;
-      an account that is NOT in group `yuneta` (a log shipper of its own)
-      no longer reads them: add it to the group, or give the handler its
-      own mode, `"rpermission": 436` (`0664`, in decimal) in the handler of
-      `daemon_log_handlers`. **What stays as it was:** the `logs`
-      directories (`02775`: the names of the files can be listed), the
-      `rpermission` of the environment (`0664`: it is also the mode of what
-      a yuno writes elsewhere), the global file of the `logcenter` yuno
-      (it copies the records of every yuno, with `yuneta_rpermission()`),
-      and the old files that no yuno opens again (`chmod o-r` them by
-      hand). The agent's audit files, `0660` since they exist, are narrowed
-      too if one was made wider. Tests: `c_yuno_log_file_mode/test1`, new,
-      and `helpers/test_rotatory` (`test_file_mode`), red before. See
-      [Where to configure handlers](yunos/c/yuno_agent/DEBUGGING.md).
-    - **The logger: a record with a NaN or an infinite is json, and a
-      buffer that cannot grow is not written past its end.** (1) A `"%f"`
-      of a NaN or an infinite was written as the bare token (`"v": nan`):
-      the line was not json, the logcenter refused the whole record (one
-      rate-limited WARNING) and a reader of the log file with a json parser
-      stopped at it. It is now text: `"v": "nan"`, `"inf"`, `"-inf"`. Two
-      logs of `tr_treedb.c` and `tr_msg2db.c` write a real that comes from
-      a record. (2) The buffers of the logger grow with `realloc()`; the
-      size was raised BEFORE the call and, for the buffer where a key or a
-      value is escaped, its failure was not read: the text was escaped
-      into the block that had not grown, past its end, and so was every
-      later record that long (reproduced with a wrapped `realloc()`:
-      *"malloc(): unaligned tcache chunk detected"*, abort). The size now
-      changes only when the block did; a record that finds no memory goes
-      without the key that did not fit (never a key without its value),
-      and with no memory for the first record of the process none is
-      written (before: a write to NULL). It takes a `realloc()` of a few KB
-      that fails, so a process already out of memory. Tests:
-      `glogger_utf8/test_glogger_utf8` (`--wrap=realloc`), red before.
+    - **`C_AUTHZ`: a `deny` can be made to win (`deny_wins`, opt-in), and a
+      deny not applied is said.** The grants and the denies of the roles of
+      a user are weighed in the order of the roles, so a role with `"*"` and
+      a deny of `delete` lets delete. Now such a check logs a WARNING, at most
+      one a minute, *"A deny of the user's roles is not applied: a grant
+      weighed before or after it wins (see deny_wins)"*. With
+      `"Authz.deny_wins": true` the deny refuses the check, and a user whose
+      roles count on a later grant loses that permission. No role of the SDK
+      uses `deny`. Tests: `test_authz_scoped_permissions` and `_deny_wins`.
+    - **A stats request of a peer can be authorized** (opt-in:
+      `enable_stats_authz`). Any session read the stats of a service and
+      reset them, also with `enable_command_authz`. With the new attribute of
+      `C_YUNO` (false, config only, `{"yuno": {"enable_stats_authz": true}}`)
+      `C_IEVENT_SRV` asks `__read_stats__`, and `__reset_stats__` for a reset.
+      A refusal is `-403` (*"No permission to read stats"*) with a WARNING,
+      at most one per channel and 10 s. It needs a `C_AUTHZ` role model.
+      **Off by default: the hole stays open until a yuno sets it.** Test:
+      `c_ievent_srv_stats_authz`.
+    - **`C_IDP_KEYCLOAK`: a queued request keeps the gbuffer of its kw.** It
+      was freed when the command returned, and again at the answer (*"BAD
+      gbuf_decref()"*). A peer with `manage-idp-users` sends one with
+      `"__gbuffer___"`. Test: `test18_idp_keycloak`.
+    - **A UDP listener belongs to its user: `SO_REUSEPORT`, never `SO_REUSEADDR`
+      (`yev_create_accept_event()`).** Any local account bound `127.0.0.1:1992`
+      beside logcenter, with `SO_REUSEADDR`, and took the log lines of every
+      yuno. `SO_REUSEPORT` is checked against the uid. It is set with or
+      without `shared` (not used for UDP now). Two listeners of one user on
+      one UDP address share the datagrams by sender. A program of ANOTHER
+      user that shared a UDP port with a yuno no longer binds it. TCP is as it
+      was. **Upgrade:** a socket of 7.33.0 and one of now cannot be bound side
+      by side, and a yuno killed with SIGKILL holds its socket a few
+      milliseconds after it is gone (its io_uring ring). So a `C_UDP_S` with
+      `exitOnError` (its default) tries an address in use again each 200 ms
+      for `listen_retry_msec` (new attribute, 5000 by default, 0: no retry)
+      before the yuno exits: ONE WARNING *"Address in use: listening
+      again"*, ONE INFO *"Listening after an address in use"*. Without it,
+      logcenter exited with code 0 at its first relaunch after the upgrade
+      (`deactivate-snap`, `upgrade-yunos`), and its watcher did not launch it
+      again. A rollback to 7.33.0 does not wait: if logcenter is down after a
+      rollback, `run-yuno` it. Tests: `test_yevent_udp_other_user`,
+      `c_udp_s_addr_in_use`.
+    - **An OpenSSL server that verifies its clients resumes no TLS session.**
+      With `ssl_verify_mode` `"required"`, `"optional"` or `"request"` it sent
+      session tickets and aborted the handshake of a client that offered one
+      (*"TLS handshake rejected"*): a browser, Python or curl connected once
+      and then failed. Now such a server has no session cache and sends no
+      ticket. A server that does not verify resumes as always. Test:
+      `test_verifying_server_resume`.
+    - **`C_WEBSOCKET` and `C_PROT_TCP4H` decode the frames of a read in one
+      loop**, at a constant depth of the stack: the peer chose that depth
+      before any authentication (180 KB for 4 KB of 7-byte frames). The
+      `machine` trace shows one `EV_RX_DATA` per read, not per frame. Tests:
+      `c_websocket/test9`, `c_prot_tcp4h/test1`.
+    - **`C_WEBSOCKET` refuses a fragmented message larger than the max block
+      instead of delivering it cut.** Each frame past the max wrote three
+      errors with a stack. Now ONE WARNING, *"Websocket fragmented message
+      bigger than the max message, connection closed"*, and the connection
+      closes with `1009`. A fragmented message is bounded by the max block
+      of the yuno (16 MB by default, 200 MB in the agent), not by
+      `max_payload_size`, which bounds one frame. Test: `c_websocket/test9`.
+    - **`C_UART` opens its tty with `O_NONBLOCK`.** The open of a line that
+      is not `CLOCAL` waited for its carrier, and the yuno with it.
+    - **`add-log-handler` and `udpc_open()` refuse a size out of range, and
+      a failed send of the UDP log no longer closes the descriptor 0.**
+      `bf_size: -1` reserved 0 bytes, and every later record was written past
+      them. The command declares `bf_size`, `udp_frame_size`, `output_format`
+      and `bindip`, and answers `-1` *"bf_size (0..67108864) or
+      udp_frame_size (0..65507) out of range"*. `udpc_open()` answers NULL
+      above 64 MB or 65507: a yuno whose config has such a size starts
+      without that handler. And `udpc_write()` closed its socket twice after a
+      failed `sendto()`, the second time as `close(0)`. Tests:
+      `helpers/test_log_udp_handler`, `c_yuno_log_handlers/test1`.
+    - **The logger: a NaN or an infinite is json, and a buffer that cannot
+      grow is not written past its end.** A NaN of `"%f"` was the token
+      `nan`, and the line was not json. It is the text `"nan"`, `"inf"` or
+      `"-inf"` now. A record that finds no memory for a key goes without it.
+      Test: `glogger_utf8/test_glogger_utf8`.
     - **Every build has the stack protector and the fortified libc calls,
-      on every distribution.** The release `.deb` and `.rpm` had neither,
-      in any yuno: nothing in the build asked for them, so a binary had
-      what the compiler of its build machine adds by itself, all of it on
-      Ubuntu (where the SDK is developed, tested and measured) and none of
-      it on Debian and on Rocky Linux (where the packages are built). Read
-      from the packages of 7.33.0: no object of `libyunetas-gobj.a` refers
-      to `__stack_chk_fail` or to a `__*_chk` function, in either; built
-      on Ubuntu, 13 and 33 references.
-      `tools/cmake/project.cmake` now compiles every object of the SDK, of
-      its yunos and of the projects that include it with
-      `-fstack-protector-strong`, and in the optimized build types with
-      `-D_FORTIFY_SOURCE=2` unless the compiler defines it by itself (a
-      `-D` would lower Ubuntu's 3), and links every executable with
-      `-z relro -z now -z noexecstack`. They work in a fully static binary,
-      with gcc and with clang. **A build on Ubuntu does not change; a
-      build on Debian or RHEL does:** a yuno or a project that overflowed
-      a buffer in silence now aborts (*"stack smashing detected"*,
-      *"buffer overflow detected"*). The opt-out is
-      `CONFIG_BUILD_WITHOUT_HARDENING=y` (Kconfig, *Build Configuration*;
-      a `.config` that does not name it builds with them). **Cost**,
-      against the same compiler with none of them, as Debian's is: no
-      figure of nine benchmarks outside its noise (10 alternated rounds,
-      19 figures, changes from -7.9% to +9.0%, every |t| <= 2.0, on a
-      shared virtual machine whose rounds spread 5 to 15%); what that
-      cannot resolve, the instructions executed (callgrind) say: +0.32%
-      `perf_ievent`, +0.39% `perf_tr_treedb`, +0.40%
-      `perf_tr_treedb_read`, +0.52% `perf_timeranger2` (two runs of one
-      binary differ by up to 0.17%). **What stays open:** a fully static
-      yuno is not a position independent executable (it loads at fixed
-      addresses; `-static-pie` needs every archive built `-fPIE`, the
-      external ones too, and no RUNPATH in the binary), and the external
-      libraries, `nginx` and `openresty` are built by `configure-libs.sh`
-      with the flags they had (the release `nginx` has no canary, no
-      fortified call and lazy binding, and on the `.rpm` it is not a
-      PIE). `-fcf-protection` is left out: with
-      `-fstack-clash-protection` it adds 0.9 to 1.4% of instructions, and
-      it protects nothing until every archive of a binary, the external
-      ones included, carries its mark. Not run: the release workflow
-      (Debian 13, Rocky Linux 9), the test suite with gcc as Debian ships
-      it. See
+      on every distribution.** The packages of 7.33.0, built on Debian and
+      Rocky Linux, had neither. `tools/cmake/project.cmake` now compiles the
+      SDK, its yunos and the projects that include it with
+      `-fstack-protector-strong` and, in the optimized builds,
+      `-D_FORTIFY_SOURCE=2` (unless the compiler defines it), and links with
+      `-z relro -z now -z noexecstack`, also fully static. **A build on
+      Debian or RHEL changes:** a yuno that overflowed a buffer in silence
+      aborts (*"stack smashing detected"*, *"buffer overflow detected"*).
+      Opt-out: `CONFIG_BUILD_WITHOUT_HARDENING=y`. Cost: +0.3% to +0.5% of
+      instructions. Not covered: the external libraries, nginx, openresty,
+      and a PIE for the static yunos. Not run: the release workflow. See
       [Configure](docs/doc.yuneta.io/installation.md).
-    - **The `yuneta-nginx-probe` jail can be made to ban a legitimate
-      client, and its files now say so and how to exempt your users.**
-      The filter bans by WHAT is asked (`.php`, `/.env`, `/wp-`,
-      `/cgi-bin`), and a page or an email of a third party can make the
-      browser of a user of the node ask for it: three `<img>` and the
-      address of the user (an office, with everybody behind it) is banned
-      for a day. Reproduced with fail2ban 1.0.2 and the shipped filter and
-      jail. The filter is NOT changed: no field of the `access.log` tells
-      that request from a scanner's (the `Referer` and the `User-Agent`
-      are the sender's to choose), and an exemption that a browser can
-      earn, a scanner can earn too. The jail ships disabled, as before;
-      its comment and the docs give the remedy, an `ignoreip` with the
-      addresses the users come from in the `zz-` file that enables it
-      (the `ignoreip` of a jail replaces the one of `[DEFAULT]`), and
-      `fail2ban-client set yuneta-nginx-probe unbanip <address>`. **The
-      hole stays open** on a node whose users come from any address, for
-      as long as the jail is on. `/etc/fail2ban/jail.d/yuneta-nginx.conf`
-      is a conffile: only its comments change, so a node that did not
-      edit it takes the new one without a question. See
-      [The ban function](docs/doc.yuneta.io/installation.md).
+    - **The `yuneta-nginx-probe` jail can ban a legitimate client, and its
+      files now say how to exempt the users.** A page of a third party can
+      make a browser ask for what the jail bans (`.php`, `/.env`), and ban
+      the address of an office for a day. The filter is not changed, and the
+      jail ships disabled. The remedy is an `ignoreip` with the addresses of
+      the users in the `zz-` file that enables it. The hole stays open while
+      the jail is on. Only the comments of the conffile
+      `/etc/fail2ban/jail.d/yuneta-nginx.conf` change. See [The ban
+      function](docs/doc.yuneta.io/installation.md).
     - **MQTT broker: a `+` of a `subscribe_acl` pattern no longer grants a
-      `#`.** With `enable_acl` on, the filter of a SUBSCRIBE was compared
-      with each pattern of the client's groups by the function that
-      matches a TOPIC with a filter, where a `#` or a `+` asked would be
-      the name of a level: the pattern `room/+` granted `room/#`, and the
-      client got every topic under `room/`, of any depth (reproduced:
-      `room/a/deep` delivered). A pattern now grants a filter only when it
-      covers every topic the filter can match: a `#` asked needs a `#` of
-      the pattern, a `+` asked a `+` or a `#`. A PUBLISH and a will, which
-      have no wildcard, are answered as before. A client sees SUBACK
-      `0x87` (v5) or `0x80` and the WARNING *"Mqtt: Denied SUBSCRIBE
-      (ACL)"* for a filter granted by that error; a persistent session
-      that holds one loses it at the next start of the broker, with the
-      WARNING *"Saved subscription refused now (deny_subscribes or ACL),
-      not restored"*. Only a broker with `enable_acl` on and a pattern
-      that ends in `+` (or in `+/#`, which granted its parent level too)
-      is touched. The ACL is asked at the SUBSCRIBE and at the restore of
-      a session, never at the delivery. Test: `c_mqtt/sub_acl`.
+      `#`.** With `enable_acl`, `room/+` granted `room/#`. A pattern now
+      grants a filter only when it covers every topic of the filter. Such a
+      filter gets SUBACK `0x87` (v5) or `0x80` with the WARNING *"Mqtt:
+      Denied SUBSCRIBE (ACL)"*, and a persistent session that holds one loses
+      it at the next start (*"Saved subscription refused now (deny_subscribes
+      or ACL), not restored"*). Only a pattern that ends in `+` or `+/#` is
+      touched. Test: `c_mqtt/sub_acl`.
     - **MQTT broker: a topic level named `@subs` is a level like any
-      other.** A node of the subscription trees kept its subscribers under
-      the key `@subs`, beside the keys of its child levels, which are the
-      levels a client writes. The filter `T/@subs/X` went into the
-      subscribers of `T` and made the client id `X` one of them: with no
-      SUBSCRIBE of its own, and past `deny_subscribes` and the ACL, `X` got
-      every message of `T` (reproduced). `T/@subs/<a subscriber>/qos/z`
-      ended in the integer that holds a QoS: the SUBSCRIBE got no SUBACK
-      and the node made for it was released twice (`get_or_create_node()`
-      released it after `json_object_set_new()` had). The key is now
-      `/subs`, which no level can be, and the second release is gone. The
-      trees live in memory only. **The commands `normal-subs`,
-      `shared-subs` and `flatten-subs` show the key `/subs` where they
+      other.** The filter `T/@subs/X` made the client id `X` a subscriber of
+      `T`, past `deny_subscribes` and the ACL. The key of the subscribers in
+      the trees is now `/subs`, which no level can be. **The commands
+      `normal-subs`, `shared-subs` and `flatten-subs` show `/subs` where they
       showed `@subs`.** Test: `c_mqtt/sub_acl`.
     - **MQTT broker: `deny_subscribes` also refuses its filters as shared
-      subscriptions.** The list was compared with the filter as the client
-      wrote it, so `$share/<any group>/<filter>` got a filter of the list
-      and its messages. A shared subscription is now compared by the
-      filter it subscribes too (SUBACK `0x80`). The comparison stays
-      exact: `deny_subscribes` refuses filters and protects no topic, a
-      wildcard that covers a denied filter is another filter and is
-      granted (`denied/+`, `#`). What separates topics is the ACL
-      (`enable_acl`); the docs said *"topics for which SUBSCRIBE is
-      refused"*. Test: `c_mqtt/sub_acl`.
+      subscriptions** (`$share/<group>/<filter>`, SUBACK `0x80`). It refuses
+      filters, exactly: a wildcard that covers a denied filter is granted.
+      The ACL (`enable_acl`) separates topics. Test: `c_mqtt/sub_acl`.
     - **`ycommand`: the events of a remote console are taken only for the
-      console it asked to open** (SEC-56 and SEC-57 of the audit). The
-      output of a console (`EV_TTY_DATA`) is written raw on the operator's
-      terminal, and while one is open (`EV_TTY_OPEN`) the keys go to the
-      peer. Both were taken from whatever the peer chose to send: an agent,
-      or a control center relaying one, that was only asked `list-yunos`
-      could write an escape sequence on the terminal (its title, its
-      clipboard with OSC 52, text that hides or forges what the operator
-      reads) or take the keyboard. And `ac_tty_mirror_data` released the
-      borrowed `data` and then the kw that owns it when `content64` was
-      empty (a use after free the peer chose: reproduced with an ASan build
-      of ycommand and jansson, `heap-use-after-free` in `json_decref`), and
-      read a NULL gbuffer when it was not base64 (SIGSEGV). Now the three
-      events are taken only for the name of the `open-console` this
-      ycommand sent (straight to the agent, or in the `cmd2agent` of a
-      `command-agent`): the open for the name asked and not yet opened, the
-      output for the console that is open, the close for either. Any other
-      is ignored, with one WARNING per `open-console`: *"event of a console
-      this ycommand did not open, ignored"* (`event`, `console`, `url`). An
-      empty `content64` is the WARNING *"output of a console without
-      content64, ignored"*, one that is not base64 the kernel's *"base64 of
-      a peer not decodable, refused"*; nothing is released twice. The
-      output of the console that WAS asked still goes raw: it is a
-      terminal's (a shell, an editor), and is trusted as the node is. ycli
-      does not mirror consoles (its three actions are empty).
+      console it asked to open.** A peer asked only `list-yunos` was able to
+      write escape sequences on the terminal of the operator (its title, its
+      clipboard) or take the keyboard, and an empty or bad `content64` freed
+      the kw twice or crashed ycommand. Any event of a console that this
+      ycommand did not open is ignored, with one WARNING per `open-console`,
+      *"event of a console this ycommand did not open, ignored"*. An empty
+      `content64` is the WARNING *"output of a console without content64,
+      ignored"*. Tests: `test_c_ycommand_request_answers` (14 to 17).
     - **`ycommand`: what a peer answers is text, never a control of the
-      terminal** (SEC-57). A comment, the header and the cells of a table,
-      the description of a command listed by TAB and the role and name of
-      the yuno in *"Connected to"* and in the prompt were printed as the
-      peer wrote them. Now every control character in them (C0 but a new
-      line and a tab in a comment, DEL, and the C1 controls
-      `U+0080..U+009F`, which xterm takes as ESC + a letter) is shown as
-      its `\u00XX`: `"comment": "done\u001b]0;x\u0007"` prints
-      `done\u001B]0;x\u0007`. A json answer gets DEL and the C1 controls as
-      `\u00XX` too (json already escapes the C0 ones): the same json for a
-      script that parses it. **What a script sees differently:** a comment,
-      or a cell, that held a control character (none of the SDK's does).
-      An answer that is a string (`data`) is escaped only when stdout is a
-      terminal: to a pipe or a file it goes as the peer wrote it. ycli
-      prints through ncurses, which shows a control character as `^X` or
-      `~X` and sends none to the terminal (checked with its
-      `libncursesw.a`): not changed.
-    - **The command history of `ycommand`, `ycli` and `mqtt_tui` is the
-      operator's alone, and a secret with a name is not saved in it**
-      (SEC-58, `C_EDITLINE`). `~/.yuneta/history*.txt` was created with the
-      mode of the umask (`0644`: every local user read the commands typed),
-      and the only masking was to cut a line after `password` or `passw`,
-      so `kc_admin_client_secret=x`, `token=x`, `jwt=x` and a JWT were
-      saved in clear. Now the file is `0600` (an older one is set so at the
-      next command), is not written through a link left under its name,
-      and a line is kept, in the file and in memory, as
-      `mask_secrets_inline()` shows it in a log: `user_passw=hunter2
-      realm=r` is `user_passw=******** realm=r` (before: `user_passw`, the
-      rest lost). The old cut stays for a line that names a password and
-      gives it with no name. Not covered: a secret given by position to a
-      command whose name says nothing (`set-user-pwd bob hunter2`); the
-      table of the command is the remote yuno's. A history that cannot be
-      saved is one ERROR *"Cannot save the command history"* (before:
-      nothing). `~/.yuneta` itself is not touched.
+      terminal.** A comment, the cells of a table and the description of a
+      command show each control character (C0 but a new line and a tab in a
+      comment, DEL, and C1) as `\u00XX`, the same json for a script. The role
+      and the name of the yuno in *"Connected to"* and in the prompt show
+      each control character, and each byte that is not ASCII, as `\xNN` (a
+      role with `ñ` shows `\xC3\xB1`). An answer that is a string is escaped
+      only when stdout is a terminal. ycli is not changed: ncurses sends no
+      control.
+    - **The command history of `ycommand`, `ycli` and `mqtt_tui` is `0600`,
+      and a named secret is not saved in it** (`C_EDITLINE`).
+      `~/.yuneta/history*.txt` had the mode of the umask (`0644`), and
+      `token=x` or a JWT was saved in clear. Now an older file becomes `0600`
+      at the next command, a link under its name is not followed, and a line
+      is kept as `mask_secrets_inline()` shows it (`user_passw=********`). A
+      secret given by position is not covered. A history that cannot be
+      saved, a symbolic link too, is one ERROR, *"Cannot save the command
+      history"*.
     - **`mqtt_tui`: the C1 control characters of what the broker sends are
-      printed escaped** (SEC-59). A message and each ack are printed as
-      json, which leaves DEL and `U+0080..U+009F` as they are; a payload
-      `{"a": "\u009b2J"}`, published by any client, cleared the screen of an
-      xterm that watched the topic. They are printed as their `\u00XX` now
-      (the same json), and any other character as it came (an accent is
-      not escaped). Test: `test_mqtt_tui_broker_text`, new.
-    - **`ycommand --jwt-env=<VARIABLE>`: the token off the command line**
-      (SEC-66). `-j <jwt>` puts the OAuth2 access token in the arguments of
-      the process, which every local user reads (`ps`,
-      `/proc/<pid>/cmdline`); the `yunetas` CLI and the agent tools run
-      every ycommand of a remote node that way. `--jwt-env` takes the jwt
-      from the environment variable named (only the owner of a process
-      reads its environment), removes it from ycommand's own environment at
-      once, and is an error when the variable is not set or `-j` is given
-      too:
-
-      ```
-      export YUNETA_OAUTH_JWT="$JWT"
-      ycommand -u wss://host:1993 --jwt-env YUNETA_OAUTH_JWT -c 'list-yunos'
-      ```
-
-      `-j` and `-X` work as before, and ycommand now writes `x` over their
-      value on its command line once it has read it: a shorter exposure,
-      not a closed one. The `yunetas` CLI uses `--jwt-env` from its 1.1.2,
-      when the ycommand it finds takes it. `mqtt_tui`, `ybatch`, `ystats`
-      and `ytests` still take a jwt and a password as arguments only.
-      Tests (SEC-56, 57, 58, 66): `test_c_ycommand_request_answers`
-      (scenarios 14 to 17), red with the previous binary (24 failed checks,
-      one of them the SIGSEGV).
-    - **`emailsender`: the attachment of an email is a regular file, and
-      can be kept to one directory (`attachments_dir`, opt-in).**
-      `attachment` is a path of the host of the yuno that comes with the
-      email (`EV_SEND_EMAIL`, a public event of the service, or
-      `send-email`), and the file is read and sent to the recipients that
-      the same email names: whoever `C_AUTHZ` lets into the service read any
-      file of the user `yuneta` that way. (1) Enforced: the file is opened
-      without blocking and must be a regular file; another one is a WARNING
-      (*"attachment is not a regular file, refused"*) and the email goes to
-      the failed queue. Up to 7.33.0 it was an `fopen()`: a FIFO with no
-      writer held the yuno for ever (reproduced: `fifo_open`, and SIGTERM
-      does not end it). (2) Opt-in: with the new attribute `attachments_dir`
-      the file must be in that directory or below it, both resolved
-      (`realpath()`: a symlink or a `..` that leads outside is outside);
-      checked when the email is SENT, because the queue is persistent.
-      Refused: a WARNING (*"attachment not in attachments_dir, refused"*)
-      and the failed queue. It is empty by default, any path as before, so
-      **the hole stays open until a deployment sets it**; no yuno of the
-      SDK sends an attachment (`webstats` does not, on purpose). (3)
-      `send-email` answers `-1` (*"Attachment refused, email NOT queued"*)
-      for an attachment it cannot read or that is not in the directory. Up
-      to 7.33.0 it queued the email WITHOUT the attachment and answered 0: a
-      script that names a file that is not there now gets the error instead
-      of an email without it. Test: `emailsender/attachments`, new, red
-      before (it hangs).
+      printed escaped** (`\u00XX`, the same json). A payload published by any
+      client cleared the screen of an xterm that watched the topic. Test:
+      `test_mqtt_tui_broker_text`.
+    - **`ycommand --jwt-env=<VARIABLE>`: the token off the command line.**
+      `-j <jwt>` puts the token where every local user reads it (`ps`).
+      `--jwt-env` takes it from the variable named and removes it from the
+      environment at once: `ycommand -u wss://host:1993 --jwt-env
+      YUNETA_OAUTH_JWT -c 'list-yunos'`. It is an error with `-j`, or when
+      the variable is not set. `-j` and `-X` work as before, and ycommand
+      writes `x` over their value once read. The `yunetas` CLI uses
+      `--jwt-env` from 1.1.2 when the ycommand takes it. `mqtt_tui`,
+      `ybatch`, `ystats` and `ytests` still take a jwt or a password as
+      arguments only.
+    - **`emailsender`: the attachment of an email is a regular file, and can
+      be kept to one directory (`attachments_dir`, opt-in).** Whoever
+      `C_AUTHZ` lets into the service read any file of the user `yuneta` as
+      an attachment. Enforced: the file is opened without blocking and must
+      be a regular file (a FIFO held the yuno), or the WARNING *"attachment
+      is not a regular file, refused"* and the failed queue. Opt-in: with
+      `attachments_dir` the file must be below that directory, after
+      `realpath()`, when the email is SENT. Empty by default: **the hole
+      stays open until a deployment sets it**. `send-email` answers `-1`
+      (*"Attachment refused, email NOT queued"*) for an attachment it cannot
+      take: up to 7.33.0 it queued the email without it, and answered 0.
+      Test: `emailsender/attachments`.
     - **`emailsender`: `auth_requires_tls` (opt-in) keeps the credentials
-      off a transport without TLS, and without it they are said.**
-      `C_SMTP_SESSION` sends `AUTH PLAIN`, the password in base64, over
-      whatever the scheme of the url gives: `tcp://` (or `smtp://`) has no
-      TLS, and STARTTLS is not implemented. With the new attribute
-      `auth_requires_tls` (of `C_EMAILSENDER`, handed to its session) the
-      session sends no credentials over such a transport: one ERROR
-      (*"SMTP credentials NOT sent: the transport has no TLS and
-      auth_requires_tls is set"*) and the session ends as a failure of the
-      handshake (emails wait, no retry spent, the next connection paced).
-      Checked where the credentials are sent, on the `use_ssl` of the
-      connection in hand, not on the text of the url. The default is
-      `false`, as before, because a deployment that relays through a mail
-      server of its own with `tcp://` would stop sending: **the hole stays
-      open until it is set**. Without it there is now one WARNING at each
-      start of the session (*"SMTP credentials sent WITHOUT TLS to another
-      host"*) when the server is not this host (the two ends of the
-      connection have different addresses); a relay on `127.0.0.1` gets
-      none. Test: `emailsender/auth_requires_tls`, new, red before; the
-      other 48 tests of the directory send their credentials over
-      `tcp://127.0.0.1` and log nothing new.
+      off a transport without TLS, and without it they are said.** With the
+      new attribute of `C_EMAILSENDER` no `AUTH PLAIN` goes over `tcp://`
+      (STARTTLS is not implemented): one ERROR, *"SMTP credentials NOT sent:
+      the transport has no TLS and auth_requires_tls is set"*, and the emails
+      wait. Default `false`: **the hole stays open until it is set**. Without
+      it, a server that is not this host gets one WARNING at each start of
+      the session, *"SMTP credentials sent WITHOUT TLS to another host"*.
+      Test: `emailsender/auth_requires_tls`.
     - **`logcenter`: the summary can be bounded (`max_summary_keys`,
       opt-in), and a `Queue` record without `queue_size` restarts
-      nothing.** The records come from any process that reaches the UDP
-      port. (1) The summary took one entry per msgset, msg and detail that
-      the records named, with no bound: a sender of a new `msg` per record
-      grew it until the memory of the yuno ended (with
-      `send_summary_disabled` nothing empties it). With the new attribute
-      `max_summary_keys` the summary takes that many entries between two
-      resets; a record with a new name is counted under `(others)` where
-      its own entry would be, with ONE WARNING (*"Summary full"*) until the
-      counters are reset. Records of the entries it has are counted as
-      always, and every record is still filed. Default 0, no bound, as
-      before: **open until it is set**. (2) Enforced: with
-      `restart_on_alarm`, a record of the msgset `Queue` with no
-      `queue_size` (or one that is no number) counted as 10000, the lowest
-      `queue_restart_limit` the command takes, so with that limit every
-      record of the msgset ran `restart_yuneta_command`: the INFO *"Queue
-      opened: the gate accepts messages"* of any `C_QIOGATE` that starts
-      too. It now restarts nothing, as the docs said (*"when a record
-      carries a `queue_size`"*). Not changed: a record WITH a `queue_size`
-      still restarts the node, from any sender that reaches the port, once
-      per `timeout_restart_yuneta`; the records are not authenticated, so
-      `url` stays on the loopback where `restart_on_alarm` is set. Test:
-      `test_logcenter_summary_bound`, new, red before.
+      nothing.** Any process that reaches the UDP port grew the summary with
+      no bound. With `max_summary_keys` the summary takes that many entries
+      between two resets: a new name is counted under `(others)`, with ONE
+      WARNING (*"Summary full"*). Default 0: **open until it is set**. With
+      `restart_on_alarm`, a `Queue` record with no number in `queue_size`
+      restarted the node (the INFO *"Queue opened: the gate accepts
+      messages"* of any `C_QIOGATE` did it). Now it restarts nothing, and a
+      real `queue_size` is clamped. A record WITH a `queue_size` still
+      restarts the node, from any sender: keep `url` on the loopback where
+      `restart_on_alarm` is set. Test: `test_logcenter_summary_bound`.
     - **`controlcenter`: four more drops of what an agent sends are capped
-      warnings.** An agent in session writes the route and the marks of
-      what it sends, and sends as many frames as it likes. Four drops were
-      one WARNING per frame: an answer for no requester, an answer for a
-      channel that holds another connection now, the answer of a step of a
-      scenario run that is over, and one not from the agent of the step.
-      They are now capped like the other five (`drops_warning_window`: the
-      one that opens a window is said, with `dropped`; the rest are counted
-      and said when the window ends or the control center stops). What is
-      dropped is the same. Not closed: a frame that the kernel refuses
-      before the control center sees it (no `__md_iev__`) is still one
-      WARNING of `C_IEVENT_SRV` each, and the channel of such an agent is
-      not dropped. Tests: cases 4, 5 and 9 of
-      `test_c_controlcenter_scenarios`, red before.
+      warnings** (`drops_warning_window`, as the other five): an answer for
+      no requester, for a channel that holds another connection now, for a
+      step of a scenario run that is over, or not from the agent of the
+      step. Tests: cases 4, 5 and 9 of `test_c_controlcenter_scenarios`.
     - **`controlcenter`: the WARNINGs of agents that are not authenticated
-      are bounded (`max_knock_warnings`, 256 per
-      `knocking_warning_period`).** The listener of the agents takes any
-      self-signed certificate, so anyone who reaches the port knocks. A
-      uuid that knocks again is paced since 7.31.10, but a NEW uuid at each
-      connection was one WARNING *"A node knocking"* each, and a card that
-      is not valid one *"Agent not authenticated: its identity card is not
-      valid"* each, with no bound. Both now share one budget: at most
-      `max_knock_warnings` (new attribute, 256) in a period (600 s when
-      `knocking_warning_period` is 0); the rest are counted, with ONE
-      WARNING when the first is held (*"Too many agents not
-      authenticated"*) and one with the count (`not_said`) when the next
-      period starts. Only the WARNING is held: the knocking table,
-      `list-nodes`, the evictions and the answer to the agent are the
-      same. A batch of more than 256 new boxes in ten minutes gets 256
-      WARNINGs and a count (`list-nodes` holds 256 of them too); `0` takes
-      the bound away. Test: case 25b of `test_c_controlcenter_scenarios`,
-      new, red before.
-    - **`C_AUTHZ`: the iterations of a password hash have a maximum,
-      2000000.** The PBKDF2 of a password runs inside the loop of the yuno,
-      which does nothing else meanwhile, and its rounds were bounded only
-      by `INT_MAX`: `set-user-pwd username=bob password=...
-      hashIterations=2147483647` (an operator with the permission of the
-      command), or a credential written in `treedb_authzs` with that
-      number, made each login attempt of that user hold the yuno for about
-      a quarter of an hour (0.4 s per million rounds of sha512 on a desktop
-      core), and anyone who can try a password for that user can ask for
-      it. Now `create-user`, `update-user` and `set-user-pwd` refuse more
-      than 2000000 (`-1`, *"cannot hash the password of user"*), and a
-      login against a stored credential that holds more is refused, both
-      with the ERROR *"PBKDF2 iterations out of range"* (`iterations`,
-      `max`). 2000000 is above what is recommended for any digest (OWASP:
-      210000 for sha512, 600000 for sha256, 1300000 for sha1; the default
-      is 27500). **A credential stored with more than 2000000 rounds no
-      longer logs in: set its password again.** No peer chooses the
-      number: it comes from the command or from the store. Test:
-      `test_authz_login` (case 18, red before).
-    - **BREAKING for a reader outside group `yuneta`: the global log file
-      of `logcenter` is `0660`, not `0664`.** The log files of each yuno
-      went to `0660` above, and the file of the `logcenter` yuno, which
-      holds the records of EVERY yuno of the node, stayed `0664`
-      (`yuneta_rpermission()`): every account of the machine still read
-      there what it no longer read in the files of the yunos. It is now
-      made with the `rpermission` of the environment without the bits of
-      the other users, and one that is already there is narrowed when
-      logcenter opens it (at its play and at each new file; no bit is ever
-      added). Who sees it: the user and the group of the yuno read as
-      before (the operators of group `yuneta`, a `tail`), and `search` and
-      `tail` of logcenter read its own file; an account that is NOT in
-      group `yuneta` no longer reads it: add it to the group, or give
-      logcenter its own mode, the new attribute `rpermission` (config
-      only, a decimal number): `"global": {"Logcenter.rpermission": 436}`
-      is `0664`. The `logs` directory stays `02775`, and the old files
-      that logcenter does not open again keep their mode (`chmod o-r` them
-      by hand). Test: `test_logcenter_file_mode` (new, UDP port 24330; red
-      before).
-    - **`C_TCP`: a read or an accept that does not start is not left as
-      if it had.** `yev_start_event()` answers `-1` when it submitted
-      nothing (no memory to keep the submission, no buffer to read into),
-      with its ERROR. `C_TCP` checked that of a write and of a connect, and
-      ignored it in five places. A read that did not start, at a
-      connection, after a read, or when the host resumed `rx_paused`: the
-      connection stayed up and never read again, not even its end, and the
-      host held it for ever (a server's channel, a client that never
-      reconnected). The accept of a clisrv of the new method that did not
-      start, at its start or at the end of a connection: the clisrv waited
-      with no accept, and its channel never accepted again. Now a read
-      that does not start drops the connection, with ONE ERROR (*"Cannot
-      start the read: the connection is dropped"*, `disconnect_cause`
-      *"Cannot start the read"*) and the end of any other drop
-      (`EV_DISCONNECTED` when the host was told of the connection; none,
-      and no `EV_CONNECTED`, for the first read of a connection; a client
-      connects again, a clisrv accepts again). An accept that does not
-      start is an accept that failed: its `C_TCP_S` says it (*"Accept
-      failed: not accepting, trying again"*, `errno` 12) and starts it
-      again from 1 s (`EV_ACCEPT_AGAIN` now also starts an accept that was
-      never started). Nothing changes while every start works. It takes a
-      yuno out of memory, or a kernel that takes no submission, to get
-      there: not something a peer does by itself. Tests:
-      `test_c_tcp_start_fails` and `test_c_tcp_start_fails_legacy` (new,
-      ports 24331 and 24332: `yev_start_event()` wrapped to fail on demand,
-      with the new method of `C_TCP_S` and with `child_tree_filter`; red
-      before, and red at its own step with any one of the five left
-      unchecked).
-    - **`C_PROT_MQTT2`: the QoS 0 messages to a subscriber that does not
-      read can be bounded (`max_qos0_unwritten_bytes`, off by default).** A
-      QoS 0 message is not queued by the protocol: it goes at once to the
-      send queue of the client's `C_TCP`, and when the client does not read
-      its socket that queue keeps every message forwarded to it, in memory
-      and with no bound (reproduced: a subscriber of `f/#` that reads
-      nothing, 16 MB published with QoS 0, 12.8 MB held in its transport;
-      the rest was in the socket buffers). Any client allowed to subscribe
-      can do it to a broker, and so does a device that hangs. The limits of
-      this audit do not reach it: `max_queued_messages` bounds the QoS 1
-      and 2 queues, `max_unwritten_bytes` the answers, and `max_tx_queue`
-      of `C_TCP` discards the oldest packet, whatever it is. New attribute
-      `max_qos0_unwritten_bytes` of `C_PROT_MQTT2` (a server): with it, a
-      QoS 0 message for a client whose transport holds that much or more
-      (the bytes that wait, plus about 300 for each packet) is dropped, as
-      mosquitto drops a QoS 0 message past the packets waiting for the
-      socket (`db__ready_for_flight()`). QoS 1 and 2 messages, the answers
-      and every other client are not touched. **What a client sees:** a
-      subscriber that does not read loses the QoS 0 messages past the
-      limit (QoS 0 is at most once); one that reads loses nothing while
-      what waits for it stays under the limit. **What an operator sees:**
-      ONE WARNING (`MSGSET_MQTT`) when the dropping starts, *"Mqtt: the
+      are bounded** (new `max_knock_warnings`, 256 per
+      `knocking_warning_period`, 600 s when that is 0). A new uuid at each
+      connection was one *"A node knocking"* each, with no bound, as was
+      *"Agent not authenticated: its identity card is not valid"*. Past the
+      budget, ONE WARNING *"Too many agents not authenticated"*, and the count
+      (`not_said`) when the next period starts. Only the WARNING is held. `0`
+      takes the bound away. Test: case 25b of `test_c_controlcenter_scenarios`.
+    - **`C_TCP`: a read or an accept that does not start is not left as if
+      it had.** `yev_start_event()` answers `-1` when it submitted nothing,
+      and `C_TCP` ignored it in five places: a connection that never read
+      again, a clisrv with no accept. Now a read that does not start drops
+      the connection with ONE ERROR, *"Cannot start the read: the connection
+      is dropped"*. An accept that does not start is an accept that failed
+      (*"Accept failed: not accepting, trying again"*, `errno` 12), tried
+      again from 1 s. A clisrv of the legacy method whose first read does not
+      start is no longer read after its host destroyed it. Only a yuno out of
+      memory gets there. Tests: `test_c_tcp_start_fails`,
+      `test_c_tcp_start_fails_legacy`.
+    - **`C_PROT_MQTT2`: the QoS 0 messages to a subscriber that does not read
+      can be bounded** (`max_qos0_unwritten_bytes`, off by default). They
+      wait in the send queue of its `C_TCP` with no bound (16 MB published
+      held 12.8 MB). With the new attribute of a server, a QoS 0 message for
+      a client whose transport holds that many bytes or more is dropped, as
+      mosquitto does. Over a transport that is not a `C_TCP` it bounds
+      nothing. ONE WARNING (`MSGSET_MQTT`) when the drops start, *"Mqtt: the
       client does not read, QoS 0 messages to it past
-      max_qos0_unwritten_bytes dropped"* (`client_id`, `peername`,
-      `unwritten_packets`, `unwritten_bytes`), the count in the new
-      statistic `msgs_dropped_qos0` of the connection, and ONE INFO with
-      the count at the first QoS 0 message sent with the send queue empty
-      again (*"Mqtt: the client reads again, QoS 0 messages no longer
-      dropped"*) or at the close; a client whose queue moves around the
-      limit is said once, not at each turn.
-      **Opt-in, by the rule of this audit for a new limit: the default is 0,
-      no limit, and until a broker sets it the hole stays open.** It has an
-      attribute of its own, in bytes, and not `max_queued_messages`,
-      because the `C_TCP` writes one packet per turn of the loop: a
-      subscriber that reads holds for a moment all that was published in
-      one turn, and a small count would drop a burst for a client that
-      reads. Set it well above that (megabytes). With no limit a client
-      that reads costs nothing more; with one, a comparison per QoS 0
-      message. Test: `c_mqtt/qos0_not_read`, new (port 18152; red before:
-      12.8 MB held).
-    - **An ack of a peer that names no record of the queue no longer makes
-      timeranger2 log a critical.** What the entry of `C_QIOGATE` above left
-      open (its *"What stays"*): for an ack whose rowid is not in the queue
-      the gate asks the queue whether it was acked before
-      (`trq_check_pending_rowid()`), and the rowid and the time of the ack
-      went as they came to `tranger2_read_user_flag()`, for which a row that
-      cannot be read, or has another time, is a damaged store. So each ack
-      made up was a critical with a stack: *"Cannot read record metadata,
-      short read"* for a rowid past the last one, *"__t__ not match,
-      topic_idx.md corrupted"* for the rowid of a message acked before with
-      another time -- which any peer can write, it is given both with every
-      message. Now the queue answers them itself: a rowid that is 0 or past
-      the last of the queue is not asked to the disk, and the row of the
-      rowid is read with its own time, which must be the one given.
-      `trq_check_pending_rowid()` answers -1 for both with no log (its
-      header always said *"-1 if rowid not exists"*; it answered 1), and
-      the gate counts the ack in its WARNING *"Ack of a peer refused: it
-      names no message of the queue"*, at most one a minute. An ack of a
-      message acked before is still nothing. The criticals of
-      `tranger2_read_user_flag()` and `tranger2_set_user_flag()` are as they
-      were, for the rows the yuno itself names. To know: that question is
-      now a list of one row (an open and a close of an iterator) instead of
-      a `pread()`; it is asked only for an ack of a message the gate does
-      not hold. Test: `test_c_qiogate_alert` (eight forged acks, the two
-      criticals expected no more; red before).
+      max_qos0_unwritten_bytes dropped"*, the count in the new statistic
+      `msgs_dropped_qos0`, and ONE INFO when it reads again. **Default 0: the
+      hole stays open until a broker sets it.** Use megabytes: a small value
+      drops a burst for a client that reads. Test: `c_mqtt/qos0_not_read`.
+    - **A CSV export of a treedb table writes no formula** (gobj-ui 7.33.2,
+      `C_YUI_TREEDB_TOPIC_WITH_FORM`, and gui_treedb 1.5.5, the cards of
+      `C_TRANGER_VIEW`). A spreadsheet reads a cell that starts with `=`,
+      `+`, `-` or `@` as a formula, and other people write the values of a
+      node or a record. Such a text, or one that starts with a tab, a carriage
+      return or a line feed, gets a single quote in front (the rule of OWASP),
+      in the cells and in the titles. A text that is a plain number, and a
+      number, are left as they are. New in gobj-ui: `yui_csv_downloader`
+      (`src/yui_csv.js`).
+    - **gui_agent 1.6.1, gui_treedb 1.5.5: what a node answers is text.** The
+      header of a column of the answer of a command (gui_agent), and the keys
+      and the snap names of a record of a tranger card (gui_treedb), went into
+      the page as HTML: a node, or a yuno behind its agent, put a form or a
+      link in the page of the operator. They are now Text nodes. Deployed.
+- **A yuno started with a hard limit of open files above `fs.nr_open`
+  lowers it to `fs.nr_open`.** Linux refuses every `setrlimit()` of open
+  files to such a process, and the agents run with `LimitNOFILE=infinity`,
+  the limit of systemd (2147483584). So the agent, its yunos and the shells
+  of its consoles were not able to change it (*"cannot modify limit:
+  Operation not permitted"*, *"setrlimit() FAILED: the soft limit of open
+  files stays"*). `C_YUNO` now lowers the hard limit (and the soft one when
+  it is above too) with ONE INFO, *"Hard limit of open files above
+  fs.nr_open: lowered to it"*. **Restart the agents of a node, one at a
+  time,** for them, their yunos and the shells of the consoles to take it.
+  New in `helpers.h`: `cap_open_files_limit_to_nr_open()`. Tests:
+  `c_yuno_open_files_limit/test1`, `test2`.
+- **A tranger holds no more than half of the open-files limit in
+  descriptors.** It kept two descriptors of each file it wrote or read
+  until the topic was closed: a topic of 9,000 keys took 18,001 under a
+  limit of 20,000, logged *"TOO MANY OPEN FILES"* at each pass, and other
+  opens failed (an `accept()`, a `rowid` create). Now each tranger counts
+  the descriptors it keeps, and at half of the soft limit, never fewer than
+  128, closes all of them but the two of the file in hand. The next append
+  or read opens a closed file again. After a count it opens an eighth of the
+  ceiling before it counts again, so it can pass the ceiling by that eighth
+  for a moment. The
+  ceiling is per tranger: a yuno with several can hold half of its limit in
+  each (a table of the library keeps the state of 8, and more count more
+  often). A follower never counts or closes the two descriptors of each
+  file that an `rt_disk` feed checked as the life of a key. Below the
+  ceiling nothing changes, and the cost is the same (`perf_timeranger2`:
+  40,641 M instructions before, 40,477 M after). See [the descriptors a
+  tranger keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
+  Test: `test_fd_cache_limit`.
+- **`C_TCP_S`: an accept that fails no longer closes the port of a running
+  yuno.** With `child_tree_filter` (the agent, auth_bff, emailsender) an
+  accept that failed by itself (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`)
+  closed the port with no log and no retry. Now the server stays in
+  `ST_IDLE`, says ONE ERROR, *"Accept failed: not accepting, trying
+  again"*, starts the accept again from 1 s up to each 60 s, and says one
+  INFO, *"Accepting again after a failed accept"*, at the next connection.
+  `listening` reads false in between. A first start that fails is the same.
+  `exitOnError` is not asked. Test: `test_c_tcp_s_accept_fails`.
+- **`C_TCP_S`, new method: a clisrv whose accept fails accepts again.**
+  Without `child_tree_filter` each channel holds its own accept, and one that
+  failed was never started again: a channel lost for each connection that
+  came while no file was free. The clisrv now tells its server, which says
+  the same ERROR and INFO and starts the waiting accepts again. The three new
+  events (`EV_ACCEPT_FAILED`, `EV_ACCEPT_AGAIN`, `EV_ACCEPT_RECOVERED`) go
+  between a clisrv and its server, never published. Test:
+  `test_c_tcp_clisrv_accept_fails`.
+- **`C_PROT_MQTT2`: a client that is dropped closes its connection when its
+  DISCONNECT is written,** as MQTT says ([MQTT-3.14.4-2]). It waited
+  `timeout_close` (3 s) for the server, and the C broker waited for the
+  client, with the WARNINGs *"Client did not close after its DISCONNECT,
+  closed by the server"* and *"Timeout waiting mqtt disconnected"*. Now
+  `EV_ON_CLOSE` comes 3 s sooner and no WARNING is said. Test:
+  `c_mqtt/client_drop`.
+- **`C_MQTT_BROKER`: a session whose delayed will was published expires.**
+  `will__clear()` set the time of the disconnect to 0, "not known": an MQTT
+  5 persistent session with a Will Delay never expired, and kept its queue
+  with no end. Now it expires its Session Expiry after its close. No change
+  of the schema. Test: `c_mqtt/session_paths`.
+- **`C_MQTT_BROKER`: a session that was connected when the broker died is
+  closed at its next start, and a connected session has no time of
+  close.** A connected session kept the time of its PREVIOUS close. A
+  take-over found it expired (session present 0, subscriptions and queue
+  deleted), and after a death of the broker an MQTT 5 session connected
+  longer than its Session Expiry was deleted at the first tick. Now a
+  CONNECT writes the time 0. At its start the broker closes each session
+  with time 0, as of that moment. One that ends with its connection ends
+  (its will published). Any other publishes its will and counts its Session
+  Expiry from the start. ONE INFO, *"Sessions with no time of close
+  (connected when the broker died): closed now"* (`kept`, `ended`). **From
+  now on each relaunch after a SIGKILL publishes the wills of the clients
+  that were connected.** **First upgrade of a broker that runs 7.33.0:** stop
+  it in order (`kill-yuno`) before `deactivate-snap` or `upgrade-yunos`,
+  which kill with SIGKILL. After a SIGKILL its old times stay, and an MQTT 5
+  session with a finite Session Expiry connected longer than it is deleted
+  at the first tick, as up to 7.33.0. The sessions that a broker up to
+  7.33.0 left with time 0 (after a delayed will) expire their Session
+  Expiry after the first start. No change of the schema. Test:
+  `c_mqtt/broker_restart`.
+- **`C_TRANGER`, new attribute `watch_rt_disks`: a master store that nobody
+  follows from outside can hold no inotify instance** (opt-in). A master
+  holds one inotify instance per open topic, counted per user
+  (`fs.inotify.max_user_instances`, 4096 with the package), and a broker
+  keeps two queue topics open per session: about 2,000 sessions with queues
+  spent the limit for every yuno of the node (CRITICAL *"inotify_init1()
+  FAILED"*). With `watch_rt_disks` false (default true) a master starts
+  with no watcher: a reader of ANOTHER process gets what is on disk at its
+  open, and nothing after. For the broker: `"global":
+  {"tranger_queues.watch_rt_disks": false}`. **Until a broker is configured
+  so, it holds two instances per session with queues.** Test:
+  `c_mqtt/queue_watchers`.
+- **The mbedTLS backend takes all the encrypted data of a call, whatever its
+  size.** It dropped what passed a buffer of 32 KB (*"encrypted_buffer full,
+  dropping data"*), and the connection closed: a `C_TCP` with an
+  `rx_buffer_size` above 32 KB lost its connection at its first big read.
+  The data now goes to the engine in pieces. OpenSSL is not touched. Test:
+  `ytls/test_tls_payloads`, which now compares each byte received (its
+  comparison compared none before).
+- **`search` and `tail` of logcenter say when the log file cannot be read:**
+  `-1` with `logcenter^name: Cannot open log file '<path>': <cause>`, and the
+  ERROR *"Cannot open log file"*. They answered 0 and an empty list. With no
+  log file the comment is `No log file`. Test: `test_logcenter_search_tail`.
+- **`kw_duplicate()` copies a string as it is.** The twin of a text with a
+  NUL inside ended at the NUL, and a text or a key that is not UTF-8 was
+  left out with nothing said. A string and a key are now copied with their
+  bytes, as `json_deep_copy()` does, also in `kw_filter_private()` and
+  `kw_filter_metadata()`: 24% fewer instructions. Test: `test_kw1`.
+- **Performance: a page of `nodes` of `C_NODE` builds only the views of its
+  page,** not of every node matched (`list_nodes_views()`): a page of 50 of
+  2,000 nodes takes 101 us instead of 1,756 us. Test:
+  `test_c_node_paged_nodes`.
+- **Performance: reading the records of a file asks its size once, not at
+  every record.** The size is kept with its descriptor, and asked again when
+  a record ends past it. The read phase of `perf_timeranger2` makes 136
+  `fstat()` instead of 140,014.
+- **Performance: `C_QIOGATE` sends the message it has just queued without
+  reading it back from the disk.** It sends a copy of the top level of the
+  json it saved, so the live lists of the topic of the queue, which hold
+  that json, are not touched. A message queued, sent and acked costs 22%
+  fewer instructions. The frame does not change. Test:
+  `test_c_qiogate_send`.
+- **Performance: a SUBSCRIBE of `C_MQTT_BROKER` no longer copies every
+  retained message.** The index is walked in place, and only the messages
+  that can match go on (`retain_topic_may_match()`): one filter over 10,000
+  retained messages takes 0.57 ms instead of 27 ms. Test:
+  `test_mqtt_retained`.
+- **Performance: rewriting the flags of a record no longer asks for its
+  file by path** (`tranger2_set_user_flag()` and the others, the ack of
+  each message of a queue): three system calls instead of five. An md2 file
+  removed from outside while it is open is no longer answered *"Record
+  metadata file not found"*: the flag goes to the open file. The *"lseek()
+  failed"* of the read is gone.
+- **Performance: a create in a `rowid` topic of a treedb no longer walks
+  every key of the topic.** N creates in a topic of N nodes visited N*N/2
+  keys. The last id is kept in the open topic (`rowid_mark`), and the keys
+  are read again only when their count moved or after an id that a caller
+  chose: 3,000 creates take 76% fewer instructions. The ids do not change.
+  Test: `test_tr_treedb_rowid`.
+- **Performance: an accept of `C_TCP_S` with `child_tree_filter` no longer
+  matches the filter on every busy channel.** It asks first whether the
+  `C_TCP` runs: an accept of a server of 300 channels runs 94,300
+  instructions instead of 557,000.
+- **Performance: the mbedTLS backend no longer zeroes 128 KB to move a
+  message.** The output buffer starts at 4 KB and grows, and a read gbuffer
+  is made only when something is left: `perf_c_tcps` over mbedTLS makes
+  23,290 round trips a second instead of 19,870. An idle session holds 36 KB
+  instead of 96 KB. Test: `ytls/test_tls_payloads` (its two checks of the
+  memory asked are red before).
+- **Performance: a filter is matched without copying its keys and its
+  texts** (`kw_match_simple()`, `cmp_two_simple_json()`): a filter of three
+  keys takes 98 ns instead of 234 ns. Test: `test_kw1`.
+- **Performance: the base64 decoder reads the value of a char in a table,**
+  not with `strchr()`: the base64 of a binary of 46 MB (an `install-binary`)
+  takes 143 ms instead of 688 ms. It skips the whitespace of the "C" locale.
+  Test: `test_helpers`.
+- **Performance: arming a `C_TIMER` costs the same whatever the number of
+  timers armed in the yuno.** A protocol arms and disarms one per frame, and
+  `gobj_subscribe_event()` and `gobj_unsubscribe_event()` walked the list of
+  the yuno, one entry per armed timer. They now look in the shorter list,
+  from both ends: one arm and disarm runs 19,000 instructions with 1 to
+  10,000 timers armed (1,730,812 with 10,000 before). Test:
+  `c_subscriptions/test4`.
+- **Performance: an attribute is read with one lookup,** the hsdata first,
+  and the tables of the gclasses only for a name it does not hold:
+  `perf_mqtt` runs 2.8% fewer instructions. Test: `test_attr_types`.
+- **Performance: `C_PROT_MQTT2` arms its payload timer only for a packet
+  that does not come whole:** `perf_mqtt` makes 25% more round trips a
+  second (53,200 to 66,700). A packet cut in several reads is timed as
+  before. Test: `c_mqtt/session_paths`.
+- **Performance: the broker opens the queues of a session that ends with
+  its connection at its first outgoing QoS 1 or 2 message, or incoming QoS
+  2, not at its CONNECT.** A CONNECT, SUBSCRIBE and DISCONNECT of a clean
+  session that uses QoS 0 takes 1.45 ms instead of 8.5 ms, with 4 `fsync`
+  fewer. Any other session opens them at its CONNECT. **An operator sees**
+  no `<client id>-IN` or `-OUT` topic for such a session until it uses QoS 1
+  or QoS 2. Test: `c_mqtt/session_paths`.
+- **Performance: the 1 second timer of `C_MQTT_BROKER` builds a view only
+  of the nodes it has to act on** (`list_due_nodes()`): a tick with 2,000
+  retained messages and 50 sessions runs 0.52 million instructions instead
+  of 18 million.
+- **Performance: the end of a session removes its subscriptions by its
+  filters,** not by a walk of every subscription of the broker: 7,900
+  instructions with 5,000 filters, where it took 200,000. It costs about
+  100 bytes per subscription. Test: `c_mqtt/broker_session_subs`.
+- **Performance: the fan-out of a PUBLISH reads the message once and copies
+  no subscription:** a PUBLISH to 20 subscribers runs 19.6% fewer
+  instructions.
+- **Performance: `C_GSS_UDP_S`, the receiver of logcenter, takes a datagram
+  by runs, not byte by byte:** a datagram of 600 bytes takes 10,700
+  instructions instead of 66,800. Test: `test_c_udp_s_rx`.
+- **Performance: `search` and `tail` of logcenter parse only the records
+  they can answer:** on a log of 200 MB a search takes 159 ms instead of 903
+  ms, and `tail` 12 ms instead of 73 ms. The answers do not change. `search`
+  still reads the whole file without `maxcount`. Test:
+  `test_logcenter_search_tail`.
+- **Performance: a publication to a remote subscriber copies only the top
+  level of its routing:** `perf_ievent` runs 3.4% fewer instructions. Test:
+  `test_c_ievent_srv_peer_subs`.
+- **`kernel/js/gobj-js` 7.33.0: `gobj_find_event_type()` compares before it
+  lowers.** `C_IEVENT_CLI` asks it twice for each frame it receives: with 800
+  event types, a call takes 4.3 us instead of 16.1 us. The answer is the same.
+- **`kernel/js/gobj-ui` 7.33.2: a burst of treedb events reconciles the graph
+  once.** `C_G6_NODES_TREE` made a reconcile for each event, and
+  `C_YUI_TREEDB_GRAPH` read both nodes again for each link: 100 records
+  created in a treedb of 3,000 froze the tab 23.6 s, now 1.8 s. New:
+  `EV_APPEND_DATA` of `C_YUI_UPLOT`, rows added to a chart. `yui_tint()`
+  answers nothing for `black`, `dark` and `white`: the chip of those is the
+  neutral one. 7.33.1 was not published, and its entries are in 7.33.2.
+- **gui_agent 1.6.1, gui_treedb 1.5.5: readings, live cards and bundles cost
+  less.** A reading of the Monitor paints what it changes (with 40 yunos a
+  period takes 7.0 ms instead of 41.3 ms), a Live card writes the records of
+  one turn together, and the bundle is three chunks (`vendor`, `yuneta`,
+  `index`): after a release of the app alone a browser downloads 131 kB of
+  gui_agent instead of 1,352 kB.
+- **Tests: a failed check of `testing.c` fails the process whatever the sum
+  of its main says.** The mains returned `result<0? -1 : 0` over the sum of
+  their checks, and the +1 of a bug canceled a failed check. `testing.c`
+  counts every failed `test_json()`, `test_json_file()` and `test_list()`,
+  and the mains end with `return test_exit_code(result)`. New in
+  `testing.h`: `test_exit_code()`, `test_failures()` and
+  `discard_expected_results()` (the logs of a setup, with no verdict).
+  `scripts/harden_test_mains.py` changed 365 mains, and the suite runs it as
+  `helpers/test_mains_verdict`: a main in the old form is a red test. A test
+  of a project gets the new verdict when its main ends the same way.
+- **Tests: `test_tr_treedb_files` checks the logs of eight teardowns
+  again.** An ERROR or a WARNING of those closes fails the test.
+- **Tests: `c_mqtt/will_acl` and eight new tests of `c_mqtt` fail when they
+  stop before their end.** `empty_property`, `truncated_utf8`, `retained`,
+  `queue_watchers`, `session_paths`, `queue_limits`, `publish_oversize`,
+  `retained_limit` and `will_acl` log *"TEST: stopped before its end"* when
+  the yuno stops before their last check. The auto kill of `will_acl` (10 s,
+  before its guard of 15 s) is now 30 s.
+- **Tests: `c_tcps/test9` passes in a build with mbedTLS alone.** It expects
+  the error of the TLS backend it runs on.
+- **Benchmarks: `perf_c_timer`, `perf_qiogate`, `perf_mqtt_churn`, and three
+  new cases** (`create_rowid` of `perf_tr_treedb`, `keys` of
+  `perf_timeranger2`, `list_filter_text` of `perf_tr_treedb_read`). ctest
+  runs them small and `RUN_SERIAL`. No release has a study of them yet.
 
 ## v7.33.0 (2026-12-03)
 

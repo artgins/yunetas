@@ -157,7 +157,7 @@ services, and handles WebSocket upgrade.
 | `max_subscription_size` | `integer` | Bytes, as compact json, of the `__config__`, of the `__filter__`, of the `__global__` and of the routing back (`__md_iev__`) of a peer's subscription, each one (default `16384`, `0` no limit). |
 | `max_pre_session_frame` | `integer` | Bytes of a frame received before the session (default `65536`, `0` no limit). See below. |
 | `max_frame_values` | `integer` | Json values of a frame of the peer, counted in its text before it is parsed (default `1000000`, `0` no limit). A frame with more is not parsed and the channel is closed. See *What a frame may cost*. |
-| `allowed_origins` | `list` | The origins (`https://app.example.com`: scheme, host and port, exact) whose websocket may open a session with the `access_token` cookie of its upgrade, for a card with no `jwt`. Default `[]`: the `allowed_origins` of the yuno, and with both empty the gate's own host name. See *The Origin of a cookie*. |
+| `allowed_origins` | `list` | The origins (`https://app.example.com`: scheme, host and port, exact) whose websocket can open a session with the `access_token` cookie of its upgrade, for a card with no `jwt`. Default `[]`: the `allowed_origins` of the yuno, and with both empty the gate's own host name. See *The Origin of a cookie*. |
 | `peer_cert` | `dict` | The certificate the client presented to the TLS of its transport (C_TCP's `peer_cert`: `subject`, `cn`, `spki_sha256`, `verified`, ...), `{}` if none (7.30.10+). It goes in the `EV_ON_OPEN` the gate publishes too, for a service that binds an identity to it: the controlcenter pins each node to its agent's key. |
 
 ### Lifecycle of a channel
@@ -278,7 +278,7 @@ a service and cannot reset them:
 
 A refused request is answered (`EV_MT_STATS_ANSWER`) with `"result": -403`
 and the comment *"`<service>`: No permission to read stats"* (or *"... to
-reset stats"*), with no data; nothing is reset. It is a WARNING (*"No
+reset stats"*), with no data. Nothing is reset. It is a WARNING (*"No
 permission to read stats"* / *"No permission to reset stats"*,
 `MSGSET_AUTH`, with the `service`, the `permission` it lacks and the
 `username`), at most one per channel and 10 s, with the count of the ones
@@ -481,14 +481,15 @@ costs, each one an allocation:
 | a record of 75 fields, per value | 26 | 160 |
 
 So a frame of 15 MB of lists of `{}` took 1.16 GB of the yuno, and the 200 MB
-of a max block would ask for 15 GB. Before the session a frame is limited in
-bytes (`max_pre_session_frame`); up to 7.33.0 a frame of a session was parsed
-whole, and any peer with a session, whatever its role, could end the yuno
-with one frame.
+of a max block ask for 15 GB. Before the session a frame is limited in
+bytes (`max_pre_session_frame`). Up to 7.33.0 a frame of a session was parsed
+whole, and any peer with a session, whatever its role, was able to end the
+yuno with one frame.
 
 The gate counts the json values of the text of each frame before it parses
 it: dicts, lists, strings, numbers, `true`, `false` and `null` (the key of a
-dict is not a value; a comma, a bracket or a brace inside a string is text).
+dict is not a value, and a comma, a bracket or a brace inside a string is
+text).
 A frame with more than `max_frame_values` is not parsed, and the channel is
 closed: *"Frame with more json values than max_frame_values, channel
 closed"*, a warning with `peername`, `username`, `size` (the bytes of the
@@ -518,8 +519,13 @@ service, so a `global` key does not reach it:
 }
 ```
 
-To bound the BYTES of a frame of a gate, set `max_payload_size` in the `kw`
-of its `C_WEBSOCKET`; it must stay above the largest upload the gate takes.
+To bound the BYTES of one websocket frame of a gate, set `max_payload_size`
+in the `kw` of its `C_WEBSOCKET`. It must stay above the largest upload the
+gate takes. A message that the peer sends in fragments is not bounded by
+`max_payload_size`, which bounds each fragment: the whole message is bounded
+by the max block of the yuno (16 MB by default, 200 MB in the agent and the
+control center). A message that grows past it is refused and its connection
+is closed (see [`C_WEBSOCKET`](#gclass-c-websocket)).
 
 ### What the gate stamps
 
@@ -708,10 +714,10 @@ The refusal comes before the operator of the request is read
 (`verify_operator`): no assertion is verified for a request that will not
 run. What is not a request stays as it was: the answers to what the client
 asked, and the events the server publishes or sends to a public event of a
-service. Do not set it on the link to the yuno's agent (the agent could not
-run `command-yuno` nor `stats-yuno` on it), nor on the agent's link to its
-control center. The attribute is new after 7.33.0; up to then no link could
-refuse. **It is off by default: a link is closed only where its config says
+service. Do not set it on the link to the yuno's agent (the agent cannot
+run `command-yuno` nor `stats-yuno` on it then), nor on the agent's link to
+its control center. The attribute is new after 7.33.0. Up to then no link
+refused. **It is off by default: a link is closed only where its config says
 so.**
 
 `tests/c/c_ievent_cli_server_requests`.
@@ -951,7 +957,7 @@ log  {"event": "EV_MT_COMMAND", "kw": {"__command__": "set-user-pwd username=bob
 | Empty `src_service` | *"Identity card refused, without yuno service"* |
 | `dst_service` is no service of this yuno | *"Identity card refused, dst_service NOT FOUND in this yuno"*, with `dst_service` |
 | `jwt` present and not a string | *"Identity card refused, its jwt is not a string"* |
-| No `jwt`, an `access_token` cookie in the upgrade, and an `Origin` that is not allowed | *"Identity card refused: the Origin of the upgrade is not allowed to use the session cookie"* (`Auth`), with `origin`, `host` and `allowed_origins`. Answered with a negative `EV_IDENTITY_CARD_ACK`; the channel is dropped at `timeout_idgot` |
+| No `jwt`, an `access_token` cookie in the upgrade, and an `Origin` that is not allowed | *"Identity card refused: the Origin of the upgrade is not allowed to use the session cookie"* (`Auth`), with `origin`, `host` and `allowed_origins`. Answered with a negative `EV_IDENTITY_CARD_ACK`. The channel is dropped at `timeout_idgot` |
 | A card after a refused one, on the same connection | *"Identity card after a refused one, channel closed"*, once per connection. Not authenticated, no ACK |
 | Any event but the card or `EV_GOODBYE` | *"Event before the identity card, channel closed"*, with `event` |
 | A frame bigger than `max_pre_session_frame` | *"Frame before the identity card too big, channel closed"*, with `size` and `max`. The frame is not parsed, and its bytes are not dumped (unparsed they cannot be masked, and a card carries a jwt) |
@@ -1000,7 +1006,7 @@ same origin, so the gate takes it only when the `Origin` of the upgrade is
 allowed. With no list, the `Origin` must be the gate's own host: `https://`
 and the host name of the `Host` header, at any port, or `http://` and it on
 a connection that is not TLS. The port is not compared, so a page of another
-port of that host name can use the cookie; a list pins scheme, host and
+port of that host name can use the cookie. A list pins scheme, host and
 port. An SPA on another host name, a gate behind a proxy that does not pass
 the `Host` on, or the dev server (`http://localhost:5173`) with a `wss://`
 gate needs the list. A gate is not a service, so a `global` key does not

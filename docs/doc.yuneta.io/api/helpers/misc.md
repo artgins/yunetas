@@ -188,15 +188,15 @@ int cap_open_files_limit_to_nr_open(
 | Key | Type | Description |
 |---|---|---|
 | `gobj` | `hgobj` | The gobj of the error logs, or `0`. |
-| `hard_was` | `unsigned long long *` | Gets the hard limit found. May be `NULL`. |
-| `nr_open` | `unsigned long long *` | Gets `fs.nr_open`. May be `NULL`. |
+| `hard_was` | `unsigned long long *` | Gets the hard limit found. Can be `NULL`. |
+| `nr_open` | `unsigned long long *` | Gets `fs.nr_open`. Can be `NULL`. |
 
 **Returns**
 
 `1` if the hard limit was lowered, `0` if it was not above `fs.nr_open` (and
 always out of Linux), `-1` if the limit or `/proc/sys/fs/nr_open` cannot be
 read or the limit cannot be set (an ERROR is logged). `hard_was` and
-`nr_open` are `0` when they could not be read.
+`nr_open` are `0` when they cannot be read.
 
 **Notes**
 

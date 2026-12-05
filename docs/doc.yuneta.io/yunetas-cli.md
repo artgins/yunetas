@@ -425,7 +425,7 @@ yunetas upgrade-yunos --node prod --tunnel
 
 The target is `host` or `user@host` (a `Host` of your `ssh_config` works). One
 that starts with `-`, or has a blank or a control character, is refused, at
-`register-node` and each time the tunnel opens (since CLI 1.1.1; before, `ssh`
+`register-node` and each time the tunnel opens (since CLI 1.1.1. Before, `ssh`
 read such a target as an option). The forward names `127.0.0.1` as its bind
 address, so `GatewayPorts` of your `ssh_config` cannot open it to the network.
 
@@ -435,7 +435,7 @@ loopback of the node to a TCP port of your machine, with no credential on it.
 While a command runs:
 
 - any local account of your machine can connect to that port (it shows in
-  `ps`) and command the agent of the node as `yuneta`;
+  `ps`) and command the agent of the node as `yuneta`.
 - the port is chosen and released before `ssh` binds it, so another local
   account can bind it first and receive the configs and binaries the CLI
   sends.

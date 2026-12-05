@@ -553,7 +553,7 @@ peer itself gets. Its `__local__` and any other key are dropped (since
 forged or stripped the event of every later subscriber). The peer does not
 choose how the framework treats its subscription. Of `__config__`,
 `C_IEVENT_SRV` keeps only `__first_shot__`, which the publisher reads, and only as a flag (a
-boolean or an integer; up to 7.33.0 it was kept with any value, unmeasured). `__hard_subscription__`,
+boolean or an integer. Up to 7.33.0 it was kept with any value, unmeasured). `__hard_subscription__`,
 `__own_event__` and `__rename_event_name__` are removed, with a warning
 (since 7.25.5). The subscriptions belong to the session: when the channel
 closes, `C_IEVENT_SRV` removes all of them with force. The channel is static,

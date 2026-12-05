@@ -576,7 +576,7 @@ not a console (`__yuno__`, `agent`), logs one WARNING (*"console not found"*,
 `install-binary` and `update-binary` run the uploaded binary once, as
 `<binary> --print-role`, to read its role and version. The agent waits for
 that answer and does nothing else meanwhile, so the binary has
-`timeout_print_role` milliseconds to give it (default 10000; 0 is no limit,
+`timeout_print_role` milliseconds to give it (default 10000, 0 is no limit,
 as up to 7.33.0, when a binary that did not end held the agent for as long
 as it ran). Over it the binary is killed with everything it started (its
 process group), the command answers `-1`, and the log says why:

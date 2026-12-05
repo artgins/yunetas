@@ -109,7 +109,7 @@ if(gbuf) {
 (run_command_timeout)=
 ## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.33.0/kernel/c/root-linux/src/run_command.c#L431)
 
-[`run_command()`](#run_command) for a command that may not end: the command
+[`run_command()`](#run_command) for a command that can hang: the command
 has `timeout_ms` to end its output **and** to exit. When it has not, it is
 killed and nothing of its output is returned.
 

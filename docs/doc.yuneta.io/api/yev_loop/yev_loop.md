@@ -492,7 +492,8 @@ On failure `errno` is the errno of the `socket()`, `bind()` or `listen()` that
 failed, or `0` when it failed elsewhere (the url, the resolution). `EADDRINUSE`,
 the address taken, is logged as a WARNING with no stack and every other
 failure as an ERROR: whether a taken address is an error is the caller's to
-say ([`C_TCP_S`](#gclass-c-tcp-s) tries again for `listen_retry_msec`). Up to
+say ([`C_TCP_S`](#gclass-c-tcp-s) tries again for `listen_retry_msec`, and
+[`C_UDP_S`](#gclass-c-udp-s) with `exitOnError` for its `listen_retry_msec`, 5 s by default). Up to
 7.27.3 `errno` was sometimes the one of the log written on the way out.
 
 The options of the socket: a TCP listener gets `SO_REUSEADDR`, and
@@ -503,9 +504,12 @@ socket bound gets the datagrams. `SO_REUSEPORT` is checked against the uid,
 so only a socket of the same user binds beside the listener: a yuno launched
 again at once, while the socket of the dead one is still there (its io_uring
 ring holds it some milliseconds after the process is gone). Up to 7.33.0 a
-UDP listener had `SO_REUSEADDR`, and a local account could take the
+UDP listener had `SO_REUSEADDR`, and a local account was able to take the
 datagrams of `udp://127.0.0.1:1992` (logcenter) and of every
-[`C_UDP_S`](#gclass-c-udp-s).
+[`C_UDP_S`](#gclass-c-udp-s). The kernel does not bind a socket of 7.33.0
+and one of now side by side: a yuno of the new release that is launched
+while the socket of the old one is still there gets `EADDRINUSE`, and
+`C_UDP_S` waits for it (see *A listen that fails* of `C_UDP_S`).
 
 ```C
 yev_event_h yev_server = yev_create_accept_event(

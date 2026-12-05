@@ -204,7 +204,7 @@ int trq_check_pending_rowid(
 
 Returns `-1` if the queue has no record with that `rowid` and that `__t__`, `1` if the message is pending, and `0` if it is not pending.
 
-The pair can come from outside: `C_QIOGATE` asks with the rowid and the time of
+A peer can give the pair: `C_QIOGATE` asks with the rowid and the time of
 the ack of a peer, when it holds no message with that rowid. So `-1` is an
 answer, given with no log, and the caller says what it means there. A rowid
 past the last of the queue is not asked to the disk, and the row of the rowid

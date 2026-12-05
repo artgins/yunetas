@@ -193,6 +193,7 @@ PRIVATE int build_store(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -295,6 +296,7 @@ PRIVATE int test_append_check_cannot_run(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -388,6 +390,7 @@ PRIVATE int test_open_check_cannot_run(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -484,6 +487,7 @@ PRIVATE int test_candidate_larger_than_max_block(void)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }
@@ -571,6 +575,7 @@ PRIVATE int build_padded_store(int rows, size_t big)
         if(tranger) {
             tranger2_shutdown(tranger);
         }
+        // The exit of a setup that failed: the test is red already
         discard_expected_results();
         return -1;
     }

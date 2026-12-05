@@ -91,7 +91,7 @@ ycommand --url wss://host:1993 --jwt "$JWT" -c 'stats'
 
 **A credential given as an argument is public on the machine.** The command
 line of a process is readable by every local user (`ps`,
-`/proc/<pid>/cmdline`); its environment only by its owner
+`/proc/<pid>/cmdline`). Its environment only by its owner
 (`/proc/<pid>/environ`). So prefer `--jwt-env`: `ycommand` reads the token
 from the variable named, takes the variable out of its own environment at
 once (it is not left in `environ`, nor inherited by the editor), and stops
@@ -215,9 +215,9 @@ client does, and tells its host nothing until one opens.
 - **History dedup** — consecutive and prior occurrences of the same command are
   removed from history (bash `HISTCONTROL=erasedups` style).
 - **The history is the operator's alone, and keeps no secret that has a
-  name** — `~/.yuneta/history2.txt` is written `0600` (after 7.33.0; an older
-  file is set so at the next command; before, the mode of the umask, `0644`),
-  never through a link left under its name. A line is saved with the value of
+  name** — `~/.yuneta/history2.txt` is written `0600` (after 7.33.0: an older
+  file is set so at the next command. Before, it had the mode of the umask,
+  `0644`), never through a link left under its name. A line is saved with the value of
   every parameter whose name is a secret's masked, by the same rules as the
   logs ([`mask_secrets_inline()`](#mask_secrets_inline)): a JWT and a
   `Bearer x` too.
@@ -258,10 +258,10 @@ client does, and tells its host nothing until one opens.
   `EV_TTY_CLOSE`) are taken only for the name you asked, and only after you
   asked (after 7.33.0): any other is ignored, with one WARNING *"event of a
   console this ycommand did not open, ignored"* (`-l 1` shows it). Before,
-  any agent or control center you were connected to could write raw bytes on
-  your terminal, or take your keyboard, by sending them unasked. The output
-  of the console you DID open is trusted as the node is: do not open a
-  console on a node you would not give a terminal to.
+  any agent or control center you were connected to was able to write raw
+  bytes on your terminal, or take your keyboard, by sending them unasked.
+  The output of the console you DID open is trusted as the node is: open a
+  console only on a node that you trust with a terminal.
 - **Safe local config filenames (since 7.6.0)** — when a `view-config` /
   `read-json` / `read-file` / `edit-config` answer is saved under
   `~/.yuneta/configs/`, the peer-supplied record name/id is sanitized first:
@@ -348,7 +348,7 @@ client does, and tells its host nothing until one opens.
 - **What a peer answers is never a piece of your line** — `$$(file)` (or
   `^^(file)`) on a line is replaced by the base64 of that LOCAL file, a
   quote, a space and a `;` are syntax, and two things write on your line
-  text that comes from the peer: `edit-config`, which after the editor
+  text that the peer gives: `edit-config`, which after the editor
   leaves the line that installs what you edited, and the TAB completion,
   which writes the names of the commands and parameters the peer listed.
   Both take from the peer only ONE token.

@@ -127,12 +127,13 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 ```
 
 **As a server** (`iamServer` true), **the queues of a new session that ends
-with its connection are opened at its first QoS 1 or 2 message**, in either
-direction, not at its CONNECT: in MQTT 5 a session with Session Expiry
+with its connection are opened at its first outgoing QoS 1 or 2 message, or
+incoming QoS 2**, not at its CONNECT: in MQTT 5 a session with Session Expiry
 Interval 0 that the broker does not resume (CONNACK with session present 0),
-in MQTT 3.1.1 a clean session. Until then the store holds no topic of the
-client, and nothing can wait for it. Any other session opens them at its
-CONNECT, where what waited for it is sent:
+in MQTT 3.1.1 a clean session. An incoming QoS 1 opens nothing: it is
+acknowledged at once and queued nowhere. Until then the store holds no topic
+of the client, and nothing can wait for it. Any other session opens them at
+its CONNECT, where what waited for it is sent:
 
 ```
 A  CONNECT a (3.1.1, clean session)                          no a-IN, no a-OUT in the store
@@ -241,7 +242,7 @@ any other, a will with Will Delay 60         the will is published 60 s after th
 INFO "Sessions with no time of close (connected when the broker died): closed now"  {"kept": 3, "ended": 1}
 ```
 
-A server may publish the wills at its restart (§3.1.2.5: *"In the case of a
+MQTT lets a server publish the wills at its restart (§3.1.2.5: *"In the case of a
 Server shutdown or failure, the Server MAY defer publication of Will Messages
 until a subsequent restart"*). A will published at the start goes to the
 queues of the persistent sessions that subscribe its topic with QoS 1 or 2,
@@ -250,7 +251,7 @@ and to the retained store when it is retained: no client is connected yet.
 Up to 7.33.0 the record of a connected session kept the time of its previous
 close, or of its creation. After a death of the broker a session connected
 for longer than its Session Expiry Interval was deleted at the first tick,
-with what it had queued; a will with no delay was not published; a session
+with what it had queued. A will with no delay was not published. A session
 that ends with its connection stayed in the store. And with the broker
 alive, a second connection of a client id whose first one was still open
 and older than its Session Expiry Interval (a take-over) found the session
@@ -309,7 +310,7 @@ Up to 7.33.0 the two attributes were declared and not applied. A client
 message is never queued by the protocol: it goes at once to the send queue
 of the client's `C_TCP`. A client that does not read its socket makes that
 queue keep every QoS 0 message forwarded to it, in memory (measured: a
-subscriber that reads nothing, 16 MB published, 12.8 MB held; the rest was
+subscriber that reads nothing, 16 MB published, 12.8 MB held, and the rest
 in the socket buffers). With the limit, a QoS 0 message that arrives when
 the transport holds that much or more is dropped for that client: what
 waits counts every packet for it (`cur_tx_bytes` of the `C_TCP`, plus about
@@ -336,7 +337,7 @@ slow client whose queue moves around the limit is said once.
 
 The `C_TCP` writes one packet per turn of the loop, so a subscriber that
 reads holds for a moment all that was published to it in one turn: a limit
-of a few packets would drop a burst for a client that reads. Megabytes are
+of a few packets drops a burst for a client that reads. Megabytes are
 the unit. The transport is asked only when what was handed to it since its
 queue was last empty passes the limit: a client that reads costs a
 comparison. `max_tx_queue` of `C_TCP` is not this bound: it discards the
@@ -440,7 +441,7 @@ of the gate's channel:
 | `max_packet_size` | `0` | A packet larger than this is refused when its header arrives, before its bytes are kept, and the client is disconnected: an MQTT 5 one gets DISCONNECT `0x95` Packet too large. The size is the WHOLE packet, as MQTT 5 counts the Maximum Packet Size: the fixed header byte, the Remaining Length field and the rest (with `50`, a PUBLISH of 51 bytes is refused). Up to 7.31.1 the Remaining Length alone was compared, so 2 to 5 bytes more got in, and the DISCONNECT was `0x82`. Without it a packet is kept whole (up to 256 MB) before `message_size_limit` is checked. A CONNECT, which comes before the peer is authenticated, is refused over 64 KB whatever this says (or over this, when smaller). Up to 7.31.1, the bound was 1000 bytes, which refused an MQTT 5 CONNECT with properties or a token as its password. It also bounds how many filters one (UN)SUBSCRIBE carries to the upper level (see below). |
 | `max_qos` | `2` | `0` or `1`: a PUBLISH of a higher QoS disconnects the client. MQTT 5 clients are told it in the CONNACK (Maximum QoS). Up to 7.30.26 that property was not sent, and each CONNECT logged an ERROR. |
 | `timeout_close` | `3000` | Milliseconds a connection the server closes waits: in MQTT 5, after its DISCONNECT, for the client to close, and in MQTT 3.1.1, for its answers to be written. Then the transport is dropped, with a WARNING *"Timeout waiting mqtt disconnected"*. A transport whose write in flight the peer does not take waits `timeout_stop_tx` of `C_TCP` (10 s) more, and aborts with its own WARNING (see below). |
-| `max_qos0_unwritten_bytes` | `0` | Server: memory that may wait in the send queue of a client's transport before the QoS 0 messages to it are dropped (`0`: no limit, a subscriber that does not read makes the transport keep them all). See [a subscriber that does not read](#mqtt-qos0-not-read). |
+| `max_qos0_unwritten_bytes` | `0` | Server: memory that can wait in the send queue of a client's transport before the QoS 0 messages to it are dropped (`0`: no limit, a subscriber that does not read makes the transport keep them all). See [a subscriber that does not read](#mqtt-qos0-not-read). |
 | `max_unwritten_bytes` | `100000` | Memory that the protocol's answers (PINGRESP, PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK...) can hold in the send queue of the transport before the reading of the peer is paused. Each answer counts its size plus about 300 bytes of buffer. A peer that reads is slowed to what it takes, however much it pipelines. A peer that takes nothing of what waits for it during `timeout_close` is dropped, with one WARNING (see below). The messages a broker forwards to a subscriber do not count. `0`: no limit. |
 
 The two subscription limits count the filters of the CONNECTION. In a
@@ -965,7 +966,7 @@ subscription, and got nothing [MQTT-3.2.2-2].
 
 **The retained messages the broker keeps can be bounded** (they are not by
 default). A retained message lives until an empty payload deletes it, or its
-Message Expiry Interval ends it, and any client that may publish chooses how
+Message Expiry Interval ends it, and any client that can publish chooses how
 many there are. Each retained topic costs the broker about 6 KB of memory and
 12 KB of disk, plus its payload (4/3 of it, in memory and on disk), two open
 files, about 4 µs of the broker's 1 s timer and about 60 ns of each filter of
@@ -974,12 +975,12 @@ disk and 20,000 open files. Two attributes of the broker bound them:
 
 | Attribute | Default | Purpose |
 |-----------|---------|---------|
-| `max_retained_messages` | `0` | Retained messages (topics) the broker keeps; `0` no limit. With that many kept, a retained PUBLISH to a topic that holds none is not kept. A topic that holds one is always replaced, and always deleted by an empty payload. |
-| `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps; `0` no limit. A larger one is not kept, and the message the topic held, if any, stays. |
+| `max_retained_messages` | `0` | Retained messages (topics) the broker keeps. `0` no limit. With that many kept, a retained PUBLISH to a topic that holds none is not kept. A topic that holds one is always replaced, and always deleted by an empty payload. |
+| `max_retained_payload` | `0` | Largest payload, in bytes, of a retained message the broker keeps. `0` no limit. A larger one is not kept, and the message the topic held, if any, stays. |
 
 A message that is not kept is still a message: the broker delivers it to the
 subscribers it has, and its QoS flow ends as usual (PUBACK, or PUBREC and
-PUBCOMP). The publisher is not told; a client that subscribes later does not
+PUBCOMP). The publisher is not told. A client that subscribes later does not
 get it. The same holds for a retained will. The broker says it with one
 WARNING every 10 s, *"Mqtt: retained message not kept, past the limit of the
 broker"*, with `limit` (the attribute that refused it), `client_id`,
@@ -1004,7 +1005,7 @@ Set it in the `kw` of the `C_MQTT_BROKER` service:
 ```
 
 With 50,000 topics kept, a retained PUBLISH to `dev/50001/state` reaches its
-subscribers and is not kept; one to `dev/7/state`, which holds a retained
+subscribers and is not kept. One to `dev/7/state`, which holds a retained
 message, replaces it. On a running broker:
 
 ```bash

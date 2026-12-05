@@ -28,8 +28,8 @@ Each UDP datagram from the `to_udp` handler is:
 ```
 
 `logcenter` computes the trailing CRC and tracks the sequence (a mismatch or
-a gap is only logged under the `debug` trace; the record is filed all the
-same), strips both, then files the message. If the message body is JSON
+a gap is only logged under the `debug` trace, and the record is filed all
+the same), strips both, then files the message. If the message body is JSON
 (`{...}`) it is also folded into the summary tree.
 
 The priority is one character, `'0'` to `'9'` (`LOG_EMERG` to `LOG_MONITOR`),
@@ -57,7 +57,7 @@ process that reaches the UDP port sends as many as it wants):
 | under 17 bytes (priority, sequence and crc), an empty frame included | *"Log record too short, not written"* | counted in no stat, written to no log |
 | first byte not `'0'`..`'9'` | *"Log record with an invalid priority, not written"* | the same, and its body is not parsed |
 | priority of the summary, body starts with `{` and is not json | *"Log record is not json, not in the summary"* | written and counted by its priority, left out of the summary |
-| `msgset`, `msg`, `path`, `attr`, `event` or `queue_size` of another type than its own | *"Log record with a field of the wrong type"* | written and counted by its priority; in the summary without that field, out of it when the field is `msgset` or `msg` |
+| `msgset`, `msg`, `path`, `attr`, `event` or `queue_size` of another type than its own | *"Log record with a field of the wrong type"* | written and counted by its priority. In the summary without that field, out of it when the field is `msgset` or `msg` |
 
 Only the records of the summary are parsed: alert, critical, error, warning
 and info. The others (debug, audit, monitor, emergency, notice) are written
@@ -152,7 +152,7 @@ The file holds the records of every yuno of the node (peers, users,
 commands, the kw of the events a yuno traces), so it is made for the user
 and the group of the yuno: mode `0660`, as the log files of each yuno. A
 file that is already there with a wider mode is narrowed when logcenter
-opens it (at its play, and at each new file); no bit is ever added. Up to
+opens it (at its play, and at each new file). No bit is ever added. Up to
 7.33.0 it was `0664`: every account of the machine read it.
 
 An account that is not in group `yuneta` and reads the file (a log shipper
@@ -184,7 +184,7 @@ affected: logcenter reads its own file.
 
 `search` and `tail` read the log file (`log_filename`). When it cannot be
 read they answer `result` -1 and the cause in `comment`, and log an ERROR
-(*"Cannot open log file"*, with `path` and `serrno`); with no log file at all
+(*"Cannot open log file"*, with `path` and `serrno`). With no log file at all
 (`log_filename` empty) the comment is *"No log file"*. Up to 7.33.0 they
 answered `result` 0 and an empty list, the same as a search that matches
 nothing:
@@ -231,16 +231,15 @@ The summary report (from `display-summary` / `send-summary`) looks like:
 ### The bound of the summary
 
 The summary has one entry per `msgset`, per `msg` and per detail of a msg
-(the `path`, `attr` or `event` of three known messages). The names come in
-the records, and the records come from any process that reaches the UDP
-port. With no bound, a sender that puts a new `msg` in each record makes the
+(the `path`, `attr` or `event` of three known messages). The records give
+the names, and any process that reaches the UDP port sends records. With no bound, a sender that puts a new `msg` in each record makes the
 summary grow until the memory of the yuno ends. The summary is emptied when
 it is sent by e-mail or with `reset-counters`, so with
 `send_summary_disabled` it grows until a restart.
 
 `max_summary_keys` bounds it. When the summary holds that many entries, a
-record with a new msgset, msg or detail is counted under `(others)` in the
-place where its own entry would be, and logcenter logs one WARNING (*"Summary
+record with a new msgset, msg or detail is counted under `(others)`, in
+place of an entry of its own, and logcenter logs one WARNING (*"Summary
 full: the records of a new msgset, msg or detail are counted under
 (others)"*) until the counters are reset. The records of the entries that
 the summary already has are counted as always, and every record is still

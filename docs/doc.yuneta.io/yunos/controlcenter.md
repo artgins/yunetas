@@ -1186,8 +1186,8 @@ yuno stats for a web client that is gone, dropped (the agent's watch expires)  d
 Each capped warning (this one, the PTY of a client that is gone, PTY output
 routed to nobody, agent events sent by a web client, an answer routed to no
 requester or to a channel that holds another connection now, and the answer
-of a step of a scenario run that is over or that does not come from the agent
-of the step: up to 7.33.0 these last four were one WARNING per frame, and an
+of a step of a scenario run that is over or that is not from the agent of the
+step: up to 7.33.0 these last four were one WARNING per frame, and an
 agent in session sends as many frames as it likes) says what it counted when
 it speaks next. So the count left since the last one is said when its window
 ends, or when the control center stops, with `when`:

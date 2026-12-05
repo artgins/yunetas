@@ -85,8 +85,10 @@ take-over starts empty. The broker sends `"delete_session": true` when it does
 not keep the session. Without it, the topics stay for the new connection.
 
 A server opens the queues of a new session that ends with its connection
-(MQTT 5: Session Expiry 0; MQTT 3.1.1: clean session) at its first QoS 1 or 2
-message, not at its CONNECT. Any other session opens them at its CONNECT.
+(MQTT 5: Session Expiry 0; MQTT 3.1.1: clean session) at its first outgoing
+QoS 1 or 2 message, or incoming QoS 2, not at its CONNECT. An incoming QoS 1 is
+acknowledged at once and opens nothing. Any other session opens them at its
+CONNECT.
 
 The close of a server connection deletes its queue topics only when its
 session ends with it. In MQTT 5, that is Session Expiry 0 at the close (a
