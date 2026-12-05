@@ -34,6 +34,7 @@
  ****************************************************************************/
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <time.h>
 #include <sys/resource.h>
@@ -317,9 +318,22 @@ int main(int argc, char *argv[])
      */
     struct rlimit rl;
     BOOL lowered = FALSE;
+    /*
+     *  With a hard limit above fs.nr_open Linux refuses every setrlimit()
+     *  (EPERM), this one too, and the check below was then not made: the
+     *  hard limit comes down to fs.nr_open first, as a yuno does at start.
+     */
+    if(cap_open_files_limit_to_nr_open(0, NULL, NULL) < 0) {
+        printf("ERROR --> the hard limit of open files cannot be lowered to fs.nr_open\n");
+        return -1;
+    }
     if(getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_max > 512) {
         rl.rlim_cur = 512;
-        lowered = (setrlimit(RLIMIT_NOFILE, &rl) == 0)? TRUE : FALSE;
+        if(setrlimit(RLIMIT_NOFILE, &rl) != 0) {
+            printf("ERROR --> setrlimit(RLIMIT_NOFILE, soft 512) failed: %s\n", strerror(errno));
+            return -1;
+        }
+        lowered = TRUE;
     }
 
     int result = yuneta_entry_point(
