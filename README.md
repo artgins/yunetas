@@ -108,6 +108,16 @@ A release that changes a lot of code ships a performance report. The report
 has charts of what the release does on one machine, and of the release before,
 measured the same way. It gives every loss with its reason.
 
+- 7.34.0 (against 7.33.0): the security and performance audit of 7.33.0.
+  MQTT QoS 0 round trips are 21% faster and inter-yuno events 9% faster, with
+  26% and 7% fewer instructions. timeranger2 reads 10% to 13% more records
+  per second. A timer armed among 10,000 takes 13 to 97 times less time, and
+  a message through `C_QIOGATE` 24% to 29% less. 54 of the 81 figures are
+  inside their noise. Six are 1% to 4% slower, and the study ran each one
+  against the commits of the cycle. None of them is the price of a fix.
+  [Report](performance/reports/7.34.0.html) (the file) ·
+  [rendered view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.html) ·
+  [raw figures](performance/reports/7.34.0.json)
 - 7.32.0 (against 7.31.1, the last release with a study, with 7.31.2 to
   7.31.29 inside it): a regex that a peer sends to a store has a time bound,
   the filters of `list-agents` are bounded PCRE2 patterns, `help` is linear,
