@@ -102,6 +102,40 @@ in `<queue>.bak` (see [`tranger2_backup_topic()`](#tranger2_backup_topic)).
 A queue that failed to open its topic again after a failed backup takes it
 again as soon as it can be opened (see [`trq_check_backup()`](#trq_check_backup)).
 
+(mqtt-broker-queue-watchers)=
+**Each session with queues holds two inotify instances, unless
+`watch_rt_disks` is off.** The queues of a session are two topics of the
+queues' tranger (`<client id>-IN`, `<client id>-OUT`), and a master tranger
+watches `disks/` of every topic it opens, for the realtime readers of other
+processes: one inotify instance each. A topic stays open, with its instance,
+until it is deleted (the end of the session) or the broker stops: also while
+the session has no connection. The instances are counted per user
+(`fs.inotify.max_user_instances`, 4096 with the package): about 2,000
+sessions with queues (persistent ones, and the ones that used QoS 1 or 2)
+spend them for every yuno of the node, and each new watcher fails with the
+CRITICAL *"inotify_init1() FAILED"*. Measured with 20 persistent sessions:
+
+| | inotify instances of the broker |
+|---|---|
+| before the clients | 18 |
+| 20 sessions, as up to 7.33.0 (and by default) | 58 |
+| 20 sessions, `watch_rt_disks` false | 18 |
+
+A broker of many such sessions turns the watch off, in its config:
+
+```json
+"global": {
+    "tranger_queues.watch_rt_disks": false
+}
+```
+
+What is lost is the live view of a queue from another process:
+`tr2list --follow` on a queue topic lists what the queue holds and then
+shows nothing more. The broker's own commands (`list-queues`) read the
+store in its own process and are not affected. **It is off only where it is
+configured**: by default the broker watches, as up to 7.33.0. See
+[`watch_rt_disks`](#c-tranger-watch-rt-disks) of `C_TRANGER`.
+
 (mqtt-broker-treedb-user)=
 **The broker opens its treedb as C code.** At its start (`mt_start`) the broker creates its own `C_TREEDB` service,
 `treedbs`, in `open_database()`, and sends it `open-treedb`

@@ -11,7 +11,7 @@
  *          subscriptions of a session that ends. See c_session_paths.c.
  *
  *          Embedded C_AUTHZ + C_MQTT_BROKER, an input gate on port 18143
- *          (timeout_payload 1 s), and four raw MQTT clients (C_TCP of the
+ *          (timeout_payload 1 s), and five raw MQTT clients (C_TCP of the
  *          driver) that write the packets by hand. The yuno ticks every
  *          0.1 s (timeout_periodic): the timers of the test, and the one
  *          of the payload, are C_TIMERs, as precise as that tick.
@@ -127,7 +127,7 @@ PRIVATE char variable_config[]= "\
                 }                                                   \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [1, 4],                                \n\
+                '__range__': [1, 5],                                \n\
                 '__vars__': {                                       \n\
                 },                                                  \n\
                 '__content__': {                                    \n\

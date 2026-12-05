@@ -99,7 +99,7 @@ command-yuno id=<id> service=treedbs command=save-schema treedb_name=treedb_x
 ```
 
 (timeranger2-fd-cache)=
-**The descriptors a master keeps open** have a ceiling (after 7.33.0). A
+**The descriptors a tranger keeps open** have a ceiling (after 7.33.0). A
 tranger keeps the descriptors of the files it writes and reads, two a key
 (its `.md2` and its `.json`), so that the next append or read of the key
 opens nothing. They were kept until the topic was closed: a topic of N keys
@@ -112,15 +112,41 @@ master counts the keys with descriptors kept, in all its topics, once every
 64 keys that enter, and at a quarter of the soft limit of open files
 (`RLIMIT_NOFILE`; never fewer than 64 keys) it closes them all. A closed
 file is opened again by its next append or read, so what the tranger answers
-does not change; below the ceiling nothing changes at all. A follower (a
-tranger that is not the master) keeps its descriptors as before: its
-`rt_disk` feeds check the life of a key against them.
+does not change; below the ceiling nothing changes at all.
+
+The ceiling counts KEYS, not files, and a key is counted when it enters the
+cache: a key read across many files (a topic with a file per day, read over
+its history) holds two descriptors per file and is counted once. Such a
+topic can still run out (measured on a master with a limit of 1024: 10 keys
+of 300 files each, a keyless list, 5 times *"TOO MANY OPEN FILES 3"*); the
+reaction to it is the one above, and no record is lost. The ceiling is also
+per tranger, and a yuno can have several.
+
+A follower (a tranger that is not the master) has the same ceiling for the
+descriptors it opened by path: the load of a list, a page of an iterator.
+The ones an `rt_disk` feed reads a key through are more than a cache. The
+feed checked them to be the files of the life of the key (the `.md2` is the
+file its link names), and the next records of the key are read through
+them whatever `keys/<key>/` is by then. Those are neither counted nor
+closed. So a follower holds, on top of the ceiling, three descriptors for
+each key written while a feed of the key is open (its `.md2`, its `.json`
+and the key's directory in `disks/<rt_id>/`), one more for each other feed
+of the key, and two more for each new file of the key: that part still
+grows with the keys, and a follower of very many live keys needs a limit of
+open files to match (a yuno takes its hard limit at start; the watcher warns
+at half of it, *"Directories watched through descriptors: half of the
+open-files limit"*).
 
 ```bash
 # a yuno whose treedb has a topic of 9000 nodes, soft limit of 20000 open files
 ls /proc/$(pgrep -x <yuno>)/fd | wc -l
 # up to 7.33.0: 18000 and more, and *"TOO MANY OPEN FILES 2"* in its log
-# now: never more than about 10000 (5000 keys, two files each)
+# now: about 10000 at most (5000 keys, two files each: one file per key)
+
+# a follower of that topic (a replica that loads the 9000 nodes), same limit
+ls /proc/$(pgrep -x <replica>)/fd | wc -l
+# up to 7.33.0: 18000 and more; now: about 10000, plus 3 for each node
+# written since its feed opened
 ```
 
 ## Filesystem watcher

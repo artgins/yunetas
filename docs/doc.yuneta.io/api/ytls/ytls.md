@@ -217,6 +217,26 @@ if(ret < -1000) {
 
 The decrypted data is provided through the `on_clear_data_cb` callback.
 
+`gbuf` can be of any size: all of it is taken, on both backends. The mbedTLS
+backend passes it to its engine in pieces of 32 KB at most, so the memory of a
+session does not grow with the size of the call. Up to 7.33.0 that backend
+kept 32 KB of a call and dropped the rest with an ERROR (*"encrypted_buffer
+full, dropping data"*), and the session broke at the next record: a `C_TCP`
+with an `rx_buffer_size` above 32 KB lost the connection at its first full
+read.
+
+```C
+/*
+ *  A transport that reads up to 64 KB at a time
+ */
+gbuffer_t *gbuf = gbuffer_create(64*1024, 64*1024);
+ssize_t n = read(fd, gbuffer_cur_wr_pointer(gbuf), 64*1024);
+if(n > 0) {
+    gbuffer_set_wr(gbuf, n);
+    ret = ytls_decrypt_data(ytls, sskt, gbuf);  // gbuf is consumed, whole
+}
+```
+
 ---
 
 (ytls_do_handshake)=

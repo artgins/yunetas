@@ -203,6 +203,20 @@ does not). C code of the yuno is not bounded, nor a one-shot open-list
 (return_data), which leaves nothing open. 0, the default, is no limit, as
 every release up to 7.33.0: a deployment sets it.
 
+A master watches the `disks/` directory of EACH topic it opens, to feed the
+realtime readers of other processes (rt_by_disk followers: a replica yuno,
+`tr2list --follow`): one inotify instance per open topic, of the yuno's user
+(fs.inotify.max_user_instances for ALL its processes), held until the topic
+is closed. A store of many topics that nobody follows from outside can spend
+them all: the queues of an MQTT broker are two topics per session. The
+attribute watch_rt_disks, false, opens a master's tranger with no loop
+(tranger2_startup() with yev_loop 0): no topic is watched, no instance is
+held, and a follower of another process gets the records that are on disk
+at its open and none after, with no error on either side. The lists,
+iterators and feeds of THIS yuno, its commands included, are fed from memory
+and do not change. True, the default, is as every release up to 7.33.0. A
+tranger that is not asked as master ignores it (its own feeds need the loop).
+
 
  *          Copyright (c) 2020 Niyamaka.
  *          Copyright (c) 2024-2026, ArtGins.
@@ -702,6 +716,7 @@ SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
+SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
 SDATA (DTP_INTEGER,     "max_owner_handles",SDF_RD,             "0",              "Maximum handles (live lists, iterators and realtime feeds, counted together) ONE owner holds open at a time through the commands of a peer (a kw with __username__), 0 no limit (the default). The owner is the channel the command came by and its user, as for a handle refused to another session. An open-list (live), open-iterator or open-rt past it is refused: the owner closes a handle first. C code of the yuno is not bounded"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "user data"),
@@ -824,10 +839,18 @@ PRIVATE void mt_create(hgobj gobj)
         "master", gobj_read_bool_attr(gobj, "master")
     );
 
+    /*
+     *  A master with no loop watches no disks/ (see watch_rt_disks above)
+     */
+    yev_loop_h yev_loop = yuno_event_loop();
+    if(gobj_read_bool_attr(gobj, "master") && !gobj_read_bool_attr(gobj, "watch_rt_disks")) {
+        yev_loop = 0;
+    }
+
     priv->tranger = tranger2_startup(
         gobj,
         jn_tranger, // owned
-        yuno_event_loop()
+        yev_loop
     );
     gobj_write_pointer_attr(gobj, "tranger", priv->tranger);
 

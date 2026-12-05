@@ -41,6 +41,11 @@
  *          The cut records are in the file and are not json: no command
  *          answers them, and `tail 3` goes back over the twenty of them.
  *
+ *          Then it removes the log file and asks again: `search` and
+ *          `tail` must answer result -1 and a comment that starts with
+ *          the yuno and names the file. Up to 7.33.0 they answered
+ *          result 0 and an empty list, as if no record matched.
+ *
  *          The test pins what the commands answer: it is green before and
  *          after the change that made them parse only the records they
  *          can answer (7.33.0).
@@ -52,6 +57,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <errno.h>
+#include <limits.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -88,6 +94,13 @@ PRIVATE BOOL check_answer(
     const char *text,
     const char *count,
     const char *expected
+);
+PRIVATE BOOL remove_log_file(hgobj gobj);
+PRIVATE BOOL check_failure(
+    hgobj gobj,
+    const char *command,
+    const char *text,
+    const char *text_in_comment
 );
 
 /***************************************************************************
@@ -356,6 +369,74 @@ PRIVATE BOOL check_answer(
     return TRUE;
 }
 
+/***************************************************************************
+ *  Remove the log file of logcenter
+ ***************************************************************************/
+PRIVATE BOOL remove_log_file(hgobj gobj)
+{
+    if(unlink(LOG_FILE) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "TEST: unlink() FAILED",
+            "path",         "%s", LOG_FILE,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Run a command of logcenter that must fail: result -1, no data, and a
+ *  comment that starts with the yuno and has `text_in_comment`
+ ***************************************************************************/
+PRIVATE BOOL check_failure(
+    hgobj gobj,
+    const char *command,
+    const char *text,
+    const char *text_in_comment
+)
+{
+    char prefix[NAME_MAX];
+    json_t *kw_command = json_object();
+    if(text) {
+        json_object_set_new(kw_command, "text", json_string(text));
+    }
+
+    json_t *jn_response = gobj_command(
+        gobj_find_service("logcenter", TRUE),
+        command,
+        kw_command,
+        gobj
+    );
+    json_int_t result = kw_get_int(gobj, jn_response, "result", 0, 0);
+    const char *comment = kw_get_str(gobj, jn_response, "comment", "", 0);
+    json_t *jn_data = json_object_get(jn_response, "data");
+    snprintf(prefix, sizeof(prefix), "%s: ", gobj_yuno_role_plus_name());
+
+    BOOL ok = TRUE;
+    if(result != -1 || !json_is_null(jn_data) ||
+            strncmp(comment, prefix, strlen(prefix))!=0 ||
+            !strstr(comment, text_in_comment)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: a command of logcenter did not answer its failure",
+            "command",      "%s", command,
+            "result",       "%d", (int)result,
+            "comment",      "%s", comment,
+            "data_items",   "%d", (int)json_array_size(jn_data),
+            NULL
+        );
+        ok = FALSE;
+    }
+    JSON_DECREF(jn_response)
+    return ok;
+}
+
 
 
 
@@ -480,6 +561,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             "zq-gamma eight|zq-alpha nine");
         wrong += !check_answer(gobj, "tail", NULL, "3",
             "zq-gamma seven|zq-gamma eight|zq-alpha nine");
+
+        /*
+         *  With no file to read, the commands say so. The file is removed
+         *  before each one: the ERROR the first one logs goes to this same
+         *  log file, and the handler makes it again.
+         */
+        wrong += !remove_log_file(gobj);
+        wrong += !check_failure(gobj, "search", "zq-alpha", LOG_FILE);
+        wrong += !remove_log_file(gobj);
+        wrong += !check_failure(gobj, "tail", NULL, LOG_FILE);
 
         if(!wrong) {
             gobj_log_info(gobj, 0,

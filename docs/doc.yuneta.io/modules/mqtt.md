@@ -186,6 +186,28 @@ with the socket open never had its will published, and a normal DISCONNECT did
 not discard the will of the session, which was published at the close all
 the same.
 
+**A session ends its Session Expiry Interval after its connection closed,
+with a will or without one.** The interval is counted from the close of the
+network connection (MQTT 5 §3.1.2.11.2), and a delayed will is published at
+its Will Delay Interval or at the end of the session, whichever comes first
+(§3.1.3.2.2). The broker keeps the time of the close in the session
+(`will_delay_time`) and counts both from it, once a second:
+
+```text
+A  CONNECT x (MQTT 5, Session Expiry 3600, will on w/x, Will Delay 60), and its connection breaks
+   60 s later    the will on w/x is published; the session stays, with its subscriptions and its queues
+   3600 s later  INFO "Session expired": the session, its subscriptions and its queues are deleted
+A  CONNECT x (Clean Start 0) after that                       CONNACK 0, session present 0
+```
+
+Up to 7.33.0 publishing the delayed will erased the time of the close with
+the will, and such a session never expired: it kept its subscriptions, every
+QoS 1 and 2 message of them went to its queue on disk for ever, and a
+CONNECT of the client years later found the session (session present 1). A
+session left that way by an older broker has no time of the close: it stays
+until its client connects again or its node is deleted from the `sessions`
+topic of the broker's treedb.
+
 **An outgoing PUBLISH over the Maximum Packet Size the client announced** is
 not sent [MQTT-3.1.2-25] and leaves the queue. The first one of a connection
 is said with a WARNING *"Dropping too large outgoing PUBLISH"* (`client_id`,

@@ -3796,7 +3796,13 @@ PRIVATE int will__clear(hgobj gobj, json_t *session)
     json_object_set_new(session, "will_delay_interval", json_integer(0));
     json_object_set_new(session, "will_expiry_interval", json_integer(0));
     json_object_set_new(session, "will_properties", json_object());
-    json_object_set_new(session, "will_delay_time", json_integer(0));
+    /*
+     *  `will_delay_time` stays: it is the time of the disconnect, and the
+     *  Session Expiry Interval is counted from it too (session_is_due(),
+     *  and the CONNECT that resumes the session). Up to 7.33.0 it was
+     *  zeroed here, and a session whose delayed will had been published
+     *  never expired
+     */
 
     /*
      *  Update session in database to persist cleared will data

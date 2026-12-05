@@ -55,12 +55,27 @@
   it a file closed is a file to open again: with 9,000 keys under 20,000
   files a second load of the whole topic takes 14 us a key instead of 7 to
   9, and a round of appends the same as before (11.5 against 11.3 us; CPU
-  time of one run each). A follower keeps its descriptors as before (its
-  rt_disk feeds check the life of a key against them). See
+  time of one run each). A follower: see the next entry. See
   [the descriptors a master keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
   Tests: `test_fd_cache_limit`, new (red before: EMFILE under a limit of
   512 files); `test_tr_msg2` expected the 100 *"TOO MANY OPEN FILES 2"* of
   its 1,000 keys under 2,000 files, and now expects no log.
+- **A follower tranger no longer keeps two descriptors of every key it
+  loaded.** A follower (a tranger that is not the master) was left out of
+  the ceiling above: it kept the read descriptors of every file it read,
+  and with a soft limit of 2,048 open files the load of a topic of 5,000
+  keys logged *"TOO MANY OPEN FILES 3"* four times. Each of them closed
+  every read descriptor of the topic, also the ones an `rt_disk` feed reads
+  its keys through (the files of the life of a key, checked against its
+  link). Now a follower has the master's ceiling for the descriptors it
+  opened by path (a load, a page): the same 5,000 keys hold 658 of them
+  and log nothing. The descriptors a feed checked to be the life of a key
+  are neither counted nor closed, so what a feed is handed does not change;
+  they, and the descriptor of each key directory a feed watches, still
+  grow with the keys written while the feed is open (three a key, one more
+  for each other feed and for each new file of the key). Below the ceiling
+  nothing changes. Test: `test_fd_cache_limit`, its phases 5 to 7 (red
+  before: EMFILE, and the descriptors of the feed's keys closed).
 - **Tests: a failed check of `testing.c` fails the process whatever the sum
   of its main says.** The mains
   ended with `return result<0? -1 : 0` over an int that every check was
@@ -394,6 +409,25 @@
   expires, when, in what order and what it logs do not change. Tests:
   `c_mqtt/session_paths` (a delayed will, a retained message and a session
   that expire; green before and after).
+- **`C_MQTT_BROKER`: a session whose delayed will was published expires.**
+  A persistent session of MQTT 5 with a finite Session Expiry Interval and a
+  will with a Will Delay Interval never expired once its will had been
+  published. The broker counts both intervals from the time of the
+  disconnect, kept in the session (`will_delay_time`), and `will__clear()`,
+  called after the will is sent, set it to 0 with the fields of the will:
+  from then on the 1 second timer skipped the session (a time of 0 is "not
+  known"), and so did the check of a CONNECT that resumes it. The session
+  kept its subscriptions, every QoS 1 and 2 message of them was written to
+  its queue on disk with no end, and a client that came back long after its
+  Session Expiry got session present 1. A will with no delay, a session
+  with no will and a normal DISCONNECT were not affected (the time is
+  written again after them). Now the time of the disconnect stays when the
+  will is cleared: the session expires its Session Expiry Interval after
+  the close of its connection, as MQTT 5 says (3.1.2.11.2, 3.1.3.2.2). No
+  change of the schema. A session left without that time by an older broker
+  stays as it was, until its client connects or it is deleted. Tests:
+  `c_mqtt/session_paths` (`pp_e`; red before: *"the session that expired
+  after its delayed will is in the store"*).
 - **Performance: the end of a session removes its subscriptions by its
   filters, not by a walk of every subscription of the broker.**
   `sub__remove_client()` (the close of a session that ends with its
@@ -487,6 +521,62 @@
   alternated rounds, spread 8%). Nothing a peer sees changes, and the
   routing a subscription keeps is left as it was. Test:
   `test_c_ievent_srv_peer_subs` (a new check, green before and after).
+- **`C_TRANGER`, new attribute `watch_rt_disks`: a master's store that
+  nobody follows from outside can hold no inotify instance** (opt-in:
+  nothing changes until it is set). A master tranger watches `disks/` of
+  EACH topic it opens, to feed the realtime readers of other processes (a
+  replica, `tr2list --follow`): one inotify instance and one descriptor per
+  open topic, until the topic is closed, and the instances are counted per
+  user (`fs.inotify.max_user_instances`, 4096 with the package). The queues
+  of `C_MQTT_BROKER` are two topics per session, open from the first use of
+  the session until its end, with or without a connection: measured, 18
+  instances with no client and 58 with 20 persistent sessions (34 against
+  18 with 8), so about 2,000 sessions with queues spent the limit for every
+  yuno of the node, and each new watcher failed with the CRITICAL
+  *"inotify_init1() FAILED"*. With `watch_rt_disks` false (default true, as
+  up to 7.33.0) a tranger asked as master is started with no loop: no topic
+  is watched and no instance is held (18 with 20 sessions). The lists,
+  iterators and feeds of the yuno itself do not change; a reader of ANOTHER
+  process gets what is on disk at its open and nothing after, with no
+  error. For the broker: `"global": {"tranger_queues.watch_rt_disks":
+  false}`. **Until a broker is configured so, it holds two instances per
+  session with queues, as before.** Tests: `c_mqtt/queue_watchers` (new,
+  port 18150; red before).
+- **Security:**
+    - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
+      browser side of a BFF is open to anybody, before any login, and
+- **The mbedTLS backend takes all the encrypted data of a call, whatever its
+  size.** `decrypt_data()` copied what it was given into a buffer of 32 KB
+  before driving the TLS engine, and dropped what did not fit with an ERROR,
+  *"encrypted_buffer full, dropping data"* (and two of `gbuffer`, *"MAXIMUM
+  SIZE REACHED"* and *"NOT ENOUGH SPACE"*): the stream then had a hole, the
+  next record failed (*"mbedtls_ssl_read() FAILED"*) and the connection
+  closed. So a `C_TCP` with an `rx_buffer_size` above 32 KB over mbedTLS
+  lost the connection at its first read of more than 32 KB (the default is
+  4 KB), as did any other caller of `ytls_decrypt_data()` with that much.
+  The data is now passed to the engine in pieces of the room the buffer has,
+  the engine driven after each piece, which empties it: nothing is dropped
+  and the memory of a session stays the same (the buffer is still 32 KB).
+  A subscriber's own error (-1 of `on_clear_data_cb`) does not stop the
+  rest of the call's data from being read; a TLS error and a session freed
+  inside a callback (-2222) end the call as before. The OpenSSL backend
+  never had the limit (its read BIO is a memory BIO, which grows) and is
+  not touched. Test: `ytls/test_tls_payloads` (new checks: the encrypted
+  data of 200,000 bytes in ONE call, and in reads of 40,000 bytes; red
+  before on mbedTLS). Its comparison of the bytes received with the bytes
+  sent compared no byte (an encrypt reads its gbuffer out, and what was
+  left of it was compared): it now compares all of them, and the checks it
+  already had are green with it.
+- **`search` and `tail` of logcenter say when the log file cannot be
+  read.** They set the cause (*"Cannot open log filename"*) with
+  `json_object_set_new()` on the LIST of records, which takes no key, so
+  the answer was `result` 0 and an empty list: what a search that matches
+  nothing answers. Now both answer `result` -1 and a comment with the yuno,
+  the path and the cause (`logcenter^name: Cannot open log file '<path>':
+  No such file or directory`), and log an ERROR, *"Cannot open log file"*;
+  with no log file at all (`log_filename` empty) the comment is `No log
+  file` and nothing is logged. Test: `test_logcenter_search_tail` (the log
+  file removed before each command; red before).
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** The
       browser side of a BFF is open to anybody, before any login, and
