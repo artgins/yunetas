@@ -34,7 +34,7 @@ OpenResty is updating that file in the same commit.
 | Tool      | Upstream                                  |
 |-----------|-------------------------------------------|
 | nginx     | https://github.com/nginx/nginx.git        |
-| openresty | https://openresty.org/download/ (release tarball, sha256 pinned in `repos2clone.sh`) |
+| openresty | `sources/openresty-<tag>.tar.gz`, the release tarball of https://openresty.org/download/ kept in the repository (sha256 pinned in `repos2clone.sh`) |
 
 > **Linking policy is NOT uniform across this directory.**
 >
