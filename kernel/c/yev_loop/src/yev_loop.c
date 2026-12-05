@@ -3978,7 +3978,7 @@ PUBLIC yev_event_h yev_create_accept_event( // create the socket listening in ye
              *  milliseconds after the process is gone). A dead socket of
              *  7.33.0 or before has SO_REUSEADDR, and the kernel does not
              *  bind the two kinds side by side: C_UDP_S waits a while for
-             *  an address in use (ADDR_IN_USE_WAIT_MSEC).
+             *  an address in use (its `listen_retry_msec`).
              */
             int on = 1;
             setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof(on));

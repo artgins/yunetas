@@ -137,7 +137,8 @@ PRIVATE char config_tcp_port0[] = VARIABLE_CONFIG_HEAD "\
 PRIVATE char config_udp_held[] = VARIABLE_CONFIG_HEAD "\
             'gclass': 'C_UDP_S',                                    \n\
             'kw': {                                                 \n\
-                'url': 'udp://127.0.0.1:24301'                      \n\
+                'url': 'udp://127.0.0.1:24301',                     \n\
+                'listen_retry_msec': 0                              \n\
             }                                                       \n\
 " VARIABLE_CONFIG_TAIL;
 

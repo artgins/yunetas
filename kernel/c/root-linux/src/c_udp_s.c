@@ -46,7 +46,7 @@
 
 /*
  *  An address in use, with exitOnError: tried again each ADDR_IN_USE_RETRY_MSEC
- *  for ADDR_IN_USE_WAIT_MSEC before the yuno exits. A yuno killed and launched
+ *  for `listen_retry_msec` before the yuno exits. A yuno killed and launched
  *  again at once finds its port held by the dead one for some milliseconds
  *  (its io_uring ring holds the socket after the process is gone), and a
  *  socket of 7.33.0 or before (SO_REUSEADDR) and one of now (SO_REUSEPORT)
@@ -54,7 +54,6 @@
  *  release met it.
  */
 #define ADDR_IN_USE_RETRY_MSEC  200
-#define ADDR_IN_USE_WAIT_MSEC   5000
 
 typedef enum {
     REFUSAL_DENIED = 0,     // the peer is in denied_ips
@@ -117,7 +116,8 @@ SDATA (DTP_DICT,        "crypto",           SDF_WR|SDF_PERSIST, "{}", "Crypto co
 SDATA (DTP_BOOLEAN,     "only_allowed_ips", SDF_WR|SDF_PERSIST, 0, "Only allowed ips"),
 SDATA (DTP_BOOLEAN,     "trace_tls",        SDF_WR|SDF_PERSIST, 0, "Trace TLS"),
 SDATA (DTP_BOOLEAN,     "use_ssl",          SDF_RD,  "FALSE", "Always FALSE: a secure url (udps://) is refused at the start, there is no DTLS"),
-SDATA (DTP_BOOLEAN,     "exitOnError",      SDF_RD,  "1", "What a listen that fails does to the yuno (a bad url, udps://, a socket or its read that cannot be made). TRUE: the yuno exits with code 0, its watcher does not launch it again. FALSE: the server degrades, the yuno goes on: it does not listen, says it with ONE ERROR (listening), and tries again from 1 s up to each 60 s (a bad url only at a start). Set FALSE where the listener is secondary for the yuno"),
+SDATA (DTP_BOOLEAN,     "exitOnError",      SDF_RD,  "1", "What a listen that fails does to the yuno (a bad url, udps://, a socket or its read that cannot be made, an address in use past listen_retry_msec). TRUE: the yuno exits with code 0, its watcher does not launch it again. FALSE: the server degrades, the yuno goes on: it does not listen, says it with ONE ERROR (listening), and tries again from 1 s up to each 60 s (a bad url only at a start). Set FALSE where the listener is secondary for the yuno"),
+SDATA (DTP_INTEGER,     "listen_retry_msec", SDF_WR|SDF_PERSIST, "5000", "With exitOnError: how long a listen whose address is in use (EADDRINUSE) is tried again, each 200 ms, before the yuno exits. A yuno killed and launched at once finds its port held by the dead one for some milliseconds (its io_uring ring holds the socket), and a socket of 7.33.0 or before (SO_REUSEADDR) is not bound beside one of now (SO_REUSEPORT). 0: no retry"),
 SDATA (DTP_BOOLEAN,     "listening",        SDF_RD|SDF_STATS, 0, "Listening now. False while stopped, and with exitOnError FALSE while a failed listen is tried again (from 1 s up to each 60 s), and when its url is bad (said at the start). Running and not listening: the yuno goes on, one ERROR said why"),
 SDATA (DTP_BOOLEAN,     "set_broadcast",    SDF_WR|SDF_PERSIST, 0, "Set udp broadcast"),
 SDATA (DTP_BOOLEAN,     "shared",           SDF_WR|SDF_PERSIST, 0, "Not used: a UDP port is always opened with SO_REUSEPORT, which lets another socket of the SAME user bind it (a yuno launched again at once), and no other user"),
@@ -951,15 +951,16 @@ PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int e
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->exitOnError && retry && err == EADDRINUSE) {
+    json_int_t listen_retry_msec = gobj_read_integer_attr(gobj, "listen_retry_msec");
+    if(priv->exitOnError && retry && err == EADDRINUSE && listen_retry_msec > 0) {
         if(!priv->t_addr_in_use) {
-            priv->t_addr_in_use = start_msectimer(ADDR_IN_USE_WAIT_MSEC);
+            priv->t_addr_in_use = start_msectimer((uint64_t)listen_retry_msec);
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
                 "msg",          "%s", "Address in use: listening again",
                 "url",          "%s", priv->url,
-                "wait_msec",    "%d", ADDR_IN_USE_WAIT_MSEC,
+                "wait_msec",    "%d", (int)listen_retry_msec,
                 NULL
             );
         }
