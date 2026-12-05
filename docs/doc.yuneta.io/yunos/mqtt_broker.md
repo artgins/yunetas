@@ -328,6 +328,7 @@ Per-connection limits live on `C_PROT_MQTT2` and apply to each client:
 | `max_queued_bytes` | `0` | Bytes those waiting messages may take in the store, the size of their records (0 = no limit). The first of the two limits reached drops |
 | `message_size_limit` | `0` | Max publish payload accepted (0 = MQTT max) |
 | `max_packet_size` | `0` | Max MQTT packet (v5 advertises it, 0 = no limit) |
+| `max_qos0_unwritten_bytes` | `0` | Memory that may wait in the send queue of a client (`cur_tx_bytes` of its `C_TCP`, plus about 300 bytes per packet) before the QoS 0 messages to it are dropped, with one WARNING and the count in `msgs_dropped_qos0`. `0`, the default: no limit, a subscriber that does not read its socket grows the broker with every QoS 0 message of its filters. Megabytes: `4000000`. See [a subscriber that does not read](#mqtt-qos0-not-read). |
 | `max_unwritten_bytes` | `100000` | Memory that the answers to a client (PINGRESP, PUBACK, SUBACK...) can hold in its send queue (`cur_tx_queue` of its `C_TCP`) before its reading is paused until they are written (backpressure): a client that reads is slowed, never dropped, however much it pipelines (1000 QoS 1 in one write, as a client with no in-flight window sends). One that takes nothing during `timeout_close` is dropped with the WARNING *"Mqtt: the peer does not read its answers, connection dropped"*. 0 = no limit. The messages the broker forwards to a subscriber are not answers: they do not count (see the [MQTT page](../modules/mqtt.md)) |
 
 `max_inflight_messages` also bounds the INCOMING QoS 2 messages that wait for
@@ -429,9 +430,18 @@ content in memory, and a limit, when one is set, bounds those. Up to 7.33.0
 the two attributes were declared (`max_queued_messages` with a default of
 1000) and not applied. `tests/c/c_mqtt` (`test_mqtt_queue_limits`).
 
-What no limit bounds: the QoS 0 messages forwarded to a subscriber that does
-not read wait in the send queue of its `C_TCP` (see the
-[MQTT page](../modules/mqtt.md)).
+What these two limits do not bound: the QoS 0 messages forwarded to a
+subscriber that does not read wait in the send queue of its `C_TCP`. They
+have a limit of their own, `max_qos0_unwritten_bytes`, off by default too
+(see [a subscriber that does not read](#mqtt-qos0-not-read)):
+
+```json
+"kw": {
+    "iamServer": true,
+    "max_queued_messages": 1000,
+    "max_qos0_unwritten_bytes": 4000000
+}
+```
 
 - **A message that expires before it is sent gives its slot to the next
   one.** An outgoing message with `expiry_interval` is checked when it goes in

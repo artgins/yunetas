@@ -51,6 +51,20 @@ standalone client (see [`mqtt_tui`](../utilities/mqtt_tui.md)). The deprecated
     - A DISCONNECT of the broker is its last packet: nothing after it in the
       same read is processed (a PUBLISH behind it is not delivered), and its
       properties are freed (up to 7.30.26 they leaked).
+    - **Its own DISCONNECT closes the connection.** An `EV_DROP` to the
+      client sends DISCONNECT, and the transport is dropped as soon as the
+      packet is written (the `EV_TX_READY` of the `C_TCP`): the sender of a
+      DISCONNECT closes [MQTT-3.14.4-2]. `EV_ON_CLOSE` follows at once. A
+      server that does not take the write is left at `timeout_close`, with
+      the WARNING *"Timeout waiting mqtt disconnected"*. Up to 7.33.0 the
+      client always waited `timeout_close` for the server to close: against
+      a server that waits for the client, as this broker does, every
+      disconnection took 3 s and that WARNING.
+
+      ```c
+      gobj_send_event(gobj_mqtt_client, EV_DROP, 0, gobj);   // DISCONNECT, then the close
+      // EV_ON_CLOSE comes when the transport has gone: milliseconds, not timeout_close
+      ```
 - **A refused CONNECT.** A CONNACK with any reason code but `0` ends the
   connection, and the user hears `EV_ON_CLOSE` with `reason_code` in its kw,
   after ONE WARNING:
@@ -204,9 +218,44 @@ Up to 7.33.0 publishing the delayed will erased the time of the close with
 the will, and such a session never expired: it kept its subscriptions, every
 QoS 1 and 2 message of them went to its queue on disk for ever, and a
 CONNECT of the client years later found the session (session present 1). A
-session left that way by an older broker has no time of the close: it stays
-until its client connects again or its node is deleted from the `sessions`
-topic of the broker's treedb.
+session left that way by an older broker has no time of the close: the next
+start of the broker closes it (below).
+
+(mqtt-broker-died)=
+**A session that was connected when the broker died is closed at its next
+start.** While a session is connected its record has no time of close
+(`will_delay_time` 0, written at its CONNECT). A broker that stops in order
+closes every connection, and each session gets its time. One that dies (a
+crash, a SIGKILL, a power cut) closes nothing, so the sessions that were
+connected are the ones its next start finds with time 0. For a session the
+stop of the server is the close of its network connection, and nobody knows
+when it was: the broker takes the moment of its start, the latest it can be,
+so no session ends before its time. When its database opens:
+
+```text
+session that ends with its connection        its will is published; the session, its queues and its
+(MQTT 5 Session Expiry 0, 3.1.1 clean)       assigned client id are deleted
+any other, a will with no Will Delay         the will is published; the Session Expiry counts from now
+any other, a will with Will Delay 60         the will is published 60 s after the start (or when the
+                                             session ends); the Session Expiry counts from now
+INFO "Sessions with no time of close (connected when the broker died): closed now"  {"kept": 3, "ended": 1}
+```
+
+A server may publish the wills at its restart (§3.1.2.5: *"In the case of a
+Server shutdown or failure, the Server MAY defer publication of Will Messages
+until a subsequent restart"*). A will published at the start goes to the
+queues of the persistent sessions that subscribe its topic with QoS 1 or 2,
+and to the retained store when it is retained: no client is connected yet.
+
+Up to 7.33.0 the record of a connected session kept the time of its previous
+close, or of its creation. After a death of the broker a session connected
+for longer than its Session Expiry Interval was deleted at the first tick,
+with what it had queued; a will with no delay was not published; a session
+that ends with its connection stayed in the store. And with the broker
+alive, a second connection of a client id whose first one was still open
+and older than its Session Expiry Interval (a take-over) found the session
+expired: session present 0. Records an older broker left that way are not
+repaired: they cannot be told from the sessions it closed.
 
 **An outgoing PUBLISH over the Maximum Packet Size the client announced** is
 not sent [MQTT-3.1.2-25] and leaves the queue. The first one of a connection
@@ -253,6 +302,47 @@ what a client sees and the configuration are in the
 
 Up to 7.33.0 the two attributes were declared and not applied. A client
 (`iamServer` false) does not bound what its own user publishes.
+
+(mqtt-qos0-not-read)=
+**The QoS 0 messages to a subscriber that does not read are bounded when
+`max_qos0_unwritten_bytes` is set** (0 by default: no limit). A QoS 0
+message is never queued by the protocol: it goes at once to the send queue
+of the client's `C_TCP`. A client that does not read its socket makes that
+queue keep every QoS 0 message forwarded to it, in memory (measured: a
+subscriber that reads nothing, 16 MB published, 12.8 MB held; the rest was
+in the socket buffers). With the limit, a QoS 0 message that arrives when
+the transport holds that much or more is dropped for that client: what
+waits counts every packet for it (`cur_tx_bytes` of the `C_TCP`, plus about
+300 bytes of buffer for each of its `cur_tx_queue` packets). QoS 1 and 2
+messages are not dropped by it (their limits are above), nor the answers.
+
+```json
+"kw": {
+    "iamServer": true,
+    "max_qos0_unwritten_bytes": 4000000
+}
+```
+
+```text
+WARNING "Mqtt: the client does not read, QoS 0 messages to it past max_qos0_unwritten_bytes dropped"
+        {"client_id": "meter-7", "unwritten_packets": 968, "unwritten_bytes": 978648, ...}   once
+...     msgs_dropped_qos0 of the connection counts them
+INFO    "Mqtt: the client reads again, QoS 0 messages no longer dropped"  {"dropped": 11974}
+```
+
+The INFO comes with the first QoS 0 message sent when the send queue is
+empty again (or at the close of the connection, with its own text), so a
+slow client whose queue moves around the limit is said once.
+
+The `C_TCP` writes one packet per turn of the loop, so a subscriber that
+reads holds for a moment all that was published to it in one turn: a limit
+of a few packets would drop a burst for a client that reads. Megabytes are
+the unit. The transport is asked only when what was handed to it since its
+queue was last empty passes the limit: a client that reads costs a
+comparison. `max_tx_queue` of `C_TCP` is not this bound: it discards the
+oldest packet of the queue, an answer or a QoS 1 PUBLISH as well.
+**Without the attribute nothing bounds these messages**, as up to 7.33.0.
+`tests/c/c_mqtt` (`test_mqtt_qos0_not_read`).
 
 **An MQTT 5 PUBACK, PUBREC, PUBREL or PUBCOMP of 3 or 4 bytes** (the packet id
 and a reason code, with or without an empty Property Length) is accepted
@@ -350,6 +440,7 @@ of the gate's channel:
 | `max_packet_size` | `0` | A packet larger than this is refused when its header arrives, before its bytes are kept, and the client is disconnected: an MQTT 5 one gets DISCONNECT `0x95` Packet too large. The size is the WHOLE packet, as MQTT 5 counts the Maximum Packet Size: the fixed header byte, the Remaining Length field and the rest (with `50`, a PUBLISH of 51 bytes is refused). Up to 7.31.1 the Remaining Length alone was compared, so 2 to 5 bytes more got in, and the DISCONNECT was `0x82`. Without it a packet is kept whole (up to 256 MB) before `message_size_limit` is checked. A CONNECT, which comes before the peer is authenticated, is refused over 64 KB whatever this says (or over this, when smaller). Up to 7.31.1, the bound was 1000 bytes, which refused an MQTT 5 CONNECT with properties or a token as its password. It also bounds how many filters one (UN)SUBSCRIBE carries to the upper level (see below). |
 | `max_qos` | `2` | `0` or `1`: a PUBLISH of a higher QoS disconnects the client. MQTT 5 clients are told it in the CONNACK (Maximum QoS). Up to 7.30.26 that property was not sent, and each CONNECT logged an ERROR. |
 | `timeout_close` | `3000` | Milliseconds a connection the server closes waits: in MQTT 5, after its DISCONNECT, for the client to close, and in MQTT 3.1.1, for its answers to be written. Then the transport is dropped, with a WARNING *"Timeout waiting mqtt disconnected"*. A transport whose write in flight the peer does not take waits `timeout_stop_tx` of `C_TCP` (10 s) more, and aborts with its own WARNING (see below). |
+| `max_qos0_unwritten_bytes` | `0` | Server: memory that may wait in the send queue of a client's transport before the QoS 0 messages to it are dropped (`0`: no limit, a subscriber that does not read makes the transport keep them all). See [a subscriber that does not read](#mqtt-qos0-not-read). |
 | `max_unwritten_bytes` | `100000` | Memory that the protocol's answers (PINGRESP, PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK...) can hold in the send queue of the transport before the reading of the peer is paused. Each answer counts its size plus about 300 bytes of buffer. A peer that reads is slowed to what it takes, however much it pipelines. A peer that takes nothing of what waits for it during `timeout_close` is dropped, with one WARNING (see below). The messages a broker forwards to a subscriber do not count. `0`: no limit. |
 
 The two subscription limits count the filters of the CONNECTION. In a
