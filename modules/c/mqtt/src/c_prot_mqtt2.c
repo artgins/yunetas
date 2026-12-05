@@ -10123,7 +10123,16 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                 istream_read_until_num_bytes(priv->istream_payload, frame_length, 0);
 
                 gobj_change_state(gobj, ST_WAIT_PAYLOAD);
-                set_timeout(priv->gobj_timer, priv->timeout_payload);
+                if(gbuffer_leftbytes(gbuf) < frame_length) {
+                    /*
+                     *  Armed only when the read does not hold the whole
+                     *  packet. The action of the payload runs now: it
+                     *  stops the timer first, and arms it itself while
+                     *  bytes are missing (a C_TIMER armed and stopped
+                     *  for each packet was 18% of an MQTT publication)
+                     */
+                    set_timeout(priv->gobj_timer, priv->timeout_payload);
+                }
 
                 return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
 
@@ -10261,7 +10270,16 @@ PRIVATE int ac_process_frame_header(hgobj gobj, gobj_event_t event, json_t *kw, 
                 istream_read_until_num_bytes(priv->istream_payload, frame_length, 0);
 
                 gobj_change_state(gobj, ST_WAIT_PAYLOAD);
-                set_timeout(priv->gobj_timer, priv->timeout_payload);
+                if(gbuffer_leftbytes(gbuf) < frame_length) {
+                    /*
+                     *  Armed only when the read does not hold the whole
+                     *  packet. The action of the payload runs now: it
+                     *  stops the timer first, and arms it itself while
+                     *  bytes are missing (a C_TIMER armed and stopped
+                     *  for each packet was 18% of an MQTT publication)
+                     */
+                    set_timeout(priv->gobj_timer, priv->timeout_payload);
+                }
 
                 return gobj_send_event(gobj, EV_RX_DATA, kw, gobj);
 

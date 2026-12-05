@@ -338,6 +338,25 @@
   stored value (and a value it writes is the one read), and a name nobody
   declares is still a WARNING. Tests: `test_attr_types` (new checks, green
   before and after).
+- **Performance: `C_PROT_MQTT2` arms its payload timer only for a packet
+  that does not come whole.** At the header of every packet with a payload
+  the protocol armed `timeout_payload` and passed the rest of the read to
+  the action of the payload, which stopped the timer as its first step: a
+  `C_TIMER` armed and stopped (a subscription to the tick of the yuno made
+  and withdrawn) for every PUBLISH, SUBSCRIBE and ack received, almost
+  always with the whole packet already in the read. Now the timer is armed
+  at the header only when the read holds fewer bytes than the packet
+  announces; the action of the payload still stops it first and arms it
+  again while bytes are missing, so a packet cut in several reads has the
+  same `timeout_payload` between each one, and a payload that never comes
+  is closed with the same WARNING (*"Timeout waiting mqtt PAYLOAD data"*).
+  The timer of the handshake, the ones of `timeout_close` and the keepalive
+  are not touched. `perf_mqtt` runs 18.5% fewer instructions
+  (1,940 to 1,581 million for 10,000 round trips, callgrind: 18,000 fewer
+  for each packet received) and 25% more round trips a second (53,200 to
+  66,700, means of 8 alternated rounds on a shared machine, spread 5 to
+  8%). Tests: `c_mqtt/session_paths`, new (packets whole in one read, a
+  packet cut in two, a payload that never comes).
 - **Performance: the broker opens the queues of a session that ends with
   its connection at its first QoS 1 or 2 message, not at its CONNECT.**
   Every CONNECT accepted opened the two queues of the client: two topics
