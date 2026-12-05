@@ -234,7 +234,7 @@ PRIVATE int test_unsearchable_key(const char *path_root, const char *path_databa
     int keys_u, records_u, unreadable_u;
     set_expected_results("a key of mode r--, without d_type", NULL, NULL, NULL, 0);
     result += open_and_count(path_root, TRUE, &keys_u, &records_u, &unreadable_u);
-    discard_expected_results();
+    discard_expected_results();    // as above: what both opens log is checked below
     result += expect_int("without d_type, the keys are the same", keys_u, keys_d);
     result += expect_int("without d_type, the records are the same", records_u, records_d);
     result += expect_int("without d_type, the key of mode r-- is flagged the same",

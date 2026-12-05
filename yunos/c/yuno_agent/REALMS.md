@@ -404,7 +404,9 @@ ycommand -c 'create-yuno realm_id=widgets.prod.production yuno_role=my_service y
 REALM_ID=widgets.prod.production
 
 # disable each yuno
-for y in $(ycommand -j -c "list-yunos realm_id=$REALM_ID" | jq -r '.[].id'); do
+# (a leading `*` in the command makes ycommand print the answer's data as raw
+#  JSON instead of a table; ycommand has no JSON option, `-j` is the jwt)
+for y in $(ycommand -c "*list-yunos realm_id=$REALM_ID" | jq -r '.[].id'); do
     ycommand -c "kill-yuno    id=$y"
     ycommand -c "disable-yuno id=$y"
     ycommand -c "delete-yuno  id=$y whole=1"
@@ -424,7 +426,7 @@ REALM_ID=widgets.prod.production
 ycommand -c "update-realm id=$REALM_ID bind_ip=10.0.0.99"
 
 # update takes effect on next yuno start
-for y in $(ycommand -j -c "list-yunos realm_id=$REALM_ID" | jq -r '.[].id'); do
+for y in $(ycommand -c "*list-yunos realm_id=$REALM_ID" | jq -r '.[].id'); do
     ycommand -c "kill-yuno id=$y"
 done
 ycommand -c "run-yuno"

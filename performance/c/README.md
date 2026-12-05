@@ -111,11 +111,35 @@ The embedded broker (`C_MQTT_BROKER`) on `mqtt://0.0.0.0:18119` and a client in 
 
 Source: `src/main.c`, `src/c_perf_mqtt.c`
 
+### perf_mqtt_churn -- MQTT connections to the embedded broker
+
+**Binary:** `perf_mqtt_churn`
+
+The embedded broker (`C_MQTT_BROKER`) on `mqtt://127.0.0.1:24340` and a client in one yuno: the client connects, subscribes a topic and disconnects, 2 000 times, with a clean session and the same client id. What a device that comes and goes costs: the session, its subscription and its queues opened and closed. See [`perf_mqtt_churn/README.md`](perf_mqtt_churn/README.md).
+
+Source: `src/main.c`, `src/c_perf_mqtt_churn.c`
+
+### perf_c_timer -- a C_TIMER armed and disarmed among many armed timers
+
+**Binary:** `perf_c_timer`
+
+A yuno that keeps 100, 1 000 and 10 000 `C_TIMER` armed and times 100 000 arm + disarm pairs of the last timer armed, of the oldest one and of one picked at random. The only benchmark that holds many armed timers: an armed timer is a subscription to the yuno's `EV_TIMEOUT_PERIODIC`, and a server keeps one or more for each connection. See [`perf_c_timer/README.md`](perf_c_timer/README.md).
+
+Source: `src/main.c`, `src/c_perf_timer.c`
+
+### perf_qiogate -- a message queued, sent and acked by C_QIOGATE
+
+**Binary:** `perf_qiogate`
+
+A yuno that sends 100 000 messages to a `C_QIOGATE` whose bottom side is a sink that acks them, one by one (`ack_each`) and in batches of 100 (`ack_batch`): the append to the persistent queue, the send and the ack of each message. See [`perf_qiogate/README.md`](perf_qiogate/README.md).
+
+Source: `src/main.c`, `src/c_perf_qiogate.c`, `src/c_perf_qsink.c`
+
 ### perf_timeranger2 -- timeranger2 open, topic create, tm query, iterator reads
 
 **Binary:** `perf_timeranger2`
 
-timeranger2 alone: the open of a store of 20 000 md2 files as a master and as a replica, the create of 10 topics and 10 `topic_version` changes, a tm query of one minute, and the read path of an iterator (open, pages of 1 and 100 rows, unfiltered and filtered) as a master and as a replica. See [`perf_timeranger2/README.md`](perf_timeranger2/README.md).
+timeranger2 alone: the open of a store of 20 000 md2 files as a master and as a replica, the create of 10 topics and 10 `topic_version` changes, a tm query of one minute, and the read path of an iterator (open, pages of 1 and 100 rows, unfiltered and filtered) as a master and as a replica. Its `keys` phase is a topic of 4000 keys: the first append of each, the loads of a keyless list, one more append to each, and the descriptors held open after each step. See [`perf_timeranger2/README.md`](perf_timeranger2/README.md).
 
 Source: `src/perf_timeranger2.c` (single file, no GClasses)
 
@@ -123,7 +147,7 @@ Source: `src/perf_timeranger2.c` (single file, no GClasses)
 
 **Binary:** `perf_tr_treedb`
 
-`tr_treedb` over timeranger2, without the gclasses: updates (in memory and saved), links and unlinks, creates, the reopen of the treedb, and forced deletes, 100 000 operations. See [`perf_tr_treedb/README.md`](perf_tr_treedb/README.md).
+`tr_treedb` over timeranger2, without the gclasses: updates (in memory and saved), links and unlinks, creates, the reopen of the treedb, and forced deletes, 100 000 operations. Its last case, `create_rowid`, is 2 000 creates in a topic whose ids are given by the treedb. See [`perf_tr_treedb/README.md`](perf_tr_treedb/README.md).
 
 Source: `src/perf_tr_treedb.c` (single file, no GClasses)
 
@@ -131,7 +155,7 @@ Source: `src/perf_tr_treedb.c` (single file, no GClasses)
 
 **Binary:** `perf_tr_treedb_read`
 
-`tr_treedb` over timeranger2, without the gclasses: what a `list-nodes` or a `get-node` answers through. 8 000 users linked to 200 departments. It measures the reopen of the treedb, lists without and with a filter, the views of the nodes (`node_collapsed_view()`) as a list and one by one, and the json text of the views. See [`perf_tr_treedb_read/README.md`](perf_tr_treedb_read/README.md).
+`tr_treedb` over timeranger2, without the gclasses: what a `list-nodes` or a `get-node` answers through. 8 000 users linked to 200 departments. It measures the reopen of the treedb, lists without and with a filter (of a boolean column and of a text column), the views of the nodes (`node_collapsed_view()`) as a list and one by one, and the json text of the views. See [`perf_tr_treedb_read/README.md`](perf_tr_treedb_read/README.md).
 
 Source: `src/perf_tr_treedb_read.c` (single file, no GClasses)
 
@@ -1412,4 +1436,13 @@ performance/c/
   perf_rotatory/                          # one record of the rotatory (log, audit)
     CMakeLists.txt
     src/perf_rotatory.c
+  perf_mqtt_churn/                        # MQTT connections (a yuno)
+    CMakeLists.txt, small.json
+    src/main.c, src/c_perf_mqtt_churn.c/h
+  perf_c_timer/                           # a C_TIMER among many armed timers (a yuno)
+    CMakeLists.txt, small.json
+    src/main.c, src/c_perf_timer.c/h
+  perf_qiogate/                           # a message through C_QIOGATE (a yuno)
+    CMakeLists.txt, small.json
+    src/main.c, src/c_perf_qiogate.c/h, src/c_perf_qsink.c/h
 ```

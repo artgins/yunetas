@@ -418,7 +418,7 @@ PRIVATE int test_create_keys_fails(void)
     trq_load(trq);
     q_msg_t *msg = trq_append2(trq, 946684801, json_pack("{s:i, s:I}", "n", 1, "tm", (json_int_t)946684801), 0);
     trq_unload_msg(msg, 0);
-    discard_expected_results();
+    discard_expected_results();    // the setup logs are not what is tested
 
     char bak_name[NAME_MAX];
     char backup_dir[PATH_MAX];

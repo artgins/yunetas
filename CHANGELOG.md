@@ -76,6 +76,25 @@
   for each other feed and for each new file of the key). Below the ceiling
   nothing changes. Test: `test_fd_cache_limit`, its phases 5 to 7 (red
   before: EMFILE, and the descriptors of the feed's keys closed).
+- **Benchmarks: three new ones, and four new cases, for paths no benchmark
+  ran.** The analysts of the audit wrote them to measure their changes;
+  they are now in `performance/c`, and ctest runs them small and
+  `RUN_SERIAL` as the others. `perf_c_timer`: a `C_TIMER` armed and
+  disarmed (the last one armed, the oldest one, one at random) in a yuno
+  that keeps 100, 1,000 and 10,000 timers armed, the only benchmark that
+  shows a cost that grows with the armed timers. `perf_qiogate`: 100,000
+  messages queued in a `C_QIOGATE`, sent to its bottom side and acked, one
+  by one and in batches of 100. `perf_mqtt_churn`: a client that connects
+  to the embedded broker (port 24340), subscribes a topic and disconnects,
+  2,000 times. `perf_tr_treedb` has the case `create_rowid` (2,000 creates
+  in a topic whose ids the treedb gives, in a treedb of its own),
+  `perf_timeranger2` the phase `keys` (a topic of 4,000 keys: the first
+  append of each, the loads of a keyless list, one more append to each,
+  and the descriptors held open after each step), and
+  `perf_tr_treedb_read` the case `list_filter_text` (a filter on a text
+  column). The cases the benchmarks already had are not touched, so their
+  figures compare with the releases before. No release has a study of the
+  new figures yet.
 - **Tests: a failed check of `testing.c` fails the process whatever the sum
   of its main says.** The mains
   ended with `return result<0? -1 : 0` over an int that every check was
@@ -100,6 +119,15 @@
   way, and a `test_json()` it throws away becomes a
   `discard_expected_results()`. Tests: `helpers/test_exit_code`,
   `helpers/test_mains_verdict`.
+- **Tests: `test_tr_treedb_files` checks the log of eight teardowns it
+  threw away.** Of the `discard_expected_results()` left without a reason
+  by the change above, eight of `test_tr_treedb_files` (the close of the
+  treedb and the shutdown of its tranger at the end of the gc cases, and
+  the deactivation of a snap) discarded a log that is always empty: they
+  are `result += test_json(NULL);` again, so an ERROR or a WARNING of a
+  close fails the test. Three more keep their discard and say why. The
+  30 of `tests/c/timeranger2` are all exits of a setup that failed, which
+  return -1.
 - **Performance: a page of `nodes` of `C_NODE` builds only the views of its
   page.** With `from`/`limit` the command built the view of EVERY node
   matched (`node_collapsed_view()`: a json per node, with its hooks and

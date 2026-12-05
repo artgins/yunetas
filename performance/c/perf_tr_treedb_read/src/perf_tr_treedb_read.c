@@ -17,6 +17,8 @@
  *            list_nodes        treedb_list_nodes() of every user, per user
  *            list_filter       the same with a filter of one column, per
  *                              user
+ *            list_filter_text  the same with a filter of a text column,
+ *                              that one user matches, per user
  *            view_users        the views of every user, as a list
  *                              (node_collapsed_view(), default options),
  *                              per user
@@ -359,6 +361,21 @@ PRIVATE int do_bench(const char *path_root)
         JSON_DECREF(list)
     }
     result_line_since("list_filter", t0, (long)R*N, count);
+
+    /*
+     *  list_filter_text: the text of every user is compared, one matches
+     */
+    count = 0;
+    t0 = clock_now();
+    for(int r = 0; r < R; r++) {
+        json_t *list = treedb_list_nodes(tranger, TREEDB_NAME, "users",
+            json_pack("{s:s}", "username", "user000007"),
+            NULL
+        );
+        count += (long)json_array_size(list);
+        JSON_DECREF(list)
+    }
+    result_line_since("list_filter_text", t0, (long)R*N, count);
 
     /*
      *  view_users

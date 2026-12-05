@@ -22,12 +22,16 @@ as a replica.
 | `read_page1_<role>` | `tranger2_iterator_get_page()` of 1 row of the unfiltered iterator, mean of 20 000: what one page costs beyond its rows. |
 | `read_page1_filtered_<role>` | A page of 1 row of the filtered iterator (a position of its index), mean of 20 000. |
 | `read_page100_<role>` | A page of 100 rows of the unfiltered iterator, mean of 1000. |
+| `keys_first_append` | The first append of each of 4000 keys of a topic: each one makes the directory and the two files of its key. Each line of this phase says `fds_open`, the descriptors the process holds open after it: a master keeps the two files of each key it wrote or read, up to a ceiling (a quarter of the soft limit of open files). |
+| `keys_load_first` | The store opened again, and the first load of a keyless list with no realtime (`to_rowid` -1) over the 4000 keys: what a treedb does with each topic when it opens. Per key. |
+| `keys_load` | The same load again, mean of 10: the files of the keys are already open. Per key. |
+| `keys_append_each` | One more append to each of the 4000 keys, in turn. Per key. |
 
 ## Run
 
 ```bash
 $YUNETAS_OUTPUTS/bin/perf_timeranger2            # every phase, the reference sizes
-$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read or rkey
+$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read, rkey or keys
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --small    # sizes / 10: what ctest runs
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 '--rkey=(*NO_JIT)(?:a?|b?)(?:~?){30000}(?!)' rkey   # another pattern for the two unanchored cases
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --rkey-compiled-max=1024 rkey   # their lists with the cap of a peer's list

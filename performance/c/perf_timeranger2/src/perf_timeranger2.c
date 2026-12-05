@@ -41,6 +41,14 @@
  *                     of an iterator, unfiltered and filtered (an index of
  *                     100 rows), and pages of 1 row (unfiltered and
  *                     filtered) and of 100 rows (mean time of one)
+ *            keys     a topic of MK_KEYS keys of one record each: the first
+ *                     append of each key, then, opened again, the first
+ *                     load of a keyless list with no realtime (what a
+ *                     treedb does with each topic when it opens), the mean
+ *                     of MK_LOADS more loads, and one more append to each
+ *                     key, in turn. Each line says the descriptors the
+ *                     process holds open after it ("fds_open"): a master
+ *                     keeps the files of the keys it wrote.
  *          --small divides every size by 10 (for ctest: it checks that the
  *          benchmark builds and runs, its figures are not the reference).
  *
@@ -64,6 +72,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #include <yuneta_version.h>
 #include <yuneta_config.h>
@@ -71,6 +80,7 @@
 #include <kwid.h>
 #include <helpers.h>
 #include <timeranger2.h>
+#include <testing.h>
 
 /***************************************************************
  *              Constants
@@ -98,6 +108,8 @@ PRIVATE int RK_COSTLY_RECS = 200;
 PRIVATE int RK_COSTLY_KEYS = 20;
 PRIVATE int RK_NEW_KEYS = 200;
 PRIVATE int RK_LOAD_KEYS = 3000;
+PRIVATE int MK_KEYS = 4000;
+PRIVATE int MK_LOADS = 10;
 /*
  *  Under the limits of a position, and costly at all of them: the worst
  *  found for timeranger2's judgement (rkey_judge())
@@ -650,6 +662,123 @@ PRIVATE int phase_rkey(void)
 }
 
 /***************************************************************************
+ *  The descriptors the process holds open
+ ***************************************************************************/
+PRIVATE int open_fds(void)
+{
+    int n = 0;
+    DIR *dir = opendir("/proc/self/fd");
+    if(!dir) {
+        return -1;  // counted as -1 in the line: the figure is not a verdict
+    }
+    struct dirent *entry;
+    while((entry = readdir(dir))) {
+        if(entry->d_name[0] != '.') {
+            n++;
+        }
+    }
+    closedir(dir);
+    return n - 1;   // not the one of this listing
+}
+
+/***************************************************************************
+ *  One load of a keyless list with no realtime: every record of the topic
+ ***************************************************************************/
+PRIVATE int keys_load(json_t *tranger, double *seconds)
+{
+    records_seen = 0;
+    double t0 = now_s();
+    json_t *list = tranger2_open_list(
+        tranger, "keys",
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,     // no realtime
+            "load_record_callback", (json_int_t)(uintptr_t)count_record
+        ),
+        json_object(), "", FALSE, ""
+    );
+    *seconds = now_s() - t0;
+    if(!list) {
+        return -1;  // Error already logged
+    }
+    tranger2_close_list(tranger, list);
+    if(records_seen != MK_KEYS) {
+        printf("{\"bench\": \"%s\", \"case\": \"keys_load\", \"result\": \"FAILED\", \"records_seen\": %d, \"expected\": %d}\n",
+            BENCH, records_seen, MK_KEYS);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int keys_appends(json_t *tranger, json_int_t tm)
+{
+    char key[32];
+    for(int k = 0; k < MK_KEYS; k++) {
+        snprintf(key, sizeof(key), "key%07d", k);
+        if(append(tranger, "keys", key, tm) < 0) {
+            return -1;  // Error already logged
+        }
+    }
+    return 0;
+}
+
+PRIVATE int phase_keys(void)
+{
+    /*
+     *  A master keeps two files open for each key it wrote
+     */
+    if(raise_open_files_limit() < 0) {
+        return -1;  // Error already printed
+    }
+
+    char extra[64];
+    int fds0 = open_fds();
+    json_t *tranger = start_tranger(TRUE);
+    if(!create_topic(tranger, "keys", 1)) {
+        tranger2_shutdown(tranger);
+        return -1;  // Error already logged
+    }
+    double t0 = now_s();
+    if(keys_appends(tranger, TM0) < 0) {
+        tranger2_shutdown(tranger);
+        return -1;  // Error already logged
+    }
+    snprintf(extra, sizeof(extra), "\"fds_open\": %d", open_fds() - fds0);
+    result_line("keys_first_append", now_s() - t0, MK_KEYS, extra);
+    tranger2_shutdown(tranger);
+
+    tranger = start_tranger(TRUE);
+    double seconds;
+    if(keys_load(tranger, &seconds) < 0) {
+        tranger2_shutdown(tranger);
+        return -1;
+    }
+    snprintf(extra, sizeof(extra), "\"fds_open\": %d", open_fds() - fds0);
+    result_line("keys_load_first", seconds, MK_KEYS, extra);
+
+    double sum = 0;
+    for(int r = 0; r < MK_LOADS; r++) {
+        if(keys_load(tranger, &seconds) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;
+        }
+        sum += seconds;
+    }
+    snprintf(extra, sizeof(extra), "\"fds_open\": %d", open_fds() - fds0);
+    result_line("keys_load", sum/MK_LOADS, MK_KEYS, extra);
+
+    t0 = now_s();
+    if(keys_appends(tranger, TM0 + 1) < 0) {
+        tranger2_shutdown(tranger);
+        return -1;  // Error already logged
+    }
+    snprintf(extra, sizeof(extra), "\"fds_open\": %d", open_fds() - fds0);
+    result_line("keys_append_each", now_s() - t0, MK_KEYS, extra);
+
+    tranger2_shutdown(tranger);
+    return 0;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -670,6 +799,7 @@ int main(int argc, char *argv[])
     gobj_log_add_handler("stderr", "stderr", LOG_OPT_UP_WARNING, 0);
 
     BOOL do_open = FALSE, do_create = FALSE, do_tm = FALSE, do_read = FALSE, do_rkey = FALSE, any = FALSE;
+    BOOL do_keys = FALSE;
     for(int i = 1; i < argc; i++) {
         if(strcmp(argv[i], "--small") == 0) {
             KEYS /= 10;
@@ -679,6 +809,8 @@ int main(int argc, char *argv[])
             READ_OPS /= 10;
             RK_RECS /= 10;
             RK_LOAD_KEYS /= 10;
+            MK_KEYS /= 10;
+            MK_LOADS = 3;
         } else if(strcmp(argv[i], "open") == 0) {
             do_open = TRUE;
             any = TRUE;
@@ -694,18 +826,21 @@ int main(int argc, char *argv[])
         } else if(strcmp(argv[i], "rkey") == 0) {
             do_rkey = TRUE;
             any = TRUE;
+        } else if(strcmp(argv[i], "keys") == 0) {
+            do_keys = TRUE;
+            any = TRUE;
         } else if(strncmp(argv[i], "--rkey=", 7) == 0) {
             rk_unanchored = argv[i] + 7;
         } else if(strncmp(argv[i], "--rkey-compiled-max=", 20) == 0) {
             rk_compiled_max = atoi(argv[i] + 20);
         } else {
-            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey]\n", argv[0]);
+            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys]\n", argv[0]);
             gobj_end();
             return -1;
         }
     }
     if(!any) {
-        do_open = do_create = do_tm = do_read = do_rkey = TRUE;
+        do_open = do_create = do_tm = do_read = do_rkey = do_keys = TRUE;
     }
 
     build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
@@ -727,11 +862,12 @@ int main(int argc, char *argv[])
         "\"tm_files\": %d, \"tm_recs\": %d, "
         "\"read_files\": %d, \"read_recs\": %d, \"read_ops\": %d, "
         "\"rk_recs\": %d, \"rk_keys\": %d, \"rk_costly_recs\": %d, \"rk_costly_keys\": %d, "
-        "\"rk_new_keys\": %d, \"rk_load_keys\": %d, \"rk_unanchored\": %s}\n",
+        "\"rk_new_keys\": %d, \"rk_load_keys\": %d, \"mk_keys\": %d, \"mk_loads\": %d, \"rk_unanchored\": %s}\n",
         BENCH, YUNETA_VERSION, track_memory,
         KEYS, FILES, RECS, REOPEN, TM_FILES, TM_RECS,
         READ_FILES, READ_RECS, READ_OPS,
         RK_RECS, RK_KEYS, RK_COSTLY_RECS, RK_COSTLY_KEYS, RK_NEW_KEYS, RK_LOAD_KEYS,
+        MK_KEYS, MK_LOADS,
         rk_pattern_json? rk_pattern_json : "null"
     );
     if(rk_pattern_json) {
@@ -753,6 +889,9 @@ int main(int argc, char *argv[])
     }
     if(do_rkey && ret == 0) {
         ret = phase_rkey();
+    }
+    if(do_keys && ret == 0) {
+        ret = phase_keys();
     }
     rmrdir(path_database);
 

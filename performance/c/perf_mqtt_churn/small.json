@@ -1,0 +1,5 @@
+{
+    "global": {
+        "perf_mqtt_churn.connections": 300
+    }
+}

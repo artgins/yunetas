@@ -1,0 +1,6 @@
+{
+    "global": {
+        "C_PERF_TIMER.timers": 1000,
+        "C_PERF_TIMER.pairs": 20000
+    }
+}
