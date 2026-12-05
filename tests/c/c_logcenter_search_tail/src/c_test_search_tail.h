@@ -17,8 +17,8 @@ extern "C"{
 /***************************************************************
  *              Constants
  ***************************************************************/
-#define LOGCENTER_PORT  8041
-#define LOGCENTER_URL   "udp://127.0.0.1:8041"
+#define LOGCENTER_PORT  24304
+#define LOGCENTER_URL   "udp://127.0.0.1:24304"
 
 #define WORK_DIR        "/tmp/c_logcenter_search_tail"
 #define DOMAIN_DIR      "test"
