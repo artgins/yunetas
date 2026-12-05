@@ -10,20 +10,28 @@
  *  FILES"), but whatever else opened a file in the process had failed
  *  before: the topic_var.json of a rowid create, an accept().
  *
- *  Now the keys with descriptors kept, in all the topics of a tranger, are
- *  at most a quarter of the soft limit of open files (counted once every
- *  64 keys that enter): at the ceiling they are closed, and a closed file
- *  is opened again by its next write or read.
+ *  Now the descriptors kept, in all the topics of a tranger, are at most
+ *  half of the soft limit of open files (counted when the tranger has
+ *  opened the files it had room for, and never before an eighth of the
+ *  ceiling): at the ceiling they are closed, and a closed file is opened
+ *  again by its next write or read. The FILES are counted, not the keys:
+ *  a key read across many files (a file a day) holds two descriptors a
+ *  file, and up to 7.33.0-and-one a key was counted once, when it entered.
  *
- *  With a soft limit of 512 (128 keys):
+ *  With a soft limit of 512 (256 descriptors):
  *      1. 400 keys are written: no EMFILE, and never more than half of the
- *         limit (plus the 64 keys between two counts) held.
+ *         limit (plus the eighth between two counts) held.
  *      2. A keyless list loads the 400 keys: the same.
  *      3. Every key is written again, with an iterator open on one of
  *         them from before: its page has the two records, and a keyless
  *         list gets the two of every key, in their order (a file closed
  *         under a writer or a reader is the same file when opened again).
- *      4. The shutdown leaves no descriptor.
+ *      4. A second topic, 12 keys of 60 day files each (1440 descriptors
+ *         if all were kept): written, and loaded twice by a keyless list.
+ *         No EMFILE, the ceiling held, every record in its order. Red
+ *         before: 12 keys were under the ceiling of keys, and the load ran
+ *         out ("TOO MANY OPEN FILES 3").
+ *         The shutdown leaves no descriptor.
  *
  *  A FOLLOWER (a tranger that is not the master) has the same ceiling for
  *  the descriptors it opened by path, and keeps the ones an rt_disk feed
@@ -36,8 +44,25 @@
  *         7.33.0 a follower kept two descriptors of every key it read: it
  *         ran out, logged "TOO MANY OPEN FILES 3" and closed them all,
  *         those of the feed too.
- *      7. One record more of the 10 keys reaches the feed, and the
- *         shutdown leaves no descriptor.
+ *      7. One record more of the 10 keys reaches the feed.
+ *      8. A feed on the topic of 12 keys of many files is handed a record
+ *         of each: the two descriptors of that file of each key are its
+ *         life. The follower loads the 12 keys twice (more than 1440
+ *         descriptors if all were kept): no EMFILE, the ceiling held on
+ *         top of what it held, the 24 descriptors of the lives the same
+ *         ones, and one record more reaches the feed. Red before: a key
+ *         with a life was not counted, whatever files it had, and the
+ *         follower ran out.
+ *         The shutdown leaves no descriptor.
+ *
+ *  A MASTER that feeds itself by disk (rt_disk, a configuration of tests)
+ *  has those marks too:
+ *      9. It writes a record of 40 of the 400 keys and of the 12 keys of
+ *         many files, and reads their links; then it loads every key.
+ *         What `rd_fd_life` says of a file is said of descriptors it
+ *         keeps: the files closed at the ceiling took their mark. Red
+ *         before: the marks of closed files stayed (harmless in a
+ *         master, whose keys/<key>/ is what it wrote).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -62,7 +87,11 @@
 #define TOPIC_NAME  "topic_fd_cache"
 #define KEYS        400
 #define SOFT_LIMIT  512
-#define CEILING     (SOFT_LIMIT/2 + 2*64)   // descriptors: half of the limit, and 64 keys between two counts
+#define CEILING     (SOFT_LIMIT/2 + SOFT_LIMIT/16)  // descriptors: half of the limit, and an eighth of that between two counts
+#define TOPIC_FILES "topic_fd_files"
+#define FILE_KEYS   12
+#define FILE_DAYS   60
+#define MASTER_FEED_KEYS    40      // the keys a master fed by disk reads the links of
 #define DAY1        946684800   // 2000-01-01
 #define FEED_KEYS   10          // the keys the follower's feed is handed records of
 
@@ -74,6 +103,7 @@ PRIVATE int records_of_key[KEYS];
 PRIVATE int records_out_of_order = 0;
 PRIVATE int records_unknown = 0;
 PRIVATE int feed_records = 0;
+PRIVATE int days_of_key[FILE_KEYS];
 
 /***************************************************************
  *              Helpers
@@ -181,6 +211,198 @@ PRIVATE int load_all(json_t *tranger, const char *what, int per_key)
         result += -1;
     }
     return result;
+}
+
+/*
+ *  The topic of many files: a record a day of each key, its content the day
+ */
+PRIVATE int append_day(json_t *tranger, int k, int day)
+{
+    char key[32];
+    char content[32];
+    snprintf(key, sizeof(key), "fk%02d", k);
+    snprintf(content, sizeof(content), "%d", day);
+    json_int_t t = (json_int_t)DAY1 + (json_int_t)(day - 1) * 86400;
+    md2_record_ex_t md = {0};
+    return tranger2_append_record(tranger, TOPIC_FILES, (uint64_t)t, 0, &md,
+        json_pack("{s:s, s:I, s:s}", "id", key, "tm", t, "content", content)
+    );
+}
+
+PRIVATE int append_day_of_all(json_t *tranger, int day)
+{
+    for(int k = 0; k < FILE_KEYS; k++) {
+        if(append_day(tranger, k, day) < 0) {
+            printf("%sERROR%s --> the record of day %d of key %d not appended\n",
+                On_Red BWhite, Color_Off, day, k);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/*
+ *  The days of a key must come as 1, 2, ...
+ */
+PRIVATE int count_day(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record_ex,
+    json_t *jn_record
+)
+{
+    int k = (strlen(key) == 4 && strncmp(key, "fk", 2) == 0)? atoi(key + 2) : -1;
+    if(k < 0 || k >= FILE_KEYS) {
+        records_unknown++;
+    } else {
+        int day = atoi(kw_get_str(0, jn_record, "content", "0", 0));
+        if(day != days_of_key[k] + 1) {
+            records_out_of_order++;
+        }
+        days_of_key[k]++;
+    }
+    JSON_DECREF(jn_record)
+    return 0;
+}
+
+/*
+ *  A keyless list with no realtime of the topic of many files: every key
+ *  must give its `days` records, a file each
+ */
+PRIVATE int load_days(json_t *tranger, const char *what, int days)
+{
+    int result = 0;
+    memset(days_of_key, 0, sizeof(days_of_key));
+    records_out_of_order = 0;
+    records_unknown = 0;
+
+    json_t *list = tranger2_open_list(
+        tranger, TOPIC_FILES,
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,     // no realtime
+            "load_record_callback", (json_int_t)(uintptr_t)count_day
+        ),
+        json_object(), "", FALSE, ""
+    );
+    if(!list) {
+        printf("%sERROR%s --> %s: the list did not open\n", On_Red BWhite, Color_Off, what);
+        return -1;
+    }
+    if(json_object_get(list, "load_failed")) {
+        printf("%sERROR%s --> %s: the list says load_failed\n", On_Red BWhite, Color_Off, what);
+        result += -1;
+    }
+    tranger2_close_list(tranger, list);
+
+    int wrong = 0;
+    for(int k = 0; k < FILE_KEYS; k++) {
+        if(days_of_key[k] != days) {
+            wrong++;
+        }
+    }
+    if(wrong || records_out_of_order || records_unknown) {
+        printf("%sERROR%s --> %s: %d keys without their %d records, %d records out of order, %d of unknown keys\n",
+            On_Red BWhite, Color_Off, what, wrong, days, records_out_of_order, records_unknown);
+        result += -1;
+    }
+    return result;
+}
+
+/*
+ *  A keyless list with no realtime of the 400 keys: `total` records, those
+ *  of each key in their order
+ */
+PRIVATE int load_total(json_t *tranger, const char *what, int total)
+{
+    memset(records_of_key, 0, sizeof(records_of_key));
+    records_out_of_order = 0;
+    records_unknown = 0;
+
+    json_t *list = tranger2_open_list(
+        tranger, TOPIC_NAME,
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,     // no realtime
+            "load_record_callback", (json_int_t)(uintptr_t)count_record
+        ),
+        json_object(), "", FALSE, ""
+    );
+    if(!list) {
+        printf("%sERROR%s --> %s: the list did not open\n", On_Red BWhite, Color_Off, what);
+        return -1;
+    }
+    BOOL load_failed = json_object_get(list, "load_failed")? TRUE : FALSE;
+    tranger2_close_list(tranger, list);
+
+    int records = 0;
+    for(int k = 0; k < KEYS; k++) {
+        records += records_of_key[k];
+    }
+    if(load_failed || records != total || records_out_of_order || records_unknown) {
+        printf("%sERROR%s --> %s: %d records of %d, %d out of order, %d of unknown keys%s\n",
+            On_Red BWhite, Color_Off, what, records, total, records_out_of_order, records_unknown,
+            load_failed? ", load_failed" : "");
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ *  The descriptor a tranger keeps to read a file of a key of the topic of
+ *  many files (`ext`: "md2" or "json"); 0 if it keeps none
+ */
+PRIVATE int day_fd_kept(json_t *tranger, int k, int day, const char *ext)
+{
+    char key[32];
+    char filename[64];
+    snprintf(key, sizeof(key), "fk%02d", k);
+    time_t t = (time_t)DAY1 + (time_t)(day - 1) * 86400;
+    struct tm tm_;
+    gmtime_r(&t, &tm_);
+    char file_id[32];
+    strftime(file_id, sizeof(file_id), "%Y-%m-%d", &tm_);
+    snprintf(filename, sizeof(filename), "%s.%s", file_id, ext);
+    json_t *topic = tranger2_topic(tranger, TOPIC_FILES);
+    return (int)json_integer_value(
+        json_object_get(json_object_get(json_object_get(topic, "rd_fd_files"), key), filename)
+    );
+}
+
+/*
+ *  What `rd_fd_life` says of a file is said of the two descriptors kept to
+ *  read it. Returns the files it says something of, -1 if one has no
+ *  descriptor.
+ */
+PRIVATE int lives_with_descriptors(const char *topic_name, const char *what, json_t *tranger)
+{
+    json_t *topic = tranger2_topic(tranger, topic_name);
+    json_t *rd_fd_files = json_object_get(topic, "rd_fd_files");
+    int lives = 0;
+    int orphans = 0;
+    const char *key; json_t *life;
+    json_object_foreach(json_object_get(topic, "rd_fd_life"), key, life) {
+        const char *file_id; json_t *jn_ino;
+        json_object_foreach(life, file_id, jn_ino) {
+            char md2_name[NAME_MAX];
+            char data_name[NAME_MAX];
+            snprintf(md2_name, sizeof(md2_name), "%s.md2", file_id);
+            snprintf(data_name, sizeof(data_name), "%s.json", file_id);
+            json_t *files = json_object_get(rd_fd_files, key);
+            lives++;
+            if(json_integer_value(json_object_get(files, md2_name)) <= 0 ||
+                    json_integer_value(json_object_get(files, data_name)) <= 0) {
+                orphans++;
+            }
+        }
+    }
+    if(orphans) {
+        printf("%sERROR%s --> %s, %s: %d of the %d files rd_fd_life knows the life of have no descriptor kept\n",
+            On_Red BWhite, Color_Off, what, topic_name, orphans, lives);
+        return -1;
+    }
+    return lives;
 }
 
 PRIVATE int expect_held(const char *what, int base)
@@ -297,6 +519,192 @@ PRIVATE int expect_feed_fds_kept(const char *what, json_t *tranger, const int *f
 }
 
 /***************************************************************************
+ *  A master that feeds itself by disk, with the soft limit of do_test()
+ *  still on
+ ***************************************************************************/
+PRIVATE int do_test_master_feed(const char *path_root, int base)
+{
+    int result = 0;
+
+    set_expected_results("fd cache: a master fed by disk, its files closed at the ceiling", NULL, NULL, NULL, 1);
+    json_t *tm = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
+        "path", path_root,
+        "database", DATABASE,
+        "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK,
+        "filename_mask", "%Y-%m-%d"
+    ), yev_loop);
+    if(!tm || !tranger2_open_topic(tm, TOPIC_FILES, TRUE) || !tranger2_open_topic(tm, TOPIC_NAME, TRUE)) {
+        printf("%sERROR%s --> the master did not open\n", On_Red BWhite, Color_Off);
+        if(tm) {
+            tranger2_shutdown(tm);
+        }
+        return -1;
+    }
+    json_t *feed = tranger2_open_rt_disk(
+        tm, TOPIC_FILES, "", NULL, count_feed_record, "rtFM", "", NULL
+    );
+    json_t *feed_keys = tranger2_open_rt_disk(
+        tm, TOPIC_NAME, "", NULL, count_feed_record, "rtFK", "", NULL
+    );
+    if(!feed || !feed_keys) {
+        printf("%sERROR%s --> the feed of the master did not open\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    drain(20);
+    int base_open = count_open_fds();   // with what the master and its feeds hold, before any file of a key
+    int day = FILE_DAYS + 3;    // the follower's test wrote two days more
+    result += append_day_of_all(tm, day);
+    drain(40);
+    /*
+     *  The master read the link of each record: checked to be the life of
+     *  its key, through descriptors it keeps
+     */
+    int lives = lives_with_descriptors(TOPIC_FILES, "after the master fed by disk read its links", tm);
+    if(lives != FILE_KEYS) {
+        printf("%sERROR%s --> the master fed by disk knows the life of %d files of the keys of many files, expected %d\n",
+            On_Red BWhite, Color_Off, lives, FILE_KEYS);
+        result += -1;
+    }
+    for(int k = FEED_KEYS; k < FEED_KEYS + MASTER_FEED_KEYS; k++) {
+        if(append_one(tm, k, 3) < 0) {
+            result += -1;
+        }
+        drain(2);
+    }
+    drain(40);
+    lives = lives_with_descriptors(TOPIC_NAME, "after the master fed by disk read its links", tm);
+    if(lives != MASTER_FEED_KEYS) {
+        printf("%sERROR%s --> the master fed by disk knows the life of %d files of the 400 keys, expected %d\n",
+            On_Red BWhite, Color_Off, lives, MASTER_FEED_KEYS);
+        result += -1;
+    }
+
+    /*
+     *  The loads close them at the ceiling, and their mark with them
+     */
+    result += load_total(tm, "load of the 400 keys by the master fed by disk",
+        4*FEED_KEYS + 3*MASTER_FEED_KEYS + 2*(KEYS - FEED_KEYS - MASTER_FEED_KEYS));
+    result += load_days(tm, "first load of the master fed by disk", day);
+    result += load_days(tm, "second load of the master fed by disk", day);
+    /*  On top of the ceiling, the directory of each key a feed watches  */
+    result += expect_held("after the loads of the master fed by disk",
+        base_open + FILE_KEYS + MASTER_FEED_KEYS);
+    if(lives_with_descriptors(TOPIC_FILES, "after the loads of the master fed by disk", tm) < 0 ||
+            lives_with_descriptors(TOPIC_NAME, "after the loads of the master fed by disk", tm) < 0) {
+        result += -1;
+    }
+
+    /*
+     *  And the links of the next records are read
+     */
+    for(int k = FEED_KEYS; k < FEED_KEYS + MASTER_FEED_KEYS; k++) {
+        if(append_one(tm, k, 4) < 0) {
+            result += -1;
+        }
+        drain(2);
+    }
+    result += append_day_of_all(tm, day + 1);
+    drain(40);
+    if(lives_with_descriptors(TOPIC_FILES, "after one record more of the master fed by disk", tm) < 0 ||
+            lives_with_descriptors(TOPIC_NAME, "after one record more of the master fed by disk", tm) < 0) {
+        result += -1;
+    }
+    result += load_days(tm, "third load of the master fed by disk", day + 1);
+    result += load_total(tm, "last load of the 400 keys by the master fed by disk",
+        4*FEED_KEYS + 4*MASTER_FEED_KEYS + 2*(KEYS - FEED_KEYS - MASTER_FEED_KEYS));
+    if(feed_keys) {
+        tranger2_close_rt_disk(tm, feed_keys);
+    }
+    if(feed) {
+        tranger2_close_rt_disk(tm, feed);
+    }
+    drain(10);
+    tranger2_shutdown(tm);
+    drain(10);
+    if(count_open_fds() != base) {
+        printf("%sERROR%s --> %d descriptors left open by the shutdown of the master fed by disk\n",
+            On_Red BWhite, Color_Off, count_open_fds() - base);
+        result += -1;
+    }
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  The follower and the topic of many files: `tf` is open, `tm` writes
+ ***************************************************************************/
+PRIVATE int do_test_follower_files(json_t *tm, json_t *tf)
+{
+    int result = 0;
+    int day = FILE_DAYS + 1;
+
+    set_expected_results("fd cache: a follower loads keys of many files", NULL, NULL, NULL, 1);
+    if(!tranger2_open_topic(tm, TOPIC_FILES, TRUE) || !tranger2_open_topic(tf, TOPIC_FILES, TRUE)) {
+        printf("%sERROR%s --> the topic of many files did not open\n", On_Red BWhite, Color_Off);
+        return -1;
+    }
+    json_t *feed = tranger2_open_rt_disk(
+        tf, TOPIC_FILES, "", NULL, count_feed_record, "rtFF", "", NULL
+    );
+    if(!feed) {
+        printf("%sERROR%s --> the feed of the follower on the topic of many files did not open\n",
+            On_Red BWhite, Color_Off);
+        return -1;
+    }
+    drain(20);
+    feed_records = 0;
+    result += append_day_of_all(tm, day);
+    drain(40);
+    int life_fds[FILE_KEYS][2];
+    int lost = 0;
+    for(int k = 0; k < FILE_KEYS; k++) {
+        life_fds[k][0] = day_fd_kept(tf, k, day, "md2");
+        life_fds[k][1] = day_fd_kept(tf, k, day, "json");
+        if(life_fds[k][0] <= 0 || life_fds[k][1] <= 0) {
+            lost++;
+        }
+    }
+    if(feed_records != FILE_KEYS || lost || lives_with_descriptors(TOPIC_FILES, "after the feed read", tf) != FILE_KEYS) {
+        printf("%sERROR%s --> the feed was handed %d records of the %d keys of many files, %d without the descriptors of their life\n",
+            On_Red BWhite, Color_Off, feed_records, FILE_KEYS, lost);
+        result += -1;
+    }
+
+    int base_open = count_open_fds();   // with what the master, the feeds and their keys hold
+    for(int i = 0; i < 2; i++) {
+        result += load_days(tf, "load of the keys of many files by the follower", day);
+        result += expect_held("after a load of the keys of many files by the follower", base_open);
+        lost = 0;
+        for(int k = 0; k < FILE_KEYS; k++) {
+            if(day_fd_kept(tf, k, day, "md2") != life_fds[k][0] ||
+                    day_fd_kept(tf, k, day, "json") != life_fds[k][1]) {
+                lost++;
+            }
+        }
+        if(lost || lives_with_descriptors(TOPIC_FILES, "after a load by the follower", tf) != FILE_KEYS) {
+            printf("%sERROR%s --> %d of the %d keys of many files lost the descriptors of their life\n",
+                On_Red BWhite, Color_Off, lost, FILE_KEYS);
+            result += -1;
+        }
+    }
+
+    feed_records = 0;
+    result += append_day_of_all(tm, day + 1);
+    drain(40);
+    if(feed_records != FILE_KEYS) {
+        printf("%sERROR%s --> after the loads the feed was handed %d records of the keys of many files, expected %d\n",
+            On_Red BWhite, Color_Off, feed_records, FILE_KEYS);
+        result += -1;
+    }
+    result += load_days(tf, "last load of the keys of many files by the follower", day + 1);
+    tranger2_close_rt_disk(tf, feed);
+    drain(10);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  A follower, with the soft limit of do_test() still on
  ***************************************************************************/
 PRIVATE int do_test_follower(const char *path_root, int base)
@@ -380,6 +788,11 @@ PRIVATE int do_test_follower(const char *path_root, int base)
     }
     result += expect_feed_fds_kept("after one record more", tf, feed_fds);
     result += load_all_follower(tf, "third load of the follower", 4);
+    result += test_json(NULL);
+
+    result += do_test_follower_files(tm, tf);
+
+    set_expected_results("fd cache: the shutdown of the follower", NULL, NULL, NULL, 1);
     if(feed) {
         tranger2_close_rt_disk(tf, feed);
     }
@@ -505,6 +918,33 @@ PRIVATE int do_test(void)
     result += expect_held("after the second load", base_open);
     result += test_json(NULL);
 
+    set_expected_results(
+        "fd cache: 12 keys of 60 files each",
+        json_pack("[{s:s}]", "msg", "Creating topic"),
+        NULL, NULL, 1
+    );
+    if(!tranger2_create_topic(
+        tranger, TOPIC_FILES, "id", "tm", NULL, sf_string_key,
+        json_pack("{s:s, s:I, s:s}", "id", "", "tm", (json_int_t)0, "content", ""),
+        0
+    )) {
+        printf("%sERROR%s --> the topic of many files not created\n", On_Red BWhite, Color_Off);
+        result += -1;
+    } else {
+        for(int day = 1; day <= FILE_DAYS; day++) {
+            if(append_day_of_all(tranger, day) < 0) {
+                result += -1;
+                break;
+            }
+        }
+        result += expect_held("after the keys of many files are written", base_open);
+        result += load_days(tranger, "first load of the keys of many files", FILE_DAYS);
+        result += expect_held("after the first load of the keys of many files", base_open);
+        result += load_days(tranger, "second load of the keys of many files", FILE_DAYS);
+        result += expect_held("after the second load of the keys of many files", base_open);
+    }
+    result += test_json(NULL);
+
     set_expected_results("fd cache: shutdown", NULL, NULL, NULL, 1);
     tranger2_shutdown(tranger);
     if(count_open_fds() != base) {
@@ -515,6 +955,7 @@ PRIVATE int do_test(void)
     result += test_json(NULL);
 
     result += do_test_follower(path_root, base);
+    result += do_test_master_feed(path_root, base);
 
     setrlimit(RLIMIT_NOFILE, &rl_saved);
     return result;

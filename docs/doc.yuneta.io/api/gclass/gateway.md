@@ -313,11 +313,17 @@ the last one (`acks`): a frame with no `__md_trq__`, one whose rowid or time
 is 0 or is not a number, and one that names a message that is not in the
 queue and that the disk does not know as acked. An ack of a message acked
 before (sent again, and acked twice) is nothing, as always. Up to 7.33.0 a
-frame without metadata was nine ERRORs, eight with a stack. **What stays:**
-for an ack with a rowid and a time that are not 0 and are no record's, the
-gate asks the disk, and timeranger2 says its own ERROR or critical of them
-(*"Cannot read record metadata, short read"*, *"__t__ not match"*), with a
-stack, for each frame.
+frame without metadata was nine ERRORs, eight with a stack. An ack with a
+rowid and a time that are not 0 and are no record's is refused the same way:
+the queue answers it itself
+([`trq_check_pending_rowid()`](<#trq_check_pending_rowid>), -1), with no log
+of timeranger2. Until then each such frame was a critical with a stack, as
+of a damaged store (*"Cannot read record metadata, short read"*, *"__t__
+not match"*):
+
+```json
+{"__md_trq__": {"__msg_rowid__": 999999, "__msg_t__": 1764856800, "result": 0}}
+```
 
 ### A full disk
 

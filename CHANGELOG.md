@@ -76,6 +76,43 @@
   for each other feed and for each new file of the key). Below the ceiling
   nothing changes. Test: `test_fd_cache_limit`, its phases 5 to 7 (red
   before: EMFILE, and the descriptors of the feed's keys closed).
+- **The ceiling of the descriptors a tranger keeps counts files, not
+  keys.** The two entries above counted the KEYS with descriptors kept, and
+  a key only when it entered a cache. A key read across many files (a file
+  a day, read over its history) holds two descriptors a file and was
+  counted once: a master with a soft limit of 1,024 open files that loaded
+  10 keys of 300 day files each with a keyless list logged *"TOO MANY OPEN
+  FILES 3"* 5 times, and 100 keys of 20 files, 4 times; a follower did not
+  count at all the keys a feed had checked the life of, whatever files of
+  them a load opened. Now each tranger counts the descriptors it keeps, in
+  all its topics, and at half of the soft limit (never fewer than 128)
+  closes them all but the two of the file in hand (its `.md2` and its
+  `.json`) and those of the key whose new records are being told. The same
+  two loads log nothing. A follower still neither counts nor closes the
+  descriptors a feed checked to be the life of a key: now the two of each
+  file checked, not every file of that key. The count walks the keys kept,
+  so it is not made at every open: after a count the tranger knows how many
+  files it can open before the next one, and never counts again before an
+  eighth of the ceiling (so it can hold that eighth above it for a moment;
+  the state is per tranger, in the library, for up to 8 trangers that open
+  files in turn). Below the ceiling nothing changes, and it costs the same:
+  instructions of `perf_timeranger2` 40,641 M before and 40,477 M after,
+  of its phase `keys` 3,503 M and 3,488 M, of `perf_tr_treedb` 12,689 M
+  and 12,662 M, of `test_topic_pkey_integer` 7,833 M and 7,838 M
+  (callgrind; two runs of one binary differ by 0.1%), and the check itself
+  18.3 M -> 16.1 M, 114.9 M -> 114.1 M, 15.6 M -> 15.0 M and 3,064 ->
+  1,621. The times of the phase `keys` (4,000 keys, 16 alternated rounds on
+  a shared machine) do not tell the two apart: a load 7.3 against 7.6 us a
+  key, each spread 30%.
+  A master that feeds itself by disk (`rt_disk`, a configuration of tests)
+  kept the mark of a file checked (`rd_fd_life`) after the ceiling closed
+  its descriptors: harmless there (its `keys/<key>/` is what it wrote, and
+  the next read opened and checked the `.md2` again), and now the mark goes
+  with the descriptors. Still per tranger: a yuno with several can hold
+  half of its limit in each. See
+  [the descriptors a tranger keeps open](docs/doc.yuneta.io/api/timeranger2/timeranger2.md).
+  Test: `test_fd_cache_limit`, its phases 4, 8 and 9 (red before: EMFILE in
+  the master and in the follower, and 40 marks without descriptors).
 - **Benchmarks: three new ones, and four new cases, for paths no benchmark
   ran.** The analysts of the audit wrote them to measure their changes;
   they are now in `performance/c`, and ctest runs them small and
@@ -2312,6 +2349,31 @@
       that reads costs nothing more; with one, a comparison per QoS 0
       message. Test: `c_mqtt/qos0_not_read`, new (port 18152; red before:
       12.8 MB held).
+    - **An ack of a peer that names no record of the queue no longer makes
+      timeranger2 log a critical.** What the entry of `C_QIOGATE` above left
+      open (its *"What stays"*): for an ack whose rowid is not in the queue
+      the gate asks the queue whether it was acked before
+      (`trq_check_pending_rowid()`), and the rowid and the time of the ack
+      went as they came to `tranger2_read_user_flag()`, for which a row that
+      cannot be read, or has another time, is a damaged store. So each ack
+      made up was a critical with a stack: *"Cannot read record metadata,
+      short read"* for a rowid past the last one, *"__t__ not match,
+      topic_idx.md corrupted"* for the rowid of a message acked before with
+      another time -- which any peer can write, it is given both with every
+      message. Now the queue answers them itself: a rowid that is 0 or past
+      the last of the queue is not asked to the disk, and the row of the
+      rowid is read with its own time, which must be the one given.
+      `trq_check_pending_rowid()` answers -1 for both with no log (its
+      header always said *"-1 if rowid not exists"*; it answered 1), and
+      the gate counts the ack in its WARNING *"Ack of a peer refused: it
+      names no message of the queue"*, at most one a minute. An ack of a
+      message acked before is still nothing. The criticals of
+      `tranger2_read_user_flag()` and `tranger2_set_user_flag()` are as they
+      were, for the rows the yuno itself names. To know: that question is
+      now a list of one row (an open and a close of an iterator) instead of
+      a `pread()`; it is asked only for an ack of a message the gate does
+      not hold. Test: `test_c_qiogate_alert` (eight forged acks, the two
+      criticals expected no more; red before).
 
 ## v7.33.0 (2026-12-03)
 

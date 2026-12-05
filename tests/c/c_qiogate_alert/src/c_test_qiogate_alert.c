@@ -30,13 +30,16 @@
  *
  *          And the acks a peer makes up (N_FORGED of them): a frame without
  *          `__md_trq__`, with an empty one, with rowid and time 0, with
- *          values that are not numbers, and with a rowid and a time of no
- *          record. The gate says ONE warning for them all ("Ack of a peer
- *          refused: it names no message of the queue") and its queue keeps
- *          its 10 messages. Up to 7.33.0 those seven frames were 41 ERRORs,
- *          most with a stack. The last one still makes timeranger2 say its
- *          own critical ("Cannot read record metadata, short read"): the
- *          gate asks the disk for a rowid and a time that are not 0.
+ *          values that are not numbers, with a rowid past the last of the
+ *          queue, and with the rowid of a message acked before and a time
+ *          that is not its own. The gate says ONE warning for them all
+ *          ("Ack of a peer refused: it names no message of the queue") and
+ *          its queue keeps its 10 messages. Up to 7.33.0 the first seven
+ *          frames were 41 ERRORs, most with a stack; and until the queue
+ *          answered them itself (trq_check_pending_rowid()), the last two
+ *          made timeranger2 say a critical with a stack each, as of a
+ *          store damaged ("Cannot read record metadata, short read",
+ *          "__t__ not match, topic_idx.md corrupted").
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -319,6 +322,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         "__md_trq__",
             "__msg_rowid__", (json_int_t)999999,
             "__msg_t__", (json_int_t)31536000,  // 1971-01-01
+            "result", 0
+    ));
+    send_forged_ack(gobj, q1, json_pack("{s:{s:I, s:I, s:i}}",
+        "__md_trq__",
+            "__msg_rowid__", (json_int_t)1,     // acked above: not in the queue, on disk
+            "__msg_t__", (json_int_t)31536000,  // not its time
             "result", 0
     ));
     check(gobj, "10 after the forged acks", gobj_read_integer_attr(q1, "msgs_in_queue") == 10);

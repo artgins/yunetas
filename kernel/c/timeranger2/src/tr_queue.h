@@ -160,7 +160,18 @@ PUBLIC q_msg_t * trq_get_by_rowid(tr_queue_t * trq, uint64_t rowid);
 
 /**
     Check pending status of a rowid (low level)
-    Return -1 if rowid not exists, 1 if pending, 0 if not pending
+    Return -1 if rowid not exists, 1 if pending, 0 if not pending.
+    "Not exists": the queue has no record with that rowid AND that time
+    (`__t__`, the md2 `__t__` of the record, as trq_msg_time() gives it).
+    The pair can come from outside (the ack of a peer): -1 is said with no
+    log, the caller says what it means there. E.g.:
+
+        int pending = trq_check_pending_rowid(trq, __t__, rowid);
+        if(pending < 0) {
+            // not a message of this queue: an ack made up, or of a queue backed up
+        } else if(pending == 0) {
+            // acked before
+        }
 */
 PUBLIC int trq_check_pending_rowid(
     tr_queue_t * trq,

@@ -108,19 +108,23 @@ with a limit of 20000 open files ran out with 10000 keys. The tranger
 reacts to that (it closes the descriptors of the topic, logs *"TOO MANY
 OPEN FILES"* and opens again), but whatever opened a file before it had
 failed: an `accept()`, the `topic_var.json` of a `rowid` create. Now the
-master counts the keys with descriptors kept, in all its topics, once every
-64 keys that enter, and at a quarter of the soft limit of open files
-(`RLIMIT_NOFILE`; never fewer than 64 keys) it closes them all. A closed
+master counts the descriptors it keeps, in all its topics, and at half of
+the soft limit of open files (`RLIMIT_NOFILE`; never fewer than 128
+descriptors) it closes them all but the two of the file in hand. A closed
 file is opened again by its next append or read, so what the tranger answers
 does not change; below the ceiling nothing changes at all.
 
-The ceiling counts KEYS, not files, and a key is counted when it enters the
-cache: a key read across many files (a topic with a file per day, read over
-its history) holds two descriptors per file and is counted once. Such a
-topic can still run out (measured on a master with a limit of 1024: 10 keys
-of 300 files each, a keyless list, 5 times *"TOO MANY OPEN FILES 3"*); the
-reaction to it is the one above, and no record is lost. The ceiling is also
-per tranger, and a yuno can have several.
+The ceiling counts FILES, whatever keys they are of: a key read across many
+files (a topic with a file per day, read over its history) holds two
+descriptors per file, and they count like those of any other key. (The
+first version of the ceiling counted keys, each once, when it entered the
+cache: a master with a limit of 1024 that loaded 10 keys of 300 files each
+with a keyless list logged *"TOO MANY OPEN FILES 3"* 5 times; now, none.)
+The count is not made at every open: after a count the tranger knows how
+many files it can open before the next one, and it never counts again
+before an eighth of the ceiling, so it can hold that eighth above the
+ceiling for a moment. The ceiling is per tranger, and a yuno can have
+several: each one takes up to half of the limit.
 
 A follower (a tranger that is not the master) has the same ceiling for the
 descriptors it opened by path: the load of a list, a page of an iterator.
@@ -128,7 +132,9 @@ The ones an `rt_disk` feed reads a key through are more than a cache. The
 feed checked them to be the files of the life of the key (the `.md2` is the
 file its link names), and the next records of the key are read through
 them whatever `keys/<key>/` is by then. Those are neither counted nor
-closed. So a follower holds, on top of the ceiling, three descriptors for
+closed: the two of each file checked, not every file of its key (the other
+files of that key, opened by a load, are closed like any other). So a
+follower holds, on top of the ceiling, three descriptors for
 each key written while a feed of the key is open (its `.md2`, its `.json`
 and the key's directory in `disks/<rt_id>/`), one more for each other feed
 of the key, and two more for each new file of the key: that part still
@@ -147,6 +153,12 @@ ls /proc/$(pgrep -x <yuno>)/fd | wc -l
 ls /proc/$(pgrep -x <replica>)/fd | wc -l
 # up to 7.33.0: 18000 and more; now: about 10000, plus 3 for each node
 # written since its feed opened
+
+# a yuno that reads the history of 10 devices, a file a day, 300 days,
+# soft limit of 1024 open files
+ls /proc/$(pgrep -x <yuno>)/fd | wc -l
+# up to 7.33.0: it ran out at 1024 (6000 files to read), *"TOO MANY OPEN
+# FILES 3"*; now: about 512 at most (576 between two counts)
 ```
 
 ## Filesystem watcher
