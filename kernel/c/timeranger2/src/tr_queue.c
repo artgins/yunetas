@@ -746,6 +746,9 @@ PUBLIC int trq_check_pending_rowid(
     uint64_t __t__,
     uint64_t rowid
 ) {
+    if(!take_queue_topic(trq)) {
+        return -1;  // Error already logged (once)
+    }
     if(rowid == 0 || rowid > tranger2_topic_size(trq->tranger, trq->topic_name)) {
         return -1;  // no record of the queue
     }

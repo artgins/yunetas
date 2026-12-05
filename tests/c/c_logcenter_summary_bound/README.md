@@ -6,7 +6,7 @@ records that are well formed: make the summary grow with a new name in each
 record, and restart the node with a record of the msgset `Queue`.
 
 The yuno has two services: `logcenter` (`C_LOGCENTER` on
-`udp://127.0.0.1:7982`, no log file, no summary by email,
+`udp://127.0.0.1:24305`, no log file, no summary by email,
 `max_summary_keys` 5, `restart_on_alarm` with `queue_restart_limit` 10000,
 and `exit 3` as its `restart_yuneta_command`) and the driver
 `C_TEST_SUMMARY_BOUND`, the default one. From a plain UDP socket the driver

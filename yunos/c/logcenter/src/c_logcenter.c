@@ -1199,7 +1199,12 @@ PRIVATE int do_log_stats(hgobj gobj, int priority, json_t *kw, BOOL *bad_field)
         if(json_is_integer(jn_queue_size)) {
             queue_size = json_integer_value(jn_queue_size);
         } else if(json_is_real(jn_queue_size)) {
-            queue_size = (json_int_t)json_real_value(jn_queue_size);
+            double real_size = json_real_value(jn_queue_size);  // a peer's: any value
+            if(real_size >= 9.2e18) {
+                queue_size = LLONG_MAX;   // json_int_t is a long long
+            } else if(real_size >= 0) {
+                queue_size = (json_int_t)real_size;
+            }
         } else if(jn_queue_size && bad_field) {
             *bad_field = TRUE;
         }
@@ -1857,15 +1862,14 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         /*
          *  Not gbuf2json_from_peer(): it says each failure, and here there
          *  is no channel to close on the peer that sends them. Parsed as it
-         *  does. The "gbuffer" keys are dropped without a word: this json
-         *  is read by key and released as a json, it is never a kw.
+         *  does. Its "gbuffer" keys need no drop: this json is read by key
+         *  and released as a json, it is never a kw.
          */
         json_t *jn_value = json_loads((const char *)bf, JSON_DECODE_ANY|JSON_ALLOW_NUL, NULL);
         if(!jn_value) {
             note_refused_record(gobj, REFUSED_NOT_JSON, (unsigned char)*spriority, gbuffer_getlabel(gbuf), len);
         } else {
             BOOL bad_field = FALSE;
-            drop_binary_keys(jn_value);
             do_log_stats(gobj, priority, jn_value, &bad_field);
             json_decref(jn_value);
             if(bad_field) {

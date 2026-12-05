@@ -1035,11 +1035,18 @@ PRIVATE q_msg_t *enqueue_message(
     }
 
     /*
-     *  As trq_msg_json() gives it: without what the append wrote in it
+     *  As trq_msg_json() gives it: without what the append wrote in it.
+     *  A copy of the top level: the json the queue saved is the one the
+     *  live lists of its topic received (a C_TRANGER of the store, a GUI on
+     *  it), and the send writes `__md_trq__` in what it gets.
      */
-    json_object_del(kw_clean_clone, "__md_tranger__");
-    json_object_del(kw_clean_clone, "__rowid__");
-    *jn_queued = kw_clean_clone;
+    json_t *queued = json_copy(kw_clean_clone);
+    JSON_DECREF(kw_clean_clone)
+    if(queued) {
+        json_object_del(queued, "__md_tranger__");
+        json_object_del(queued, "__rowid__");
+    }
+    *jn_queued = queued;    // NULL: the send reads it from the queue
 
     return msg;
 }

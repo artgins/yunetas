@@ -631,13 +631,17 @@ PRIVATE int start_listening(hgobj gobj)
         /*--------------------------------*
          *      Legacy method
          *--------------------------------*/
-        yev_start_event(priv->yev_server_accept);
+        if(yev_start_event(priv->yev_server_accept) < 0) {
+            accept_failed(gobj, ENOMEM);    // the cause logged by yev_start_event()
+        }
         if(priv->use_dups > 0) {
             GBMEM_FREE(priv->yev_dups)  // of the last start: all its events destroyed (end_of_stop)
             priv->yev_dups = GBMEM_MALLOC((priv->use_dups + 1)* sizeof(yev_event_h *));
             for(int dup_idx=1; dup_idx<=priv->use_dups; dup_idx++) {
                 priv->yev_dups[dup_idx] = yev_dup_accept_event(priv->yev_server_accept, dup_idx, gobj);
-                yev_start_event(priv->yev_dups[dup_idx]);
+                if(yev_start_event(priv->yev_dups[dup_idx]) < 0) {
+                    accept_failed(gobj, ENOMEM);    // the cause logged by yev_start_event()
+                }
             }
         }
 
@@ -1137,17 +1141,27 @@ PRIVATE void accept_again(hgobj gobj)
 
     priv->accept_retry_armed = FALSE;
 
-    if(priv->yev_server_accept && yev_event_is_stopped(priv->yev_server_accept)) {
+    /*
+     *  Stopped (it failed) or, in the legacy method, idle (its first start
+     *  failed: it was never submitted). In the new method the accept of the
+     *  server is idle by design: the clisrvs accept, each with a dup of it.
+     */
+    BOOL legacy = (json_object_size(priv->child_tree_filter) > 0)? TRUE : FALSE;
+    if(priv->yev_server_accept &&
+            (yev_event_is_stopped(priv->yev_server_accept) ||
+             (legacy && yev_event_is_idle(priv->yev_server_accept)))) {
         if(yev_start_event(priv->yev_server_accept) < 0 ||
-                yev_event_is_stopped(priv->yev_server_accept)) {
+                !yev_event_is_running(priv->yev_server_accept)) {
             not_started = TRUE; // logged, or the ERROR of accept_failed() stands
         }
     }
     if(priv->yev_dups) {
         for(int dup_idx=1; dup_idx<=priv->use_dups; dup_idx++) {
-            if(priv->yev_dups[dup_idx] && yev_event_is_stopped(priv->yev_dups[dup_idx])) {
+            if(priv->yev_dups[dup_idx] &&
+                    (yev_event_is_stopped(priv->yev_dups[dup_idx]) ||
+                     yev_event_is_idle(priv->yev_dups[dup_idx]))) {
                 if(yev_start_event(priv->yev_dups[dup_idx]) < 0 ||
-                        yev_event_is_stopped(priv->yev_dups[dup_idx])) {
+                        !yev_event_is_running(priv->yev_dups[dup_idx])) {
                     not_started = TRUE; // logged, or the ERROR of accept_failed() stands
                 }
             }

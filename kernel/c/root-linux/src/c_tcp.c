@@ -524,6 +524,12 @@ PRIVATE int mt_start(hgobj gobj)
              *  Legacy method
              */
             set_connected(gobj, priv->fd_clisrv);
+            /*
+             *  Nothing of the gobj is read after it: a connection that
+             *  ends inside it (a read or a TLS filter that cannot start)
+             *  stops, and a volatile clisrv is destroyed by its host
+             */
+            return 0;
 
         } else {
             /*

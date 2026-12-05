@@ -867,7 +867,8 @@ PRIVATE int open_queues(hgobj gobj)
 /***************************************************************************
  *  Server: the queues of a NEW session that ends with its connection (MQTT
  *  5: Session Expiry 0; MQTT 3.1.1: clean session) are not opened at its
- *  CONNECT, but here, at its first QoS 1 or 2 message in either direction.
+ *  CONNECT, but here, at its first outgoing QoS 1 or 2 message, or incoming
+ *  QoS 2 (an incoming QoS 1 is acknowledged at once and queued nowhere).
  *  Opening them creates two topics in the store (directories, files,
  *  durable writes, a watcher each) and its close deletes them: more than
  *  300 system calls and 4 fsync for each connection, also for the clients

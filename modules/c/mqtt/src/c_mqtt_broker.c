@@ -26,8 +26,8 @@
 /*
  *  Key of the dict of subscribers in a node of the subscription trees. It
  *  lives beside the keys of the node's child levels, which a client chooses,
- *  so it has a '/': no topic level can have one. Up to 7.33.0 it was "/subs",
- *  and the filter `T//subs/X` went into the subscribers of `T`
+ *  so it has a '/': no topic level can have one. Up to 7.33.0 it was "@subs",
+ *  and the filter `T/@subs/X` went into the subscribers of `T`
  */
 #define SUBS_KEY    "/subs"
 #define FOREIGN_TREEDB_LOG_INTERVAL_MS  (10*1000)   // one WARNING per interval, see treedb_event_is_mine()
