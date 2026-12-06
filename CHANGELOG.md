@@ -1,5 +1,26 @@
 # **Changelog**
 
+## v7.34.3 (2026-12-06)
+
+A lite release: only `agent22` changes. Its `build-package` upgrades the
+`yunetas` CLI before it builds. Deploy it to the `agent22` of the nodes that
+build from source. The other yunos and the main agent do not need this
+release. On the dev machine the test `c_agent22_build_package` and the other
+tests of `agent22` passed. There is no performance study, because the change
+is a step of the shell job of `build-package`, which no benchmark runs.
+
+- **`build-package` of `agent22` upgrades the `yunetas` CLI.** Up to 7.34.2
+  the job never upgraded the CLI (PyPI, pipx), so a node that builds from
+  source made its package and built its projects with the CLI that it had.
+  Now step 2, after the checkout of the tag, runs `pipx upgrade yunetas` as
+  the owner of the agents, for `build_net_timeout` seconds at most. A
+  failure of pipx is a WARNING in the log of the job, and the job goes on
+  with the CLI that the node has. A CLI older than the `__version__` of
+  `utils/python/tui_yunetas` at the tag is a WARNING too (*"PyPI has no X
+  yet?"*). The log gives the version before and after the upgrade, and
+  `build-package-status` gives `cli_version` (after the upgrade) and
+  `tag_cli_version`. Test: `c_agent22_build_package`.
+
 ## v7.34.2 (2026-12-06)
 
 A lite release for the nodes that build from source. It changes no code and no
