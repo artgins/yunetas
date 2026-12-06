@@ -66,8 +66,6 @@ a.out
 core.*
 packages/deb/authorized_keys/*
 !packages/deb/authorized_keys/.gitkeep
-packages/deb/webserver/*
-!packages/webserver/.gitkeep
 
 .hgignore
 .hgtags

@@ -78,7 +78,6 @@ pin by content that the build checks:
 | jansson, liburing, mbedtls, openssl, pcre2, argp-standalone, ncurses, nginx | `TAG_<LIB>` | `COMMIT_<LIB>` (`repos2clone.sh`) | `checkout_pinned`, in `extrae.sh` and in `configure-libs.sh` |
 | libbacktrace (no releases, no tags) | none | `COMMIT_LIBBACKTRACE` | the same |
 | submodules of mbedtls, openssl, pcre2 | none | the commit that their parent commit records | git |
-| openresty | `TAG_OPENRESTY` | `SHA256_OPENRESTY` of the release tarball, kept as `sources/openresty-<tag>.tar.gz` | `sha256sum -c` in `extrae.sh`, on the copy of `sources/` (downloaded there only when it has none of the tag) |
 | Python modules that generate mbedtls' sources | `requirements/mbedtls*.in` | `requirements/mbedtls-tools.txt`, `requirements/mbedtls.txt` (version and sha256 of every file) | `pip install --require-hashes` in `configure-libs.sh` |
 
 `checkout_pinned <name> <tag> <commit>` (in `repos2clone.sh`) checks out the

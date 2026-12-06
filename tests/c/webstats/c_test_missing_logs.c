@@ -3,25 +3,20 @@
  *
  *          Which missing log files webstats reports.
  *
- *          1) The tree that the web server choice requires. With no paths
- *             configured, `list-sources` says of each file of the two
- *             standard trees whether it may be missing (`missing_ok`). The
- *             tree of the server that the choice file names must be there,
- *             the other may be missing, and with no choice file neither is
- *             required. The file is read as the yuneta-webserver wrapper
- *             reads it: a word that is not "openresty" is nginx.
+ *          1) The default files. With no paths configured, `list-sources`
+ *             gives the four files of the nginx tree (access, error, and
+ *             the '.1' of each), and each one must be there (`missing_ok`
+ *             false). Up to 7.34.0 webstats took the openresty tree too,
+ *             and a file of the tree that /etc/yuneta/webserver did not
+ *             name could be missing.
  *          2) The reader. A C_LOG_READER of a file that does not exist
  *             publishes EV_LOG_ERROR. With `missing_ok` it logs nothing,
- *             without it the WARNING "Cannot open log file". Up to 7.32.12
- *             every missing file was that WARNING, so a node that runs one
- *             web server had it every day for the tree of the other one.
+ *             without it the WARNING "Cannot open log file".
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
-#include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <c_log_reader.h>
 #include <c_webstats.h>
@@ -31,12 +26,10 @@
  *              Constants
  ***************************************************************************/
 #define BASE            "/tmp/test_webstats_missing_logs"
-#define CHOICE_FILE     BASE "/webserver"
 #define MISSING_LOG     BASE "/logs/missing.log"
 
 #define NGINX_TREE      "/yuneta/bin/nginx/"
-#define OPENRESTY_TREE  "/yuneta/bin/openresty/"
-#define TREE_FILES      8       // access, error, and the '.1' of each, in two trees
+#define TREE_FILES      4       // access, error, and the '.1' of each
 
 /***************************************************************************
  *              Structures
@@ -45,8 +38,7 @@
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
-PRIVATE int write_choice(hgobj gobj, const char *content);
-PRIVATE int check_required_tree(hgobj gobj, const char *required, const char *what);
+PRIVATE int check_default_files(hgobj gobj, const char *what);
 PRIVATE int start_reader(hgobj gobj, BOOL missing_ok);
 
 /***************************************************************************
@@ -150,31 +142,10 @@ PRIVATE int mt_pause(hgobj gobj)
 
 
 /***************************************************************************
- *  Write the web server choice of the test
+ *  list-sources gives the four files of the nginx tree, each one required,
+ *  and no file of another web server
  ***************************************************************************/
-PRIVATE int write_choice(hgobj gobj, const char *content)
-{
-    FILE *file = fopen(CHOICE_FILE, "w");
-    if(!file) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot write the web server choice of the test",
-            "path",         "%s", CHOICE_FILE,
-            NULL
-        );
-        return -1;
-    }
-    fputs(content, file);
-    fclose(file);
-    return 0;
-}
-
-/***************************************************************************
- *  list-sources says that the files of the `required` tree must be there
- *  and those of the other tree may be missing. NULL: neither is required.
- ***************************************************************************/
-PRIVATE int check_required_tree(hgobj gobj, const char *required, const char *what)
+PRIVATE int check_default_files(hgobj gobj, const char *what)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -185,19 +156,17 @@ PRIVATE int check_required_tree(hgobj gobj, const char *required, const char *wh
     size_t idx;
     json_t *jn_row;
     json_array_foreach(kw_get_list(gobj, jn_resp, "data", 0, KW_REQUIRED), idx, jn_row) {
-        const char *path = kw_get_str(gobj, jn_row, "path", "", KW_REQUIRED);
-        const char *tree;
-        if(strncmp(path, NGINX_TREE, strlen(NGINX_TREE))==0) {
-            tree = "nginx";
-        } else if(strncmp(path, OPENRESTY_TREE, strlen(OPENRESTY_TREE))==0) {
-            tree = "openresty";
-        } else {
-            continue;   // not a file of the standard trees
+        const char *kind = kw_get_str(gobj, jn_row, "kind", "", KW_REQUIRED);
+        if(strcmp(kind, "access")!=0 && strcmp(kind, "error")!=0) {
+            continue;   // not a log of the web server
         }
+        const char *path = kw_get_str(gobj, jn_row, "path", "", KW_REQUIRED);
         files++;
-        BOOL must_be_there = (required && strcmp(tree, required)==0)? TRUE:FALSE;
-        BOOL missing_ok = kw_get_bool(gobj, jn_row, "missing_ok", 0, KW_REQUIRED);
-        if(missing_ok == must_be_there) {
+        if(strncmp(path, NGINX_TREE, strlen(NGINX_TREE))!=0) {
+            wrong++;
+            continue;
+        }
+        if(kw_get_bool(gobj, jn_row, "missing_ok", 0, KW_REQUIRED)) {
             wrong++;
         }
     }
@@ -207,7 +176,7 @@ PRIVATE int check_required_tree(hgobj gobj, const char *required, const char *wh
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "list-sources: wrong missing_ok of the standard trees",
+            "msg",          "%s", "list-sources: wrong default files",
             "case",         "%s", what,
             "files",        "%d", files,
             "wrong",        "%d", wrong,
@@ -267,26 +236,10 @@ PRIVATE int start_reader(hgobj gobj, BOOL missing_ok)
 PRIVATE int ac_start_checks(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     /*
-     *  1) The tree that the web server choice requires
+     *  1) The default files: the nginx tree, each file required
      */
-    write_choice(gobj, "openresty\n");
-    check_required_tree(gobj, "openresty",
-        "openresty named: its tree must be there, the nginx tree may be missing"
-    );
-
-    write_choice(gobj, "  NGINX \n");
-    check_required_tree(gobj, "nginx",
-        "nginx named: its tree must be there, the openresty tree may be missing"
-    );
-
-    write_choice(gobj, "apache\n");
-    check_required_tree(gobj, "nginx",
-        "a word that is not openresty is nginx, as yuneta-webserver reads it"
-    );
-
-    unlink(CHOICE_FILE);
-    check_required_tree(gobj, NULL,
-        "no choice file: neither tree is required"
+    check_default_files(gobj,
+        "no path configured: the four files of the nginx tree, each one required"
     );
 
     /*

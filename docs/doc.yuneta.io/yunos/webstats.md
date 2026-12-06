@@ -1,7 +1,7 @@
 (yuno-webstats)=
 # `webstats`
 
-Reads the logs of the node's web server (nginx or openresty), makes a daily
+Reads the logs of the node's web server (nginx), makes a daily
 report of who used the sites and what went wrong, and mails it through
 [`emailsender`](#yuno-emailsender).
 
@@ -129,9 +129,8 @@ address.
 
 | Attribute | Default | Purpose |
 |-----------|---------|---------|
-| `access_log_paths` | both trees | Access logs. The yuno also reads each `<path>.1` |
-| `error_log_paths` | both trees | Error logs, same rule |
-| `webserver_choice_path` | `/etc/yuneta/webserver` | The file that names the web server of the node. With both trees, a missing file of its tree is logged and one of the other tree is not. Empty: not read |
+| `access_log_paths` | the nginx tree | Access logs. The yuno also reads each `<path>.1` |
+| `error_log_paths` | the nginx tree | Error logs, same rule |
 | `report_hour` / `report_minute` | 6 / 0 | Local time of the daily run. The stat `next_run` (epoch seconds) says when it is armed for. A run never arms its own slot again |
 | `send_email` | `true` | `false` keeps the record and skips the mail |
 | `email_to` | — | Destination |
@@ -301,20 +300,15 @@ The package delivers the binary: the `.deb` and the `.rpm` ship
 `outputs/yunos/` whole, so `install-binary` finds it even on a node that
 carries no SDK sources.
 
-**Name the tree the node really serves with.** The default reads both the nginx
-and the openresty tree. A node runs one of them, and the other is usually a
-leftover whose rotated files are read whole every day to contribute nothing —
-on one node that was 111000 lines a day for zero rows. Set `access_log_paths`
-and `error_log_paths` to the live tree.
+**The default is the nginx tree**, `/yuneta/bin/nginx/logs/access.log` and
+`error.log`, and the `.1` of each. Set `access_log_paths` and
+`error_log_paths` only when the logs of the node are somewhere else. A file
+of the list that is missing is logged as the warning *"Cannot open log
+file"*, and the report lists it under Sources.
 
-If one configuration serves nodes that run different web servers, leave the
-two paths empty. `/etc/yuneta/webserver` on each node names the tree that
-must be there. For example, if it says `nginx`, the yuno logs the warning
-*"Cannot open log file"* when a file under `/yuneta/bin/nginx/logs/` is
-missing, and logs nothing for a missing file under
-`/yuneta/bin/openresty/nginx/logs/`. If the node has no
-`/etc/yuneta/webserver`, the yuno logs no missing file of the two trees. Up to
-7.32.12 it logged a missing file of either tree, every day.
+Up to 7.34.0 the default read the openresty tree too, and
+`/etc/yuneta/webserver` named the tree that must be there. nginx is now the
+only web server, and the yuno does not read that file any more.
 
 ## Commands
 

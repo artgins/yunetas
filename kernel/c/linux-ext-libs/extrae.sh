@@ -67,37 +67,4 @@ done
 # Optional: Print a final message
 echo "All repositories have been cloned, each at its pinned commit."
 
-#----------------------------------------#
-#       openresty: release tarball
-#----------------------------------------#
-#  The tarball is kept in sources/, in the repository: openresty.org was
-#  down for a day (HTTP 502, 2026-12-05) and the round stopped here after
-#  every clone was done. It is checked against SHA256_OPENRESTY whatever it
-#  comes from. Only when sources/ has no tarball of this tag (TAG_OPENRESTY
-#  was bumped and the new one is not saved yet) is it downloaded, into
-#  sources/, to be committed with the bump.
-echo ""
-OPENRESTY_TARBALL="openresty-$TAG_OPENRESTY.tar.gz"
-OPENRESTY_SOURCE="../sources/$OPENRESTY_TARBALL"
-if [ -f "$OPENRESTY_SOURCE" ]; then
-    echo "===================> openresty-$TAG_OPENRESTY from sources/$OPENRESTY_TARBALL"
-else
-    echo "===================> Downloading openresty-$TAG_OPENRESTY into sources/"
-    if ! curl -fsSL -o "$OPENRESTY_SOURCE.part" \
-            "https://openresty.org/download/$OPENRESTY_TARBALL"; then
-        rm -f "$OPENRESTY_SOURCE.part"
-        echo "ERROR: cannot download $OPENRESTY_TARBALL and sources/ has no copy of it"
-        exit 1
-    fi
-    mv "$OPENRESTY_SOURCE.part" "$OPENRESTY_SOURCE"
-    echo "NOTE: sources/$OPENRESTY_TARBALL is new: commit it with the bump of TAG_OPENRESTY"
-fi
-if ! echo "$SHA256_OPENRESTY  $OPENRESTY_SOURCE" | sha256sum -c -; then
-    echo "ERROR: sources/$OPENRESTY_TARBALL is not the tarball SHA256_OPENRESTY pins"
-    exit 1
-fi
-mkdir -p openresty
-tar -xzf "$OPENRESTY_SOURCE" -C openresty
-echo "<=================== Finished openresty-$TAG_OPENRESTY"
-
 cd ..

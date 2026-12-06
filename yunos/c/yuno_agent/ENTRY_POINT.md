@@ -853,7 +853,8 @@ systemctl stop  "$WEBUNIT"      # stop_web
 
 `systemctl start` on a unit that already runs does nothing, so it does not
 matter whether systemd or this script gets there first at boot. The unit
-also serves the web server the NODE chose, nginx or openresty.
+runs the web server of the node, nginx (up to 7.34.0 the packages also
+carried openresty).
 
 An older version of the script ran `/yuneta/bin/nginx/sbin/nginx` directly.
 That is a second web server, always plain nginx, that races the unit for

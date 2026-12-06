@@ -49,7 +49,7 @@ license text.
 | `/etc/yuneta/authorized_keys` | conffile | config | Only in a package built with SSH keys. |
 | `/usr/lib/systemd/system/yuneta_agent.service` | file | file | The unit of the main agent. |
 | `/usr/lib/systemd/system/yuneta_agent22.service` | file | file | The unit of `yuneta_agent22`, the second agent. |
-| `/usr/lib/systemd/system/yuneta-webserver.service` | file | file | The unit of the web server (nginx or openresty). |
+| `/usr/lib/systemd/system/yuneta-webserver.service` | file | file | The unit of the web server (nginx). |
 | `/usr/lib/systemd/system/yuneta-core-pattern.service` | file | no | Sets `core_pattern` again after apport (Ubuntu). |
 | `/usr/lib/tmpfiles.d/yuneta-crash.conf` | file | file | Makes `/var/crash` writable by the group `yuneta` at each boot. |
 | `/usr/libexec/yuneta/yuneta-node-uuid` | file | file | Script, run as root. It makes the node uuid from the hardware. |
@@ -86,7 +86,7 @@ manager does not remove them.
 | The user and the group `yuneta`, with `/home/yuneta`. | yes | yes |
 | The user `yuneta` in a list of groups. The list contains `sudo` (`.deb`) or `wheel` (`.rpm`). | yes | yes |
 | `/home/yuneta/.ssh/authorized_keys`, from `/etc/yuneta/authorized_keys`. | if present | if present |
-| `/etc/yuneta/webserver`: `nginx` or `openresty`. Written once, and kept on an upgrade. | yes | yes |
+| `/etc/yuneta/webserver` and `/etc/yuneta/webserver.pkgsave` removed. The packages up to 7.34.0 wrote them to name the web server, `nginx` or `openresty`. The install stops when the file says `openresty`. | yes | yes |
 | `session required pam_limits.so` added to `/etc/pam.d/common-session` and `common-session-noninteractive`. | yes | no |
 | `pam_limits.so` added to `/etc/pam.d/system-auth` and `password-auth`. | no | yes |
 | `en_US.UTF-8` and `es_ES.UTF-8` enabled in `/etc/locale.gen`. | yes | no |
@@ -126,9 +126,7 @@ ls -Z /yuneta/bin/yuneta-webserver /yuneta/agent/yuneta_agent \
     /yuneta/agent/yuneta_agent22 /yuneta/bin/restart-yuneta
 ```
 
-Before an upgrade, the install scripts copy `/etc/yuneta/webserver` to
-`/etc/yuneta/webserver.pkgsave`, and put it back after the upgrade. The
-`.deb` `preinst` also moves a `/etc/logrotate.d/yuneta` that dpkg does not
+The `.deb` `preinst` moves a `/etc/logrotate.d/yuneta` that dpkg does not
 own to `/etc/logrotate.d/yuneta.dpkg-bak`. An operator
 can give a different list of groups with the variable `YUNETA_GROUPS`
 at install time.
@@ -193,19 +191,18 @@ today. The user `yuneta` owns `/yuneta` (the install scripts run
 
 | File | Run as root by | When |
 |---|---|---|
-| `/yuneta/bin/yuneta-webserver`, and the nginx or openresty under `/yuneta/bin/nginx/` or `/yuneta/bin/openresty/` | `yuneta-webserver.service` (it has no `User=`) | At each boot, and at each start of the unit. |
-| `/yuneta/bin/nginx/sbin/nginx -s reload` (or `/yuneta/bin/openresty/bin/openresty -s reload`) | The certbot deploy hook | After each renewal of a certificate. |
+| `/yuneta/bin/yuneta-webserver`, and the nginx under `/yuneta/bin/nginx/` | `yuneta-webserver.service` (it has no `User=`) | At each boot, and at each start of the unit. |
+| `/yuneta/bin/nginx/sbin/nginx -s reload` | The certbot deploy hook | After each renewal of a certificate. |
 | `/yuneta/store/certs/copy-certs.sh` | The certbot deploy hook, and `sudo` from the agent's cert sync | After each renewal of a certificate, and every 15 minutes. |
 | `/yuneta/bin/yuneta-webserver type` | `/etc/init.d/yuneta_agent status` | Each time root asks for the status. |
 | `/yuneta/bin/yuneta-webserver quit` and `stop` | The `postinst` (`.deb`) and the `%post` (`.rpm`) | At each install and upgrade of the package. |
 
 Root also works in two places of `yuneta` without running a file there:
 
-- logrotate rotates `/yuneta/bin/nginx/logs/*.log` and
-  `/yuneta/bin/openresty/nginx/logs/*.log` as root, with no `su`, in a
-  directory that `yuneta` owns (`/etc/logrotate.d/yuneta`). The stanza
-  keeps it that way for now: with `su yuneta yuneta`, logrotate cannot
-  give a rotated file the owner `root` of the openresty nodes, and its
+- logrotate rotates `/yuneta/bin/nginx/logs/*.log` as root, with no `su`,
+  in a directory that `yuneta` owns (`/etc/logrotate.d/yuneta`). The stanza
+  keeps it that way for now: with `su yuneta yuneta`, logrotate cannot give
+  a rotated file the owner `root` that it has on some nodes, and its
   `postrotate` signals a master that runs as root.
 - A child that `setpriv` (or `su`) starts as `yuneta` keeps the
   controlling terminal of root when root runs the hook from a terminal.
@@ -275,9 +272,6 @@ The yunos also read these files. They do not write them:
   writes it.
 - `/var/log/fail2ban.log`, read by `webstats`. The attribute
   `fail2ban_log_path` changes the path, and an empty value turns it off.
-- `/etc/yuneta/webserver`, read by `webstats` to know which log tree must be
-  there. The attribute `webserver_choice_path` changes the path, and an empty
-  value turns it off.
 - `/usr/bin/rsync`, run by `archive_sender`.
 
 These files are written at run time:

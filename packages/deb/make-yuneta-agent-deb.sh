@@ -26,8 +26,6 @@
 #   - Indentation is 4 spaces everywhere (as requested)
 #   - The ssh keys that you put in `authorized_keys/authorized_keys` file,
 #     they will be installed by the .deb in the user yuneta.
-#   - The selection of the webserver can be done with the file `webserver/webserver`
-#     (contents: "nginx" or "openresty"), default nginx
 #######################################################################
 
 set -euo pipefail
@@ -166,19 +164,14 @@ copy_tree() {
 #   logs (the build machine's own, hundreds of MB, that were copied only to
 #   be deleted) and pid files.  The logs directory itself stays, empty:
 #   nginx opens its error log there before it reads the conf.  The *_temp
-#   ones nginx creates when it starts.  Nor the docs of the modules of
-#   OpenResty (openresty/pod/): one directory per module AND version, and the
-#   `make install` of a new OpenResty leaves those of the old ones, so the
-#   package of a machine that upgraded it carried the docs of every version
-#   it had (8 of lua-resty-core on the dev machine).  Nothing reads them.
+#   ones nginx creates when it starts.
 #
 copy_webserver_tree() {
     local src="$1" dst_base="$2"
     if [ -d "$src" ]; then
-        echo "[i] Copying $(basename "$src") -> ${dst_base} (without *_temp, logs, pids, pod)"
+        echo "[i] Copying $(basename "$src") -> ${dst_base} (without *_temp, logs, pids)"
         tar -C "$(dirname "$src")" --dereference \
             --exclude='*_temp' --exclude='*/logs/*' --exclude='*.pid' \
-            --exclude='openresty/pod' \
             -cf - "$(basename "$src")" | tar -C "$dst_base" -xpf -
         local rc=("${PIPESTATUS[@]}")   # Read at once: the next command resets it
         if [ "${rc[0]}" -ne 0 ] || [ "${rc[1]}" -ne 0 ]; then
@@ -192,7 +185,6 @@ copy_webserver_tree() {
 
 copy_tree "/yuneta/bin/ncurses"                 "${WORKDIR}/yuneta/bin"
 copy_webserver_tree "/yuneta/bin/nginx"         "${WORKDIR}/yuneta/bin"
-copy_webserver_tree "/yuneta/bin/openresty"     "${WORKDIR}/yuneta/bin"
 copy_tree "/yuneta/bin/skeletons"               "${WORKDIR}/yuneta/bin"
 # Sparse SDK tree: same YUNETAS_BASE path as a full source checkout, so
 # outputs/ lives at /yuneta/development/yunetas/outputs on EVERY node.
@@ -219,7 +211,7 @@ install -D -m 0644 "${YUNETAS_BASE}/.config"    "${WORKDIR}/yuneta/development/y
 #
 #   The licenses: Yuneta's (LICENSE.txt) and those of the code of others the
 #   package carries (THIRD-PARTY-NOTICES: the external libraries in the static
-#   binaries and outputs_ext/, nginx, OpenResty, glibc). Beside the SDK they
+#   binaries and outputs_ext/, nginx, glibc). Beside the SDK they
 #   cover, and where Debian looks for them (/usr/share/doc/<package>/copyright).
 #
 for _notice in LICENSE.txt THIRD-PARTY-NOTICES; do
@@ -263,11 +255,8 @@ rm -f "${WORKDIR}"/yuneta/development/yunetas/outputs/yunos/stress_* \
 #   *.default but nginx.conf, and the charset maps. And sbin/ loses the
 #   nginx.old that nginx's `make install` keeps.
 #
-for _web in nginx openresty/nginx; do
-    _conf="${WORKDIR}/yuneta/bin/${_web}/conf"
-    if [ ! -d "${_conf}" ]; then
-        continue
-    fi
+_conf="${WORKDIR}/yuneta/bin/nginx/conf"
+if [ -d "${_conf}" ]; then
     rm -f "${_conf}/nginx.conf"
     rm -rf "${_conf}/conf.d"
     _stripped=0
@@ -288,9 +277,9 @@ for _web in nginx openresty/nginx; do
         _stripped=$((_stripped+1))
     done
     mkdir -p "${_conf}/conf.d"
-    rm -f "${WORKDIR}/yuneta/bin/${_web}/sbin/"*.old
-    echo "[i] Stripped node-owned web config from ${_web} (nginx.conf, conf.d/, ${_stripped} other entries of conf/)"
-done
+    rm -f "${WORKDIR}/yuneta/bin/nginx/sbin/"*.old
+    echo "[i] Stripped node-owned web config from nginx (nginx.conf, conf.d/, ${_stripped} other entries of conf/)"
+fi
 
 #
 #   outputs/ keeps only what the SDK installed there.
@@ -377,30 +366,6 @@ if [ -f "${YUNETA_AUTH_KEYS_FILE}" ]; then
     echo "[i] Bundling authorized_keys from ${YUNETA_AUTH_KEYS_FILE}"
     install -D -m 0644 "${YUNETA_AUTH_KEYS_FILE}" "${WORKDIR}/etc/yuneta/authorized_keys"
 fi
-
-# --- Optional: select web server (nginx|openresty) via external file ---
-# Reads ${SCRIPT_DIR}/webserver/webserver if present (contents: "nginx" or "openresty").
-WEB_SELECTOR_FILE="${SCRIPT_DIR}/webserver/webserver"
-WEB_CHOICE="nginx"
-if [ -f "${WEB_SELECTOR_FILE}" ]; then
-    WEB_CHOICE="$(tr '[:upper:]' '[:lower:]' < "${WEB_SELECTOR_FILE}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    case "${WEB_CHOICE}" in
-        nginx|openresty) : ;;
-        *) echo "[!] Invalid webserver in ${WEB_SELECTOR_FILE}: '${WEB_CHOICE}', defaulting to nginx"; WEB_CHOICE="nginx" ;;
-    esac
-fi
-echo "[i] Web server selection: ${WEB_CHOICE}"
-# NOT shipped in the package, in either flavour. Which web server a node runs
-# is the NODE's choice, not the build machine's -- and the build machine has
-# none, so it would ship "nginx" and push that onto every node that runs
-# openresty. It did, on 7.11.0: both openresty nodes came back up serving from
-# the wrong tree with a default config, one of them a client's.
-#
-# Same class of file as nginx.conf, and handled the same way, which is the
-# pattern this packaging already proved: %pre/preinst saves the node's value,
-# %posttrans/postinst puts it back if the transition removed it, and only a
-# node that never had one gets the default seeded.
-WEB_CHOICE_DEFAULT="${WEB_CHOICE}"
 
 # --- Copy yuneta_agent binaries (required) and create default config samples ---
 # Binaries are pre-built into /yuneta/agent/ by `yunetas build`.
@@ -584,7 +549,7 @@ chmod 0644 "${WORKDIR}/usr/lib/systemd/system/yuneta-core-pattern.service"
 mkdir -p "${WORKDIR}/usr/lib/systemd/system"
 cat > "${WORKDIR}/usr/lib/systemd/system/yuneta-webserver.service" <<'EOF'
 [Unit]
-Description=Yuneta node web server (nginx or openresty)
+Description=Yuneta node web server (nginx)
 Documentation=https://doc.yuneta.io/installation
 After=network-online.target
 Wants=network-online.target
@@ -663,10 +628,11 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/install-package" \
 
 # --- The wrapper the unit calls ---
 #
-# The node runs nginx OR openresty and the choice is one word in
-# /etc/yuneta/webserver. A unit file cannot branch on the content of a file,
-# so this is the single place that reads it -- it used to be read in three
-# separate functions of the init script.
+# The single place that names the web server binary: the unit, the init
+# script and the package scripts ask it to run, quit or stop the server.
+# nginx is the only web server. Up to 7.34.0 a node could serve with
+# openresty instead, named in /etc/yuneta/webserver, and this wrapper read
+# that file.
 cat > "${WORKDIR}/yuneta/bin/yuneta-webserver" <<'EOF'
 #!/bin/sh
 #######################################################################
@@ -674,34 +640,20 @@ cat > "${WORKDIR}/yuneta/bin/yuneta-webserver" <<'EOF'
 #
 #   'run'  exec the server with 'daemon off', for yuneta-webserver.service
 #   'quit' ask a server started the old way to finish and go
-#   'type' print which server this node runs
+#   'type' print which server this node runs: always nginx. Kept for the
+#          scripts that ask it, from the time of two servers.
 #
 #           Copyright (c) 2026, ArtGins.
 #           All Rights Reserved.
 #######################################################################
 set -eu
 
-YUNETA_DIR="/yuneta"
-WEBCONF="/etc/yuneta/webserver"
-
-WEBTYPE="nginx"
-if [ -r "$WEBCONF" ]; then
-    WEBTYPE="$(tr '[:upper:]' '[:lower:]' < "$WEBCONF" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-fi
-
-case "$WEBTYPE" in
-    openresty)
-        BIN="${YUNETA_DIR}/bin/openresty/bin/openresty"
-        ;;
-    nginx|*)
-        BIN="${YUNETA_DIR}/bin/nginx/sbin/nginx"
-        ;;
-esac
+BIN="/yuneta/bin/nginx/sbin/nginx"
 
 case "${1:-}" in
     run)
         if [ ! -x "$BIN" ]; then
-            echo "yuneta-webserver: $WEBTYPE binary not found: $BIN" >&2
+            echo "yuneta-webserver: nginx binary not found: $BIN" >&2
             exit 1
         fi
         #
@@ -725,7 +677,7 @@ case "${1:-}" in
         fi
         ;;
     type)
-        echo "$WEBTYPE"
+        echo "nginx"
         ;;
     *)
         echo "Usage: $0 {run|quit|stop|type}" >&2
@@ -824,15 +776,12 @@ cat > "${WORKDIR}/etc/logrotate.d/yuneta" <<'EOF'
 #   when it gets USR1, so without this drop-in access.log and error.log grow
 #   for the life of the node.
 #
-#   Both trees are listed. A node runs nginx OR openresty -- the choice is in
-#   /etc/yuneta/webserver -- but the tree of the other one can be installed and
-#   unused, so missingok covers the one that is not there.
+#   missingok covers a node where nginx is not installed.
 #
 #   The yunos do NOT rotate here. Each one writes numbered files under
 #   /yuneta/realms/<realm>/<yuno>/logs/ and rotates them itself.
 #
 /yuneta/bin/nginx/logs/*.log
-/yuneta/bin/openresty/nginx/logs/*.log
 {
     daily
     rotate 30
@@ -861,8 +810,7 @@ cat > "${WORKDIR}/etc/logrotate.d/yuneta" <<'EOF'
     sharedscripts
 
     #   Take mode and ownership from the file that is rotated: they are not
-    #   the same on all nodes (root on the openresty nodes, yuneta on the
-    #   others).
+    #   the same on all nodes (root on some, yuneta on others).
     #
     #   Do not be surprised if the owner changes on the first rotation. The
     #   file logrotate creates here inherits the old owner, and then nginx
@@ -873,44 +821,37 @@ cat > "${WORKDIR}/etc/logrotate.d/yuneta" <<'EOF'
     create
 
     postrotate
-        for pidfile in /yuneta/bin/nginx/logs/nginx.pid \
-                       /yuneta/bin/openresty/nginx/logs/nginx.pid
-        do
-            if [ -s "$pidfile" ]; then
-                pid=$(cat "$pidfile")
-                #
-                #   Signal only a master that is really alive, and really
-                #   nginx. A pid file outlives a server that was stopped,
-                #   and USR1 sent to a pid the kernel gave to somebody else
-                #   hits a process that has nothing to do with us.
-                #
-                #   Asked through /proc, NOT with `kill -0`. On RHEL/Rocky,
-                #   inside logrotate's SELinux domain (logrotate_t), `kill
-                #   -0` on the master answers "Permission denied" while
-                #   `kill -USR1` goes through. The old guard,
-                #   `if kill -0 ... 2>/dev/null`, therefore skipped the
-                #   signal EVERY night without a word, and nginx went on
-                #   writing to the rotated file until its next restart.
-                #   Measured on a Rocky 9 test node, 2026-09-12.
-                #
-                #   /proc/<pid>/comm is the name of the EXECUTABLE, so it is
-                #   `nginx` for the nginx tree and `openresty` for the
-                #   openresty one. What `ps` shows ("nginx: master process")
-                #   is the command line the master rewrites, and comm does
-                #   not follow it. Matching `nginx` alone never reopened the
-                #   logs of an openresty node, and its access.log stayed
-                #   empty while the server wrote to access.log.1.
-                #
-                case "$(cat /proc/"$pid"/comm 2>/dev/null)" in
-                    nginx|openresty)
-                        kill -USR1 "$pid"
-                        ;;
-                    *)
-                        echo "yuneta logrotate: $pidfile names no live nginx master ($pid), logs not reopened" >&2
-                        ;;
-                esac
-            fi
-        done
+        pidfile=/yuneta/bin/nginx/logs/nginx.pid
+        if [ -s "$pidfile" ]; then
+            pid=$(cat "$pidfile")
+            #
+            #   Signal only a master that is really alive, and really
+            #   nginx. A pid file outlives a server that was stopped,
+            #   and USR1 sent to a pid the kernel gave to somebody else
+            #   hits a process that has nothing to do with us.
+            #
+            #   Asked through /proc, NOT with `kill -0`. On RHEL/Rocky,
+            #   inside logrotate's SELinux domain (logrotate_t), `kill
+            #   -0` on the master answers "Permission denied" while
+            #   `kill -USR1` goes through. The old guard,
+            #   `if kill -0 ... 2>/dev/null`, therefore skipped the
+            #   signal EVERY night without a word, and nginx went on
+            #   writing to the rotated file until its next restart.
+            #   Measured on a Rocky 9 test node, 2026-09-12.
+            #
+            #   /proc/<pid>/comm is the name of the EXECUTABLE, `nginx`.
+            #   What `ps` shows ("nginx: master process") is the command
+            #   line the master rewrites, and comm does not follow it.
+            #
+            case "$(cat /proc/"$pid"/comm 2>/dev/null)" in
+                nginx)
+                    kill -USR1 "$pid"
+                    ;;
+                *)
+                    echo "yuneta logrotate: $pidfile names no live nginx master ($pid), logs not reopened" >&2
+                    ;;
+            esac
+        fi
     endscript
 }
 
@@ -1010,9 +951,9 @@ cat > "${WORKDIR}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #
 #   Yuneta: watch the web server of the node for probes.
 #
-#   logpath is written as globs so a node that installs only one of the two
-#   web servers is not an error: an unmatched glob is skipped, while a literal
-#   path that does not exist is fatal.
+#   logpath is written as a glob so a node without nginx is not an error: an
+#   unmatched glob is skipped, while a literal path that does not exist is
+#   fatal.
 #
 #   ON A NODE WITH SELINUX ENFORCING THE GLOBS DO NOT WORK, and they fail in
 #   the least helpful way available. fail2ban_t cannot list /yuneta/bin, which
@@ -1055,8 +996,8 @@ cat > "${WORKDIR}/etc/fail2ban/jail.d/yuneta-nginx.conf" <<'EOF'
 #   so a zz- name is the last word.
 #
 [DEFAULT]
-#   The nodes call each other -- the openidc discovery of the web server, the
-#   agents, the deploy tools. None of that asks for a .php, so no ban has ever
+#   The nodes call each other -- the agents, the deploy tools. None of that
+#   asks for a .php, so no ban has ever
 #   been owed to a peer, but a jail that can lock the fleet out of itself is
 #   not worth the risk it removes.
 ignoreip = 127.0.0.1/8 ::1
@@ -1073,7 +1014,6 @@ filter   = yuneta-nginx-probe
 #   `get <jail> logpath` answering "No file is currently monitored".
 backend  = auto
 logpath  = /yuneta/bin/*/logs/access.log
-           /yuneta/bin/*/nginx/logs/access.log
 #   WHAT THIS JAIL CANNOT TELL: who made the client ask. A page or an email
 #   of a third party that a user of this node opens can carry three
 #   <img src="https://this-node/x.php">, and the user's browser asks for
@@ -1110,7 +1050,6 @@ enabled  = false
 port     = http,https
 backend  = auto
 logpath  = /yuneta/bin/*/logs/access.log
-           /yuneta/bin/*/nginx/logs/access.log
 maxretry = 3
 findtime = 10m
 bantime  = 1d
@@ -1128,7 +1067,7 @@ cat > "${WORKDIR}/etc/init.d/yuneta_agent" <<'EOF'
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
 # Short-Description: Yuneta Agent service
-# Description:       Start/stop Yuneta Agent yunos and selected web server (nginx or openresty)
+# Description:       Start/stop Yuneta Agent yunos and the web server (nginx)
 ### END INIT INFO
 
 # Keep it simple: Yuneta handles its own daemon/watchdog. No start-stop-daemon here.
@@ -1676,7 +1615,7 @@ Next steps (examples):
   # Standalone (temporarily free port 80)
   # service yuneta_agent stop && /usr/bin/certbot certonly --standalone -d example.com && service yuneta_agent start
 
-  # Webroot (recommended if your Yuneta nginx/openresty serves HTTP):
+  # Webroot (recommended if your Yuneta nginx serves HTTP):
   # 1) In your web server block, add:
   #    location /.well-known/acme-challenge/ {
   #        root /yuneta/share/certbot-webroot;
@@ -1806,7 +1745,6 @@ fi
 
 # Optional web reloads (usually handled by the certbot hook already)
 # [ -x /yuneta/bin/nginx/sbin/nginx ] && /yuneta/bin/nginx/sbin/nginx -s reload || true
-# [ -x /yuneta/bin/openresty/bin/openresty ] && /yuneta/bin/openresty/bin/openresty -s reload || true
 EOF
 chmod 0755 "${WORKDIR}/yuneta/bin/restart-yuneta"
 
@@ -2090,6 +2028,44 @@ WARN
 WARN
 fi
 
+# --- Refuse a node that serves with openresty ---
+#
+# This package does not carry openresty: nginx is the only web server. The
+# upgrade would remove the files of /yuneta/bin/openresty that an earlier
+# package installed, and at the next restart of yuneta-webserver.service the
+# node would serve with nginx and ITS configuration, the stock one on such
+# a node: every site of the node down at once. So the operator moves the
+# node to nginx first, and then upgrades. Up to 7.34.0 the node named its
+# server in /etc/yuneta/webserver.
+if [ -r /etc/yuneta/webserver ] \
+        && [ "$(tr '[:upper:]' '[:lower:]' < /etc/yuneta/webserver | tr -d '[:space:]')" = "openresty" ]; then
+    cat >&2 <<'WARN'
+
+  =====================================================================
+   REFUSED: this node serves with openresty
+  =====================================================================
+
+   /etc/yuneta/webserver says "openresty", and this package does not
+   carry openresty any more: nginx is the only web server of Yuneta.
+   The upgrade would remove the openresty binary, and at the next
+   restart the node would serve the stock nginx configuration instead
+   of its own.
+
+   Move the node to nginx first, then install again:
+
+       1. Copy the configuration of the node, nginx.conf and conf.d/,
+          from /yuneta/bin/openresty/nginx/conf/ to
+          /yuneta/bin/nginx/conf/, and remove its Lua directives.
+       2. sudo /yuneta/bin/nginx/sbin/nginx -t
+       3. echo nginx | sudo tee /etc/yuneta/webserver
+       4. sudo systemctl restart yuneta-webserver.service
+
+  =====================================================================
+
+WARN
+    exit 1
+fi
+
 # --- Adopt a conffile the node has but dpkg does not own ---
 #
 # /etc/logrotate.d/yuneta reached some nodes by hand before it shipped in the
@@ -2108,23 +2084,11 @@ for _cf in /etc/logrotate.d/yuneta; do
     fi
 done
 
-# --- Save the node's web server choice ---
-#
-# The package stopped shipping /etc/yuneta/webserver, and a file an upgrade no
-# longer provides is a file the package manager removes. Same trap nginx.conf
-# fell into in 7.9.1, so the same net: copy it aside here, postinst puts it
-# back.
-if [ -f /etc/yuneta/webserver ]; then
-    cp -a /etc/yuneta/webserver /etc/yuneta/webserver.pkgsave || true
+_conf="/yuneta/bin/nginx/conf"
+if [ -f "${_conf}/nginx.conf" ]; then
+    cp -a "${_conf}/nginx.conf" "${_conf}/nginx.conf.pkgsave"
+    echo "[preinst] saved ${_conf}/nginx.conf"
 fi
-
-for _web in nginx openresty/nginx; do
-    _conf="/yuneta/bin/${_web}/conf"
-    if [ -f "${_conf}/nginx.conf" ]; then
-        cp -a "${_conf}/nginx.conf" "${_conf}/nginx.conf.pkgsave"
-        echo "[preinst] saved ${_conf}/nginx.conf"
-    fi
-done
 
 exit 0
 EOF
@@ -2231,34 +2195,38 @@ fi
 # carries nginx.conf or conf.d/ (see the payload strip in the builder), so
 # an upgrade cannot touch what the operator wrote. Seed a first install
 # from the pristine nginx.conf.default that the nginx build ships.
-for _web in nginx openresty/nginx; do
-    _conf="/yuneta/bin/${_web}/conf"
-    if [ ! -d "${_conf}" ]; then
-        continue
-    fi
+_conf="/yuneta/bin/nginx/conf"
+if [ -d "${_conf}" ]; then
     if [ ! -d "${_conf}/conf.d" ]; then
         mkdir -p "${_conf}/conf.d"
         chown yuneta:yuneta "${_conf}/conf.d" 2>/dev/null || true
     fi
-    if [ -e "${_conf}/nginx.conf" ]; then
-        continue
+    if [ ! -e "${_conf}/nginx.conf" ]; then
+        if [ -e "${_conf}/nginx.conf.pkgsave" ]; then
+            # dpkg dropped it as an obsolete package file (it was
+            # package-owned until 7.9.0). Put the NODE's own config back —
+            # seeding the stock default here would be the very overwrite
+            # this release exists to stop.
+            install -o yuneta -g yuneta -m 0644 -T \
+                "${_conf}/nginx.conf.pkgsave" "${_conf}/nginx.conf"
+            info "restored ${_conf}/nginx.conf from the pre-upgrade copy"
+        elif [ -e "${_conf}/nginx.conf.default" ]; then
+            install -o yuneta -g yuneta -m 0644 -T \
+                "${_conf}/nginx.conf.default" "${_conf}/nginx.conf"
+            info "seeded ${_conf}/nginx.conf from nginx.conf.default"
+        else
+            warn "no ${_conf}/nginx.conf and no default to seed it from"
+        fi
     fi
-    if [ -e "${_conf}/nginx.conf.pkgsave" ]; then
-        # dpkg dropped it as an obsolete package file (it was
-        # package-owned until 7.9.0). Put the NODE's own config back —
-        # seeding the stock default here would be the very overwrite
-        # this release exists to stop.
-        install -o yuneta -g yuneta -m 0644 -T \
-            "${_conf}/nginx.conf.pkgsave" "${_conf}/nginx.conf"
-        info "restored ${_conf}/nginx.conf from the pre-upgrade copy"
-    elif [ -e "${_conf}/nginx.conf.default" ]; then
-        install -o yuneta -g yuneta -m 0644 -T \
-            "${_conf}/nginx.conf.default" "${_conf}/nginx.conf"
-        info "seeded ${_conf}/nginx.conf from nginx.conf.default"
-    else
-        warn "no ${_conf}/nginx.conf and no default to seed it from"
-    fi
-done
+fi
+
+# --- /etc/yuneta/webserver is not used any more ---
+#
+# It named the web server of the node when there were two, nginx and
+# openresty (up to 7.34.0). The pre-install step refuses a node that names
+# openresty, so the file that is left names nginx, the only server now.
+# Remove it, and the copy that the pre-install step of earlier packages kept.
+rm -f /etc/yuneta/webserver /etc/yuneta/webserver.pkgsave
 
 # Locales: ensure en_US.UTF-8 and es_ES.UTF-8
 if command -v locale-gen >/dev/null 2>&1; then
@@ -2356,24 +2324,6 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl enable yuneta-core-pattern.service >/dev/null 2>&1 || true
     systemctl start yuneta-core-pattern.service >/dev/null 2>&1 || true
 
-    # --- the node's web server choice, created only when absent ---
-    #
-    # The package does not ship /etc/yuneta/webserver: the choice belongs to
-    # the node. A fresh install has none, so seed it; an existing one is never
-    # touched.
-    if [ ! -e /etc/yuneta/webserver ]; then
-        if [ -e /etc/yuneta/webserver.pkgsave ]; then
-            # The upgrade removed it as an obsolete package file. Put the
-            # NODE's choice back: seeding the build default here would be the
-            # very overwrite this change exists to stop.
-            cp -a /etc/yuneta/webserver.pkgsave /etc/yuneta/webserver
-            echo "[postinst] restored /etc/yuneta/webserver from the pre-upgrade copy"
-        else
-            printf '%s\n' "@WEB_CHOICE_DEFAULT@" > /etc/yuneta/webserver
-        fi
-        chmod 0644 /etc/yuneta/webserver
-    fi
-
     # --- hand the web server over to its own unit ---
     #
     # TRANSITION, and it is the part that has to be right: before this
@@ -2395,17 +2345,17 @@ if command -v systemctl >/dev/null 2>&1; then
         /yuneta/bin/yuneta-webserver quit >/dev/null 2>&1 || true
         i=0
         while [ "$i" -lt 20 ]; do
-            if ! pidof nginx >/dev/null 2>&1 && ! pidof openresty >/dev/null 2>&1; then
+            if ! pidof nginx >/dev/null 2>&1; then
                 break
             fi
             sleep 1
             i=$((i+1))
         done
-        if pidof nginx >/dev/null 2>&1 || pidof openresty >/dev/null 2>&1; then
+        if pidof nginx >/dev/null 2>&1; then
             /yuneta/bin/yuneta-webserver stop >/dev/null 2>&1 || true
             i=0
             while [ "$i" -lt 10 ]; do
-                if ! pidof nginx >/dev/null 2>&1 && ! pidof openresty >/dev/null 2>&1; then
+                if ! pidof nginx >/dev/null 2>&1; then
                     break
                 fi
                 sleep 1
@@ -2567,16 +2517,6 @@ echo "    sudo reboot"
 exit 0
 
 EOF
-# The postinst is written from a QUOTED heredoc, so a build variable named in
-# it is a variable of the NODE's shell, where it does not exist: under
-# `set -eu` the first fresh install (no /etc/yuneta/webserver yet) died on
-# "WEB_CHOICE: parameter not set" and left the package unconfigured
-# (7.12.0-7.30.26). The build default goes in as text.
-sed -i "s/@WEB_CHOICE_DEFAULT@/${WEB_CHOICE_DEFAULT}/g" "${WORKDIR}/DEBIAN/postinst"
-if grep -q '@WEB_CHOICE_DEFAULT@\|\${WEB_CHOICE' "${WORKDIR}/DEBIAN/postinst"; then
-    echo "[-] postinst still names the build's WEB_CHOICE" >&2
-    exit 1
-fi
 chmod 0755 "${WORKDIR}/DEBIAN/postinst"
 
 # --- prerm (stop before upgrade/remove) ---

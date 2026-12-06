@@ -6,7 +6,7 @@
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
 # Short-Description: Yuneta Agent service
-# Description:       Start/stop Yuneta Agent yunos and selected web server (nginx or openresty)
+# Description:       Start/stop Yuneta Agent yunos and the web server (nginx)
 ### END INIT INFO
 
 # Keep it simple: Yuneta handles its own daemon/watchdog. No start-stop-daemon here.

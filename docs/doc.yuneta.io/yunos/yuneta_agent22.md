@@ -605,8 +605,8 @@ git config --global status.showStash true
 
 The tag that the job builds is the version that the node runs after its
 next restart. The build writes the agents in `/yuneta/agent`, and the
-external libraries of the tag install their web server (nginx, openresty)
-in `/yuneta/bin`. So `build-package` refuses a tag older than the version of
+external libraries of the tag install their web server (nginx) in
+`/yuneta/bin`. So `build-package` refuses a tag older than the version of
 the `agent22` that answers, with the reason `older-tag`, before the job
 starts. A tag equal to that version, or newer, builds:
 

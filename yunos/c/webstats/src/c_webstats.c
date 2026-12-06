@@ -51,12 +51,9 @@
  ***************************************************************************/
 #define DATE_SIZE           11      // "YYYY-MM-DD" and the zero
 
-#define DEFAULT_ACCESS_LOG_1    "/yuneta/bin/nginx/logs/access.log"
-#define DEFAULT_ACCESS_LOG_2    "/yuneta/bin/openresty/nginx/logs/access.log"
-#define DEFAULT_ERROR_LOG_1     "/yuneta/bin/nginx/logs/error.log"
-#define DEFAULT_ERROR_LOG_2     "/yuneta/bin/openresty/nginx/logs/error.log"
+#define DEFAULT_ACCESS_LOG      "/yuneta/bin/nginx/logs/access.log"
+#define DEFAULT_ERROR_LOG       "/yuneta/bin/nginx/logs/error.log"
 #define DEFAULT_FAIL2BAN_LOG    "/var/log/fail2ban.log"
-#define DEFAULT_WEBSERVER_CHOICE "/etc/yuneta/webserver"
 
 #define MAX_SERVER_ERRORS   500     // 5xx lines kept whole
 #define MAX_SAMPLE_LEN      512     // of an error line kept as the sample
@@ -173,7 +170,6 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send);
 PRIVATE int start_next_file(hgobj gobj);
 PRIVATE int finish_run(hgobj gobj);
 PRIVATE int arm_schedule(hgobj gobj);
-PRIVATE const char *read_webserver_choice(hgobj gobj);
 PRIVATE json_t *build_file_list(hgobj gobj);
 PRIVATE json_t *check_log_rotation(hgobj gobj);
 PRIVATE const char *access_line_stamp(const char *line);
@@ -300,9 +296,8 @@ SDATA_END()
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
-SDATA (DTP_LIST,    "access_log_paths", SDF_RD,             "[]",       "Access logs. The yuno also reads each '<path>.1'. Empty: both standard trees"),
-SDATA (DTP_LIST,    "error_log_paths",  SDF_RD,             "[]",       "Error logs. The yuno also reads each '<path>.1'. Empty: both standard trees"),
-SDATA (DTP_STRING,  "webserver_choice_path",SDF_RD,         DEFAULT_WEBSERVER_CHOICE, "File that names the node's web server. With the standard trees, a missing file of its tree is a warning and one of the other tree is not. Empty: not read"),
+SDATA (DTP_LIST,    "access_log_paths", SDF_RD,             "[]",       "Access logs. The yuno also reads each '<path>.1'. Empty: the nginx tree"),
+SDATA (DTP_LIST,    "error_log_paths",  SDF_RD,             "[]",       "Error logs. The yuno also reads each '<path>.1'. Empty: the nginx tree"),
 SDATA (DTP_INTEGER, "report_hour",      SDF_WR|SDF_PERSIST, "6",        "Local hour of the daily run"),
 SDATA (DTP_INTEGER, "report_minute",    SDF_WR|SDF_PERSIST, "0",        "Local minute of the daily run"),
 SDATA (DTP_INTEGER, "next_run",         SDF_RD|SDF_STATS,   "0",        "When the next scheduled run is armed for (epoch seconds)"),
@@ -1107,77 +1102,16 @@ PRIVATE int arm_schedule(hgobj gobj)
 }
 
 /***************************************************************************
- *  The web server that the node names in `webserver_choice_path`: "nginx"
- *  or "openresty". NULL when the node names none: no file, or the
- *  attribute is empty.
- *
- *  The file is read as the yuneta-webserver wrapper reads it, because the
- *  wrapper is what starts the server: lower case, the blanks around it
- *  dropped, and anything that is not "openresty" is nginx.
- ***************************************************************************/
-PRIVATE const char *read_webserver_choice(hgobj gobj)
-{
-    const char *path = gobj_read_str_attr(gobj, "webserver_choice_path");
-    if(empty_string(path)) {
-        return NULL;    // not read, by configuration
-    }
-
-    int fd = open(path, O_RDONLY|O_CLOEXEC);
-    if(fd < 0) {
-        int open_errno = errno;
-        if(open_errno != ENOENT) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot read the web server choice, no log tree is required",
-                "path",         "%s", path,
-                "errno",        "%d", open_errno,
-                "strerror",     "%s", strerror(open_errno),
-                NULL
-            );
-        }
-        return NULL;    // no file: the node names no web server
-    }
-
-    char bf[NAME_MAX+1];
-    ssize_t nread;
-    do {
-        nread = read(fd, bf, sizeof(bf)-1);
-    } while(nread < 0 && errno == EINTR);
-    int read_errno = errno;
-    close(fd);
-
-    if(nread < 0) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot read the web server choice, no log tree is required",
-            "path",         "%s", path,
-            "errno",        "%d", read_errno,
-            "strerror",     "%s", strerror(read_errno),
-            NULL
-        );
-        return NULL;
-    }
-    bf[nread] = 0;
-
-    left_justify(bf);
-    strntolower(bf, sizeof(bf));
-    if(strcmp(bf, "openresty")==0) {
-        return "openresty";
-    }
-    return "nginx";
-}
-
-/***************************************************************************
  *  The files of a run: what is configured, plus the '.1' of each one.
  *
  *  With delaycompress the file of the previous day is '<path>.1' and it is
  *  not compressed, so the daily run never needs gzip.
  *
- *  Each file says whether it may be missing (`missing_ok`). A file that is
- *  configured must be there, and so must a file of the tree of the web
- *  server that the node names.
+ *  With no path configured, the files are those of Yuneta's nginx, the web
+ *  server of every node (/yuneta/bin/nginx/logs/).
+ *
+ *  Each file says whether it may be missing (`missing_ok`). Every file of
+ *  the list must be there, so it is always false.
  ***************************************************************************/
 PRIVATE json_t *build_file_list(hgobj gobj)
 {
@@ -1185,13 +1119,7 @@ PRIVATE json_t *build_file_list(hgobj gobj)
 
     const char *kinds[] = {"access", "error", 0};
     const char *attrs[] = {"access_log_paths", "error_log_paths", 0};
-    const char *trees[2] = {"nginx", "openresty"};
-    const char *defaults[2][2] = {      // [kind][tree]
-        {DEFAULT_ACCESS_LOG_1, DEFAULT_ACCESS_LOG_2},
-        {DEFAULT_ERROR_LOG_1, DEFAULT_ERROR_LOG_2}
-    };
-    const char *webserver = NULL;
-    BOOL webserver_read = FALSE;
+    const char *defaults[] = {DEFAULT_ACCESS_LOG, DEFAULT_ERROR_LOG, 0};
 
     for(int i=0; kinds[i]; i++) {
         json_t *jn_paths = gobj_read_json_attr(gobj, attrs[i]);
@@ -1211,24 +1139,10 @@ PRIVATE json_t *build_file_list(hgobj gobj)
                 ));
             }
         } else {
-            /*
-             *  A node runs nginx OR openresty. The tree of the other one can
-             *  be installed and unused, so a missing file is not an error
-             *  here: it is the tree that this node does not use. The tree of
-             *  the server that the node names must be there. When the node
-             *  names none, neither tree is required.
-             */
-            if(!webserver_read) {
-                webserver = read_webserver_choice(gobj);
-                webserver_read = TRUE;
-            }
-            for(int t=0; t<2; t++) {
-                BOOL required = (webserver && strcmp(webserver, trees[t])==0)? TRUE:FALSE;
-                json_array_append_new(jn_use, json_pack("{s:s, s:b}",
-                    "path", defaults[i][t],
-                    "missing_ok", required? 0:1
-                ));
-            }
+            json_array_append_new(jn_use, json_pack("{s:s, s:b}",
+                "path", defaults[i],
+                "missing_ok", 0
+            ));
         }
 
         size_t idx;
@@ -5482,9 +5396,8 @@ PRIVATE int ac_log_eof(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 /***************************************************************************
  *  The file could not be read.
  *
- *  It is recorded and the run goes on: a node runs nginx or openresty, so
- *  the tree of the other one is missing by design. What must never happen
- *  is a report that does not say which of its sources it did not read.
+ *  It is recorded and the run goes on. What must never happen is a report
+ *  that does not say which of its sources it did not read.
  ***************************************************************************/
 PRIVATE int ac_log_error(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {

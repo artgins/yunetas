@@ -1,7 +1,7 @@
 # webstats: design
 
 Status: working. `webstats` is a yuno that reads the logs of the web server of
-its node (nginx or openresty). It makes a daily report of traffic, errors, and
+its node (nginx). It makes a daily report of traffic, errors, and
 probes, and sends the report by email through `emailsender`.
 
 Run one yuno on each node. Each node reports on its own logs and sends its own
@@ -51,14 +51,14 @@ The suite already ships every binary in `outputs/yunos/` in the `.deb` and the
 
 ## 3. Where the logs are
 
-The web server writes to one of these two trees. A node runs nginx or
-openresty, not both. The choice is in `/etc/yuneta/webserver`. The other tree
-can be installed and not used.
+The web server, nginx, writes to this tree:
 
 ```
 /yuneta/bin/nginx/logs/access.log            /yuneta/bin/nginx/logs/error.log
-/yuneta/bin/openresty/nginx/logs/access.log  /yuneta/bin/openresty/nginx/logs/error.log
 ```
+
+Up to 7.34.0 the packages also carried openresty, which wrote to
+`/yuneta/bin/openresty/nginx/logs/`.
 
 `logrotate` rotates them each day, keeps 30, and compresses with
 `delaycompress`. Thus the file of the previous day is `access.log.1`, and it is
@@ -91,41 +91,21 @@ the later `match` finds nothing. The same trap applies to any in-place scan.
 
 ### 3.2 The tree that must be there
 
-If `access_log_paths` and `error_log_paths` are empty, the yuno reads both
-trees, and the `.1` of each file. `/etc/yuneta/webserver` tells which tree
-must be there:
-
-- If a file of the tree that it names is missing, the yuno logs the warning
-  *"Cannot open log file"*.
-- If a file of the other tree is missing, the yuno logs nothing.
-- If the node has no `/etc/yuneta/webserver`, no tree must be there.
-
-For example, on a node with this file:
-
-```
-$ cat /etc/yuneta/webserver
-nginx
-```
-
-the yuno warns when `access.log`, `access.log.1`, `error.log` or `error.log.1`
-is missing under `/yuneta/bin/nginx/logs/`. It does not warn for the files
-under `/yuneta/bin/openresty/nginx/logs/`. `list-sources` (§11) shows this as
-`missing_ok`:
+If `access_log_paths` and `error_log_paths` are empty, the yuno reads the
+nginx tree: `access.log`, `error.log`, and the `.1` of each. Every file of
+the list must be there, the default ones and the ones that you configure.
+When one is missing, the yuno logs the warning *"Cannot open log file"*, and
+the report lists the file under Sources. `list-sources` (§11) shows each file
+with `missing_ok` false:
 
 ```json
 {"path": "/yuneta/bin/nginx/logs/access.log.1", "kind": "access", "readable": true, "missing_ok": false}
-{"path": "/yuneta/bin/openresty/nginx/logs/access.log.1", "kind": "access", "readable": false, "missing_ok": true}
 ```
 
-The yuno reads the file as the `yuneta-webserver` wrapper reads it. The
-wrapper starts the server, so the two agree: a word that is not `openresty`
-means nginx. The attribute `webserver_choice_path` changes the path of the
-file (§6). A path that you configure must always be there. In every case, the
-report lists each file that the yuno did not read, under Sources.
-
-Up to 7.32.12, the yuno logged a missing file of either tree. A node that runs
-one web server got the warning every day for a file of the other tree that
-never rotated.
+Up to 7.34.0 the default was two trees, nginx and openresty.
+`/etc/yuneta/webserver` (attribute `webserver_choice_path`) named the tree
+that must be there, and a missing file of the other tree was not logged.
+nginx is now the only web server, and the attribute is removed.
 
 ## 4. The line sets the day window, not the file
 
@@ -299,9 +279,8 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 
 | Attribute | Type | Default | Meaning |
 |---|---|---|---|
-| `access_log_paths` | list | both trees | files to read for the access log |
-| `error_log_paths` | list | both trees | files to read for the error log |
-| `webserver_choice_path` | str | `/etc/yuneta/webserver` | the file that names the web server of the node. With both trees, a missing file of its tree is logged and one of the other tree is not (§3.2). Empty: not read, and no tree must be there |
+| `access_log_paths` | list | the nginx tree | files to read for the access log |
+| `error_log_paths` | list | the nginx tree | files to read for the error log |
 | `report_hour` | int | 6 | local hour of the daily run |
 | `report_minute` | int | 0 | minute of the daily run |
 | `send_email` | bool | true | false leaves the record and skips the mail |

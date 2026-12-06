@@ -226,7 +226,7 @@ only a version string to the package database.
 Do not install the package to make the two numbers agree.
 
 The package contains full trees from the build machine: `/yuneta/bin/nginx`,
-`/yuneta/bin/openresty`, `outputs/`, `outputs_ext/` and `tools/`. The build
+`outputs/`, `outputs_ext/` and `tools/`. The build
 machine can have a different glibc. Then the package installs a web server that
 cannot start on this node. It also installs archives that this node did not
 build. After that, you must build all the software again, external libraries
@@ -367,10 +367,10 @@ The preinst of the package looks for `kernel/` and `.git` in
 installs with no force. It puts its sparse SDK at that path again. Its agents,
 its web server and its tools replace the ones that the build installed.
 
-The package keeps two things of the node. The preinst saves them and the
-postinst restores them:
-- The choice of the web server, in `/etc/yuneta/webserver`.
-- The `nginx.conf` of each web server.
+The package keeps the `nginx.conf` of the node. The preinst saves it and the
+postinst restores it. A node that serves with openresty must move to nginx
+first: the preinst of the packages after 7.34.0 refuses it, and the README of
+the `.deb` gives the steps.
 
 The tools that the build installed in `/yuneta/bin`, and that the package does
 not carry, stay at the version of the build. This command lists them:
@@ -387,7 +387,8 @@ starts it again.
 
 This recipe was tested on 2026-11-28 in a Debian 13 container: a node that
 builds 7.32.4 from source (the recipe above), with openresty chosen and a
-changed `nginx.conf`, then steps 1 to 4 to the package 7.32.5. The choice of
+changed `nginx.conf`, then steps 1 to 4 to the package 7.32.5 (the packages
+up to 7.34.0 carried openresty). The choice of
 openresty and the two `nginx.conf` files stayed. `dpkg -V yuneta-agent` showed
 no changed file. The tests did not include the `.rpm`.
 
@@ -471,7 +472,7 @@ different options. First [build from source](#build-from-source). Then run
 `packages/deb/<ARCH>.sh` or `packages/rpm/<arch>.sh`. See
 [`packages/README.md`](https://github.com/artgins/yunetas/tree/7.34.0/packages).
 
-The package installs the agent, the CLI tools and the bundled openresty under
+The package installs the agent, the CLI tools and the bundled nginx under
 `/yuneta/`. It creates the `yuneta` system user. It applies the kernel tuning
 and the PAM limits. Then it starts the two agents, each in its systemd unit.
 
@@ -600,9 +601,7 @@ and with no difference of layout. The full inventory is in
 > See `packages/README.md` for the four wrapper scripts, one for each
 > architecture
 > ([`AMD64.sh`](https://github.com/artgins/yunetas/blob/7.34.0/packages/deb/AMD64.sh), [`ARM32.sh`](https://github.com/artgins/yunetas/blob/7.34.0/packages/deb/ARM32.sh), [`ARMhf.sh`](https://github.com/artgins/yunetas/blob/7.34.0/packages/deb/ARMhf.sh), [`RISCV64.sh`](https://github.com/artgins/yunetas/blob/7.34.0/packages/deb/RISCV64.sh)). The SDK must be built
-> first (next section). On riscv64 the package has no openresty, because its
-> LuaJIT does not support that architecture. `configure-libs.sh` skips it
-> with a warning, and the node serves with nginx (the default).
+> first (next section).
 >
 > On a machine that builds from source, [`yunetas package`](#cli-package)
 > does the whole job. It makes sure that the tree is the tag, with no changes
@@ -1431,7 +1430,7 @@ pipx install kconfiglib
 `jansson-devel`, `liburing-devel`, `pcre2-devel` and `openssl-devel` give the
 development headers only. Yunetas builds its own static copies under
 `kernel/c/linux-ext-libs` (step 7). Thus on RHEL these packages are necessary
-only for the dynamic link of nginx and openresty.
+only for the dynamic link of nginx.
 ```
 
 :::
@@ -1440,8 +1439,9 @@ only for the dynamic link of nginx and openresty.
 
 ```{dropdown} What each non-obvious package is for
 - `libjansson-dev` / `jansson-devel` — required for libjwt
-- `libpcre2-dev` / `pcre2-devel`      — required by nginx and openresty, which link PCRE2. PCRE1 (`libpcre3-dev` / `pcre-devel`) is not needed: Debian 13 and Rocky 10 no longer have it
-- `perl dos2unix mercurial wget`      — required by openresty (wget fetches its tarballs)
+- `libpcre2-dev` / `pcre2-devel`      — required by nginx, which links PCRE2. PCRE1 (`libpcre3-dev` / `pcre-devel`) is not needed: Debian 13 and Rocky 10 no longer have it
+- `perl`                              — required by the build of OpenSSL (its `Configure` is a Perl script)
+- `dos2unix mercurial wget`           — tools of the developer toolchain
 - `pipx kconfiglib`                   — yunetas configuration tool
 - `pipx myst-plain-lint`              — plain-English (ASD-STE100) check of the docs, from [artgins/myst-plain-english](https://github.com/artgins/myst-plain-english)
 - `kconfig-frontends`                 — alternative configuration tool (Debian only)
@@ -1639,8 +1639,8 @@ yunetas init && yunetas clean && yunetas build
 
 A `.config` that does not name the symbol builds with the mitigations. What is
 **not** done: a yuno is not a position independent executable (a fully static
-binary loads at fixed addresses), and the external libraries, `nginx` and
-`openresty` get the flags of `configure-libs.sh`, not these.
+binary loads at fixed addresses), and the external libraries and `nginx`
+get the flags of `configure-libs.sh`, not these.
 
 ### 7. Build and test
 
@@ -1820,7 +1820,6 @@ MIT, except for `kernel/c/libjwt/*` which is **MPL-2.0**.
 ### Runtime / deploy dependencies
 
 - [nginx](https://nginx.org) — BSD-2-Clause
-- [openresty](https://openresty.org/) — BSD 2-Clause, BSD 3-Clause, MIT, OpenSSL, Zlib, SSLeay
 
 [pipx]:     https://pipx.pypa.io/stable/
 [yunetas]:  https://pypi.org/project/yunetas/

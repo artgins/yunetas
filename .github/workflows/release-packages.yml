@@ -81,7 +81,7 @@ jobs:
           #
           # No libpcre3-dev: PCRE1 was removed from Debian 13, and nothing here
           # links it — the build vendors PCRE2 (kernel/c/linux-ext-libs/build/
-          # pcre2) and openresty wants PCRE2 too. It was dead weight that only
+          # pcre2) and nginx links PCRE2 too. It was dead weight that only
           # survived because it still existed on Ubuntu.
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
@@ -226,8 +226,8 @@ jobs:
           # --setopt=strict=0 installs everything that exists and skips only
           # the unfindable ones; dnf's default is all-or-nothing, so one
           # missing CRB-only -devel would abort the entire set.
-          # No pcre-devel: PCRE1 is gone from Rocky 10, and nginx/openresty
-          # link PCRE2 (pcre2-devel), as on Debian.
+          # No pcre-devel: PCRE1 is gone from Rocky 10, and nginx links
+          # PCRE2 (pcre2-devel), as on Debian.
           dnf -y --setopt=strict=0 install \
             git make cmake ninja-build \
             gcc clang gcc-c++ \

@@ -364,6 +364,7 @@ chmod 0644 "$PKG"
 # /etc/yuneta/webserver yet) died on "WEB_CHOICE: parameter not set" and left
 # the package unconfigured. Seeding the same default they would have written
 # lets those packages install; a node that already has its choice keeps it.
+# The packages after 7.34.0 have one web server, nginx, and remove the file.
 if [ ! -e /etc/yuneta/webserver ]; then
     mkdir -p /etc/yuneta
     printf '%s\n' "nginx" > /etc/yuneta/webserver

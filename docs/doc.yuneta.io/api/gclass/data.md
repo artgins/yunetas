@@ -1686,8 +1686,8 @@ URL to one IP and breaks every phone that changes network mid-session. The
 short lifetime is what limits a leaked URL.
 
 `secure_link` needs nginx built `--with-http_secure_link_module`. Yuneta's
-nginx and openresty are, but a node still running an older build must serve
-inline until its web server is replaced.
+nginx is, but a node still running an older build must serve inline until its
+web server is replaced.
 
 `tests/c/c_assets` covers the whole round trip: a record with its bytes
 beside it through `update-node`, both doors (`content64` and a `gbuffer` of

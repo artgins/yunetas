@@ -59,10 +59,8 @@ packages/rpm/
 ├── riscv64.sh                  <- arch wrapper (RISC-V 64-bit)
 ├── make-yuneta-agent-rpm.sh    <- main packaging script
 ├── README.md                   <- this file
-├── authorized_keys/            <- (optional) SSH keys to bundle
-│   └── authorized_keys
-└── webserver/                  <- (optional) web server selection
-    └── webserver               <- contents: "nginx" or "openresty"
+└── authorized_keys/            <- (optional) SSH keys to bundle
+    └── authorized_keys
 ```
 
 The build makes these files:
@@ -150,49 +148,43 @@ If a node starts without a web server, read
 
 ### The node's web server choice
 
-`/etc/yuneta/webserver` holds one word, `nginx` or `openresty`. It is node
-state, not package content. Neither package ships it.
+nginx is the only web server of Yuneta, so a node has no choice to make. Up
+to 7.34.0 the packages also carried openresty, and the one word in
+`/etc/yuneta/webserver` (`nginx` or `openresty`) named the server of the node.
+That file was node state, and the package scripts saved it and put it back on
+each upgrade.
 
-The reason is the lesson that `nginx.conf` taught in 7.9.1. If the package
-ships the file, the file carries the choice of the BUILD machine. The build
-machine has no choice, so the file says `nginx`. In 7.11.0 that file put
-`nginx` on two nodes that run openresty. Both nodes came back up and served
-from the wrong tree with a default configuration.
-
-The packages handle this file as they handle `nginx.conf`. The `.deb` and the
-`.rpm` do the same steps:
+The packages after 7.34.0 handle the file in two steps:
 
 | Step | What happens |
 |---|---|
-| `preinst` / `%pre` | Copies the value of the node to `/etc/yuneta/webserver.pkgsave` |
-| unpack | The package manager removes a file that the package no longer provides |
-| `postinst` / `%post` | Absent → restore from `.pkgsave`. No `.pkgsave` → seed the build default. Present → leave it alone. |
+| `preinst` / `%pre` | If the file says `openresty`, the install stops with an error and changes nothing |
+| `postinst` / `%posttrans` | The file and its copy `/etc/yuneta/webserver.pkgsave` are removed |
 
-As a result, a node that already has a choice keeps it. Only a node that never
-had one gets a default.
+The refusal protects the sites of the node. Without it, the upgrade removes
+the openresty binary, and at the next restart of `yuneta-webserver.service`
+the node serves with nginx and its stock configuration. Move such a node to
+nginx first, and then install the package again:
 
-One upgrade does not keep the choice: an `.rpm` upgrade from 7.11.0-1/-2.
-Those packages still shipped the file. At `%post` the file of the old package
-is still there, so `%post` restores nothing. rpm removes the file after
-`%post`, and `%posttrans` restores only `nginx.conf`. On such a node, restore
-the choice by hand:
+1. Copy `nginx.conf` and `conf.d/` from `/yuneta/bin/openresty/nginx/conf/`
+   to `/yuneta/bin/nginx/conf/`, and remove the Lua directives.
+2. Run `sudo /yuneta/bin/nginx/sbin/nginx -t`.
+3. Run `echo nginx | sudo tee /etc/yuneta/webserver`.
+4. Run `sudo systemctl restart yuneta-webserver.service`.
 
-```bash
-sudo cp -a /etc/yuneta/webserver.pkgsave /etc/yuneta/webserver   # or webserver.rpmsave
-```
+The upgrade does not remove what is left in `/yuneta/bin/openresty`: the
+configuration and the logs of the node. It serves nothing, and you can
+remove it.
 
-The scriptlets are the scripts that the package manager runs during an
-install. The default is the choice of the build. The build writes it into the
-scriptlets as TEXT. From 7.12.0 to 7.30.26 the scriptlets named the build
-variable instead (`${WEB_CHOICE}`, inside a quoted heredoc). That variable does
-not exist on the node. As a result, the first install on a fresh node died with
-*"WEB_CHOICE: parameter not set"* and left the package unconfigured.
-`install.sh` seeds `nginx` when the node has no choice, so those packages
-install with it. To do the same by hand:
+The packages of 7.12.0 to 7.30.26 cannot install on a fresh node without the
+file. Their scriptlets named a variable of the build (`${WEB_CHOICE}`, inside
+a quoted heredoc) that does not exist on the node, and the first install died
+with *"WEB_CHOICE: parameter not set"*. `install.sh` seeds `nginx` when the
+node has no file, so those packages install with it. To do the same by hand:
 
 ```bash
-printf 'nginx\n' | sudo tee /etc/yuneta/webserver   # or openresty
-sudo dpkg --configure -a                             # .deb; a .rpm: sudo dnf reinstall yuneta-agent
+printf 'nginx\n' | sudo tee /etc/yuneta/webserver
+sudo dpkg --configure -a        # .deb; a .rpm: sudo dnf reinstall yuneta-agent
 ```
 
 ### No automatic reboot
@@ -312,10 +304,10 @@ Since 7.32.7 the builder strips the rest of the files of the build machine
 too, with the same rules as the `.deb` builder. In `conf/` it keeps only what
 the nginx build installs there. It takes out `sbin/*.old` and the
 `__pycache__` directories of `tools/`. Since 7.32.8, `outputs/` keeps only
-the files that the SDK installed, and `openresty/pod/` is left out. The rules
+the files that the SDK installed. The rules
 are in [the README of the `.deb`](../deb/README.md).
 
-- `%pre` copies `/yuneta/bin/{nginx,openresty/nginx}/conf/nginx.conf` to
+- `%pre` copies `/yuneta/bin/nginx/conf/nginx.conf` to
   `nginx.conf.pkgsave`, before rpm touches anything.
 - `%posttrans` restores it. It picks the first of these, in order: an existing
   `nginx.conf` (it leaves it alone) → `nginx.conf.pkgsave` (the file of the
@@ -361,8 +353,7 @@ yuneta-agent-<version>-<release>.<dist>.<arch>.rpm
 ## Optional build-time configuration
 
 This is the same as for the `.deb`. To bundle SSH keys, put them in
-`authorized_keys/authorized_keys`. To choose the web server, write `nginx` or
-`openresty` in `webserver/webserver` (the default is `nginx`).
+`authorized_keys/authorized_keys`.
 [`../README.md`](../README.md) gives the full description of the runtime
 layout, the CLI tools, the service helpers and the certbot integration. This
 package shares all of them.

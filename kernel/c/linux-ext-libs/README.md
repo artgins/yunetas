@@ -25,23 +25,25 @@ Yuneta kernel, so they don't conflict with any system-wide version.
 > when you investigate an HTTP issue, before llhttp itself.
 
 **Their licenses are in `THIRD-PARTY-NOTICES`** at the root of the
-repository, which the `.deb` and `.rpm` install: adding a library here, moving
-one to a version under another license, or adding a bundled module to
-OpenResty is updating that file in the same commit.
+repository, which the `.deb` and `.rpm` install. When you add a library here,
+or move one to a version under another license, update that file in the same
+commit.
 
 ## Additional utilities (linked **dynamically** against system libs)
 
 | Tool      | Upstream                                  |
 |-----------|-------------------------------------------|
 | nginx     | https://github.com/nginx/nginx.git        |
-| openresty | `sources/openresty-<tag>.tar.gz`, the release tarball of https://openresty.org/download/ kept in the repository (sha256 pinned in `repos2clone.sh`) |
+
+nginx is the only web server of Yuneta. openresty was the second one up to
+`configure-libs.sh` v1.34 (see *openresty removed*, below).
 
 > **Linking policy is NOT uniform across this directory.**
 >
 > - **Yuneta kernel** links static against the `.a` files in
 >   `outputs_ext/`. This is what gives `CONFIG_FULLY_STATIC=y` its
 >   self-contained binaries.
-> - **`nginx` / `openresty`** must link **dynamic** against system
+> - **`nginx`** must link **dynamic** against system
 >   `libssl` / `libpcre` / `libz`. Do not unify the two — past attempts
 >   broke nginx in subtle ways. Each consumer of an ext-lib has to
 >   declare its linking mode.
@@ -50,6 +52,24 @@ OpenResty is updating that file in the same commit.
 > `configure-libs.sh` flips a flag, every header/CMakeLists consumer
 > migration must ship in the **same commit**, else the next maintainer
 > reverts it (v1.9 → v1.10 → v1.11 cycle).
+
+### openresty removed (configure-libs.sh v1.35)
+
+`extrae.sh`, `configure-libs.sh` and `re-install-libs.sh` do not extract,
+build or install openresty any more, and its release tarball left
+`sources/`. Its one use that plain nginx cannot do was Lua (a login with
+`lua-resty-openidc` in front of a site), and no node uses it now. The nodes
+that served with openresty serve with nginx since 2026-12-06. The `.deb` and
+the `.rpm` do not ship `/yuneta/bin/openresty`, and they refuse to upgrade a
+node whose `/etc/yuneta/webserver` still says `openresty`.
+
+The other libraries are the same as in v1.34, so no yuno needs a rebuild.
+Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again (`yunetas build` refuses until then). The
+`/yuneta/bin/openresty` that an earlier version installed stays on such a
+node. It serves nothing, and you can remove it.
+
+The sections below that name openresty describe the versions before v1.35.
 
 ### nginx CVE-2026-42945
 

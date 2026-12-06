@@ -390,7 +390,17 @@
 #       needs a rebuild for it. Every node that builds from source must run
 #       `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.34"
+#   version 1.35
+#       openresty is removed. It is not extracted, built or installed any
+#       more, and its release tarball leaves sources/. nginx is the only web
+#       server of Yuneta, and the nodes that served with openresty serve with
+#       nginx since 2026-12-06. The other libraries are the same as in 1.34,
+#       so no yuno needs a rebuild. Every node that builds from source must
+#       run `./extrae.sh && ./configure-libs.sh` again. The tree that an
+#       earlier version installed in /yuneta/bin/openresty stays on the node
+#       until somebody removes it.
+
+VERSION="1.35"
 
 
 source ./repos2clone.sh
@@ -708,47 +718,6 @@ checkout_pinned nginx "$TAG_NGINX" "$COMMIT_NGINX" || exit 1
 make
 make install
 cd ../..
-
-
-#------------------------------------------
-#   openresty
-#------------------------------------------
-#   Built on LuaJIT, which supports a fixed set of architectures (riscv64
-#   is not one of them). Its lj_arch.h stops with an #error on any other
-#   target, so preprocessing it with this build's compiler is the question.
-#
-echo "===================== OPENRESTY ======================="
-LUAJIT_SRC=$(ls -d build/openresty/openresty-"$TAG_OPENRESTY"/bundle/LuaJIT-*/src 2>/dev/null | head -n1)
-if [ -z "$LUAJIT_SRC" ]; then
-    echo "ERROR: no LuaJIT in build/openresty/openresty-$TAG_OPENRESTY/bundle: run ./extrae.sh" >&2
-    exit 1
-fi
-
-if $CC -E -I"$LUAJIT_SRC" "$LUAJIT_SRC/lj_arch.h" >/dev/null 2>&1; then
-    cd build/openresty
-    cd "openresty-$TAG_OPENRESTY"   # the release tarball, unpacked by extrae.sh
-
-    ./configure \
-        --prefix=/yuneta/bin/openresty \
-        --with-http_ssl_module \
-        --with-http_v2_module \
-        --with-http_realip_module \
-        --with-http_stub_status_module \
-        --with-http_gzip_static_module \
-        --with-http_secure_link_module \
-        --with-stream \
-        --with-stream_ssl_module \
-        --with-threads \
-        --with-file-aio \
-        --with-pcre-jit
-
-    gmake
-    gmake install
-    cd ..
-    cd ../..
-else
-    echo "WARNING: openresty NOT built: its LuaJIT does not support $($CC -dumpmachine). This node serves with nginx." >&2
-fi
 
 
 #------------------------------------------

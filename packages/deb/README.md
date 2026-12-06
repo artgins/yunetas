@@ -49,10 +49,8 @@ packages/deb/
 ├── RISCV64.sh                  <- architecture wrapper (RISC-V 64-bit)
 ├── make-yuneta-agent-deb.sh    <- main packaging script (~1360 lines)
 ├── README.md                   <- this file
-├── authorized_keys/            <- (optional) SSH keys to bundle
-│   └── authorized_keys
-└── webserver/                  <- (optional) web server selection
-    └── webserver               <- contents: "nginx" or "openresty"
+└── authorized_keys/            <- (optional) SSH keys to bundle
+    └── authorized_keys
 ```
 
 Generated at build time:
@@ -240,26 +238,33 @@ The `postinst` script runs automatically after file extraction. It does these ac
 
 ### The node's web server choice
 
-`/etc/yuneta/webserver` holds one word, `nginx` or `openresty`. It is
-node state, not package content. Neither package ships it.
+nginx is the only web server of Yuneta, so a node has no choice to make. Up
+to 7.34.0 the packages also carried openresty, and the one word in
+`/etc/yuneta/webserver` (`nginx` or `openresty`) named the server of the node.
+That file was node state, and the package scripts saved it and put it back on
+each upgrade.
 
-The reason is the lesson of nginx.conf in 7.9.1. A file that the package ships
-carries the choice of the BUILD machine. The build machine has no choice, so
-the file says `nginx`. On 7.11.0 that pushed `nginx` onto two nodes that run
-openresty. Both came back up and served from the wrong tree with a default
-configuration.
-
-The handling is the same as for nginx.conf, and it is symmetric between the two
-flavors:
+The packages after 7.34.0 handle the file in two steps:
 
 | Step | What happens |
 |---|---|
-| `preinst` / `%pre` | Copies the node's value to `/etc/yuneta/webserver.pkgsave` |
-| unpack | A file the package no longer provides is removed by the package manager |
-| `postinst` / `%posttrans` | Absent → restore from `.pkgsave`. No `.pkgsave` → seed the build default. Present → leave it alone |
+| `preinst` / `%pre` | If the file says `openresty`, the install stops with an error and changes nothing |
+| `postinst` / `%posttrans` | The file and its copy `/etc/yuneta/webserver.pkgsave` are removed |
 
-Thus a node that already chose keeps its choice. Only a node that never had
-one gets a default.
+The refusal protects the sites of the node. Without it, the upgrade removes
+the openresty binary, and at the next restart of `yuneta-webserver.service`
+the node serves with nginx and its stock configuration. Move such a node to
+nginx first, and then install the package again:
+
+1. Copy `nginx.conf` and `conf.d/` from `/yuneta/bin/openresty/nginx/conf/`
+   to `/yuneta/bin/nginx/conf/`, and remove the Lua directives.
+2. Run `sudo /yuneta/bin/nginx/sbin/nginx -t`.
+3. Run `echo nginx | sudo tee /etc/yuneta/webserver`.
+4. Run `sudo systemctl restart yuneta-webserver.service`.
+
+The upgrade does not remove what is left in `/yuneta/bin/openresty`: the
+configuration and the logs of the node. It serves nothing, and you can
+remove it.
 
 ### 3. Package Removal
 
@@ -282,7 +287,7 @@ These files are marked as `conffiles`, and an upgrade does not overwrite them:
 - `/etc/yuneta/authorized_keys` (if bundled)
 
 Every file that the package puts in `/etc` must be in this list. The package
-does not ship `/etc/yuneta/webserver`: `postinst` writes it once and keeps it.
+does not ship `/etc/yuneta/webserver`, and after 7.34.0 `postinst` removes it.
 The full list of what the package puts outside `/yuneta` is the page
 [Files outside `/yuneta`](https://doc.yuneta.io/files-outside-yuneta)
 (`docs/doc.yuneta.io/files-outside-yuneta.md`). Update that page in the same
@@ -295,7 +300,6 @@ second entry for a file inside it. Instead, these files are stripped from the
 payload. The package cannot replace a file that it does not contain:
 
 - `/yuneta/bin/nginx/conf/nginx.conf` and `conf/conf.d/`
-- `/yuneta/bin/openresty/nginx/conf/nginx.conf` and `conf/conf.d/`
 
 Since 7.32.7 the rest of `conf/` is stripped too. The package keeps in `conf/`
 only what the nginx build installs there:
@@ -334,12 +338,8 @@ built on the machine but is not registered stayed in the package. A clean
 build machine, as in `release-packages.yml`, has nothing else in `outputs/`,
 so nothing is taken out.
 
-Since 7.32.8 the builder also leaves out `/yuneta/bin/openresty/pod/`, the
-docs of the modules of OpenResty. Each module has one directory for each
-version, and the `make install` of a new OpenResty does not remove the
-directories of the old version. So the package of a machine that upgraded
-OpenResty carried the docs of every version that it had. Nothing on a node
-reads them.
+After 7.34.0 the builder does not copy `/yuneta/bin/openresty`: nginx is the
+only web server.
 
 The builder also strips each `__pycache__` directory from `tools/`. The python
 tools leave them when they run on the build machine.
@@ -371,7 +371,6 @@ The `.deb` installs the following tree:
 ├── bin/                                 <- CLI tools (21 utilities)
 │   ├── ncurses/                         <- ncurses libraries
 │   ├── nginx/                           <- bundled nginx
-│   ├── openresty/                       <- bundled openresty
 │   └── skeletons/                       <- project/gclass skeleton templates
 ├── agent/                               <- agent binaries + configs
 │   ├── yuneta_agent                     <- main agent binary
@@ -525,12 +524,10 @@ The busiest node wrote 3.5 MB a day.
 | Path | Period | Keeps |
 |------|--------|-------|
 | `/yuneta/bin/nginx/logs/*.log` | daily | 30, compressed |
-| `/yuneta/bin/openresty/nginx/logs/*.log` | daily | 30, compressed |
 | `/var/log/yuneta/*.log` | monthly | 12, compressed |
 
-Both web server trees are listed. A node runs one or the other (the choice is
-in `/etc/yuneta/webserver`), and `missingok` covers the tree that is absent.
-The `postrotate` reads each `nginx.pid` and sends `USR1` only to a live
+`missingok` covers a node where nginx is not installed.
+The `postrotate` reads `nginx.pid` and sends `USR1` only to a live
 process named `nginx` (asked through `/proc/<pid>/comm`). Thus a stale pid file
 cannot make it signal an unrelated process. When it finds no live master, it
 writes that in the logrotate output (the journal of `logrotate.service`), and
@@ -562,7 +559,7 @@ conffile. Thus a node that edits it keeps its version across upgrades.
 The owner of the log can change on the first rotation, and that is correct.
 `create` gives the new file the owner of the old one. Then nginx reopens it and
 gives it to the `user` of its own configuration, so that the workers can write.
-Measured on the openresty nodes: logrotate leaves `root:root`, and after the
+Measured on two nodes: logrotate leaves `root:root`, and after the
 `USR1` the file is `yuneta:root`.
 
 ### Intrusion Banning (`/etc/fail2ban/`)
@@ -679,7 +676,7 @@ Grants the `yuneta` user passwordless sudo for all commands.
 ### SysV Init Script (`/etc/init.d/yuneta_agent`)
 
 - Starts `yuneta_agent` and `yuneta_agent22` on boot (runlevels 2 3 4 5)
-- Controls the selected web server (nginx or openresty, per `/etc/yuneta/webserver`)
+- Controls the web server, nginx, through `yuneta-webserver.service`
 - Raises resource limits (`ulimit`) before launching agents: open files to
   `fs.nr_open` (4000000), the same value pam_limits gives a login
 - Supports standard `start`, `stop`, `restart`, `force-reload`, `status` operations
@@ -731,21 +728,12 @@ mkdir -p authorized_keys
 cp ~/.ssh/id_rsa.pub authorized_keys/authorized_keys
 ```
 
-### Web Server Selection
-
-To choose between nginx and openresty (default: nginx), create a `webserver/webserver` file:
-
-```bash
-mkdir -p webserver
-echo "openresty" > webserver/webserver
-```
-
 ### Let's Encrypt Integration
 
 The package installs a certbot deploy hook at `/etc/letsencrypt/renewal-hooks/deploy/reload-certs` that:
 
 1. Copies renewed certificates from `/etc/letsencrypt/live/` to `/yuneta/store/certs/`
-2. Reloads the selected web server
+2. Reloads the web server (nginx)
 3. Restarts the Yuneta stack in the background
 
 If `/yuneta/store/certs/certs.list` exists, the hook updates only the listed certificates. If not, it discovers the certificates automatically.

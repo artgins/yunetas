@@ -141,7 +141,7 @@ if [[ "$FAMILY" == "rhel" ]]; then
     #       are dev headers; Yunetas builds its own static copies of
     #       jansson/liburing/openssl/pcre2/ncurses under
     #       kernel/c/linux-ext-libs (outputs_ext/), so these are only
-    #       needed for the dynamically-linked nginx/openresty and for
+    #       needed for the dynamically-linked nginx and for
     #       convenience. They are kept to mirror the Debian list.
     #     - python3-venv has no separate package on RHEL; venv ships with
     #       python3.

@@ -116,8 +116,7 @@ certbot `deploy-hook` at
       the journal once, not at each tick of the sync. A mark
       `/yuneta/store/certs/.no-certificates` remembers that it said it, and
       goes when a certificate comes.
-2. Reload the web server (`nginx -s reload` or `openresty -s reload`), as
-   root.
+2. Reload the web server (`nginx -s reload`), as root.
 3. Broadcast the yuno-level `reload-certs` command to every running
    yuno, as `yuneta`:
    ```bash

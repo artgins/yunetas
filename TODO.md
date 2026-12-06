@@ -398,7 +398,7 @@ application's gate (one application).
   declined then for mbedTLS.
 - **The external libraries are built without the hardening flags** the SDK
   asks for after 7.33.0 (stack protector, `_FORTIFY_SOURCE`, relro, now),
-  and so are nginx and openresty. No `static-pie`. A patch for
+  and so is nginx. No `static-pie`. A patch for
   `configure-libs.sh` exists and was not applied: it bumps the ext-libs
   `VERSION`, so every node that builds from source runs the round again.
 - **The release workflow does not check what it downloads against the pins**
@@ -955,8 +955,8 @@ be weighed again, not as settled.
   mirror `github.com/mirror/ncurses`, whose last tag is 6.4. Upstream has 6.5
   and 6.6, as tarballs (ftp.gnu.org, invisible-island.net). The CVE of 6.4
   (CVE-2023-29491) needs a setuid program, and no Yuneta tool is one. Moving
-  to 6.6 means a tarball with a pinned sha256 in `extrae.sh`, as openresty,
-  and a new `VERSION` of `configure-libs.sh`.
+  to 6.6 means a tarball with a pinned sha256 in `extrae.sh`, and a new
+  `VERSION` of `configure-libs.sh`.
 
 ## 6. Operations and deployment
 
@@ -970,7 +970,7 @@ be weighed again, not as settled.
   output and log it capped, as a fallback for a script without `logger`; the
   agent's WARNING can then point to `journalctl -t copy-certs`.
 - **A package without sudo: root runs no file of `/yuneta`.** Today root runs
-  `/yuneta/bin/yuneta-webserver` and nginx/openresty at boot
+  `/yuneta/bin/yuneta-webserver` and nginx at boot
   (`yuneta-webserver.service` has no `User=`), their `-s reload` in the
   certbot hook, and `/yuneta/store/certs/copy-certs.sh` (the hook, and the
   agent's `cert_sync_copy_cmd` with `sudo`). All of them are in the tree that
@@ -986,7 +986,7 @@ be weighed again, not as settled.
      `/yuneta/store/certs/copy-certs.sh`: remove it, or keep a wrapper and say
      that a sudo grant on the wrapper is not safe.
   2. `yuneta-webserver.service` gets `User=yuneta` and
-     `AmbientCapabilities=CAP_NET_BIND_SERVICE`. Check the nginx/openresty
+     `AmbientCapabilities=CAP_NET_BIND_SERVICE`. Check the nginx
      `user` directive, the pid file and the log paths. The hook reloads with
      `systemctl reload yuneta-webserver`.
      Step 2 must also move every `ssl_certificate` / `ssl_certificate_key`
@@ -996,10 +996,10 @@ be weighed again, not as settled.
   3. Root still runs or works in other places of `/yuneta`:
      `/etc/init.d/yuneta_agent status` runs `/yuneta/bin/yuneta-webserver
      type`; the `postinst` / `%post` runs `yuneta-webserver quit|stop`;
-     logrotate rotates `/yuneta/bin/nginx/logs` and
-     `/yuneta/bin/openresty/nginx/logs` as root with no `su`. A plain
-     `su yuneta yuneta` is not enough there (it cannot keep the root owner of
-     the openresty nodes, and the `postrotate` signals a root master): it
+     logrotate rotates `/yuneta/bin/nginx/logs` as root with no `su`. A plain
+     `su yuneta yuneta` is not enough there (it cannot keep the root owner
+     that the logs have on some nodes, and the `postrotate` signals a root
+     master): it
      comes with step 2, when the master runs as `yuneta`.
   4. Then `files-outside-yuneta.md` can say that a no-sudo site is a
      privilege boundary, with the sudoers lines to grant.
@@ -1075,8 +1075,8 @@ submodule pointers of yunetas. What remains:
   `perf_mqtt_churn`, and the cases `create_rowid`, `keys` and
   `list_filter_text`.
 - **Every node that builds from source runs the ext-libs round again**
-  (`VERSION` 1.34: each library at a recorded commit, and the tarball of
-  openresty taken from `sources/`).
+  (`VERSION` 1.34: each library at a recorded commit. 1.35: openresty
+  removed.)
 - **The first start of the new `mqtt_broker`:** stop the broker of 7.33.0 in
   order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL. The
   start says one INFO, *"Sessions with no time of close (connected when the

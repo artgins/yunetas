@@ -1,5 +1,43 @@
 # **Changelog**
 
+## Unreleased
+
+- **BREAKING: openresty is removed, and nginx is the only web server of
+  Yuneta.** openresty gave one thing that nginx does not have, Lua, and one
+  node used it for a login in front of a site. That site is gone, and the
+  nodes that served with openresty serve with nginx since 2026-12-06.
+    - **The external libraries** (`configure-libs.sh` 1.35): `extrae.sh`,
+      `configure-libs.sh` and `re-install-libs.sh` do not extract, build or
+      install openresty any more, and its release tarball left
+      `kernel/c/linux-ext-libs/sources/`. The other libraries are the same
+      as in 1.34, so no yuno needs a rebuild. Every node that builds from
+      source must run `./extrae.sh && ./configure-libs.sh` again (`yunetas
+      build` refuses until then). The `/yuneta/bin/openresty` that an
+      earlier version installed stays on the node. It serves nothing, and
+      you can remove it.
+    - **The `.deb` and the `.rpm`** do not carry `/yuneta/bin/openresty`.
+      They refuse to install on a node whose `/etc/yuneta/webserver` says
+      `openresty`. Without the refusal, the upgrade removes the binary, and
+      at the next restart the node serves the stock nginx configuration
+      instead of its own. The message of the refusal gives the four steps that move
+      the node to nginx. After the install, the package removes
+      `/etc/yuneta/webserver` and `/etc/yuneta/webserver.pkgsave`, which
+      named the web server when there were two. The wrapper
+      `yuneta-webserver`, the certbot hook, logrotate and the two fail2ban
+      jails know nginx only. `yuneta-webserver type` still answers, always
+      `nginx`, for the scripts that ask it. The build selector
+      `packages/{deb,rpm}/webserver/webserver` is gone.
+    - **`webstats`:** with no `access_log_paths` and `error_log_paths`, it
+      reads the nginx tree, `/yuneta/bin/nginx/logs/`, and each file of the
+      list must be there. A missing file is the WARNING *"Cannot open log
+      file"*, and the report lists it under Sources. The attribute
+      `webserver_choice_path` is removed. A configuration that still sets
+      it gets the ERROR *"GClass Attribute NOT FOUND"* at the start of the
+      yuno, and the rest of the configuration applies. Test:
+      `webstats/missing_logs`.
+    - `THIRD-PARTY-NOTICES` drops OpenResty and the components that it
+      bundles (LuaJIT, the Lua modules).
+
 ## v7.34.0 (2026-12-06)
 
 The audit of 7.33.0, verified and brought in: its security fixes, ten of

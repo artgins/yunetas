@@ -396,7 +396,7 @@ here is a candidate for promotion to Tier 1:
   agent command writes it on the new one, so it waits for the `write-file`
   of the first item of this tier.
 - OS administration: `systemctl`, `nftables`, `sysctl`, `tmpfiles.d`,
-  `core_pattern`/apport, certbot renewals, nginx/openresty reload, the node's
+  `core_pattern`/apport, certbot renewals, nginx reload, the node's
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
   so they take it: all five nodes went from UTC to `Europe/Madrid` this way on
   2026-10-27).
@@ -470,7 +470,7 @@ here is a candidate for promotion to Tier 1:
   node over ssh: the journal of the Keycloak unit, and the access log of the
   reverse proxy. `read-file` reads one text file, so it can read the access
   log, with two limits: the file must be under `/yuneta` (the logs of the
-  nginx and openresty of the package are), and it must fit in one memory
+  nginx of the package are), and it must fit in one memory
   block of the agent (a log that logrotate rotates daily does). The journal is a binary store that only `journalctl` reads. A
   `read-journal` agent command (a unit, a time window, a pattern, a cap on
   the lines answered) is the Tier-1 answer, next to `search-logs`.

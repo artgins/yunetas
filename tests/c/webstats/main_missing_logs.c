@@ -1,8 +1,8 @@
 /****************************************************************************
  *          main_missing_logs.c
  *
- *          Which missing log files webstats reports: the tree that the web
- *          server choice requires, and `missing_ok` of the reader. See
+ *          Which missing log files webstats reports: the default files of
+ *          the nginx tree, and `missing_ok` of the reader. See
  *          c_test_missing_logs.c.
  *
  *          Copyright (c) 2026, ArtGins.
@@ -68,7 +68,6 @@ PRIVATE char variable_config[]= "\
             'autostart': true,                                      \n\
             'autoplay': true,                                       \n\
             'kw': {                                                 \n\
-                'webserver_choice_path': '"BASE"/webserver',        \n\
                 'fail2ban_log_path': '',                            \n\
                 'rotation_stall_minutes': 0,                        \n\
                 'whois_enabled': false,                             \n\
@@ -103,9 +102,9 @@ static int register_yuno_and_more(void)
 
     /*--------------------*
      *  The store of the test, from scratch. No path of the logs is
-     *  configured: webstats takes the two standard trees, and the test
-     *  writes and removes the web server choice. The 'logs' directory
-     *  stays empty: the readers of the test read a file that is not there.
+     *  configured: webstats takes the files of the nginx tree. The 'logs'
+     *  directory stays empty: the readers of the test read a file that is
+     *  not there.
      *--------------------*/
     rmrdir(BASE);
     mkrdir(BASE "/logs", yuneta_xpermission());
@@ -129,15 +128,12 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
         "msg", "Creating topic",
-        "msg", "openresty named: its tree must be there, the nginx tree may be missing",
-        "msg", "nginx named: its tree must be there, the openresty tree may be missing",
-        "msg", "a word that is not openresty is nginx, as yuneta-webserver reads it",
-        "msg", "no choice file: neither tree is required",
+        "msg", "no path configured: the four files of the nginx tree, each one required",
         "msg", "missing_ok: the missing file is published, not logged",
         "msg", "Cannot open log file", "__priority__", "WARNING", "path", BASE "/logs/missing.log",
         "msg", "no missing_ok: the missing file is published and logged",

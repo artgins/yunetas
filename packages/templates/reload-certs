@@ -2,7 +2,7 @@
 #######################################################################
 # Triggered by certbot after successful renewal.
 # 1) Copies fresh certs to /yuneta/store/certs
-# 2) Reloads selected web server (nginx or openresty)
+# 2) Reloads the web server (nginx)
 # 3) Hot-reloads TLS certificates in every running yuno via ycommand
 #    (no process restart, active TLS connections are preserved).
 #
@@ -103,37 +103,16 @@ else
     log "copy-certs.sh NOT FOUND — skipping"
 fi
 
-# 2) Reload web server to pick updated certs
-WEBCONF="${ROOT}/etc/yuneta/webserver"
-WEBTYPE="nginx"
-if [ -r "$WEBCONF" ]; then
-    WEBTYPE="$(tr '[:upper:]' '[:lower:]' < "$WEBCONF" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+# 2) Reload the web server to pick updated certs
+if [ -x "${ROOT}/yuneta/bin/nginx/sbin/nginx" ]; then
+    if "${ROOT}/yuneta/bin/nginx/sbin/nginx" -s reload >>"$LOG_DIR/deploy-hook.log" 2>&1; then
+        log "nginx reload OK"
+    else
+        log "nginx reload FAILED (rc=$?)"
+    fi
+else
+    log "nginx binary NOT FOUND"
 fi
-
-case "$WEBTYPE" in
-    openresty)
-        if [ -x "${ROOT}/yuneta/bin/openresty/bin/openresty" ]; then
-            if "${ROOT}/yuneta/bin/openresty/bin/openresty" -s reload >>"$LOG_DIR/deploy-hook.log" 2>&1; then
-                log "openresty reload OK"
-            else
-                log "openresty reload FAILED (rc=$?)"
-            fi
-        else
-            log "openresty binary NOT FOUND"
-        fi
-        ;;
-    nginx|*)
-        if [ -x "${ROOT}/yuneta/bin/nginx/sbin/nginx" ]; then
-            if "${ROOT}/yuneta/bin/nginx/sbin/nginx" -s reload >>"$LOG_DIR/deploy-hook.log" 2>&1; then
-                log "nginx reload OK"
-            else
-                log "nginx reload FAILED (rc=$?)"
-            fi
-        else
-            log "nginx binary NOT FOUND"
-        fi
-        ;;
-esac
 
 # 3) Hot-reload TLS certs in every running yuno via ycommand
 #    ycommand must run as the yuneta user so it can authenticate with its
