@@ -400,7 +400,20 @@
 #       earlier version installed in /yuneta/bin/openresty stays on the node
 #       until somebody removes it.
 
-VERSION="1.35"
+#   version 1.36
+#       requirements/mbedtls.in keeps jsonschema and types-jsonschema below
+#       4.18, and requirements/mbedtls.txt is written again from it. From
+#       4.18 on jsonschema needs referencing and rpds-py, a Rust module with
+#       no wheel for riscv64: pip tried to build it there, with no maturin
+#       and no Rust, and the round of 1.33 to 1.35 stopped on a riscv64
+#       node. jsonschema 4.17.3 needs pyrsistent, which has a wheel of pure
+#       Python. jsonschema only validates the JSON of the drivers, and the
+#       sources that mbedtls generates are the same, byte for byte. The
+#       libraries are the same as in 1.35, so no yuno needs a rebuild.
+#       Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.36"
 
 
 source ./repos2clone.sh

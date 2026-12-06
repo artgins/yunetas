@@ -53,6 +53,27 @@ nginx is the only web server of Yuneta. openresty was the second one up to
 > migration must ship in the **same commit**, else the next maintainer
 > reverts it (v1.9 → v1.10 → v1.11 cycle).
 
+### jsonschema below 4.18 (configure-libs.sh v1.36)
+
+`requirements/mbedtls.in` keeps `jsonschema` and `types-jsonschema` below
+4.18, and `requirements/mbedtls.txt` is written again from it with
+`scripts/release_pins.sh --write pip`. From 4.18 on, jsonschema needs
+`referencing` and `rpds-py`. `rpds-py` is a Rust module with no wheel for
+riscv64, and pip tried to build it there with no `maturin` and no Rust: the
+round of v1.33 to v1.35 stopped on a riscv64 node. jsonschema 4.17.3 needs
+`pyrsistent`, which has a wheel of pure Python. On riscv64 only `markupsafe`
+2.0.1 is built from its source, with setuptools, as before.
+
+jsonschema only validates the JSON of the drivers of mbedtls. The two files
+that `generate_driver_wrappers.py` writes are the same, byte for byte, with
+4.17.3 and with 4.26.0. The libraries are the same as in v1.35, so no yuno
+needs a rebuild. Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again.
+
+When `TAG_MBEDTLS` moves, compare its `driver.requirements.txt` with
+`requirements/mbedtls.in`, and keep the two limits until rpds-py has a wheel
+for every architecture that builds Yuneta.
+
 ### openresty removed (configure-libs.sh v1.35)
 
 `extrae.sh`, `configure-libs.sh` and `re-install-libs.sh` do not extract,
