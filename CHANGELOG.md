@@ -1,6 +1,16 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.1 (2026-12-06)
+
+A lite release. nginx is the only web server of Yuneta, and openresty leaves
+the external libraries and the packages. Deploy it to `webstats`. The other
+yunos and the agents do not need this release. A node that builds from source
+runs the round of the external libraries again (1.35). A node whose
+`/etc/yuneta/webserver` says `openresty` moves to nginx before it takes the
+package, because the install refuses it. On the dev machine the round 1.35,
+`yunetas build` and the whole suite passed (539 of 539), and so did the three
+tests of the packaging. There is no performance study. The one change of C is
+in `webstats`, and no benchmark runs it.
 
 - **BREAKING: openresty is removed, and nginx is the only web server of
   Yuneta.** openresty gave one thing that nginx does not have, Lua, and one
