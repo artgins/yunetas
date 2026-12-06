@@ -1052,31 +1052,13 @@ be weighed again, not as settled.
 
 ### From the audit of 7.33.0 (2026-12)
 
-The audit is on the main line of each repository (2026-12-05): `yunetas`,
-`gobj-js` 7.33.0, `gobj-ui` 7.33.2, `yunos-js` (gui_agent 1.6.1 and
-gui_treedb 1.5.5, tagged and deployed) and `tui_yunetas` 1.1.2, with the
-submodule pointers of yunetas. What remains:
+The audit shipped in 7.34.0 (2026-12-06), with `gobj-js` 7.33.0, `gobj-ui`
+7.33.2, `yunos-js` (gui_agent 1.6.2 and gui_treedb 1.5.6) and `tui_yunetas`
+1.1.2, all published, and the performance study of 7.34.0. What remains:
 
-- **Publish.** `gobj-js` 7.33.0 and `gobj-ui` 7.33.2 go to npm, then `npm run
-  deploy-round` and `scripts/verify_js_api_coverage.py --repin` and
-  `--write`. The `yunetas` CLI 1.1.2 goes to PyPI. Before gobj-ui is
-  published: its policy now carries `form-action 'self'` and `base-uri
-  'self'`, so check the private apps for a `<form action>` to another origin
-  or a foreign `<base>`.
-- **After gobj-ui 7.33.2 is published:** `gui_treedb` imports `yui_csv.js`
-  from the library and deletes its copy (`csv_safe.js`). The Monitor of
-  `gui_agent` can use `EV_APPEND_DATA` (a patch was written and not applied:
-  about 10 ms less per period with 40 yunos, nothing measurable with 10).
-- **The performance study of the release** (`performance/reports/<version>`,
-  its row in `docs/doc.yuneta.io/performance.md`): not done. Every figure of
-  the audit is an instruction count or an A/B on a shared VM. The study is
-  measured on the dev machine against the last studied release. The
-  benchmarks added for it: `perf_c_timer`, `perf_qiogate`,
-  `perf_mqtt_churn`, and the cases `create_rowid`, `keys` and
-  `list_filter_text`.
 - **Every node that builds from source runs the ext-libs round again**
   (`VERSION` 1.34: each library at a recorded commit. 1.35: openresty
-  removed.)
+  removed. 1.36: the Python requirements install on riscv64 again.)
 - **The first start of the new `mqtt_broker`:** stop the broker of 7.33.0 in
   order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL. The
   start says one INFO, *"Sessions with no time of close (connected when the
@@ -1097,10 +1079,6 @@ submodule pointers of yunetas. What remains:
   in with the session cookie refuses the card until the batch of the backend
   names that origin: `"yuno": {"allowed_origins": ["http://localhost:5173"]}`
   (and the port of a preview server, when it is another one).
-- **Before the tag:** the docs build (`myst`) of the pages the audit
-  touched, and `scripts/check_doc_line_refs.py`, `scripts/api_index.py
-  --check`, `scripts/verify_api_coverage.py` and
-  `scripts/verify_js_api_coverage.py` on the merged tree.
 - **`CLAUDE.md` of yunetas** still says the protocol implements no
   publish/subscribe ACL (*Module notes*, MQTT). Not touched in the audit, by
   decision.
