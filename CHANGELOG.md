@@ -1,5 +1,27 @@
 # **Changelog**
 
+## v7.34.2 (2026-12-06)
+
+A lite release for the nodes that build from source. It changes no code and no
+library: only a pin of the Python modules that generate the sources of
+mbedtls. The round of the external libraries stopped on riscv64 since
+`configure-libs.sh` 1.33, and 1.36 runs there again. No yuno needs this
+release. Every node that builds from source runs the round again (1.36), also
+a node that already ran 1.35. On the dev machine the round 1.36, `yunetas
+build` and the whole suite passed (539 of 539). There is no performance study,
+because no C changed.
+
+- **The external libraries run on riscv64 again** (`configure-libs.sh`
+  1.36). `requirements/mbedtls.txt` pinned jsonschema 4.26.0, which needs
+  `referencing` and `rpds-py`. `rpds-py` is a Rust module with no wheel for
+  riscv64, and pip tried to build it with no `maturin` and no Rust, so the
+  round stopped there (*"No module named 'maturin'"*). `requirements/mbedtls.in`
+  now keeps `jsonschema` and `types-jsonschema` below 4.18. jsonschema 4.17.3
+  needs `pyrsistent`, which has a wheel of pure Python, and on riscv64 only
+  `markupsafe` 2.0.1 is built from its source, as before. jsonschema only
+  validates the JSON of the drivers of mbedtls: the files that
+  `generate_driver_wrappers.py` writes are the same, byte for byte.
+
 ## v7.34.1 (2026-12-06)
 
 A lite release. nginx is the only web server of Yuneta, and openresty leaves
