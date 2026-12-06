@@ -45,7 +45,9 @@ done
 mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store /yuneta/bin /yuneta/.local/bin /yuneta/.yuneta
 cp "$WORK/fake-yunetas" /yuneta/.local/bin/yunetas
 cp "$WORK/fake-alldefconfig" /yuneta/.local/bin/alldefconfig
+cp "$WORK/fake-pipx" /yuneta/.local/bin/pipx
 chmod +x /yuneta/.local/bin/*
+echo 1.0.0 > /yuneta/cli-version
 printf 'CONFIG_RELEASE=y\n# CONFIG_DEBUG_TRACK_MEMORY is not set\n' > /yuneta/release.config
 
 #
@@ -97,6 +99,11 @@ EOF
     echo "YUNETA_VERSION=$TAG_NEXT" > YUNETA_VERSION
     $G -C sub checkout -q --detach main || exit 1
     $G add sub || exit 1
+    #   The CLI of TAG_NEXT is 1.0.2: newer than the 1.0.1 that the fake
+    #   pipx upgrades to. TAG_BASE names none
+    mkdir -p utils/python/tui_yunetas/yunetas || exit 1
+    echo '__version__ = "1.0.2"' > utils/python/tui_yunetas/yunetas/__version__.py
+    $G add utils || exit 1
     $G commit -qam "$TAG_NEXT" && $G tag "$TAG_NEXT" && $G push -q origin main --tags || exit 1
     printf '{"projects": [{"name": "proj1", "path": "/x"}, {"name": "proj2", "path": "/y"}]}\n' \
         > /yuneta/.yuneta/projects.json
@@ -147,4 +154,5 @@ done
 cp /yuneta/job.cmdline "$WORK/job-$PHASE.cmdline" 2>/dev/null
 cp /yuneta/job.oom "$WORK/job-$PHASE.oom" 2>/dev/null
 cp /yuneta/yunetas.calls "$WORK/yunetas-$PHASE.calls" 2>/dev/null
+cp /yuneta/pipx.calls "$WORK/pipx-$PHASE.calls" 2>/dev/null
 exit 0

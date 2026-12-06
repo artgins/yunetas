@@ -52,6 +52,13 @@ node is a development machine (`"Agent22.development_machine": true`).
    `yunetas package -y -j 3` and `yunetas build proj1 proj2 -j 3`. The status gives the
    package with the size, mtime and sha256 that `list-built-packages`
    gives.
+   In step 2 the job ran `pipx upgrade yunetas` (a fake `pipx`: it moves
+   the fake CLI from 1.0.0 to 1.0.1). The status gives `cli_version` 1.0.1
+   and `tag_cli_version` 1.0.2, the `__version__` of
+   `utils/python/tui_yunetas` at `TAG_NEXT`. The log has the WARNING that
+   the CLI is older than the one of the tag. A job with a `pipx` that fails
+   ends `done`, with the WARNING *"pipx upgrade yunetas failed (exit 1)"*
+   in its log. `TAG_BASE` names no CLI: its `tag_cli_version` is empty.
 3. Each failure ends the job with its reason and step:
 
    | Case | Reason | Step |

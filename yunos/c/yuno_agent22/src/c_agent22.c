@@ -249,8 +249,8 @@ SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,              
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
-SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
-SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, and the end of its log"),
+SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the yunetas CLI upgraded from PyPI (pipx upgrade yunetas; a failure is a WARNING), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
+SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, the yunetas CLI after the upgrade (cli_version) and the one of the tag (tag_cli_version), and the end of its log"),
 
 SDATA_END()
 };
@@ -2776,7 +2776,8 @@ PRIVATE BOOL tag_names_a_release(const char *tag)
 PRIVATE json_t *read_build_package_status(hgobj gobj)
 {
     static const char *text_keys[] = {
-        "job_id", "tag", "state", "step_name", "reason", "started_at", "ended_at", "package", NULL
+        "job_id", "tag", "state", "step_name", "reason", "started_at", "ended_at", "package",
+        "cli_version", "tag_cli_version", NULL
     };
     static const char *number_keys[] = {"jobs", "step", "exit_code", NULL};
 

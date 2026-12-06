@@ -571,7 +571,7 @@ job, with a reason:
 | Step | Name | What it does | Reason of a failure |
 |------|------|--------------|---------------------|
 | 1 | `check` | Makes sure that the tree is clean: no file of the tree or of a submodule changed. A submodule that only points at another commit is not a change, because step 2 moves it to the commit of the tag. | `dirty-tree` |
-| 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. The fetch and the update of the submodules each last `build_net_timeout` seconds at most. | `unknown-tag`, `step-failed` |
+| 2 | `git` | Runs `git fetch --tags`, checks out the tag (a detached HEAD) and updates the submodules to it. The fetch and the update of the submodules each last `build_net_timeout` seconds at most. Then it runs `pipx upgrade yunetas` as the owner of the agents, because steps 5 and 6 run the CLI. A failure of pipx, and a CLI older than the `__version__` of `utils/python/tui_yunetas` at the tag, are a WARNING in the log, and the job goes on. | `unknown-tag`, `step-failed` |
 | 3 | `config` | Makes sure that `.config` is the release configuration (`alldefconfig`). The job never changes `.config`. | `config-not-release`, `step-failed` |
 | 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. `./extrae.sh` clones the libraries, and lasts `build_net_timeout` seconds at most. `./configure-libs.sh` compiles them with `jobs` jobs. It also uses the network, with the limits below. | `step-failed` |
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
@@ -644,6 +644,8 @@ restart.
     "started_at": "2026-12-02T08:20:18Z",
     "ended_at": "2026-12-02T08:31:02Z",
     "package": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
+    "cli_version": "1.1.2",
+    "tag_cli_version": "1.1.2",
     "file": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
     "size": 413730112,
     "mtime": 1796206262,
@@ -657,6 +659,11 @@ restart.
 ```
 
 `state` is `idle` (no job ran on the node), `running`, `done` or `failed`.
+`cli_version` is the version of the `yunetas` CLI after the upgrade of step
+2, and `tag_cli_version` the one of the tag. Both are empty until step 2
+ends, and `tag_cli_version` is empty for a tag that names none. Up to
+7.34.2 the job did not upgrade the CLI, and a node built with the CLI that
+it had.
 When the job is `done`, `file`, `size`, `mtime` and `sha256` are the values
 that `list-built-packages` gives for the package. A job that a reboot or a
 `kill -9` stopped says `failed`, with the reason `job-lost`. A job that got

@@ -40,7 +40,13 @@
 #                 submodules: a detached HEAD at the tag, whatever main is
 #                 at (up to 7.32.11 the job pulled main, and main had to be
 #                 at the tag: any later commit, a doc one too, stopped it)
-#                 agent22 refuses a tag older than itself before the job
+#                 agent22 refuses a tag older than itself before the job.
+#                 Then the yunetas CLI is upgraded from PyPI (pipx upgrade
+#                 yunetas): steps 5 and 6 run it, and up to 7.34.2 the node
+#                 kept the CLI it had. A failure of pipx is a WARNING and
+#                 the job goes on; so is a CLI older than the __version__
+#                 of utils/python/tui_yunetas at the tag. `status` gives
+#                 both versions (cli_version, tag_cli_version)
 #     3 config    .config is the release configuration (alldefconfig)
 #     4 ext-libs  ./extrae.sh && ./configure-libs.sh, only when the
 #                 installed external libraries are not those of
@@ -118,6 +124,8 @@ EXIT_CODE=""
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ENDED_AT=""
 PACKAGE=""
+CLI_VERSION=""
+TAG_CLI_VERSION=""
 
 write_status() {
     {
@@ -132,6 +140,8 @@ write_status() {
         echo "started_at=$STARTED_AT"
         echo "ended_at=$ENDED_AT"
         echo "package=$PACKAGE"
+        echo "cli_version=$CLI_VERSION"
+        echo "tag_cli_version=$TAG_CLI_VERSION"
     } > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
 }
 
@@ -274,6 +284,37 @@ if [ -r ./yunetas-env.sh ]; then
     . ./yunetas-env.sh
 fi
 export PATH="$HOME/.local/bin:$PATH"
+
+#
+#   The yunetas CLI, upgraded from PyPI: steps 5 and 6 run it. Not a
+#   failure of the job when it cannot: the CLI that the node has builds
+#   too, and the WARNING says so
+#
+cli_version() {
+    yunetas --version 2>/dev/null | head -n 1 | tr -d '[:space:]'
+}
+cli_before=$(cli_version)
+TAG_CLI_VERSION=$(sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' \
+    utils/python/tui_yunetas/yunetas/__version__.py 2>/dev/null | head -n 1)
+echo "yunetas CLI: ${cli_before:-none} before the upgrade, ${TAG_CLI_VERSION:-none} in the tag"
+if ! command -v pipx > /dev/null; then
+    echo "WARNING: no pipx in the PATH: the yunetas CLI is not upgraded"
+else
+    timeout -k 60 "$NET_TIMEOUT" pipx upgrade yunetas
+    rc=$?
+    if [ $rc -eq 124 ]; then
+        echo "WARNING: pipx upgrade yunetas did not end in $NET_TIMEOUT s: the job goes on with the CLI it has"
+    elif [ $rc -ne 0 ]; then
+        echo "WARNING: pipx upgrade yunetas failed (exit $rc): the job goes on with the CLI it has"
+    fi
+fi
+CLI_VERSION=$(cli_version)
+echo "yunetas CLI: ${CLI_VERSION:-none} after the upgrade"
+if [ -n "$CLI_VERSION" ] && [ -n "$TAG_CLI_VERSION" ] && [ "$CLI_VERSION" != "$TAG_CLI_VERSION" ] &&
+        [ "$(printf '%s\n%s\n' "$CLI_VERSION" "$TAG_CLI_VERSION" | sort -V | head -n 1)" = "$CLI_VERSION" ]; then
+    echo "WARNING: the yunetas CLI $CLI_VERSION is older than $TAG_CLI_VERSION of the tag: PyPI has no $TAG_CLI_VERSION yet?"
+fi
+write_status
 
 #
 #   3 config

@@ -155,10 +155,25 @@ case "$1" in
     build)
         echo "fake yunetas build: ${*:2}"
         ;;
+    --version)
+        cat /yuneta/cli-version
+        ;;
     *)
         exit 1
         ;;
 esac
+EOF
+cat > "$WORK/fake-pipx" <<'EOF'
+#!/bin/bash
+echo "$*" >> /yuneta/pipx.calls
+if [ -f /yuneta/pipx-fails ]; then
+    echo "fake pipx: no network"
+    exit 1
+fi
+if [ "$*" = "upgrade yunetas" ]; then
+    echo 1.0.1 > /yuneta/cli-version
+    echo "fake pipx: yunetas is 1.0.1"
+fi
 EOF
 cat > "$WORK/fake-alldefconfig" <<'EOF'
 #!/bin/sh
@@ -254,10 +269,11 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "DATA build-package tag=$TAG_NEXT jobs=5" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=13' \
-    "SH rm $SRC/stray && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
+    "SH rm $SRC/stray && touch /yuneta/pipx-fails && cd /yuneta/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m after && git push -q origin main" \
     "DATA build-package tag=$TAG_NEXT jobs=6" \
     "$WAIT_JOB" \
     'DATA build-package-status lines=14' \
+    "SH grep -q 'WARNING: pipx upgrade yunetas failed (exit 1): the job goes on' /yuneta/agent/build-package/job.log && rm /yuneta/pipx-fails" \
     "SH git -C $SRC/sub checkout -q --detach HEAD~1" \
     "DATA build-package tag=$TAG_NEXT jobs=11" \
     "$WAIT_JOB" \
@@ -392,11 +408,17 @@ grep "^SH 'test " "$OUT" | grep -F "$TAG_NEXT^{commit}" | grep -q ": exit 0$" ||
     fail "the job did not leave the tree at the tag $TAG_NEXT with a detached HEAD"
 grep -qx "package -y -j 3" "$WORK/yunetas-source.calls" || fail "yunetas package did not run with -j 3 (build_jobs)"
 grep -qx "build proj1 proj2 -j 3" "$WORK/yunetas-source.calls" || fail "the registered projects were not built, in order, with -j 3"
+grep -qx "upgrade yunetas" "$WORK/pipx-source.calls" || fail "the job did not run pipx upgrade yunetas"
+grep -qx -- "--version" "$WORK/yunetas-source.calls" || fail "the job did not ask the version of the yunetas CLI"
+data_has "build-package-status lines=60" "d['cli_version'] == '1.0.1' and d['tag_cli_version'] == '1.0.2'"
+data_has "build-package-status lines=60" "any('WARNING: the yunetas CLI 1.0.1 is older than 1.0.2 of the tag' in l for l in d['log'])"
 #   3. the failures
 ended "build-package-status lines=12" failed unknown-tag 2
 ended "build-package-status lines=13" failed dirty-tree 1
 data_has "build-package tag=$TAG_NEXT jobs=6" "d['jobs'] == 3"
 data_has "build-package-status lines=14" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG' and d['jobs'] == 3"
+grep -F "grep -q 'WARNING: pipx upgrade yunetas failed (exit 1)" "$OUT" | grep -q ": exit 0$" ||
+    fail "a failure of pipx did not leave its WARNING in the log of a job that ends done"
 data_has "build-package-status lines=22" "d['state'] == 'done' and d['step'] == 6 and d['file'] == '$PKG'"
 grep "^SH 'test " "$OUT" | grep -F "$TAG_NEXT:sub" | grep -q ": exit 0$" ||
     fail "a job did not move the submodule that pointed at its old commit to the commit of the tag $TAG_NEXT"
@@ -413,6 +435,7 @@ data_has "build-package-status lines=16" "d['exit_code'] == 1 and d['jobs'] == 2
 refused "build-package tag=$TAG_OLD jobs=9" older-tag
 data_has "build-package tag=$TAG_OLD jobs=9" "d.get('running_version') == '$TAG_BASE'"
 data_has "build-package-status lines=17" "d['state'] == 'done' and d['step'] == 6 and d['file'] == 'yuneta-agent-$TAG_BASE-1-amd64-testos-1.0.deb' and d['tag'] == '$TAG_BASE'"
+data_has "build-package-status lines=17" "d['tag_cli_version'] == ''"
 grep "^SH 'grep -qx 1.0 " "$OUT" | grep -F "$TAG_BASE^{commit}" | grep -q ": exit 0$" ||
     fail "the job of the tag $TAG_BASE (the version of this agent22) did not leave the tree at $TAG_BASE with its external libraries (1.0)"
 ended "build-package-status lines=21" failed step-failed 2
