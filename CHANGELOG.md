@@ -1,6 +1,16 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.0 (2026-12-06)
+
+The audit of 7.33.0, verified and brought in: its security fixes, ten of
+them BREAKING, and about twenty changes for speed. A full release: the kernel
+changes, and every yuno links it. Before you deploy, read the BREAKING items
+under Security. Some of them need a configuration: `allowed_origins` for an
+SPA on another host name, and `proxy_set_header Host` for a gate behind
+nginx. At the first start, restart the agents of a node one at a time (the
+hard limit of open files). Stop an MQTT broker with `kill-yuno` before
+`deactivate-snap` (the times of its sessions). After a clean rebuild, the
+whole suite passed on the dev machine (539 of 539).
 
 - **Security:**
     - **BREAKING: `C_AUTH_BFF` bounds what a browser can make it hold.** Up
@@ -672,6 +682,27 @@
       and the snap names of a record of a tranger card (gui_treedb), went into
       the page as HTML: a node, or a yuno behind its agent, put a form or a
       link in the page of the operator. They are now Text nodes. Deployed.
+- **Performance**, against 7.33.0, the last release with a study. The
+  report is `performance/reports/7.34.0.html`. 54 of the 81 figures are
+  inside their noise.
+    - Faster: MQTT QoS 0 round trips by 21% and inter-yuno events by 9%, with
+      25.6% and 7.2% fewer instructions for the same work. timeranger2 reads
+      10% to 13% more records per second, and a page of 100 rows takes 11% to
+      12% less time (`75de7297b`: the size of a file is asked once).
+    - The benchmarks of the audit, built from their 7.34.0 source against
+      both releases: a `C_TIMER` armed among 10,000 takes 13 to 97 times less
+      time, a message through `C_QIOGATE` 24% to 29% less, a create in a
+      `rowid` topic 17% less, and a filter of a text column 27% less.
+      `perf_mqtt_churn` does not run on 7.33.0.
+    - Six figures are 1% to 4% slower, and none is the price of a fix. The
+      open of a filtered iterator (+4%, 0.4 µs) and the parse of an HTTP
+      request (+1.2%, 20 ns) appear with `75de7297b`. The appends of
+      `test_topic_pkey_integer` (1.4% to 2.8% fewer a second) appear with
+      `1779bd943`, which changes nothing that an append runs: code
+      placement. The TLS echo with an append (-1.9%) moves either way between
+      the commits of the cycle: code placement. A tm query of one minute
+      takes 0.4 ms more of 13.5 ms (+3%), with no single commit.
+    - The yunos are 63 to 88 KB larger (stripped), 0.6% to 0.8%.
 - **A yuno started with a hard limit of open files above `fs.nr_open`
   lowers it to `fs.nr_open`.** Linux refuses every `setrlimit()` of open
   files to such a process, and the agents run with `LimitNOFILE=infinity`,
@@ -880,12 +911,16 @@
   `EV_APPEND_DATA` of `C_YUI_UPLOT`, rows added to a chart. `yui_tint()`
   answers nothing for `black`, `dark` and `white`: the chip of those is the
   neutral one. 7.33.1 was not published, and its entries are in 7.33.2.
-- **gui_agent 1.6.1, gui_treedb 1.5.5: readings, live cards and bundles cost
-  less.** A reading of the Monitor paints what it changes (with 40 yunos a
-  period takes 7.0 ms instead of 41.3 ms), a Live card writes the records of
-  one turn together, and the bundle is three chunks (`vendor`, `yuneta`,
-  `index`): after a release of the app alone a browser downloads 131 kB of
-  gui_agent instead of 1,352 kB.
+- **gui_agent 1.6.1 and 1.6.2, gui_treedb 1.5.5 and 1.5.6: readings, live
+  cards and bundles cost less.** A reading of the Monitor paints what it
+  changes (with 40 yunos a period takes 7.0 ms instead of 41.3 ms), a Live
+  card writes the records of one turn together, and the bundle is three
+  chunks (`vendor`, `yuneta`, `index`): after a release of the app alone a
+  browser downloads 131 kB of gui_agent instead of 1,352 kB. In gui_agent
+  1.6.2 the charts of the Monitor get the rows of each period with
+  `EV_APPEND_DATA`, not the whole history: with 40 yunos and 900 rows, a
+  period of 38.9 ms takes 28.3 ms. gui_treedb 1.5.6 exports a CSV with
+  `yui_csv_downloader` of gobj-ui 7.33.2, and its own copy is removed.
 - **Tests: a failed check of `testing.c` fails the process whatever the sum
   of its main says.** The mains returned `result<0? -1 : 0` over the sum of
   their checks, and the +1 of a bug canceled a failed check. `testing.c`
@@ -909,7 +944,9 @@
 - **Benchmarks: `perf_c_timer`, `perf_qiogate`, `perf_mqtt_churn`, and three
   new cases** (`create_rowid` of `perf_tr_treedb`, `keys` of
   `perf_timeranger2`, `list_filter_text` of `perf_tr_treedb_read`). ctest
-  runs them small and `RUN_SERIAL`. No release has a study of them yet.
+  runs them small and `RUN_SERIAL`. The study of 7.34.0 builds them from
+  their 7.34.0 source against both releases. `perf_mqtt_churn` does not run
+  on 7.33.0: its client needs the close after a DISCONNECT of 7.34.0.
 
 ## v7.33.0 (2026-12-03)
 
