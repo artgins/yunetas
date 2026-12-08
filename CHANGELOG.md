@@ -1,6 +1,21 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.6 (2026-12-09)
+
+A lite release of the packages: the `.deb` and the `.rpm` make every
+directory of `/yuneta` setgid again, and writable by the group. The code of
+the binaries is the code of 7.34.5. To get the bits on a package node,
+install the package of 7.34.6 there. A source node installs no package. On
+a source node, run this command as the user that owns `/yuneta`:
+
+```bash
+find /yuneta -type d \( \( -perm -g=x -exec chmod g+ws {} + \) -o -exec chmod g+s {} + \)
+```
+
+No `.c` file changes, so there is no performance study and no test of the
+suite ran. Both install scripts passed `sh -n`, and the step ran on a test
+tree. The release also lists gui_agent 1.7.2 and 1.7.3, which are deployed
+already.
 
 - **The packages make every directory of `/yuneta` setgid again, and
   writable by the group.** The first `.deb` (2025) did it, and a rewrite of
