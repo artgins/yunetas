@@ -1,5 +1,29 @@
 # **Changelog**
 
+## v7.34.5 (2026-12-08)
+
+A lite release: `list-directory` of `agent22` gets the rule `busy` of the
+reads. Update the `agent22` of each node to 7.34.5 in place of 7.34.4. The
+main agent and the other yunos do not need this release. On the dev machine
+the test `c_agent22_read_files`, with its new case, and the other four tests
+of `agent22` passed. There is no performance study, because the change is
+one check at the start of a command that no benchmark runs.
+
+- **`list-directory` of `agent22` is refused `busy` while the link holds
+  an answer.** An answer of 10000 entries can be some MB. Up to 7.34.4 an
+  operator with `read-files` who sent many listings at once, and did not
+  read the answers, made `agent22` hold all of them. Now `list-directory`
+  has the rule of `read-file-chunk`: while the link to the control center
+  holds 8 MiB or more of answers not sent, it is refused with the reason
+  `busy`. The WARNING of the refusals names `list-directory` when it is the
+  first in its minute, and its text now says *"send one request at a
+  time"*. An automated security review found the gap after the tag of
+  7.34.4. Test: `c_agent22_read_files` (a `list-directory` sent behind 8
+  reads, with the link not read, is refused `busy`).
+- **gui_agent 1.7.1: Files asks again for a listing refused `busy`**, after
+  1 s, 5 times at most, as it does for a chunk. A click on Up during a
+  download sends the listing while the link can still hold the last chunk.
+
 ## v7.34.4 (2026-12-08)
 
 A lite release: `agent22` gets a file browser, and gobj-c gets one function
