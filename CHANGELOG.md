@@ -1,5 +1,13 @@
 # **Changelog**
 
+## Unreleased
+
+- **gui_agent 1.7.2: the tables of Scenarios, Users and Roles scroll
+  sideways.** Tabulator hid the columns that did not fit, so on a phone the
+  Users table showed only the user and the status. Now every column is
+  shown, and a narrow screen scrolls the table sideways, as Files does. No
+  table of `gui_agent` hides a column now.
+
 ## v7.34.5 (2026-12-08)
 
 A lite release: `list-directory` of `agent22` gets the rule `busy` of the
