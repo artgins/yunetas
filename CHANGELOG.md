@@ -1,7 +1,51 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.4 (2026-12-08)
 
+A lite release: `agent22` gets a file browser, and gobj-c gets one function
+that only `agent22` calls. Update the `agent22` of each node: the Files
+workspace of `gui_agent` lists a node only when its `agent22` is 7.34.4 or
+later. The main agent and the other yunos do not need this release. On the
+dev machine the new test `c_agent22_read_files` and the other four tests of
+`agent22` passed. There is no performance study, because the change adds two
+commands and one function, and no hot path calls them.
+
+- **`agent22` lists the directories of the node and reads its files.** Two
+  new commands, `list-directory` and `read-file-chunk`, under a new
+  permission, `read-files`. They read any directory and any regular file
+  that the user of the agents can read, on the whole disk, and they write
+  nothing. The main agent keeps `read-file` and the `dir-*` commands, which
+  read only under `/yuneta`.
+    - `list-directory` gives the entries of one directory, sorted by name,
+      10000 at most. Each entry has its type, size, mtime, mode, owner and
+      group, and a link has its target and the type of that target. A name
+      that is not UTF-8 comes with `?` for each byte over 0x7f, and
+      `name_not_utf8`.
+    - `read-file-chunk` gives 8 MiB at most of a regular file, in base64,
+      with the size and the mtime of the file. It follows the rule `busy` of
+      `read-built-package`. It refuses a directory, a fifo, a socket and a
+      device before it opens them for reading: a device can act when it is
+      opened (`/dev/watchdog`), and a read of a fifo never ends in a process
+      with no threads.
+    - No role of the main agent grants `read-files`. The role `root` does,
+      and the page of `yuneta_agent22` shows a role that a node can add.
+    - The WARNING of a read refused `busy` names its command
+      (*"read-file-chunk refused (busy)"*), and the two commands of reads
+      share its minute.
+
+  Test: `c_agent22_read_files`.
+- **`yuneta_getgrgid()`** (gobj-c, `helpers.h`): the group of a gid, the
+  twin of `yuneta_getpwuid()`. A fully static binary reads `/etc/group`,
+  because it has no NSS. `list-directory` uses it to name the group of each
+  entry.
+- **gui_agent 1.7.0: the Files workspace.** On the control center of the
+  `agent22`s (`.ovh`), a tab for each node browses its disk with
+  `list-directory` and `read-file-chunk`. The path of the directory is the
+  route of the tab, so F5 and Back keep it. The table is the table of an
+  admin view, with every column shown (it scrolls sideways on a phone). A
+  click on a text file shows its first MiB, and a download takes the file in
+  chunks of 8 MiB (512 MiB at most). The picker lists a node only when its
+  `agent22` is 7.34.4 or later.
 - **gui_agent 1.6.3: the agent22 plane offers Commands and Terminal only.**
   On `.ovh` the agents are `yuneta_agent22`, which answers its own commands
   and opens a console, and does nothing more. Schemas and Users address a
