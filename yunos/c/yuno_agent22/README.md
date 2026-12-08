@@ -62,7 +62,7 @@ regular file that the user of the agents can read, on the whole disk, and
 they write nothing. They run on every node. Their permission is
 `read-files`, and no role of the main agent grants it except `root`.
 `read-file-chunk` refuses a directory, a fifo, a socket and a device before
-it opens them for reading, and it has the rule `busy` of
-`read-built-package`. The Files workspace of `gui_agent` uses both. The
+it opens them for reading. Both commands have the rule `busy` of
+`read-built-package` (`list-directory` since 7.34.5). The Files workspace of `gui_agent` uses both. The
 page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
 in *Browsing the files of the node*.

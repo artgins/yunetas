@@ -792,11 +792,14 @@ Give the permission `read-files` only to an operator who can see the
 secrets of the node. The user of the agents can read the private key of
 the agent, its TLS keys and its ssh keys, and so can the operator.
 
-Send one request `read-file-chunk` at a time, as with
-`read-built-package`. While the link to the control center holds 8 MiB or
-more of answers not sent, a read is refused with the reason `busy`. The
-log says it with one WARNING a minute, *"read-file-chunk refused (busy)"*.
-The two commands of reads share that minute and its count.
+Send one request at a time, as with `read-built-package`. While the link
+to the control center holds 8 MiB or more of answers not sent, both
+commands are refused with the reason `busy`: `read-file-chunk`, and
+`list-directory` since 7.34.5 (an answer of 10000 entries can be some
+MB). Send the request again after the answer of the last one. The log says
+the refusals with one WARNING a minute, for example *"read-file-chunk
+refused (busy)"*. These commands and `read-built-package` share that
+minute and its count.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -934,7 +937,7 @@ These are the reasons of a refusal. A program reads `data.reason`, as in
 | `no-access` | both | The user of the agents cannot read the path. |
 | `not-a-directory` | both | `list-directory` of a file, or a path that goes through a file. |
 | `not-a-regular-file` | `read-file-chunk` | The path is a directory, a fifo, a socket or a device. |
-| `busy` | `read-file-chunk` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
+| `busy` | both (`list-directory` since 7.34.5) | The link to the control center holds an answer that is not sent yet (8 MiB or more). Send the request again after that answer. |
 | `changed` | `read-file-chunk` | The file got shorter while it was read. Start again from offset 0. |
 | `failed` | both | Another error, for example an I/O error. The log of `agent22` has a WARNING with the path and the error. |
 

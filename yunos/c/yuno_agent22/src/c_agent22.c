@@ -82,7 +82,9 @@
  *  browser of the console, over every directory and file that the user of
  *  the agents can read. A listing gives LIST_DIRECTORY_MAX_ENTRIES entries
  *  at most, and a read FILE_CHUNK_MAX_READ bytes at most, for the reason of
- *  BUILT_PACKAGE_MAX_READ.
+ *  BUILT_PACKAGE_MAX_READ. Both are refused busy while the link holds
+ *  FILE_CHUNK_MAX_READ bytes or more of answers not sent (a listing can be
+ *  some MB, and a reader that does not wait for the answers piles them up).
  */
 #define LIST_DIRECTORY_MAX_ENTRIES  10000
 #define FILE_CHUNK_MAX_READ         8388608     // 8 MiB
@@ -279,7 +281,7 @@ SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,              
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
 SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the yunetas CLI upgraded from PyPI (pipx upgrade yunetas; a failure is a WARNING), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
-SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Permission read-files"),
+SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Refused busy while the link holds the answer of another request. Permission read-files"),
 SDATACM2 (DTP_SCHEMA,    "read-file-chunk", 0,                  0,                  pm_read_file_chunk,cmd_read_file_chunk,"A chunk of a regular file of the node, in base64 (content64), with the size and the mtime of the file: any file that the user of the agents can read. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy). A size or an mtime that changes between two chunks is a file that changed: start over. Permission read-files"),
 SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, the yunetas CLI after the upgrade (cli_version) and the one of the tag (tag_cli_version), and the end of its log"),
 
@@ -2020,6 +2022,10 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
  *  were more. The stat of each entry runs in this process, which has no
  *  threads: a directory on a filesystem that hangs (a dead network mount)
  *  holds the agent22 until it answers, as a dir-* holds the main agent.
+ *
+ *  An answer can be some MB (10000 entries with their links), so a listing
+ *  has the busy rule of read-file-chunk (7.34.5): refused while the link
+ *  holds FILE_CHUNK_MAX_READ bytes or more of answers not sent.
  ***************************************************************************/
 PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -2037,6 +2043,20 @@ PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgob
         return refuse_command(gobj, "bad-parameter",
             json_sprintf("%s: path must be an absolute path, not '%s'",
                 gobj_yuno_role_plus_name(), path),
+            kw  // owned
+        );
+    }
+
+    json_int_t tx_bytes = (src && gobj_has_bottom_attr(src, "cur_tx_bytes"))?
+        gobj_read_integer_attr(src, "cur_tx_bytes") : 0;
+    if(tx_bytes >= FILE_CHUNK_MAX_READ) {
+        say_read_busy(gobj, cmd, tx_bytes);
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: busy, the link still holds %ld bytes of an answer to send: "
+                "ask again after that answer",
+                gobj_yuno_role_plus_name(), (long)tx_bytes
+            ),
             kw  // owned
         );
     }
@@ -3085,10 +3105,10 @@ PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw)
 }
 
 /***************************************************************************
- *  A read refused busy (read-built-package, read-file-chunk): one WARNING
- *  a window of BUILT_PACKAGE_BUSY_LOG_MS, naming the command that ends the
- *  quiet window, with the busy reads of both counted since the last one,
- *  not one per request
+ *  A read refused busy (read-built-package, read-file-chunk,
+ *  list-directory): one WARNING a window of BUILT_PACKAGE_BUSY_LOG_MS,
+ *  naming the command that ends the quiet window, with the busy refusals of
+ *  the three counted since the last one, not one per request
  ***************************************************************************/
 PRIVATE void say_read_busy(hgobj gobj, const char *cmd, json_int_t tx_bytes)
 {
@@ -3100,7 +3120,7 @@ PRIVATE void say_read_busy(hgobj gobj, const char *cmd, json_int_t tx_bytes)
     }
     char msg[256];
     snprintf(msg, sizeof(msg),
-        "%s refused (busy): the link holds an answer not taken yet, ask one chunk at a time", cmd);
+        "%s refused (busy): the link holds an answer not taken yet, send one request at a time", cmd);
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_PROTOCOL,

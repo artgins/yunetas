@@ -22,7 +22,7 @@ The sandbox adds a tree of files in `/yuneta/files` to the one of
 | `with space.txt` | a name with a space |
 | `bad\377name` | a name that is not UTF-8 |
 
-Three lines of `control_center.py` serve this test:
+Four lines of `control_center.py` serve this test:
 
 - `KW <command> -- <json>` sends the command with the json as its kw. A
   path with a space goes in the kw.
@@ -30,6 +30,9 @@ Three lines of `control_center.py` serve this test:
   file at once, and then does not read the link for 3 s. It prints how many
   were answered and how many were refused `busy`, and the memory of
   `agent22` before and at its peak.
+- `READFLOODLIST <n> <path> <dir>` is `READFLOODFILE` with a
+  `list-directory` of `<dir>` sent last, in the same burst. Its line ends
+  with `, then list-directory busy` (or `answered`, or `other`).
 - `FETCHFILE <path> <out>` takes a file as the Files workspace does:
   `read-file-chunk` with the default length, one request at a time, until
   `eof`.
@@ -62,7 +65,11 @@ Three lines of `control_center.py` serve this test:
    `agent22` grows less than 120 MB, and its log has one WARNING
    *"read-file-chunk refused (busy)"* for all of them. Then `FETCHFILE` of
    `big.bin` takes 2 chunks, the biggest 8 MiB (8388608 bytes), and the
-   sha256 of the bytes is the sha256 of the file.
+   sha256 of the bytes is the sha256 of the file. Then `READFLOODLIST 8`
+   sends 8 reads of `big.bin` and a `list-directory` of `/yuneta/files`
+   last, in the same burst, with the link not read. The `list-directory`
+   is refused `busy` (7.34.5). Up to 7.34.4 it was answered, however much
+   the link held.
 4. An operator whose role is `agent22-install-package` gets *"No permission
    to 'read-files'"* for both commands. An operator whose role grants
    `read-files` (the role `agent22-read-files` of the test) runs both.
@@ -76,5 +83,5 @@ Run it by hand:
 bash tests/c/c_agent22_read_files/run_test.sh yunos/c/yuno_agent22/build/yuneta_agent22
 ```
 
-It takes about 45 s. It exits 77 (skipped) when the machine cannot run it,
+It takes about 50 s. It exits 77 (skipped) when the machine cannot run it,
 and says why.

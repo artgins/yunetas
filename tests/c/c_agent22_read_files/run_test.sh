@@ -26,7 +26,10 @@
 #     3. 24 reads of 8 MiB at once, the link not read for 3 s: one to three
 #        are answered, the rest are refused busy, agent22 grows less than
 #        120 MB, and the busy refusals are one WARNING. FETCHFILE then takes
-#        the file of 9 MiB in 2 chunks, and its bytes are the file's.
+#        the file of 9 MiB in 2 chunks, and its bytes are the file's. A
+#        list-directory sent after 8 reads, in the same burst, is refused
+#        busy too (7.34.5; up to 7.34.4 it was answered, however much the
+#        link held).
 #     4. An operator whose role is agent22-install-package has no
 #        permission to them; one whose role is agent22-read-files has.
 #
@@ -225,6 +228,7 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
         'DATA KW read-file-chunk -- {\"path\": \"$F/with space.txt\"}' \
         'READFLOODFILE 24 $BIG' \
         'FETCHFILE $BIG $WORK/fetched' \
+        'READFLOODLIST 8 $BIG $F' \
         'ASSERTION_KEY $WORK/as.key' \
         'AS deployer@sandbox.test list-directory path=$F' \
         'AS deployer@sandbox.test read-file-chunk path=$F/a.txt' \
@@ -355,6 +359,8 @@ grep -qxF "FETCHFILE $BIG: 2 chunks, 9437307 bytes, the biggest 8388608, sha256 
     fail "the file of 9 MiB was not taken in 2 chunks, the biggest 8 MiB"
 [ "$(sha256sum "$WORK/fetched" 2>/dev/null | cut -d' ' -f1)" = "$SHA_BIG" ] ||
     fail "the bytes taken are not the file's"
+grep "^READFLOODLIST $BIG: " "$WORK/cc.out" | grep -q ", then list-directory busy$" ||
+    fail "a list-directory behind 8 reads, with the link not read, was not refused busy"
 #   4. the permission
 refused "AS deployer@sandbox.test list-directory path=$F" "No permission to 'read-files'"
 refused "AS deployer@sandbox.test read-file-chunk path=$F/a.txt" "No permission to 'read-files'"
@@ -373,5 +379,5 @@ if [ $failed -ne 0 ]; then
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40
     exit 1
 fi
-echo "TEST PASSED: list-directory gives the entries of one directory, sorted, with what each is; read-file-chunk gives the bytes of a regular file chunk by chunk (8 MiB at most), refuses a fifo, a device and a directory without opening them for reading, and a read while the link holds an answer (busy); the permission is read-files"
+echo "TEST PASSED: list-directory gives the entries of one directory, sorted, with what each is; read-file-chunk gives the bytes of a regular file chunk by chunk (8 MiB at most), refuses a fifo, a device and a directory without opening them for reading; both refuse a request while the link holds an answer (busy); the permission is read-files"
 exit 0

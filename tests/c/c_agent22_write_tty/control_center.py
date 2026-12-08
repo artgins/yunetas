@@ -29,7 +29,10 @@
 #   (read_flood()): "READFLOOD <file>: <a> answered, <b> busy, <c> other,
 #   agent22 from <x> to <y> MB (peak)". The lines "FETCHFILE <path> <out>"
 #   and "READFLOODFILE <n> <path>" do the same with read-file-chunk of a
-#   file of the node (no sha256 in its answers). A line
+#   file of the node (no sha256 in its answers). A line "READFLOODLIST <n>
+#   <path> <dir>" is READFLOODFILE with a list-directory of <dir> sent
+#   last, in the same burst: its line ends with ", then list-directory
+#   <answered|busy|other>". A line
 #   "KW <command> -- <json object>" sends <command> with the keys of the
 #   object in its kw, as a client sends a parameter that holds spaces; it
 #   takes DATA and AS before it like any command.
@@ -184,17 +187,22 @@ def fetch(s, name, out, request="read-built-package file=%s", label="FETCH"):
         label, name, chunks, offset, biggest, first.get("sha256")))
 
 
-def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOOD"):
+def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOOD", tail=None):
     """The control center sends `n` read-built-package of the package
     `name` (8 MiB, the default length: an answer of 11 MB) at once, and does
     not read its link for 3 s, as a control center whose link to the node
     is slow. Then it reads the `n` answers: those with the chunk, those
     refused `busy`, and any other. Prints "READFLOOD <name>: <a> answered,
-    <b> busy, <c> other, agent22 from <x> to <y> MB (peak)"."""
+    <b> busy, <c> other, agent22 from <x> to <y> MB (peak)". A `tail`
+    command is sent last, in the same burst: its answer is the last one
+    (agent22 answers in order), and the line ends with ", then <command>
+    <answered|busy|other>"."""
     pid = agent_pid()
     rss0 = rss_mb(pid)
     for i in range(n):
         send(s, "EV_MT_COMMAND", command((request % name) + " offset=0"))
+    if tail:
+        send(s, "EV_MT_COMMAND", command(tail))
     peak = rss0
     t0 = time.time()
     while time.time() - t0 < 3:
@@ -206,6 +214,7 @@ def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOO
     answered = 0
     busy = 0
     other = 0
+    tail_got = "nothing"
     end = time.time() + 60
     try:
         while answered + busy + other < n and time.time() < end:
@@ -219,10 +228,22 @@ def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOO
                 busy += 1
             else:
                 other += 1
+        while tail and tail_got == "nothing" and time.time() < end:
+            g = recv(s, max(0.1, end - time.time()))
+            if g.get("event") != "EV_MT_COMMAND_ANSWER":
+                continue
+            kw = g.get("kw") or {}
+            if kw.get("result") == 0:
+                tail_got = "answered"
+            elif (kw.get("data") or {}).get("reason") == "busy":
+                tail_got = "busy"
+            else:
+                tail_got = "other"
     except socket.timeout:
         pass
-    print("%s %s: %d answered, %d busy, %d other, agent22 from %d to %d MB (peak)" % (
-        label, name, answered, busy, other, rss0, peak))
+    print("%s %s: %d answered, %d busy, %d other, agent22 from %d to %d MB (peak)%s" % (
+        label, name, answered, busy, other, rss0, peak,
+        (", then %s %s" % (tail.split()[0], tail_got)) if tail else ""))
 
 
 def agent_pid():
@@ -440,6 +461,11 @@ def main():
         if line.startswith("READFLOODFILE "):
             n, path = line.split()[1:3]
             read_flood(s, int(n), path, "read-file-chunk path=%s", "READFLOODFILE")
+            continue
+        if line.startswith("READFLOODLIST "):
+            n, path, dir_ = line.split()[1:4]
+            read_flood(s, int(n), path, "read-file-chunk path=%s", "READFLOODLIST",
+                       tail="list-directory path=%s" % dir_)
             continue
         show_data = False
         if line.startswith("DATA "):
