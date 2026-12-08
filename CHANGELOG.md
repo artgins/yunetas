@@ -1,5 +1,17 @@
 # **Changelog**
 
+## Unreleased
+
+- **gui_agent 1.6.3: the agent22 plane offers Commands and Terminal only.**
+  On `.ovh` the agents are `yuneta_agent22`, which answers its own commands
+  and opens a console, and does nothing more. Schemas and Users address a
+  service of the agent with `command-agent`, which agent22 does not have, so
+  they showed only *"command not available: 'command-agent'"*. Scenarios
+  watches and runs yunos, and agent22 runs none. The console chooses the shell
+  by `deploy_info().plane`, the value that also chooses the control center
+  (1997). An old link to one of those workspaces goes to `/commands/node`,
+  with a WARNING of the shell.
+
 ## v7.34.3 (2026-12-06)
 
 A lite release: only `agent22` changes. Its `build-package` upgrades the

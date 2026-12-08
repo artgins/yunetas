@@ -1654,6 +1654,10 @@ ycommand ... -c 'my-permissions'
 #     "scenario-any-agent-url": false}
 ```
 
+On a control center of `agent22`s (1997), the console offers Commands and
+Terminal only (gui_agent 1.6.3). An `agent22` has no `command-agent` and runs
+no yunos, so Schemas, Users and Scenarios have nothing to show there.
+
 **When the permissions change** (7.27.16+). The control center watches its
 `authz` store and publishes `EV_PERMISSIONS_CHANGED` (public, no data) when a
 role is created, changed or deleted, or a role is given, taken, or made the
