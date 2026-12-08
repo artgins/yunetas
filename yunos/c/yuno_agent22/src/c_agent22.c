@@ -77,6 +77,15 @@
 #define BUILT_PACKAGE_PREFIX    "yuneta-agent-"
 #define BUILT_PACKAGE_MAX_READ  8388608     // 8 MiB
 #define BUILT_PACKAGE_BUSY_LOG_MS   (60*1000)   // one WARNING of the busy reads per this window
+/*
+ *  list-directory / read-file-chunk (permission read-files): the file
+ *  browser of the console, over every directory and file that the user of
+ *  the agents can read. A listing gives LIST_DIRECTORY_MAX_ENTRIES entries
+ *  at most, and a read FILE_CHUNK_MAX_READ bytes at most, for the reason of
+ *  BUILT_PACKAGE_MAX_READ.
+ */
+#define LIST_DIRECTORY_MAX_ENTRIES  10000
+#define FILE_CHUNK_MAX_READ         8388608     // 8 MiB
 #define TEXT_OF(x)              TEXT_OF_(x)
 #define TEXT_OF_(x)             #x
 /*
@@ -128,7 +137,13 @@ PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char 
 PRIVATE json_t *command_output_lines(const char *command);
 PRIVATE json_t *refuse_command(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw);
 PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw);
-PRIVATE void say_read_busy(hgobj gobj, json_int_t tx_bytes);
+PRIVATE void say_read_busy(hgobj gobj, const char *cmd, json_int_t tx_bytes);
+PRIVATE json_t *refuse_path(hgobj gobj, const char *path, int err, json_t *kw);
+PRIVATE json_t *fs_name_to_json(const char *name, BOOL *replaced);
+PRIVATE const char *fs_type_name(mode_t mode);
+PRIVATE const char *fs_id_name(json_t *ids, BOOL is_group, unsigned long id);
+PRIVATE json_t *directory_entry(const char *dir, const char *name, json_t *ids);
+PRIVATE int compare_names(const void *a, const void *b);
 PRIVATE BOOL tag_names_a_release(const char *tag);
 PRIVATE json_t *read_build_package_status(hgobj gobj);
 PRIVATE int build_package_lock_held(hgobj gobj);
@@ -170,6 +185,8 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
 PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -232,6 +249,18 @@ PRIVATE sdata_desc_t pm_build_package_status[] = {
 SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the end of the log of the job to show, 1 to 1000 (16 KB at most)"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_list_directory[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "path",         0,              0,          "Absolute path of the directory to list"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_read_file_chunk[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "path",         0,              0,          "Absolute path of the file to read, a regular file"),
+SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "First byte to read"),
+SDATAPM (DTP_INTEGER,   "length",       0,              TEXT_OF(FILE_CHUNK_MAX_READ), "Bytes to read, " TEXT_OF(FILE_CHUNK_MAX_READ) " (8 MiB) at most"),
+SDATA_END()
+};
 
 PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE const char *a_write_tty[] = {"EV_WRITE_TTY", 0};
@@ -250,6 +279,8 @@ SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,              
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
 SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the yunetas CLI upgraded from PyPI (pipx upgrade yunetas; a failure is a WARNING), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
+SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Permission read-files"),
+SDATACM2 (DTP_SCHEMA,    "read-file-chunk", 0,                  0,                  pm_read_file_chunk,cmd_read_file_chunk,"A chunk of a regular file of the node, in base64 (content64), with the size and the mtime of the file: any file that the user of the agents can read. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy). A size or an mtime that changes between two chunks is a file that changed: start over. Permission read-files"),
 SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, the yunetas CLI after the upgrade (cli_version) and the one of the tag (tag_cli_version), and the end of its log"),
 
 SDATA_END()
@@ -299,6 +330,7 @@ SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, and to see how it went. Equivalent to root: the package is the one of the url and sha256 given, and its scripts run as root"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
+SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
 SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
 SDATA_END()
 };
@@ -1828,7 +1860,7 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
     json_int_t tx_bytes = (src && gobj_has_bottom_attr(src, "cur_tx_bytes"))?
         gobj_read_integer_attr(src, "cur_tx_bytes") : 0;
     if(tx_bytes >= BUILT_PACKAGE_MAX_READ) {
-        say_read_busy(gobj, tx_bytes);
+        say_read_busy(gobj, cmd, tx_bytes);
         return refuse_command(gobj, "busy",
             json_sprintf(
                 "%s: busy, the link still holds %ld bytes of an answer to send: "
@@ -1967,6 +1999,335 @@ PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, 
     );
 }
 
+
+/***************************************************************************
+ *  The entries of ONE directory of the node, for the file browser of the
+ *  console: any directory that the user of the agents can read, its
+ *  subdirectories not walked (the dir-* commands of the main agent walk
+ *  the whole tree, and only under /yuneta). `path` is absolute; the
+ *  directory listed is its realpath(), given back as `path`.
+ *
+ *  Each entry gives its name, type (directory, file, link, fifo, socket,
+ *  char-device, block-device), size, mtime, mode (octal, "0644"), uid,
+ *  gid, owner and group, and a link its target and target_type ("broken"
+ *  when it points to nothing). An entry that cannot be stat'ed (it went,
+ *  or the directory can be read but not searched) is type "unknown" with
+ *  its error. A name that is not UTF-8 is given with its bytes over 0x7f as
+ *  '?' and name_not_utf8: it cannot be addressed by that name.
+ *
+ *  LIST_DIRECTORY_MAX_ENTRIES entries at most, the first that readdir()
+ *  gives, sorted: `total` counts them all and `truncated` says that there
+ *  were more. The stat of each entry runs in this process, which has no
+ *  threads: a directory on a filesystem that hangs (a dead network mount)
+ *  holds the agent22 until it answers, as a dir-* holds the main agent.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "read-files";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    const char *path = kw_get_str(gobj, kw, "path", "", 0);
+    if(path[0] != '/') {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: path must be an absolute path, not '%s'",
+                gobj_yuno_role_plus_name(), path),
+            kw  // owned
+        );
+    }
+
+    char real[PATH_MAX];
+    if(!realpath(path, real)) {
+        return refuse_path(gobj, path, errno, kw);
+    }
+    DIR *d = opendir(real);
+    if(!d) {
+        return refuse_path(gobj, real, errno, kw);
+    }
+
+    char **names = NULL;
+    size_t capacity = 0;
+    size_t count = 0;
+    size_t total = 0;
+    BOOL no_memory = FALSE;
+    int read_errno = 0;
+    while(TRUE) {
+        errno = 0;
+        struct dirent *de = readdir(d);
+        if(!de) {
+            read_errno = errno;
+            break;
+        }
+        if(strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
+            continue;
+        }
+        total++;
+        if(count >= LIST_DIRECTORY_MAX_ENTRIES || no_memory) {
+            continue;
+        }
+        if(count == capacity) {
+            size_t new_capacity = capacity? capacity*2 : 256;
+            char **p = gbmem_realloc(names, new_capacity * sizeof(char *));
+            if(!p) {
+                no_memory = TRUE;   // Error already logged
+                continue;
+            }
+            names = p;
+            capacity = new_capacity;
+        }
+        names[count] = gbmem_strdup(de->d_name);
+        if(!names[count]) {
+            no_memory = TRUE;       // Error already logged
+            continue;
+        }
+        count++;
+    }
+    closedir(d);
+
+    if(no_memory || read_errno) {
+        for(size_t i = 0; i < count; i++) {
+            gbmem_free(names[i]);
+        }
+        gbmem_free(names);
+        if(read_errno) {
+            return refuse_path(gobj, real, read_errno, kw);
+        }
+        return refuse_command(gobj, "failed",
+            json_sprintf("%s: no memory to list '%s'", gobj_yuno_role_plus_name(), real),
+            kw  // owned
+        );
+    }
+
+    if(count > 1) {
+        qsort(names, count, sizeof(char *), compare_names);
+    }
+    json_t *jn_entries = json_array();
+    json_t *ids = json_object();    // the names of the uids and gids, looked up once
+    for(size_t i = 0; i < count; i++) {
+        json_array_append_new(jn_entries, directory_entry(real, names[i], ids));
+        gbmem_free(names[i]);
+    }
+    gbmem_free(names);
+    JSON_DECREF(ids)
+
+    BOOL truncated = (total > count)? TRUE : FALSE;
+    json_t *jn_data = json_pack("{s:o, s:o, s:I, s:b}",
+        "path", fs_name_to_json(real, NULL),
+        "entries", jn_entries,
+        "total", (json_int_t)total,
+        "truncated", truncated
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        truncated?
+            json_sprintf("%s: %lu entries, the %lu first read are given, sorted",
+                gobj_yuno_role_plus_name(), (unsigned long)total, (unsigned long)count) :
+            json_sprintf("%s: %lu entries", gobj_yuno_role_plus_name(), (unsigned long)total),
+        0,
+        jn_data,    // owned
+        kw          // owned
+    );
+}
+
+/***************************************************************************
+ *  A chunk of a regular file of the node, for the file browser of the
+ *  console: `length` bytes (FILE_CHUNK_MAX_READ at most) from `offset`, in
+ *  base64, with the size and the mtime of the file. Any file that the user
+ *  of the agents can read; `path` is absolute and a link is followed.
+ *
+ *  Only a regular file is opened for reading. The path is opened with
+ *  O_PATH first, which opens nothing: its fstat() says what it is, and a
+ *  directory, a fifo, a socket or a device is refused there. A device can
+ *  do something when it is opened (/dev/watchdog arms the watchdog), and a
+ *  read of a fifo never ends in a process with no threads. The regular
+ *  file is then opened again for reading through /proc/self/fd, so the
+ *  file read is the one checked, whatever the path names by then.
+ *
+ *  The reader asks chunk by chunk, one request at a time, with the busy
+ *  rule of read-built-package. A size or an mtime that changes between two
+ *  chunks is a file that changed: start over. A file that gets shorter
+ *  while it is read is refused `changed`. A file of /proc or /sys says its
+ *  size is 0 or 4096 whatever it holds, and is read as that size.
+ ***************************************************************************/
+PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "read-files";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    const char *path = kw_get_str(gobj, kw, "path", "", 0);
+    json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
+    json_int_t length = kw_get_int(gobj, kw, "length", FILE_CHUNK_MAX_READ, 0);
+    if(path[0] != '/') {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: path must be an absolute path, not '%s'",
+                gobj_yuno_role_plus_name(), path),
+            kw  // owned
+        );
+    }
+    if(length <= 0 || length > FILE_CHUNK_MAX_READ || offset < 0) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: length must be 1 to %d, and offset 0 or more",
+                gobj_yuno_role_plus_name(), FILE_CHUNK_MAX_READ),
+            kw  // owned
+        );
+    }
+
+    json_int_t tx_bytes = (src && gobj_has_bottom_attr(src, "cur_tx_bytes"))?
+        gobj_read_integer_attr(src, "cur_tx_bytes") : 0;
+    if(tx_bytes >= FILE_CHUNK_MAX_READ) {
+        say_read_busy(gobj, cmd, tx_bytes);
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: busy, the link still holds %ld bytes of an answer to send: "
+                "ask for one chunk at a time, the next one after its answer",
+                gobj_yuno_role_plus_name(), (long)tx_bytes
+            ),
+            kw  // owned
+        );
+    }
+
+    int pfd = open(path, O_PATH|O_CLOEXEC);
+    if(pfd < 0) {
+        return refuse_path(gobj, path, errno, kw);
+    }
+    struct stat st;
+    if(fstat(pfd, &st) < 0) {
+        int err = errno;
+        close(pfd);
+        return refuse_path(gobj, path, err, kw);
+    }
+    if(!S_ISREG(st.st_mode)) {
+        close(pfd);
+        return refuse_command(gobj, "not-a-regular-file",
+            json_sprintf("%s: '%s' is a %s: only a regular file is read",
+                gobj_yuno_role_plus_name(), path, fs_type_name(st.st_mode)),
+            kw  // owned
+        );
+    }
+    char fd_name[32];
+    snprintf(fd_name, sizeof(fd_name), "%d", pfd);
+    char proc_path[PATH_MAX];
+    if(!build_path(proc_path, sizeof(proc_path), "/proc/self/fd", fd_name, NULL)) {
+        close(pfd);
+        return refuse_command(gobj, "failed",   // Error already logged
+            json_sprintf("%s: cannot name the file opened", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    int fd = open(proc_path, O_RDONLY|O_NONBLOCK|O_NOCTTY|O_CLOEXEC);
+    int open_errno = errno;
+    close(pfd);
+    if(fd < 0) {
+        return refuse_path(gobj, path, open_errno, kw);
+    }
+    if(fstat(fd, &st) < 0) {
+        int err = errno;
+        close(fd);
+        return refuse_path(gobj, path, err, kw);
+    }
+    if(offset > (json_int_t)st.st_size) {
+        close(fd);
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: offset %ld is past the end of '%s' (%ld bytes)",
+                gobj_yuno_role_plus_name(), (long)offset, path, (long)st.st_size),
+            kw  // owned
+        );
+    }
+
+    size_t n = (size_t)length;
+    if((json_int_t)n > (json_int_t)st.st_size - offset) {
+        n = (size_t)((json_int_t)st.st_size - offset);
+    }
+    json_t *jn_content64 = NULL;
+    if(n == 0) {
+        jn_content64 = json_string("");
+    } else {
+        gbuffer_t *gbuf = gbuffer_create(n, n);
+        if(!gbuf) {
+            close(fd);
+            return refuse_command(gobj, "failed",  // Error already logged
+                json_sprintf("%s: no memory for %lu bytes", gobj_yuno_role_plus_name(), (unsigned long)n),
+                kw  // owned
+            );
+        }
+        char *p = gbuffer_cur_wr_pointer(gbuf);
+        size_t got = 0;
+        int read_errno = 0;
+        while(got < n) {
+            ssize_t r = pread(fd, p + got, n - got, (off_t)(offset + (json_int_t)got));
+            if(r < 0 && errno == EINTR) {
+                continue;
+            }
+            if(r < 0) {
+                read_errno = errno;
+                break;
+            }
+            if(r == 0) {
+                break;
+            }
+            got += (size_t)r;
+        }
+        if(got != n) {
+            gbuffer_decref(gbuf);
+            close(fd);
+            if(read_errno) {
+                return refuse_path(gobj, path, read_errno, kw);
+            }
+            return refuse_command(gobj, "changed",
+                json_sprintf("%s: '%s' got shorter while it was read: start over",
+                    gobj_yuno_role_plus_name(), path),
+                kw  // owned
+            );
+        }
+        gbuffer_set_wr(gbuf, n);
+        gbuffer_t *gbuf64 = gbuffer_encode_base64(gbuf);  // gbuf decref'd
+        if(!gbuf64) {
+            close(fd);
+            return refuse_command(gobj, "failed",  // Error already logged
+                json_sprintf("%s: cannot encode %lu bytes in base64",
+                    gobj_yuno_role_plus_name(), (unsigned long)n),
+                kw  // owned
+            );
+        }
+        jn_content64 = json_stringn_nocheck(gbuffer_cur_rd_pointer(gbuf64), gbuffer_leftbytes(gbuf64));
+        gbuffer_decref(gbuf64);
+    }
+    close(fd);
+
+    BOOL eof = (offset + (json_int_t)n == (json_int_t)st.st_size)? TRUE : FALSE;
+    json_t *jn_data = json_pack("{s:s, s:I, s:I, s:I, s:I, s:b, s:o}",
+        "path", path,
+        "offset", offset,
+        "length", (json_int_t)n,
+        "size", (json_int_t)st.st_size,
+        "mtime", (json_int_t)st.st_mtime,
+        "eof", eof,
+        "content64", jn_content64
+    );
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %lu bytes from %ld of %ld%s",
+            gobj_yuno_role_plus_name(), (unsigned long)n, (long)offset,
+            (long)st.st_size, eof? ", the end" : ""
+        ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
 
 /***************************************************************************
  *  Build the package of this node at a tag, for a deploy center that
@@ -2724,11 +3085,12 @@ PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw)
 }
 
 /***************************************************************************
- *  A read-built-package refused busy (cmd_read_built_package()): one
- *  WARNING a window of BUILT_PACKAGE_BUSY_LOG_MS, with the refusals counted
- *  since the last one, not one per request
+ *  A read refused busy (read-built-package, read-file-chunk): one WARNING
+ *  a window of BUILT_PACKAGE_BUSY_LOG_MS, naming the command that ends the
+ *  quiet window, with the busy reads of both counted since the last one,
+ *  not one per request
  ***************************************************************************/
-PRIVATE void say_read_busy(hgobj gobj, json_int_t tx_bytes)
+PRIVATE void say_read_busy(hgobj gobj, const char *cmd, json_int_t tx_bytes)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -2736,16 +3098,193 @@ PRIVATE void say_read_busy(hgobj gobj, json_int_t tx_bytes)
     if(priv->t_read_busy_log && !test_msectimer(priv->t_read_busy_log)) {
         return;     // counted: said with the next WARNING
     }
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+        "%s refused (busy): the link holds an answer not taken yet, ask one chunk at a time", cmd);
     gobj_log_warning(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_PROTOCOL,
-        "msg",          "%s", "read-built-package refused (busy): the link holds an answer not taken yet, ask one chunk at a time",
+        "msg",          "%s", msg,
         "tx_bytes",     "%ld", (long)tx_bytes,
         "refused",      "%ld", (long)priv->read_busy_refused,
         NULL
     );
     priv->read_busy_refused = 0;
     priv->t_read_busy_log = start_msectimer(BUILT_PACKAGE_BUSY_LOG_MS);
+}
+
+/***************************************************************************
+ *  A path of list-directory or read-file-chunk that cannot be used, with
+ *  the reason a program reads: not-found, no-access, not-a-directory, or
+ *  failed. A failure that is not one of the first three (an I/O error) is
+ *  a WARNING too: the operator asked for a path, the cause is the node's.
+ ***************************************************************************/
+PRIVATE json_t *refuse_path(hgobj gobj, const char *path, int err, json_t *kw)
+{
+    const char *reason = "failed";
+    if(err == ENOENT) {
+        reason = "not-found";
+    } else if(err == EACCES || err == EPERM) {
+        reason = "no-access";
+    } else if(err == ENOTDIR) {
+        reason = "not-a-directory";
+    } else if(err == ELOOP || err == ENAMETOOLONG) {
+        reason = "bad-parameter";
+    }
+    if(strcmp(reason, "failed") == 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "A path of the file browser cannot be read",
+            "path",         "%s", path,
+            "errno",        "%d", err,
+            "strerror",     "%s", strerror(err),
+            NULL
+        );
+    }
+    return refuse_command(gobj, reason,
+        json_sprintf("%s: '%s': %s", gobj_yuno_role_plus_name(), path, strerror(err)),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A name of the filesystem as a json string. A name is bytes and a json
+ *  string is UTF-8: a name that is not UTF-8 is given with each byte over
+ *  0x7f as '?', and `replaced` says so.
+ ***************************************************************************/
+PRIVATE json_t *fs_name_to_json(const char *name, BOOL *replaced)
+{
+    json_t *jn = json_string(name);
+    if(jn) {
+        return jn;
+    }
+    char bf[PATH_MAX];
+    snprintf(bf, sizeof(bf), "%s", name);
+    for(char *p = bf; *p; p++) {
+        if((unsigned char)*p > 0x7f) {
+            *p = '?';
+        }
+    }
+    if(replaced) {
+        *replaced = TRUE;
+    }
+    return json_string(bf);
+}
+
+/***************************************************************************
+ *  The type of an entry, as list-directory names it
+ ***************************************************************************/
+PRIVATE const char *fs_type_name(mode_t mode)
+{
+    if(S_ISDIR(mode)) {
+        return "directory";
+    }
+    if(S_ISREG(mode)) {
+        return "file";
+    }
+    if(S_ISLNK(mode)) {
+        return "link";
+    }
+    if(S_ISFIFO(mode)) {
+        return "fifo";
+    }
+    if(S_ISSOCK(mode)) {
+        return "socket";
+    }
+    if(S_ISCHR(mode)) {
+        return "char-device";
+    }
+    if(S_ISBLK(mode)) {
+        return "block-device";
+    }
+    return "unknown";
+}
+
+/***************************************************************************
+ *  The name of a uid or a gid, "" when there is none, looked up once per
+ *  listing: `ids` keeps them ("u<uid>", "g<gid>")
+ ***************************************************************************/
+PRIVATE const char *fs_id_name(json_t *ids, BOOL is_group, unsigned long id)
+{
+    char key[32];
+    snprintf(key, sizeof(key), "%c%lu", is_group? 'g' : 'u', id);
+    json_t *jn = json_object_get(ids, key);
+    if(!jn) {
+        const char *name = NULL;
+        if(is_group) {
+            struct group *gr = yuneta_getgrgid((gid_t)id);
+            name = gr? gr->gr_name : NULL;
+        } else {
+            struct passwd *pw = yuneta_getpwuid((uid_t)id);
+            name = pw? pw->pw_name : NULL;
+        }
+        jn = fs_name_to_json(name? name : "", NULL);
+        if(!jn) {
+            return "";
+        }
+        json_object_set_new(ids, key, jn);
+    }
+    return json_string_value(jn);
+}
+
+/***************************************************************************
+ *  One entry of list-directory: what lstat() says of `dir`/`name`, and of a
+ *  link, its target and what that is
+ ***************************************************************************/
+PRIVATE json_t *directory_entry(const char *dir, const char *name, json_t *ids)
+{
+    json_t *jn_entry = json_object();
+    BOOL replaced = FALSE;
+    json_object_set_new(jn_entry, "name", fs_name_to_json(name, &replaced));
+    if(replaced) {
+        json_object_set_new(jn_entry, "name_not_utf8", json_true());
+    }
+
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), dir, name, NULL)) {
+        json_object_set_new(jn_entry, "type", json_string("unknown"));  // Error already logged
+        json_object_set_new(jn_entry, "error", json_string(strerror(ENAMETOOLONG)));
+        return jn_entry;
+    }
+    struct stat st;
+    if(lstat(path, &st) < 0) {
+        json_object_set_new(jn_entry, "type", json_string("unknown"));
+        json_object_set_new(jn_entry, "error", json_string(strerror(errno)));
+        return jn_entry;
+    }
+    char mode[16];
+    snprintf(mode, sizeof(mode), "%04o", (unsigned int)(st.st_mode & 07777));
+    json_object_set_new(jn_entry, "type", json_string(fs_type_name(st.st_mode)));
+    json_object_set_new(jn_entry, "size", json_integer((json_int_t)st.st_size));
+    json_object_set_new(jn_entry, "mtime", json_integer((json_int_t)st.st_mtime));
+    json_object_set_new(jn_entry, "mode", json_string(mode));
+    json_object_set_new(jn_entry, "uid", json_integer((json_int_t)st.st_uid));
+    json_object_set_new(jn_entry, "gid", json_integer((json_int_t)st.st_gid));
+    json_object_set_new(jn_entry, "owner", json_string(fs_id_name(ids, FALSE, (unsigned long)st.st_uid)));
+    json_object_set_new(jn_entry, "group", json_string(fs_id_name(ids, TRUE, (unsigned long)st.st_gid)));
+
+    if(S_ISLNK(st.st_mode)) {
+        char target[PATH_MAX];
+        ssize_t len = readlink(path, target, sizeof(target) - 1);
+        if(len >= 0) {
+            target[len] = 0;
+            json_object_set_new(jn_entry, "target", fs_name_to_json(target, NULL));
+        }
+        struct stat target_st;
+        json_object_set_new(jn_entry, "target_type", json_string(
+            stat(path, &target_st) == 0? fs_type_name(target_st.st_mode) : "broken"
+        ));
+    }
+    return jn_entry;
+}
+
+/***************************************************************************
+ *  qsort() of the names of list-directory
+ ***************************************************************************/
+PRIVATE int compare_names(const void *a, const void *b)
+{
+    return strcmp(*(char * const *)a, *(char * const *)b);
 }
 
 /***************************************************************************

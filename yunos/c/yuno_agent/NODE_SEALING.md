@@ -81,7 +81,7 @@ reachable **three** ways, and they are **not** equivalent:
 |---|------|----------|---------|---------|
 | 1 | Direct to the agent | `wss://<node>:1993` (OAuth2) — **inbound** | the node's own `yuneta_agent` | full `C_AGENT` |
 | 2 | Controlcenter, agent plane | `wss://<cc>.com:1996` → `command-agent agent_id=<node> cmd2agent=…` | `yuneta_agent` (`C_AGENT`) | **full**: deploy, lifecycle, realms, configs, snaps, `command-yuno`, `dir-*`, `read-*`, cert-sync, `open-console`, … |
-| 3 | Controlcenter, agent22 plane | `wss://<cc>.ovh:1997` → `command-agent …` | `yuneta_agent22` (`C_AGENT22`) | **minimal**: `help`, `list/open/close-console`, `write-tty` — in practice **only the root shell** |
+| 3 | Controlcenter, agent22 plane | `wss://<cc>.ovh:1997` → `command-agent …` | `yuneta_agent22` (`C_AGENT22`) | **minimal**: `help`, `list/open/close-console`, `write-tty` (the shell), the packages and the main agent (`install-package`, `upgrade-agent`, `build-package`, `list/read-built-package(s)`), and the files, read only (`list-directory`, `read-file-chunk`, 7.34.4) |
 
 - **Door 1 (`:1993`) is inbound** and open to `0.0.0.0` today — it is the one
   the seal must close (step 4 in the table above). Doors 2 and 3 are the node's
@@ -90,7 +90,8 @@ reachable **three** ways, and they are **not** equivalent:
   channel back down through the controlcenter.
 - **The two controlcenter planes reach different agents with different
   surfaces.** `.com` with `agent` is full node management. `.ovh` with `agent22` is a
-  deliberately minimal escape hatch that offers **only the console**. So the
+  deliberately minimal escape hatch: the console, the commands that install
+  the agents, and (7.34.4) a read of any file of the node. So the
   redundancy is "a full agent + a bare-shell twin", not two equal copies. (On
   our 7.8.x nodes the homing is clean: `.com`→`yuneta_agent`,
   `.ovh`→`yuneta_agent22`. Legacy 6.x nodes can home differently.)
@@ -279,6 +280,13 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   is not implemented"*. They replicated **realms' yunos**, they were *not* an
   OS package upgrade.
 - Certs: `cert-sync-now`, `cert-sync-status`.
+- **Reading any file of the node** (7.34.4). `agent22`'s `list-directory`
+  and `read-file-chunk` (permission `read-files`) list any directory and
+  read any regular file that the user of the agents can read, in chunks of
+  8 MiB at most, through the control center (`.ovh:1997`). The Files
+  workspace of `gui_agent` (1.7.0) uses them. The `read-file` and `dir-*`
+  commands of the main agent read only under `/yuneta`. Nothing writes a
+  file yet: see the `write-file` item of Tier 2.
 - **Accepting a new node in its control center** (2026-11-17, 7.31.12/13). The
   control center pins a node's uuid to its key (`accept-node`), and until
   7.31.11 the key was readable only on the node, by SSH (`openssl x509 …
@@ -411,9 +419,12 @@ here is a candidate for promotion to Tier 1:
     - The start time of each daemon (`ps -o lstart`).
     - The last lines of `/var/log/fail2ban.log`.
 
-  No agent command gives the first two, and `read-file` reads only under
-  `/yuneta`. The fix is a restart of `fail2ban`, which is `systemctl` (the
-  item above).
+  Since 7.34.4 two of the three are Tier 1. `list-directory` of `/etc`
+  gives the target of the link `/etc/localtime`, which names the zone, and
+  `read-file-chunk` reads the log, where the user of the agents is in the
+  group `adm` (it is on the staging node, checked on 2026-12-08). No agent command
+  gives the start time of a daemon. The fix is a restart of `fail2ban`,
+  which is `systemctl` (the item above).
 - **Turning a node that builds from source into a package node**
   (2026-11-28). On a package node, `install-package` of `agent22` (7.31.27+)
   installs and upgrades the `.deb`/`.rpm` through the control center, so
@@ -471,7 +482,9 @@ here is a candidate for promotion to Tier 1:
   reverse proxy. `read-file` reads one text file, so it can read the access
   log, with two limits: the file must be under `/yuneta` (the logs of the
   nginx of the package are), and it must fit in one memory
-  block of the agent (a log that logrotate rotates daily does). The journal is a binary store that only `journalctl` reads. A
+  block of the agent (a log that logrotate rotates daily does). Since
+  7.34.4 `read-file-chunk` of `agent22` reads the access log with neither
+  limit, in chunks. The journal is a binary store that only `journalctl` reads. A
   `read-journal` agent command (a unit, a time window, a pattern, a cap on
   the lines answered) is the Tier-1 answer, next to `search-logs`.
 - **Putting a yuno's `data/` (and its queues) in a tmpfs** (2026-10-25). The

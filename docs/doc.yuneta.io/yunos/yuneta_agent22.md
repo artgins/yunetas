@@ -768,6 +768,179 @@ change. A program reads `data.reason`:
 The steps of a job that failed have reasons of their own, in the table of
 the steps above, and `job-lost` and `stopped`.
 
+(agent22-read-files)=
+## Browsing the files of the node
+
+Two commands of `agent22` (7.34.4+) list the directories of the node and
+read its files, through the control center. They read any directory and
+any file that the user of the agents can read, on the whole disk. They
+write nothing. The Files workspace of `gui_agent` (1.7.0+, on the
+control center of the `agent22`s) uses them.
+
+```bash
+# 1. The entries of one directory, not of its subdirectories.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="list-directory path=/yuneta/agent"'
+
+# 2. One chunk of a file, from offset 0: 8 MiB at most, in base64.
+#    Ask for the next chunk at offset + length, after this answer.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="read-file-chunk path=/etc/os-release offset=0"'
+```
+
+Give the permission `read-files` only to an operator who can see the
+secrets of the node. The user of the agents can read the private key of
+the agent, its TLS keys and its ssh keys, and so can the operator.
+
+Send one request `read-file-chunk` at a time, as with
+`read-built-package`. While the link to the control center holds 8 MiB or
+more of answers not sent, a read is refused with the reason `busy`. The
+log says it with one WARNING a minute, *"read-file-chunk refused (busy)"*.
+The two commands of reads share that minute and its count.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `path` | string | Both: an absolute path. A link in it is followed. |
+| `offset` | integer | `read-file-chunk` only: the first byte to read (default 0). |
+| `length` | integer | `read-file-chunk` only: the number of bytes to read, from 1 to 8388608 (default 8388608, 8 MiB). |
+
+A path with a blank goes in the kw of the command, not in its line.
+
+`list-directory` gives the entries of the directory, sorted by name. The
+`path` of the answer is the realpath of the path asked, with its links
+and its `..` resolved:
+
+```json
+{
+    "path": "/yuneta/agent",
+    "entries": [
+        {
+            "name": "certs",
+            "type": "directory",
+            "size": 4096,
+            "mtime": 1796793727,
+            "mode": "2775",
+            "uid": 1000,
+            "gid": 1000,
+            "owner": "yuneta",
+            "group": "yuneta"
+        },
+        {
+            "name": "yuneta_agent22",
+            "type": "file",
+            "size": 36305280,
+            "mtime": 1796802300,
+            "mode": "0775",
+            "uid": 1000,
+            "gid": 1000,
+            "owner": "yuneta",
+            "group": "yuneta"
+        }
+    ],
+    "total": 2,
+    "truncated": false
+}
+```
+
+Each entry has these fields:
+
+- `type` is `directory`, `file`, `link`, `fifo`, `socket`, `char-device`
+  or `block-device`.
+- `size` and `mtime` (seconds since the epoch) are those of the entry
+  itself. The size of a directory is that of its entry (4096 on most
+  filesystems), not the size of what it holds.
+- `mode` is the octal mode, with the bits setuid, setgid and sticky.
+- `owner` and `group` are the names of `uid` and `gid`, or `""` when the
+  node has no name for them.
+- A link has also its `target`, and the `type` of that target as
+  `target_type`. A link that points to nothing has `target_type`
+  `broken`.
+
+For example, the entry of `/etc/localtime` names the time zone of the
+node:
+
+```json
+{
+    "name": "localtime",
+    "type": "link",
+    "size": 33,
+    "mtime": 1790502120,
+    "mode": "0777",
+    "uid": 0,
+    "gid": 0,
+    "owner": "root",
+    "group": "root",
+    "target": "/usr/share/zoneinfo/Europe/Madrid",
+    "target_type": "file"
+}
+```
+
+An entry that cannot be read has the type `unknown` and the reason as
+`error`, for example `{"name": "x", "type": "unknown", "error": "Permission
+denied"}`. A name is bytes, and a json string is UTF-8. So a name that is
+not UTF-8 comes with each byte over 0x7f as `?`, and `name_not_utf8` is
+true. No command can address the file by that name.
+
+`list-directory` gives 10000 entries at most: the first 10000 that the
+directory gives, sorted. `total` counts all the entries, and `truncated`
+is true when there are more.
+
+`read-file-chunk` gives one chunk, with the size and the mtime of the
+whole file. `eof` is true on the last chunk:
+
+```json
+{
+    "path": "/etc/os-release",
+    "offset": 0,
+    "length": 267,
+    "size": 267,
+    "mtime": 1785312000,
+    "eof": true,
+    "content64": "..."
+}
+```
+
+Only a regular file is read, and a link to one. `read-file-chunk` refuses
+a directory, a fifo, a socket and a device before it opens them for
+reading. A device can act when it is opened (`/dev/watchdog` starts the
+watchdog). A read of a fifo with no writer never ends, and `agent22` has
+no threads: it then answers nothing more.
+
+Each chunk carries the size and the mtime of the file. If one of them
+changes between two chunks, the file changed: start again from offset 0.
+A file that gets shorter while a chunk is read is refused with the reason
+`changed`. There is no sha256: the node has none for a file that it did not
+make.
+
+The node sets two limits:
+
+- A file of `/proc` or `/sys` gives a size of 0 or 4096, whatever it
+  holds, and is read as that size.
+- `agent22` reads the entries in its own process. A directory on a
+  filesystem that does not answer (a network mount that is down) holds
+  `agent22` until the filesystem answers.
+
+The main agent has `read-file` and the `dir-*` commands too. They read
+only under `/yuneta`.
+
+These are the reasons of a refusal. A program reads `data.reason`, as in
+[Reasons of a refusal](#agent22-refusal-reasons):
+
+| Reason | Commands | Why |
+|--------|----------|-----|
+| `no-permission` | both | The operator has no permission `read-files`. |
+| `bad-parameter` | both | The path is not absolute, has too many links or is too long. Or `offset` or `length` is out of range. |
+| `not-found` | both | Nothing is at the path. A link that points to nothing gives it too. |
+| `no-access` | both | The user of the agents cannot read the path. |
+| `not-a-directory` | both | `list-directory` of a file, or a path that goes through a file. |
+| `not-a-regular-file` | `read-file-chunk` | The path is a directory, a fifo, a socket or a device. |
+| `busy` | `read-file-chunk` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
+| `changed` | `read-file-chunk` | The file got shorter while it was read. Start again from offset 0. |
+| `failed` | both | Another error, for example an I/O error. The log of `agent22` has a WARNING with the path and the error. |
+
+Both commands run on every node: a package node, a node that builds from
+source, and a [development machine](#agent22-development-machine).
+
 (agent22-permissions)=
 ## Permissions
 
@@ -786,6 +959,7 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `upgrade-agent` | `upgrade-agent` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
 | `build-package`, `build-package-status` | `build-packages` |
+| `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
 The `main.c` of the main agent seeds four roles. Each role grants one
@@ -813,6 +987,38 @@ node, so the json file of the main agent names it:
                     "roles^agent22-upgrade-agent^users",
                     "roles^agent22-read-built-packages^users",
                     "roles^agent22-build-packages^users"
+                ]
+            }
+        ]
+    }
+}
+```
+
+No role of the `main.c` grants `read-files` (7.34.4+): it is for a person
+who looks at the node, not for the account that deploys it. The role `root`
+grants it, because its service and its permission are `*`. To give it to
+another operator, put a role in the json file of the main agent, and link
+the user to it:
+
+```json
+"global": {
+    "Authz.initial_load": {
+        "roles": [
+            {
+                "id": "agent22-read-files",
+                "disabled": false,
+                "description": "list-directory and read-file-chunk of agent22, nothing else",
+                "realm_id": "*",
+                "parent_role_id": "",
+                "service": "agent22",
+                "permission": "read-files"
+            }
+        ],
+        "users": [
+            {
+                "id": "operator@example.com",
+                "roles": [
+                    "roles^agent22-read-files^users"
                 ]
             }
         ]

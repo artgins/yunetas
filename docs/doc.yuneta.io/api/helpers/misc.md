@@ -735,6 +735,41 @@ The total RAM in kilobytes.
 
 ---
 
+(yuneta_getgrgid)=
+## [`yuneta_getgrgid()`](https://github.com/artgins/yunetas/blob/7.34.4/kernel/c/gobj-c/src/helpers.c#L12773)
+
+Portable wrapper around `getgrgid()` that looks up group information by group ID (7.34.4+). With `CONFIG_FULLY_STATIC` it reads `/etc/group` itself, because a static binary has no NSS.
+
+```C
+struct group *yuneta_getgrgid(
+    gid_t gid
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gid` | `gid_t` | The group ID to look up. |
+
+**Returns**
+
+A pointer to a `struct group`, or NULL if the group ID is not found. The structure is static: the next call overwrites it, so copy the name before you call again.
+
+**Example**
+
+The group of a file, by its name when the node has one, as `list-directory` of `agent22` gives it:
+
+```C
+struct stat st;
+if(stat("/yuneta/agent/yuneta_agent22.json", &st) == 0) {
+    struct group *gr = yuneta_getgrgid(st.st_gid);
+    printf("group: %s\n", gr? gr->gr_name : "(no name)");
+}
+```
+
+---
+
 (yuneta_getgrnam)=
 ## [`yuneta_getgrnam()`](https://github.com/artgins/yunetas/blob/7.34.3/kernel/c/gobj-c/src/helpers.c#L12733)
 

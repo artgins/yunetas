@@ -54,3 +54,15 @@ in `data.reason`. The page describes them in *Building a package on a
 source node*. The job is the script `src/build_package_job.sh`: the binary
 carries it, made into `build_package_job.h` by `embed_text.cmake` at build
 time.
+
+`list-directory path=<path>` and `read-file-chunk path=<path> offset=<n>`
+(7.34.4+) list a directory of the node and read a file, in chunks of 8 MiB
+at most, through the control center. They read any directory and any
+regular file that the user of the agents can read, on the whole disk, and
+they write nothing. They run on every node. Their permission is
+`read-files`, and no role of the main agent grants it except `root`.
+`read-file-chunk` refuses a directory, a fifo, a socket and a device before
+it opens them for reading, and it has the rule `busy` of
+`read-built-package`. The Files workspace of `gui_agent` uses both. The
+page [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them
+in *Browsing the files of the node*.

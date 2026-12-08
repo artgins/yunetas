@@ -27,7 +27,12 @@
 #   <file>" sends <n> read-built-package of <file> at once and does not read
 #   the link for 3 s, as a control center whose link to the node is slow
 #   (read_flood()): "READFLOOD <file>: <a> answered, <b> busy, <c> other,
-#   agent22 from <x> to <y> MB (peak)".
+#   agent22 from <x> to <y> MB (peak)". The lines "FETCHFILE <path> <out>"
+#   and "READFLOODFILE <n> <path>" do the same with read-file-chunk of a
+#   file of the node (no sha256 in its answers). A line
+#   "KW <command> -- <json object>" sends <command> with the keys of the
+#   object in its kw, as a client sends a parameter that holds spaces; it
+#   takes DATA and AS before it like any command.
 #
 #   Usage: control_center.py <cert> <key> <port> <line>...
 #   Exit 0 when the link lived through every line, 2 when the agent closed
@@ -123,13 +128,14 @@ def assertion(user):
     return "%s.%s.%s" % (head, body, b64url(der_to_raw(der)))
 
 
-def fetch(s, name, out):
-    """Take the package `name` of agent22 with read-built-package, chunk by
-    chunk with the default length, one request at a time, into the file
+def fetch(s, name, out, request="read-built-package file=%s", label="FETCH"):
+    """Take the package `name` of agent22 with read-built-package (or, with
+    `request` "read-file-chunk path=%s", the file `name` of the node), chunk
+    by chunk with the default length, one request at a time, into the file
     `out`. Each chunk must go on where the last ended, and say the size,
-    mtime and sha256 of the first. Prints "FETCH <name>: <n> chunks, <bytes>
-    bytes, the biggest <bytes>, sha256 <sha256>", or "FETCH <name> FAIL:
-    <why>"."""
+    mtime and sha256 of the first. Prints "<label> <name>: <n> chunks,
+    <bytes> bytes, the biggest <bytes>, sha256 <sha256>", or "<label>
+    <name> FAIL: <why>"."""
     import base64
     offset = 0
     chunks = 0
@@ -137,7 +143,7 @@ def fetch(s, name, out):
     first = None
     with open(out, "wb") as f:
         while True:
-            send(s, "EV_MT_COMMAND", command("read-built-package file=%s offset=%d" % (name, offset)))
+            send(s, "EV_MT_COMMAND", command((request % name) + " offset=%d" % offset))
             answer = None
             end = time.time() + 20
             try:
@@ -148,22 +154,22 @@ def fetch(s, name, out):
             except socket.timeout:
                 pass
             if answer is None:
-                print("FETCH %s FAIL: no answer at offset %d" % (name, offset))
+                print("%s %s FAIL: no answer at offset %d" % (label, name, offset))
                 return
             if answer.get("result") != 0:
-                print("FETCH %s FAIL: %s" % (name, answer.get("comment")))
+                print("%s %s FAIL: %s" % (label, name, answer.get("comment")))
                 return
             d = answer.get("data") or {}
             if first is None:
                 first = d
             if (d.get("size"), d.get("mtime"), d.get("sha256")) != \
                     (first.get("size"), first.get("mtime"), first.get("sha256")):
-                print("FETCH %s FAIL: the size, mtime or sha256 changed at offset %d" % (name, offset))
+                print("%s %s FAIL: the size, mtime or sha256 changed at offset %d" % (label, name, offset))
                 return
             b = base64.b64decode(d.get("content64", ""))
             if d.get("offset") != offset or len(b) != d.get("length"):
-                print("FETCH %s FAIL: a chunk of %d bytes at %s, asked at %d, says %s bytes" % (
-                    name, len(b), d.get("offset"), offset, d.get("length")))
+                print("%s %s FAIL: a chunk of %d bytes at %s, asked at %d, says %s bytes" % (
+                    label, name, len(b), d.get("offset"), offset, d.get("length")))
                 return
             f.write(b)
             offset += len(b)
@@ -172,13 +178,13 @@ def fetch(s, name, out):
             if d.get("eof"):
                 break
             if not b:
-                print("FETCH %s FAIL: an empty chunk at %d before the end" % (name, offset))
+                print("%s %s FAIL: an empty chunk at %d before the end" % (label, name, offset))
                 return
-    print("FETCH %s: %d chunks, %d bytes, the biggest %d, sha256 %s" % (
-        name, chunks, offset, biggest, first.get("sha256")))
+    print("%s %s: %d chunks, %d bytes, the biggest %d, sha256 %s" % (
+        label, name, chunks, offset, biggest, first.get("sha256")))
 
 
-def read_flood(s, n, name):
+def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOOD"):
     """The control center sends `n` read-built-package of the package
     `name` (8 MiB, the default length: an answer of 11 MB) at once, and does
     not read its link for 3 s, as a control center whose link to the node
@@ -188,7 +194,7 @@ def read_flood(s, n, name):
     pid = agent_pid()
     rss0 = rss_mb(pid)
     for i in range(n):
-        send(s, "EV_MT_COMMAND", command("read-built-package file=%s offset=0" % name))
+        send(s, "EV_MT_COMMAND", command((request % name) + " offset=0"))
     peak = rss0
     t0 = time.time()
     while time.time() - t0 < 3:
@@ -215,8 +221,8 @@ def read_flood(s, n, name):
                 other += 1
     except socket.timeout:
         pass
-    print("READFLOOD %s: %d answered, %d busy, %d other, agent22 from %d to %d MB (peak)" % (
-        name, answered, busy, other, rss0, peak))
+    print("%s %s: %d answered, %d busy, %d other, agent22 from %d to %d MB (peak)" % (
+        label, name, answered, busy, other, rss0, peak))
 
 
 def agent_pid():
@@ -423,9 +429,17 @@ def main():
         if line.startswith("FETCH "):
             fetch(s, *line.split()[1:3])
             continue
+        if line.startswith("FETCHFILE "):
+            path, out = line.split()[1:3]
+            fetch(s, path, out, "read-file-chunk path=%s", "FETCHFILE")
+            continue
         if line.startswith("READFLOOD "):
             n, name = line.split()[1:3]
             read_flood(s, int(n), name)
+            continue
+        if line.startswith("READFLOODFILE "):
+            n, path = line.split()[1:3]
+            read_flood(s, int(n), path, "read-file-chunk path=%s", "READFLOODFILE")
             continue
         show_data = False
         if line.startswith("DATA "):
@@ -434,12 +448,20 @@ def main():
         if line.startswith("ASSERTION_KEY "):
             ASSERTION_KEY = line.split(" ", 1)[1]
             continue
-        if line.startswith("AS "):
-            user, cmd = line.split(" ", 2)[1:]
+        extra = {}
+        if line.startswith("KW ") or line.startswith("AS ") and " KW " in line:
+            head, js = line.split(" -- ", 1)
+            extra = json.loads(js)
+            line_cmd = head.replace("KW ", "", 1)
+        else:
+            line_cmd = line
+        if line_cmd.startswith("AS "):
+            user, cmd = line_cmd.split(" ", 2)[1:]
             kw = command(cmd)
             kw["__operator_assertion__"] = assertion(user)
         else:
-            kw = command(line)
+            kw = command(line_cmd)
+        kw.update(extra)
         send(s, "EV_MT_COMMAND", kw)
         got = []
         end = time.time() + 2

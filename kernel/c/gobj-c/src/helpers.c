@@ -12625,6 +12625,37 @@ PRIVATE struct group *static_getgrnam(const char *name)
     return NULL;
 }
 
+PRIVATE struct group *static_getgrgid(gid_t gid)
+{
+    static struct group result;
+    static char buf[2048];
+
+    FILE *f = fopen("/etc/group", "r");
+    if(!f) {
+        return NULL;
+    }
+
+    char line[2048];
+    while(fgets(line, sizeof(line), f)) {
+        if(line[0] == '#' || line[0] == '\n') {
+            continue;
+        }
+        char tmp[2048];
+        strncpy(tmp, line, sizeof(tmp) - 1);
+        tmp[sizeof(tmp) - 1] = '\0';
+        struct group gr;
+        if(parse_group_line(tmp, &gr, buf, sizeof(buf)) == 0) {
+            if(gr.gr_gid == gid) {
+                result = gr;
+                fclose(f);
+                return &result;
+            }
+        }
+    }
+    fclose(f);
+    return NULL;
+}
+
 PRIVATE int static_getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups)
 {
     int max = *ngroups;
@@ -12736,6 +12767,15 @@ struct group *yuneta_getgrnam(const char *name)
     return static_getgrnam(name);
 #else
     return getgrnam(name);
+#endif
+}
+
+struct group *yuneta_getgrgid(gid_t gid)
+{
+#ifdef CONFIG_FULLY_STATIC
+    return static_getgrgid(gid);
+#else
+    return getgrgid(gid);
 #endif
 }
 
