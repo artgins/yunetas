@@ -7,6 +7,10 @@
   Users table showed only the user and the status. Now every column is
   shown, and a narrow screen scrolls the table sideways, as Files does. No
   table of `gui_agent` hides a column now.
+- **gui_agent 1.7.3: each cell is as tall as its row** in the tables whose
+  cells wrap (Users, Scenarios, the picker of nodes). Only the cells that
+  wrap took their own height, so the lines between the cells of a row did
+  not meet. The picker also breaks a long yuno name in place of cutting it.
 
 ## v7.34.5 (2026-12-08)
 
