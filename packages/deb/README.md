@@ -137,6 +137,12 @@ The `postinst` script runs automatically after file extraction. It does these ac
 
 #### 2.4. Ownership and Permissions
 - Sets `/yuneta/` tree ownership recursively to `yuneta:yuneta`
+- Makes every directory of `/yuneta/` setgid (7.34.6+). A directory that the
+  group can enter also becomes writable by the group: `drwxrwsr-x`. A file or
+  a directory made in it takes the group `yuneta`, so a user of that group
+  works in `/yuneta/` beside `yuneta`. A directory that is closed to the group
+  stays closed, and no file changes its mode. The step runs as `yuneta`, so a
+  link in `/yuneta/` cannot send it to a directory outside.
 - Sets `/yuneta/store/certs/private/` to mode `0700` (only the owner can access private keys)
 - Sets `/var/crash/` to mode `0775` with group `yuneta` (for core dumps). It
   also installs `/usr/lib/tmpfiles.d/yuneta-crash.conf`, so systemd applies it

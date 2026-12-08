@@ -1296,10 +1296,32 @@ the sources, the build dependencies and the tools.
 sudo adduser yuneta
 sudo mkdir /yuneta
 sudo chown yuneta:yuneta /yuneta
+sudo chmod 2775 /yuneta
 ```
 
 Close the session. Then start a new session as the `yuneta` user for the other
 steps.
+
+The mode `2775` (`drwxrwsr-x`) makes `/yuneta` setgid and writable by the
+group `yuneta`. A file or a directory made below it takes the group `yuneta`,
+and a new directory is setgid too. The packages set the same bits on each
+directory of `/yuneta` (7.34.6+).
+
+To work in `/yuneta` with your own user on a development machine, add that
+user to the group `yuneta`, then start a new session:
+
+```bash
+sudo usermod -aG yuneta <your-user>
+```
+
+Add `umask 002` to the `~/.profile` of your user and of `yuneta`. With the
+usual `022`, git and the editors make files and directories that the group
+cannot write. The yunos give each file and directory its mode, so the umask
+does not change them.
+
+Do not add a user to the group `yuneta` if that user cannot already be root.
+A member of the group can change files that root runs. The page
+[Files outside `/yuneta`](#files-outside-yuneta-root-run) lists them.
 
 ### 2. Install OS packages
 

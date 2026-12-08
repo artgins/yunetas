@@ -2241,6 +2241,16 @@ fi
 # Ownership/perms for Yuneta dirs
 if [ -d /yuneta ]; then
     chown -R yuneta:yuneta /yuneta || true
+    # Every directory setgid, and writable by the group when the group can
+    # enter it: what is made below takes the group yuneta, and a user of that
+    # group (the developer's own user on a development node) works in /yuneta
+    # beside yuneta. A directory closed to the group stays closed, and no file
+    # changes its mode. Run as yuneta: a link planted in /yuneta cannot send
+    # the chmod to a directory outside it.
+    if ! runuser -u yuneta -- find /yuneta -type d \( \
+            \( -perm -g=x -exec chmod g+ws {} + \) -o -exec chmod g+s {} + \); then
+        warn "cannot set the group bits (g+s, g+w) of every directory of /yuneta"
+    fi
 fi
 
 # Node uuid: from the hardware, before an agent reads it. --installing: in a

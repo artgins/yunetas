@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **The packages make every directory of `/yuneta` setgid again, and
+  writable by the group.** The first `.deb` (2025) did it, and a rewrite of
+  its install script lost it. Since then, the directories of a package node
+  were `drwxr-xr-x`. A file made there took the primary group of its maker,
+  and the group `yuneta` had no write access there. Now the postinst
+  of the `.deb` and the `%post` of the `.rpm` make each directory that the
+  group can enter `drwxrwsr-x`, and the other directories setgid only. No
+  file changes its mode, so the secrets (`0600`, `0640`) stay closed. The
+  step runs as `yuneta`, so a link in `/yuneta` cannot send it outside.
+    - A member of the group `yuneta` can now do what `yuneta` does, and that
+      includes a change to files that root runs (`/yuneta/bin`). Add to the
+      group only users that can already be root.
+    - A yuno run by hand as root now trusts only the files of root in
+      `/yuneta`. The chain of closed directories of `dbsimple` ends at `/`,
+      because `/yuneta` is writable by the group.
+    - *Build from source* gets the same bits (`chmod 2775 /yuneta`), and it
+      says how to work in `/yuneta` with your own user.
 - **gui_agent 1.7.2: the tables of Scenarios, Users and Roles scroll
   sideways.** Tabulator hid the columns that did not fit, so on a phone the
   Users table showed only the user and the status. Now every column is

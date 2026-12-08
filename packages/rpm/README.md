@@ -232,7 +232,9 @@ by a shorter road.
    never overwrites a file. The optional `YUNETA_OWNER=` substitutes
    `node_owner`.
 4. Sets `LANG=en_US.UTF-8` in `/etc/locale.conf` if it is not set.
-5. Runs `chown -R yuneta:yuneta /yuneta`. Sets the private keys directory to
+5. Runs `chown -R yuneta:yuneta /yuneta`. Then, as `yuneta`, it makes every
+   directory of `/yuneta` setgid, and writable by the group when the group
+   can enter it (7.34.6+, as the `.deb`). Sets the private keys directory to
    `0700` and `/var/crash` to `0775 root:yuneta`. Then runs
    `systemd-tmpfiles --create` on the bundled
    `/usr/lib/tmpfiles.d/yuneta-crash.conf`. `kexec-tools` (kdump) also owns

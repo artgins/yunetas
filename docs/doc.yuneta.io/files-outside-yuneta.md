@@ -211,7 +211,10 @@ Root also works in two places of `yuneta` without running a file there:
   `setsid`, so they have no terminal.
 
 So `yuneta` can change a file that root runs later, and it gets the rights
-of root. This breaks rule 5 below. To find these places on a node, run:
+of root. This breaks rule 5 below. The same is true for each member of the
+group `yuneta`. The install scripts make every directory of `/yuneta` that
+the group can enter writable by the group (7.34.6+), and `/yuneta/bin` is
+one of them. To find these places on a node, run:
 
 ```bash
 systemctl cat yuneta-webserver.service | grep -E '^(User|ExecStart)='
