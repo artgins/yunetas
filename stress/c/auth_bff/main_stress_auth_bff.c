@@ -24,7 +24,7 @@
 #define APP_NAME        "stress_auth_bff"
 #define APP_DOC         "Concurrent stress runner for c_auth_bff"
 
-#define APP_VERSION     "1.0.0"
+#define APP_VERSION     YUNETA_VERSION
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 

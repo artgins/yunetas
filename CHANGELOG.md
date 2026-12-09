@@ -1,5 +1,16 @@
 # **Changelog**
 
+## Unreleased
+
+- **`stress_auth_bff` and `stress_listen` report the SDK version.** Up to
+  7.34.8 both said `1.0.0` in every SDK. A program that keeps each binary by
+  its role and its version (the deploy center) then found other bytes for
+  `1.0.0` after each build of the SDK, and refused them with a WARNING at
+  each scan. Now `APP_VERSION` is `YUNETA_VERSION`, as in the other yunos of
+  the SDK. No other yuno that the SDK installs in `outputs/yunos` has a
+  version of its own. The tests and the benchmarks keep `1.0.0`, because
+  they are not installed there.
+
 ## v7.34.8 (2026-12-09)
 
 A lite release of the control center, with gobj-ui 7.33.3 and the SPAs built

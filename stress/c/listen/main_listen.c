@@ -3,7 +3,7 @@
  *
  *          Test server connections
  *
- *          Copyright (c) 2025, by ArtGins.
+ *          Copyright (c) 2025-2026, by ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <yunetas.h>
@@ -15,7 +15,7 @@
 #define APP_NAME        "stress_listen"
 #define APP_DOC         "Stress TCP Listen"
 
-#define APP_VERSION     "1.0.0"
+#define APP_VERSION     YUNETA_VERSION
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
