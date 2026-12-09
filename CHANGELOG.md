@@ -1,5 +1,41 @@
 # **Changelog**
 
+## v7.34.7 (2026-12-09)
+
+A lite release of the packages. It corrects 7.34.6, which stopped the
+rotation of the logs of the web server. The code of the binaries is the code
+of 7.34.5. On a package node, install 7.34.7, never 7.34.6. A source node
+installs no package. On a source node, run these commands as the user that
+owns `/yuneta`:
+
+```bash
+find /yuneta -type d \( \
+    \( -path /yuneta/bin/nginx/logs -o -path /yuneta/bin/openresty/nginx/logs \) \
+        -exec chmod g+s,g-w {} + \
+    -o -perm -g=x -exec chmod g+ws {} + \
+    -o -exec chmod g+s {} + \)
+chmod 0755 /yuneta/store/certs
+chmod 0700 /yuneta/store/certs/private
+```
+
+No `.c` file changes, so there is no performance study and no test of the
+suite ran. Both install scripts passed `sh -n`, and the step ran on a test
+tree. The commands above ran on two source nodes, and logrotate rotates
+their logs.
+
+- **The logs of the web server rotate again.** `/etc/logrotate.d/yuneta`
+  rotates `/yuneta/bin/nginx/logs/*.log` as root, with no `su`. logrotate
+  skips a log whose directory a group other than root can write, and it
+  exits with an error. 7.34.6 made that directory `drwxrwsr-x`, so logrotate
+  did not rotate the logs of nginx on a node with 7.34.6. Now the postinst of
+  the `.deb` and the `%post` of the `.rpm` keep the two log directories of
+  the web server setgid, but not writable by the group (`drwxr-sr-x`). They
+  also remove the write access that 7.34.6 gave to the group there.
+    - *Build from source* tells you to run `chmod g-w /yuneta/bin/nginx/logs`
+      when you build with `umask 002`. The build of the external libraries
+      installs nginx, and that umask makes its `logs` directory writable by
+      the group.
+
 ## v7.34.6 (2026-12-09)
 
 A lite release of the packages: the `.deb` and the `.rpm` make every
@@ -11,6 +47,9 @@ a source node, run this command as the user that owns `/yuneta`:
 ```bash
 find /yuneta -type d \( \( -perm -g=x -exec chmod g+ws {} + \) -o -exec chmod g+s {} + \)
 ```
+
+Do not run this command, and do not install 7.34.6. They stop the rotation
+of the logs of nginx. Use 7.34.7 and its commands.
 
 No `.c` file changes, so there is no performance study and no test of the
 suite ran. Both install scripts passed `sh -n`, and the step ran on a test
