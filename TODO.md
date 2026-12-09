@@ -1000,7 +1000,10 @@ be weighed again, not as settled.
      `su yuneta yuneta` is not enough there (it cannot keep the root owner
      that the logs have on some nodes, and the `postrotate` signals a root
      master): it
-     comes with step 2, when the master runs as `yuneta`.
+     comes with step 2, when the master runs as `yuneta`. With `su`,
+     logrotate does not refuse a log directory that the group can write.
+     Then the postinst / `%post` can give the two log directories of the web
+     server g+w like the other directories (since 7.34.7 they are g+s, g-w).
   4. Then `files-outside-yuneta.md` can say that a no-sudo site is a
      privilege boundary, with the sudoers lines to grant.
   The test is `packages/tests/test-copy-certs.sh`, extended to the program and
