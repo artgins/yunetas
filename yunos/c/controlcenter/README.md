@@ -88,10 +88,20 @@ list-nodes state=other-key   # accepted nodes whose agent presents another key (
 list-nodes hostname=^box- version=^7.31.   # uuid, version, hostname, os: regular expressions (PCRE2)
 list-nodes hostname='^web|^db-[0-9]{2}$'        # a PCRE2 pattern of 256 bytes at most, run with limits
 accept-node node_id=<uuid> spki_sha256=<the key read on the node>
+accept-node node_id=<uuid> without_key=1   # an agent before 7.30.10, which presents no key
 accept-hostname node_id=<uuid> hostname=<the hostname it gives now>   # the name an agent_url can use
 accept-hostname node_id=<uuid> address=<the address it connects from now>   # the address an agent_url can use
 delete-node node_id=<uuid>    # a node refused or pending, not connected: a machine that is gone
 ```
+
+An agent before 7.30.10 has no key pair, so it presents no key. While
+`allow_nodes_without_key` is on, the control center lets it in and records
+its node `pending`. `accept-node node_id=<uuid> without_key=1` records your
+decision about it as the state `accepted_without_key` (7.34.8+). The node is
+let in as before, and `list-nodes` shows it apart from the nodes that wait for
+a decision. Its agent that presents a key is refused with
+`enforce_node_keys`: accept that key with `spki_sha256=`, read on the node.
+The command refuses a node whose record holds a key, accepted or presented.
 
 A node installed again keeps its uuid and makes a new key. `list-nodes` shows
 that key in a row with the state `other-key`, and its comment gives the

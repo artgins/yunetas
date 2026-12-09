@@ -252,6 +252,17 @@ still reported and fails the test.
       - `refuse-node` drops the agent in session (its wire gets `EV_DROP`).
     - `accept-node` of a node that presented no key is refused, and so is a
       user without `manage-nodes`.
+    - `accept-node without_key=1` (7.34.8), still with `enforce_node_keys`:
+      `uuid-legacy`, whose agent presents no key, is accepted as it is
+      (`accepted_without_key`, no key pinned). Its session with no key is
+      not dropped by the decision, and a new one is let in. A session of it
+      with a key is dropped, and the state does not change. A node whose
+      record holds a key (`uuid-keyed`) is refused, so is a node never seen,
+      and so is `without_key=1` together with a key. `delete-node` asks for
+      `refuse-node` first. An enrollment does not take a key under its uuid
+      (*"the node is accepted without key"*). Refused, it is accepted again
+      without key. A knock with a key under its uuid does not stop that: a
+      knock is not authenticated.
     - The control center's `mt_authenticate` (7.30.11): an agent with the
       accepted key and no token is authenticated as `agent:<uuid>`, reaching
       `controlcenter`. Another key, with no token, is refused (a WARNING). A

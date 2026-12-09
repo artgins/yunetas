@@ -94,7 +94,10 @@ is.
 **2 — the `nodes` topic.** The control center keeps one record per node
 uuid. Each record holds:
 
-- `state`: `pending`, `accepted` or `refused`.
+- `state`: `pending`, `accepted`, `accepted_without_key` or `refused`.
+  `accepted_without_key` is a node whose agent presents no key (an agent
+  before 7.30.10), accepted as it is by an operator with `accept-node
+  without_key=1` (7.34.8+).
 - `spki_sha256`: the accepted key.
 - `presented_spki`: the key that the last session written in the record
   presented. For a `pending` or `refused` node this is any key, or empty
@@ -141,6 +144,8 @@ When an agent opens its session, the control center checks it as follows:
 | no key | `accepted` | WARNING, and refused if `enforce_node_keys` |
 | anything | `refused` | refused if `enforce_node_keys` |
 | no key | not accepted | let in while `allow_nodes_without_key` (an agent before 7.30.10) |
+| no key | `accepted_without_key` | let in while `allow_nodes_without_key` |
+| a key | `accepted_without_key` | WARNING, and refused if `enforce_node_keys`. Accept the key with `accept-node spki_sha256=`, read on the node |
 
 When the control center refuses an agent, it logs a WARNING (*"Agent refused:
 its node key is not the one accepted"*) and drops the agent's channel. The
@@ -1979,11 +1984,11 @@ never armed: all six read 0.
 | `stats-agent` | Fetch stats from a node |
 | `info-machine` | The machine of a node (`agent_id`: uuid or hostname): os, cpu, memory, disks, network interfaces, uptime, as its agent's yuno answers `info-machine` (permission `list-agents`, 7.31.23+) |
 | `drop-agent` | Drop every session of a node (`agent_id`: its uuid, or a hostname that one node has, or empty: every agent) |
-| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, accepted hostname, state, connected, version, os, address, accepted address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
-| `accept-node` | Pin a node's uuid to its key (`node_id`, and `spki_sha256`: the key the node gives, or `presented`: the start of it, at least 16 hex, to pin the key the node presented if it starts so. Permission `manage-nodes`) |
+| `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `accepted_without_key`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, accepted hostname, state, connected, version, os, address, accepted address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
+| `accept-node` | Pin a node's uuid to its key (`node_id`, and `spki_sha256`: the key the node gives, or `presented`: the start of it, at least 16 hex, to pin the key the node presented if it starts so. Permission `manage-nodes`). With `without_key=1` and no key, it accepts a node whose agent presents no key as it is, state `accepted_without_key`, and refuses a node whose record holds a key (7.34.8+): `accept-node node_id=<uuid> without_key=1` |
 | `accept-hostname` | Accept the hostname that the agent of an accepted node gives now, or the address that it connects from now, as its `accepted_hostname` or `accepted_address`: the hosts that an `agent_url` can use (`node_id`, and `hostname` or `address` or both, each written again. Permission `manage-nodes`) |
 | `refuse-node` | Refuse a node. Its sessions are dropped (`node_id`, permission `manage-nodes`) |
-| `delete-node` | Delete the record of a node refused or pending, with no agent connected (`node_id`, permission `manage-nodes`). An accepted node is refused first (7.31.22+) |
+| `delete-node` | Delete the record of a node refused or pending, with no agent connected (`node_id`, permission `manage-nodes`). An accepted node is refused first (7.31.22+), and so is a node accepted without key |
 | `write-tty` | Write to the PTY console of one node (via `agent22`). `agent_id` is required. It is an event (`EV_WRITE_TTY`), not a command line. Without the permission `write-tty` it is answered as a command is, `EV_MT_COMMAND_ANSWER` with -1 *"No permission to 'write-tty' in service 'controlcenter'"* (in 7.30.17 the answer was an `EV_WRITE_TTY` that no client takes, and the refusal freed the request twice) |
 | `logout-user` | Log out a user (`username`, permission `logout-user`). `disabled=1` also disables the user and `disabled=0` enables it. Without `disabled` the user stays as it is |
 | `scenarios` | List the scenarios, or one (`scenario_id`) |

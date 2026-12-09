@@ -295,6 +295,15 @@ PRIVATE const char *expected_msgs[] = {
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-old, by a token
     "Node key decided",                                                             // 22: refuse-node
     "A session of the node dropped: its key is not accepted now",                   // 22: refuse-node drops it
+    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-legacy, by a token
+    "Node key decided",                                                             // 22: accept-node without_key=1 of uuid-legacy
+    "Agent refused: its node key is not the one accepted|||The agent of a node accepted without key presents a key", // 22: uuid-legacy, KEY_C, enforcing
+    "Node enrollment open: the key that an agent of a node with no key accepted presents is accepted by itself||||WARNING", // 22: before a key login of uuid-legacy
+    "Node not accepted by the enrollment|||the node is accepted without key (accept-node, with the key read on it)|WARNING", // 22: uuid-legacy, KEY_D
+    "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-legacy, KEY_D
+    "Node enrollment closed",                                                       // 22: close-enrollment, none accepted
+    "Node key decided",                                                             // 22: refuse-node of uuid-legacy
+    "Node key decided",                                                             // 22: accept-node without_key=1 of uuid-legacy, refused
     "A node knocking: its agent presents a key not accepted (accept-node, compare its key with the one the node gives: yuneta-agent-cert key)", // 22: uuid-auth, refused: not written
     "Agent refused: its node key is not the one accepted",                          // 22: uuid-auth, pending
     "Node key decided",                                                             // 22: accept uuid-auth

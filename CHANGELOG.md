@@ -1,5 +1,43 @@
 # **Changelog**
 
+## v7.34.8 (2026-12-09)
+
+A lite release of the control center, with gobj-ui 7.33.3 and the SPAs built
+on it. Update the two control centers (1996 and 1997) to 7.34.8. The agents
+and the other yunos do not need this release. On the dev machine the test
+`test_c_controlcenter_scenarios`, with its new case, passed, and so did the
+2222 tests of gobj-ui. There is no performance study, because the change is
+a check in one command and in the open of an agent session, which no
+benchmark runs.
+
+- **`accept-node without_key=1` accepts a node whose agent presents no
+  key.** An agent before 7.30.10 has no key pair. While
+  `allow_nodes_without_key` is on, the control center lets it in and records
+  its node `pending`, and up to 7.34.7 no command changed that, because
+  `accept-node` asked for a key. Now `accept-node node_id=<uuid>
+  without_key=1` records the decision of the operator as the state
+  `accepted_without_key`. The node is let in as before, and `list-nodes`
+  shows it apart from the nodes that wait for a decision. If its agent
+  presents a key, a WARNING says it, and with `enforce_node_keys` the agent
+  is refused: accept that key with `spki_sha256=`, read on the node. No
+  enrollment takes a key under its uuid. The command refuses a node whose
+  record holds a key, accepted or presented. `delete-node` asks for
+  `refuse-node` first, as for an accepted node. Test:
+  `test_c_controlcenter_scenarios` (case 22).
+- **`kernel/js/gobj-ui` 7.33.3: a table remembers its rows per page**, for
+  each table and in each browser. Give `yui_table_paging({persist_id})` and
+  `yui_table_wire(table, t, {persist_id})` the same name. The size is kept in
+  localStorage under `yui_table_page_size:<persist_id>`. Opening a table
+  writes nothing, because Tabulator also announces the size that a table
+  opens at. A table that pages from the backend uses
+  `yui_table_restore_page_size()` and `yui_table_keep_page_size()`.
+- **gui_agent 1.7.4 and gui_treedb 1.5.7: each table with a paginator keeps
+  its rows per page.** In gui_agent: Nodes, the tree of Stats, Scenarios,
+  Files, Users, Roles and the table of an answer in the Console. In
+  gui_treedb: the picker, Connections, and the Keys and Rows of a timeranger2
+  topic. The treedb editor kept its size already, for each topic, since
+  gobj-ui 7.23.51.
+
 ## v7.34.7 (2026-12-09)
 
 A lite release of the packages. It corrects 7.34.6, which stopped the

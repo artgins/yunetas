@@ -132,7 +132,15 @@
  *      said (WARNING) and, with `enforce_node_keys`, refused;
  *    - a pending or refused node is refused with `enforce_node_keys`;
  *    - a node that presents no key and has none accepted (an agent of
- *      before 7.30.10) is let in while `allow_nodes_without_key`.
+ *      before 7.30.10) is let in while `allow_nodes_without_key`;
+ *    - a node accepted without key (`accepted_without_key`, accept-node
+ *      without_key=1: the operator's decision about an agent of before,
+ *      which can present none) is let in with no key while
+ *      `allow_nodes_without_key`, as a pending one, and its agent that
+ *      presents a key is said (WARNING) and, with `enforce_node_keys`,
+ *      refused: that key is accepted with accept-node, read on the node.
+ *      It is reached as a pending node (by its uuid, or by the hostname
+ *      its agent gives), and no enrollment accepts a key for it.
  *  A refused agent's channel is dropped and skipped by the commands that
  *  look for an agent, and its open writes nothing. A card whose id, host,
  *  yuno_version or os pretty_name is not a string (or an id or a host too
@@ -741,6 +749,7 @@ PRIVATE sdata_desc_t pm_accept_node[] = {
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
 SDATAPM (DTP_STRING,    "spki_sha256",  0,              0,          "The key to pin, read on the node itself (sha256 of its SPKI, 64 lowercase hex; on the node: yuneta-agent-cert key)"),
 SDATAPM (DTP_STRING,    "presented",    0,              0,          "The start of the key the node presented (list-nodes, a knocking or other-key row), at least 16 lowercase hex, as compared with the one the node gives (yuneta-agent-cert key): the whole key presented is pinned only if it starts so"),
+SDATAPM (DTP_BOOLEAN,   "without_key",  0,              0,          "Accept a node whose agent presents no key (an agent before 7.30.10) as it is: state accepted_without_key, let in with no key while allow_nodes_without_key, refused with a key. Not for a node whose record holds a key, accepted or presented"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_accept_hostname[] = {
@@ -829,7 +838,7 @@ SDATACM2 (DTP_SCHEMA,   "info-machine",     0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "drop-agent",       SDF_WILD_CMD,       0,              pm_drop_agent,cmd_drop_agent,"Drop connection to agent (agent id = UUID or HOSTNAME)"),
 
 SDATACM2 (DTP_SCHEMA,   "list-nodes",       0,                  0,              pm_list_nodes,  cmd_list_nodes, "The nodes and the keys of their agents: pending, accepted, refused; filtered by state, and by uuid, version, hostname or os (regular expressions, as in list-agents)"),
-SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>)"),
+SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>), or accept as it is a node whose agent presents no key (without_key=1)"),
 SDATACM2 (DTP_SCHEMA,   "accept-hostname",  0,                  0,              pm_accept_hostname,cmd_accept_hostname,"Accept the hostname that the agent of an accepted node gives now (hostname=), or the address it connects from now (address=), as its accepted_hostname or accepted_address: the hosts an agent_url can use"),
 SDATACM2 (DTP_SCHEMA,   "refuse-node",      0,                  0,              pm_refuse_node, cmd_refuse_node,"Refuse a node: its agent is dropped, and refused while enforce_node_keys"),
 SDATACM2 (DTP_SCHEMA,   "delete-node",      0,                  0,              pm_delete_node, cmd_delete_node,"Delete the record of a node refused or pending, not connected: its agent, if it comes back, is a node never seen"),
@@ -870,7 +879,7 @@ SDATA (DTP_INTEGER,     "max_evicted_knocks",SDF_RD,        "1024",     "Uuids e
 SDATA (DTP_INTEGER,     "mark_evicted_quarantine",SDF_RD,   "3600",     "Seconds no enrollment opens after a flood of knocks evicted what keeps an enrollment from taking a uuid (a uuid of two keys, a live tombstone overwritten); the open one closes. 0: it closes, and another one can open at once. Each cause is a WARNING once in a window of this, or of knocking_warning_period when longer, 60 s at least"),
 SDATA (DTP_INTEGER,     "knocking_warning_period",SDF_RD,   "600",      "Seconds between the WARNINGs 'A node knocking' of a node that goes on knocking; 0: said once"),
 SDATA (DTP_INTEGER,     "max_knock_warnings",SDF_RD,        "256",      "WARNINGs of agents not authenticated (a uuid that enters the knocking table, an identity card that is not valid) said in one knocking_warning_period (600 s when that is 0); the rest are counted, with one WARNING when the first is held and one with the count when the period ends. 0: no bound, every one is said"),
-SDATA (DTP_BOOLEAN,     "allow_nodes_without_key",SDF_RD,   "1",        "Set in the config. Let in the agent of a node that presents no key and has none accepted (an agent before 7.30.10)"),
+SDATA (DTP_BOOLEAN,     "allow_nodes_without_key",SDF_RD,   "1",        "Set in the config. Let in the agent of a node that presents no key and has none accepted (an agent before 7.30.10), pending or accepted without key"),
 SDATA (DTP_STRING,      "operator_assertion_key",SDF_RD,    "",         "File of the PRIVATE key (a JWK, EC P-256) that signs the operator assertions sent to the agents (__operator_assertion__). Empty: none is sent, and an agent that verifies its operator runs every request as its service principal"),
 SDATA (DTP_STRING,      "operator_assertion_issuer",SDF_RD, "controlcenter","iss of the operator assertions: the kid of their public key in the agents' C_AUTHZ assertion_jwks"),
 SDATA (DTP_INTEGER,     "operator_assertion_lifetime",SDF_RD,"60",      "Seconds an operator assertion lives (the agents refuse one of more than their max_assertion_lifetime)"),
@@ -2429,11 +2438,14 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  Write the decision about a node: `state` accepted (with its key) or
- *  refused, who decided and when. Return the node written, yours, or NULL
- *  with the reason in `comment`. A key accepted for another node is not
- *  accepted for this one. The sessions of the node that the decision does
- *  not let in any more are dropped (drop_sessions_not_accepted()).
+ *  Write the decision about a node: `state` accepted (with its key),
+ *  accepted_without_key or refused, who decided and when. Return the node
+ *  written, yours, or NULL with the reason in `comment`. A key accepted
+ *  for another node is not accepted for this one. A node is accepted
+ *  without key only if its record holds no key: none accepted, none
+ *  presented by a session of it. The
+ *  sessions of the node that the decision does not let in any more are
+ *  dropped (drop_sessions_not_accepted()).
  *  `session_hostname` and `session_peername`: those of the session that
  *  presents `spki` now (an enrollment, enroll_node()), NULL for an
  *  operator's decision.
@@ -2471,6 +2483,23 @@ PRIVATE json_t *decide_node(
     if(!node && strcmp(state, "accepted")!=0) {
         *comment = json_sprintf("%s: node not found: '%s' (its agent has never connected)",
             gobj_yuno_role_plus_name(), node_id);
+        return NULL;
+    }
+
+    BOOL without_key = strcmp(state, "accepted_without_key")==0;
+    if(without_key && (
+            !empty_string(kw_get_str(gobj, node, "spki_sha256", "", 0)) ||
+            !empty_string(kw_get_str(gobj, node, "presented_spki", "", 0)))) {
+        /*
+         *  A node with a key is accepted by its key: without it, its agent
+         *  would be let in with none, and refused with its own. A knock
+         *  does not count: anyone who reaches the port knocks with any
+         *  uuid, and would keep the node from being accepted
+         */
+        *comment = json_sprintf("%s: node '%s' has a key (accepted, or presented by its "
+            "agent): accept-node spki_sha256= the key read on the node", gobj_yuno_role_plus_name(),
+            node_id);
+        JSON_DECREF(node)
         return NULL;
     }
 
@@ -2609,7 +2638,8 @@ PRIVATE json_t *decide_node(
         NULL
     );
     drop_sessions_not_accepted(gobj, node_id, state, kw_get_str(gobj, written, "spki_sha256", "", 0));
-    *comment = json_sprintf("%s: node '%s' %s", gobj_yuno_role_plus_name(), node_id, state);
+    *comment = json_sprintf("%s: node '%s' %s", gobj_yuno_role_plus_name(), node_id,
+        without_key? "accepted without key" : state);
     return written;
 }
 
@@ -2746,6 +2776,8 @@ PRIVATE json_t *presented_key_compared(
  *  Accept a node: pin its uuid to the key given, or, with
  *  presented=<start>, to the one its agent presented if it starts as the
  *  operator compared. An agent refused before connects again by itself.
+ *  With without_key=1, a node whose agent presents no key (an agent of
+ *  before 7.30.10) is accepted as it is: accepted_without_key.
  ***************************************************************************/
 PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -2764,6 +2796,37 @@ PRIVATE json_t *cmd_accept_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     const char *spki = kw_get_str(gobj, kw, "spki_sha256", "", 0);
     const char *compared = kw_get_str(gobj, kw, "presented", "", 0);
+    BOOL without_key = kw_get_bool(gobj, kw, "without_key", 0, 0);
+
+    if(without_key) {
+        json_t *comment = NULL;
+        json_t *written = NULL;
+        if(!empty_string(spki) || !empty_string(compared)) {
+            comment = json_sprintf("%s: give without_key=1 alone, or a key (spki_sha256= or "
+                "presented=), not both", gobj_yuno_role_plus_name());
+        } else {
+            written = decide_node(
+                gobj,
+                node_id,
+                "accepted_without_key",
+                "",
+                NULL,
+                NULL,
+                kw,
+                src,
+                &comment
+            );
+        }
+        return msg_iev_build_response(
+            gobj,
+            written? 0 : -1,
+            comment,
+            0,
+            written? json_pack("[o]", written) : 0,
+            kw  // owned
+        );
+    }
+
     char presented[80] = "";
     if(!empty_string(compared)) {
         json_t *refusal = presented_key_compared(gobj, node_id, compared, spki,
@@ -3022,9 +3085,10 @@ PRIVATE json_t *cmd_refuse_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  *  is not in session: a machine that is gone (wiped, switched off). What
  *  was decided about it goes with the record, so if its agent comes back
  *  it is a node never seen (pending, or knocking with enforce_node_keys).
- *  An accepted node is refused first (refuse-node): one command never
- *  takes a node out of service AND forgets it. A uuid only knocking (no
- *  record) is forgotten from the table in memory.
+ *  An accepted node, with its key or without key, is refused first
+ *  (refuse-node): one command never takes a node out of service AND
+ *  forgets it. A uuid only knocking (no record) is forgotten from the
+ *  table in memory.
  ***************************************************************************/
 PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
@@ -3100,6 +3164,9 @@ PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     if(strcmp(state, "accepted")==0) {
         jn_refusal = json_sprintf("%s: node '%s' is accepted: refuse it first (refuse-node)",
             gobj_yuno_role_plus_name(), node_id);
+    } else if(strcmp(state, "accepted_without_key")==0) {
+        jn_refusal = json_sprintf("%s: node '%s' is accepted without key: refuse it first "
+            "(refuse-node)", gobj_yuno_role_plus_name(), node_id);
     } else if(agent_channel_of_uuid(gobj, node_id)) {
         jn_refusal = json_sprintf("%s: node '%s' has its agent connected: delete it when it is away",
             gobj_yuno_role_plus_name(), node_id);
@@ -3490,6 +3557,8 @@ PRIVATE BOOL enroll_node(
             why = "the node is accepted with another key";
         } else if(strcmp(state, "refused")==0) {
             why = "the node is refused";
+        } else if(strcmp(state, "accepted_without_key")==0) {
+            why = "the node is accepted without key (accept-node, with the key read on it)";
         } else if(empty_string(recorded)) {
             /*
              *  Its agent was let in with no key (an agent of before
@@ -5890,10 +5959,11 @@ PRIVATE const char *card_text(const char *text, char buf[CARD_TEXT_MAX + 1])
 /***************************************************************************
  *  A decision about a node (decide_node()) holds for its sessions in
  *  course too: each session of `node_id` whose key is not the one accepted
- *  now -- every one, if the node is refused -- is dropped (an INFO), and
- *  marked so that nothing goes to it meanwhile. Without enforce_node_keys
- *  only a session that logged in BY the key (agent:<uuid>) goes: a session
- *  of a token is let in with any key then, as at its open.
+ *  now -- every one, if the node is refused; one that presents a key, if
+ *  it is accepted without key -- is dropped (an INFO), and marked so that
+ *  nothing goes to it meanwhile. Without enforce_node_keys only a session
+ *  that logged in BY the key (agent:<uuid>) goes: a session of a token is
+ *  let in with any key then, as at its open.
  ***************************************************************************/
 PRIVATE void drop_sessions_not_accepted(
     hgobj gobj,
@@ -5906,6 +5976,7 @@ PRIVATE void drop_sessions_not_accepted(
 
     BOOL enforce = gobj_read_bool_attr(gobj, "enforce_node_keys");
     BOOL accepted = strcmp(state, "accepted")==0;
+    BOOL without_key = strcmp(state, "accepted_without_key")==0;
     char by_key[NAME_MAX];
     snprintf(by_key, sizeof(by_key), "agent:%s", node_id);
 
@@ -5928,6 +5999,9 @@ PRIVATE void drop_sessions_not_accepted(
         const char *presented = json_is_object(peer_cert)?
             kw_get_str(gobj, peer_cert, "spki_sha256", "", 0) : "";
         if(accepted && strcmp(presented, spki)==0) {
+            continue;
+        }
+        if(without_key && empty_string(presented)) {
             continue;
         }
         const char *username = gobj_read_str_attr(child, "__username__");
@@ -7098,6 +7172,17 @@ PRIVATE const char *record_node_key(
             json_object_set_new(update, "presented_spki", json_string(spki));
             if(strcmp(state, "refused")==0) {
                 refusal = "The node is refused";
+            } else if(strcmp(state, "accepted_without_key")==0) {
+                /*
+                 *  Accepted as an agent of before, which presents no key:
+                 *  a key under its uuid is somebody else's, or a new agent
+                 *  that accept-node takes with the key read on the node
+                 */
+                if(!empty_string(spki)) {
+                    *warning = refusal = "The agent of a node accepted without key presents a key";
+                } else if(!without_key_ok) {
+                    refusal = "The node is accepted without key, and allow_nodes_without_key is off";
+                }
             } else if(!without_key_ok) {
                 refusal = "The node is not accepted (pending)";
             }

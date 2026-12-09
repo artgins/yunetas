@@ -1435,7 +1435,12 @@ Canonical example: `yunos/js/gui_agent/src/c_agent_console.js` (the full
   fit in one page, the table holds every row in the browser (local
   pagination), and each toolbar above it is a `yui_toolbar()`: one row that
   scrolls sideways on a phone, never two. On a phone the paginator itself is
-  one line of icons (`tabulator.css`, gobj-ui 7.32.6). The admin views are
+  one line of icons (`tabulator.css`, gobj-ui 7.32.6). **Every table with a
+  paginator remembers its rows per page** (rule of 2026-12-09, gobj-ui
+  7.33.3), per table and per browser: the same `persist_id` to
+  `yui_table_paging()` and `yui_table_wire()`, or
+  `yui_table_restore_page_size()` + `yui_table_keep_page_size()` for a table
+  that pages from the backend. The admin views are
   the treedb editor of each app, the accounts views, `gui_treedb` and
   `gui_agent`. The
   one exception is the records of a timeranger2 topic, which page from the
@@ -2174,7 +2179,7 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
 
 | File | Purpose |
 |------|---------|
-| `YUNETA_VERSION` | Current version (7.34.7) — used to generate `yuneta_version.h` |
+| `YUNETA_VERSION` | Current version (7.34.8) — used to generate `yuneta_version.h` |
 | `Kconfig` | Root Kconfig definition |
 | `TODO.md` | API renames/removals/additions between versions |
 | `CHANGELOG.md` | Release history |

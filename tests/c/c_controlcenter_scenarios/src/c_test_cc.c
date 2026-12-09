@@ -151,6 +151,7 @@ PRIVATE hgobj open_keyed_session(
 PRIVATE int drops_of(hgobj peer);
 PRIVATE void close_session(hgobj channel);
 PRIVATE hgobj wire_of(hgobj channel);
+PRIVATE int test_accept_without_key(hgobj gobj, hgobj client);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -3453,6 +3454,8 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
     ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
         -1, "No permission to 'manage-nodes'", "accept-node needs manage-nodes");
 
+    ret += test_accept_without_key(gobj, client);
+
     /*
      *  Authenticated by the key, no token: a node accepted with its key; and
      *  refused with another key, and as a node never seen
@@ -3814,6 +3817,113 @@ PRIVATE json_t *enrollment_command(hgobj gobj, hgobj client, const char *command
         json_object_set_new(kw, "max_nodes", json_integer(max_nodes));
     }
     return gobj_command(priv->cc, command, kw, client);
+}
+
+/***************************************************************************
+ *  22. accept-node without_key=1 (enforce_node_keys on): an agent of
+ *  before 7.30.10, which presents no key, accepted as it is
+ *  (accepted_without_key). Its sessions with no key are let in, one with a
+ *  key is refused; a node with a key is not accepted so; delete-node
+ *  refuses it first; no enrollment takes a key for it; refused, it is
+ *  accepted again the same way.
+ ***************************************************************************/
+PRIVATE int test_accept_without_key(hgobj gobj, hgobj client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    hgobj legacy = open_keyed_session(gobj, "legacy-1", "uuid-legacy", "legacy", NULL);
+    if(!legacy) {
+        return fail(gobj, "open a session of an agent with no key", "");
+    }
+    if(drops_of(legacy) != 0) {
+        ret += fail(gobj, "an agent of before (no key) is dropped while allow_nodes_without_key", "");
+    }
+
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-legacy"));
+    json_object_set_new(kw, "without_key", json_true());
+    json_object_set_new(kw, "spki_sha256", json_string(KEY_C));
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        -1, "give without_key=1 alone", "accept-node with without_key=1 and a key");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-legacy"));
+    json_object_set_new(kw, "without_key", json_true());
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        0, "node 'uuid-legacy' accepted without key", "accept-node without_key=1");
+    ret += check_node_field(gobj, client, "uuid-legacy", "state", "accepted_without_key",
+        "accept-node without_key=1 writes the state accepted_without_key");
+    ret += check_node_field(gobj, client, "uuid-legacy", "spki_sha256", "",
+        "accept-node without_key=1 pins no key");
+    if(drops_of(legacy) != 0) {
+        ret += fail(gobj, "accept-node without_key=1 drops the agent with no key in session", "");
+    }
+    close_session(legacy);
+
+    hgobj ch = open_keyed_session(gobj, "legacy-2", "uuid-legacy", "legacy", NULL);
+    if(drops_of(ch) != 0) {
+        ret += fail(gobj, "a node accepted without key is dropped with no key", "");
+    }
+    close_session(ch);
+
+    ch = open_keyed_session(gobj, "legacy-3", "uuid-legacy", "legacy", KEY_C);
+    if(drops_of(ch) != 1) {
+        ret += fail(gobj, "a node accepted without key is not dropped with a key, enforcing", "");
+    }
+    close_session(ch);
+    ret += check_node_field(gobj, client, "uuid-legacy", "state", "accepted_without_key",
+        "a session with a key leaves a node accepted without key as it is");
+
+    /*
+     *  A node with a key (uuid-keyed: accepted with KEY_A, then refused)
+     *  is not accepted without it; a node never seen is not found
+     */
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-keyed"));
+    json_object_set_new(kw, "without_key", json_true());
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        -1, "node 'uuid-keyed' has a key", "accept-node without_key=1 of a node with a key");
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-never"));
+    json_object_set_new(kw, "without_key", json_true());
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        -1, "node not found: 'uuid-never'", "accept-node without_key=1 of a node never seen");
+
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-legacy"));
+    ret += check_response(gobj, gobj_command(priv->cc, "delete-node", kw, client),
+        -1, "node 'uuid-legacy' is accepted without key: refuse it first",
+        "delete-node of a node accepted without key");
+
+    /*
+     *  An enrollment takes no key under the uuid of a node accepted
+     *  without key
+     */
+    json_t *opened = enrollment_command(gobj, client, "open-enrollment", 1, 1);
+    ret += check_response(gobj, opened, 0, "enrollment open for 1 minutes, up to 1 nodes", "open-enrollment");
+    if(logs_in_by_key(gobj, "legacy-4", "uuid-legacy", KEY_D)) {
+        ret += fail(gobj, "the enrollment accepts a key for a node accepted without key", "");
+    }
+    ret += check_response(gobj, enrollment_command(gobj, client, "close-enrollment", 0, 0),
+        0, 0, "close-enrollment");
+    ret += check_node_field(gobj, client, "uuid-legacy", "state", "accepted_without_key",
+        "the enrollment leaves a node accepted without key as it is");
+
+    /*
+     *  Refused, and accepted again without key
+     */
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-legacy"));
+    ret += check_response(gobj, gobj_command(priv->cc, "refuse-node", kw, client),
+        0, "node 'uuid-legacy' refused", "refuse-node of a node accepted without key");
+    kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "node_id", json_string("uuid-legacy"));
+    json_object_set_new(kw, "without_key", json_true());
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
+        0, "node 'uuid-legacy' accepted without key", "accept-node without_key=1 of a refused node");
+
+    return ret;
 }
 
 PRIVATE int test_node_enrollment(hgobj gobj, hgobj client)
