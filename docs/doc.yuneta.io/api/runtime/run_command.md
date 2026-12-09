@@ -45,7 +45,7 @@ ls -l /proc/<pid>/fd    # 0, 1 and 2 only (and what the program opened)
 ---
 
 (run_command)=
-## [`run_command()`](https://github.com/artgins/yunetas/blob/7.34.7/kernel/c/root-linux/src/run_command.c#L420)
+## [`run_command()`](https://github.com/artgins/yunetas/blob/7.34.8/kernel/c/root-linux/src/run_command.c#L420)
 
 Runs a command with `/bin/sh -c` (`posix_spawn()`), waits for its end and
 returns its output, stdout and stderr in one.
@@ -107,7 +107,7 @@ if(gbuf) {
 ---
 
 (run_command_timeout)=
-## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.34.7/kernel/c/root-linux/src/run_command.c#L431)
+## [`run_command_timeout()`](https://github.com/artgins/yunetas/blob/7.34.8/kernel/c/root-linux/src/run_command.c#L431)
 
 [`run_command()`](#run_command) for a command that can hang: the command
 has `timeout_ms` to end its output **and** to exit. When it has not, it is
@@ -175,7 +175,7 @@ gbuffer_decref(gbuf);
 ---
 
 (run_process2)=
-## [`run_process2()`](https://github.com/artgins/yunetas/blob/7.34.7/kernel/c/root-linux/src/run_command.c#L450)
+## [`run_process2()`](https://github.com/artgins/yunetas/blob/7.34.8/kernel/c/root-linux/src/run_command.c#L450)
 
 Runs a program and waits for its end: `posix_spawn()` and `waitpid()`, with no
 shell, so `argv` reaches the program as it is. The program starts with no
@@ -232,7 +232,7 @@ status = run_process2("/bin/sh", sh);   // a shell command, with its status
 ---
 
 (pty_sync_spawn)=
-## [`pty_sync_spawn()`](https://github.com/artgins/yunetas/blob/7.34.7/kernel/c/root-linux/src/run_command.c#L615)
+## [`pty_sync_spawn()`](https://github.com/artgins/yunetas/blob/7.34.8/kernel/c/root-linux/src/run_command.c#L615)
 
 Spawns a command synchronously in a pseudo-terminal (via `forkpty()`),
 providing interactive terminal I/O between parent and child. The command

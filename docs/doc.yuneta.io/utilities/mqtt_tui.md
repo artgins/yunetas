@@ -56,4 +56,4 @@ payload that is not json is shown as a hex dump.
 ## See also
 
 - [`mqtt_broker`](../yunos/mqtt_broker.md) — the broker side.
-- [`utils/c/mqtt_tui/README.md`](https://github.com/artgins/yunetas/blob/7.34.7/utils/c/mqtt_tui/README.md).
+- [`utils/c/mqtt_tui/README.md`](https://github.com/artgins/yunetas/blob/7.34.8/utils/c/mqtt_tui/README.md).
