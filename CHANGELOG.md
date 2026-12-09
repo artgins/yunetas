@@ -38,6 +38,9 @@ their logs.
 
 ## v7.34.6 (2026-12-09)
 
+Do not install 7.34.6, and do not run the command below. They stop the
+rotation of the logs of nginx. Install 7.34.7, or run its commands.
+
 A lite release of the packages: the `.deb` and the `.rpm` make every
 directory of `/yuneta` setgid again, and writable by the group. The code of
 the binaries is the code of 7.34.5. To get the bits on a package node,
@@ -47,9 +50,6 @@ a source node, run this command as the user that owns `/yuneta`:
 ```bash
 find /yuneta -type d \( \( -perm -g=x -exec chmod g+ws {} + \) -o -exec chmod g+s {} + \)
 ```
-
-Do not run this command, and do not install 7.34.6. They stop the rotation
-of the logs of nginx. Use 7.34.7 and its commands.
 
 No `.c` file changes, so there is no performance study and no test of the
 suite ran. Both install scripts passed `sh -n`, and the step ran on a test
