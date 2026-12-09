@@ -143,6 +143,12 @@ The `postinst` script runs automatically after file extraction. It does these ac
   works in `/yuneta/` beside `yuneta`. A directory that is closed to the group
   stays closed, and no file changes its mode. The step runs as `yuneta`, so a
   link in `/yuneta/` cannot send it to a directory outside.
+- Keeps the two log directories of the web server (`/yuneta/bin/nginx/logs/`
+  and `/yuneta/bin/openresty/nginx/logs/`) setgid, but not writable by the
+  group: `drwxr-sr-x` (7.34.7+). logrotate rotates these logs as root, with
+  no `su`, and it skips a log whose directory a group other than root can
+  write. 7.34.6 made them writable by the group, and the step removes that
+  write access again.
 - Sets `/yuneta/store/certs/private/` to mode `0700` (only the owner can access private keys)
 - Sets `/var/crash/` to mode `0775` with group `yuneta` (for core dumps). It
   also installs `/usr/lib/tmpfiles.d/yuneta-crash.conf`, so systemd applies it

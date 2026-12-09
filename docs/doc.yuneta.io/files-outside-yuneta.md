@@ -203,7 +203,10 @@ Root also works in two places of `yuneta` without running a file there:
   in a directory that `yuneta` owns (`/etc/logrotate.d/yuneta`). The stanza
   keeps it that way for now: with `su yuneta yuneta`, logrotate cannot give
   a rotated file the owner `root` that it has on some nodes, and its
-  `postrotate` signals a master that runs as root.
+  `postrotate` signals a master that runs as root. Without `su`, logrotate
+  skips a log whose directory a group other than root can write. Thus the
+  install scripts keep `/yuneta/bin/nginx/logs` setgid, but not writable by
+  the group (7.34.7+).
 - A child that `setpriv` (or `su`) starts as `yuneta` keeps the
   controlling terminal of root when root runs the hook from a terminal.
   Where the kernel allows `TIOCSTI`, such a child can type into that

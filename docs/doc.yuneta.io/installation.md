@@ -1214,7 +1214,9 @@ its logs, and it does not ban an attacker.
 and the error log of the web server of the node, one time each day. It keeps 30
 compressed files. Without this rotation, those files increase in size for the
 full life of the node. nginx has no rotation function. It can only open its
-files again when it receives a signal.
+files again when it receives a signal. logrotate skips a log whose directory
+a group other than root can write. The package keeps `/yuneta/bin/nginx/logs`
+setgid, but not writable by the group (7.34.7+).
 
 **The ban function is installed, but it is OFF.**
 `/etc/fail2ban/jail.d/yuneta-nginx.conf` contains two jails. They ban a client
@@ -1305,7 +1307,8 @@ steps.
 The mode `2775` (`drwxrwsr-x`) makes `/yuneta` setgid and writable by the
 group `yuneta`. A file or a directory made below it takes the group `yuneta`,
 and a new directory is setgid too. The packages set the same bits on each
-directory of `/yuneta` (7.34.6+).
+directory of `/yuneta` (7.34.6+). The log directory of the web server is the
+exception (7.34.7+). It is setgid, but not writable by the group.
 
 To work in `/yuneta` with your own user on a development machine, add that
 user to the group `yuneta`, then start a new session:
@@ -1318,6 +1321,20 @@ Add `umask 002` to the `~/.profile` of your user and of `yuneta`. With the
 usual `022`, git and the editors make files and directories that the group
 cannot write. The yunos give each file and directory its mode, so the umask
 does not change them.
+
+If you build with `umask 002`, remove the write access of the group from the
+log directory of nginx after the build of the external libraries. Do this on
+each node that has `/etc/logrotate.d/yuneta`. Otherwise, logrotate does not
+rotate the logs of nginx:
+
+```bash
+chmod g-w /yuneta/bin/nginx/logs
+```
+
+The build of the external libraries (`configure-libs.sh`) installs nginx in
+`/yuneta/bin/nginx`. With `umask 002`, its `logs` directory is writable by the
+group. logrotate rotates these logs as root, and it skips a log whose
+directory a group other than root can write.
 
 Do not add a user to the group `yuneta` if that user cannot already be root.
 A member of the group can change files that root runs. The page

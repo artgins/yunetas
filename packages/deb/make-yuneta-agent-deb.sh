@@ -2247,8 +2247,15 @@ if [ -d /yuneta ]; then
     # beside yuneta. A directory closed to the group stays closed, and no file
     # changes its mode. Run as yuneta: a link planted in /yuneta cannot send
     # the chmod to a directory outside it.
+    # The logs of the web server stay closed to the group (g-w): logrotate
+    # rotates them as root with no 'su' (/etc/logrotate.d/yuneta), and it
+    # skips every log whose directory a group other than root can write.
+    # 7.34.6 gave them g+w; this takes it away again.
     if ! runuser -u yuneta -- find /yuneta -type d \( \
-            \( -perm -g=x -exec chmod g+ws {} + \) -o -exec chmod g+s {} + \); then
+            \( -path /yuneta/bin/nginx/logs -o -path /yuneta/bin/openresty/nginx/logs \) \
+                -exec chmod g+s,g-w {} + \
+            -o -perm -g=x -exec chmod g+ws {} + \
+            -o -exec chmod g+s {} + \); then
         warn "cannot set the group bits (g+s, g+w) of every directory of /yuneta"
     fi
 fi
