@@ -4,11 +4,11 @@ Log handler that sends each record over UDP to a collector. Useful for aggregati
 
 Source code:
 
-- [`log_udp_handler.h`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.h)
-- [`log_udp_handler.c`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c)
+- [`log_udp_handler.h`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.h)
+- [`log_udp_handler.c`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c)
 
 (udpc_close)=
-## [`udpc_close()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L315)
+## [`udpc_close()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L315)
 
 Closes the UDP client instance referenced by `udpc`, releasing all associated resources.
 
@@ -38,7 +38,7 @@ On ESP32 platforms, the associated event loop is deleted before freeing resource
 ---
 
 (udpc_end)=
-## [`udpc_end()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L142)
+## [`udpc_end()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L142)
 
 Closes all active UDP client handlers and releases associated resources.
 
@@ -63,7 +63,7 @@ This function iterates through all active UDP clients and calls [`udpc_close()`]
 ---
 
 (udpc_fwrite)=
-## [`udpc_fwrite()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L523)
+## [`udpc_fwrite()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L523)
 
 `udpc_fwrite()` formats and sends a log message over UDP using a specified format string and arguments.
 
@@ -96,7 +96,7 @@ Internally, `udpc_fwrite()` formats the message using `vsnprintf()` and then cal
 ---
 
 (udpc_open)=
-## [`udpc_open()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L154)
+## [`udpc_open()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L154)
 
 `udpc_open()` initializes and opens a UDP client for logging, configuring its buffer size, frame size, and output format.
 
@@ -150,7 +150,7 @@ udpc_open("udp://127.0.0.1:1992", NULL, NULL, (size_t)-1, 0, OUTPUT_FORMAT_YUNET
 ---
 
 (udpc_start_up)=
-## [`udpc_start_up()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L121)
+## [`udpc_start_up()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L121)
 
 `udpc_start_up()` initializes the UDP client system by setting process-related metadata and preparing internal structures.
 
@@ -181,7 +181,7 @@ This function must be called before using [`udpc_open()`](#udpc_open) or other U
 ---
 
 (udpc_write)=
-## [`udpc_write()`](https://github.com/artgins/yunetas/blob/7.34.12/kernel/c/gobj-c/src/log_udp_handler.c#L341)
+## [`udpc_write()`](https://github.com/artgins/yunetas/blob/7.34.13/kernel/c/gobj-c/src/log_udp_handler.c#L341)
 
 `udpc_write()` sends a log message over UDP, formatting it according to the specified output format.
 
