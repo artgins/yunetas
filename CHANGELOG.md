@@ -21,6 +21,14 @@
   `/root/.local`. Now they go to the `~/.local` of `$SUDO_USER`. Root with no
   sudo caller (a container) keeps them, as before. The way to run the script
   is still without `sudo`.
+- **`install-dependencies.sh` runs again with no false alarms.** On RHEL 9 it
+  asked dnf for pipx on every run, and dnf printed "Error: Unable to find a
+  match: pipx" (EPEL dropped the package). Now it asks only when the user has
+  no pipx, and with `dnf list` first. It runs `pipx ensurepath` only when the
+  directory of the pipx commands is not in the PATH of the user. Before, a
+  second run printed the warning of pipx about it. The last line names
+  `yunetas menuconfig` only when there is no `.config`: a node made from a
+  package already has the release configuration.
 
 ## v7.34.11 (2026-12-10)
 

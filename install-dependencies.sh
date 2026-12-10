@@ -74,6 +74,18 @@ as_build_user() {
     fi
 }
 
+#   pipx: a command, or the module that pip installed. Under sudo the PATH
+#   is sudo's: a pipx that pip put in ~/.local/bin is found as the module.
+PIPX=""
+find_pipx() {
+    PIPX=""
+    if as_build_user sh -c 'command -v pipx' >/dev/null 2>&1; then
+        PIPX="pipx"
+    elif as_build_user python3 -m pipx --version >/dev/null 2>&1; then
+        PIPX="python3 -m pipx"
+    fi
+}
+
 #----------------------------------------#
 #   Detect distro family
 #----------------------------------------#
@@ -198,26 +210,46 @@ if [[ "$FAMILY" == "rhel" ]]; then
     #
     #   pipx is installed apart: EPEL 9 had it (pipx-1.2.1) and dropped it in
     #   2026, and in the list above one missing package stops dnf for all of
-    #   them. The package of the distro when a repo has it (Fedora), else pip,
-    #   for this user only (~/.local).
+    #   them. Nothing when the user has it; else the package of the distro
+    #   when a repo has it (Fedora), else pip, for this user only (~/.local).
+    #   dnf is asked first with list: an install of a package that no repo
+    #   has prints an "Error:" on every run.
     #
-    if ! $SUDO dnf -y install pipx; then
+    find_pipx
+    if [[ -n "$PIPX" ]]; then
+        echo "📦 pipx is already installed for ${BUILD_USER:-$(id -un)}."
+    elif $SUDO dnf -q list --available pipx >/dev/null 2>&1; then
+        $SUDO dnf -y install pipx || true
+    else
         echo "📦 pipx is in no enabled repo; installing it with pip for ${BUILD_USER:-$(id -un)}..."
         as_build_user python3 -m pip install --user pipx || true
     fi
 fi
 
 #----------------------------------------#
-#   Common: pipx (a command, or the module that pip installed)
+#   Common: pipx
 #----------------------------------------#
-#   Under sudo the PATH is sudo's: a pipx that pip put in ~/.local/bin is
-#   found as the module.
-PIPX=""
-if as_build_user sh -c 'command -v pipx' >/dev/null 2>&1; then
-    PIPX="pipx"
-elif as_build_user python3 -m pipx --version >/dev/null 2>&1; then
-    PIPX="python3 -m pipx"
-fi
+find_pipx
+
+#   pipx ensurepath only when the directory of the commands of pipx is not
+#   in the PATH of a login shell of the user: when it is, ensurepath only
+#   prints a warning. A profile puts it there on most systems
+#   (/etc/profile.d/yuneta.sh, the ~/.profile of Debian, the ~/.bashrc of
+#   RHEL).
+pipx_bin_in_user_path() {
+    local bin_dir user_path
+    bin_dir="$(as_build_user $PIPX environment --value PIPX_BIN_DIR 2>/dev/null)" || bin_dir=""
+    if [[ -z "$bin_dir" ]]; then
+        bin_dir="$(as_build_user sh -c 'printf "%s" "$HOME/.local/bin"')"
+    fi
+    user_path="$(as_build_user bash -lc 'printf "%s" "$PATH"' 2>/dev/null)" || user_path=""
+    case ":${user_path}:" in
+        *":${bin_dir}:"*)
+            return 0
+            ;;
+    esac
+    return 1
+}
 
 #----------------------------------------#
 #   Common: the yunetas CLI (menuconfig comes with it)
@@ -225,7 +257,9 @@ fi
 echo "📦 Installing the yunetas CLI via pipx for ${BUILD_USER:-$(id -un)} (yunetas menuconfig, kconfiglib with it)..."
 if [[ -n "$PIPX" ]]; then
     as_build_user $PIPX install yunetas || as_build_user $PIPX upgrade yunetas || true
-    as_build_user $PIPX ensurepath || true
+    if ! pipx_bin_in_user_path; then
+        as_build_user $PIPX ensurepath || true
+    fi
 else
     echo "⚠️  pipx not on PATH; install the yunetas CLI manually:" >&2
     echo "    python3 -m pip install --user yunetas" >&2
@@ -262,6 +296,13 @@ if [[ "$FAMILY" == "rhel" ]]; then
     fi
 fi
 
+#   A node made from a package has the .config of the release already
+SDK_DIR="$(cd "$(dirname "$0")" && pwd)"
 echo ""
 echo "✅ Dependencies installed."
-echo "   Next: yunetas menuconfig, then source yunetas-env.sh && ./set_compiler.sh"
+if [[ -f "$SDK_DIR/.config" ]]; then
+    echo "   Next: source yunetas-env.sh && ./set_compiler.sh"
+    echo "   (the .config is there: yunetas menuconfig only to change it)"
+else
+    echo "   Next: yunetas menuconfig, then source yunetas-env.sh && ./set_compiler.sh"
+fi
