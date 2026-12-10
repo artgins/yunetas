@@ -47,7 +47,7 @@
 #                 the job goes on; so is a CLI older than the __version__
 #                 of utils/python/tui_yunetas at the tag. `status` gives
 #                 both versions (cli_version, tag_cli_version)
-#     3 config    .config is the release configuration (alldefconfig)
+#     3 config    .config is the release configuration (yunetas config diff)
 #     4 ext-libs  ./extrae.sh && ./configure-libs.sh, only when the
 #                 installed external libraries are not those of
 #                 configure-libs.sh (its VERSION)
@@ -320,54 +320,18 @@ write_status
 #   3 config
 #
 start_step 3 config
-if ! command -v alldefconfig > /dev/null; then
-    fail step-failed "no alldefconfig (kconfiglib) in the PATH"
-fi
-tmp=$(mktemp -d)
-if ! KCONFIG_CONFIG="$tmp/release.config" alldefconfig > "$tmp/alldefconfig.out" 2>&1; then
-    cat "$tmp/alldefconfig.out"
-    rm -rf "$tmp"
-    fail step-failed "alldefconfig failed"
-fi
-python3 -I - "$SRC/.config" "$tmp/release.config" <<'PY'
-import re
-import sys
-
-
-def symbols(path):
-    values = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            m = re.match(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$", line)
-            if m:
-                values[m.group(1)] = "n"
-                continue
-            m = re.match(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$", line)
-            if m:
-                values[m.group(1)] = m.group(2)
-    return values
-
-
-try:
-    here = symbols(sys.argv[1])
-    release = symbols(sys.argv[2])
-except OSError as e:
-    print(f"cannot read {e.filename}: {e.strerror}")
-    sys.exit(2)
-names = sorted(set(here) | set(release))
-diffs = [(n, here.get(n, "n"), release.get(n, "n")) for n in names if here.get(n, "n") != release.get(n, "n")]
-for name, mine, theirs in diffs:
-    print(f"{name}: {mine} here, {theirs} in the release")
-sys.exit(1 if diffs else 0)
-PY
+#   `yunetas config diff` (CLI 1.4.0+, kconfiglib inside it) compares the
+#   .config with the release configuration, every option at its default:
+#   0 the same, 1 different (each option named), 2 it cannot tell. Up to
+#   7.34.10 the job ran the alldefconfig script of a separate `pipx install
+#   kconfiglib` and compared the two files itself.
+yunetas config diff
 rc=$?
-rm -rf "$tmp"
 if [ $rc -eq 1 ]; then
     fail config-not-release ".config is not the release configuration (above): the job never changes it"
 fi
 if [ $rc -ne 0 ]; then
-    fail step-failed "cannot compare .config with the release configuration"
+    fail step-failed "cannot compare .config with the release configuration (yunetas config diff exited $rc; it needs the CLI 1.4.0 or newer: pipx upgrade yunetas)"
 fi
 echo ".config is the release configuration"
 

@@ -20,7 +20,7 @@ cd packages/rpm && ./x86_64.sh         # -> dist/yuneta-agent-<ver>-<rel>.x86_64
 On a machine that builds from source, `yunetas package` (CLI 1.0.9 and
 later) does these steps for you. It refuses a tree that is not the tag of
 `YUNETA_VERSION`, that has changes, or whose `.config` is not the release
-configuration (`alldefconfig`). Then it builds the SDK from scratch and runs
+configuration (`yunetas config diff`). Then it builds the SDK from scratch and runs
 the wrapper of the arch. The package gets the target of the machine in its
 name, and a `.sha256` beside it:
 
@@ -60,7 +60,7 @@ sha256. This is what a release build takes, and how each input is named:
 | External libraries (9 git repositories) | `kernel/c/linux-ext-libs/repos2clone.sh` | `COMMIT_<LIB>` beside each `TAG_<LIB>`, compared after the checkout |
 | Submodules of mbedtls, openssl and pcre2 | their parent commit | commit |
 | Python modules that generate the sources of mbedtls | `kernel/c/linux-ext-libs/requirements/*.txt` | version and sha256, `pip --require-hashes` |
-| `kconfiglib` and the `yunetas` CLI | `pip3 install` of the workflow | **not pinned**: the newest version of PyPI |
+| The `yunetas` CLI (kconfiglib comes with it) | `pip3 install` of the workflow | **not pinned**: the newest version of PyPI |
 | GitHub Actions | `uses:` of the workflow | **not pinned**: a tag (`@v7`, `@v3`) |
 | Container images | `image:` of the workflow | **not pinned**: a tag (`debian:13`, `rockylinux:9`) |
 | OS packages (`apt-get`, `dnf`) | the workflow | **not pinned**: apt and dnf check the signature of the distribution |

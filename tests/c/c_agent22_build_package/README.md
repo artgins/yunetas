@@ -26,8 +26,8 @@ and pid namespaces of its own:
   network that it gets from the job in the log.
 - A fake `yunetas`. Its `package` makes a package of the target
   `testos-1.0` with its `.sha256`, and writes the command line of the job
-  that runs it. Its `build` builds nothing. A fake `alldefconfig` writes
-  the release configuration.
+  that runs it. Its `build` builds nothing. Its `config diff` answers 0
+  when `.config` is the release configuration, and 1 when it is not.
 
 The test runs two phases. In the first phase the node builds from source.
 The json of agent22 sets `"Agent22.build_jobs": 3` and

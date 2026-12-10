@@ -124,7 +124,9 @@ printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK
 #   tree, with its .sha256
 #   (after /yuneta/package-secs seconds; it fails while
 #   /yuneta/package-fails is there), and writes the command line of the
-#   job that runs it in /yuneta/job.cmdline; `build` builds nothing
+#   job that runs it in /yuneta/job.cmdline; `build` builds nothing;
+#   `config diff` answers 0 when .config is /yuneta/release.config, and 1
+#   (naming the difference) when it is not, as the CLI does
 cat > "$WORK/fake-yunetas" <<'EOF'
 #!/bin/bash
 echo "$*" >> /yuneta/yunetas.calls
@@ -155,6 +157,17 @@ case "$1" in
     build)
         echo "fake yunetas build: ${*:2}"
         ;;
+    config)
+        if [ "$2" != "diff" ]; then
+            exit 2
+        fi
+        if cmp -s .config /yuneta/release.config; then
+            echo "The .config is the one of the release."
+            exit 0
+        fi
+        diff .config /yuneta/release.config
+        exit 1
+        ;;
     --version)
         cat /yuneta/cli-version
         ;;
@@ -174,10 +187,6 @@ if [ "$*" = "upgrade yunetas" ]; then
     echo 1.0.1 > /yuneta/cli-version
     echo "fake pipx: yunetas is 1.0.1"
 fi
-EOF
-cat > "$WORK/fake-alldefconfig" <<'EOF'
-#!/bin/sh
-cp /yuneta/release.config "$KCONFIG_CONFIG"
 EOF
 chmod +x "$WORK"/fake-*
 cp "$HERE/sandbox.sh" "$WORK/"

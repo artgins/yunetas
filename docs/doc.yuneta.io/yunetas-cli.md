@@ -35,7 +35,7 @@ source yunetas-env.sh
 
 | Area | Commands |
 |------|----------|
-| Build | `pull`, `menuconfig`, `init`, `build`, `clean`, `test`, `package` |
+| Build | `pull`, `menuconfig`, `config`, `init`, `build`, `clean`, `test`, `package` |
 | Projects | `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
@@ -115,6 +115,37 @@ The build directories still have the configuration of that init. Run 'yunetas in
 
 The warning starts after the first `init` with CLI 1.3.0 or newer. A
 runtime-only node has no `Kconfig`, so `menuconfig` refuses to run there.
+
+### With no menus (`yunetas config`)
+
+For scripts and nodes, `yunetas config` (CLI 1.4.0+) does what the menus do,
+one option at a time:
+
+```bash
+yunetas config show                         # the options away from their default
+yunetas config show --all                   # every option
+yunetas config set BUILD_TYPE_DEBUG=y DEBUG_TRACK_MEMORY=y
+yunetas config defaults                     # every option at its default (.config.old kept)
+yunetas config defaults -o /tmp/release.config   # the same, in another file
+yunetas config diff                         # the .config against the release configuration
+yunetas config diff --init                  # the .config against the one of the last init
+```
+
+`set` goes through kconfiglib, so the rules of the `Kconfig` apply: an option
+of a choice selects it, and an option whose dependencies are off stays off. It
+writes nothing when one option is refused or does not take its value, and it
+names the reason:
+
+```text
+CONFIG_USE_COMPILER_GCC stays y, not n: it is one of a choice, set the one you want to y
+Nothing was written.
+```
+
+`diff` names each option that differs and exits with `0` when the files are
+the same, `1` when they differ, and `2` when it cannot tell. The
+`build-package` job of agent22 uses it to make sure that `.config` is the
+release configuration. The release workflow makes its `.config` with
+`yunetas config defaults`.
 
 ## Build
 

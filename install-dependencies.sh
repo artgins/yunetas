@@ -12,7 +12,7 @@
 #   "Build from source" steps in docs/doc.yuneta.io/installation.md:
 #       source yunetas-env.sh
 #       ./set_compiler.sh
-#       menuconfig
+#       yunetas menuconfig
 #       cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh
 #       yunetas init && yunetas build && yunetas test
 #
@@ -145,8 +145,8 @@ if [[ "$FAMILY" == "rhel" ]]; then
     #       convenience. They are kept to mirror the Debian list.
     #     - python3-venv has no separate package on RHEL; venv ships with
     #       python3.
-    #     - kconfig-frontends has no RHEL package; menuconfig comes from
-    #       'pipx install kconfiglib' below.
+    #     - kconfig-frontends has no RHEL package; menuconfig comes with
+    #       the yunetas CLI below (kconfiglib is its dependency).
     #     - curl is already present as curl-minimal; not requested here to
     #       avoid the curl/curl-minimal swap prompt.
     #     - glibc-static / libstdc++-static / libxcrypt-static (CRB) provide
@@ -195,15 +195,15 @@ elif python3 -m pipx --version >/dev/null 2>&1; then
 fi
 
 #----------------------------------------#
-#   Common: menuconfig backend
+#   Common: the yunetas CLI (menuconfig comes with it)
 #----------------------------------------#
-echo "📦 Installing kconfiglib (menuconfig) via pipx..."
+echo "📦 Installing the yunetas CLI via pipx (yunetas menuconfig, kconfiglib with it)..."
 if [[ -n "$PIPX" ]]; then
-    $PIPX install kconfiglib || $PIPX upgrade kconfiglib || true
+    $PIPX install yunetas || $PIPX upgrade yunetas || true
     $PIPX ensurepath || true
 else
-    echo "⚠️  pipx not on PATH; install kconfiglib manually:" >&2
-    echo "    python3 -m pip install --user kconfiglib" >&2
+    echo "⚠️  pipx not on PATH; install the yunetas CLI manually:" >&2
+    echo "    python3 -m pip install --user yunetas" >&2
 fi
 
 #----------------------------------------#

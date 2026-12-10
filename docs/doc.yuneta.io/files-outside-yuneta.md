@@ -137,8 +137,8 @@ runs them as root:
 - `install-certbot.sh` installs certbot from snap and makes the link
   `/usr/bin/certbot` to `/snap/bin/certbot`.
 - `install-yuneta-dev-deps.sh` installs the developer packages of the distro,
-  and installs `kconfiglib` and `yunetas` with pipx into
-  `/home/yuneta/.local/bin`. On RHEL 9 and its clones no repo has pipx, so
+  and installs the `yunetas` CLI with pipx into `/home/yuneta/.local/bin`
+  (kconfiglib comes with it). On RHEL 9 and its clones no repo has pipx, so
   the script installs pipx too, with pip, into `/home/yuneta/.local`.
 
 (files-outside-yuneta-sudo)=

@@ -1666,8 +1666,10 @@ if command -v update-ca-trust >/dev/null 2>&1; then
     update-ca-trust || true
 fi
 
-# pipx CLIs (kconfiglib for menuconfig, yunetas build CLI). This script runs
-# as root, but the CLIs must land in the OPERATOR's ~/.local/bin — the staged
+# The yunetas CLI, with pipx. kconfiglib is a dependency of the CLI since 1.3.0
+# (yunetas menuconfig, yunetas config); --include-deps also puts its scripts
+# (menuconfig, alldefconfig) in the PATH. This script runs as root, but the
+# CLI must land in the OPERATOR's ~/.local/bin — the staged
 # profile.d/yuneta.sh already puts /home/yuneta/.local/bin on PATH. Install
 # for 'yuneta' when it exists, else for the sudo caller, else for root.
 pipx_user="root"
@@ -1699,12 +1701,10 @@ else
 fi
 
 if [ -n "${PIPX}" ]; then
-    echo "[i] Installing kconfiglib via pipx (user: ${pipx_user})…"
-    as_pipx_user "${PIPX} install --include-deps kconfiglib" || echo "[!] pipx install kconfiglib failed (continuing)"
     echo "[i] Installing yunetas via pipx (user: ${pipx_user})…"
     as_pipx_user "${PIPX} install --include-deps yunetas" || echo "[!] pipx install yunetas failed (continuing)"
 else
-    echo "[!] pipx could not be installed (dnf and pip failed); kconfiglib and yunetas not installed." >&2
+    echo "[!] pipx could not be installed (dnf and pip failed); the yunetas CLI is not installed." >&2
 fi
 
 if [ "${#MISSING[@]}" -eq 0 ]; then

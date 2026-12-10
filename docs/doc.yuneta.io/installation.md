@@ -23,7 +23,7 @@ Yunetas has two installation methods. Your task decides which method you use:
   [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.3.0. It is not the C
+> management and builds. Its current version is 1.4.0. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -147,7 +147,8 @@ build are pinned by their content, and some are not:
   `pip install --require-hashes`: only the files whose sha256 is in a
   requirements file.
 - The workflow names its GitHub Actions and its container images by tag,
-  not by content. Its `pip install kconfiglib yunetas` has no version.
+  not by content. Its `pip install yunetas` (kconfiglib comes with it) has no
+  version.
 - The OS packages are not pinned. `apt` and `dnf` examine the signature of
   the distribution.
 
@@ -1343,7 +1344,7 @@ A member of the group can change files that root runs. The page
 ### 2. Install OS packages
 
 The repo contains a helper script. It installs all the packages below, the
-`kconfiglib` backend for `menuconfig`, and `myst-plain-lint`, the
+`yunetas` CLI (its `yunetas menuconfig` brings kconfiglib), and `myst-plain-lint`, the
 plain-English check of the docs. It reads `/etc/os-release` to find the
 distro family: Debian and Ubuntu, or RHEL, Rocky, Alma and Fedora. It is in
 the repo, so clone it first (step 4), then return to this step:
@@ -1373,7 +1374,7 @@ sudo apt -y install --no-install-recommends \
   patch gettext fail2ban rsync gh \
   build-essential pkg-config ca-certificates linux-libc-dev
 
-pipx install kconfiglib
+pipx install yunetas
 ```
 
 :::
@@ -1409,7 +1410,7 @@ sudo dnf -y install \
   glibc-static libstdc++-static libxcrypt-static
 
 python3 -m pip install --user pipx
-python3 -m pipx install kconfiglib
+python3 -m pipx install yunetas
 ```
 
 No repo of RHEL 9 or its clones has pipx: EPEL 9 removed it in 2026. So pip
@@ -1464,7 +1465,7 @@ installs it from the distro.
 | `zlib1g-dev`                     | `zlib-devel`                            |
 | `libssl-dev`                     | `openssl-devel`                         |
 | `postgresql-server-dev-all` / `libpq-dev` | `libpq-devel`                  |
-| `kconfig-frontends`              | *(none, use `pipx install kconfiglib`)* |
+| `kconfig-frontends`              | *(none, use `yunetas menuconfig`)*      |
 | `build-essential`                | `gcc gcc-c++ make` *(or "Development Tools" group)* |
 | `pkg-config`                     | `pkgconf-pkg-config`                    |
 | `linux-libc-dev`                 | `glibc-devel kernel-headers`            |
@@ -1486,7 +1487,7 @@ only for the dynamic link of nginx.
 - `libpcre2-dev` / `pcre2-devel`      — required by nginx, which links PCRE2. PCRE1 (`libpcre3-dev` / `pcre-devel`) is not needed: Debian 13 and Rocky 10 no longer have it
 - `perl`                              — required by the build of OpenSSL (its `Configure` is a Perl script)
 - `dos2unix mercurial wget`           — tools of the developer toolchain
-- `pipx kconfiglib`                   — yunetas configuration tool
+- `pipx yunetas`                      — the yunetas CLI. Its `yunetas menuconfig` and `yunetas config` edit `.config` (kconfiglib comes with it)
 - `pipx myst-plain-lint`              — plain-English (ASD-STE100) check of the docs, from [artgins/myst-plain-english](https://github.com/artgins/myst-plain-english)
 - `kconfig-frontends`                 — alternative configuration tool (Debian only)
 - `telnet`                            — required by tests

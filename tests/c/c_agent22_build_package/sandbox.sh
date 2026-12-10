@@ -16,8 +16,8 @@
 #   "one" and TAG_NEXT its commit "two". The fake configure-libs.sh says
 #   its jobs (MAKEFLAGS=-j$(nproc), as the real one) and the bounds of the
 #   network in its environment. The fake yunetas makes a package of the
-#   target testos-1.0 with its .sha256 and builds nothing else; the fake
-#   alldefconfig writes the release configuration.
+#   target testos-1.0 with its .sha256 and builds nothing else; its
+#   `config diff` compares .config with the release configuration.
 #
 #   Phase "development": the same node marked as a development machine
 #   (Agent22.development_machine), with no repository.
@@ -44,7 +44,6 @@ for f in passwd group hosts os-release; do
 done
 mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store /yuneta/bin /yuneta/.local/bin /yuneta/.yuneta
 cp "$WORK/fake-yunetas" /yuneta/.local/bin/yunetas
-cp "$WORK/fake-alldefconfig" /yuneta/.local/bin/alldefconfig
 cp "$WORK/fake-pipx" /yuneta/.local/bin/pipx
 chmod +x /yuneta/.local/bin/*
 echo 1.0.0 > /yuneta/cli-version

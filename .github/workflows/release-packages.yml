@@ -108,7 +108,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install Python tooling (kconfiglib + yunetas CLI)
+      - name: Install Python tooling (the yunetas CLI, kconfiglib with it)
         run: |
           # Container runs as root and is throwaway, so install into the system
           # (--break-system-packages: Debian 13 marks it externally managed)
@@ -116,7 +116,8 @@ jobs:
           # --ignore-installed: pip cannot uninstall a package Debian installed
           # (no RECORD file), so a newer dependency of the CLI over a Debian one
           # (typing-extensions in 7.30.24) failed the job.
-          pip3 install --break-system-packages --ignore-installed kconfiglib yunetas
+          # kconfiglib is a dependency of the CLI since 1.3.0.
+          pip3 install --break-system-packages --ignore-installed yunetas
 
       - name: Create writable /yuneta tree
         run: mkdir -p /yuneta
@@ -133,9 +134,9 @@ jobs:
         shell: bash
         run: |
           source yunetas-env.sh
-          # menuconfig is interactive; alldefconfig (from kconfiglib)
-          # generates .config picking default values for every symbol.
-          alldefconfig
+          # menuconfig is interactive; `yunetas config defaults` (CLI 1.4.0+)
+          # writes .config with every option at its default, as alldefconfig.
+          yunetas config defaults
           test -f .config
 
       - name: Build yunetas
@@ -253,11 +254,12 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install Python tooling (kconfiglib + yunetas CLI)
+      - name: Install Python tooling (the yunetas CLI, kconfiglib with it)
         run: |
           # Container runs as root and is throwaway, so a plain pip install
           # into the system is simpler than pipx and needs no PATH juggling.
-          pip3 install kconfiglib yunetas
+          # kconfiglib is a dependency of the CLI since 1.3.0.
+          pip3 install yunetas
 
       - name: Create writable /yuneta tree
         run: mkdir -p /yuneta
@@ -274,7 +276,7 @@ jobs:
         shell: bash
         run: |
           source yunetas-env.sh
-          alldefconfig
+          yunetas config defaults
           test -f .config
 
       - name: Build yunetas

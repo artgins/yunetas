@@ -110,7 +110,7 @@ to the scripts of this directory: bump `VERSION` in `configure-libs.sh`.
 build takes: `.github/workflows/release-packages.yml` still names its
 actions by tag (`actions/checkout@v7`, `softprops/action-gh-release@v3`) and
 its container images by tag (`debian:13`, `rockylinux:9`), runs `pip install
-kconfiglib yunetas` with no version, and installs the OS packages with
+yunetas` (kconfiglib comes with it) with no version, and installs the OS packages with
 `apt-get` / `dnf` (those under the signature of the distribution). A release
 is as trustworthy as those inputs on the day it is built.
 

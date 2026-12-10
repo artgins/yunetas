@@ -746,6 +746,7 @@ yunetas init|build|clean <name>...        # only those projects (SDK skipped)
 yunetas init|build|clean --sdk-only       # only the SDK
 yunetas pull [<name>...|--sdk-only]       # git pull --ff-only --recurse-submodules + submodule update; says what to run next
 yunetas menuconfig [--defaults]           # edit the SDK's .config (kconfiglib's menus), from any directory
+yunetas config show|set|defaults|diff     # the same with no menus (CLI 1.4.0+); diff exits 0/1/2
 yunetas sync-binaries [args]              # bundled tool (yunetas.agent_tools.sync_binaries)
 yunetas sync-configs [args]               # auto-match batches/<host>/ to the agent's realm_ids (*list-realms)
 yunetas sync-configs --host <h> [args]    # or target one batches dir explicitly

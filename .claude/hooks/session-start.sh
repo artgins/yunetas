@@ -43,22 +43,19 @@ cd "${YUNETAS_DIR}"
 #
 #   OS packages and the yunetas CLI
 #
-export PATH="${HOME}/.local/bin:${PATH}"   # where pipx puts the CLI and kconfiglib
+export PATH="${HOME}/.local/bin:${PATH}"   # where pipx puts the CLI (kconfiglib comes with it)
 if ! command -v ninja >/dev/null 2>&1 || ! command -v pipx >/dev/null 2>&1; then
     ./install-dependencies.sh
 fi
 if ! command -v yunetas >/dev/null 2>&1; then
     pipx install yunetas
 fi
-if ! command -v alldefconfig >/dev/null 2>&1; then
-    pipx install kconfiglib
-fi
 
 #
 #   Default .config (the node configuration: static, OpenSSL, no memory tracking)
 #
 if [ ! -f .config ]; then
-    alldefconfig
+    yunetas config defaults
 fi
 
 #

@@ -27,8 +27,8 @@
 #   on the old one until a deliberate write).
 #
 #   Not covered: .github/workflows/release-packages.yml (its actions and its
-#   container images are named by tag, and its `pip install kconfiglib
-#   yunetas` has no version).
+#   container images are named by tag, and its `pip install yunetas` has no
+#   version; kconfiglib comes with the CLI).
 #
 
 set -u

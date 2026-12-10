@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **yunetas CLI 1.4.0: `yunetas config show|set|defaults|diff`**, the
+  `.config` of the SDK with no menus, through kconfiglib. `set` applies the
+  rules of the `Kconfig` and writes nothing when one option is refused.
+  `diff` exits with `0` (the same), `1` (different, each option named) or `2`
+  (it cannot tell).
+- **Nothing installs kconfiglib apart any more.** It comes with the `yunetas`
+  CLI, and the scripts that install the CLI with `--include-deps` still put
+  `menuconfig` and `alldefconfig` in the PATH.
+    - The `build-package` job of agent22 checks the release configuration with
+      `yunetas config diff` (step 3). The job upgrades the CLI from PyPI in
+      step 2, and a CLI older than 1.4.0 fails the step with
+      `pipx upgrade yunetas` in its reason. Its test fakes `config diff`
+      instead of `alldefconfig`.
+    - The release workflow installs `yunetas` alone and makes its `.config`
+      with `yunetas config defaults`.
+    - `install-yuneta-dev-deps.sh` (in the `.deb` and the `.rpm`) and
+      `install-dependencies.sh` install the `yunetas` CLI and no separate
+      kconfiglib. So does the session hook of the cloud.
 - **yunetas CLI 1.3.0** (`utils/python/tui_yunetas`, on PyPI): `yunetas
   menuconfig` edits the `.config` of the SDK from any directory, with the
   menus of kconfiglib, now a dependency of the CLI. `--defaults` writes every
