@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## v7.34.12 (2026-12-10)
+
+A lite release of the tools of a source node, with the `yunetas` CLI 1.5.0
+and 1.5.1. No C code changed: the agents and the yunos have the code of
+7.34.11, with the new version number. `yunetas clone-sdk` makes a node of the
+package a source node, and `yunetas clone-project` brings its projects. The
+command takes the tag of the installed package, so a node with this package
+gets the new `install-dependencies.sh`. That script now works the same with
+`sudo` and without it, and a second run prints no false alarm. Upgrade the CLI
+on each machine with `pipx upgrade yunetas`. No test of the suite changed, so
+the suite did not run. The 245 tests of the CLI passed, and the script ran in
+Rocky 9 and Debian 13 containers. There is no performance study, because no
+`.c` file changed.
+
+### Added
+
 - **yunetas CLI 1.5.0: `yunetas clone-sdk` and `yunetas clone-project`**, the
   sources of a node installed from the `.deb` or the `.rpm`. `clone-sdk` puts
   the repository of the SDK into the sparse SDK that the package made, where
@@ -11,6 +27,9 @@
   `/yuneta/development/projects/<name>` and registers it. The recipe "Turn a
   package node into a source node" of the installation guide now starts with
   `yunetas clone-sdk`.
+
+### Fixed
+
 - **yunetas CLI 1.5.1: run `install-dependencies.sh` without `sudo`.** The next
   steps of `clone-sdk` and the recipe "Turn a package node into a source node"
   said `sudo ./install-dependencies.sh`. The script calls `sudo` itself for dnf
