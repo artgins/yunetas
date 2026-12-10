@@ -269,8 +269,8 @@ Run these commands as `yuneta`, on a node that has the package installed:
 yunetas clone-sdk               # CLI 1.5.0+; --main for origin/main
 cd /yuneta/development/yunetas
 
-# 2. Install the OS packages for the build
-sudo ./install-dependencies.sh
+# 2. Install the OS packages for the build (without sudo: the script calls it)
+./install-dependencies.sh
 
 # 3. Build: the external libraries first, then the SDK
 source yunetas-env.sh

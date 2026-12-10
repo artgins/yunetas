@@ -79,7 +79,7 @@ fails. It builds nothing, and ends with what to run:
 ```text
 Next, as the user that owns the SDK:
     cd /yuneta/development/yunetas
-    sudo ./install-dependencies.sh
+    ./install-dependencies.sh    # without sudo: it calls sudo for dnf or apt
     source yunetas-env.sh && ./set_compiler.sh
     (cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh)
     yunetas init && yunetas build

@@ -11,6 +11,11 @@
   `/yuneta/development/projects/<name>` and registers it. The recipe "Turn a
   package node into a source node" of the installation guide now starts with
   `yunetas clone-sdk`.
+- **yunetas CLI 1.5.1: run `install-dependencies.sh` without `sudo`.** The next
+  steps of `clone-sdk` and the recipe "Turn a package node into a source node"
+  said `sudo ./install-dependencies.sh`. The script calls `sudo` itself for dnf
+  or apt. Run with `sudo`, it installed pipx, the CLI and the docs linter for
+  root, in `/root/.local`, and not for the user that builds.
 
 ## v7.34.11 (2026-12-10)
 
