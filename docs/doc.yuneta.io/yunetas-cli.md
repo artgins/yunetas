@@ -35,8 +35,8 @@ source yunetas-env.sh
 
 | Area | Commands |
 |------|----------|
-| Build | `pull`, `menuconfig`, `config`, `init`, `build`, `clean`, `test`, `package` |
-| Projects | `register-project`, `unregister-project`, `list-projects` |
+| Build | `clone-sdk`, `pull`, `menuconfig`, `config`, `init`, `build`, `clean`, `test`, `package` |
+| Projects | `clone-project`, `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
 | This node | `restart-agents` |
@@ -45,6 +45,30 @@ source yunetas-env.sh
 `yunetas --help` documents every command and option in full (since CLI 0.18.0).
 bare `yunetas` prints just the list, and `yunetas <command> --help` the detail
 of one.
+
+## The sources of a package node
+
+```bash
+yunetas clone-sdk                         # the tag of the installed version
+yunetas clone-sdk --main                  # origin/main, a node that follows the development
+yunetas clone-project <url>...            # projects beside the SDK, registered
+```
+
+The `.deb` and the `.rpm` make `/yuneta/development/yunetas` for their sparse
+SDK, so `git clone` into it fails. `clone-sdk` (CLI 1.5.0+) puts the repository
+into it: `git init`, the remote, `git fetch --tags`, `git checkout -f` of the tag
+that `outputs/include/yuneta_version.h` names (or of `origin/main`), and the
+submodules. `outputs/`, `outputs_ext/` and `.config` stay. A fetch that fails
+leaves no `.git`, so the command can run again. It refuses a checkout and a
+directory that is not a sparse SDK, builds nothing, and ends with what to run.
+The full recipe is in
+[Turn a package node into a source node](installation.md#package-to-source).
+
+`clone-project` clones each url into `/yuneta/development/projects/<name>`
+(`--projects-dir`, `--name`), with its submodules, and registers it. A
+directory that is already a clone of that url is registered as it is. git does
+not ask for a password: give the node the credentials of a private repository
+first (an ssh key, or `gh auth setup-git`).
 
 ## Update the sources
 

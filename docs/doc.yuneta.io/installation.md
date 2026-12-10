@@ -23,7 +23,7 @@ Yunetas has two installation methods. Your task decides which method you use:
   [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.4.0. It is not the C
+> management and builds. Its current version is 1.5.0. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -266,14 +266,8 @@ Run these commands as `yuneta`, on a node that has the package installed:
 
 ```bash
 # 1. Put the sources of the installed version over the sparse SDK
+yunetas clone-sdk               # CLI 1.5.0+; --main for origin/main
 cd /yuneta/development/yunetas
-V=$(dpkg-query -W -f='${Version}' yuneta-agent); V=${V%-*}
-git init
-git remote add origin https://github.com/artgins/yunetas.git
-git fetch --tags origin
-git checkout -f "$V"
-git submodule update --init --recursive
-git status --short              # no output
 
 # 2. Install the OS packages for the build
 sudo ./install-dependencies.sh
@@ -296,7 +290,11 @@ Keep the package installed (see
 The steps of [Build from source](#build-from-source) start with
 `git clone`. On a package node that command fails, because the package already
 made the directory `/yuneta/development/yunetas` for its sparse SDK. Step 1
-puts the repository into that directory:
+puts the repository into that directory. `yunetas clone-sdk` runs `git init`,
+adds the remote, runs `git fetch --tags`, then `git checkout -f` of the tag
+of the installed version, and updates the submodules. It reads the version in
+`outputs/include/yuneta_version.h`. A CLI older than 1.5.0 does not have the
+command: run those git commands by hand.
 - `git checkout -f` replaces the files that git tracks, for example `tools/`.
   When the tag is the version of the package, they have the same content, and
   `git status --short` shows nothing.
@@ -307,7 +305,13 @@ puts the repository into that directory:
 
 Step 1 takes the tag of the installed version, so the sources are the code
 that the node runs. For the code in development, use
-`git checkout -f -B main origin/main` instead.
+`yunetas clone-sdk --main` instead. It checks out `origin/main` as the branch
+`main`, which `yunetas pull` then updates.
+
+To clone the projects too, use `yunetas clone-project <url>...`. It clones each
+one in `/yuneta/development/projects/<name>`, with its submodules, and
+registers it. Then `yunetas init` and `yunetas build` process them after the
+SDK.
 
 Step 3 builds the external libraries and the SDK. The archives of the package
 were built on the build machine, so an SDK build alone links against them (see

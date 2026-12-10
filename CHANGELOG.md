@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **yunetas CLI 1.5.0: `yunetas clone-sdk` and `yunetas clone-project`**, the
+  sources of a node installed from the `.deb` or the `.rpm`. `clone-sdk` puts
+  the repository of the SDK into the sparse SDK that the package made, where
+  `git clone` fails because the directory is not empty. It takes the tag of the
+  installed version, or `origin/main` with `--main`, and keeps `outputs/`,
+  `outputs_ext/` and `.config`. `clone-project <url>...` clones each project in
+  `/yuneta/development/projects/<name>` and registers it. The recipe "Turn a
+  package node into a source node" of the installation guide now starts with
+  `yunetas clone-sdk`.
 ## v7.34.11 (2026-12-10)
 
 A lite release of agent22 and of the packages, with the `yunetas` CLI 1.2.0

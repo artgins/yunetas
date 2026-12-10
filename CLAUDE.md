@@ -745,6 +745,8 @@ yunetas init|build|clean                  # SDK + every registered project
 yunetas init|build|clean <name>...        # only those projects (SDK skipped)
 yunetas init|build|clean --sdk-only       # only the SDK
 yunetas pull [<name>...|--sdk-only]       # git pull --ff-only --recurse-submodules + submodule update; says what to run next
+yunetas clone-sdk [--main]                # a package node: the SDK repo into its sparse SDK (tag of the installed version)
+yunetas clone-project <url>...            # clone into /yuneta/development/projects/<name> and register
 yunetas menuconfig [--defaults]           # edit the SDK's .config (kconfiglib's menus), from any directory
 yunetas config show|set|defaults|diff     # the same with no menus (CLI 1.4.0+); diff exits 0/1/2
 yunetas sync-binaries [args]              # bundled tool (yunetas.agent_tools.sync_binaries)
