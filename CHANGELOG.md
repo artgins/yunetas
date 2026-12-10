@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## v7.34.10 (2026-12-10)
+
+A lite release of the packages, for a new node on RHEL 9 or one of its clones
+(Rocky, Alma). It fixes the first install of the `.rpm` and the developer tools
+on those systems. The agents, the yunos and nginx are the same as in 7.34.9,
+so a node that runs 7.34.9 does not need this release. The `.deb` changes only
+in its version. There is no performance study, because no `.c` file changed.
+
+### Fixed
+
+- **The first install of the `.rpm` starts the web server.** The package does
+  not carry `nginx.conf`, because the file belongs to the node. `%posttrans`
+  writes it from `nginx.conf.default` at the end of the transaction. Up to
+  7.34.9 `%post` started `yuneta-webserver.service` before that, so nginx
+  stopped with `open() "/yuneta/bin/nginx/conf/nginx.conf" failed`, and the
+  install printed *"yuneta-webserver.service did NOT start"*. The node served
+  web only if a restart of the unit (every 2 s, 5 tries in 10 s) came after
+  `%posttrans`. On a new Rocky 9 node the restart 2 s later worked, but a
+  slower transaction leaves the unit failed. Now `%post` only enables the unit
+  when there is no `nginx.conf`, and `%posttrans` starts it after it writes the
+  file. An upgrade does not change: `nginx.conf` exists, and `%post` restarts
+  the unit as before. The `.deb` had no such problem, because its `postinst`
+  writes the file before it starts the unit.
+- **pipx on RHEL 9 and its clones.** EPEL 9 removed pipx (it had 1.2.1), and
+  no other repo of those systems has it. `install-yuneta-dev-deps.sh` (in the
+  `.rpm`) asked dnf for it, did not get it, and did not install `kconfiglib`
+  or the `yunetas` CLI. `install-dependencies.sh` (a node that builds from
+  source) failed worse: pipx was in its one `dnf install`, so dnf installed
+  none of the packages. Now both scripts ask dnf for pipx alone. If no repo
+  has it, they install it with pip for the user, in `~/.local`, and run it as
+  `python3 -m pipx`. The installation guide gives the same steps. Tested in a
+  clean Rocky 9 container: pip installs pipx 1.11.1 for the user `yuneta`, and
+  pipx installs `kconfiglib` and `yunetas`.
+
 ## v7.34.9 (2026-12-10)
 
 A lite release of the web server, with nginx 1.31.11. nginx is a separate
