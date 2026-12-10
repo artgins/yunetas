@@ -11,6 +11,7 @@
   `/yuneta/development/projects/<name>` and registers it. The recipe "Turn a
   package node into a source node" of the installation guide now starts with
   `yunetas clone-sdk`.
+
 ## v7.34.11 (2026-12-10)
 
 A lite release of agent22 and of the packages, with the `yunetas` CLI 1.2.0

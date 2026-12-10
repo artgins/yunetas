@@ -43,32 +43,62 @@ source yunetas-env.sh
 | Misc | `version` |
 
 `yunetas --help` documents every command and option in full (since CLI 0.18.0).
-bare `yunetas` prints just the list, and `yunetas <command> --help` the detail
+A bare `yunetas` prints just the list, and `yunetas <command> --help` the detail
 of one.
 
+(cli-clone)=
 ## The sources of a package node
 
 ```bash
 yunetas clone-sdk                         # the tag of the installed version
 yunetas clone-sdk --main                  # origin/main, a node that follows the development
+yunetas clone-sdk --url <url>             # another repository of the SDK (default: GitHub)
 yunetas clone-project <url>...            # projects beside the SDK, registered
+yunetas clone-project <url> --name myapp2 --projects-dir /srv/projects
 ```
 
 The `.deb` and the `.rpm` make `/yuneta/development/yunetas` for their sparse
 SDK, so `git clone` into it fails. `clone-sdk` (CLI 1.5.0+) puts the repository
 into it: `git init`, the remote, `git fetch --tags`, `git checkout -f` of the tag
 that `outputs/include/yuneta_version.h` names (or of `origin/main`), and the
-submodules. `outputs/`, `outputs_ext/` and `.config` stay. A fetch that fails
-leaves no `.git`, so the command can run again. It refuses a checkout and a
-directory that is not a sparse SDK, builds nothing, and ends with what to run.
+submodules. `outputs/`, `outputs_ext/` and `.config` stay. When the fetch or the
+checkout fails, the command removes the `.git` that it made, so it can run
+again. When only the update of the submodules fails, the tree stays checked
+out: run `git submodule update --init --recursive` again in the SDK.
+
+After the checkout, `clone-sdk` lists the files of the package that the tag
+does not have or that differ from it (`git status --short`). When the tag is
+the version of the package, the list is empty. With a tag, HEAD is detached,
+and `yunetas pull` refuses a detached HEAD: run `git checkout main` before the
+first pull.
+
+A checkout is skipped and left as it is. A directory that holds files and is
+not a sparse SDK is refused. The command exits with `1` when it refuses or
+fails. It builds nothing, and ends with what to run:
+
+```text
+Next, as the user that owns the SDK:
+    cd /yuneta/development/yunetas
+    sudo ./install-dependencies.sh
+    source yunetas-env.sh && ./set_compiler.sh
+    (cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh)
+    yunetas init && yunetas build
+    yunetas restart-agents
+```
+
 The full recipe is in
 [Turn a package node into a source node](installation.md#package-to-source).
 
-`clone-project` clones each url into `/yuneta/development/projects/<name>`
-(`--projects-dir`, `--name`), with its submodules, and registers it. A
-directory that is already a clone of that url is registered as it is. git does
-not ask for a password: give the node the credentials of a private repository
-first (an ssh key, or `gh auth setup-git`).
+`clone-project` clones each url into `/yuneta/development/projects/<name>`,
+with its submodules, and registers it. `--projects-dir` changes the directory,
+and `--name` the name (one url only). A directory that is already a clone of
+that url is registered as it is, and a directory of another repository is
+refused. A repository without `yunos/CMakeLists.txt` is cloned but not
+registered, because the CLI cannot build it. The command ends with
+`yunetas init <names>` and `yunetas build <names>`. It exits with `1` when a
+url was not cloned or not registered, and it still clones and registers the
+other urls. git does not ask for a password: give the node the credentials of
+a private repository first (an ssh key, or `gh auth setup-git`).
 
 ## Update the sources
 
@@ -223,9 +253,10 @@ yunetas list-projects
 yunetas unregister-project <name>
 ```
 
-Once registered, `init` / `build` / `clean` process the SDK first, then each
-project. Pass names to restrict to specific projects, or `--sdk-only` to skip
-them.
+Once registered, `init` / `build` / `clean` / `pull` process the SDK first,
+then each project. Pass names to restrict to specific projects, or `--sdk-only`
+to skip them. To clone a project and register it in one step, use
+[`yunetas clone-project`](#cli-clone).
 
 ## Deploy
 

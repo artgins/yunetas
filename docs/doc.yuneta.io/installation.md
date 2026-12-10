@@ -295,6 +295,7 @@ adds the remote, runs `git fetch --tags`, then `git checkout -f` of the tag
 of the installed version, and updates the submodules. It reads the version in
 `outputs/include/yuneta_version.h`. A CLI older than 1.5.0 does not have the
 command: run those git commands by hand.
+
 - `git checkout -f` replaces the files that git tracks, for example `tools/`.
   When the tag is the version of the package, they have the same content, and
   `git status --short` shows nothing.
@@ -306,7 +307,8 @@ command: run those git commands by hand.
 Step 1 takes the tag of the installed version, so the sources are the code
 that the node runs. For the code in development, use
 `yunetas clone-sdk --main` instead. It checks out `origin/main` as the branch
-`main`, which `yunetas pull` then updates.
+`main`, which `yunetas pull` then updates. With the tag, HEAD is detached,
+and `yunetas pull` refuses it: run `git checkout main` before the first pull.
 
 To clone the projects too, use `yunetas clone-project <url>...`. It clones each
 one in `/yuneta/development/projects/<name>`, with its submodules, and
