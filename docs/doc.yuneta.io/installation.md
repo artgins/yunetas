@@ -1360,6 +1360,11 @@ cd /yuneta/development/yunetas
 ./install-dependencies.sh
 ```
 
+Run it as the user that builds, without `sudo`. The script calls `sudo` for the
+package manager, and installs pipx, the CLI and `myst-plain-lint` in your
+`~/.local`. When you run it with `sudo`, these three still go to your
+`~/.local`, not to that of root. Up to 7.34.11 they went to `/root/.local`.
+
 To run the package manager yourself, select your distro below.
 
 ::::{tab-set}

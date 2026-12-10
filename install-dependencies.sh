@@ -16,6 +16,10 @@
 #       cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh
 #       yunetas init && yunetas build && yunetas test
 #
+#   Run it as the user that builds, without sudo: it calls sudo for the
+#   package manager. Run with sudo, pipx, the yunetas CLI and the docs
+#   linter still go to the ~/.local of the caller ($SUDO_USER), not root's.
+#
 #   Usage:
 #       ./install-dependencies.sh            # install everything
 #       ./install-dependencies.sh --no-sudo  # print the package manager
@@ -50,6 +54,25 @@ SUDO="sudo"
 if [[ "$RUN_SUDO" -eq 0 || "$(id -u)" -eq 0 ]]; then
     SUDO=""
 fi
+
+#----------------------------------------#
+#   The user of pipx and the CLI
+#----------------------------------------#
+#   pipx, the CLI and the docs linter live in a ~/.local: that of the user
+#   who builds. Under sudo it is the caller; root with no sudo caller (a
+#   container) keeps them. Up to 7.34.11 `sudo ./install-dependencies.sh`
+#   put them in /root/.local.
+BUILD_USER=""
+if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    BUILD_USER="$SUDO_USER"
+fi
+as_build_user() {
+    if [[ -n "$BUILD_USER" ]]; then
+        sudo -u "$BUILD_USER" -H "$@"
+    else
+        "$@"
+    fi
+}
 
 #----------------------------------------#
 #   Detect distro family
@@ -179,28 +202,30 @@ if [[ "$FAMILY" == "rhel" ]]; then
     #   for this user only (~/.local).
     #
     if ! $SUDO dnf -y install pipx; then
-        echo "📦 pipx is in no enabled repo; installing it with pip for $(id -un)..."
-        python3 -m pip install --user pipx || true
+        echo "📦 pipx is in no enabled repo; installing it with pip for ${BUILD_USER:-$(id -un)}..."
+        as_build_user python3 -m pip install --user pipx || true
     fi
 fi
 
 #----------------------------------------#
 #   Common: pipx (a command, or the module that pip installed)
 #----------------------------------------#
+#   Under sudo the PATH is sudo's: a pipx that pip put in ~/.local/bin is
+#   found as the module.
 PIPX=""
-if command -v pipx >/dev/null 2>&1; then
+if as_build_user sh -c 'command -v pipx' >/dev/null 2>&1; then
     PIPX="pipx"
-elif python3 -m pipx --version >/dev/null 2>&1; then
+elif as_build_user python3 -m pipx --version >/dev/null 2>&1; then
     PIPX="python3 -m pipx"
 fi
 
 #----------------------------------------#
 #   Common: the yunetas CLI (menuconfig comes with it)
 #----------------------------------------#
-echo "📦 Installing the yunetas CLI via pipx (yunetas menuconfig, kconfiglib with it)..."
+echo "📦 Installing the yunetas CLI via pipx for ${BUILD_USER:-$(id -un)} (yunetas menuconfig, kconfiglib with it)..."
 if [[ -n "$PIPX" ]]; then
-    $PIPX install yunetas || $PIPX upgrade yunetas || true
-    $PIPX ensurepath || true
+    as_build_user $PIPX install yunetas || as_build_user $PIPX upgrade yunetas || true
+    as_build_user $PIPX ensurepath || true
 else
     echo "⚠️  pipx not on PATH; install the yunetas CLI manually:" >&2
     echo "    python3 -m pip install --user yunetas" >&2
@@ -211,8 +236,8 @@ fi
 #----------------------------------------#
 echo "📦 Installing myst-plain-lint (docs linter) via pipx..."
 if [[ -n "$PIPX" ]]; then
-    $PIPX install git+https://github.com/artgins/myst-plain-english \
-        || $PIPX upgrade myst-plain-english || true
+    as_build_user $PIPX install git+https://github.com/artgins/myst-plain-english \
+        || as_build_user $PIPX upgrade myst-plain-english || true
 else
     echo "⚠️  pipx not on PATH; install myst-plain-lint manually:" >&2
     echo "    pipx install git+https://github.com/artgins/myst-plain-english" >&2

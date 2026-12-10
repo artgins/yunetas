@@ -16,6 +16,11 @@
   said `sudo ./install-dependencies.sh`. The script calls `sudo` itself for dnf
   or apt. Run with `sudo`, it installed pipx, the CLI and the docs linter for
   root, in `/root/.local`, and not for the user that builds.
+- **`install-dependencies.sh` run with `sudo` installs pipx, the yunetas CLI
+  and the docs linter for the caller.** Up to 7.34.11 they went to
+  `/root/.local`. Now they go to the `~/.local` of `$SUDO_USER`. Root with no
+  sudo caller (a container) keeps them, as before. The way to run the script
+  is still without `sudo`.
 
 ## v7.34.11 (2026-12-10)
 
