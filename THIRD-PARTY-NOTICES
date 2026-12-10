@@ -620,9 +620,9 @@ authorization.
 ==============================================================================
 
 ------------------------------------------------------------------------------
-nginx 1.31.10
+nginx 1.31.11
 ------------------------------------------------------------------------------
-https://github.com/nginx/nginx, tag release-1.31.10; shipped as
+https://github.com/nginx/nginx, tag release-1.31.11; shipped as
 /yuneta/bin/nginx
 License: BSD-2-Clause
 

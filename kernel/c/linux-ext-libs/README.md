@@ -236,6 +236,28 @@ Up to v1.31 it stayed `1.31.8.1` (nginx 1.31.8 core) and was exposed.
   with SSL connections to backends. No configuration of the nodes uses
   `ssl_early_data` or `proxy_pass https`, so neither can be reached there.
 
+### nginx 1.31.11: six CVEs (configure-libs.sh v1.37)
+
+- **nginx** `release-1.31.10` -> `release-1.31.11` (2026-12-09). Six CVEs.
+  With the modules built here and the configurations of the nodes, one can
+  be reached: CVE-2026-141128 (segmentation fault of a worker with TLSv1.3,
+  when a connection goes to keepalive with a write pending). Every node
+  serves TLSv1.3 with keepalive.
+- The other five cannot be reached on the nodes:
+  - CVE-2026-137663 needs a subrequest while a request body is discarded.
+    No node uses `ssi` or `mirror`.
+  - CVE-2026-141132 needs `underscores_in_headers` with a FastCGI, SCGI or
+    uwsgi backend. No node uses them.
+  - CVE-2026-141133 needs a variable in `root` or `alias`. No node uses one.
+  - CVE-2026-141135 needs HTTP/3, and CVE-2026-141138 needs the mp4 module.
+    Neither is built.
+- Fixes in HTTP/2 flow control and in the resolver come with it, and the
+  nodes use both.
+
+nginx is a separate binary linked against the system's libraries, so no yuno
+needs a rebuild. Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again (`yunetas build` refuses until then).
+
 ### jansson: Yuneta's own, `artgins/jansson` (configure-libs.sh v1.26, v1.30)
 
 jansson comes from `artgins/jansson` at the tag `2.15.1-yuneta.2`: upstream

@@ -413,7 +413,21 @@
 #       Every node that builds from source must run
 #       `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.36"
+#   version 1.37
+#       upgrade to nginx release-1.31.11 (was release-1.31.10): six CVEs.
+#       With the modules built here and the nginx.conf of the nodes, one can
+#       be reached: CVE-2026-141128 (segmentation fault of a worker with
+#       TLSv1.3, when a connection goes to keepalive with a write pending).
+#       The other five need a subrequest while a request body is discarded
+#       (no node uses ssi or mirror), underscores_in_headers with FastCGI,
+#       SCGI or uwsgi, a variable in root or alias, HTTP/3, or the mp4
+#       module (none of them used or built). Fixes in HTTP/2 flow control
+#       and in the resolver come with it, and the nodes use both. A separate
+#       binary linked against the system's libs: no yuno needs a relink.
+#       Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.37"
 
 
 source ./repos2clone.sh

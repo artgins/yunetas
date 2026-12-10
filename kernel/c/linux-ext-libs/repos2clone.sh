@@ -17,7 +17,7 @@ TAG_OPENSSL="openssl-3.6.5"
 TAG_PCRE2="pcre2-10.49"
 TAG_ARGP_STANDALONE="v1.1.5"
 TAG_NCURSES="v6.4"
-TAG_NGINX="release-1.31.10" # CVE-2026-132779, ssl_early_data (was release-1.31.9); mainline branch
+TAG_NGINX="release-1.31.11" # CVE-2026-141128, TLSv1.3 keepalive segfault (was release-1.31.10); mainline branch
 
 #--------------------------------------------------------------------------
 #   COMMITS
@@ -41,7 +41,7 @@ COMMIT_PCRE2="6f9d7c1373262c541324a16a358785b33ef116cf"
 COMMIT_LIBBACKTRACE="0b9b49cf4a2c9229fc052d6716e1528b2f23e91a"   # master of 2026-09-03
 COMMIT_ARGP_STANDALONE="c46aa0b794a6b425c56531be2ad29aa0d1862eaa"
 COMMIT_NCURSES="79b9071f2be20a24c7be031655a5638f6032f29f"
-COMMIT_NGINX="6c42faed5ed3b296074dfe59dea3d9312118702f"
+COMMIT_NGINX="e9b917e3736f8088f5e950cd118a9767760cb3b4"
 
 #------------------------------------------
 #   REPOS
