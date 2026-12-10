@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## v7.34.9 (2026-12-10)
+
+A lite release of the web server, with nginx 1.31.11. nginx is a separate
+binary linked against the system's libraries, so no yuno is rebuilt and no
+agent is restarted. Every node that builds from source runs `./extrae.sh &&
+./configure-libs.sh` again (`linux-ext-libs` 1.37) and restarts its nginx.
+The package nodes take the `.deb` or the `.rpm` of this tag. No test runs
+nginx. There is no performance study, because the only `.c` change is the
+version string of two stress programs, which no benchmark runs.
+
+### Security
+
+- **nginx `release-1.31.10` -> `release-1.31.11`** (`linux-ext-libs` 1.37).
+  nginx 1.31.11 fixes six CVEs. With the modules built here and the
+  configurations of the nodes, one can be reached: CVE-2026-141128, a
+  segmentation fault of a worker process with TLSv1.3, when a connection
+  goes to keepalive with a write pending. Every node serves TLSv1.3 with
+  keepalive. The other five cannot be reached on the nodes:
+    - CVE-2026-137663 needs a subrequest while a request body is discarded.
+      No node uses `ssi` or `mirror`.
+    - CVE-2026-141132 needs `underscores_in_headers` with a FastCGI, SCGI or
+      uwsgi backend. No node uses them.
+    - CVE-2026-141133 needs a variable in `root` or `alias`. No node uses one.
+    - CVE-2026-141135 needs HTTP/3, and CVE-2026-141138 needs the mp4
+      module. Neither is built.
+
+  Fixes in HTTP/2 flow control and in the resolver come with it, and the
+  nodes use both.
+- `THIRD-PARTY-NOTICES` names nginx 1.31.11. The license text did not
+  change.
+
+### Fixed
+
 - **`stress_auth_bff` and `stress_listen` report the SDK version.** Up to
   7.34.8 both said `1.0.0` in every SDK. A program that keeps each binary by
   its role and its version (the deploy center) then found other bytes for
