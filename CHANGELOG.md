@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## v7.34.11 (2026-12-10)
+
+A lite release of agent22 and of the packages, with the `yunetas` CLI 1.2.0
+to 1.4.0. The `build-package` job of agent22 checks the release configuration
+with `yunetas config diff`, and nothing installs kconfiglib apart any more.
+Update agent22 on the nodes where the job runs, the nodes that build from
+source. The main agent and the yunos do not change. Upgrade the CLI on each
+machine with `pipx upgrade yunetas`. On the dev machine, the tests that the
+change affects passed: `test_c_agent22_build_package`,
+`test_c_agent_controlcenter_link`, the 225 tests of the CLI (on Python 3.14,
+and on the Python 3.9 of Rocky 9 in a container) and the 2222 tests of
+gobj-ui. There is no performance study, because no `.c` file changed. The
+packages of this release are the first ones built with `yunetas config
+defaults`.
+
+### Changed
+
 - **yunetas CLI 1.4.0: `yunetas config show|set|defaults|diff`**, the
   `.config` of the SDK with no menus, through kconfiglib. `set` applies the
   rules of the `Kconfig` and writes nothing when one option is refused.
@@ -28,9 +45,7 @@
   `.config` changed after it. `yunetas package` makes the release
   configuration in its own process and no longer needs `alldefconfig` in the
   PATH. The installation guide, `CLAUDE.md`, `set_compiler.sh` and
-  `install-dependencies.sh` now say `yunetas menuconfig`. The scripts still
-  install kconfiglib apart, because the `build-package` job of agent22 runs
-  the `alldefconfig` script.
+  `install-dependencies.sh` now say `yunetas menuconfig`.
 - **yunetas CLI 1.2.0** (`utils/python/tui_yunetas`, on PyPI): `yunetas
   pull` updates the SDK checkout and the registered projects with
   `git pull --ff-only --recurse-submodules` and `git submodule update --init
@@ -49,6 +64,15 @@
   of the map controls. maplibre-gl 6.22.0 draws fog without terrain, uses less
   GPU memory for hillshade and terrain, and loads in older Chromium and in a
   `srcdoc` iframe.
+
+### Fixed
+
+- **`test_c_agent_controlcenter_link` on Python 3.9.** Its fake control
+  center waited on an `asyncio.Event` made at import time. On Python 3.9
+  (RHEL 9 and its clones) such an event belongs to another loop than the one
+  of `asyncio.run()`, so its first wait failed and 17 checks failed after it.
+  Python 3.10 and newer do not show it. The test now makes the event in
+  `main()`. Seen on a new Rocky 9 node.
 
 ## v7.34.10 (2026-12-10)
 
