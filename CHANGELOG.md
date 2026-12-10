@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **maplibre-gl 6.22.0.** The `gui/` of the project templates is on
+  `^6.22.0`, with gobj-js `^7.33.0` and vite `^8.4.2`. The lockfile of gobj-ui
+  is on 6.22.0 (the peer floor stays `^6.18.0`), and `gui_treedb` 1.5.8 raises
+  it with its other dependencies. No breaking change: the same files in
+  `dist/`, a worker that needs no other file, and the same keys for the texts
+  of the map controls. maplibre-gl 6.22.0 draws fog without terrain, uses less
+  GPU memory for hillshade and terrain, and loads in older Chromium and in a
+  `srcdoc` iframe.
+
 ## v7.34.10 (2026-12-10)
 
 A lite release of the packages, for a new node on RHEL 9 or one of its clones
