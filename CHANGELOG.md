@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **yunetas CLI 1.3.0** (`utils/python/tui_yunetas`, on PyPI): `yunetas
+  menuconfig` edits the `.config` of the SDK from any directory, with the
+  menus of kconfiglib, now a dependency of the CLI. `--defaults` writes every
+  option at its default, as the release packages. `init` keeps a copy of the
+  `.config` it used, and `build` and `test` warn, naming each option, when the
+  `.config` changed after it. `yunetas package` makes the release
+  configuration in its own process and no longer needs `alldefconfig` in the
+  PATH. The installation guide, `CLAUDE.md`, `set_compiler.sh` and
+  `install-dependencies.sh` now say `yunetas menuconfig`. The scripts still
+  install kconfiglib apart, because the `build-package` job of agent22 runs
+  the `alldefconfig` script.
 - **yunetas CLI 1.2.0** (`utils/python/tui_yunetas`, on PyPI): `yunetas
   pull` updates the SDK checkout and the registered projects with
   `git pull --ff-only --recurse-submodules` and `git submodule update --init

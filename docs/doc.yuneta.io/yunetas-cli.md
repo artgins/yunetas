@@ -24,7 +24,7 @@ yunetas version                 # print the installed CLI version
 > from PyPI.
 
 Most commands assume the build environment is sourced first — see
-[Installation](installation.md) for the one-time setup (`menuconfig`,
+[Installation](installation.md) for the one-time setup (`yunetas menuconfig`,
 `yunetas-env.sh`, building the external libraries):
 
 ```bash
@@ -35,7 +35,7 @@ source yunetas-env.sh
 
 | Area | Commands |
 |------|----------|
-| Build | `pull`, `init`, `build`, `clean`, `test`, `package` |
+| Build | `pull`, `menuconfig`, `init`, `build`, `clean`, `test`, `package` |
 | Projects | `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
@@ -85,6 +85,36 @@ Next:
     yunetas init    # YUNETA_VERSION moved
     yunetas build
 ```
+
+## Configure
+
+```bash
+yunetas menuconfig              # the menus of the Kconfig of the SDK, on its .config
+yunetas menuconfig --defaults   # every option at its default, as the release packages
+```
+
+`menuconfig` runs from any directory: it opens the `Kconfig` and the `.config`
+of `YUNETAS_BASE`. The menus are those of kconfiglib, a dependency of the CLI
+since 1.3.0. Before, `menuconfig` was a separate `pipx install kconfiglib`, and
+it had to run in the root of the SDK. `--defaults` writes what `alldefconfig`
+writes, keeps the old file as `.config.old`, and needs no terminal. When the
+`.config` changes, the command names each option that changed and says to run
+`yunetas init`.
+
+`init` gives cmake the compiler and the build type of the `.config`. It keeps a
+copy of the `.config` it used in `kernel/c/gobj-c/build/yunetas-init.config`.
+`build` and `test` compare the `.config` with that copy. When they differ, a
+warning names each option, for example:
+
+```text
+WARNING: the .config changed after the last init:
+    CONFIG_BUILD_TYPE_DEBUG: y now, n at the init
+    CONFIG_BUILD_TYPE_RELWITHDEBINFO: n now, y at the init
+The build directories still have the configuration of that init. Run 'yunetas init', then build again.
+```
+
+The warning starts after the first `init` with CLI 1.3.0 or newer. A
+runtime-only node has no `Kconfig`, so `menuconfig` refuses to run there.
 
 ## Build
 
@@ -377,8 +407,12 @@ It shows each problem, for example:
 Not packaged:
   - .config is not the release configuration (alldefconfig):
         CONFIG_DEBUG_TRACK_MEMORY: y here, n in the release
-      To use the release configuration, in /yuneta/development/yunetas: cp .config .config.mine && alldefconfig
+      To use the release configuration, in /yuneta/development/yunetas: cp .config ~/yunetas.config.mine && yunetas menuconfig --defaults (keep the copy out of the tree: a file there makes the tree not clean, and the package is refused)
 ```
+
+Since CLI 1.3.0 the command makes the release configuration in its own
+process, with the kconfiglib that comes with the CLI. It does not look for the
+`alldefconfig` script in the PATH.
 
 ### What it does
 

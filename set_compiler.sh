@@ -46,7 +46,7 @@ CONFIG_FILE="$YUNETAS_BASE_DIR/.config"
 # Load selected compiler from config
 if [[ ! -f "$CONFIG_FILE" ]]; then
     echo "❌ .config file not found: $CONFIG_FILE"
-    echo "🔧 execute menuconfig in Yunetas directory to create .config file"
+    echo "🔧 run 'yunetas menuconfig' (or 'yunetas menuconfig --defaults') to create the .config file"
     exit 1
 fi
 

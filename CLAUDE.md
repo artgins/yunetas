@@ -649,7 +649,7 @@ pandoc, formatters): snap confinement only grants `$HOME`, so they cannot read
 pipx install yunetas
 
 # 2. Generate .config (compiler, build type, modules)
-menuconfig
+yunetas menuconfig
 
 # 3. Set up environment (source from within the repo)
 source yunetas-env.sh
@@ -745,6 +745,7 @@ yunetas init|build|clean                  # SDK + every registered project
 yunetas init|build|clean <name>...        # only those projects (SDK skipped)
 yunetas init|build|clean --sdk-only       # only the SDK
 yunetas pull [<name>...|--sdk-only]       # git pull --ff-only --recurse-submodules + submodule update; says what to run next
+yunetas menuconfig [--defaults]           # edit the SDK's .config (kconfiglib's menus), from any directory
 yunetas sync-binaries [args]              # bundled tool (yunetas.agent_tools.sync_binaries)
 yunetas sync-configs [args]               # auto-match batches/<host>/ to the agent's realm_ids (*list-realms)
 yunetas sync-configs --host <h> [args]    # or target one batches dir explicitly
@@ -791,7 +792,9 @@ the only workflow in `.github/` is `release-packages.yml` (builds the AMD64
 
 ### Build configuration (`.config`, Kconfig format, gitignored)
 
-Generate via `menuconfig`. Key knobs:
+Generate via `yunetas menuconfig` (CLI 1.3.0+, from any directory; `--defaults`
+writes the release configuration). `build` and `test` warn when `.config` is not
+the one of the last `init`. Key knobs:
 
 - Compiler: `CONFIG_USE_COMPILER_GCC=y` (default) or CLANG.
 - Build type: `CONFIG_BUILD_TYPE_RELWITHDEBINFO=y` (default), Debug, Release, MinSizeRel.

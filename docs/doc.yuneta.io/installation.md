@@ -20,10 +20,10 @@ Yunetas has two installation methods. Your task decides which method you use:
   method to develop the framework. Use it also to make a runtime with different
   build options. The options are the TLS backend, the modules, the static or
   dynamic link, and the build type. See
-  [`menuconfig`](#configure-menuconfig).
+  [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.2.0. It is not the C
+> management and builds. Its current version is 1.3.0. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -302,7 +302,7 @@ puts the repository into that directory:
 - Git does not track `outputs/`, `outputs_ext/` and `.config`, so they stay.
   The build replaces `outputs/` and `outputs_ext/`.
 - The `.config` of the package is a working configuration. Run
-  [`menuconfig`](#configure-menuconfig) only to change the build options.
+  [`yunetas menuconfig`](#configure-menuconfig) only to change the build options.
 
 Step 1 takes the tag of the installed version, so the sources are the code
 that the node runs. For the code in development, use
@@ -527,7 +527,7 @@ and with no difference of layout. The full inventory is in
 > and modbus. The installation puts the exact configuration at
 > `/yuneta/development/yunetas/.config`. Read that file to know the options of
 > a given package. For a different combination, build from source and select
-> your options with [`menuconfig`](#configure-menuconfig). Two examples are
+> your options with [`yunetas menuconfig`](#configure-menuconfig). Two examples are
 > mbedTLS for smaller binaries, and a smaller set of modules.
 
 > ⚠️ **The two agents are systemd units: `yuneta_agent.service` and
@@ -1603,15 +1603,19 @@ If `~/.yunetasrc` exists, the script sources it too. Use that file for your
 own additions.
 
 (configure-menuconfig)=
-### 6. Configure (`menuconfig`)
+### 6. Configure (`yunetas menuconfig`)
 
 ```bash
-cd /yuneta/development/yunetas
-menuconfig
+yunetas menuconfig              # the menus; it runs from any directory
+yunetas menuconfig --defaults   # or every option at its default, as the release packages
 ```
 
 Select the compiler, the build type and the modules. Then **save**. This
-writes `.config`, and the build needs that file.
+writes `/yuneta/development/yunetas/.config`, and the build needs that file.
+The menus are those of kconfiglib, which comes with the `yunetas` CLI since
+1.3.0. When the `.config` changes, run `yunetas init` again: `yunetas build`
+and `yunetas test` warn when the `.config` is not the one of the last
+`init`.
 
 ~~~~{dropdown} Full menuconfig options
 ```text
@@ -1677,7 +1681,7 @@ To build without them (to measure their cost, or for a toolchain that does
 not have them), write the opt-out in `.config` and build again from clean:
 
 ```bash
-echo 'CONFIG_BUILD_WITHOUT_HARDENING=y' >> .config   # or menuconfig, Build Configuration
+echo 'CONFIG_BUILD_WITHOUT_HARDENING=y' >> .config   # or yunetas menuconfig, Build Configuration
 yunetas init && yunetas clean && yunetas build
 ```
 
@@ -1708,7 +1712,7 @@ to `$YUNETAS_OUTPUTS/lib` and the relink of each yuno in the correct order:
 
 ```bash
 cd /yuneta/development/yunetas
-yunetas init     # configure build dirs + compiler/build-type from .config (menuconfig)
+yunetas init     # configure build dirs + compiler/build-type from .config (yunetas menuconfig)
 yunetas build    # regenerate yuneta_version.h + `make install` everything (kernel + yunos)
 yunetas test     # ctest
 # yunetas clean  # wipe the build dirs

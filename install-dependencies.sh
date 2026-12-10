@@ -239,4 +239,4 @@ fi
 
 echo ""
 echo "✅ Dependencies installed."
-echo "   Next: source yunetas-env.sh && ./set_compiler.sh && menuconfig"
+echo "   Next: yunetas menuconfig, then source yunetas-env.sh && ./set_compiler.sh"

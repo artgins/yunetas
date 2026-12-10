@@ -64,7 +64,7 @@ The top-level [CLAUDE.md](../../CLAUDE.md) has the full build instructions. In s
 sudo apt install -y kconfig-frontends ...    # see CLAUDE.md
 
 # 2. Configure
-menuconfig      # edit .config: compiler, build type, optional modules
+yunetas menuconfig   # edit .config: compiler, build type, optional modules
 
 # 3. Configure, build and install external libraries (once, or after compiler change)
 ./set_compiler.sh
