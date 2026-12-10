@@ -92,7 +92,7 @@ requests = []           # (event, src_service, agent_requester) the control cent
 answers_up = []         # answers that reached the control center from the agent
 held = []               # the routing of a request whose answer waits
 cc_writer = []
-cc_reading = asyncio.Event()    # cleared: the control center does not read
+cc_reading = None       # an asyncio.Event made in main(); cleared: the control center does not read
 RSS_CAP_MB = 300        # a run that grows more is a failure, and stops there
 RSS_BOUND_MB = 160      # what the agent may grow while the control center does not read
 flood_answers = {}      # cc_order -> result of the orders the control center sends
@@ -688,6 +688,10 @@ async def console_while_the_link_is_down(op, in_session):
 
 
 async def main():
+    # Made here, in the loop of asyncio.run(): on Python 3.9 (RHEL 9) an Event
+    # made at import time is bound to another loop, and its first wait() fails.
+    global cc_reading
+    cc_reading = asyncio.Event()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(sys.argv[1], sys.argv[2])
     cc_reading.set()
