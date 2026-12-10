@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **yunetas CLI 1.2.0** (`utils/python/tui_yunetas`, on PyPI): `yunetas
+  pull` updates the SDK checkout and the registered projects with
+  `git pull --ff-only --recurse-submodules` and `git submodule update --init
+  --recursive`. It refuses, and changes nothing in, a repository with changes
+  in tracked files, a detached HEAD, a branch with no upstream, or a
+  submodule ahead of its pointer. It builds nothing, and ends with what to run
+  next. At the end of each command, one line on stderr says when the CLI of
+  the SDK checkout or the last release on PyPI is newer than the installed
+  CLI. PyPI is asked at most once a day, and `YUNETAS_NO_VERSION_CHECK=1`
+  turns the notice off.
 - **maplibre-gl 6.22.0.** The `gui/` of the project templates is on
   `^6.22.0`, with gobj-js `^7.33.0` and vite `^8.4.2`. The lockfile of gobj-ui
   is on 6.22.0 (the peer floor stays `^6.18.0`), and `gui_treedb` 1.5.8 raises

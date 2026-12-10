@@ -744,6 +744,7 @@ yunetas list-projects / unregister-project <name>
 yunetas init|build|clean                  # SDK + every registered project
 yunetas init|build|clean <name>...        # only those projects (SDK skipped)
 yunetas init|build|clean --sdk-only       # only the SDK
+yunetas pull [<name>...|--sdk-only]       # git pull --ff-only --recurse-submodules + submodule update; says what to run next
 yunetas sync-binaries [args]              # bundled tool (yunetas.agent_tools.sync_binaries)
 yunetas sync-configs [args]               # auto-match batches/<host>/ to the agent's realm_ids (*list-realms)
 yunetas sync-configs --host <h> [args]    # or target one batches dir explicitly

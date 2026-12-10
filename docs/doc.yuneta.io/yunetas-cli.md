@@ -35,7 +35,7 @@ source yunetas-env.sh
 
 | Area | Commands |
 |------|----------|
-| Build | `init`, `build`, `clean`, `test`, `package` |
+| Build | `pull`, `init`, `build`, `clean`, `test`, `package` |
 | Projects | `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
@@ -45,6 +45,46 @@ source yunetas-env.sh
 `yunetas --help` documents every command and option in full (since CLI 0.18.0).
 bare `yunetas` prints just the list, and `yunetas <command> --help` the detail
 of one.
+
+## Update the sources
+
+```bash
+yunetas pull                  # the SDK and every registered project
+yunetas pull myproject        # only that registered project (SDK skipped)
+yunetas pull --sdk-only       # only the SDK
+```
+
+`pull` updates each repository from its upstream. It runs
+`git pull --ff-only --recurse-submodules`, then
+`git submodule update --init --recursive`. The second step is the one that a
+bare `git pull` leaves undone: the pointers of the submodules move, and their
+trees stay on the old commits. A pull never merges. It refuses a repository,
+and changes nothing in it, in these cases:
+
+- A tracked file has changes, in the repository or in a submodule.
+- HEAD is detached. A node where `build-package` ran is at a tag: run
+  `git checkout main` first.
+- The branch has no upstream.
+- A submodule is ahead of the commit that the repository records. A submodule
+  that is behind is brought forward.
+
+A directory that is not a git checkout is skipped. That is the case of the
+sparse SDK of a node installed from the `.deb` or the `.rpm`, where only the
+registered projects have sources. The command exits with `1` when it refused
+or failed a repository.
+
+`pull` builds nothing. It ends with what to run, in order: `./extrae.sh &&
+./configure-libs.sh` when the external libraries are stale, `yunetas init` when
+`YUNETA_VERSION` changed, then `yunetas build`. An example of its end:
+
+```text
+yunetas: updated: 3 commits, 244080a96..fc5b849de
+myproject: up to date (b7ef6f6d0)
+
+Next:
+    yunetas init    # YUNETA_VERSION moved
+    yunetas build
+```
 
 ## Build
 
@@ -467,8 +507,23 @@ placeholder itself.)
 ## Misc
 
 ```bash
-yunetas version               # installed CLI version
+yunetas version               # installed CLI version; on stderr, the checkout's and PyPI's
 ```
+
+At the end of a command, the CLI says on stderr when a newer `yunetas` exists:
+
+```text
+yunetas 1.2.1 is on PyPI (installed 1.2.0): pipx upgrade yunetas
+```
+
+It compares the installed version with the CLI of the SDK checkout
+(`utils/python/tui_yunetas`) and with the last release on PyPI. It asks PyPI at
+most once a day, with a timeout of 3 s, and keeps the answer in
+`~/.yuneta/cli-version-check.json`. When PyPI does not answer, the notice says
+nothing. The CLI never upgrades itself. Set `YUNETAS_NO_VERSION_CHECK=1` to
+turn the notice off. `yunetas version` prints only the version on stdout. Then
+it asks PyPI and says on stderr what each place has, or why PyPI did not
+answer.
 
 ## See also
 
