@@ -426,7 +426,7 @@ The script does all the work in one run. There is no second step:
 
 - It finds the distro (`apt` or `dnf`) and the architecture.
 - **On RHEL, Rocky and Alma**, it enables **EPEL and CRB** first. Those repos
-  hold mercurial, ninja-build, pipx and the `-devel` and `-static` packages.
+  hold mercurial, ninja-build and the `-devel` and `-static` packages.
   `dnf` cannot install from a repo that it enables in the same transaction.
 - It gets the correct package (`.deb` or `.rpm`) from the most recent
   [GitHub Release](https://github.com/artgins/yunetas/releases) and installs
@@ -1380,7 +1380,7 @@ pipx install kconfiglib
 
 :::{tab-item} RHEL / Rocky / Alma / Fedora
 
-Some packages are in **EPEL**: mercurial, ninja-build, telnet, pipx, fail2ban, gh
+Some packages are in **EPEL**: mercurial, ninja-build, telnet, fail2ban, gh
 and python3-wheel. One package is in **CRB (CodeReady Builder)**:
 liburing-devel. Enable the two repos first. Fedora has neither repo, thus omit
 this step on Fedora:
@@ -1403,13 +1403,18 @@ sudo dnf -y install \
   zlib-devel openssl-devel \
   perl dos2unix tree wget \
   libpq-devel \
-  telnet pipx \
+  telnet \
   patch gettext fail2ban rsync gh \
   pkgconf-pkg-config ca-certificates glibc-devel kernel-headers \
   glibc-static libstdc++-static libxcrypt-static
 
-pipx install kconfiglib
+python3 -m pip install --user pipx
+python3 -m pipx install kconfiglib
 ```
+
+No repo of RHEL 9 or its clones has pipx: EPEL 9 removed it in 2026. So pip
+installs it for your user, in `~/.local`. On Fedora, `sudo dnf -y install pipx`
+installs it from the distro.
 
 (io_uring-required)=
 

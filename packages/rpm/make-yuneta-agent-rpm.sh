@@ -1635,7 +1635,7 @@ PKGS=(
     zlib-devel openssl-devel
     perl dos2unix tree wget
     libpq-devel
-    telnet pipx
+    telnet
     patch gettext fail2ban rsync gh
     pkgconf-pkg-config ca-certificates glibc-devel kernel-headers
     glibc-static libstdc++-static libxcrypt-static
@@ -1670,26 +1670,41 @@ fi
 # as root, but the CLIs must land in the OPERATOR's ~/.local/bin — the staged
 # profile.d/yuneta.sh already puts /home/yuneta/.local/bin on PATH. Install
 # for 'yuneta' when it exists, else for the sudo caller, else for root.
-if command -v pipx >/dev/null 2>&1; then
-    pipx_user="root"
-    if id yuneta >/dev/null 2>&1; then
-        pipx_user="yuneta"
-    elif [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
-        pipx_user="${SUDO_USER}"
+pipx_user="root"
+if id yuneta >/dev/null 2>&1; then
+    pipx_user="yuneta"
+elif [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    pipx_user="${SUDO_USER}"
+fi
+as_pipx_user() {
+    if [ "${pipx_user}" = "root" ]; then
+        bash -lc "$*"
+    else
+        runuser -l "${pipx_user}" -c "$*"
     fi
-    run_pipx() {
-        if [ "${pipx_user}" = "root" ]; then
-            pipx "$@"
-        else
-            runuser -l "${pipx_user}" -c "pipx $*"
-        fi
-    }
-    echo "[i] Installing kconfiglib via pipx (user: ${pipx_user})…"
-    run_pipx install --include-deps kconfiglib || echo "[!] pipx install kconfiglib failed (continuing)"
-    echo "[i] Installing yunetas via pipx (user: ${pipx_user})…"
-    run_pipx install --include-deps yunetas || echo "[!] pipx install yunetas failed (continuing)"
+}
+
+# pipx itself: the package of the distro when a repo has it. EPEL 9 had it
+# (pipx-1.2.1) and dropped it in 2026, so on RHEL 9 and its clones it comes
+# from pip, for that user only (~/.local), and runs as `python3 -m pipx`.
+PIPX=""
+dnf -y install pipx >/dev/null 2>&1 || true
+if as_pipx_user "command -v pipx" >/dev/null 2>&1; then
+    PIPX="pipx"
 else
-    echo "[!] pipx not installed; kconfiglib and yunetas not installed." >&2
+    echo "[i] pipx is in no enabled repo; installing it with pip for ${pipx_user}…"
+    if as_pipx_user "python3 -m pip install --user pipx"; then
+        PIPX="python3 -m pipx"
+    fi
+fi
+
+if [ -n "${PIPX}" ]; then
+    echo "[i] Installing kconfiglib via pipx (user: ${pipx_user})…"
+    as_pipx_user "${PIPX} install --include-deps kconfiglib" || echo "[!] pipx install kconfiglib failed (continuing)"
+    echo "[i] Installing yunetas via pipx (user: ${pipx_user})…"
+    as_pipx_user "${PIPX} install --include-deps yunetas" || echo "[!] pipx install yunetas failed (continuing)"
+else
+    echo "[!] pipx could not be installed (dnf and pip failed); kconfiglib and yunetas not installed." >&2
 fi
 
 if [ "${#MISSING[@]}" -eq 0 ]; then
@@ -2348,7 +2363,18 @@ fi
 # a process nobody owns, which is the bug this unit exists to end.
 #
 # It is a short interruption of the node's web server, at upgrade only.
-if command -v systemctl >/dev/null 2>&1; then
+#
+# A FIRST install has no nginx.conf yet: the package does not carry it (it is
+# the node's), and %posttrans seeds it from nginx.conf.default. So the unit is
+# only enabled here, and %posttrans starts it. Up to 7.34.9 it was started here
+# with no configuration: nginx died, the WARNING below fired, and whether the
+# unit's restart (every 2 s, 5 tries in 10 s) came after %posttrans decided if
+# the node served web.
+if command -v systemctl >/dev/null 2>&1 && [ ! -e /yuneta/bin/nginx/conf/nginx.conf ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable yuneta-webserver.service >/dev/null 2>&1 || true
+    info "yuneta-webserver.service starts at the end of the transaction, when nginx.conf exists"
+elif command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     if ! systemctl is-active --quiet yuneta-webserver.service; then
         # 'quit' is the GRACEFUL shutdown: it waits for the requests in
@@ -2550,6 +2576,7 @@ info() { echo "[posttrans] $*"; }
 warn() { echo "[posttrans] WARNING: $*" >&2; }
 
 _conf="/yuneta/bin/nginx/conf"
+_conf_written=0
 if [ -d "${_conf}" ]; then
     if [ ! -d "${_conf}/conf.d" ]; then
         mkdir -p "${_conf}/conf.d"
@@ -2564,12 +2591,32 @@ if [ -d "${_conf}" ]; then
             install -o yuneta -g yuneta -m 0644 -T \
                 "${_conf}/nginx.conf.pkgsave" "${_conf}/nginx.conf"
             info "restored ${_conf}/nginx.conf from the pre-upgrade copy"
+            _conf_written=1
         elif [ -e "${_conf}/nginx.conf.default" ]; then
             install -o yuneta -g yuneta -m 0644 -T \
                 "${_conf}/nginx.conf.default" "${_conf}/nginx.conf"
             info "seeded ${_conf}/nginx.conf from nginx.conf.default"
+            _conf_written=1
         else
             warn "no ${_conf}/nginx.conf and no default to seed it from"
+        fi
+    fi
+fi
+
+# --- start the web server of a first install ---
+#
+# %post only enabled the unit when there was no nginx.conf (a first install):
+# nginx cannot start without it. Now it exists, so start the unit here. An
+# upgrade does not come this way: %post restarted the unit with the node's
+# configuration, and it is active.
+if [ "${_conf_written}" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+    if ! systemctl is-active --quiet yuneta-webserver.service; then
+        systemctl reset-failed yuneta-webserver.service >/dev/null 2>&1 || true
+        systemctl start yuneta-webserver.service >/dev/null 2>&1 || true
+        if systemctl is-active --quiet yuneta-webserver.service; then
+            info "yuneta-webserver.service started"
+        else
+            warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /yuneta/bin/yuneta-webserver (203/EXEC means SELinux refused the label)"
         fi
     fi
 fi

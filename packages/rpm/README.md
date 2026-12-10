@@ -317,6 +317,12 @@ are in [the README of the `.deb`](../deb/README.md).
   `nginx.conf` (it leaves it alone) → `nginx.conf.pkgsave` (the file of the
   node, which the erase removed) → `nginx.conf.default` (a first install). It
   also creates `conf/conf.d/` if it does not exist.
+- On a first install, `%posttrans` also starts `yuneta-webserver.service`,
+  after it writes `nginx.conf`. `%post` only enables the unit when there is no
+  `nginx.conf`, because nginx cannot start without it. Up to 7.34.9, `%post`
+  started the unit with no configuration. nginx stopped, `%post` printed
+  *"yuneta-webserver.service did NOT start"*, and the node served web only if
+  a restart of the unit (every 2 s, 5 tries in 10 s) came after `%posttrans`.
 
 The restore is in `%posttrans`, not in `%post`. On an upgrade, rpm runs the
 new `%post` before it erases the files of the old package. A short time later

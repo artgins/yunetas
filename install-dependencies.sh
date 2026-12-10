@@ -113,7 +113,7 @@ fi
 if [[ "$FAMILY" == "rhel" ]]; then
     #
     #   Several packages live in EPEL (mercurial, ninja-build, telnet,
-    #   pipx, fail2ban, python3-wheel) and CRB / CodeReady Builder
+    #   fail2ban, python3-wheel) and CRB / CodeReady Builder
     #   (liburing-devel). Enable both before installing.
     #
     #   Fedora ships everything in the main repos and has no CRB, so the
@@ -163,7 +163,7 @@ if [[ "$FAMILY" == "rhel" ]]; then
         zlib-devel openssl-devel
         perl dos2unix tree wget
         libpq-devel
-        telnet pipx
+        telnet
         patch gettext fail2ban rsync
         pkgconf-pkg-config ca-certificates glibc-devel kernel-headers
         glibc-static libstdc++-static libxcrypt-static
@@ -171,15 +171,36 @@ if [[ "$FAMILY" == "rhel" ]]; then
 
     echo "📦 Installing ${#RHEL_PKGS[@]} packages with dnf..."
     $SUDO dnf -y install "${RHEL_PKGS[@]}"
+
+    #
+    #   pipx is installed apart: EPEL 9 had it (pipx-1.2.1) and dropped it in
+    #   2026, and in the list above one missing package stops dnf for all of
+    #   them. The package of the distro when a repo has it (Fedora), else pip,
+    #   for this user only (~/.local).
+    #
+    if ! $SUDO dnf -y install pipx; then
+        echo "📦 pipx is in no enabled repo; installing it with pip for $(id -un)..."
+        python3 -m pip install --user pipx || true
+    fi
+fi
+
+#----------------------------------------#
+#   Common: pipx (a command, or the module that pip installed)
+#----------------------------------------#
+PIPX=""
+if command -v pipx >/dev/null 2>&1; then
+    PIPX="pipx"
+elif python3 -m pipx --version >/dev/null 2>&1; then
+    PIPX="python3 -m pipx"
 fi
 
 #----------------------------------------#
 #   Common: menuconfig backend
 #----------------------------------------#
 echo "📦 Installing kconfiglib (menuconfig) via pipx..."
-if command -v pipx >/dev/null 2>&1; then
-    pipx install kconfiglib || pipx upgrade kconfiglib || true
-    pipx ensurepath || true
+if [[ -n "$PIPX" ]]; then
+    $PIPX install kconfiglib || $PIPX upgrade kconfiglib || true
+    $PIPX ensurepath || true
 else
     echo "⚠️  pipx not on PATH; install kconfiglib manually:" >&2
     echo "    python3 -m pip install --user kconfiglib" >&2
@@ -189,9 +210,9 @@ fi
 #   Common: plain-English check of the docs
 #----------------------------------------#
 echo "📦 Installing myst-plain-lint (docs linter) via pipx..."
-if command -v pipx >/dev/null 2>&1; then
-    pipx install git+https://github.com/artgins/myst-plain-english \
-        || pipx upgrade myst-plain-english || true
+if [[ -n "$PIPX" ]]; then
+    $PIPX install git+https://github.com/artgins/myst-plain-english \
+        || $PIPX upgrade myst-plain-english || true
 else
     echo "⚠️  pipx not on PATH; install myst-plain-lint manually:" >&2
     echo "    pipx install git+https://github.com/artgins/myst-plain-english" >&2
