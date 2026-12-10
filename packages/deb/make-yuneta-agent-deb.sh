@@ -1057,9 +1057,11 @@ EOF
 chmod 0644 "${WORKDIR}/etc/fail2ban/jail.d/yuneta-nginx.conf"
 
 
-# --- SysV init script (adds hard runtime limits before starting) ---
+# --- SysV init script: the same text as the .rpm's and yuno_agent/service/ (a source node installs that copy) ---
 cat > "${WORKDIR}/etc/init.d/yuneta_agent" <<'EOF'
 #!/bin/sh
+# chkconfig: 2345 90 10
+# description: Yuneta Agent service (yunos + selected web server)
 ### BEGIN INIT INFO
 # Provides:          yuneta_agent
 # Required-Start:    $local_fs $remote_fs $network $time $syslog $named
@@ -1105,15 +1107,22 @@ if [ "$UNITS" = "1" ]; then
     export SYSTEMCTL_SKIP_REDIRECT
 fi
 
+# We only use log_daemon_msg / log_end_msg, and define them ourselves.
+# Do NOT source /etc/init.d/functions: on RHEL it references unset vars
+# (e.g. SYSTEMCTL_SKIP_REDIRECT) and, under this script's `set -u`, sourcing
+# it aborts the whole init script with "unbound variable" BEFORE the agent
+# is ever launched — which is exactly why the service "failed" while the
+# binary itself was fine. Debian's /lib/lsb/init-functions is set -u-clean,
+# so use it when present (guarded just in case it pulls in functions).
+log_daemon_msg() { echo "$@"; }
+log_end_msg() { [ "$1" -eq 0 ] && echo "OK" || echo "FAIL ($1)"; }
 if [ -r /lib/lsb/init-functions ]; then
+    set +u
     . /lib/lsb/init-functions
-else
-    log_daemon_msg() { echo "$@"; }
-    log_end_msg() { [ "$1" -eq 0 ] && echo "OK" || echo "FAIL ($1)"; }
+    set -u
 fi
 
 _set_limits() {
-    # Core dumps
     ulimit -c unlimited || true
     # io_uring rings are pinned memory shared per user (see the memlock note in
     # /etc/security/limits.d/99-yuneta-core.conf). pam_limits does not reach
@@ -1384,7 +1393,7 @@ if [ -f "${WORKDIR}/etc/yuneta/authorized_keys" ]; then
     echo "/etc/yuneta/authorized_keys" >> "${WORKDIR}/DEBIAN/conffiles"
 fi
 
-# --- helper scripts (installed under /yuneta/agent/service) ---
+# --- service helpers: the same text as the .rpm's and yuno_agent/service/ (update-rc.d or chkconfig) ---
 cat > "${WORKDIR}/yuneta/agent/service/install-yuneta-service.sh" <<'EOF'
 #!/bin/sh
 #######################################################################
@@ -1447,12 +1456,18 @@ if [ ! -x "/etc/init.d/yuneta_agent" ]; then
     install -m 0755 /yuneta/agent/service/yuneta_agent /etc/init.d/yuneta_agent
 fi
 
-# Enable SysV service and start it
+# Enable the SysV service and start it: update-rc.d and invoke-rc.d on
+# Debian, chkconfig and service on Red Hat
 if [ -x /usr/sbin/update-rc.d ]; then
     /usr/sbin/update-rc.d yuneta_agent defaults >/dev/null 2>&1 || true
+elif command -v chkconfig >/dev/null 2>&1; then
+    chkconfig --add yuneta_agent >/dev/null 2>&1 || true
+    chkconfig yuneta_agent on    >/dev/null 2>&1 || true
 fi
 if command -v invoke-rc.d >/dev/null 2>&1; then
     invoke-rc.d yuneta_agent start || true
+elif command -v service >/dev/null 2>&1; then
+    service yuneta_agent start || true
 else
     /etc/init.d/yuneta_agent start || true
 fi
@@ -1464,7 +1479,8 @@ cat > "${WORKDIR}/yuneta/agent/service/remove-yuneta-service.sh" <<'EOF'
 #!/bin/sh
 #######################################################################
 # Disable the service: the systemd units (both agents: the package goes),
-# and the SysV runlevel symlinks (leave the conffile in place)
+# and the SysV runlevel links (update-rc.d on Debian, chkconfig on Red
+# Hat; the script itself stays)
 #######################################################################
 set -eu
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
@@ -1472,6 +1488,8 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
 fi
 if command -v invoke-rc.d >/dev/null 2>&1; then
     invoke-rc.d yuneta_agent stop || true
+elif command -v service >/dev/null 2>&1; then
+    service yuneta_agent stop || true
 else
     /etc/init.d/yuneta_agent stop || true
 fi
@@ -1481,6 +1499,8 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 if [ -x /usr/sbin/update-rc.d ]; then
     /usr/sbin/update-rc.d -f yuneta_agent remove >/dev/null 2>&1 || true
+elif command -v chkconfig >/dev/null 2>&1; then
+    chkconfig --del yuneta_agent >/dev/null 2>&1 || true
 fi
 exit 0
 EOF

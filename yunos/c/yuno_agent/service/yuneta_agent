@@ -1,4 +1,6 @@
 #!/bin/sh
+# chkconfig: 2345 90 10
+# description: Yuneta Agent service (yunos + selected web server)
 ### BEGIN INIT INFO
 # Provides:          yuneta_agent
 # Required-Start:    $local_fs $remote_fs $network $time $syslog $named
@@ -44,15 +46,22 @@ if [ "$UNITS" = "1" ]; then
     export SYSTEMCTL_SKIP_REDIRECT
 fi
 
+# We only use log_daemon_msg / log_end_msg, and define them ourselves.
+# Do NOT source /etc/init.d/functions: on RHEL it references unset vars
+# (e.g. SYSTEMCTL_SKIP_REDIRECT) and, under this script's `set -u`, sourcing
+# it aborts the whole init script with "unbound variable" BEFORE the agent
+# is ever launched — which is exactly why the service "failed" while the
+# binary itself was fine. Debian's /lib/lsb/init-functions is set -u-clean,
+# so use it when present (guarded just in case it pulls in functions).
+log_daemon_msg() { echo "$@"; }
+log_end_msg() { [ "$1" -eq 0 ] && echo "OK" || echo "FAIL ($1)"; }
 if [ -r /lib/lsb/init-functions ]; then
+    set +u
     . /lib/lsb/init-functions
-else
-    log_daemon_msg() { echo "$@"; }
-    log_end_msg() { [ "$1" -eq 0 ] && echo "OK" || echo "FAIL ($1)"; }
+    set -u
 fi
 
 _set_limits() {
-    # Core dumps
     ulimit -c unlimited || true
     # io_uring rings are pinned memory shared per user (see the memlock note in
     # /etc/security/limits.d/99-yuneta-core.conf). pam_limits does not reach

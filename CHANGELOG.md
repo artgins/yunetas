@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## v7.34.13 (2026-12-10)
+
+A lite release of the packages. No C code changed: the agents and the yunos
+have the code of 7.34.12, with the new version number. The `.deb` and the
+`.rpm` now carry the same SysV script and the same two service helpers, the
+files that a node that builds from source installs from the tree. The
+packaging test `packages/tests/test-yuneta-agent-cert.sh` passed, and the
+script ran in Debian 13 and Rocky 9 containers. No test of the suite changed,
+so the suite did not run. There is no performance study, because no `.c` file
+changed.
+
+### Fixed
+
+- **One SysV script and one pair of service helpers for the `.deb` and the
+  `.rpm`.** A node that builds from source installs
+  `yunos/c/yuno_agent/service/` into `/yuneta/agent/service`, and that copy
+  was the one of the `.deb`. A Red Hat node can build from source since
+  7.34.12 (`yunetas clone-sdk`). On such a node, each build said that
+  `/etc/init.d/yuneta_agent` was not the tree's. The helper that the warning
+  names, `install-yuneta-service.sh`, ran `update-rc.d` and `invoke-rc.d`,
+  which Red Hat does not have, and the build replaced the helpers of the
+  `.rpm` with it. Now the three files are one text in both packagers and in
+  the tree:
+    - The SysV script is the one of the `.rpm`. It also works on Debian. On a
+      Red Hat source node the warning stops at the first build.
+    - The helpers use `update-rc.d` and `invoke-rc.d` on Debian, and
+      `chkconfig` and `service` on Red Hat. The `remove-yuneta-service.sh` of
+      the `.rpm` now also disables `yuneta-webserver`, as the one of the
+      `.deb` did.
+    - The packaging test makes sure that the three copies are the same in
+      both packagers. It runs each helper with the tools of Debian and with
+      those of Red Hat.
+
+  On a Debian node that builds from source, the first build of 7.34.13 gives
+  the warning once, because the script changed. With the units, the script
+  starts nothing, so copy it without a restart:
+  `sudo install -m 0755 /yuneta/agent/service/yuneta_agent /etc/init.d/yuneta_agent`.
+  A Debian node of the package gets the new script with the upgrade.
+
 ## v7.34.12 (2026-12-10)
 
 A lite release of the tools of a source node, with the `yunetas` CLI 1.5.0

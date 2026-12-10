@@ -225,15 +225,19 @@ cloned disk against a fake `/sys`, with `yuneta-node-uuid`. The test also
 makes sure of these points:
 
 - `yunos/c/yuno_agent/service/` (`yuneta_agent`, `install-yuneta-service.sh`,
-  `remove-yuneta-service.sh`) holds the files of the `.deb`. A node that
-  builds from source installs that copy.
+  `remove-yuneta-service.sh`) holds the same three files as the `.deb` and
+  the `.rpm`. A node that builds from source installs that copy, and it can
+  have either package. Up to 7.34.12 the `.rpm` had its own three files.
 - The helper, the postinsts, the `%pre` of the `.rpm`, and the SysV script
   find an agent outside its unit by its `argv[0]`. They find it when its
   executable is replaced, renamed, behind a symlinked `/yuneta`, or
   unreadable. They leave the SysV script alone. For this point, the test runs
-  the `install-yuneta-service.sh` of both packagers in a fake root, with stubs
-  for `systemctl`, `pgrep` and `su`, and a fake `/proc`. The cases are systemd
-  with and without the units, a unit that does not restart, and an old
+  `install-yuneta-service.sh` in a fake root, with stubs for `systemctl`,
+  `pgrep` and `su`, and a fake `/proc`. The cases are systemd with and without
+  the units, a unit that does not restart, and an old
   `/etc/init.d/yuneta_agent`.
+- The two helpers use the SysV tools of the system: `update-rc.d` and
+  `invoke-rc.d` on Debian, `chkconfig` and `service` on Red Hat. The test runs
+  each helper once with each set of tools.
 - The build of the agent gives its warning about the installed scripts
   (`cmake -P`).

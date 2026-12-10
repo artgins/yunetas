@@ -841,7 +841,7 @@ chmod 0644 "${STAGE}/etc/fail2ban/jail.d/yuneta-nginx.conf"
 
 
 
-# --- SysV init script (with chkconfig header for RHEL) ---
+# --- SysV init script: the same text as the .deb's and yuno_agent/service/ (a source node installs that copy) ---
 cat > "${STAGE}/etc/init.d/yuneta_agent" <<'EOF'
 #!/bin/sh
 # chkconfig: 2345 90 10
@@ -1285,7 +1285,7 @@ chmod 0755 "${STAGE}/yuneta/bin/yuneta-webserver"
 
 install -m 0755 "${STAGE}/etc/init.d/yuneta_agent" "${STAGE}/yuneta/agent/service/yuneta_agent"
 
-# --- service helpers (chkconfig-based) ---
+# --- service helpers: the same text as the .deb's and yuno_agent/service/ (update-rc.d or chkconfig) ---
 cat > "${STAGE}/yuneta/agent/service/install-yuneta-service.sh" <<'EOF'
 #!/bin/sh
 #######################################################################
@@ -1348,12 +1348,17 @@ if [ ! -x "/etc/init.d/yuneta_agent" ]; then
     install -m 0755 /yuneta/agent/service/yuneta_agent /etc/init.d/yuneta_agent
 fi
 
-if command -v chkconfig >/dev/null 2>&1; then
+# Enable the SysV service and start it: update-rc.d and invoke-rc.d on
+# Debian, chkconfig and service on Red Hat
+if [ -x /usr/sbin/update-rc.d ]; then
+    /usr/sbin/update-rc.d yuneta_agent defaults >/dev/null 2>&1 || true
+elif command -v chkconfig >/dev/null 2>&1; then
     chkconfig --add yuneta_agent >/dev/null 2>&1 || true
     chkconfig yuneta_agent on    >/dev/null 2>&1 || true
 fi
-
-if command -v service >/dev/null 2>&1; then
+if command -v invoke-rc.d >/dev/null 2>&1; then
+    invoke-rc.d yuneta_agent start || true
+elif command -v service >/dev/null 2>&1; then
     service yuneta_agent start || true
 else
     /etc/init.d/yuneta_agent start || true
@@ -1366,18 +1371,27 @@ cat > "${STAGE}/yuneta/agent/service/remove-yuneta-service.sh" <<'EOF'
 #!/bin/sh
 #######################################################################
 # Disable the service: the systemd units (both agents: the package goes),
-# and the SysV script from chkconfig
+# and the SysV runlevel links (update-rc.d on Debian, chkconfig on Red
+# Hat; the script itself stays)
 #######################################################################
 set -eu
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now yuneta_agent.service yuneta_agent22.service >/dev/null 2>&1 || true
 fi
-if command -v service >/dev/null 2>&1; then
+if command -v invoke-rc.d >/dev/null 2>&1; then
+    invoke-rc.d yuneta_agent stop || true
+elif command -v service >/dev/null 2>&1; then
     service yuneta_agent stop || true
 else
     /etc/init.d/yuneta_agent stop || true
 fi
-if command -v chkconfig >/dev/null 2>&1; then
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now yuneta-core-pattern.service >/dev/null 2>&1 || true
+    systemctl disable --now yuneta-webserver.service >/dev/null 2>&1 || true
+fi
+if [ -x /usr/sbin/update-rc.d ]; then
+    /usr/sbin/update-rc.d -f yuneta_agent remove >/dev/null 2>&1 || true
+elif command -v chkconfig >/dev/null 2>&1; then
     chkconfig --del yuneta_agent >/dev/null 2>&1 || true
 fi
 exit 0

@@ -103,10 +103,14 @@ target_link_libraries(${PROJECT_NAME}
 #   the .deb/.rpm reads it to seed /etc/init.d/yuneta_agent -- so a build on a
 #   source node OVERWRITES what the package put there. The packagers are the
 #   authority for that script (the heredocs in packages/{deb,rpm}/
-#   make-yuneta-agent-*.sh); the copy here must stay identical to the .deb one,
-#   which is the only flavour a source node can be, and so must the two
-#   helpers beside it, install- and remove-yuneta-service.sh
-#   (packages/tests/test-yuneta-agent-cert.sh checks all three). When they drifted,
+#   make-yuneta-agent-*.sh), which write one text for the .deb and the .rpm:
+#   a source node can have either package. The copy here must stay identical
+#   to it, and so must the two helpers beside it, install- and
+#   remove-yuneta-service.sh (packages/tests/test-yuneta-agent-cert.sh checks
+#   all three in both packagers). Up to 7.34.12 the .rpm had its own three, so
+#   every build on a Red Hat source node said its /etc/init.d/yuneta_agent was
+#   not this tree's, and the helper it pointed to ran update-rc.d and
+#   invoke-rc.d, which Red Hat does not have. When they drifted,
 #   the copy here still started /yuneta/bin/nginx/sbin/nginx by hand: a second
 #   web server, of the wrong kind on a node serving with openresty, racing the
 #   yuneta-webserver unit for ports 80 and 443; up to 7.30.15 it drove no

@@ -1190,6 +1190,22 @@ agents that ran outside, failed to restart a unit that does not exist, and
 left them stopped with exit 0. Now, when a restart fails, the helper says so
 and exits 1, and it leaves `yuneta_agent22` as it is.
 
+Since 7.34.13 the `.deb` and the `.rpm` carry the same SysV script and the
+same two helpers. The helpers use `update-rc.d` and `invoke-rc.d` on Debian,
+and `chkconfig` and `service` on Red Hat. Up to 7.34.12 the `.rpm` had its
+own script, so each build on a Red Hat node that builds from source gave this
+warning, and the helper that it named needed the Debian tools. The common
+script is the one of the `.rpm`, so on such a node the warning stops at the
+first build of 7.34.13.
+
+On a Debian node that builds from source, the first build of 7.34.13 gives
+the warning once, because the script changed. With the units, the script
+starts nothing, so you can copy it without a restart of the agents:
+
+```bash
+sudo install -m 0755 /yuneta/agent/service/yuneta_agent /etc/init.d/yuneta_agent
+```
+
 A client that trusted the old certificate to reach a node's port 1993 needs
 the node's new one -- it is public, copy it (a node whose agent serves a
 certificate of a public CA on 1993, set in its json, is not concerned):

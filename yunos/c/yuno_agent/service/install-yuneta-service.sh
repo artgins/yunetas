@@ -59,12 +59,18 @@ if [ ! -x "/etc/init.d/yuneta_agent" ]; then
     install -m 0755 /yuneta/agent/service/yuneta_agent /etc/init.d/yuneta_agent
 fi
 
-# Enable SysV service and start it
+# Enable the SysV service and start it: update-rc.d and invoke-rc.d on
+# Debian, chkconfig and service on Red Hat
 if [ -x /usr/sbin/update-rc.d ]; then
     /usr/sbin/update-rc.d yuneta_agent defaults >/dev/null 2>&1 || true
+elif command -v chkconfig >/dev/null 2>&1; then
+    chkconfig --add yuneta_agent >/dev/null 2>&1 || true
+    chkconfig yuneta_agent on    >/dev/null 2>&1 || true
 fi
 if command -v invoke-rc.d >/dev/null 2>&1; then
     invoke-rc.d yuneta_agent start || true
+elif command -v service >/dev/null 2>&1; then
+    service yuneta_agent start || true
 else
     /etc/init.d/yuneta_agent start || true
 fi

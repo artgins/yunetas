@@ -371,29 +371,46 @@ check "install-yuneta-agent-cert.sh: its drop-in runs after the node uuid's" \
 #
 #   A node that builds from source installs the agent's service/ (its
 #   CMakeLists.txt), and the postinst seeds /etc/init.d/yuneta_agent from
-#   there: it is the .deb's SysV script, which runs the node uuid, then the
-#   pair, before it starts the agents outside systemd
+#   there. A source node can have either package (up to 7.34.12 the .rpm
+#   had its own script and helpers, and every build of a Red Hat source node
+#   said its /etc/init.d/yuneta_agent was not the tree's), so the SysV
+#   script and the two helpers beside it are one text in both packagers
 #
-deb_sysv="$(sed -n '/^cat > "${WORKDIR}\/etc\/init.d\/yuneta_agent" <<'"'"'EOF'"'"'$/,/^EOF$/p' \
-    "${HERE}/../deb/make-yuneta-agent-deb.sh" | sed '1d;$d')"
-check "the .deb's SysV script: found" "$( [ -n "$deb_sysv" ] && echo found)" "found"
-check "yuno_agent/service/yuneta_agent: the .deb's SysV script" "$(
-    if [ "$deb_sysv" = "$(cat "${HERE}/../../yunos/c/yuno_agent/service/yuneta_agent")" ]; then
-        echo same
+packaged_file() {    # packager stage-variable path
+    awk -v start="cat > \"\${$2}/$3\" <<'EOF'" '
+        $0 == start {
+            inside = 1
+            next
+        }
+        inside && $0 == "EOF" {
+            exit
+        }
+        inside {
+            print
+        }
+    ' "$1"
+}
+for n in yuneta_agent install-yuneta-service.sh remove-yuneta-service.sh; do
+    if [ "$n" = "yuneta_agent" ]; then
+        path="etc/init.d/yuneta_agent"
     else
-        echo different
-    fi)" "same"
-#   ... and the two helpers beside it, which install and remove the service
-for n in install-yuneta-service.sh remove-yuneta-service.sh; do
-    deb_helper="$(sed -n '/^cat > "${WORKDIR}\/yuneta\/agent\/service\/'"$n"'" <<'"'"'EOF'"'"'$/,/^EOF$/p' \
-        "${HERE}/../deb/make-yuneta-agent-deb.sh" | sed '1d;$d')"
-    check "the .deb's $n: found" "$( [ -n "$deb_helper" ] && echo found)" "found"
-    check "yuno_agent/service/$n: the .deb's" "$(
-        if [ "$deb_helper" = "$(cat "${HERE}/../../yunos/c/yuno_agent/service/$n")" ]; then
-            echo same
+        path="yuneta/agent/service/$n"
+    fi
+    tree_text="$(cat "${HERE}/../../yunos/c/yuno_agent/service/$n")"
+    for pk in deb rpm; do
+        if [ "$pk" = "deb" ]; then
+            packaged="$(packaged_file "${HERE}/../deb/make-yuneta-agent-deb.sh" WORKDIR "$path")"
         else
-            echo different
-        fi)" "same"
+            packaged="$(packaged_file "${HERE}/../rpm/make-yuneta-agent-rpm.sh" STAGE "$path")"
+        fi
+        check "the .$pk's $n: found" "$( [ -n "$packaged" ] && echo found)" "found"
+        check "yuno_agent/service/$n: the .$pk's" "$(
+            if [ "$packaged" = "$tree_text" ]; then
+                echo same
+            else
+                echo different
+            fi)" "same"
+    done
 done
 for f in "${HERE}/../deb/make-yuneta-agent-deb.sh" "${HERE}/../rpm/make-yuneta-agent-rpm.sh"; do
     check "$(basename "$f"): the SysV start runs the node uuid, then the pair" "$(
@@ -454,6 +471,16 @@ for stub in su runuser invoke-rc.d service chkconfig; do
 done
 printf '#!/bin/sh\nexit 0\n' > "${STUBS}/sleep"
 chmod 0755 "$STUBS"/*
+#   The SysV tools of Red Hat: chkconfig and service, no invoke-rc.d, and a
+#   PATH without the system's sbin (where Debian keeps invoke-rc.d)
+STUBS_RHEL="${WORK}/stubs-rhel"
+mkdir -p "$STUBS_RHEL"
+cp "$STUBS"/* "$STUBS_RHEL"/
+rm -f "${STUBS_RHEL}/invoke-rc.d"
+RHEL_PATH="${STUBS_RHEL}:/usr/bin:/bin"
+check "the Red Hat tools: no invoke-rc.d on their PATH" \
+    "$(env PATH="$RHEL_PATH" sh -c 'command -v invoke-rc.d' || echo none)" "none"
+SYSV_TOOLS=deb
 #   A node without diffutils (a minimal RHEL): cmp is not found
 NOCMP="${WORK}/nocmp"
 mkdir -p "$NOCMP"
@@ -465,8 +492,10 @@ service_root() {    # 1: a systemd that runs, 0: none
     mkdir -p "${SROOT}/yuneta/agent/service" "${SROOT}/etc/init.d" "${SROOT}/usr/sbin" \
         "${SROOT}/pgrep" "${SROOT}/proc"
     cp "${SERVICE_DIR}/yuneta_agent" "${SROOT}/yuneta/agent/service/yuneta_agent"
-    cp "${STUBS}/su" "${SROOT}/usr/sbin/update-rc.d"
-    sed -i 's/"su /"update-rc.d /' "${SROOT}/usr/sbin/update-rc.d"
+    if [ "$SYSV_TOOLS" = "deb" ]; then
+        cp "${STUBS}/su" "${SROOT}/usr/sbin/update-rc.d"
+        sed -i 's/"su /"update-rc.d /' "${SROOT}/usr/sbin/update-rc.d"
+    fi
     if [ "$1" = "1" ]; then
         mkdir -p "${SROOT}/run/systemd/system"
     fi
@@ -507,8 +536,16 @@ agent_exe() {    # form name
 run_helper() {    # helper; FAIL_RESTART: the units whose restart fails
     sed "s#\([ \"'(=]\)/\(run\|usr\|lib\|etc\|yuneta\|proc\)/#\1${SROOT}/\2/#g" "$1" > "${WORK}/helper.sh"
     : > "$SLOG"
-    env PATH="${EXTRA_PATH:+${EXTRA_PATH}:}${STUBS}:${PATH}" SLOG="$SLOG" SROOT="$SROOT" \
+    if [ "$SYSV_TOOLS" = "rpm" ]; then
+        _path="$RHEL_PATH"
+    else
+        _path="${STUBS}:${PATH}"
+    fi
+    env PATH="${EXTRA_PATH:+${EXTRA_PATH}:}${_path}" SLOG="$SLOG" SROOT="$SROOT" \
         FAIL_RESTART="${FAIL_RESTART:-}" sh "${WORK}/helper.sh" > "${WORK}/helper.out" 2>&1
+}
+sysv_tools_used() {
+    grep -E '^(update-rc.d|chkconfig|invoke-rc.d|service) ' "$SLOG" | paste -sd'|' -
 }
 stops() {
     grep -c -- '--stop' "$SLOG"
@@ -520,29 +557,14 @@ sysv_starts() {
     grep -cE '^(invoke-rc.d|service) yuneta_agent start$' "$SLOG"
 }
 
-rpm_helper="${WORK}/rpm-install-yuneta-service.sh"
-sed -n '/^cat > "${STAGE}\/yuneta\/agent\/service\/install-yuneta-service.sh" <<'"'"'EOF'"'"'$/,/^EOF$/p' \
-    "${HERE}/../rpm/make-yuneta-agent-rpm.sh" | sed '1d;$d' > "$rpm_helper"
-check "the .rpm's install-yuneta-service.sh: found" "$( [ -s "$rpm_helper" ] && echo found)" "found"
-deb_helper="${WORK}/deb-install-yuneta-service.sh"
-sed -n '/^cat > "${WORKDIR}\/yuneta\/agent\/service\/install-yuneta-service.sh" <<'"'"'EOF'"'"'$/,/^EOF$/p' \
-    "${HERE}/../deb/make-yuneta-agent-deb.sh" | sed '1d;$d' > "$deb_helper"
-check "install-yuneta-service.sh: the .rpm's is the .deb's up to the SysV enable" "$(
-    if [ "$(sed '/^# Enable SysV/,$d' "$deb_helper")" = "$(sed '/^if command -v chkconfig/,$d' "$rpm_helper")" ]; then
-        echo same
+#   One helper, run with the SysV tools of Debian and with those of Red Hat
+helper="${SERVICE_DIR}/install-yuneta-service.sh"
+for SYSV_TOOLS in deb rpm; do
+    if [ "$SYSV_TOOLS" = "deb" ]; then
+        flavour="Debian"
     else
-        echo different
-    fi)" "same"
-
-for helper in "${SERVICE_DIR}/install-yuneta-service.sh" "$rpm_helper"; do
-    case "$helper" in
-        "$rpm_helper")
-            flavour=".rpm"
-            ;;
-        *)
-            flavour=".deb"
-            ;;
-    esac
+        flavour="Red Hat"
+    fi
 
     #   A node that builds from source, systemd and no units, the agents
     #   started by hand: none of them stopped, the SysV start (up to 7.30.16
@@ -637,6 +659,13 @@ for helper in "${SERVICE_DIR}/install-yuneta-service.sh" "$rpm_helper"; do
         cmp -s "${SROOT}/etc/init.d/yuneta_agent" "${SERVICE_DIR}/yuneta_agent" && echo installed)" "installed"
     check "$flavour service, no SysV script: nothing kept" \
         "$(ls "${SROOT}/etc/init.d/" | grep -c '\.bak$')" "0"
+    if [ "$SYSV_TOOLS" = "deb" ]; then
+        expected="update-rc.d yuneta_agent defaults|invoke-rc.d yuneta_agent start"
+    else
+        expected="chkconfig --add yuneta_agent|chkconfig yuneta_agent on|service yuneta_agent start"
+    fi
+    check "$flavour service, no SysV script: enabled and started with its tools" \
+        "$(sysv_tools_used)" "$expected"
 
     #   The units, and an old SysV script (`service yuneta_agent` runs it):
     #   replaced too
@@ -660,6 +689,30 @@ for helper in "${SERVICE_DIR}/install-yuneta-service.sh" "$rpm_helper"; do
     check "$flavour service, no cmp, an old SysV script: replaced" "$(
         cmp -s "${SROOT}/etc/init.d/yuneta_agent" "${SERVICE_DIR}/yuneta_agent" && echo replaced)" "replaced"
 done
+
+#
+#   remove-yuneta-service.sh, no systemd: the SysV stop, then the runlevel
+#   links out, with the tools of each family; the script itself stays
+#
+for SYSV_TOOLS in deb rpm; do
+    if [ "$SYSV_TOOLS" = "deb" ]; then
+        flavour="Debian"
+        expected="invoke-rc.d yuneta_agent stop|update-rc.d -f yuneta_agent remove"
+    else
+        flavour="Red Hat"
+        expected="service yuneta_agent stop|chkconfig --del yuneta_agent"
+    fi
+    service_root 0
+    cp "${SERVICE_DIR}/yuneta_agent" "${SROOT}/etc/init.d/yuneta_agent"
+    run_helper "${SERVICE_DIR}/remove-yuneta-service.sh"
+    rc=$?
+    check "$flavour service removed: 0" "$rc" "0"
+    check "$flavour service removed: stopped and its links out with its tools" \
+        "$(sysv_tools_used)" "$expected"
+    check "$flavour service removed: the SysV script stays" \
+        "$( [ -x "${SROOT}/etc/init.d/yuneta_agent" ] && echo stays)" "stays"
+done
+SYSV_TOOLS=deb
 
 #
 #   The packages' own scripts find an agent by its argv[0] too: the
