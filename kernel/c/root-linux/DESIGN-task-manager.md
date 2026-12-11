@@ -445,7 +445,11 @@ parameter with the name of a column of the yuno record (`id`, `date`, ...)
 selects no yuno. `task_id` is never `id`.
 
 Each command has its own permission (`SDF_AUTHZ_X`), so an installation can
-let an operator answer questions and not start tasks.
+let an operator answer questions and not start tasks. The yuno asks these
+permissions when it sets `enable_command_authz`, and the permission of a
+subscription to `EV_TASK_CHANGED` (`EVF_AUTHZ_SUBSCRIBE`) when it sets
+`enable_subscription_authz`. `add-task-kind` from outside the yuno always asks
+its permission, fail-closed: a kind names the code that the manager runs.
 
 ## 12. Failures, lifecycle and attributes
 
@@ -550,3 +554,7 @@ Phase 1 settled these details while it was built:
   (§11).
 - Until phase 2, a task that was alive when the manager paused does not run
   again, and its record keeps its state.
+- After a security review: `add-task-kind` from outside the yuno always asks
+  its permission, `EV_TASK_CHANGED` is `EVF_AUTHZ_SUBSCRIBE`, and a
+  `build_jobs` that answers `STOP_TASK()` is refused, not read as a list
+  (§11).

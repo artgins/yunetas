@@ -8,7 +8,9 @@
  *
  *      A) Kinds and a list of jobs: add-task-kind refuses a kind that
  *         exists and a worker gclass that is not registered, and adds a
- *         good one; create-task refuses an unknown kind. A task of three
+ *         good one, and from outside the yuno it always asks its
+ *         permission. create-task refuses an unknown kind, and a kind whose
+ *         build_jobs answers STOP_TASK() (no list, no crash). A task of three
  *         steps: answered inside the action, skipped, answered later. Its
  *         methods get the task, idx_job and their job; its worker gets
  *         task_id and task_group. It ends done, with done/skipped/done.
@@ -298,6 +300,16 @@ PRIVATE json_t *build_jobs(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
 
     KW_DECREF(kw)
     return jobs;
+}
+
+/***************************************************************************
+ *  The build_jobs of a kind that names a method of a job by mistake: it
+ *  answers STOP_TASK(), which is no list
+ ***************************************************************************/
+PRIVATE json_t *stop_build(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    KW_DECREF(kw)
+    STOP_TASK()
 }
 
 /***************************************************************************
@@ -686,9 +698,17 @@ PRIVATE void start_case_a(hgobj gobj)
         fail(gobj, "list-task-kinds", "", "added and steps, not bad");
     }
     JSON_DECREF(kinds)
+    cmd_refused(gobj, "add-task-kind", json_pack("{s:s, s:s, s:s, s:s, s:s}",
+        "task_kind", "outside", "gobj_jobs", "test_tasks",
+        "build_jobs", "build_jobs", "worker_gclass", "C_TEST_TASK_WORKER",
+        "__username__", "someone@example.com"
+    ), "no permission to 'add-task-kind'");
     cmd_refused(gobj, "create-task", json_pack("{s:s, s:{s:s}}",
         "task_kind", "nope", "task_params", "name", "x"
     ), "unknown task_kind");
+    cmd_refused(gobj, "create-task", json_pack("{s:s, s:{s:s}}",
+        "task_kind", "bad_build", "task_params", "name", "x"
+    ), "did not return a list of jobs");
 
     create_task(gobj, "steps", "a", NULL, "");
 }
@@ -1296,6 +1316,7 @@ PRIVATE const GMETHODS gmt = {
  *---------------------------------------------*/
 PRIVATE LMETHOD lmt[] = {
     {"build_jobs",      build_jobs,     0},
+    {"stop_build",      stop_build,     0},
     {"run_step",        run_step,       0},
     {"step_result",     step_result,    0},
     {"answer_result",   answer_result,  0},

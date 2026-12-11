@@ -439,9 +439,23 @@ gobj_subscribe_event(
 | `tasks_running`, `tasks_waiting`, `tasks_ended` | `integer` | Stats: the tasks running or stopping, the tasks that wait, and the ended tasks in memory. |
 
 Trace levels: `tasks` (each change of a record) and `tasks2` (with the whole
-record). Each command has its own permission (`SDF_AUTHZ_X`). Every parameter
-that names something of a task starts with `task_`, because `command-yuno`
-takes its whole `kw` as the filter that selects the yuno. `tests/c/c_task_manager`.
+record). Every parameter that names something of a task starts with `task_`,
+because `command-yuno` takes its whole `kw` as the filter that selects the
+yuno. `tests/c/c_task_manager`.
+
+### Permissions
+
+Each command has its own permission (`SDF_AUTHZ_X`). The yuno asks it only
+when it sets `enable_command_authz`. A subscription to `EV_TASK_CHANGED` asks
+its permission only when the yuno sets `enable_subscription_authz`. Set both
+in a yuno whose tasks act on other machines. Without them, every client that
+the entry gate lets in can make, stop and answer tasks, and see every record.
+
+`add-task-kind` from outside the yuno always asks the permission
+`add-task-kind`, whatever `enable_command_authz` says. A yuno with no `C_AUTHZ`
+refuses it. A kind names the service, the method and the gclass that the
+manager runs, so only the configuration and the code of the yuno add one
+freely.
 
 ---
 

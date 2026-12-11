@@ -18,7 +18,11 @@
   `list-task-kinds`. This is phase 1 of
   `kernel/c/root-linux/DESIGN-task-manager.md`: the records live in memory.
   The store on disk and the resume after a restart are phase 2. Every yuno
-  registers the gclass. `tests/c/c_task_manager`.
+  registers the gclass. The commands ask their permissions when the yuno sets
+  `enable_command_authz`, and a subscription to `EV_TASK_CHANGED` when it sets
+  `enable_subscription_authz`. `add-task-kind` from outside the yuno always
+  asks its permission, because a kind names the code that runs.
+  `tests/c/c_task_manager`.
 
 ### Changed
 

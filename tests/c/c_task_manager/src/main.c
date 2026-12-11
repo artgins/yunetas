@@ -75,6 +75,7 @@ PRIVATE char variable_config[]= "\
                     'solo_turn': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'fail': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'slow': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
+                    'bad_build': {'gobj_jobs': 'test_tasks', 'build_jobs': 'stop_build', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'unique': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER', 'unique_by': ['node']}\n\
                 }                                                   \n\
             }                                                       \n\
@@ -139,9 +140,11 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
+            "msg", "service NOT FOUND",         // add-task-kind from outside: no C_AUTHZ, refused
+            "msg", "No gclass authz found",
             "msg", "case A ok",
             "msg", "case B ok",
             "msg", "case C ok",

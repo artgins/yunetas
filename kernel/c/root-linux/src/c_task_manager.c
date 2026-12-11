@@ -81,6 +81,14 @@
  *  record>}, whose `seq` grows. A subscriber takes only some tasks with a
  *  __filter__ on the record: {"task": {"task_group": "update-all"}}.
  *
+ *  Permissions
+ *  -----------
+ *  Each command is SDF_AUTHZ_X: its permission is asked when the yuno sets
+ *  `enable_command_authz`. EV_TASK_CHANGED is EVF_AUTHZ_SUBSCRIBE: asked when
+ *  the yuno sets `enable_subscription_authz`. `add-task-kind` from outside
+ *  the yuno ALWAYS asks its permission (fail-closed): a kind names the
+ *  service, the method and the gclass that the manager runs.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -290,6 +298,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
  *---------------------------------------------*/
 PRIVATE sdata_desc_t authz_table[] = {
 /*-AUTHZ-- type---------name----------------flag----alias---items---description--*/
+SDATAAUTHZ (DTP_SCHEMA, "add-task-kind",    0,      0,      0,      "Permission to add a task kind from outside the yuno: it picks the service, the method and the gclass that run. Always asked, whatever enable_command_authz says"),
 SDATA_END()
 };
 
@@ -996,6 +1005,26 @@ PRIVATE json_t *cmd_answer_task(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_add_task_kind(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  A kind names the code that runs: from outside the yuno (the entry gate
+     *  set __username__) it always asks its permission, fail-closed. The
+     *  configuration and the yuno's own code add kinds with no question.
+     */
+    const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+    if(!empty_string(username) && src != gobj &&
+            !gobj_user_has_authz(gobj, "add-task-kind", kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: no permission to 'add-task-kind' in service '%s'",
+                gobj_yuno_role_plus_name(), gobj_name(gobj)
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     const char *task_kind = kw_get_str(gobj, kw, "task_kind", "", 0);
     if(empty_string(task_kind)) {
@@ -1874,6 +1903,9 @@ PRIVATE json_t *build_record(
         ),
         gobj
     );
+    if(jobs == (json_t *)(intptr_t)-1) {
+        jobs = NULL;    // a method that answers STOP_TASK(): not a build_jobs
+    }
     json_t *refusal = check_jobs(jobs);
     if(refusal) {
         *comment = json_sprintf("task kind '%s': %s", task_kind, json_string_value(refusal));
@@ -2421,7 +2453,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *      Events
      *------------------------*/
     event_type_t event_types[] = {
-        {EV_TASK_CHANGED,           EVF_OUTPUT_EVENT|EVF_PUBLIC_EVENT|EVF_NO_WARN_SUBS},
+        {EV_TASK_CHANGED,           EVF_OUTPUT_EVENT|EVF_PUBLIC_EVENT|EVF_NO_WARN_SUBS|EVF_AUTHZ_SUBSCRIBE},
 
         {EV_END_TASK,               0},
         {EV_WAIT_OVER,              0},
