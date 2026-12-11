@@ -2,7 +2,9 @@
 
 Status: **APPROVED**, version 2 (2026-12-11). Version 2 takes the review of the
 first consumer, a deploy center application (§15). The decisions of §14 were
-taken on 2026-12-11. Phase 1 (§13) is in progress.
+taken on 2026-12-11. Phase 1 (§13) is built: `src/c_task_manager.c` and
+`tests/c/c_task_manager`. §16 lists what phase 1 changed in this text. Phase 2
+is next.
 
 ## Summary
 
@@ -145,7 +147,7 @@ A job has these keys:
 | Key | What it is |
 |---|---|
 | `action` | The local method of `gobj_jobs` that starts the job. It asks the worker for something. |
-| `result` | The local method of `gobj_jobs` that reads the result. It returns `CONTINUE_TASK()` or `STOP_TASK()`. For a question job it is optional. |
+| `result` | The local method of `gobj_jobs` that reads the result. It returns `CONTINUE_TASK()` or `STOP_TASK()`. Optional: without it, a result below 0 of the worker stops the task. |
 | `exec_timeout` | The time of the job in milliseconds. 0 is no limit. A question job has no limit always. |
 | `turn` | Optional. The name of a shared resource. The job runs only when no other job of the yuno holds that turn (§6). |
 | `after_group` | Optional. The job runs only when the other tasks of its group ended (§7). |
@@ -154,12 +156,12 @@ A job has these keys:
 
 The methods of a kind get the task as `src` and a `kw` that they own:
 
-- `action`: `{task_id, task_kind, task_params, idx_job, job}`.
+- `action`: `{task_id, task_kind, task_group, task_params, idx_job, job}`.
 - `result`: the same keys, and what the worker published: `{result, skipped,
   why, detail, data}`.
 
-`idx_job` is the index in the list of the record, and `job` is the job as
-`build_jobs` made it. So a method does not look for its job, and the resume
+`idx_job` is the index in the list of the record, and `job` is a copy of the
+job as `build_jobs` made it. So a method does not look for its job, and the resume
 (§9) does not change what a method sees. The worker of the task is the bottom
 gobj of the `C_TASK`:
 
@@ -176,9 +178,11 @@ PRIVATE json_t *launch_step(hgobj gobj, const char *lmethod, json_t *kw, hgobj s
 
 The worker of a kind is a gclass with a small contract:
 
-1. The manager creates it as a child of the manager, with no subscriber, and
-   with `task_id`, `task_kind` and `task_params` in its `kw`. The `C_TASK`
-   subscribes to it.
+1. The manager creates it as a plain child of the manager, with no
+   subscriber. So its gclass uses the SERVICE subscription model: it
+   subscribes nobody, and the `C_TASK` subscribes to it. The manager writes
+   `task_id`, `task_kind`, `task_group` and `task_params` in the attrs with
+   those names that the gclass declares.
 2. It publishes `EV_ON_MESSAGE {result, skipped, why, detail, data}` when a job
    ends. `skipped` is true when the step was done already or does not apply.
    `why` is a short key, and `detail` is free text.
@@ -202,17 +206,18 @@ task: the manager writes it to disk (§9) and publishes it (§10).
 | `task_kind` | The kind. |
 | `task_group` | Optional. The name of the group of tasks that `create-tasks` made together. |
 | `task_params` | The parameters of the task. |
-| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it. A job of the manager has `"manager": true`, so a client does not count it as a step. |
+| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it: `{"manager": true, "wait": "group"}` and `{"manager": true, "wait": "turn", "turn": "builder"}`. A client does not count a job with `"manager": true` as a step. |
 | `idx_job` | The job that runs, from 0. |
 | `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
 | `why` | A short key: why the task ended, or what it waits for. |
 | `detail` | Free text, for example the error of a step. |
 | `results` | One entry for each job that ran (below). |
 | `question` | The question that waits for an answer, or `null`. |
-| `answers` | The answers that the task got, with who answered and when. |
+| `answers` | The answers that the task got: `{idx_job, answer, answered_by, answered_at}`. |
 | `turns_held` | The turns that the task holds now (§6). |
 | `input_data`, `output_data` | The data of the jobs, as in `C_TASK`. |
-| `created_by`, `created_at`, `started_at`, `ended_at` | Who started it, and when. |
+| `created_by`, `created_at`, `started_at`, `ended_at` | Who started it, and when, in seconds since the epoch. |
+| `tm` | The time of the change, in seconds since the epoch: the time key of the store (§9). |
 | `seq` | A number that grows on each change of the record. |
 
 An entry of `results` is `{idx_job, result, why, detail, data, started_at,
@@ -239,25 +244,28 @@ An example of a record while the task waits for a person:
     "question": {"text": "confirm install", "node": "n1", "options": ["yes", "no"]},
     "turns_held": [],
     "created_by": "operator@example.com",
-    "created_at": "2026-12-11T20:15:30+0100",
+    "created_at": 1797016530,
     "seq": 9
 }
 ```
 
 ## 5. How a task runs: the manager wraps the methods
 
-The manager is the `gobj_jobs` of every `C_TASK` that it creates. The jobs
-that it gives to the `C_TASK` call two methods of the manager, and keep the
-methods of the kind as data:
+The manager is the `gobj_jobs` of every `C_TASK` that it creates, and the
+`C_TASK` has the `task_id` as its name. The jobs that it gives to the `C_TASK`
+call methods of the manager only. The methods of the kind stay in the record:
 
 ```json
-{"exec_action": "task_action", "exec_result": "task_result",
- "action": "launch_step", "result": "step_result", "step": "build", "exec_timeout": 3600000}
+{"exec_action": "task_action", "exec_result": "task_result", "exec_timeout": 3600000}
 ```
 
+The other methods of the manager are `task_question` (§8), `task_take_turn`
+(§6) and `task_wait_group` (§7). Every job has `task_result` as its result.
+
 1. `C_TASK` calls `task_action` of the manager.
-2. `task_action` finds the job with `idx_job`, writes `state` and `idx_job` to
-   the record, saves the record, and publishes it.
+2. `task_action` finds the job of the record with the `idx_job` of the
+   `C_TASK`, writes `state` and `idx_job` to the record, saves the record, and
+   publishes it.
 3. `task_action` calls the `action` of the kind with `gobj_local_method()`,
    with the `kw` of §3, and returns what it returns.
 4. The worker publishes `EV_ON_MESSAGE`, and `C_TASK` calls `task_result`.
@@ -284,14 +292,14 @@ manager gets the list from `build_jobs`, it puts a job of its own before each
 job with a `turn`:
 
 ```json
-{"exec_action": "take_turn", "exec_result": "turn_taken", "turn": "builder",
- "exec_timeout": 0, "manager": true}
+{"manager": true, "wait": "turn", "turn": "builder"}
 ```
 
-`take_turn` takes the turn, or puts the task in the queue of the turn with
-`state` `waiting_turn`. When the turn is free, the manager gives the result
-to the task: it sends `EV_ON_MESSAGE {result: 0}` to the `C_TASK`, which it
-owns. The turn goes back when the job with the turn ends, or when the task
+The `C_TASK` runs it with `task_take_turn`, and no time limit. It takes the
+turn, or puts the task in the queue of the turn with `state` `waiting_turn`,
+and `detail` names the turn and its holder. When the turn is the task's, the
+manager posts `EV_WAIT_OVER` to itself, and in that action it sends
+`EV_ON_MESSAGE {result: 0}` to the `C_TASK`, which it owns. The turn goes back when the job with the turn ends, or when the task
 ends. The record shows the wait as a job, so a client sees what the task
 waits for.
 
@@ -313,9 +321,10 @@ other task of its group ended, or waits in an `after_group` job too. Among the
 tasks that wait so, the first to arrive runs. The next one waits until the
 task of the first one ends, because that task does not wait any more.
 
-While the job waits, `state` is `waiting_group`, and `why` names the task that
-it waits for and the state of that task. A task of the group that waits for a
-person keeps the job waiting, with no limit, and `why` says so.
+While the job waits, `state` is `waiting_group`, `why` is `group`, and
+`detail` names the task that it waits for and the state of that task
+(`20261211T201530-0004 waiting_answer`). A task of the group that waits for a
+person keeps the job waiting, with no limit, and `detail` says so.
 
 A group is created at once, with `create-tasks` (§11). The manager makes every
 record of the list before it starts any task. Without this, a task created
@@ -393,8 +402,9 @@ with the higher `seq`.
 
 A client follows the tasks in two steps:
 
-1. It subscribes to `EV_TASK_CHANGED`. A `__filter__` takes only some tasks,
-   for example `{"task_group": "update-all"}`.
+1. It subscribes to `EV_TASK_CHANGED`. A `__filter__` takes only some tasks.
+   It matches the published `kw`, so it names the record:
+   `{"task": {"task_group": "update-all"}}`.
 2. It sends `list-tasks`, and keeps, for each task, the record with the
    higher `seq` (from the answer or from an event).
 
@@ -408,9 +418,9 @@ because the answer between yunos goes back by the name of a service.
 |---|---|---|
 | `create-task` | `task_kind`, `task_params` (json), `task_group` | Makes and starts a task. It answers with the record. |
 | `create-tasks` | `task_group`, `task_list` (json: `[{task_kind, task_params}]`) | Makes a group at once: every record first, then it starts every task. If one task is refused, it makes none. |
-| `list-tasks` | `task_kind`, `task_group`, `task_state`, `ended_since` | The live tasks, and the tasks that ended after `ended_since` (default: the attr `list_ended_days`). |
+| `list-tasks` | `task_kind`, `task_group`, `task_state`, `ended_days` | The live tasks, and the tasks that ended in the last `ended_days` days (default: the attr `list_ended_days`). |
 | `task-status` | `task_id` | The record of one task. |
-| `stop-task` | `task_id` or `task_group`, `force`, `why` | Stops a task or every live task of a group (below). |
+| `stop-task` | `task_id` or `task_group`, `force`, `why` (default `stop-task`) | Stops a task or every live task of a group (below). |
 | `answer-task` | `task_id`, `answer` (json) | Answers the question of the task. |
 | `add-task-kind` | `task_kind`, `gobj_jobs`, `build_jobs`, `worker_gclass`, `unique_by` | Adds a kind, the runtime API of the configuration. |
 | `list-task-kinds` | | The kinds. |
@@ -422,9 +432,9 @@ created already (§7).
 
 `stop-task` stops softly by default. The task goes to `stopping`: the job that
 runs goes on to its normal end, no next job starts, and then the task is
-`stopped`. A
-task that waits in a job of the manager (a turn, its group, a question) stops
-at once, because nothing runs. With `force=1` the manager stops the `C_TASK`
+`stopped`. If the job that runs was the last one and it ended well, the task
+is `done`. A task that waits in a job of the manager (a turn, its group, a
+question) stops at once, because nothing runs. With `force=1` the manager stops the `C_TASK`
 and destroys the worker now, and the task is `stopped`. The real work that the
 job started (a build on a node) can still run, and `unique_by` then lets a new
 task start next to it. That is why the soft stop is the default.
@@ -516,3 +526,27 @@ defects and asked for seven changes. Version 2 has all of them:
   (§11).
 - A turn orders tasks only (§6). The history and the list of ended tasks have
   attrs (§12). The resume has an example (§9).
+
+## 16. What phase 1 changed in this text
+
+Phase 1 settled these details while it was built:
+
+- The jobs of a `C_TASK` carry only the methods of the manager and the time.
+  The methods of the kind stay in the record (§5).
+- A job of the manager is `{"manager": true, "wait": "turn" | "group"}` (§4,
+  §6). `EV_WAIT_OVER`, an event that the manager posts to itself, ends its
+  wait.
+- The methods of a kind also get `task_group`, and `job` is a copy (§3).
+- A `result` method is optional for every job (§3).
+- The worker gclass uses the SERVICE subscription model, and it gets the
+  attrs that it declares (§3).
+- The times of the record are seconds since the epoch, and the record has
+  `tm` (§4).
+- A job that waits for its group has `why` `group` and the task that it
+  waits for in `detail` (§7).
+- A `__filter__` names the record: `{"task": {...}}` (§10).
+- `list-tasks` takes `ended_days`, not `ended_since` (§11).
+- A soft stop during the last job, which ends well, leaves the task `done`
+  (§11).
+- Until phase 2, a task that was alive when the manager paused does not run
+  again, and its record keeps its state.

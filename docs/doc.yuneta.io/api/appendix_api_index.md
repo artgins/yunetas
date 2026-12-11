@@ -2189,6 +2189,12 @@ it by hand, run the script.
 
 1. [**`register_c_task_authenticate`**](runtime/registration.md#register_c_task_authenticate) — `PUBLIC int register_c_task_authenticate(void)`
 
+### `c_task_manager.h` — 1 functions
+
+**Source:** `kernel/c/root-linux/src/c_task_manager.h`
+
+1. [**`register_c_task_manager`**](runtime/registration.md#register_c_task_manager) — `PUBLIC int register_c_task_manager(void)`
+
 ### `c_tcp.h` — 1 functions
 
 **Source:** `kernel/c/root-linux/src/c_tcp.h`
@@ -2469,12 +2475,12 @@ it by hand, run the script.
 
 1. [**`yunetas_register_c_core`**](runtime/runtime_entry_point.md#yunetas_register_c_core) — `PUBLIC int yunetas_register_c_core(void)`
 
-**Total: 123 functions**
+**Total: 124 functions**
 
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1079 functions** sorted alphabetically with their source header.
+All **1080 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3205,6 +3211,7 @@ All **1079 functions** sorted alphabetically with their source header.
 | [**`register_c_resource2`**](runtime/registration.md#register_c_resource2) | `c_resource2.h` | root-linux (Runtime GClasses) |
 | [**`register_c_task`**](runtime/registration.md#register_c_task) | `c_task.h` | root-linux (Runtime GClasses) |
 | [**`register_c_task_authenticate`**](runtime/registration.md#register_c_task_authenticate) | `c_task_authenticate.h` | root-linux (Runtime GClasses) |
+| [**`register_c_task_manager`**](runtime/registration.md#register_c_task_manager) | `c_task_manager.h` | root-linux (Runtime GClasses) |
 | [**`register_c_tcp`**](runtime/registration.md#register_c_tcp) | `c_tcp.h` | root-linux (Runtime GClasses) |
 | [**`register_c_tcp_s`**](runtime/registration.md#register_c_tcp_s) | `c_tcp_s.h` | root-linux (Runtime GClasses) |
 | [**`register_c_timer`**](runtime/timer.md#register_c_timer) | `c_timer.h` | root-linux (Runtime GClasses) |

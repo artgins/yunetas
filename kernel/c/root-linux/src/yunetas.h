@@ -76,6 +76,7 @@ extern "C"{
 #include <c_prot_tcp4h.h>
 #include <c_task.h>
 #include <c_task_authenticate.h>
+#include <c_task_manager.h>
 #include <c_tranger.h>
 #include <c_treedb.h>
 #include <c_fs.h>

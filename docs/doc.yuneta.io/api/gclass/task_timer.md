@@ -1,9 +1,9 @@
 # Task & Timer GClasses
 
-Async task execution, timers, and counters.
+Async task execution, the long tasks of a yuno, timers, and counters.
 
-**Source:** `kernel/c/root-linux/src/c_task.c`, `c_timer.c`, `c_timer0.c`,
-`c_counter.c`
+**Source:** `kernel/c/root-linux/src/c_task.c`, `c_task_manager.c`, `c_timer.c`,
+`c_timer0.c`, `c_counter.c`
 
 ---
 
@@ -192,6 +192,256 @@ Up to 7.26.9 the task ended at once: the timer, or the task, was freed under
 code still running on it, and `C_TIMER`, `execute_action()` and the kernel
 read it afterwards (the kernel now says it with an ERROR, see
 [`gobj_destroy()`](../gobj/creation.md#gobj_destroy)). `tests/c/c_task`.
+
+---
+
+(gclass-c-task-manager)=
+## C_TASK_MANAGER
+
+The service of the long tasks of a yuno (7.34.15+). Each task is a `C_TASK`
+with a record. Clients see the record, follow each change of it, and command
+the task. A task lives in the yuno, so it goes on when the page that started
+it closes.
+
+In this version the records live in memory. The store on disk and the resume
+after a restart of the yuno are the next phase of the design, in
+`kernel/c/root-linux/DESIGN-task-manager.md`.
+
+| Property | Value |
+|----------|-------|
+| **States** | `ST_IDLE` |
+| **Input events** | `EV_END_TASK` of its tasks. `EV_WAIT_OVER` and `EV_DESTROY_TASK` (private, posted to itself). |
+| **Output events** | `EV_TASK_CHANGED` (public, its subscribers are optional) |
+| **Commands** | `create-task`, `create-tasks`, `list-tasks`, `task-status`, `stop-task`, `answer-task`, `add-task-kind`, `list-task-kinds` |
+
+Start a group of tasks, follow it, answer a question, and stop the group:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=tasks command=create-tasks task_group=update-all task_list=[{"task_kind":"update-node","task_params":{"node":"n1"}},{"task_kind":"update-node","task_params":{"node":"n2"}}]'
+ycommand -c 'command-yuno id=<id> service=tasks command=list-tasks task_group=update-all'
+ycommand -c 'command-yuno id=<id> service=tasks command=answer-task task_id=<task_id> answer=yes'
+ycommand -c 'command-yuno id=<id> service=tasks command=stop-task task_group=update-all'
+```
+
+### Task kinds: the part of a project
+
+A task kind is a recipe of the project. It names a service of the project
+(`gobj_jobs`), the local method of that service that makes the list of jobs
+(`build_jobs`), and the gclass of the worker that does the jobs
+(`worker_gclass`). `unique_by` is optional: a list of keys of `task_params`.
+The manager refuses a second live task of the kind with the same values.
+
+Declare the kinds in the configuration of the manager. The command
+`add-task-kind` adds one while the yuno runs.
+
+```C
+PRIVATE char fixed_config[]= "\
+{                                                                   \n\
+    'services': [                                                   \n\
+        {                                                           \n\
+            'name': 'tasks',                                        \n\
+            'gclass': 'C_TASK_MANAGER',                             \n\
+            'as_service': true,                                     \n\
+            'autostart': true,                                      \n\
+            'autoplay': true,                                       \n\
+            'kw': {                                                 \n\
+                'kinds': {                                          \n\
+                    'update-node': {                                \n\
+                        'gobj_jobs': 'deploy',                      \n\
+                        'build_jobs': 'build_update_node',          \n\
+                        'worker_gclass': 'C_NODE_STEP',             \n\
+                        'unique_by': ['node']                       \n\
+                    }                                               \n\
+                }                                                   \n\
+            }                                                       \n\
+        }                                                           \n\
+    ]                                                               \n\
+}                                                                   \n\
+";
+```
+
+`build_jobs` gets `{task_kind, task_params, task_group}` and returns the list
+of jobs. The caller owns the list. The list is fixed when the task is made.
+So `build_jobs` returns every step that the kind can need, and the worker
+answers at once with `skipped` for a step that is done already.
+
+```C
+PRIVATE json_t *build_update_node(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    json_t *jobs = json_pack("[{s:s, s:s, s:s, s:i, s:s}, {s:{s:s, s:[s,s]}}, {s:s, s:s, s:s, s:b}]",
+        "action", "launch_step", "result", "step_result", "step", "build",
+            "exec_timeout", 3600000, "turn", "builder",
+        "question", "text", "confirm install", "options", "yes", "no",
+        "action", "launch_step", "result", "step_result", "step", "restart-agent",
+            "after_group", 1
+    );
+    KW_DECREF(kw)
+    return jobs;    // owned by the caller
+}
+```
+
+A job has these keys:
+
+| Key | What it is |
+|-----|------------|
+| `action` | The local method of `gobj_jobs` that starts the job. |
+| `result` | The local method that reads the result. It returns `CONTINUE_TASK()` or `STOP_TASK()`. Optional: without it, a result below 0 of the worker stops the task. |
+| `exec_timeout` | The time of the job in milliseconds. 0 is no limit. Without it, the default of `C_TASK` (10 seconds). |
+| `turn` | The name of a shared resource. Only one job of the yuno holds a turn at a time. |
+| `after_group` | The job runs when the other tasks of its group ended. |
+| `question` | A dict: the job asks a person. It has no `action`, and no time limit. |
+| other keys | The job's own data. |
+
+The methods of a kind get the `C_TASK` as `src`, and a `kw` that they own:
+`{task_id, task_kind, task_group, task_params, idx_job, job}`. `idx_job` is
+the index of the job in the record, and `job` is a copy of the job. A result
+method also gets what the worker published: `{result, skipped, why, detail,
+data}`. The worker is the bottom gobj of the `C_TASK`:
+
+```C
+PRIVATE json_t *launch_step(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    const char *step = kw_get_str(gobj, kw, "job`step", "", KW_REQUIRED);
+    hgobj worker = gobj_bottom_gobj(src);   // src is the C_TASK
+    gobj_send_event(worker, EV_RUN_STEP, json_pack("{s:s}", "step", step), gobj);
+    KW_DECREF(kw)
+    CONTINUE_TASK()
+}
+```
+
+### The worker
+
+The manager makes one worker for each task. The worker gclass has this
+contract:
+
+1. The manager creates it as a plain child of the manager, with no
+   subscriber. So the gclass uses the SERVICE subscription model: it
+   subscribes nobody, and the `C_TASK` subscribes to it at its start.
+2. The manager writes `task_id`, `task_kind`, `task_group` and `task_params`
+   in the attrs with those names that the gclass declares.
+3. It publishes `EV_ON_MESSAGE {result, skipped, why, detail, data}` when a
+   job ends. `skipped` is true for a step that was done already. `why` is a
+   short key, and `detail` is free text.
+4. If it depends on a link that can break, it has the attr `connected` and
+   publishes `EV_ON_OPEN` and `EV_ON_CLOSE`.
+5. It can subscribe to `EV_TASK_CHANGED` of the manager. In that callback it
+   posts an event to itself and acts there, because the publication of the
+   manager is still running.
+
+### The record
+
+The record is the only state of a task. Each change of it publishes
+`EV_TASK_CHANGED {task: <a copy of the record>}`.
+
+| Field | What it is |
+|-------|------------|
+| `task_id` | Made by the manager, ordered by time: `20261211T201530-0003`. |
+| `task_kind`, `task_group`, `task_params` | What made the task. |
+| `jobs` | The jobs of the kind, with the waits of the manager put before them: `{"manager": true, "wait": "group"}` before a job with `after_group`, and `{"manager": true, "wait": "turn", "turn": "builder"}` before a job with a `turn`. |
+| `idx_job` | The job that runs, from 0. |
+| `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
+| `why`, `detail` | A short key and a free text: why the task ended, or what it waits for. |
+| `results` | One entry for each job that ran: `{idx_job, result, why, detail, data, started_at, ended_at}`. `result` is `done`, `skipped`, `failed`, `timeout` or `stopped`. |
+| `question`, `answers` | The question that waits, or `null`. The answers: `{idx_job, answer, answered_by, answered_at}`. |
+| `turns_held` | The turns that the task holds now. |
+| `input_data`, `output_data` | The data of the jobs, as in `C_TASK`. |
+| `created_by`, `created_at`, `started_at`, `ended_at`, `tm` | Who made the task, and when. The times are seconds since the epoch. `tm` is the time of the change. |
+| `seq` | A number that grows on each change. A client keeps the record with the higher `seq`. |
+
+```json
+{
+    "task_id": "20261211T201530-0003",
+    "task_kind": "update-node",
+    "task_group": "update-all",
+    "task_params": {"node": "n1"},
+    "idx_job": 2,
+    "state": "waiting_answer",
+    "why": "question",
+    "detail": "",
+    "results": [
+        {"idx_job": 0, "result": "done", "why": "", "detail": "", "data": null, "started_at": 1797016530, "ended_at": 1797016530},
+        {"idx_job": 1, "result": "skipped", "why": "built-already", "detail": "", "data": {}, "started_at": 1797016530, "ended_at": 1797016531}
+    ],
+    "question": {"text": "confirm install", "options": ["yes", "no"]},
+    "turns_held": [],
+    "seq": 9
+}
+```
+
+### Turns, groups and questions
+
+A job with a `turn` waits until no other job of the yuno holds that turn. The
+tasks that wait for it get it in order of arrival. While a task waits,
+`state` is `waiting_turn` and `detail` names the turn and its holder
+(`builder: 20261211T201530-0001`). The turn goes back when the job ends, or
+when the task ends.
+
+A job with `after_group` waits until every other live task of its group ended,
+or waits in an `after_group` job too. Of the tasks that wait so, the first to
+arrive runs, and the others wait for it. While a task waits, `state` is
+`waiting_group`, `why` is `group`, and `detail` names the task that it waits
+for and its state (`20261211T201530-0004 waiting_answer`). Make a group with
+`create-tasks`: it makes every record before it starts any task.
+`create-task` refuses a group that has live tasks.
+
+A job with a `question` writes the question to the record, with `state`
+`waiting_answer`, and waits with no limit. A person answers with
+`answer-task`. If the question has `options`, the answer must be one of them.
+The manager keeps every key of the question as it is, so `text` can be an
+i18n key. The result method of the job reads the answer in `data`:
+
+```C
+PRIVATE json_t *confirm_result(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    BOOL yes = strcmp(kw_get_str(gobj, kw, "data`answer", "", KW_REQUIRED), "yes")==0;
+    KW_DECREF(kw)
+    if(!yes) {
+        STOP_TASK()
+    }
+    CONTINUE_TASK()
+}
+```
+
+### Stop
+
+`stop-task` takes a `task_id`, or a `task_group` for every live task of the
+group. By default the stop is soft: the job that runs ends normally, no next
+job starts, and the task is `stopped`. If that job was the last one and it
+ended well, the task is `done`. A task that waits for a turn, its group or an
+answer stops at once, because nothing runs. With `force=1` the manager stops
+the task now. The work that the job started outside the yuno can still run,
+so the soft stop is the default.
+
+### Follow the tasks
+
+A client subscribes to `EV_TASK_CHANGED`, then sends `list-tasks`. A
+`__filter__` on the record takes only some tasks. The answer between yunos goes
+back by the name of a service, so a page subscribes from a service gobj of its
+own.
+
+```C
+gobj_subscribe_event(
+    gobj_find_service("tasks", TRUE),
+    EV_TASK_CHANGED,
+    json_pack("{s:{s:{s:s}}}", "__filter__", "task", "task_group", "update-all"),
+    gobj
+);
+```
+
+### Key attributes
+
+| Attribute | Type | Description |
+|-----------|------|-------------|
+| `kinds` | `dict` | The task kinds: `{task_kind: {gobj_jobs, build_jobs, worker_gclass, unique_by}}`. |
+| `keep_history_days` | `integer` | The records of tasks that ended more days ago are forgotten (`90`). |
+| `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. |
+| `tasks_ready` | `boolean` | TRUE while the manager plays. It takes no task when it does not play. |
+| `tasks_running`, `tasks_waiting`, `tasks_ended` | `integer` | Stats: the tasks running or stopping, the tasks that wait, and the ended tasks in memory. |
+
+Trace levels: `tasks` (each change of a record) and `tasks2` (with the whole
+record). Each command has its own permission (`SDF_AUTHZ_X`). Every parameter
+that names something of a task starts with `task_`, because `command-yuno`
+takes its whole `kw` as the filter that selects the yuno. `tests/c/c_task_manager`.
 
 ---
 

@@ -47,6 +47,7 @@ int register_c_<name>(void);
 | `register_c_resource2()` | `C_RESOURCE2` | Resource management. |
 | `register_c_task()` | `C_TASK` | Task management. |
 | `register_c_task_authenticate()` | `C_TASK_AUTHENTICATE` | Authentication task. |
+| `register_c_task_manager()` | `C_TASK_MANAGER` | The long tasks of a yuno, as a service. |
 | `register_c_tcp()` | `C_TCP` | TCP client. |
 | `register_c_tcp_s()` | `C_TCP_S` | TCP server. |
 | `register_c_timer()` | `C_TIMER` | High-level timer. |
@@ -131,6 +132,9 @@ int register_c_<name>(void);
 
 (register_c_task_authenticate)=
 ### `register_c_task_authenticate()` — [C_TASK_AUTHENTICATE](../gclass/auth.md#gclass-c-task-authenticate)
+
+(register_c_task_manager)=
+### `register_c_task_manager()` — [C_TASK_MANAGER](../gclass/task_timer.md#gclass-c-task-manager)
 
 (register_c_tcp)=
 ### `register_c_tcp()` — [C_TCP](../gclass/transport.md#gclass-c-tcp)

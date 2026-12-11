@@ -28,6 +28,7 @@
 #include "c_prot_tcp4h.h"
 #include "c_task.h"
 #include "c_task_authenticate.h"
+#include "c_task_manager.h"
 #include "c_tranger.h"
 #include "c_treedb.h"
 #include "c_fs.h"
@@ -90,6 +91,7 @@ PUBLIC int yunetas_register_c_core(void)
     result += register_c_prot_tcp4h();
     result += register_c_task();
     result += register_c_task_authenticate();
+    result += register_c_task_manager();
     result += register_c_timer0();
     result += register_c_timer();
     result += register_c_tranger();

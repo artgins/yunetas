@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **`C_TASK_MANAGER`: the long tasks of a yuno, as a service.** A new service
+  gclass of `root-linux`. A project writes task kinds (a method that makes
+  the list of jobs, the methods of the jobs, and a worker gclass), and the
+  manager does the rest. It keeps a record of each task and publishes
+  `EV_TASK_CHANGED` with the whole record on each change. It gives one job at
+  a time to a shared resource (`turn`). A job can wait for the rest of its
+  group (`after_group`), and a job can ask a person and wait with no limit
+  (`question`, `answer-task`). It refuses a second live task with the same
+  values (`unique_by`), and it stops a task softly by default. Commands:
+  `create-task`, `create-tasks` (a group, made at once), `list-tasks`,
+  `task-status`, `stop-task`, `answer-task`, `add-task-kind` and
+  `list-task-kinds`. This is phase 1 of
+  `kernel/c/root-linux/DESIGN-task-manager.md`: the records live in memory.
+  The store on disk and the resume after a restart are phase 2. Every yuno
+  registers the gclass. `tests/c/c_task_manager`.
+
 ### Changed
 
 - **`C_TASK`: the attr `idx_job`, the job that runs.** It counts from 0, and

@@ -162,6 +162,7 @@ HEADER_TO_LANDINGS: dict[Path, list[str]] = {
     KERNEL / "root-linux/src/c_resource2.h":         ["api/runtime/registration.md"],
     KERNEL / "root-linux/src/c_task.h":              ["api/runtime/registration.md"],
     KERNEL / "root-linux/src/c_task_authenticate.h": ["api/runtime/registration.md"],
+    KERNEL / "root-linux/src/c_task_manager.h":      ["api/runtime/registration.md"],
     KERNEL / "root-linux/src/c_tcp.h":               ["api/runtime/registration.md"],
     KERNEL / "root-linux/src/c_tcp_s.h":             ["api/runtime/registration.md"],
     KERNEL / "root-linux/src/c_tranger.h":           ["api/runtime/registration.md"],
