@@ -53,12 +53,21 @@
  *         publication returned, the new run included, and the second end
  *         never came.
  *
+ *      I) A task whose gobj_results has no attr "connected" (a worker of the
+ *         same process) runs its first job at its start, with no EV_ON_OPEN.
+ *         Its two jobs carry a key of their own ("step"), and their methods
+ *         find their job with the attr "idx_job" of the task. Up to 7.34.14
+ *         the start read "connected" through the bottom of the task, logged
+ *         "GClass Attribute NOT FOUND", and the first job never ran; and
+ *         "idx_job" did not exist.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
 
 #include "c_test_results.h"
+#include "c_test_local_results.h"
 #include "c_test_task.h"
 
 /***************************************************************************
@@ -86,6 +95,7 @@ PRIVATE int start_case_e(hgobj gobj);
 PRIVATE int start_case_f(hgobj gobj);
 PRIVATE int start_case_g(hgobj gobj);
 PRIVATE int start_case_h(hgobj gobj);
+PRIVATE int start_case_i(hgobj gobj);
 PRIVATE int check_case(
     hgobj gobj,
     const char *case_name,
@@ -127,6 +137,7 @@ SDATA_END()
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
     hgobj results;              // the gobj_results of every task
+    hgobj local_results;        // case I: a gobj_results with no attr "connected"
     hgobj timer;                // case G: the connection that opens again
 
     char cur_case[2];           // "A" ... "H"
@@ -138,6 +149,7 @@ typedef struct _PRIVATE_DATA {
     BOOL answer_in_action;      // case D: the results answers inside job_action
     int reopens;                // case G: EV_ON_OPEN sent again so far
     int reopens_at_end;         // case G: when EV_END_TASK came
+    char where[NAME_MAX];       // case I: "<idx_job>:<step>" of each method call
 } PRIVATE_DATA;
 
 
@@ -158,6 +170,7 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->results = gobj_create_service("results", C_TEST_RESULTS, 0, gobj);
+    priv->local_results = gobj_create_service("local_results", C_TEST_LOCAL_RESULTS, 0, gobj);
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
 
     /*
@@ -245,6 +258,52 @@ PRIVATE json_t *job_result(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->results_processed++;
+
+    KW_DECREF(kw)
+    CONTINUE_TASK()
+}
+
+/***************************************************************************
+ *  Case I: where the method is, as the task says it: its idx_job, and the
+ *  "step" of that job.
+ ***************************************************************************/
+PRIVATE void note_where(hgobj gobj, hgobj task)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t idx_job = gobj_read_integer_attr(task, "idx_job");
+    json_t *jn_job = json_array_get(gobj_read_json_attr(task, "jobs"), (size_t)idx_job);
+    const char *step = kw_get_str(gobj, jn_job, "step", "", KW_REQUIRED);
+
+    size_t len = strlen(priv->where);
+    snprintf(priv->where + len, sizeof(priv->where) - len, "%s%d:%s",
+        len? " " : "", (int)idx_job, step
+    );
+}
+
+/***************************************************************************
+ *  Case I: the action of the job; its worker answers inside the call.
+ ***************************************************************************/
+PRIVATE json_t *job_where_action(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    note_where(gobj, src);
+    gobj_send_event(priv->local_results, EV_TEST_ANSWER, 0, gobj);
+    CONTINUE_TASK()
+}
+
+/***************************************************************************
+ *  Case I: the result of the job.
+ ***************************************************************************/
+PRIVATE json_t *job_where_result(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->results_processed++;
+    note_where(gobj, src);
 
     KW_DECREF(kw)
     CONTINUE_TASK()
@@ -444,6 +503,62 @@ PRIVATE int start_case_h(hgobj gobj)
         return -1;
     }
     gobj_send_event(priv->results, EV_TEST_ANSWER, 0, gobj);
+    return 0;
+}
+
+/***************************************************************************
+ *  Case I: a gobj_results with no attr "connected": the jobs run at the
+ *  start of the task. Each method notes its idx_job and the "step" of its
+ *  job.
+ ***************************************************************************/
+PRIVATE int start_case_i(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    snprintf(priv->cur_case, sizeof(priv->cur_case), "%s", "I");
+    priv->ends = 0;
+    priv->last_result = 1;      // no end task yet
+    priv->last_job = -1;
+    priv->last_comment[0] = 0;
+    priv->results_processed = 0;
+    priv->where[0] = 0;
+
+    json_t *kw_task = json_pack("{s:I, s:I, s:[{s:s, s:s, s:s, s:I}, {s:s, s:s, s:s, s:I}]}",
+        "gobj_jobs",    (json_int_t)(uintptr_t)gobj,
+        "gobj_results", (json_int_t)(uintptr_t)priv->local_results,
+        "jobs",
+            "exec_action",  "job_where_action",
+            "exec_result",  "job_where_result",
+            "step",         "one",
+            "exec_timeout", (json_int_t)LONG_TIMEOUT_MS,
+
+            "exec_action",  "job_where_action",
+            "exec_result",  "job_where_result",
+            "step",         "two",
+            "exec_timeout", (json_int_t)LONG_TIMEOUT_MS
+    );
+
+    hgobj task = gobj_create("task_i", C_TASK, kw_task, gobj);
+    if(!task) {
+        // Error already logged
+        return -1;
+    }
+    gobj_subscribe_event(task, EV_END_TASK, 0, gobj);
+    gobj_set_volatil(task, TRUE);
+    gobj_start(task);
+
+    if(empty_string(priv->where)) {
+        /*
+         *  Nothing ran: no end will come to post the check
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "A task whose gobj_results has no attr connected did not run at its start",
+            NULL
+        );
+        gobj_post_event(gobj, EV_TEST_CHECK, 0, gobj);
+    }
     return 0;
 }
 
@@ -691,7 +806,7 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
         start_case_h(gobj);
 
-    } else {
+    } else if(strcmp(priv->cur_case, "H")==0) {
         /*
          *  Case H: two ends, the second of the run started in the first
          */
@@ -716,6 +831,29 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_log_info(gobj, 0,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "case H ok",
+            NULL
+        );
+        start_case_i(gobj);
+
+    } else {
+        /*
+         *  Case I: both jobs ran at the start, and each method found its job
+         */
+        check_case(gobj, "I", 0, 2, "", 2);    // Error already logged
+        const char *expected_where = "0:one 0:one 1:two 1:two";
+        if(strcmp(priv->where, expected_where) != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "The methods did not find their job with idx_job",
+                "where",        "%s", priv->where,
+                "expected",     "%s", expected_where,
+                NULL
+            );
+        }
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "case I ok",
             NULL
         );
         set_yuno_must_die();
@@ -745,6 +883,8 @@ PRIVATE const GMETHODS gmt = {
 PRIVATE LMETHOD lmt[] = {
     {"job_action",      job_action,     0},
     {"job_result",      job_result,     0},
+    {"job_where_action",job_where_action,0},
+    {"job_where_result",job_where_result,0},
     {0, 0, 0}
 };
 

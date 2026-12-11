@@ -13,6 +13,10 @@ Async task execution, timers, and counters.
 Task execution engine — runs a list of jobs, one after the other, each one
 an action and the result it waits for, with a timeout per job.
 
+The JavaScript twin is `C_TASK` of gobj-js (7.34.0+), with the same
+attributes, states, events, trace levels and end: see
+[C_TASK in gobj-js](../js/builtin_gclasses.md#js_register_c_task).
+
 | Property | Value |
 |----------|-------|
 | **States** | `ST_IDLE` (working), `ST_WAIT_STOPPED` (its end waits for the next turn of the loop) |
@@ -23,21 +27,61 @@ an action and the result it waits for, with a timeout per job.
 
 | Attribute | Type | Description |
 |-----------|------|-------------|
-| `jobs` | `json` | The jobs: a list of `{"exec_action", "exec_result", "exec_timeout"}`. The first two are names of local methods of `gobj_jobs`. `exec_timeout` is in milliseconds. |
+| `jobs` | `json` | The jobs: a list of `{"exec_action", "exec_result", "exec_timeout"}`. The first two are names of local methods of `gobj_jobs`. `exec_timeout` is in milliseconds, and 0 is no time limit. Any other key of a job is the job's own data. |
 | `input_data` | `json` | Data for the jobs, as they want. |
 | `output_data` | `json` | Data the jobs leave, as they want. A timeout adds `"comment": "Task failed by timeout"`. |
 | `gobj_jobs` | `json` | The gobj that defines the jobs: a json integer with its `hgobj`, or the name of a service. |
 | `gobj_results` | `json` | The gobj that runs them and answers (an http client, a database client): an `hgobj` or a service name. It is the task's bottom gobj, and the task subscribes to everything it publishes. |
 | `timeout` | `integer` | Default `exec_timeout`, in milliseconds (`10000`). |
+| `idx_job` | `integer` | The job that runs, from 0 (7.34.15+). The methods of a job read it to find their job and the job's own keys. Read only. |
 
 ### How it runs
 
-At its start the task runs the first action if `gobj_results` says it is
-`connected`, or waits for its `EV_ON_OPEN`. An action returns `0` to wait for
+At its start the task runs the first action if `gobj_results` is connected,
+or waits for its `EV_ON_OPEN`. The task reads the attr `connected` down the
+chain of bottoms (the task is a top of `gobj_results`). If no gobj of that
+chain has the attr, `gobj_results` is always there: a worker of the same
+process has no connection to wait for (7.34.15+). Up to 7.34.14 such a chain
+logged *"GClass Attribute NOT FOUND"* at the start, and the first job never
+ran. An action returns `0` to wait for
 the result (`CONTINUE_TASK()`, and the job's timeout is armed) or `-1` to stop
 (`STOP_TASK()`). The result arrives as `EV_ON_MESSAGE` of `gobj_results`,
 and goes to the job's result method: `-1` stops, anything else goes on to the
 next job.
+
+A job with `"exec_timeout": 0` has no time limit. It waits for its result
+as long as it takes, for example a job that waits for a person to answer.
+Without the key, the job takes the attr `timeout`.
+
+A job finds its own data with `idx_job`. Put the data in the job, next to
+its methods, and read it in the method (7.34.15+):
+
+```C
+PRIVATE json_t *action_send_step(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    // src is the task
+    json_t *jn_job = json_array_get(
+        gobj_read_json_attr(src, "jobs"),
+        (size_t)gobj_read_integer_attr(src, "idx_job")
+    );
+    const char *step = kw_get_str(gobj, jn_job, "step", "", KW_REQUIRED);
+    // ... ask gobj_results to do the step
+    KW_DECREF(kw)
+    CONTINUE_TASK()
+}
+```
+
+```C
+json_t *kw_task = json_pack("{s:I, s:I, s:[{s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}]}",
+    "gobj_jobs",    (json_int_t)(uintptr_t)gobj,
+    "gobj_results", (json_int_t)(uintptr_t)priv->gobj_worker,
+    "jobs",
+        "exec_action", "action_send_step", "exec_result", "result_step",
+        "step", "build", "exec_timeout", 600000,
+        "exec_action", "action_send_step", "exec_result", "result_step",
+        "step", "confirm", "exec_timeout", 0     // waits for a person
+);
+```
 
 The job runs AGAIN each time `gobj_results` says `EV_ON_OPEN` (a connection
 that was cut and opens again: a database client that reconnects, an HTTP

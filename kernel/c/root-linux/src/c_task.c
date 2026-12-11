@@ -18,6 +18,16 @@
                 and that run keeps the time left: up to 7.30.14 each one armed
                 exec_timeout again, and a connection that broke more often
                 than exec_timeout kept the task alive for ever.
+                "exec_timeout": 0 is no time: the job waits for its result
+                with no limit (a job that waits for a person). Without the
+                key, the attr "timeout".
+                Any other key of a job is the job's own data: its methods
+                find their job with the attr "idx_job" (the job that runs,
+                from 0):
+                    json_t *jn_job = json_array_get(
+                        gobj_read_json_attr(task, "jobs"),
+                        gobj_read_integer_attr(task, "idx_job")
+                    );
 
         "input_data": tasks can use for they want
         "output_data": tasks can use for they want
@@ -26,6 +36,16 @@
 
 
     if exec_action() or exec_result() return -1 then the job is stopped
+
+    The first job runs at the start of the task if gobj_results is connected:
+    its attr "connected" is true, read through the chain of bottoms (the task
+    is a top of gobj_results), or no gobj of that chain has the attr (a
+    worker of the same process is always there). Otherwise the first job
+    waits for EV_ON_OPEN. Up to 7.34.14 a chain with no "connected" logged
+    "GClass Attribute NOT FOUND" at the start, and the task never ran.
+
+    The twin of this gclass in JavaScript is C_TASK of gobj-js (src/c_task.js,
+    7.34.0+): the same attributes, states, events, trace levels and end.
 
             Tasks
                 - gobj_jobs: gobj defining the jobs (local methods)
@@ -178,6 +198,7 @@ SDATA (DTP_JSON,        "output_data",      SDF_RD,         "{}",           "Out
 SDATA (DTP_JSON,        "gobj_jobs",        SDF_RD,         0,              "GObj defining the jobs: json integer with a hgobj or json string with a unique gobj"),
 SDATA (DTP_JSON,        "gobj_results",     SDF_RD,         0,              "GObj executing the jobs: json integer with a hgobj or json string with a unique gobj"),
 SDATA (DTP_INTEGER,     "timeout",          SDF_PERSIST|SDF_WR,"10000",     "Action Timeout"),
+SDATA (DTP_INTEGER,     "idx_job",          SDF_RD|SDF_STATS,"0",           "The job that runs, from 0: its methods read jobs[idx_job]. EV_END_TASK says where the task ended (last_job)"),
 SDATA (DTP_POINTER,     "user_data",        0,              0,              "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,              0,              "more user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,              0,              "subscriber of output-events. Not a child gobj."),
@@ -343,6 +364,21 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
 }
 
 /***************************************************************************
+ *      Framework Method reading
+ ***************************************************************************/
+PRIVATE SData_Value_t mt_reading(hgobj gobj, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    SData_Value_t v = {0,{0}};
+    if(strcmp(name, "idx_job")==0) {
+        v.found = 1;
+        v.v.i = priv->idx_job;
+    }
+    return v;
+}
+
+/***************************************************************************
  *      Framework Method destroy
  ***************************************************************************/
 PRIVATE void mt_destroy(hgobj gobj)
@@ -369,7 +405,7 @@ PRIVATE int mt_start(hgobj gobj)
     priv->run++;
     priv->idx_job = 0; // First job at start
     priv->armed_job = -1;
-    if(gobj_read_bool_attr(gobj, "connected")) {
+    if(!gobj_has_bottom_attr(gobj, "connected") || gobj_read_bool_attr(gobj, "connected")) {
         execute_action(gobj);
     }
 
@@ -837,6 +873,7 @@ PRIVATE int ac_late_event(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 PRIVATE const GMETHODS gmt = {
     .mt_create  = mt_create,
     .mt_writing = mt_writing,
+    .mt_reading = mt_reading,
     .mt_destroy = mt_destroy,
     .mt_start   = mt_start,
     .mt_stop    = mt_stop,

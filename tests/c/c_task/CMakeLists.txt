@@ -54,10 +54,12 @@ SET (YUNO_SRCS
     src/main.c
     src/c_test_task.c
     src/c_test_results.c
+    src/c_test_local_results.c
 )
 SET (YUNO_HDRS
     src/c_test_task.h
     src/c_test_results.h
+    src/c_test_local_results.h
 )
 
 ##############################################

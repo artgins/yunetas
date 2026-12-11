@@ -8,13 +8,14 @@
  ****************************************************************************/
 #include <yunetas.h>
 #include "c_test_results.h"
+#include "c_test_local_results.h"
 #include "c_test_task.h"
 
 /***************************************************************************
  *                      Names
  ***************************************************************************/
 #define APP_NAME        "test_c_task"
-#define APP_DOC         "Test how a C_TASK ends: by its timeout, by a late answer, by its answer, by an answer inside its action"
+#define APP_DOC         "Test how a C_TASK ends: by its timeout, by a late answer, by its answer, by an answer inside its action; and its first job with a local gobj_results"
 
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -87,6 +88,7 @@ static int register_yuno_and_more(void)
      *  Register gclass
      *--------------------*/
     result += register_c_test_results();
+    result += register_c_test_local_results();
     result += register_c_test_task();
 
     /*--------------------------*
@@ -120,7 +122,7 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
             "msg", "case A ok",
@@ -131,6 +133,7 @@ static int register_yuno_and_more(void)
             "msg", "case F ok",
             "msg", "case G ok",
             "msg", "case H ok",
+            "msg", "case I ok",
             "msg", "Exit to die",
             "msg", "Pausing yuno",
             "msg", "Yuno stopped, gobj end"
