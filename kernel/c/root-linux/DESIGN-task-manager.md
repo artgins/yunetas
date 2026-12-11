@@ -1,8 +1,8 @@
 # Design: `C_TASK_MANAGER`, the tasks of a yuno as a service
 
-Status: **PROPOSAL**, version 2 (2026-12-11). Nothing is implemented. Version 2
-takes the review of the first consumer, a deploy center application (§15). The
-proposal waits for approval, and the questions that are still open are in §14.
+Status: **APPROVED**, version 2 (2026-12-11). Version 2 takes the review of the
+first consumer, a deploy center application (§15). The decisions of §14 were
+taken on 2026-12-11. Phase 1 (§13) is in progress.
 
 ## Summary
 
@@ -482,6 +482,8 @@ store and the resume. Each phase has its tests. The release that carries it
 needs a performance study, because it changes `.c` files.
 
 ## 14. Open questions
+
+None. These two were decided on 2026-12-11:
 
 1. **The name.** `C_TASK_MANAGER`, with the service `tasks`, says the role: it
    creates, runs, keeps and ends tasks. The first consumer agrees.
