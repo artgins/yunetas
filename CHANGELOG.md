@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **The `yunetas` CLI 1.6.0** (on PyPI): `yunetas restart-agents` restarts
+  both agents of the node, for any reason, and starts an agent that does not
+  run. Up to 1.5.1 it restarted only an agent that ran a binary that a build
+  replaced, and said "Nothing to do" after a change of the configuration of
+  an agent.
+    - The order stays: the main agent, then the spare once the main agent
+      answers. A spare that does not run is started first, so the node keeps
+      a way in while the main agent restarts.
+    - If the spare does not start, the main agent stays as it is, unless
+      `--without-spare` is given.
+    - The page: [The agents of this node](https://doc.yuneta.io/yunetas-cli#cli-restart-agents).
+- `packages/install-yuneta-node-uuid.sh`: after a change of the node uuid,
+  its message no longer says that `yunetas restart-agents` does nothing. It
+  restarts the agents with CLI 1.6.0 and later.
+
 ## v7.34.13 (2026-12-10)
 
 A lite release of the packages. No C code changed: the agents and the yunos

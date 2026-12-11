@@ -135,7 +135,7 @@ removed after SDK 7.27.4. Run the tools through the CLI:
 yunetas sync-binaries [-n|-a|--role R|--no-restart|...]   # built yunos vs the agent
 yunetas sync-configs  [-n|-a|-r|--host H|...]              # batches/<host>/ configs vs the agent
 yunetas set-start-priorities [-n|-a|--rule P=N|...]        # launch tier of each yuno, by role
-yunetas restart-agents [-n|-y]      # agents that run a replaced binary: main, then spare
+yunetas restart-agents [-n|-y]      # both agents of this node: main, then spare
 ```
 
 Each one takes `--node <name>` to act on a registered node, but

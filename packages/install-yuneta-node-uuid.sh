@@ -201,7 +201,7 @@ if [ "$BEFORE" != "$AFTER" ]; then
     echo "[+] node uuid ${BEFORE:-(none)} -> ${AFTER}"
     echo "[!] The agents and the yunos keep the old uuid until they restart,"
     echo "    one agent at a time, the main one first ('yunetas restart-agents'"
-    echo "    does nothing here: the binary did not change):"
+    echo "    does it with CLI 1.6.0+; an older CLI restarts only a replaced binary):"
     if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet yuneta_agent; then
         echo "      sudo systemctl restart yuneta_agent; sudo systemctl restart yuneta_agent22"
     else

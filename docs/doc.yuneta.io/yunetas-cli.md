@@ -386,10 +386,9 @@ The deploy tools are documented under [Tools](tools.md):
 (cli-restart-agents)=
 ## The agents of this node
 
-A build from source installs `yuneta_agent` and `yuneta_agent22` straight into
-`/yuneta/agent`, while the old processes go on running the old binary.
-`yunetas build` then ends with a warning, and `restart-agents` restarts them
-in the safe order (since CLI 0.23.0):
+`restart-agents` restarts `yuneta_agent` and `yuneta_agent22` of the node on
+which it runs, for any reason, and starts an agent that does not run (since
+CLI 1.6.0):
 
 ```bash
 yunetas restart-agents -n     # show the state of both agents and the plan
@@ -397,41 +396,68 @@ yunetas restart-agents        # ask, then restart
 ```
 
 ```text
-  yuneta_agent     main   STALE: a restart gives 7.27.5  in its systemd unit
-  yuneta_agent22   spare  STALE: a restart gives 7.27.5  in its systemd unit
+  yuneta_agent     main   runs the binary on disk  in its systemd unit
+  yuneta_agent22   spare  NOT RUNNING: it will be started  has a systemd unit
+== yuneta_agent22 ==
+>> sudo -n systemctl start yuneta_agent22
+== yuneta_agent ==
+>> sudo -n systemctl restart yuneta_agent
 ```
 
-1. It keeps the binary that runs as `/yuneta/agent/<agent>.bak-running-<date>`.
-   After the restart, that binary exists nowhere else.
-2. It restarts the main agent, and checks that it runs the binary on disk and
-   answers a command.
-3. Only then does it restart the spare. The spare is the way into a node whose
-   main agent does not come up, so a failure leaves it alone.
+There are two usual reasons to restart the agents:
 
-When the spare does not run, the command refuses to restart the main agent
-and exits 1 (since CLI 0.23.3): if the main agent then does not start, the
-node has no agent at all. Start the spare first, or say that you
-accept the risk:
+- A build from source installed new binaries in `/yuneta/agent`, while the old
+  processes go on running the old binary. `yunetas build` then ends with a
+  warning, and `-n` shows `STALE: a restart gives <version>`.
+- You changed the configuration of an agent (`/yuneta/agent/yuneta_agent.json`,
+  `yuneta_agent22.json`). An agent reads it only when it starts.
+
+The command does these steps, in this order:
+
+1. If the spare does not run, it starts the spare first. The spare is the way
+   into a node whose main agent does not come up.
+2. It restarts the main agent, or starts it if it does not run. Then it checks
+   that the main agent runs the binary on disk and answers a command.
+3. Only then does it restart the spare, unless step 1 started it. If step 2
+   failed, the spare stays as it is.
+
+If a build replaced the binary that runs, the command first keeps that binary
+as `/yuneta/agent/<agent>.bak-running-<date>`. After the restart, that binary
+exists nowhere else. An agent that runs the binary on disk gets no copy.
+
+If the spare does not start, the command does not touch the main agent and
+exits 1. With no spare, a main agent that does not come up leaves the node
+with no agent at all. To accept that risk, restart the main agent alone:
 
 ```bash
-yunetas restart-agents --without-spare   # restart the main agent alone
+yunetas restart-agents --without-spare   # the main agent although the spare does not start
 ```
 
-An agent restarted outside its unit does not inherit the operator's
-credentials (`YUNETA_OAUTH_PASSW`, `YUNETA_OAUTH_CLIENT_SECRET`,
-`YUNETA_OAUTH_JWT`). Otherwise they stay in the agent and in every yuno it
-launches.
+The command still exits 1 then, because the spare does not run.
 
 An agent that runs in its systemd unit is restarted with `sudo -n systemctl
 restart <unit>`. An agent that runs outside its unit (as on a development
 machine) is restarted with `--stop` and its own command line again: a
 `systemctl restart` there starts a second agent, which exits "already
-running" and leaves the old one. Run the command as the user that owns the
-agents.
+running" and leaves the old one. An agent that does not run is started with
+`sudo -n systemctl start <unit>`. On a node with no unit, it is started with
+`--start` and `/yuneta/agent/<agent>.json`. Run the command as the user that
+owns the agents. A start with `--start` is refused to root, because the agent
+runs as the user that starts it.
+
+An agent restarted or started outside its unit does not inherit the
+credentials of the operator (`YUNETA_OAUTH_PASSW`,
+`YUNETA_OAUTH_CLIENT_SECRET`, `YUNETA_OAUTH_JWT`). Otherwise they stay in the
+agent and in every yuno that it launches.
 
 The restart is never automatic after a build. The release suite builds on a
 node in a worktree of its own, and an automatic restart then loads that build
 into the node's agents.
+
+Up to CLI 1.5.1 the command restarted only an agent that ran a replaced
+binary, and said "Nothing to do" for the others. It also exited 1 when the
+main agent did not run, and refused to restart the main agent while the spare
+did not run.
 
 (cli-package)=
 ## The package of this machine

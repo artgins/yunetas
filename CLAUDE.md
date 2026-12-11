@@ -2001,10 +2001,12 @@ equivalent.
   ignored by design. Every node
   runs `yuneta_agent` + `yuneta_agent22` (minimal escape hatch) as deliberate
   redundancy — each can upgrade the other; **never stop or upgrade both at
-  once**. On a node that builds from source, `yunetas restart-agents` (CLI
-  0.23.0) restarts the agents a build replaced in that order (main, check it
-  answers, then agent22) and keeps the running binary first; `yunetas build`
-  warns when they are stale. It runs as the agents' owner, never automatically.
+  once**. `yunetas restart-agents` restarts both agents of the node it runs
+  on, for any reason (a build replaced the binary, a changed json; CLI 1.6.0,
+  before it only stale ones), in that order (main, check it answers, then
+  agent22), starts an agent that does not run (a stopped spare FIRST), and
+  keeps a replaced running binary first; `yunetas build` warns when they are
+  stale. It runs as the agents' owner, never automatically.
 
 ### 4. Deactivate traces when done
 
