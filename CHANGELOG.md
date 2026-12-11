@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Changed
+
+- **`C_TASK`: the attr `idx_job`, the job that runs.** It counts from 0, and
+  it is read only (`SDF_RD|SDF_STATS`, read through `mt_reading`). A method
+  of a job reads it to find its job, and the job's own keys, in `jobs`:
+  `json_array_get(gobj_read_json_attr(task, "jobs"),
+  gobj_read_integer_attr(task, "idx_job"))`. So one method can serve every
+  job of a list, with the data of each job in the job. `EV_END_TASK` still
+  says where the task ended (`last_job`).
+- **`C_TASK`: a `gobj_results` with no attr `connected` is always there.**
+  The task reads `connected` down the chain of bottoms. If no gobj of that
+  chain has the attr (a worker of the same process), the first job runs at
+  the start. Up to 7.34.14 the start logged *"GClass Attribute NOT FOUND"*,
+  and the first job waited for an `EV_ON_OPEN` that never came. A
+  `gobj_results` with the attr behaves as before.
+- **`C_TASK` has a twin in JavaScript**, in gobj-js 7.34.0 (on npm): the same
+  attributes (with `idx_job`), states, events, trace levels and end. Its
+  methods are names of local methods, as in C. It comes with
+  `gobj_local_method()` and `gobj_has_bottom_attr()` in gobj-js, and gobj-js
+  now copies a default that is an object or an array for each gobj (every
+  gobj of a gclass held the same literal). The `kernel/js/gobj-js` submodule
+  moves to 7.34.0.
+- The doc of `C_TASK` says that `"exec_timeout": 0` is a job with no time
+  limit (a job that waits for a person). C always did it: a timer of 0
+  milliseconds is not armed.
+
+Test: `tests/c/c_task`, case I (a `gobj_results` with no `connected`, two
+jobs that read `idx_job` and their own `step`).
+
 ## v7.34.14 (2026-12-11)
 
 A lite release of the packages. No C code changed: the agents and the yunos

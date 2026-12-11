@@ -11,12 +11,12 @@ A **gclass** is a definition that the application registers one time at start
 up. It carries the schema of the attributes, the finite state machine, the
 methods of the lifecycle, the commands and the authorizations.
 
-**Source code:** [`src/gobj.js`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js)
+**Source code:** [`src/gobj.js`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js)
 
 ---
 
 (js_GObj)=
-## [`GObj`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L228)
+## [`GObj`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L228)
 
 The class of an instance. [`is_gobj()`](helpers_json.md#js_is_gobj) tells if a
 value is one. Application code does not build one with `new`. It calls a
@@ -25,7 +25,7 @@ creation function of the [lifecycle](lifecycle.md).
 ---
 
 (js_gclass_create)=
-## [`gclass_create()`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L1750)
+## [`gclass_create()`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L1777)
 
 Registers a gclass.
 
@@ -55,8 +55,36 @@ table that holds only [`SDATA_END()`](commands.md#js_SDATA_END). A value of `0`
 there passes the registration, and the creation of the first instance fails.
 :::
 
+(js_gobj_local_method)=
+## [`gobj_local_method(gobj, lmethod, kw, src)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L4683)
+
+Calls a local method of the gclass of `gobj`. The local methods are the
+`lmt` of [`gclass_create()`](#js_gclass_create): an object
+`{name: function}`. The function gets `(gobj, lmethod, kw, src)`, and
+`gobj_local_method()` returns what the function returns. The name is the
+whole name, in any case of letters, as in C (gobj-js 7.34.0+).
+
+```javascript
+const lmt = {
+    count_rows: (gobj, lmethod, kw, src) => {
+        return kw.rows.length;
+    }
+};
+gclass_create("C_MY_CLASS", event_types, states, gmt, lmt, attrs_table,
+              PRIVATE_DATA, 0, 0, 0, 0);
+
+const n = gobj_local_method(my_gobj, "count_rows", {rows: [1, 2, 3]}, gobj);   // 3
+```
+
+**Returns**
+
+What the method returns. If `gobj` is not there or is destroyed, or the
+gclass has no method with that name, the function logs an ERROR and returns
+`null`. [`C_TASK`](builtin_gclasses.md#js_register_c_task) calls the
+methods of its jobs with it.
+
 (js_gclass_flag_t)=
-## [`gclass_flag_t`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L274)
+## [`gclass_flag_t`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L274)
 
 The flags of a gclass.
 
@@ -69,18 +97,18 @@ The flags of a gclass.
 | `gcflag_singleton` | There is one instance only. |
 
 (js_gclass_find_by_name)=
-## [`gclass_find_by_name(gclass_name, verbose)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L2123)
+## [`gclass_find_by_name(gclass_name, verbose)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L2150)
 
 Finds a gclass by its name. With `verbose` set to `true` the function writes a
 log error when the gclass does not exist.
 
 (js_gclass_unregister)=
-## [`gclass_unregister(gclass)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L1864)
+## [`gclass_unregister(gclass)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L1891)
 
 Takes a gclass out of the register. It accepts the gclass or its name.
 
 (js_gclass_check_fsm)=
-## [`gclass_check_fsm(gclass)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L2030)
+## [`gclass_check_fsm(gclass)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L2057)
 
 Checks the finite state machine of a gclass, and gives the quantity of the
 errors that it finds. It finds an action that goes to a state that does not
@@ -94,22 +122,22 @@ These four functions build a gclass one piece at a time. Application code rarely
 needs them. A generator of code and a dynamic gclass use them.
 
 (js_gclass_add_state)=
-### [`gclass_add_state(gclass, state_name)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L1927)
+### [`gclass_add_state(gclass, state_name)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L1954)
 
 Adds one state.
 
 (js_gclass_add_ev_action)=
-### [`gclass_add_ev_action(gclass, state_name, event_name, action, next_state)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L1947)
+### [`gclass_add_ev_action(gclass, state_name, event_name, action, next_state)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L1974)
 
 Adds one row of `(event, action, next state)` to a state.
 
 (js_gclass_add_event_type)=
-### [`gclass_add_event_type(gclass, event_name, event_flag)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L1994)
+### [`gclass_add_event_type(gclass, event_name, event_flag)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L2021)
 
 Adds one event to the list of the events of the gclass.
 
 (js_gclass_event_type)=
-### [`gclass_event_type(gclass, event_name)`](https://github.com/artgins/gobj-js/blob/7.33.0/src/gobj.js#L2007)
+### [`gclass_event_type(gclass, event_name)`](https://github.com/artgins/gobj-js/blob/7.34.0/src/gobj.js#L2034)
 
 Gives the record of an event of the gclass, with its flags.
 
