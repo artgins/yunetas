@@ -725,8 +725,8 @@ sudo systemctl restart yuneta_agent22     # agent22 alone
 
 | Type | Packages |
 |------|----------|
-| Depends | `adduser`, `lsb-base`, `rsync`, `locales`, `rsyslog`, `init-system-helpers`, `gdb` |
-| Recommends | `curl`, `vim`, `sudo`, `tree`, `pipx`, `fail2ban`, `net-tools`, `locate`, `qrencode` (for `yuneta-node-label --svg`), `librsvg2-bin` and `python3` (for `yuneta-node-label --print`) |
+| Depends | `adduser`, `lsb-base`, `rsync`, `locales`, `rsyslog`, `init-system-helpers`, `gdb`, `logrotate` |
+| Recommends | `curl`, `vim`, `sudo`, `tree`, `pipx`, `fail2ban`, `net-tools`, `locate`, `qrencode` (for `yuneta-node-label --svg`), `librsvg2-bin` and `python3` (for `yuneta-node-label --print`), `rpm2cpio` and `cpio` (for a deploy center, which takes the `yuneta_agent` out of each `.rpm` of a release) |
 | Suggests | Full development toolchain (`git`, `cmake`, `gcc`, `clang`, `python3-dev`, crypto/compression libs, and others) |
 
 ## Optional Build-Time Configuration

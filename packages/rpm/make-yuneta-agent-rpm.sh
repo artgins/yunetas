@@ -1783,6 +1783,10 @@ Requires:       glibc-langpack-en, glibc-langpack-es
 Requires(post): (policycoreutils-python-utils if selinux-policy)
 Requires(postun): (policycoreutils-python-utils if selinux-policy)
 Recommends:     vim-enhanced, tree, pipx, fail2ban, net-tools, mlocate, curl, telnet, qrencode, librsvg2-tools, python3
+# cpio is for a deploy center: it takes the yuneta_agent out of each .rpm of
+# a release with rpm2cpio (in rpm) | cpio. A .deb needs dpkg-deb (dpkg, in
+# EPEL), which is not recommended: no deploy center runs on RHEL today.
+Recommends:     cpio
 
 %description
 Yuneta Agent binaries, runtime directories, SysV service, certbot hooks

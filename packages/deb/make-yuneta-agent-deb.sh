@@ -1354,6 +1354,11 @@ chmod 0755 "${WORKDIR}/etc/init.d/yuneta_agent"
 install -m 0755 "${WORKDIR}/etc/init.d/yuneta_agent" "${WORKDIR}/yuneta/agent/service/yuneta_agent"
 
 # --- control file ---
+#
+# rpm2cpio and cpio are for a deploy center: it takes the yuneta_agent out
+# of each package of a release (dpkg-deb for a .deb, rpm2cpio | cpio for a
+# .rpm). Recommends, not Depends: no script of this package runs them, and
+# apt-get install (install.sh, agent22 install-package) installs Recommends.
 cat > "${WORKDIR}/DEBIAN/control" <<EOF
 Package: ${PROJECT}
 Version: ${VERSION}-${RELEASE}
@@ -1363,7 +1368,7 @@ Architecture: ${ARCHITECTURE}
 Homepage: https://yuneta.io
 Maintainer: ArtGins S.L. <support@artgins.com>
 Depends: adduser, lsb-base, rsync, locales, rsyslog, init-system-helpers, gdb, logrotate
-Recommends: curl, vim, sudo, tree, pipx, fail2ban, net-tools, locate, qrencode, librsvg2-bin, python3
+Recommends: curl, vim, sudo, tree, pipx, fail2ban, net-tools, locate, qrencode, librsvg2-bin, python3, rpm2cpio, cpio
 Suggests: git, mercurial, make, cmake, ninja-build, gcc, clang, g++, python3-dev, python3-pip, python3-setuptools, python3-tk, python3-wheel, python3-venv, libjansson-dev, libpcre2-dev, liburing-dev, libcurl4-openssl-dev, zlib1g-dev, libssl-dev, perl, dos2unix, postgresql-server-dev-all, libpq-dev, kconfig-frontends, telnet, patch, gettext, snapd, gh
 Description: Yuneta's Agent
  Yuneta Agent binaries, runtime directories, systemd units (and a SysV script

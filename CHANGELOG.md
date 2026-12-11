@@ -16,6 +16,15 @@
 - `packages/install-yuneta-node-uuid.sh`: after a change of the node uuid,
   its message no longer says that `yunetas restart-agents` does nothing. It
   restarts the agents with CLI 1.6.0 and later.
+- **The packages recommend the tools that open a package of a release.** A
+  deploy center takes the `yuneta_agent` out of each package of a release:
+  with `dpkg-deb` from a `.deb`, and with `rpm2cpio | cpio` from a `.rpm`.
+  The `.deb` now recommends `rpm2cpio` and `cpio`, and the `.rpm` recommends
+  `cpio` (`rpm2cpio` is part of `rpm`). They are `Recommends`, not
+  `Depends`, because no script of the package uses them. `install.sh` and
+  agent22 `install-package` install the `Recommends` of the package. The
+  `.rpm` does not recommend `dpkg`, which is in EPEL. A deploy center on
+  RHEL needs it to open a `.deb`.
 
 ## v7.34.13 (2026-12-10)
 

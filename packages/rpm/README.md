@@ -105,6 +105,7 @@ and the install and remove logic are different:
 | PAM limits         | `common-session*`                     | `system-auth` / `password-auth` (default-on) |
 | Log rotation       | `Depends: logrotate`                  | `Requires: logrotate` (base repo, no EPEL)   |
 | Intrusion banning  | `Recommends: fail2ban`, banaction nftables/iptables | `Recommends: fail2ban` (EPEL), banaction firewalld |
+| Open a package of a release (a deploy center) | `Recommends: rpm2cpio, cpio` (`dpkg-deb` is in `dpkg`) | `Recommends: cpio` (`rpm2cpio` is in `rpm`); `dpkg-deb` (EPEL `dpkg`) is not recommended |
 
 The `/etc/logrotate.d/yuneta` drop-in is the same in both packages: the same
 paths, the same periods and the same `postrotate`. The *Log Rotation* section
