@@ -1,33 +1,58 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.16 (2026-12-12)
+
+A lite release of the agents, the controlcenter and the packages, with the
+`yunetas` CLI 1.6.1 and 1.6.2. The postinst of a package restarts `agent22`
+only when the main agent answers, so a main agent that fails to start no
+longer takes both ways into the node. `upgrade-agent` and `restart-agents`
+keep one copy of an old agent, in `/yuneta/agent/backups/`, and none on a
+development machine. The `help` of the agents and of the controlcenter shows
+its commands in sections. Upgrade the CLI on each machine with `pipx upgrade
+yunetas`. On the dev machine, the tests that the changes affect passed: the
+15 tests of `yuneta_agent`, `yuneta_agent22` and `controlcenter`, the 7
+scripts of `packages/tests` (215 checks in `test-yuneta-agent-cert.sh`), and
+the 273 tests of the CLI. There is no performance study: the `.c` files that
+changed are those of the agents and the controlcenter, and no measured
+figure runs them.
+
+### Fixed
+
+- **The postinst restarts `agent22` only when the main agent answers.** The
+  postinst of the `.deb` and the `%post` of the `.rpm` now wait for the main
+  agent to answer `*list-realms` on its local url, for 60 seconds at most.
+  Up to 7.34.15 they restarted `agent22` when `systemctl restart
+  yuneta_agent` succeeded. The units are `Type=forking`, so that happens
+  when the process forks. When a main agent started and then stopped,
+  `agent22` went to the new binary too, and a fault in their common code
+  left the node with no way in.
+    - Now `agent22` stays on its old binary, and the next `install-package`
+      brings the fix.
+    - An `agent22` that does not run is started even then, because it has no
+      old binary to keep.
+
+### Changed
 
 - **One copy of an old agent, in `/yuneta/agent/backups/`, and none on a
   development machine.** The `upgrade-agent` of `agent22` kept the main
   agent that ran as `yuneta_agent.bak-pre-<new version>`, beside the agents,
   one more at each upgrade. It now keeps one copy,
   `/yuneta/agent/backups/yuneta_agent`, and the next upgrade replaces it.
-  An upgrade to the release that runs leaves the copy as it is, because the
-  copy holds the release before. A development machine
-  (`Agent22.development_machine`) keeps no copy. The `yunetas` CLI 1.6.2
-  does the same in `restart-agents`, which kept
-  `<agent>.bak-running-<date>`. The old copies stay where they are: delete
-  them by hand.
-- The postinst of the `.deb` and the `%post` of the `.rpm` restart
-  `agent22` only when the main agent answers `*list-realms` on its local
-  url, in 60 seconds or less. Up to 7.34.15 they restarted it when
-  `systemctl restart yuneta_agent` succeeded. The units are
-  `Type=forking`, so that happens when the process forks. When a main
-  agent started and then stopped, `agent22` went to the new binary too,
-  and a fault in their common code left the node with no way in. Now
-  `agent22` stays on its old binary, and the next `install-package` brings
-  the fix. An `agent22` that does not run is started even then.
-- The `help` of `yuneta_agent`, `yuneta_agent22` and `controlcenter` shows
-  the commands in sections with titles. In `yuneta_agent`, each kind of
-  record has its section (realms, binaries, configurations, yunos, public
+    - An upgrade to the release that runs leaves the copy as it is, because
+      the copy holds the release before.
+    - A development machine (`Agent22.development_machine`) keeps no copy.
+    - The `yunetas` CLI 1.6.2 does the same in `restart-agents`, which kept
+      `<agent>.bak-running-<date>`.
+    - The old copies stay where they are: delete them by hand.
+- **The `help` of `yuneta_agent`, `yuneta_agent22` and `controlcenter`
+  shows the commands in sections with titles.** In `yuneta_agent`, each kind
+  of record has its section (realms, binaries, configurations, yunos, public
   services, snaps), with its list commands first. No command, alias or
-  parameter changed. The console of `gui_agent` reads only the command
-  lines of a `help`, so the titles do not change it.
+  parameter changed. The console of `gui_agent` reads only the command lines
+  of a `help`, so the titles do not change it.
+- **The `yunetas` CLI 1.6.1** (on PyPI): its help lists the commands in
+  panels with titles (Build, Sources, Configuration of the SDK, Projects,
+  Nodes, Deploy, About), each command with a summary of one line.
 
 ## v7.34.15 (2026-12-12)
 
