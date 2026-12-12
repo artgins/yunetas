@@ -2019,6 +2019,19 @@ equivalent.
   agent22), starts an agent that does not run (a stopped spare FIRST), and
   keeps a replaced running binary first; `yunetas build` warns when they are
   stale. It runs as the agents' owner, never automatically.
+- **The agents change by adding, not by changing** (rule of 2026-12-12). A
+  change to `yuneta_agent` or `yuneta_agent22` adds a command, a parameter,
+  an attribute or a field of an answer. What the existing ones do stays the
+  same. A change of behavior is the exception, and a command, parameter or
+  attribute that is removed or renamed is a change of behavior too. Such a
+  change gets its own heading in its CHANGELOG section, `### Changed
+  behavior of the agents`. Its release notes ask for staging (`wattyzer`)
+  first, because the operator updates the nodes from the deploy center. A
+  bug fix is not a change of behavior when the agent then does what its
+  documentation says. **Why:** a node does not go back to an older package
+  (no downgrade, decided 2026-12-12). `apt-get install -y` refuses it, and
+  an `agent22` that works can also install a newer package with the fix. So
+  the protection against a regression is an agent that keeps what worked.
 
 ### 4. Deactivate traces when done
 
