@@ -28,31 +28,84 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     done
 fi
 
+# The main agent first, and agent22 only once the main agent ANSWERS a
+# command, as the postinst of the packages does: the units are
+# Type=forking, so `systemctl restart` succeeds when the process has
+# forked, not when the agent works. A main agent that does not restart, or
+# does not answer, leaves a running agent22 on its old binary: the way into
+# the node. An agent22 that does not run has nothing to keep, and is
+# started even then. Each agent running outside its unit is stopped first
+# with its own --stop.
+_agent_outside_unit() {
+    # found as its own --stop finds it, by the base name of its argv[0]:
+    # its executable may be replaced, renamed, behind a symlink, or
+    # unreadable for a root without CAP_SYS_PTRACE
+    for _p in $(pgrep -x "$1" 2>/dev/null); do
+        _argv0="$(tr '\0' '\n' 2>/dev/null < "/proc/$_p/cmdline" | head -n 1)"
+        if [ "${_argv0##*/}" = "$1" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+_agent_runs() {
+    if [ "$(systemctl show -p MainPID --value "${1}.service")" != "0" ]; then
+        return 0
+    fi
+    _agent_outside_unit "$1"
+}
+_agent_into_its_unit() {
+    _a="$1"
+    if [ "$(systemctl show -p MainPID --value "${_a}.service")" = "0" ] && _agent_outside_unit "$_a"; then
+        su -s /bin/sh -c "/yuneta/agent/${_a} --config-file=/yuneta/agent/${_a}.json --stop" yuneta || true
+        sleep 2
+    fi
+    systemctl restart "${_a}.service"
+}
+# The check of `yunetas restart-agents`: '*list-realms' on the local url of
+# the main agent, for up to 60 s. A ycommand with no agent to talk to
+# retries for ever, so each try has its own timeout. The clock is
+# /proc/uptime, which no change of the date moves.
+_main_agent_answers() {
+    if [ ! -x /yuneta/bin/ycommand ]; then
+        echo "/yuneta/bin/ycommand is not there: cannot tell whether yuneta_agent answers" >&2
+        return 1
+    fi
+    _deadline=$(( $(cut -d. -f1 /proc/uptime) + 60 ))
+    while [ "$(cut -d. -f1 /proc/uptime)" -lt "$_deadline" ]; do
+        if su -s /bin/sh -c "timeout 10 /yuneta/bin/ycommand -c '*list-realms'" yuneta >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
 if [ "$UNITS" = "1" ]; then
     systemctl daemon-reload || true
     systemctl enable yuneta_agent.service yuneta_agent22.service || true
-    for _a in yuneta_agent yuneta_agent22; do
-        # An agent running outside its unit, found as its own --stop finds
-        # it, by the base name of its argv[0]: its executable may be
-        # replaced, renamed, behind a symlink, or unreadable for a root
-        # without CAP_SYS_PTRACE
-        _outside=0
-        for _p in $(pgrep -x "$_a" 2>/dev/null); do
-            _argv0="$(tr '\0' '\n' 2>/dev/null < "/proc/$_p/cmdline" | head -n 1)"
-            if [ "${_argv0##*/}" = "${_a}" ]; then
-                _outside=1
-            fi
-        done
-        if [ "$(systemctl show -p MainPID --value "${_a}.service")" = "0" ] && [ "$_outside" = "1" ]; then
-            su -s /bin/sh -c "/yuneta/agent/${_a} --config-file=/yuneta/agent/${_a}.json --stop" yuneta || true
-            sleep 2
+    _main_failed=""
+    if ! _agent_into_its_unit yuneta_agent; then
+        _main_failed="did not restart: systemctl status yuneta_agent"
+    elif ! _main_agent_answers; then
+        _main_failed="restarted but does not answer '*list-realms' on its local url in 60 s: journalctl -u yuneta_agent"
+    fi
+    if [ -z "$_main_failed" ]; then
+        if ! _agent_into_its_unit yuneta_agent22; then
+            echo "ERROR: systemctl restart yuneta_agent22.service failed: systemctl status yuneta_agent22" >&2
+            exit 1
         fi
-        if ! systemctl restart "${_a}.service"; then
-            echo "ERROR: systemctl restart ${_a}.service failed: systemctl status ${_a}" >&2
-            exit 1      # agent22 left as it is: never both down
-        fi
-    done
-    exit 0
+        exit 0
+    fi
+    if _agent_runs yuneta_agent22; then
+        echo "ERROR: yuneta_agent.service ${_main_failed}. yuneta_agent22 left as it was: it is the way into the node" >&2
+        exit 1
+    fi
+    echo "ERROR: yuneta_agent.service ${_main_failed}. yuneta_agent22 did not run: it is started, as a way into the node" >&2
+    if ! _agent_into_its_unit yuneta_agent22; then
+        echo "ERROR: systemctl restart yuneta_agent22.service failed: systemctl status yuneta_agent22" >&2
+    fi
+    exit 1
 fi
 
 if [ ! -x "/etc/init.d/yuneta_agent" ]; then

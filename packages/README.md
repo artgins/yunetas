@@ -236,6 +236,11 @@ makes sure of these points:
   `pgrep` and `su`, and a fake `/proc`. The cases are systemd with and without
   the units, a unit that does not restart, and an old
   `/etc/init.d/yuneta_agent`.
+- The helper, both postinsts, and the SysV script with the units start
+  `agent22` only when the main agent answers `*list-realms`. A stub of `su`
+  gives the answer, and a stub of `sleep` moves the clock of `/proc/uptime`.
+  The cases are an answer, no answer in 60 seconds, a main agent that does
+  not start, an `agent22` that does not run, and no `ycommand`.
 - The two helpers use the SysV tools of the system: `update-rc.d` and
   `invoke-rc.d` on Debian, `chkconfig` and `service` on Red Hat. The test runs
   each helper once with each set of tools.

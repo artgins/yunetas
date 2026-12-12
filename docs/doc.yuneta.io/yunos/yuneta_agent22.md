@@ -398,7 +398,8 @@ Each step has a reason:
   `install-package` brings the fix. An `agent22` that does not run is
   started even then, because it has no old binary to keep. Up to 7.34.15,
   the postinst restarted `agent22` when `systemctl restart` of the main
-  agent succeeded.
+  agent succeeded. The service helper (`install-yuneta-service.sh`) and the
+  SysV script with the units wait the same way.
 - systemd expands `%` and `$` in the command line of a unit, and a URL can
   contain both. The option that stops it (`--expand-environment=no`) is in
   systemd 254 and later, and Rocky 9 has 252. So the URL goes in a file, and

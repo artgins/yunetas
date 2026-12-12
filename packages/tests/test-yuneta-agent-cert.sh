@@ -441,7 +441,7 @@ case "$1" in
     show)
         echo 0
         ;;
-    restart)
+    restart|start)
         for _d in usr/lib/systemd/system lib/systemd/system etc/systemd/system run/systemd/generator.late; do
             if [ -f "${SROOT}/${_d}/$2" ]; then
                 case " ${FAIL_RESTART} " in
@@ -452,7 +452,7 @@ case "$1" in
                 exit 0
             fi
         done
-        echo "Failed to restart $2: Unit $2 not found." >&2
+        echo "Failed to $1 $2: Unit $2 not found." >&2
         exit 5
         ;;
 esac
@@ -490,7 +490,12 @@ chmod 0755 "${NOCMP}/cmp"
 service_root() {    # 1: a systemd that runs, 0: none
     rm -rf "${SROOT:?}"
     mkdir -p "${SROOT}/yuneta/agent/service" "${SROOT}/etc/init.d" "${SROOT}/usr/sbin" \
-        "${SROOT}/pgrep" "${SROOT}/proc"
+        "${SROOT}/pgrep" "${SROOT}/proc" "${SROOT}/yuneta/bin"
+    #   the clock and the ycommand of the wait for the main agent (the su
+    #   stub answers its check)
+    echo "1000.00 0.00" > "${SROOT}/proc/uptime"
+    printf '#!/bin/sh\nexit 0\n' > "${SROOT}/yuneta/bin/ycommand"
+    chmod 0755 "${SROOT}/yuneta/bin/ycommand"
     cp "${SERVICE_DIR}/yuneta_agent" "${SROOT}/yuneta/agent/service/yuneta_agent"
     if [ "$SYSV_TOOLS" = "deb" ]; then
         cp "${STUBS}/su" "${SROOT}/usr/sbin/update-rc.d"
@@ -533,8 +538,9 @@ agent_exe() {    # form name
             ;;
     esac
 }
-run_helper() {    # helper; FAIL_RESTART: the units whose restart fails
+run_helper() {    # helper [args]; FAIL_RESTART: the units whose (re)start fails
     sed "s#\([ \"'(=]\)/\(run\|usr\|lib\|etc\|yuneta\|proc\)/#\1${SROOT}/\2/#g" "$1" > "${WORK}/helper.sh"
+    shift
     : > "$SLOG"
     if [ "$SYSV_TOOLS" = "rpm" ]; then
         _path="$RHEL_PATH"
@@ -542,7 +548,8 @@ run_helper() {    # helper; FAIL_RESTART: the units whose restart fails
         _path="${STUBS}:${PATH}"
     fi
     env PATH="${EXTRA_PATH:+${EXTRA_PATH}:}${_path}" SLOG="$SLOG" SROOT="$SROOT" \
-        FAIL_RESTART="${FAIL_RESTART:-}" sh "${WORK}/helper.sh" > "${WORK}/helper.out" 2>&1
+        FAIL_RESTART="${FAIL_RESTART:-}" SU_ANSWER="${SU_ANSWER:-0}" \
+        sh "${WORK}/helper.sh" "$@" > "${WORK}/helper.out" 2>&1
 }
 sysv_tools_used() {
     grep -E '^(update-rc.d|chkconfig|invoke-rc.d|service) ' "$SLOG" | paste -sd'|' -
@@ -588,7 +595,8 @@ for SYSV_TOOLS in deb rpm; do
     check "$flavour service, a generated unit: the SysV start" "$(sysv_starts)" "1"
 
     #   The units: each agent running outside its unit is stopped, then its
-    #   unit restarted, the main agent first
+    #   unit restarted, the main agent first, and agent22 once the main
+    #   agent answers the check
     service_root 1
     service_units
     agent_running yuneta_agent 101 "${SROOT}/yuneta/agent/yuneta_agent" /yuneta/agent/yuneta_agent
@@ -597,8 +605,8 @@ for SYSV_TOOLS in deb rpm; do
     rc=$?
     check "$flavour service, the units: 0" "$rc" "0"
     check "$flavour service, the units: both agents outside stopped first" \
-        "$(grep -E '^(su |systemctl restart)' "$SLOG" | sed 's/^su .*\/\(yuneta_agent[0-9]*\) .*/stop:\1/; s/^systemctl restart \(.*\)\.service/restart:\1/' | paste -sd' ' -)" \
-        "stop:yuneta_agent restart:yuneta_agent stop:yuneta_agent22 restart:yuneta_agent22"
+        "$(grep -E '^(su |systemctl restart)' "$SLOG" | sed 's/^su .*list-realms.*/check:yuneta_agent/; s/^su .*\/\(yuneta_agent[0-9]*\) .*/stop:\1/; s/^systemctl restart \(.*\)\.service/restart:\1/' | paste -sd' ' -)" \
+        "stop:yuneta_agent restart:yuneta_agent check:yuneta_agent stop:yuneta_agent22 restart:yuneta_agent22"
     check "$flavour service, the units: no SysV start" "$(sysv_starts)" "0"
 
     #   ... a restart that fails: said, not 0, and agent22 left as it is
@@ -845,11 +853,8 @@ chmod 0755 "$STUBS_WAIT"/*
 wait_root() {    # agent22: running|stopped; ycommand: 1 there, 0 not there
     service_root 1
     service_units
-    echo "1000.00 0.00" > "${SROOT}/proc/uptime"
-    mkdir -p "${SROOT}/yuneta/bin"
-    if [ "$2" = "1" ]; then
-        printf '#!/bin/sh\nexit 0\n' > "${SROOT}/yuneta/bin/ycommand"
-        chmod 0755 "${SROOT}/yuneta/bin/ycommand"
+    if [ "$2" = "0" ]; then
+        rm -f "${SROOT}/yuneta/bin/ycommand"
     fi
     if [ "$1" = "running" ]; then
         agent_running yuneta_agent22 301 "${SROOT}/yuneta/agent/yuneta_agent22" /yuneta/agent/yuneta_agent22
@@ -905,6 +910,89 @@ check ".rpm wait, the main agent answers: the agent runs" "$(tail -n 1 "${WORK}/
 wait_root running 1
 SU_ANSWER=1 run_wait rpm
 check ".rpm wait, the main agent does not answer: the agent is not running" "$(tail -n 1 "${WORK}/snippet.out")" "started=0"
+
+#
+#   The same wait in install-yuneta-service.sh and in the SysV script with
+#   the units (start, and the start of a restart). The helper restarts the
+#   units, the SysV script starts them; either answers 1 when the main
+#   agent does not start or does not answer
+#
+starts() {
+    grep '^systemctl start yuneta_agent' "$SLOG" | sed 's/.* //' | paste -sd' ' -
+}
+sysv="${SERVICE_DIR}/yuneta_agent"
+wait_root running 1
+EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=0 run_helper "$helper"
+rc=$?
+check "service wait, the main agent answers: 0" "$rc" "0"
+check "service wait, the main agent answers: both restarted" "$(restarts)" \
+    "yuneta_agent.service yuneta_agent22.service"
+check "service wait, the main agent answers: one try" "$(answers)" "1"
+wait_root running 1
+EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=1 run_helper "$helper"
+rc=$?
+check "service wait, the main agent does not answer: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+check "service wait, the main agent does not answer: agent22 left as it was" "$(restarts)" \
+    "yuneta_agent.service"
+check "service wait, the main agent does not answer: agent22 not stopped" "$(stops)" "0"
+check "service wait, the main agent does not answer: 6 tries in the 60 s" "$(answers)" "6"
+check "service wait, the main agent does not answer: said" \
+    "$(grep -c "does not answer '\*list-realms'" "${WORK}/helper.out")" "1"
+wait_root stopped 1
+EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=1 run_helper "$helper"
+rc=$?
+check "service wait, no answer and agent22 does not run: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+check "service wait, no answer and agent22 does not run: agent22 started" "$(restarts)" \
+    "yuneta_agent.service yuneta_agent22.service"
+wait_root stopped 1
+EXTRA_PATH="$STUBS_WAIT" FAIL_RESTART="yuneta_agent.service" run_helper "$helper"
+check "service wait, the main agent does not restart and agent22 does not run: agent22 started" \
+    "$(restarts)" "yuneta_agent.service yuneta_agent22.service"
+check "service wait, the main agent does not restart: no try" "$(answers)" "0"
+wait_root running 0
+EXTRA_PATH="$STUBS_WAIT" run_helper "$helper"
+rc=$?
+check "service wait, no ycommand: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+check "service wait, no ycommand: agent22 left as it was" "$(restarts)" "yuneta_agent.service"
+
+for verb in start restart; do
+    #   agent22 runs outside its unit, so the start would stop it and start
+    #   its unit, on the new binary: the case the wait is for
+    wait_root running 1
+    EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=0 run_helper "$sysv" "$verb"
+    rc=$?
+    check "SysV $verb wait, the main agent answers: 0" "$rc" "0"
+    check "SysV $verb wait, the main agent answers: both units started" "$(starts)" \
+        "yuneta_agent.service yuneta_agent22.service"
+    check "SysV $verb wait, the main agent answers: agent22 moved into its unit" "$(stops)" "1"
+    check "SysV $verb wait, the main agent answers: one try" "$(answers)" "1"
+    wait_root running 1
+    EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=1 run_helper "$sysv" "$verb"
+    rc=$?
+    check "SysV $verb wait, the main agent does not answer: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+    check "SysV $verb wait, the main agent does not answer: agent22 left as it was" "$(starts)" \
+        "yuneta_agent.service"
+    check "SysV $verb wait, the main agent does not answer: agent22 not stopped" "$(stops)" "0"
+    check "SysV $verb wait, the main agent does not answer: 6 tries in the 60 s" "$(answers)" "6"
+    check "SysV $verb wait, the main agent does not answer: said" \
+        "$(grep -c "does not answer '\*list-realms'" "${WORK}/helper.out")" "1"
+    wait_root running 1
+    EXTRA_PATH="$STUBS_WAIT" FAIL_RESTART="yuneta_agent.service" run_helper "$sysv" "$verb"
+    rc=$?
+    check "SysV $verb wait, the main agent does not start: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+    check "SysV $verb wait, the main agent does not start: agent22 left as it was" "$(starts)" \
+        "yuneta_agent.service"
+    check "SysV $verb wait, the main agent does not start: no try" "$(answers)" "0"
+    wait_root stopped 1
+    EXTRA_PATH="$STUBS_WAIT" SU_ANSWER=1 run_helper "$sysv" "$verb"
+    rc=$?
+    check "SysV $verb wait, no answer and agent22 does not run: not 0" "$( [ "$rc" -ne 0 ] && echo failed)" "failed"
+    check "SysV $verb wait, no answer and agent22 does not run: agent22 started" "$(starts)" \
+        "yuneta_agent.service yuneta_agent22.service"
+    wait_root running 0
+    EXTRA_PATH="$STUBS_WAIT" run_helper "$sysv" "$verb"
+    check "SysV $verb wait, no ycommand: agent22 left as it was" "$(starts)" "yuneta_agent.service"
+done
 
 #
 #   The warning of the agent's build (yuno_agent/CMakeLists.txt) about the

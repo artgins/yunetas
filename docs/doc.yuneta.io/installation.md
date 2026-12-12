@@ -1188,7 +1188,16 @@ the units it enables and starts the SysV script, also under systemd. Up to
 7.30.16 a systemd without the units was enough: the helper stopped the
 agents that ran outside, failed to restart a unit that does not exist, and
 left them stopped with exit 0. Now, when a restart fails, the helper says so
-and exits 1, and it leaves `yuneta_agent22` as it is.
+and exits 1.
+
+The helper restarts `yuneta_agent22` only when the main agent answers
+`*list-realms` on its local url, in 60 seconds or less. The units are
+`Type=forking`, so a successful restart proves only that the process forked.
+If the main agent does not restart or does not answer, a running
+`yuneta_agent22` stays on its old binary: it is the way into the node. A
+`yuneta_agent22` that does not run is started, because it has nothing to
+keep. The SysV script with the units (`start`, `restart`) waits the same
+way. The postinst of the packages also waits the same way.
 
 Since 7.34.13 the `.deb` and the `.rpm` carry the same SysV script and the
 same two helpers. The helpers use `update-rc.d` and `invoke-rc.d` on Debian,
