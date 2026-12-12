@@ -49,6 +49,7 @@
  */
 #define AGENT_DIR           "/yuneta/agent"
 #define AGENT_UPGRADE_DIR   "/yuneta/agent/upgrade"
+#define AGENT_BACKUP_DIR    "/yuneta/agent/backups"
 /*
  *  install-package: agent22 writes the url and the sha256 in PACKAGE_DIR
  *  (yuneta's); PACKAGE_PROGRAM (root's, in the package) checks them, copies
@@ -128,7 +129,6 @@ PRIVATE int add_console_route(
 );
 PRIVATE int delete_console(hgobj gobj, const char *name);
 PRIVATE BOOL node_builds_from_source(void);
-PRIVATE BOOL version_names_a_file(const char *version);
 PRIVATE json_t *binary_role_info(hgobj gobj, const char *path);
 PRIVATE int restart_main_agent(hgobj gobj);
 PRIVATE long main_agent_unit_pid(void);
@@ -307,7 +307,7 @@ SDATA (DTP_INTEGER,     "console_pause_tx_queue",SDF_WR,        "256",          
 SDATA (DTP_INTEGER,     "console_max_tx_queue",SDF_WR,          "8192",         "Most messages the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed, with a warning. A message carries up to 1 KB of console output. 0: no bound"),
 SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      "Flow control of a console, in bytes: when the link has this many bytes or more waiting to be sent (its transport's cur_tx_bytes), the console pauses as with console_pause_tx_queue. A message of a console is about 2 KB, so 256 of them (console_pause_tx_queue) come first. 0: none"),
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
-SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and the card of the node says so. Set it in the json file of agent22"),
+SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, upgrade-agent keeps no copy of the old main agent, and the card of the node says so. Set it in the json file of agent22"),
 SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
 SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -1028,13 +1028,16 @@ PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj
  *  name that is not its role, so it keeps its name, and the directory is
  *  on the same filesystem as the agent's, for the rename), must say it is
  *  a yuneta_agent (--print-role). The binary that RUNS is kept as
- *  `yuneta_agent.bak-pre-<new version>`, and its version is the one the
- *  answer gives: it is copied from /proc/<MainPID>/exe of the unit (to
+ *  `backups/yuneta_agent`, ONE copy, which keeps the name of its role (a
+ *  yuno runs only under it), and its version is the one the answer gives:
+ *  it is copied from /proc/<MainPID>/exe of the unit (to
  *  `upgrade/running/yuneta_agent`, the name of its role, for --print-role).
  *  A build that ran before has replaced the file on disk already, so the
  *  file is not the binary that runs. With no unit, or /proc not readable,
- *  the file on disk is kept (a hard link), and the answer says so. A
- *  backup already there is left as it is. The new binary takes its name
+ *  the file on disk is kept (a hard link), and the answer says so. The
+ *  copy is replaced each time, except by an upgrade to the release that
+ *  runs: then it holds the release before, and is left as it is. A
+ *  development machine keeps no copy. The new binary takes its name
  *  with one rename(). Then the agent is
  *  restarted in its systemd unit (`sudo -n systemctl restart --no-block`),
  *  so this answers before the main agent is back.
@@ -1187,29 +1190,6 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
     snprintf(new_version, sizeof(new_version), "%s", kw_get_str(gobj, new_info, "version", "", 0));
     JSON_DECREF(new_info)
 
-    if(!version_names_a_file(new_version)) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "The new agent binary gives a version that cannot name its backup",
-            "version",      "%s", new_version,
-            NULL
-        );
-        unlink(new_path);
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf(
-                "%s: the binary says version '%s': only [A-Za-z0-9._-] allowed, "
-                "not starting with '.', no '..'",
-                gobj_yuno_role_plus_name(), new_version
-            ),
-            0,
-            0,
-            kw  // owned
-        );
-    }
-
     /*----------------------------------------*
      *  The binary that runs: its version
      *----------------------------------------*/
@@ -1229,62 +1209,18 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
     /*----------------------------------------*
      *  Keep the one that runs, then replace it
      *----------------------------------------*/
-    char backup_name[NAME_MAX];
-    char backup_path[PATH_MAX];
-    int backup_len = snprintf(backup_name, sizeof(backup_name), "%s.bak-pre-%s", MAIN_AGENT, new_version);
-    if(backup_len < 0 || backup_len >= (int)sizeof(backup_name)) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "The version of the new agent is too long to name its backup",
-            "version",      "%s", new_version,
-            NULL
-        );
-        unlink(new_path);
+    BOOL development = gobj_read_bool_attr(gobj, "development_machine");
+    char backup_path[PATH_MAX] = "";
+    BOOL backup_was_there = FALSE;
+    if(development) {
         if(from_running) {
             unlink(running_path);
         }
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf("%s: the version '%s' is too long to name the backup",
-                gobj_yuno_role_plus_name(), new_version),
-            0,
-            0,
-            kw  // owned
-        );
-    }
-    if(!build_path(backup_path, sizeof(backup_path), AGENT_DIR, backup_name, NULL)) {
-        // Error already logged
-        unlink(new_path);
-        if(from_running) {
-            unlink(running_path);
-        }
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf("%s: cannot build the path of the backup", gobj_yuno_role_plus_name()),
-            0,
-            0,
-            kw  // owned
-        );
-    }
-
-    BOOL backup_was_there = (access(backup_path, F_OK) == 0)? TRUE : FALSE;
-    if(!backup_was_there) {
-        const char *kept = from_running? running_path : agent_path;
-        int ret = from_running? rename(running_path, backup_path) : link(agent_path, backup_path);
-        if(ret < 0 && !(errno == ENOENT && !from_running)) {   // no file on disk: nothing to keep
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot keep the binary of the main agent: not replaced",
-                "path",         "%s", kept,
-                "backup",       "%s", backup_path,
-                "errno",        "%d", errno,
-                "strerror",     "%s", strerror(errno),
-                NULL
-            );
+    } else {
+        char staged_path[PATH_MAX];
+        if(!build_path(backup_path, sizeof(backup_path), AGENT_BACKUP_DIR, MAIN_AGENT, NULL) ||
+                !build_path(staged_path, sizeof(staged_path), AGENT_UPGRADE_DIR, "kept-" MAIN_AGENT, NULL)) {
+            // Error already logged
             unlink(new_path);
             if(from_running) {
                 unlink(running_path);
@@ -1292,15 +1228,81 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
             return msg_iev_build_response(
                 gobj,
                 -1,
-                json_sprintf("%s: cannot keep '%s' as '%s': not replaced",
-                    gobj_yuno_role_plus_name(), kept, backup_path),
+                json_sprintf("%s: cannot build the path of the backup", gobj_yuno_role_plus_name()),
                 0,
                 0,
                 kw  // owned
             );
         }
-    } else if(from_running) {
-        unlink(running_path);   // the backup there is left as it is
+        if(!is_directory(AGENT_BACKUP_DIR) && mkrdir(AGENT_BACKUP_DIR, yuneta_xpermission()) < 0) {
+            // Error already logged
+            unlink(new_path);
+            if(from_running) {
+                unlink(running_path);
+            }
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: cannot create '%s'", gobj_yuno_role_plus_name(), AGENT_BACKUP_DIR),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+
+        backup_was_there = (access(backup_path, F_OK) == 0 && strcmp(old_version, new_version) == 0)?
+            TRUE : FALSE;
+        if(backup_was_there) {
+            if(from_running) {
+                unlink(running_path);
+            }
+        } else {
+            const char *kept = from_running? running_path : agent_path;
+            int ret;
+            if(from_running) {
+                ret = rename(running_path, backup_path);
+            } else {
+                /*
+                 *  Linked beside, then renamed over the old copy: the old
+                 *  copy is never gone before the new one is in place
+                 */
+                unlink(staged_path);
+                ret = link(agent_path, staged_path);
+                if(ret == 0) {
+                    ret = rename(staged_path, backup_path);
+                    if(ret < 0) {
+                        int err = errno;
+                        unlink(staged_path);
+                        errno = err;
+                    }
+                }
+            }
+            if(ret < 0 && !(errno == ENOENT && !from_running)) {   // no file on disk: nothing to keep
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_SYSTEM,
+                    "msg",          "%s", "Cannot keep the binary of the main agent: not replaced",
+                    "path",         "%s", kept,
+                    "backup",       "%s", backup_path,
+                    "errno",        "%d", errno,
+                    "strerror",     "%s", strerror(errno),
+                    NULL
+                );
+                unlink(new_path);
+                if(from_running) {
+                    unlink(running_path);
+                }
+                return msg_iev_build_response(
+                    gobj,
+                    -1,
+                    json_sprintf("%s: cannot keep '%s' as '%s': not replaced",
+                        gobj_yuno_role_plus_name(), kept, backup_path),
+                    0,
+                    0,
+                    kw  // owned
+                );
+            }
+        }
     }
 
     if(rename(new_path, agent_path) < 0) {
@@ -1335,6 +1337,7 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
         "new_version",  "%s", new_version,
         "backup",       "%s", backup_path,
         "backup_was_there", "%d", backup_was_there,
+        "development_machine", "%d", development,
         NULL
     );
 
@@ -1355,6 +1358,25 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
             break;
     }
 
+    const char *old_shown = empty_string(old_version)? "?" : old_version;
+    json_t *jn_comment;
+    if(development) {
+        jn_comment = json_sprintf("%s: %s %s -> %s, no copy of the old one kept (a development machine); %s",
+            gobj_yuno_role_plus_name(), MAIN_AGENT, old_shown, new_version, restart
+        );
+    } else if(backup_was_there) {
+        jn_comment = json_sprintf("%s: %s %s -> %s, %s left as it was (the release before %s); %s",
+            gobj_yuno_role_plus_name(), MAIN_AGENT, old_shown, new_version,
+            backup_path, new_version, restart
+        );
+    } else {
+        jn_comment = json_sprintf("%s: %s %s -> %s, the %s kept as %s; %s",
+            gobj_yuno_role_plus_name(), MAIN_AGENT, old_shown, new_version,
+            from_running? "one that runs" : "one on disk (NOT the one that runs: see the log)",
+            backup_path, restart
+        );
+    }
+
     json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:b, s:s}",
         "old_version", old_version,
         "old_from", from_running? "running" : "disk",
@@ -1366,16 +1388,7 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
     return msg_iev_build_response(
         gobj,
         (restarted < 0)? -1 : 0,
-        json_sprintf("%s: %s %s -> %s, the %s kept as %s%s; %s",
-            gobj_yuno_role_plus_name(),
-            MAIN_AGENT,
-            empty_string(old_version)? "?" : old_version,
-            new_version,
-            from_running? "one that runs" : "one on disk (NOT the one that runs: see the log)",
-            backup_path,
-            backup_was_there? " (a backup already there, left as it was)" : "",
-            restart
-        ),
+        jn_comment,
         0,
         jn_data, // owned
         kw  // owned
@@ -2764,25 +2777,6 @@ PRIVATE BOOL node_builds_from_source(void)
         return FALSE;   // Error already logged
     }
     return is_directory(kernel_dir) && access(git_path, F_OK) == 0;
-}
-
-/***************************************************************************
- *  A version a file can be named after: [A-Za-z0-9._-], not starting
- *  with '.', no ".."
- ***************************************************************************/
-PRIVATE BOOL version_names_a_file(const char *version)
-{
-    if(empty_string(version) || version[0] == '.' || strstr(version, "..")) {
-        return FALSE;
-    }
-    for(const char *c = version; *c; c++) {
-        BOOL ok = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') ||
-            (*c >= 'A' && *c <= 'Z') || *c == '.' || *c == '_' || *c == '-';
-        if(!ok) {
-            return FALSE;
-        }
-    }
-    return TRUE;
 }
 
 /***************************************************************************

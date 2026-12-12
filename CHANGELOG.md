@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **One copy of an old agent, in `/yuneta/agent/backups/`, and none on a
+  development machine.** The `upgrade-agent` of `agent22` kept the main
+  agent that ran as `yuneta_agent.bak-pre-<new version>`, beside the agents,
+  one more at each upgrade. It now keeps one copy,
+  `/yuneta/agent/backups/yuneta_agent`, and the next upgrade replaces it.
+  An upgrade to the release that runs leaves the copy as it is, because the
+  copy holds the release before. A development machine
+  (`Agent22.development_machine`) keeps no copy. The `yunetas` CLI 1.6.2
+  does the same in `restart-agents`, which kept
+  `<agent>.bak-running-<date>`. The old copies stay where they are: delete
+  them by hand.
 - The postinst of the `.deb` and the `%post` of the `.rpm` restart
   `agent22` only when the main agent answers `*list-realms` on its local
   url, in 60 seconds or less. Up to 7.34.15 they restarted it when

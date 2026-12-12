@@ -303,8 +303,10 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
 
 - **Upgrading the main agent on a node that builds from source** (7.31.27).
   `agent22`'s `upgrade-agent content64=<binary>`, sent through the control
-  center (`.ovh:1997`): it checks the role with `--print-role`, keeps
-  `yuneta_agent.bak-pre-<version>`, renames the new binary in place, and
+  center (`.ovh:1997`): it checks the role with `--print-role`, keeps one
+  copy of the old binary as `backups/yuneta_agent` (none on a development
+  machine, and up to 7.34.15 it was `yuneta_agent.bak-pre-<version>`),
+  renames the new binary in place, and
   restarts `yuneta_agent.service` with `sudo -n systemctl restart
   --no-block`. Verified on a staging node 2026-11-20: a 36 MB binary went
   through the control center, the agent came back in its unit, and no yuno

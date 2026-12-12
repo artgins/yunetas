@@ -422,8 +422,12 @@ The command does these steps, in this order:
    failed, the spare stays as it is.
 
 If a build replaced the binary that runs, the command first keeps that binary
-as `/yuneta/agent/<agent>.bak-running-<date>`. After the restart, that binary
-exists nowhere else. An agent that runs the binary on disk gets no copy.
+as `/yuneta/agent/backups/<agent>`. After the restart, that binary exists
+nowhere else. There is one copy for each agent, and the next restart replaces
+it. A development machine (`"Agent22.development_machine": true` in the json
+of agent22) keeps no copy. An agent that runs the binary on disk gets no copy.
+Up to CLI 1.6.1 the copy was `/yuneta/agent/<agent>.bak-running-<date>`,
+beside the agents, one more at each restart.
 
 If the spare does not start, the command does not touch the main agent and
 exits 1. With no spare, a main agent that does not come up leaves the node

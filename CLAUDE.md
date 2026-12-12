@@ -2042,7 +2042,8 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
   run only the tests the change affects (not the full suite below), and
   deploy ONLY the affected binary -- the agent with `systemctl restart` of its
   unit (`--stop`/`--start` on a node without the units), one
-  agent at a time and a `*.bak-pre-<version>` of the running one first; the
+  agent at a time and a copy of the running one in `/yuneta/agent/backups/`
+  first (none on a development machine); the
   controlcenter as a new release of 1996/1997 on the company server. No rebuild of every
   yuno, no `sync-binaries` round over the nodes. **Why:** the full procedure
   cost hours for two standalone binaries (7.25.13). The full procedure comes back when the

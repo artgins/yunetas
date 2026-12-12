@@ -225,8 +225,14 @@ The command does these steps:
 3. It copies the binary that runs from `/proc/<MainPID>/exe` of
    `yuneta_agent.service` to `/yuneta/agent/upgrade/running/yuneta_agent`.
    It reads the old version from that copy (7.31.28+).
-4. It keeps that copy as `yuneta_agent.bak-pre-<new version>`. If that
-   backup is already there, it stays as it is.
+4. It keeps that copy as `/yuneta/agent/backups/yuneta_agent`. There is
+   one copy, and the next upgrade replaces it. The copy keeps the name of
+   its role, because a yuno runs only under that name. When the version
+   that runs is the new version, the copy holds the release before it and
+   stays as it is. A development machine (`Agent22.development_machine`)
+   keeps no copy. Up to 7.34.15 the copy was
+   `yuneta_agent.bak-pre-<new version>`, beside the agents, one more at each
+   upgrade.
 5. It renames the new binary over `/yuneta/agent/yuneta_agent`.
 6. It restarts `yuneta_agent.service` with `sudo -n systemctl restart
    --no-block`.
@@ -235,12 +241,14 @@ The answer comes before the main agent is back:
 
 ```text
 yuneta_agent22^node1: yuneta_agent 7.31.26 -> 7.31.27, the one that
-runs kept as /yuneta/agent/yuneta_agent.bak-pre-7.31.27; restart of
+runs kept as /yuneta/agent/backups/yuneta_agent; restart of
 yuneta_agent.service queued
 ```
 
 The data of the answer has `old_version`, `old_from` (`running` or `disk`),
-`new_version`, `backup`, `backup_was_there` and `restart`.
+`new_version`, `backup`, `backup_was_there` and `restart`. On a development
+machine `backup` is empty. `backup_was_there` is true when the copy of the
+release before stayed as it was.
 
 A build on the node replaces `/yuneta/agent/yuneta_agent` while the agent
 runs. So the file on disk can be the new binary already, and only

@@ -49,9 +49,15 @@
 #        (no-permission); one with agent22-build-packages has to
 #        build-package-status, and none to list-built-packages.
 #     5. With no kernel/ (a node of packages): package-node.
+#     5b. upgrade-agent keeps ONE copy of the old main agent, as
+#        /yuneta/agent/backups/yuneta_agent, and no *.bak-* beside the
+#        agents: 7.0.1 -> 7.0.2 keeps 7.0.1; another binary of 7.0.2 leaves
+#        that copy as it is (it holds the release before); 7.0.2 -> 7.0.3
+#        replaces it with 7.0.2.
 #     6. A development machine (Agent22.development_machine true) says so
 #        in its card, and refuses list-built-packages, read-built-package,
-#        build-package and build-package-status (development-machine).
+#        build-package and build-package-status (development-machine). Its
+#        upgrade-agent keeps no copy of the old main agent.
 #
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -188,6 +194,20 @@ if [ "$*" = "upgrade yunetas" ]; then
     echo "fake pipx: yunetas is 1.0.1"
 fi
 EOF
+#   Main agents for upgrade-agent: each one says its role and its version
+#   (--print-role). 7.0.2b is another binary of the release 7.0.2
+for v in 7.0.1 7.0.2 7.0.3; do
+    printf '#!/bin/sh\necho %s\n' "'{\"role\": \"yuneta_agent\", \"version\": \"$v\"}'" > "$WORK/fake-agent-$v"
+done
+cp "$WORK/fake-agent-7.0.2" "$WORK/fake-agent-7.0.2b"
+echo '# another build of 7.0.2' >> "$WORK/fake-agent-7.0.2b"
+UP_702="upgrade-agent content64=$(base64 -w0 "$WORK/fake-agent-7.0.2")"
+UP_702B="upgrade-agent content64=$(base64 -w0 "$WORK/fake-agent-7.0.2b")"
+UP_703="upgrade-agent content64=$(base64 -w0 "$WORK/fake-agent-7.0.3")"
+SH_702="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.1 && /yuneta/agent/yuneta_agent --print-role | grep -q 7.0.2"
+SH_702B="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.1 && cmp -s /yuneta/agent/yuneta_agent $WORK/fake-agent-7.0.2b"
+SH_703="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.2 && /yuneta/agent/yuneta_agent --print-role | grep -q 7.0.3 && ! ls /yuneta/agent | grep -q bak- && ! ls -A /yuneta/agent/upgrade | grep -q ."
+SH_DEV="test ! -e /yuneta/agent/backups && /yuneta/agent/yuneta_agent --print-role | grep -q 7.0.2 && ! ls -A /yuneta/agent/upgrade | grep -q ."
 chmod +x "$WORK"/fake-*
 cp "$HERE/sandbox.sh" "$WORK/"
 
@@ -329,6 +349,13 @@ timeout 240 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     "DATA AS reader@sandbox.test build-package tag=$TAG_NEXT" \
     'DATA AS builder@sandbox.test build-package-status lines=19' \
     'DATA AS builder@sandbox.test list-built-packages' \
+    "SH cp $WORK/fake-agent-7.0.1 /yuneta/agent/yuneta_agent" \
+    "DATA $UP_702" \
+    "SH $SH_702" \
+    "DATA $UP_702B" \
+    "SH $SH_702B" \
+    "DATA $UP_703" \
+    "SH $SH_703" \
     "SH rm -rf $SRC/kernel" \
     "DATA build-package tag=$TAG_NEXT jobs=10" \
     'DATA build-package-status lines=20' \
@@ -343,6 +370,9 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash "$WORK/sandbox.sh" "$WOR
     'DATA read-built-package file=x.deb' \
     "DATA build-package tag=$TAG_NEXT" \
     'DATA build-package-status' \
+    "SH cp $WORK/fake-agent-7.0.1 /yuneta/agent/yuneta_agent" \
+    "DATA $UP_702" \
+    "SH $SH_DEV" \
     'help'
 
 #
@@ -463,6 +493,14 @@ refused "AS builder@sandbox.test list-built-packages" no-permission
 refused "build-package tag=$TAG_NEXT jobs=10" package-node
 refused "build-package-status lines=20" package-node
 refused "upgrade-agent content64=AA" package-node
+#   5b. upgrade-agent: one copy of the old main agent, in backups/
+[ "$(result_of "$UP_702")" = "0" ] || fail "upgrade-agent 7.0.1 -> 7.0.2 did not answer 0"
+data_has "$UP_702" "d['backup'] == '/yuneta/agent/backups/yuneta_agent' and not d['backup_was_there'] and d['old_version'] == '7.0.1' and d['new_version'] == '7.0.2'"
+grep -qF "SH '$SH_702': exit 0" "$OUT" || fail "upgrade-agent 7.0.1 -> 7.0.2 did not keep 7.0.1 in backups/"
+data_has "$UP_702B" "d['backup_was_there'] and d['old_version'] == '7.0.2' and d['new_version'] == '7.0.2'"
+grep -qF "SH '$SH_702B': exit 0" "$OUT" || fail "another binary of 7.0.2 replaced the copy of the release before"
+data_has "$UP_703" "not d['backup_was_there'] and d['old_version'] == '7.0.2' and d['new_version'] == '7.0.3'"
+grep -qF "SH '$SH_703': exit 0" "$OUT" || fail "upgrade-agent 7.0.2 -> 7.0.3 did not keep 7.0.2 alone in backups/"
 grep -q "^LINE 'help': \[\[\"EV_MT_COMMAND_ANSWER\", 0, null\]\]$" "$OUT" || fail "the help at the end was not answered"
 grep -q "^agent exit code 0$" "$OUT" || fail "the agent did not end in order (it died?)"
 
@@ -473,6 +511,9 @@ grep -q "^CARD development_machine true$" "$OUT" || fail "the card of a developm
 refused "list-built-packages" development-machine
 refused "read-built-package file=x.deb" development-machine
 refused "build-package tag=$TAG_NEXT" development-machine
+[ "$(result_of "$UP_702")" = "0" ] || fail "phase 2: upgrade-agent did not answer 0"
+data_has "$UP_702" "d['backup'] == '' and not d['backup_was_there']"
+grep -qF "SH '$SH_DEV': exit 0" "$OUT" || fail "a development machine kept a copy of the old main agent"
 refused "build-package-status" development-machine
 grep -q "^agent exit code 0$" "$OUT" || fail "phase 2: the agent did not end in order (it died?)"
 
@@ -488,5 +529,5 @@ if [ $failed -ne 0 ]; then
     done
     exit 1
 fi
-echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job checks out the tag (a detached HEAD, whatever main is at), builds the external libraries that changed, the package and the registered projects; a tag older than this agent22 is refused (older-tag); each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse"
+echo "TEST PASSED: build-package starts its job as a daemon and answers at once; the job checks out the tag (a detached HEAD, whatever main is at), builds the external libraries that changed, the package and the registered projects; a tag older than this agent22 is refused (older-tag); each failure has its reason and step; a running job makes build-package and upgrade-agent busy; a node of packages and a development machine refuse; upgrade-agent keeps one copy of the old main agent in backups/, none on a development machine"
 exit 0
