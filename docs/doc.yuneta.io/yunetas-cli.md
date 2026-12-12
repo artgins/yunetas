@@ -39,7 +39,7 @@ source yunetas-env.sh
 | Projects | `clone-project`, `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
-| This node | `restart-agents`, `list-stored-packages`, `install-stored-package` |
+| This node | `restart-agents`, `list-stored-packages`, `install-stored-package`, `node-marks` |
 | Misc | `version` |
 
 `yunetas --help` documents every command and option in full (since CLI 0.18.0).
@@ -595,10 +595,31 @@ main agent, and then `agent22`. The command prints the unit. Follow it with
 
 When a package comes in, the store keeps it and the package of the version
 installed, and removes the others. On a node that builds from source the
-command refuses, as the preinst of the package does, unless
-`/etc/yuneta/allow-package-over-source` is there. The page
+command refuses, as the preinst of the package does, unless the node has
+the mark `allow-package-over-source` ([The marks of this node](#cli-node-marks)). The page
 [`yuneta_agent22`](yunos/yuneta_agent22.md#agent22-stored-packages) gives the
 commands of `agent22` and the depth.
+
+(cli-node-marks)=
+## The marks of this node
+
+A mark changes what the packages, the agents and the CLI do on one node, and
+you set it by hand. `yunetas node-marks` (CLI 1.7.1+) shows them, sets them
+and resets them:
+
+```bash
+yunetas node-marks show                                  # each mark, its state, where it lives
+yunetas node-marks set allow-package-over-source         # asks first (-y asks nothing)
+yunetas node-marks reset development-machine -n          # say what changes, change nothing
+```
+
+| Mark | Where it lives | What it changes |
+|------|----------------|-----------------|
+| `allow-package-over-source` | `/etc/yuneta/allow-package-over-source`, a file of root. The CLI writes it and removes it with `sudo -n`. | The package installs on a node that builds from source: its preinst and `install-stored-package` refuse it without the mark. Then rebuild everything, the external libraries first ([installation guide](installation.md)). |
+| `development-machine` | `"Agent22.development_machine": true` in the `"global"` of `/yuneta/agent/yuneta_agent22.json`, the key in any case. | `agent22` gives no packages and says so in its card, `upgrade-agent` and `restart-agents` keep no copy of an old agent, and `yunetas package` copies nothing into the store. `agent22` reads it when it starts: run `yunetas restart-agents` after a change. |
+
+Without `sudo`, `set allow-package-over-source` says the command to run as
+root. A mark that is already in the state asked changes nothing.
 
 (cli-deploy-targets)=
 ## Deploy targets

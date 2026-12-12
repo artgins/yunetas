@@ -23,7 +23,7 @@ Yunetas has two installation methods. Your task decides which method you use:
   [`yunetas menuconfig`](#configure-menuconfig).
 
 > ℹ️ The PyPI package `yunetas` (`pipx install yunetas`) is the CLI for
-> management and builds. Its current version is 1.7.0. It is not the C
+> management and builds. Its current version is 1.7.1. It is not the C
 > framework runtime, which is at 7.x. The `.deb` contains the two of them. A
 > build from source uses the CLI to drive the build.
 
@@ -192,7 +192,12 @@ permission permanent with a marker file:
 
 ```bash
 sudo touch /etc/yuneta/allow-package-over-source
+# or, with the yunetas CLI 1.7.1+ (it writes the file with sudo -n):
+yunetas node-marks set allow-package-over-source
 ```
+
+`yunetas node-marks show` says whether the node has the mark, and `yunetas
+node-marks reset allow-package-over-source` takes it away.
 
 :::{warning}
 After you force the install, **build all the software on that node again.

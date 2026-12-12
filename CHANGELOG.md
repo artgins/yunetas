@@ -1,5 +1,17 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **The `yunetas` CLI 1.7.1 shows and changes the marks of a node:**
+  `yunetas node-marks show|set|reset`. `allow-package-over-source` is the
+  file `/etc/yuneta/allow-package-over-source`, which lets the package
+  install on a node that builds from source. `development-machine` is
+  `"Agent22.development_machine": true` in the json of `agent22`. Up to
+  1.7.0 no command showed them. The installation guide, the page of
+  `agent22` and the page of the CLI give the commands.
+
 ## v7.34.18 (2026-12-12)
 
 A lite release of the agents, the packages and the `yunetas` CLI 1.7.0. Each

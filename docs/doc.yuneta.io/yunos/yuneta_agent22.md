@@ -83,6 +83,14 @@ again:
 }
 ```
 
+The `yunetas` CLI 1.7.1+ writes that key, and `yunetas node-marks show`
+says whether the node has it:
+
+```bash
+yunetas node-marks set development-machine     # then: yunetas restart-agents
+yunetas node-marks reset development-machine
+```
+
 The card of every node of 7.32.10+ has the key `development_machine`, true
 or false. A deploy center reads it and leaves such a node out of its
 sources of packages. On a development machine, `list-built-packages`,
