@@ -1,6 +1,17 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.18 (2026-12-12)
+
+A lite release of the agents, the packages and the `yunetas` CLI 1.7.0. Each
+node gets a store of packages: a deploy center uploads a package into it
+through `agent22`, and `install-stored-package` installs it. So a node no
+longer needs a URL that it can reach. Upgrade the CLI on each machine with
+`pipx upgrade yunetas`. On the dev machine, the tests that the change affects
+passed: the 16 tests of `yuneta_agent`, `yuneta_agent22` and `controlcenter`
+(with the new `test_c_agent22_stored_packages`), the 7 scripts of
+`packages/tests` (224 checks in `test-install-package.sh`), and the 303
+tests of the CLI. There is no performance study: the `.c` files that
+changed are those of the agents, and no measured figure runs them.
 
 ### Added
 
