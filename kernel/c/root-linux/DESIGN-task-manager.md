@@ -1,10 +1,11 @@
 # Design: `C_TASK_MANAGER`, the tasks of a yuno as a service
 
-Status: **APPROVED**, version 2 (2026-12-11). Version 2 takes the review of the
-first consumer, a deploy center application (§15). The decisions of §14 were
-taken on 2026-12-11. Phase 1 (§13) is built: `src/c_task_manager.c` and
-`tests/c/c_task_manager`. §16 lists what phase 1 changed in this text. Phase 2
-is next.
+Status: **IMPLEMENTED**, version 2 (2026-12-11). Version 2 takes the review of
+the first consumer, a deploy center application (§15). The decisions of §14
+were taken on 2026-12-11, and the permission model was confirmed on
+2026-12-12 (§11). Both phases of §13 are built: `src/c_task_manager.c` and
+`tests/c/c_task_manager`. §16 and §17 list what each phase changed in this
+text.
 
 ## Summary
 
@@ -361,7 +362,8 @@ with `task_id` as the key and `tm` as the time key. Each change appends the
 whole record. The last record of a key is the state of the task. All its
 records are the history of the task: what it did, who answered, when.
 
-When the manager plays, it reads the last record of each key. It resumes every
+When the manager plays, it reads the last record of each key. It forgets the
+tasks that ended more than `keep_history_days` ago (§12). It resumes every
 task whose `state` is `running`, `waiting_turn`, `waiting_group`,
 `waiting_answer` or `stopping`:
 
@@ -374,7 +376,14 @@ task whose `state` is `running`, `waiting_turn`, `waiting_group`,
 3. It gives back `input_data` and `output_data`.
 4. It gives each turn first to the task that held it at the stop
    (`turns_held`), and opens the queues of the turns after that.
-5. The first job runs again from its action.
+5. It starts the tasks that ran before the tasks that waited, so the tasks
+   that ran are the first in the queues of the turns and the groups.
+6. The first job runs again from its action. A question that got its answer
+   just before the stop is not asked again: the job goes on with the answer
+   of `answers`.
+
+A job with `after_group` that ran at the stop runs again at once, with no
+wait: its group let it run, and the other tasks of the group wait for it.
 
 So the rule for a kind is: **the action of a job must be safe to run twice.**
 For example, a task was in its job `build` when the yuno stopped. At the
@@ -450,19 +459,29 @@ permissions when it sets `enable_command_authz`, and the permission of a
 subscription to `EV_TASK_CHANGED` (`EVF_AUTHZ_SUBSCRIBE`) when it sets
 `enable_subscription_authz`. `add-task-kind` from outside the yuno always asks
 its permission, fail-closed: a kind names the code that the manager runs.
+Decided on 2026-12-12: the other commands stay opt-in, as in the rest of the
+SDK. A yuno whose tasks act on other machines sets both attrs.
 
 ## 12. Failures, lifecycle and attributes
 
 - If the store cannot open, the manager logs an ERROR and does as its attr
-  `on_critical_error` says, as `C_TRANGER` does. Each yuno decides whether it
-  dies. The attr `tasks_ready` says if the manager can take tasks.
+  `on_critical_error` says, as `C_TRANGER` does (default 2: the yuno exits).
+  Each yuno decides whether it dies. With 0 the manager plays and takes no
+  task until it plays again with its store open. The attr `tasks_ready` says
+  if the manager can take tasks.
 - The manager starts its work in `mt_play`: it opens the store and resumes the
   tasks there.
 - The end of a task follows the rules of the kernel: the manager destroys the
   task and the worker from an event that it posts to itself, never inside the
   publication of `EV_END_TASK`.
-- `keep_history_days` (default 90): the retention of timeranger2
-  (`DESIGN-retention.md`) deletes the records older than this.
+- `keep_history_days` (default 90): a task that ended more days ago is
+  forgotten, and its key is deleted from the store with
+  `tranger2_delete_key()`. A key is a task, so it goes whole. This is done when
+  the manager plays and when it makes a task.
+- `tranger_path`: the store. Empty: a directory under the store of the yuno,
+  `<role>/<realm owner>/<realm id>/<name of the manager>`. The store is a
+  `C_TRANGER` service, `tranger_<name of the manager>`, opened in `mt_play`
+  and closed in `mt_pause`.
 - `list_ended_days` (default 7): the default of `ended_since` in `list-tasks`.
 - Trace levels: `tasks` (each change of a record) and `tasks2` (with the whole
   record).
@@ -552,9 +571,25 @@ Phase 1 settled these details while it was built:
 - `list-tasks` takes `ended_days`, not `ended_since` (§11).
 - A soft stop during the last job, which ends well, leaves the task `done`
   (§11).
-- Until phase 2, a task that was alive when the manager paused does not run
-  again, and its record keeps its state.
 - After a security review: `add-task-kind` from outside the yuno always asks
   its permission, `EV_TASK_CHANGED` is `EVF_AUTHZ_SUBSCRIBE`, and a
   `build_jobs` that answers `STOP_TASK()` is refused, not read as a list
   (§11).
+
+## 17. What phase 2 changed in this text
+
+Phase 2 settled these details while it was built:
+
+- The record takes the `input_data` and the `output_data` of its `C_TASK` on
+  each change, so the resume gives back what the jobs wrote (§9).
+- The resume starts the tasks that ran before the tasks that waited (§9).
+- A job with `after_group` that ran at the stop runs again at once: it does
+  not wait for its group again (§9).
+- A question that got its answer just before the stop is not asked again
+  (§9).
+- `keep_history_days` deletes the key of a task with `tranger2_delete_key()`,
+  not with the retention of files (§12).
+- The store is a `C_TRANGER` service, `tranger_<name of the manager>`, and
+  `tranger_path` has a default (§12).
+- A wait that the manager posted for a run that is gone is ignored: each run
+  of a task has a number, and the posted event carries it.

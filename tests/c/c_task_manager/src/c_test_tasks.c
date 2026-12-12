@@ -1,10 +1,11 @@
 /***********************************************************************
  *          C_TEST_TASKS.C
  *
- *          Test of C_TASK_MANAGER, phase 1 (in memory). This gclass is the
- *          service of the task kinds (their build_jobs and the methods of
- *          their jobs) and the driver of the cases. It follows the tasks as
- *          a client does: EV_TASK_CHANGED, and commands.
+ *          Test of C_TASK_MANAGER. This gclass is the service of the task
+ *          kinds (their build_jobs and the methods of their jobs) and the
+ *          driver of the cases. It follows the tasks as a client does:
+ *          EV_TASK_CHANGED, and commands. Every result method writes its
+ *          step in the output_data of the task.
  *
  *      A) Kinds and a list of jobs: add-task-kind refuses a kind that
  *         exists and a worker gclass that is not registered, and adds a
@@ -40,6 +41,20 @@
  *      G) A step that fails, with its why and detail, and a step that
  *         times out. Then list-tasks, task-status and the stats.
  *
+ *      H) The store and the resume: the manager pauses (its runs go, its
+ *         store closes) and plays again (it reads the store) while h1 is
+ *         in the middle of its steps, h2 holds a turn that h3 waits for, h4
+ *         got its answer just before the pause (the answer has not reached
+ *         its C_TASK yet), h6 waits for an answer and h5 is stopping. Two
+ *         records are added to
+ *         the store meanwhile: a live task of a kind that is gone, and a
+ *         task that ended 100 days ago. After the play: h1 runs its job
+ *         again and sees the output_data of its first step; h2 gets its
+ *         turn first and runs its job again, then h3 runs; h4 is not asked
+ *         again and goes on with its answer; h6 is asked again; h5 ends
+ *         stopped; the task of the gone kind ends failed;
+ *         the old task is forgotten, and its key is out of the store.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -53,6 +68,9 @@
  ***************************************************************************/
 #define CASE_TIMEOUT_MS     5000    // a case that has not ended by then fails
 #define SLOW_TIMEOUT_MS     200     // case G: the exec_timeout of a step
+#define GONE_TASK_ID        "20200101T000000-0001"  // case H: a live task of a kind that is gone
+#define OLD_TASK_ID         "20200101T000000-0002"  // case H: a task that ended 100 days ago
+#define OLD_DAYS            100
 
 /***************************************************************************
  *              Structures
@@ -62,6 +80,7 @@
  *              Prototypes
  ***************************************************************************/
 PRIVATE void start_case(hgobj gobj, char c);
+PRIVATE void check_str(hgobj gobj, const char *what, const char *got, const char *expected);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -97,7 +116,7 @@ typedef struct _PRIVATE_DATA {
     hgobj manager;
     hgobj timer;
 
-    char cur_case;              // 'A' ... 'G'
+    char cur_case;              // 'A' ... 'H'
     json_t *ids;                // {name: task_id}
     json_t *names;              // {task_id: name}
     json_t *workers;            // {task_id: worker} of a step that holds
@@ -288,6 +307,11 @@ PRIVATE json_t *build_jobs(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
         json_object_set_new(job, "exec_timeout", json_integer(SLOW_TIMEOUT_MS));
         json_array_append_new(jobs, job);
 
+    } else if(strcmp(task_kind, "resume")==0) {
+        json_array_append_new(jobs, step_job("r1", "now"));
+        json_array_append_new(jobs, step_job("r2", "hold"));
+        json_array_append_new(jobs, step_job("r3", "now"));
+
     } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -328,6 +352,11 @@ PRIVATE json_t *run_step(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
     const char *turn = kw_get_str(gobj, kw, "job`turn", "", 0);
 
     json_array_append_new(priv->trail, json_sprintf("%s.%s@%d", name, step, idx_job));
+
+    if(strcmp(name, "h1")==0 && idx_job > 0) {
+        json_t *output_data = gobj_read_json_attr(src, "output_data");
+        check_str(gobj, "h1 output_data r1", kw_get_str(gobj, output_data, "r1", "", 0), "done");
+    }
 
     hgobj worker = gobj_bottom_gobj(src);
     if(!worker || strcmp(gobj_read_str_attr(worker, "task_id"), task_id)!=0 ||
@@ -384,6 +413,10 @@ PRIVATE json_t *step_result(hgobj gobj, const char *lmethod, json_t *kw, hgobj s
     json_array_append_new(priv->trail, json_sprintf("%s.%s=%s",
         name, step, (result < 0)? "failed" : skipped? "skipped" : "done"
     ));
+    json_t *output_data = gobj_read_json_attr(src, "output_data");
+    if(json_is_object(output_data)) {
+        json_object_set_new(output_data, step, json_string((result < 0)? "failed" : "done"));
+    }
     if(!empty_string(turn) && strcmp(priv->in_turn, task_id)==0) {
         priv->in_turn[0] = 0;
     }
@@ -666,7 +699,7 @@ PRIVATE void end_case(hgobj gobj)
         NULL
     );
     clear_timeout(priv->timer);
-    if(priv->cur_case < 'G') {
+    if(priv->cur_case < 'H') {
         start_case(gobj, (char)(priv->cur_case + 1));
     } else {
         priv->cur_case = 0;
@@ -1117,6 +1150,227 @@ PRIVATE void case_g_seen(hgobj gobj, const char *name, const char *state, json_t
 }
 
 /***************************************************************************
+ *  Case H: the store and the resume
+ ***************************************************************************/
+PRIVATE void start_case_h(hgobj gobj)
+{
+    create_task(gobj, "resume", "h1", NULL, "");
+    create_task(gobj, "turns", "h2", NULL, "");
+    create_task(gobj, "turns", "h3", NULL, "");
+    create_task(gobj, "ask", "h4", NULL, "");
+    create_task(gobj, "soft", "h5", NULL, "");
+    create_task(gobj, "ask", "h6", NULL, "");
+}
+
+PRIVATE void try_case_h(hgobj gobj)
+{
+    if(flag_is(gobj, "h1_held") && flag_is(gobj, "h2_held") && flag_is(gobj, "h3_waits") &&
+            flag_is(gobj, "h4_asks") && flag_is(gobj, "h5_stopping") && flag_is(gobj, "h6_asks") &&
+            !flag_is(gobj, "restart")) {
+        flag_set(gobj, "restart");
+        gobj_post_event(gobj, EV_TEST_RESTART, 0, gobj);
+    }
+}
+
+PRIVATE void case_h_held(hgobj gobj, const char *name)
+{
+    if(!flag_is(gobj, "restarted")) {
+        if(strcmp(name, "h5")==0) {
+            stop_task(gobj, "h5", FALSE, "stopping");   // and the yuno stops during its job
+            flag_set(gobj, "h5_stopping");
+        } else {
+            char flag[NAME_MAX];
+            snprintf(flag, sizeof(flag), "%s_held", name);
+            flag_set(gobj, flag);
+        }
+        try_case_h(gobj);
+        return;
+    }
+    if(strcmp(name, "h3")==0 && trail_pos(gobj, "h2.build=done") < 0) {
+        fail(gobj, "h3", "its job runs", "after the job of h2 ended");
+    }
+    release(gobj, name);
+}
+
+PRIVATE void case_h_seen(hgobj gobj, const char *name, const char *state, json_t *record)
+{
+    if(!flag_is(gobj, "restarted")) {
+        if(strcmp(name, "h3")==0 && strcmp(state, "waiting_turn")==0) {
+            flag_set(gobj, "h3_waits");
+        } else if(strcmp(name, "h4")==0 && strcmp(state, "waiting_answer")==0) {
+            flag_set(gobj, "h4_asks");
+        } else if(strcmp(name, "h6")==0 && strcmp(state, "waiting_answer")==0) {
+            flag_set(gobj, "h6_asks");
+        }
+        try_case_h(gobj);
+        return;
+    }
+
+    if(strcmp(state, "waiting_answer")==0) {
+        if(strcmp(name, "h6")!=0) {
+            fail(gobj, name, "asked again after the resume", "only h6, which had no answer");
+            return;
+        }
+        check_str(gobj, "h6 question again", kw_get_str(gobj, record, "question`text", "", 0), "confirm");
+        json_t *answered = cmd_ok(gobj, "answer-task", json_pack("{s:s, s:s}",
+            "task_id", id_of(gobj, "h6"), "answer", "yes"
+        ));
+        JSON_DECREF(answered)
+        return;
+    }
+    if(strcmp(state, "running")==0 || strncmp(state, "waiting_", 8)==0) {
+        return;
+    }
+
+    if(strcmp(name, "h1")==0) {
+        check_str(gobj, "h1 state", state, "done");
+        check_int(gobj, "h1 results", (json_int_t)json_array_size(kw_get_list(gobj, record, "results", 0, 0)), 3);
+        check_str(gobj, "h1 output_data r3", kw_get_str(gobj, record, "output_data`r3", "", 0), "done");
+        check_trail(gobj, "h1", "h1.r1@0 h1.r1=done h1.r2@1 h1.r2@1 h1.r2=done h1.r3@2 h1.r3=done");
+    } else if(strcmp(name, "h2")==0) {
+        check_str(gobj, "h2 state", state, "done");
+        check_trail(gobj, "h2", "h2.build@1 h2.build@1 h2.build=done");
+    } else if(strcmp(name, "h3")==0) {
+        check_str(gobj, "h3 state", state, "done");
+        check_trail(gobj, "h3", "h3.build@1 h3.build=done");
+    } else if(strcmp(name, "h4")==0 || strcmp(name, "h6")==0) {
+        check_str(gobj, name, state, "done");
+        check_int(gobj, "answers", (json_int_t)json_array_size(kw_get_list(gobj, record, "answers", 0, 0)), 1);
+        char trail[NAME_MAX];
+        snprintf(trail, sizeof(trail), "%s.answer=yes %s.after@1 %s.after=done", name, name, name);
+        check_trail(gobj, name, trail);
+    } else if(strcmp(name, "h5")==0) {
+        check_str(gobj, "h5 state", state, "stopped");
+        check_str(gobj, "h5 why", kw_get_str(gobj, record, "why", "", 0), "stop-task");
+        check_int(gobj, "h5 results", (json_int_t)json_array_size(kw_get_list(gobj, record, "results", 0, 0)), 0);
+        check_trail(gobj, "h5", "h5.one@0");
+    } else if(strcmp(name, "hx")==0) {
+        check_str(gobj, "hx state", state, "failed");
+        check_str(gobj, "hx why", kw_get_str(gobj, record, "why", "", 0), "unknown-kind");
+        check_str(gobj, "hx detail", kw_get_str(gobj, record, "detail", "", 0), "gone");
+        check_trail(gobj, "hx", "");
+    }
+
+    char flag[NAME_MAX];
+    snprintf(flag, sizeof(flag), "%s_ended", name);
+    flag_set(gobj, flag);
+    const char *names[] = {"h1", "h2", "h3", "h4", "h5", "h6", "hx", 0};
+    for(int i=0; names[i]; i++) {
+        snprintf(flag, sizeof(flag), "%s_ended", names[i]);
+        if(!flag_is(gobj, flag)) {
+            return;
+        }
+    }
+
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *records = cmd_ok(gobj, "list-tasks", json_pack("{s:i}", "ended_days", OLD_DAYS * 10));
+    check_int(gobj, "list-tasks after the resume", (json_int_t)json_array_size(records), priv->total_tasks);
+    JSON_DECREF(records)
+    check_int(gobj, "tasks_running", gobj_read_integer_attr(priv->manager, "tasks_running"), 0);
+    check_int(gobj, "tasks_waiting", gobj_read_integer_attr(priv->manager, "tasks_waiting"), 0);
+    end_case(gobj);
+}
+
+/***************************************************************************
+ *  A record of the store as the manager writes it
+ ***************************************************************************/
+PRIVATE json_t *store_record(
+    const char *task_id,
+    const char *task_kind,
+    const char *name,
+    const char *state,
+    json_int_t tm,
+    json_int_t ended_at
+)
+{
+    return json_pack("{s:s, s:s, s:s, s:{s:s}, s:[{s:s, s:s, s:s, s:s}], s:i, s:s, s:s, s:s,"
+        " s:[], s:n, s:[], s:[], s:{}, s:{}, s:s, s:I, s:I, s:I, s:I, s:I}",
+        "task_id", task_id,
+        "task_kind", task_kind,
+        "task_group", "",
+        "task_params", "name", name,
+        "jobs", "action", "run_step", "result", "step_result", "step", "x", "answer", "now",
+        "idx_job", 0,
+        "state", state,
+        "why", "",
+        "detail", "",
+        "results",
+        "question",
+        "answers",
+        "turns_held",
+        "input_data",
+        "output_data",
+        "created_by", "",
+        "created_at", tm,
+        "started_at", tm,
+        "ended_at", ended_at,
+        "seq", (json_int_t)3,
+        "tm", tm
+    );
+}
+
+/***************************************************************************
+ *  Case H, while the manager is paused: two records into its store
+ ***************************************************************************/
+PRIVATE void add_records_to_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *tranger = tranger2_startup(
+        gobj,
+        json_pack("{s:s, s:s, s:b}",
+            "path", gobj_read_str_attr(priv->manager, "tranger_path"),
+            "filename_mask", "%Y-%m",
+            "master", 1
+        ),
+        0
+    );
+    if(!tranger || !tranger2_open_topic(tranger, "tasks", TRUE)) {
+        fail(gobj, "the store of the tasks", "it does not open", "it opens while the manager is paused");
+        if(tranger) {
+            tranger2_shutdown(tranger);
+        }
+        return;
+    }
+
+    json_int_t now = (json_int_t)time_in_seconds();
+    json_int_t old = now - OLD_DAYS * 86400;
+    md2_record_ex_t md_record;
+    if(tranger2_append_record(tranger, "tasks", 0, 0, &md_record,
+            store_record(GONE_TASK_ID, "gone", "hx", "running", now, 0)) < 0 ||
+       tranger2_append_record(tranger, "tasks", 0, 0, &md_record,
+            store_record(OLD_TASK_ID, "steps", "hold", "done", old, old)) < 0) {
+        fail(gobj, "tranger2_append_record", "", "two records appended");
+    }
+    tranger2_shutdown(tranger);
+
+    json_object_set_new(priv->ids, "hx", json_string(GONE_TASK_ID));
+    json_object_set_new(priv->names, GONE_TASK_ID, json_string("hx"));
+    priv->total_tasks++;
+}
+
+/***************************************************************************
+ *  Case H: the keys of the store of the running manager
+ ***************************************************************************/
+PRIVATE void check_store_keys(hgobj gobj)
+{
+    hgobj gobj_tranger = gobj_find_service("tranger_tasks", FALSE);
+    json_t *tranger = gobj_tranger? gobj_read_pointer_attr(gobj_tranger, "tranger") : NULL;
+    if(!tranger) {
+        fail(gobj, "the service tranger_tasks", "not found", "the store of the manager");
+        return;
+    }
+    json_t *keys = tranger2_list_keys(tranger, "tasks");
+    if(json_list_str_index(keys, OLD_TASK_ID, FALSE) >= 0) {
+        fail(gobj, "the key of the old task", "in the store", "deleted");
+    }
+    if(json_list_str_index(keys, GONE_TASK_ID, FALSE) < 0) {
+        fail(gobj, "the key of the task of a gone kind", "not in the store", "in the store");
+    }
+    JSON_DECREF(keys)
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void start_case(hgobj gobj, char c)
@@ -1149,8 +1403,11 @@ PRIVATE void start_case(hgobj gobj, char c)
         case 'G':
             start_case_g(gobj);
             break;
+        case 'H':
+            start_case_h(gobj);
+            break;
         default:
-            fail(gobj, "start_case", "", "A to G");
+            fail(gobj, "start_case", "", "A to H");
             break;
     }
 }
@@ -1244,6 +1501,9 @@ PRIVATE int ac_seen(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 'G':
             case_g_seen(gobj, name, state, record);
             break;
+        case 'H':
+            case_h_seen(gobj, name, state, record);
+            break;
         default:
             break;
     }
@@ -1276,12 +1536,54 @@ PRIVATE int ac_held(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             case 'F':
                 case_f_held(gobj, name);
                 break;
+            case 'H':
+                case_h_held(gobj, name);
+                break;
             default:
                 break;
         }
     }
 
     KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  Case H: the manager pauses, its store gets two records, it plays again
+ ***************************************************************************/
+PRIVATE int ac_restart(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    json_t *answered = cmd_ok(gobj, "answer-task", json_pack("{s:s, s:s}",
+        "task_id", id_of(gobj, "h4"), "answer", "yes"
+    ));
+    JSON_DECREF(answered)   // its EV_WAIT_OVER is posted: it comes after the pause, for a run that is gone
+
+    gobj_pause(priv->manager);
+    if(gobj_read_bool_attr(priv->manager, "tasks_ready")) {
+        fail(gobj, "tasks_ready", "true", "false while the manager is paused");
+    }
+    cmd_refused(gobj, "create-task", json_pack("{s:s, s:{s:s}}",
+        "task_kind", "steps", "task_params", "name", "x"
+    ), "it is not playing");
+    json_t *status = cmd_ok(gobj, "task-status", json_pack("{s:s}", "task_id", id_of(gobj, "h2")));
+    check_str(gobj, "h2 while paused", kw_get_str(gobj, status, "state", "", 0), "running");
+    JSON_DECREF(status)
+
+    json_object_clear(priv->workers);   // the runs went with the pause
+    priv->in_turn[0] = 0;
+    add_records_to_store(gobj);
+    flag_set(gobj, "restarted");
+
+    gobj_play(priv->manager);
+    if(!gobj_read_bool_attr(priv->manager, "tasks_ready")) {
+        fail(gobj, "tasks_ready", "false", "true when the manager plays again");
+    }
+    cmd_refused(gobj, "task-status", json_pack("{s:s}", "task_id", OLD_TASK_ID), "task not found");
+    check_store_keys(gobj);
     return 0;
 }
 
@@ -1338,6 +1640,7 @@ GOBJ_DEFINE_GCLASS(C_TEST_TASKS);
 GOBJ_DEFINE_EVENT(EV_TEST_RUN);
 GOBJ_DEFINE_EVENT(EV_TEST_SEEN);
 GOBJ_DEFINE_EVENT(EV_TEST_HELD);
+GOBJ_DEFINE_EVENT(EV_TEST_RESTART);
 
 /***************************************************************************
  *          Create the GClass
@@ -1364,6 +1667,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TASK_CHANGED,           ac_task_changed,        0},
         {EV_TEST_SEEN,              ac_seen,                0},
         {EV_TEST_HELD,              ac_held,                0},
+        {EV_TEST_RESTART,           ac_restart,             0},
         {EV_TIMEOUT,                ac_timeout,             0},
         {0,0,0}
     };
@@ -1381,6 +1685,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TASK_CHANGED,           0},
         {EV_TEST_SEEN,              0},
         {EV_TEST_HELD,              0},
+        {EV_TEST_RESTART,           0},
         {EV_TIMEOUT,                0},
         {NULL, 0}
     };

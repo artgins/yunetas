@@ -203,8 +203,9 @@ with a record. Clients see the record, follow each change of it, and command
 the task. A task lives in the yuno, so it goes on when the page that started
 it closes.
 
-In this version the records live in memory. The store on disk and the resume
-after a restart of the yuno are the next phase of the design, in
+The manager writes each change of a record to a timeranger2 store. When the
+yuno starts again, the manager resumes the tasks that were alive (see
+[The store and the resume](#c-task-manager-store)). The design is
 `kernel/c/root-linux/DESIGN-task-manager.md`.
 
 | Property | Value |
@@ -245,6 +246,7 @@ PRIVATE char fixed_config[]= "\
             'autostart': true,                                      \n\
             'autoplay': true,                                       \n\
             'kw': {                                                 \n\
+                'tranger_path': '/yuneta/store/tasks',              \n\
                 'kinds': {                                          \n\
                     'update-node': {                                \n\
                         'gobj_jobs': 'deploy',                      \n\
@@ -412,6 +414,65 @@ answer stops at once, because nothing runs. With `force=1` the manager stops
 the task now. The work that the job started outside the yuno can still run,
 so the soft stop is the default.
 
+(c-task-manager-store)=
+### The store and the resume
+
+The manager appends the whole record to the topic `tasks` of its store on each
+change. The key is `task_id` and the time key is `tm`. So the last record of a
+key is the state of the task, and all its records are its history. Read the
+history of one task with `tr2list`:
+
+```bash
+tr2list /yuneta/store/tasks/tasks --key=20261211T201530-0003 -l3
+```
+
+The store is the directory in `tranger_path`. When `tranger_path` is empty,
+the manager makes it under the store of the yuno:
+`/yuneta/store/<role>/<realm owner>/<realm id>/<name of the manager>`. The
+manager opens the store when it plays, as a `C_TRANGER` service with the name
+`tranger_<name of the manager>`, and closes it when it pauses.
+
+When the manager plays, it reads the last record of each key and resumes
+every live task:
+
+1. A task whose kind is not registered ends `failed`, with `why`
+   `unknown-kind`, and an ERROR in the log.
+2. A task that was `stopping` ends `stopped`. Its job does not run again.
+3. Each turn goes first to the task that held it (`turns_held`).
+4. The tasks that ran start before the tasks that waited. So they are first
+   in the queues of the turns and the groups.
+5. A task starts again at its job. When that job has a `turn`, the task
+   starts at the wait for the turn just before it, so the job never runs
+   without its turn.
+6. A question that got its answer just before the stop is not asked again.
+   A question with no answer is asked again.
+7. The `C_TASK` gets back the `input_data` and the `output_data` of the
+   record. The record takes them from the `C_TASK` on each change.
+
+So the action of a job must be safe to run twice. For example, a job that
+builds a package asks first whether the build is done already:
+
+```C
+PRIVATE json_t *launch_build(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    hgobj worker = gobj_bottom_gobj(src);   // src is the C_TASK
+    // The worker asks the node for the state of the build. Done: it answers
+    // skipped. Running: it follows it. Not there, or dead: it starts it.
+    gobj_send_event(worker, EV_ENSURE_BUILD, json_object(), gobj);
+    KW_DECREF(kw)
+    CONTINUE_TASK()
+}
+```
+
+The tasks that ended more than `keep_history_days` ago are forgotten when the
+manager plays, and when it makes a task: their keys are deleted from the
+store.
+
+A store that does not open is an ERROR at `on_critical_error`. With the
+default, 2, the yuno exits. With 0 the manager plays but takes no task, and
+`tasks_ready` stays false until it plays again with its store open. Set 0 in
+a yuno whose role is not its tasks.
+
 ### Follow the tasks
 
 A client subscribes to `EV_TASK_CHANGED`, then sends `list-tasks`. A
@@ -433,9 +494,11 @@ gobj_subscribe_event(
 | Attribute | Type | Description |
 |-----------|------|-------------|
 | `kinds` | `dict` | The task kinds: `{task_kind: {gobj_jobs, build_jobs, worker_gclass, unique_by}}`. |
-| `keep_history_days` | `integer` | The records of tasks that ended more days ago are forgotten (`90`). |
+| `tranger_path` | `string` | The store of the tasks. Empty: a directory under the store of the yuno. |
+| `on_critical_error` | `integer` | What a store that does not open does: `2` (the default) exits the yuno, `0` goes on and takes no task. |
+| `keep_history_days` | `integer` | The tasks that ended more days ago are forgotten, and their keys deleted from the store (`90`). |
 | `list_ended_days` | `integer` | `list-tasks` shows the tasks that ended in the last days (`7`). Its parameter `ended_days` changes it for one call. |
-| `tasks_ready` | `boolean` | TRUE while the manager plays. It takes no task when it does not play. |
+| `tasks_ready` | `boolean` | TRUE while the manager plays with its store open. Else it takes no task. |
 | `tasks_running`, `tasks_waiting`, `tasks_ended` | `integer` | Stats: the tasks running or stopping, the tasks that wait, and the ended tasks in memory. |
 
 Trace levels: `tasks` (each change of a record) and `tasks2` (with the whole

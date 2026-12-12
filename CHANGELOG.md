@@ -15,10 +15,17 @@
   values (`unique_by`), and it stops a task softly by default. Commands:
   `create-task`, `create-tasks` (a group, made at once), `list-tasks`,
   `task-status`, `stop-task`, `answer-task`, `add-task-kind` and
-  `list-task-kinds`. This is phase 1 of
-  `kernel/c/root-linux/DESIGN-task-manager.md`: the records live in memory.
-  The store on disk and the resume after a restart are phase 2. Every yuno
-  registers the gclass. The commands ask their permissions when the yuno sets
+  `list-task-kinds`. Each change of a record is appended to a timeranger2
+  store (`tranger_path`, the topic `tasks`). When the manager plays, it
+  reads the store and resumes the live tasks: a turn goes first to the task
+  that held it, a task starts again at its job (or at the wait for the turn
+  of that job), and a question with no answer is asked again. So the action
+  of a job must be safe to run twice. A store that does not open exits the
+  yuno with the default `on_critical_error` (2). With 0 the manager takes no
+  task. The tasks that ended more than `keep_history_days` ago (90) are
+  deleted from the store. The design is
+  `kernel/c/root-linux/DESIGN-task-manager.md`. Every yuno registers the
+  gclass. The commands ask their permissions when the yuno sets
   `enable_command_authz`, and a subscription to `EV_TASK_CHANGED` when it sets
   `enable_subscription_authz`. `add-task-kind` from outside the yuno always
   asks its permission, because a kind names the code that runs.

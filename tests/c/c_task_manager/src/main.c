@@ -14,7 +14,7 @@
  *                      Names
  ***************************************************************************/
 #define APP_NAME        "test_c_task_manager"
-#define APP_DOC         "Test C_TASK_MANAGER in memory: kinds, steps, turns, after_group, create-tasks, unique_by, questions, stops, failures"
+#define APP_DOC         "Test C_TASK_MANAGER: kinds, steps, turns, after_group, create-tasks, unique_by, questions, stops, failures, the store and the resume"
 
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -25,6 +25,8 @@
 #define MEM_MAX_BLOCK           0       // use default
 #define MEM_SUPERBLOCK          0       // use default
 #define MEM_MAX_SYSTEM_MEMORY   0       // use default
+
+#define STORE_PATH      "/tmp/test_c_task_manager"
 
 /***************************************************************************
  *                      Default config
@@ -65,6 +67,7 @@ PRIVATE char variable_config[]= "\
             'autostart': true,                                      \n\
             'autoplay': true,                                       \n\
             'kw': {                                                 \n\
+                'tranger_path': '" STORE_PATH "',                   \n\
                 'kinds': {                                          \n\
                     'steps': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'turns': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
@@ -76,7 +79,8 @@ PRIVATE char variable_config[]= "\
                     'fail': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'slow': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'bad_build': {'gobj_jobs': 'test_tasks', 'build_jobs': 'stop_build', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
-                    'unique': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER', 'unique_by': ['node']}\n\
+                    'unique': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER', 'unique_by': ['node']},\n\
+                    'resume': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'}\n\
                 }                                                   \n\
             }                                                       \n\
         },                                                          \n\
@@ -140,9 +144,12 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
+                  " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
+            "msg", "Creating __timeranger2__.json",     // the store of the tasks, new
+            "msg", "Creating topic",
             "msg", "service NOT FOUND",         // add-task-kind from outside: no C_AUTHZ, refused
             "msg", "No gclass authz found",
             "msg", "case A ok",
@@ -152,6 +159,8 @@ static int register_yuno_and_more(void)
             "msg", "case E ok",
             "msg", "case F ok",
             "msg", "case G ok",
+            "msg", "The kind of a live task is not registered: the task ends failed",
+            "msg", "case H ok",
             "msg", "Exit to die",
             "msg", "Pausing yuno",
             "msg", "Yuno stopped, gobj end"
@@ -181,6 +190,8 @@ int main(int argc, char *argv[])
     /*------------------------------*
      *  Capture the logger output
      *------------------------------*/
+    rmrdir(STORE_PATH);     // the store of a run before
+
     glog_init();
 
     /*
@@ -228,6 +239,8 @@ int main(int argc, char *argv[])
         register_yuno_and_more,
         cleaning
     );
+
+    rmrdir(STORE_PATH);
 
     if(get_cur_system_memory()!=0) {
         printf("%sERROR --> %s%s\n", On_Red BWhite, "system memory not free", Color_Off);

@@ -5,10 +5,7 @@
  *          The long tasks of a yuno, as a service: each one a C_TASK with
  *          a record that clients see, follow and command.
  *
- *  The design is kernel/c/root-linux/DESIGN-task-manager.md. This is its
- *  phase 1: the manager in memory. The store and the resume after a restart
- *  are phase 2: until then a record lives as long as the yuno, and a task
- *  that was alive when the manager paused does not run again.
+ *  The design is kernel/c/root-linux/DESIGN-task-manager.md.
  *
  *  Task kinds: what a project writes
  *  ---------------------------------
@@ -81,6 +78,31 @@
  *  record>}, whose `seq` grows. A subscriber takes only some tasks with a
  *  __filter__ on the record: {"task": {"task_group": "update-all"}}.
  *
+ *  The store and the resume
+ *  ------------------------
+ *  Each change of a record is also appended, whole, to the timeranger2 topic
+ *  "tasks" (key task_id, time key tm) of the store in `tranger_path` (built
+ *  under the store of the yuno when empty). The store is a C_TRANGER
+ *  service, "tranger_<name of the manager>", opened in mt_play and closed in
+ *  mt_pause. The record carries the input_data and output_data of its C_TASK
+ *  as they are at each change.
+ *
+ *  At the play the manager reads the last record of each key, forgets (and
+ *  deletes from the store) the tasks that ended more than keep_history_days
+ *  ago, and resumes the live ones:
+ *      - a task of a kind that is not registered ends failed, unknown-kind;
+ *      - a task that was stopping ends stopped: its job does not run again;
+ *      - each turn goes first to the task that held it (turns_held);
+ *      - the tasks that ran start before the tasks that waited, so they are
+ *        the first in the queues of the turns and the groups;
+ *      - a task starts again at its job, or at the wait for the turn just
+ *        before it when the job has a turn: a job never runs without its
+ *        turn. So the action of a job must be safe to run twice;
+ *      - a question answered at the stop is not asked again.
+ *  A store that does not open is an ERROR at `on_critical_error`: with the
+ *  default (2) the yuno exits; with 0 the manager plays and takes no task
+ *  (tasks_ready stays false) until it plays again.
+ *
  *  Permissions
  *  -----------
  *  Each command is SDF_AUTHZ_X: its permission is asked when the yuno sets
@@ -103,8 +125,11 @@
 #include <helpers.h>
 #include <kwid.h>
 #include <command_parser.h>
+#include <timeranger2.h>
 
 #include "msg_ievent.h"
+#include "yunetas_environment.h"
+#include "c_tranger.h"
 #include "c_task.h"
 #include "c_task_manager.h"
 
@@ -112,6 +137,7 @@
  *              Constants
  ***************************************************************************/
 #define SECONDS_IN_A_DAY    86400
+#define TOPIC_TASKS         "tasks"
 
 /***************************************************************************
  *              Structures
@@ -164,6 +190,10 @@ PRIVATE void write_job_result(
     json_t *data    // not owned
 );
 PRIVATE hgobj run_worker(hgobj gobj, json_t *run);
+PRIVATE int open_store(hgobj gobj);
+PRIVATE void close_store(hgobj gobj);
+PRIVATE int load_tasks(hgobj gobj);
+PRIVATE void resume_tasks(hgobj gobj);
 GOBJ_DECLARE_EVENT(EV_WAIT_OVER);       // defined with the gclass, below
 GOBJ_DECLARE_EVENT(EV_DESTROY_TASK);    // defined with the gclass, below
 
@@ -268,9 +298,11 @@ SDATA_END()
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_DICT,    "kinds",            SDF_RD,             "{}",       "The task kinds: {task_kind: {gobj_jobs, build_jobs, worker_gclass, unique_by}}. Also the command add-task-kind"),
-SDATA (DTP_INTEGER, "keep_history_days",SDF_WR,             "90",       "The records of the tasks that ended more days ago are forgotten"),
+SDATA (DTP_INTEGER, "keep_history_days",SDF_WR,             "90",       "The tasks that ended more days ago are forgotten: out of memory, and their keys deleted from the store"),
 SDATA (DTP_INTEGER, "list_ended_days",  SDF_WR,             "7",        "list-tasks shows the tasks ended in the last days (its ended_days)"),
-SDATA (DTP_BOOLEAN, "tasks_ready",      SDF_RD|SDF_STATS,   "0",        "TRUE when the manager takes tasks: while it plays"),
+SDATA (DTP_STRING,  "tranger_path",     SDF_RD,             "",         "The store of the tasks (a timeranger2 database). Empty: <store of the yuno>/<role>/<realm owner>/<realm id>/<name of the manager>"),
+SDATA (DTP_INTEGER, "on_critical_error",SDF_RD,             "2",        "A store that does not open, and the critical errors of the store (its C_TRANGER): 2 (LOG_OPT_EXIT_ZERO) exits the yuno with code 0. 0: the yuno goes on, and the manager takes no task until it plays again with its store open"),
+SDATA (DTP_BOOLEAN, "tasks_ready",      SDF_RD|SDF_STATS,   "0",        "TRUE when the manager takes tasks: while it plays with its store open"),
 SDATA (DTP_INTEGER, "tasks_running",    SDF_RD|SDF_STATS,   "0",        "Tasks running or stopping"),
 SDATA (DTP_INTEGER, "tasks_waiting",    SDF_RD|SDF_STATS,   "0",        "Tasks waiting for a turn, their group or an answer"),
 SDATA (DTP_INTEGER, "tasks_ended",      SDF_RD|SDF_STATS,   "0",        "Ended tasks in memory"),
@@ -311,8 +343,11 @@ typedef struct _PRIVATE_DATA {
     json_int_t list_ended_days;
 
     BOOL ready;
+    hgobj gobj_tranger;         // the store: a C_TRANGER service, while the manager plays
+    json_t *tranger;
+    json_int_t run_seq;         // the last run made: a wait posted for an older run is ignored
     json_t *tasks;              // {task_id: record}: live and ended
-    json_t *runs;               // {task_id: {task, worker, offset, job_idx, job_started_at}}
+    json_t *runs;               // {task_id: {task, worker, offset, job_idx, job_started_at, run_seq}}
     json_t *turns;              // {turn: {holder: task_id or "", queue: [task_id]}}
     json_t *group_queues;       // {task_group: [task_id]}: waiting in an after_group job, by arrival
     BOOL checking_group;
@@ -462,7 +497,12 @@ PRIVATE int mt_start(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->ready = FALSE;
+    gobj_write_bool_attr(gobj, "tasks_ready", FALSE);
     drop_runs(gobj);
+    close_store(gobj);
     return 0;
 }
 
@@ -473,8 +513,18 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(open_store(gobj) < 0) {
+        return 0;   // Error already logged: the manager plays and takes no task
+    }
+    if(load_tasks(gobj) < 0) {
+        close_store(gobj);
+        return 0;   // Error already logged
+    }
+    forget_old_tasks(gobj);
+
     priv->ready = TRUE;
     gobj_write_bool_attr(gobj, "tasks_ready", TRUE);
+    resume_tasks(gobj);
 
     return 0;
 }
@@ -489,6 +539,7 @@ PRIVATE int mt_pause(hgobj gobj)
     priv->ready = FALSE;
     gobj_write_bool_attr(gobj, "tasks_ready", FALSE);
     drop_runs(gobj);
+    close_store(gobj);
 
     return 0;
 }
@@ -552,7 +603,7 @@ PRIVATE json_t *build_not_ready_response(hgobj gobj, json_t *kw)
     return msg_iev_build_response(
         gobj,
         -1,
-        json_sprintf("%s: the task manager does not take tasks: it is not playing",
+        json_sprintf("%s: the task manager does not take tasks: it is not playing, or its store did not open",
             gobj_yuno_role_plus_name()
         ),
         0,
@@ -1250,6 +1301,24 @@ PRIVATE json_t *lm_task_question(hgobj gobj, const char *lmethod, json_t *kw, hg
         STOP_TASK()
     }
 
+    /*
+     *  Answered already: the answer came, and the task was resumed (or its
+     *  job run again) before the answer reached the C_TASK
+     */
+    json_t *answers = kw_get_list(gobj, ref.record, "answers", 0, KW_REQUIRED);
+    size_t idx;
+    json_t *answered;
+    json_array_foreach(answers, idx, answered) {
+        if(kw_get_int(gobj, answered, "idx_job", -1, 0) == ref.idx_job) {
+            json_t *answer = json_object_get(answered, "answer");
+            begin_job(&ref, "running", "", "");
+            json_object_set_new(ref.record, "question", json_null());
+            save_record(gobj, ref.record);
+            post_wait_over(gobj, ref.record, json_pack("{s:O}", "answer", answer? answer : json_null()));
+            CONTINUE_TASK()
+        }
+    }
+
     begin_job(&ref, "waiting_answer", "question", "");
     json_object_set_new(ref.record, "question",
         kw_duplicate(gobj, kw_get_dict(gobj, ref.job, "question", 0, KW_REQUIRED))
@@ -1490,8 +1559,9 @@ PRIVATE void set_record_state(json_t *record, const char *state, const char *why
 }
 
 /***************************************************************************
- *  Each change of a record: its seq grows, it is published, and its group
- *  is checked (the change may end the wait of a task of the group)
+ *  Each change of a record: its seq grows, it takes the data of its C_TASK,
+ *  it is appended to the store, it is published, and its group is checked
+ *  (the change may end the wait of a task of the group)
  ***************************************************************************/
 PRIVATE int save_record(hgobj gobj, json_t *record)
 {
@@ -1499,6 +1569,25 @@ PRIVATE int save_record(hgobj gobj, json_t *record)
 
     json_object_set_new(record, "seq", json_integer(kw_get_int(gobj, record, "seq", 0, KW_REQUIRED) + 1));
     json_object_set_new(record, "tm", json_integer((json_int_t)time_in_seconds()));
+
+    json_t *run = json_object_get(priv->runs, kw_get_str(gobj, record, "task_id", "", KW_REQUIRED));
+    hgobj task = run? run_task(gobj, run) : NULL;
+    if(task && !gobj_is_destroying(task)) {
+        const char *keys[] = {"input_data", "output_data", 0};
+        for(int i=0; keys[i]; i++) {
+            json_t *data = gobj_read_json_attr(task, keys[i]);
+            if(json_is_object(data)) {
+                json_object_set_new(record, keys[i], kw_duplicate(gobj, data));
+            }
+        }
+    }
+
+    if(priv->tranger) {
+        md2_record_ex_t md_record;
+        if(tranger2_append_record(priv->tranger, TOPIC_TASKS, 0, 0, &md_record, kw_duplicate(gobj, record)) < 0) {
+            // Error already logged: the record in memory goes on, the next change appends it whole
+        }
+    }
 
     if(gobj_trace_level(gobj) & TRACE_TASKS2) {
         gobj_trace_json(gobj, record, "task %s: %s",
@@ -1529,9 +1618,14 @@ PRIVATE int save_record(hgobj gobj, json_t *record)
  ***************************************************************************/
 PRIVATE int post_wait_over(hgobj gobj, json_t *record, json_t *data)
 {
-    json_t *kw_wait = json_pack("{s:s, s:I}",
-        "task_id", kw_get_str(gobj, record, "task_id", "", KW_REQUIRED),
-        "idx_job", kw_get_int(gobj, record, "idx_job", 0, KW_REQUIRED)
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *task_id = kw_get_str(gobj, record, "task_id", "", KW_REQUIRED);
+    json_t *run = json_object_get(priv->runs, task_id);
+    json_t *kw_wait = json_pack("{s:s, s:I, s:I}",
+        "task_id", task_id,
+        "idx_job", kw_get_int(gobj, record, "idx_job", 0, KW_REQUIRED),
+        "run_seq", run? kw_get_int(gobj, run, "run_seq", 0, KW_REQUIRED) : (json_int_t)0
     );
     if(data) {
         json_object_set_new(kw_wait, "data", data);
@@ -2022,12 +2116,12 @@ PRIVATE int start_task(hgobj gobj, json_t *record, int offset)
         return finish_task(gobj, record, "failed", "start-failed", "worker not created", "");
     }
 
-    json_t *kw_task = json_pack("{s:o, s:I, s:I, s:O, s:O}",
+    json_t *kw_task = json_pack("{s:o, s:I, s:I, s:o, s:o}",
         "jobs", build_task_jobs(gobj, kw_get_list(gobj, record, "jobs", 0, KW_REQUIRED), offset),
         "gobj_jobs", (json_int_t)(size_t)gobj,
         "gobj_results", (json_int_t)(size_t)worker,
-        "input_data", kw_get_dict(gobj, record, "input_data", 0, KW_REQUIRED),
-        "output_data", kw_get_dict(gobj, record, "output_data", 0, KW_REQUIRED)
+        "input_data", kw_duplicate(gobj, kw_get_dict(gobj, record, "input_data", 0, KW_REQUIRED)),
+        "output_data", kw_duplicate(gobj, kw_get_dict(gobj, record, "output_data", 0, KW_REQUIRED))
     );
     hgobj task = gobj_create_pure_child(task_id, C_TASK, kw_task, gobj);
     if(!task) {
@@ -2036,12 +2130,14 @@ PRIVATE int start_task(hgobj gobj, json_t *record, int offset)
         return finish_task(gobj, record, "failed", "start-failed", "C_TASK not created", "");
     }
 
-    json_object_set_new(priv->runs, task_id, json_pack("{s:I, s:I, s:i, s:i, s:I}",
+    priv->run_seq++;
+    json_object_set_new(priv->runs, task_id, json_pack("{s:I, s:I, s:i, s:i, s:I, s:I}",
         "task", (json_int_t)(size_t)task,
         "worker", (json_int_t)(size_t)worker,
         "offset", offset,
         "job_idx", -1,
-        "job_started_at", (json_int_t)0
+        "job_started_at", (json_int_t)0,
+        "run_seq", priv->run_seq
     ));
 
     gobj_start_tree(worker);
@@ -2192,7 +2288,8 @@ PRIVATE void drop_runs(hgobj gobj)
 }
 
 /***************************************************************************
- *  The records of the tasks that ended more than keep_history_days ago
+ *  The tasks that ended more than keep_history_days ago: out of memory, and
+ *  their keys out of the store (a key is a task: it goes whole)
  ***************************************************************************/
 PRIVATE void forget_old_tasks(hgobj gobj)
 {
@@ -2206,9 +2303,365 @@ PRIVATE void forget_old_tasks(hgobj gobj)
         if(!state_is_live(kw_get_str(gobj, record, "state", "", KW_REQUIRED)) &&
                 !json_object_get(priv->runs, task_id) &&
                 kw_get_int(gobj, record, "ended_at", 0, KW_REQUIRED) < older) {
+            if(priv->tranger && tranger2_delete_key(priv->tranger, TOPIC_TASKS, task_id) < 0) {
+                // Error already logged: the key stays on disk, forgotten again at the next play
+            }
             json_object_del(priv->tasks, task_id);
         }
     }
+}
+
+/***************************************************************************
+ *  The store of the tasks: a C_TRANGER service with the topic "tasks".
+ *  -1 when it does not open: an ERROR at on_critical_error.
+ ***************************************************************************/
+PRIVATE int open_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->tranger) {
+        return 0;
+    }
+    log_opt_t on_critical_error = (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error");
+
+    const char *path = gobj_read_str_attr(gobj, "tranger_path");
+    if(empty_string(path)) {
+        char path_[PATH_MAX];
+        if(!yuneta_realm_store_dir(
+                path_,
+                sizeof(path_),
+                gobj_yuno_role(),
+                gobj_yuno_realm_owner(),
+                gobj_yuno_realm_id(),
+                "",
+                gobj_name(gobj),
+                TRUE)) {
+            gobj_log_error(gobj, on_critical_error,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", "The store of the tasks has no path, and none can be made: the manager takes no task",
+                NULL
+            );
+            return -1;
+        }
+        gobj_write_str_attr(gobj, "tranger_path", path_);
+        path = gobj_read_str_attr(gobj, "tranger_path");
+    }
+
+    json_t *kw_tranger = json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path,
+        "filename_mask", "%Y-%m",
+        "master", 1,
+        "on_critical_error", (int)on_critical_error
+    );
+    char name[NAME_MAX];
+    snprintf(name, sizeof(name), "tranger_%s", gobj_name(gobj));
+    priv->gobj_tranger = gobj_create_service(name, C_TRANGER, kw_tranger, gobj);
+    if(priv->gobj_tranger) {
+        gobj_start(priv->gobj_tranger);
+        priv->tranger = gobj_read_pointer_attr(priv->gobj_tranger, "tranger");
+    }
+
+    const char *fault = NULL;
+    if(!priv->tranger) {
+        fault = "The store of the tasks cannot be opened: the manager takes no task";
+    } else if(!json_is_true(json_object_get(priv->tranger, "master"))) {
+        fault = "The store of the tasks has another master: the manager takes no task";
+    } else if(!tranger2_create_topic(
+            priv->tranger,
+            TOPIC_TASKS,
+            "task_id",      // pkey
+            "tm",           // tkey
+            0,              // jn_topic_ext
+            sf_string_key,
+            0,              // jn_cols
+            0               // jn_var
+        )) {
+        fault = "The topic of the tasks cannot be opened: the manager takes no task";
+    }
+    if(fault) {
+        gobj_log_error(gobj, on_critical_error,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", fault,
+            "path",         "%s", path,
+            NULL
+        );
+        close_store(gobj);
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void close_store(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->tranger = NULL;
+    if(priv->gobj_tranger) {
+        if(gobj_is_running(priv->gobj_tranger)) {
+            gobj_stop(priv->gobj_tranger);
+        }
+        EXEC_AND_RESET(gobj_destroy, priv->gobj_tranger)
+    }
+}
+
+/***************************************************************************
+ *  A record read from the store has the shape that the manager reads
+ ***************************************************************************/
+PRIVATE BOOL record_is_whole(json_t *record, const char *key)
+{
+    const char *strings[] = {"task_id", "task_kind", "task_group", "state", "why", "detail", 0};
+    for(int i=0; strings[i]; i++) {
+        if(!json_is_string(json_object_get(record, strings[i]))) {
+            return FALSE;
+        }
+    }
+    const char *lists[] = {"jobs", "results", "answers", "turns_held", 0};
+    for(int i=0; lists[i]; i++) {
+        if(!json_is_array(json_object_get(record, lists[i]))) {
+            return FALSE;
+        }
+    }
+    const char *dicts[] = {"task_params", "input_data", "output_data", 0};
+    for(int i=0; dicts[i]; i++) {
+        if(!json_is_object(json_object_get(record, dicts[i]))) {
+            return FALSE;
+        }
+    }
+    const char *integers[] = {"idx_job", "seq", "ended_at", 0};
+    for(int i=0; integers[i]; i++) {
+        if(!json_is_integer(json_object_get(record, integers[i]))) {
+            return FALSE;
+        }
+    }
+    return strcmp(json_string_value(json_object_get(record, "task_id")), key)==0;
+}
+
+/***************************************************************************
+ *  The last record of a key of the store: the state of its task
+ ***************************************************************************/
+PRIVATE int load_task_record(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,       // iterator, don't own
+    json_int_t rowid,
+    md2_record_ex_t *md_record_ex,
+    json_t *jn_record   // owned
+)
+{
+    hgobj gobj = (hgobj)(uintptr_t)kw_get_int(0, list, "task_manager", 0, KW_REQUIRED);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(jn_record) {
+        json_object_del(jn_record, "__md_tranger__");
+    }
+    if(!jn_record || !record_is_whole(jn_record, key)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The last record of a task in the store is not a task record: the task is left out",
+            "key",          "%s", key,
+            "rowid",        "%lld", (long long)rowid,
+            NULL
+        );
+        JSON_DECREF(jn_record)
+        return 0;
+    }
+    json_object_set_new(priv->tasks, key, jn_record);
+    return 0;
+}
+
+/***************************************************************************
+ *  The records of the tasks: the last one of each key of the store
+ ***************************************************************************/
+PRIVATE int load_tasks(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_clear(priv->tasks);
+
+    json_t *match_cond = json_pack("{s:I, s:I, s:I}",
+        "from_rowid", (json_int_t)-1,
+        "to_rowid", (json_int_t)-1,     // not 0: no realtime
+        "load_record_callback", (json_int_t)(uintptr_t)load_task_record
+    );
+    json_t *list = tranger2_open_list(
+        priv->tranger,
+        TOPIC_TASKS,
+        match_cond,     // owned
+        json_pack("{s:I}", "task_manager", (json_int_t)(uintptr_t)gobj),    // extra, owned
+        "",             // rt_id
+        FALSE,          // rt_by_disk
+        gobj_short_name(gobj)
+    );
+    if(!list) {
+        gobj_log_error(gobj, (log_opt_t)gobj_read_integer_attr(gobj, "on_critical_error"),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The tasks cannot be read from their store: the manager takes no task",
+            "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
+            NULL
+        );
+        return -1;
+    }
+    if(json_is_true(json_object_get(list, "load_failed"))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Some tasks cannot be read from their store: they are left out",
+            "path",         "%s", gobj_read_str_attr(gobj, "tranger_path"),
+            NULL
+        );
+    }
+    tranger2_close_list(priv->tranger, list);
+    return 0;
+}
+
+/***************************************************************************
+ *  The job where a resumed task starts again: its job, or the wait for the
+ *  turn just before it when the job has a turn (a job never runs without
+ *  its turn). -1 if the record has no job at its idx_job.
+ ***************************************************************************/
+PRIVATE int resume_offset(hgobj gobj, json_t *record)
+{
+    json_t *jobs = kw_get_list(gobj, record, "jobs", 0, KW_REQUIRED);
+    int idx_job = (int)kw_get_int(gobj, record, "idx_job", -1, KW_REQUIRED);
+    json_t *job = (idx_job >= 0)? json_array_get(jobs, (size_t)idx_job) : NULL;
+    if(!job) {
+        return -1;
+    }
+    const char *turn = json_string_value(json_object_get(job, "turn"));
+    if(!kw_get_bool(gobj, job, "manager", 0, 0) && !empty_string(turn) && idx_job > 0) {
+        json_t *prev = json_array_get(jobs, (size_t)(idx_job - 1));
+        if(kw_get_bool(gobj, prev, "manager", 0, 0) &&
+                strcmp(kw_get_str(gobj, prev, "wait", "", 0), "turn")==0) {
+            return idx_job - 1;
+        }
+    }
+    return idx_job;
+}
+
+/***************************************************************************
+ *  The live tasks of the store go on (the manager plays)
+ ***************************************************************************/
+PRIVATE void resume_tasks(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *ending = json_array();
+    json_t *running = json_array();
+    json_t *waiting = json_array();
+
+    const char *task_id;
+    json_t *record;
+    json_object_foreach(priv->tasks, task_id, record) {
+        const char *state = kw_get_str(gobj, record, "state", "", KW_REQUIRED);
+        if(!state_is_live(state)) {
+            continue;
+        }
+        if(!json_object_get(priv->kinds, kw_get_str(gobj, record, "task_kind", "", KW_REQUIRED)) ||
+                strcmp(state, "stopping")==0) {
+            json_array_append(ending, record);
+        } else if(strncmp(state, "waiting_", 8)==0) {
+            json_array_append(waiting, record);
+        } else {
+            json_array_append(running, record);
+        }
+    }
+
+    size_t idx;
+    json_array_foreach(ending, idx, record) {
+        const char *task_kind = kw_get_str(gobj, record, "task_kind", "", KW_REQUIRED);
+        if(!json_object_get(priv->kinds, task_kind)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONFIGURATION,
+                "msg",          "%s", "The kind of a live task is not registered: the task ends failed",
+                "task_id",      "%s", kw_get_str(gobj, record, "task_id", "", KW_REQUIRED),
+                "task_kind",    "%s", task_kind,
+                NULL
+            );
+            finish_task(gobj, record, "failed", "unknown-kind", task_kind, "");
+        } else {
+            json_t *jn_why = json_string(kw_get_str(gobj, record, "why", "", KW_REQUIRED));
+            json_t *jn_detail = json_string(kw_get_str(gobj, record, "detail", "", KW_REQUIRED));
+            finish_task(gobj, record, "stopped", json_string_value(jn_why), json_string_value(jn_detail), "");
+            JSON_DECREF(jn_why)
+            JSON_DECREF(jn_detail)
+        }
+    }
+
+    /*
+     *  Each turn first to the task that held it at the stop
+     */
+    json_t *lists[] = {running, waiting, 0};
+    for(int i=0; lists[i]; i++) {
+        json_array_foreach(lists[i], idx, record) {
+            const char *id = kw_get_str(gobj, record, "task_id", "", KW_REQUIRED);
+            json_t *turns_held = kw_get_list(gobj, record, "turns_held", 0, KW_REQUIRED);
+            size_t t = 0;
+            while(t < json_array_size(turns_held)) {
+                const char *turn_name = json_string_value(json_array_get(turns_held, t));
+                json_t *turn = json_object_get(priv->turns, turn_name? turn_name : "");
+                if(empty_string(turn_name) || turn) {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_INTERNAL,
+                        "msg",          "%s", "A turn held by two tasks at the stop, or with no name: the task does not hold it",
+                        "task_id",      "%s", id,
+                        "turn",         "%s", turn_name? turn_name : "",
+                        "holder",       "%s", turn? kw_get_str(gobj, turn, "holder", "", 0) : "",
+                        NULL
+                    );
+                    json_array_remove(turns_held, t);
+                    continue;
+                }
+                json_object_set_new(priv->turns, turn_name, json_pack("{s:s, s:[]}", "holder", id, "queue"));
+                t++;
+            }
+        }
+    }
+
+    /*
+     *  The tasks that ran first: they are the first in the queues
+     */
+    for(int i=0; lists[i]; i++) {
+        json_array_foreach(lists[i], idx, record) {
+            if(!state_is_live(kw_get_str(gobj, record, "state", "", KW_REQUIRED))) {
+                continue;   // ended while another task resumed
+            }
+            int offset = resume_offset(gobj, record);
+            if(offset < 0) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "A live task has no job at its idx_job: the task ends failed",
+                    "task_id",      "%s", kw_get_str(gobj, record, "task_id", "", KW_REQUIRED),
+                    "idx_job",      "%d", (int)kw_get_int(gobj, record, "idx_job", -1, KW_REQUIRED),
+                    NULL
+                );
+                finish_task(gobj, record, "failed", "resume-failed", "no job at its idx_job", "");
+                continue;
+            }
+            if(gobj_trace_level(gobj) & (TRACE_TASKS|TRACE_TASKS2)) {
+                gobj_trace_msg(gobj, "task %s: resumed in state %s at job %d",
+                    kw_get_str(gobj, record, "task_id", "", KW_REQUIRED),
+                    kw_get_str(gobj, record, "state", "", KW_REQUIRED),
+                    offset
+                );
+            }
+            start_task(gobj, record, offset);
+        }
+    }
+
+    JSON_DECREF(ending)
+    JSON_DECREF(running)
+    JSON_DECREF(waiting)
 }
 
 
@@ -2314,11 +2767,13 @@ PRIVATE int ac_wait_over(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     const char *task_id = kw_get_str(gobj, kw, "task_id", "", KW_REQUIRED);
     json_int_t idx_job = kw_get_int(gobj, kw, "idx_job", -1, KW_REQUIRED);
+    json_int_t run_seq = kw_get_int(gobj, kw, "run_seq", 0, KW_REQUIRED);
     json_t *record = json_object_get(priv->tasks, task_id);
     json_t *run = json_object_get(priv->runs, task_id);
     hgobj task = run? run_task(gobj, run) : NULL;
 
     if(!record || !run ||
+            kw_get_int(gobj, run, "run_seq", 0, KW_REQUIRED) != run_seq ||
             !state_is_live(kw_get_str(gobj, record, "state", "", KW_REQUIRED)) ||
             kw_get_int(gobj, record, "idx_job", -1, KW_REQUIRED) != idx_job ||
             kw_get_int(gobj, run, "job_idx", -1, KW_REQUIRED) != idx_job ||

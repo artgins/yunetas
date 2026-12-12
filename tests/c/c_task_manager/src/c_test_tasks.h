@@ -29,6 +29,7 @@ GOBJ_DECLARE_GCLASS(C_TEST_TASKS);
 GOBJ_DECLARE_EVENT(EV_TEST_RUN);        // posted from mt_play: case A starts
 GOBJ_DECLARE_EVENT(EV_TEST_SEEN);       // posted: a record that EV_TASK_CHANGED published
 GOBJ_DECLARE_EVENT(EV_TEST_HELD);       // posted: a step that holds is in its worker
+GOBJ_DECLARE_EVENT(EV_TEST_RESTART);    // posted: case H pauses the manager and plays it again
 
 /***************************************************************
  *              Prototypes
