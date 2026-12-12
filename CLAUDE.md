@@ -766,6 +766,8 @@ yunetas sync-configs [args]               # auto-match batches/<host>/ to the ag
 yunetas sync-configs --host <h> [args]    # or target one batches dir explicitly
 yunetas upgrade-yunos [--no-snap|--snap-name N|-y|-n]  # shoot-snap -> find-new-yunos -> deactivate-snap
 yunetas package [-n|-y|--keep N]          # the .deb/.rpm of THIS machine: only at the tag, clean tree, alldefconfig .config
+yunetas list-stored-packages              # the store of packages of THIS node (/yuneta/agent/packages; CLI 1.7.0+)
+yunetas install-stored-package <name|path> [-n|-y]  # install one of the store as root (the program of the package)
 ```
 
 ### Building a single module

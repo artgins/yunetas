@@ -104,7 +104,10 @@ node and stream keystrokes/output to it:
 | `close-console` | `name` | Close a console |
 | `upgrade-agent` | `content64` | Replace the binary of the main agent and restart it ([Upgrading the main agent](#agent22-upgrade-agent)) |
 | `install-package` | `url`, `sha256` | Install a `yuneta-agent` package on a package node ([Installing a package](#agent22-install-package)) |
-| `install-package-status` | `lines` | How the last `install-package` went |
+| `install-package-status` | `lines` | How the last `install-package` or `install-stored-package` went |
+| `list-stored-packages` | — | The packages of the store of the node ([The store of packages](#agent22-stored-packages)) |
+| `upload-package` | `file`, `size`, `sha256`, `offset`, `content64` | Upload a package into the store, chunk by chunk |
+| `install-stored-package` | `file`, `sha256` | Install a package of the store |
 | `list-built-packages` | — | The packages that `yunetas package` made on a source node ([Taking a package of a source node](#agent22-built-packages)) |
 | `read-built-package` | `file`, `offset`, `length` | A chunk of one of them, in base64 |
 | `build-package` | `tag`, `jobs` | Build the package of a source node at a tag ([Building a package on a source node](#agent22-build-package)) |
@@ -345,6 +348,8 @@ and then this one: ask install-package-status when this agent is back
     - `not-yuneta-agent <file>`: the download is a package, but not
       `yuneta-agent`.
     - `refused <why>`: the unit found no valid data, or no `curl`.
+    - `copy-failed <rc>` and `refused too-big`: an install from the store
+      ([The store of packages](#agent22-stored-packages)).
 
   It is empty while the install runs.
 - `installed`: the version of `yuneta-agent` that the package database has.
@@ -445,6 +450,152 @@ The permission of both commands is `install-package`. It is equivalent to
 root: the package is the one of the URL and the sha256 that the operator
 gives, and the scripts of the package run as root. The permission
 `upgrade-agent` is equivalent to root too, where `yuneta` has `sudo`.
+
+(agent22-stored-packages)=
+## The store of packages
+
+Each node keeps the `yuneta-agent` packages that it can install in a store,
+`/yuneta/agent/packages` (7.34.18+). A deploy center uploads a package there
+through the control center. On a source node, `yunetas package` copies there
+the package that it makes. `install-stored-package` installs a package of
+the store, in the same way as `install-package` installs a download. Send
+the commands through the control center to the `agent22` of the node:
+
+```bash
+# 1. Upload the package, one chunk a request, 8 MiB at most a chunk.
+#    Offset 0 starts the upload. After each answer, send the next chunk at
+#    the offset of "received". A client sends content64 in the kw.
+ycommand --url=wss://<control center>:1997 <login options> -w 20 \
+  -c 'command-agent agent_id=<node> cmd2agent="upload-package file=yuneta-agent-7.34.18-1-amd64.deb size=<bytes> sha256=<sha256> offset=0 content64=<base64 of the chunk>"'
+
+# 2. The packages of the store, and which one is installed.
+ycommand --url=wss://<control center>:1997 <login options> -w 20 \
+  -c 'command-agent agent_id=<node> cmd2agent="list-stored-packages"'
+
+# 3. Install one of them.
+ycommand --url=wss://<control center>:1997 <login options> -w 20 \
+  -c 'command-agent agent_id=<node> cmd2agent="install-stored-package file=yuneta-agent-7.34.18-1-amd64.deb sha256=<sha256>"'
+
+# 4. When agent22 is back in list-agents, read the result.
+ycommand --url=wss://<control center>:1997 <login options> -w 20 \
+  -c 'command-agent agent_id=<node> cmd2agent="install-package-status"'
+```
+
+On the node itself, the `yunetas` CLI (1.7.0+) lists the store and installs
+from it, as the user that owns the agents:
+
+```bash
+yunetas list-stored-packages
+yunetas install-stored-package yuneta-agent-7.34.18-1-amd64.deb
+# a .deb or .rpm that is not in the store goes there first
+yunetas install-stored-package /tmp/yuneta-agent-7.34.18-1-amd64.deb
+```
+
+| Parameter | Command | Description |
+|-----------|---------|-------------|
+| `file` | `upload-package`, `install-stored-package` | The name of the package in the store: `yuneta-agent-<...>.deb` or `.rpm`, of `[A-Za-z0-9._+~-]`, with no path. |
+| `size` | `upload-package` | The bytes of the whole package, 1 GiB at most. |
+| `sha256` | `upload-package`, `install-stored-package` | The sha256 of the whole package, 64 hex digits. |
+| `offset` | `upload-package` | Where the chunk goes: 0 starts the upload, then the bytes received so far. |
+| `content64` | `upload-package` | The chunk, in base64, 8 MiB at most. |
+
+Each answer of `upload-package` has `file`, `size`, `received` and
+`complete`. The answer to the last chunk also has `sha256`,
+`already_stored` and `removed`, the packages that the store removed:
+
+```json
+{"file": "yuneta-agent-7.34.18-1-amd64.deb", "size": 405866096, "received": 405866096,
+ "complete": true, "already_stored": false, "sha256": "<sha256>",
+ "removed": ["yuneta-agent-7.34.16-1-amd64.deb"]}
+```
+
+`list-stored-packages` gives one item for each package, newest first:
+
+```json
+[{"file": "yuneta-agent-7.34.18-1-amd64.deb", "size": 405866096, "mtime": 1765573200,
+  "sha256": "<sha256>", "version": "7.34.18-1", "installed": false},
+ {"file": "yuneta-agent-7.34.17-1-amd64.deb", "size": 405866096, "mtime": 1765566000,
+  "sha256": "<sha256>", "version": "7.34.17-1", "installed": true}]
+```
+
+### What the store keeps
+
+When a package comes in, the store keeps that package and the package of the
+version installed, and removes the others with their `.sha256`. There is no
+downgrade: a package older than the one installed is never installed again,
+and each package is about 400 MB. The version of a file is what `dpkg-deb`
+or `rpm` reads in it. The version installed is what `dpkg-query` or `rpm`
+says. A link, or another file with the name of a package, stays. `agent22`
+does this after each upload, and the CLI after each copy into the store.
+
+Each package has its `<name>.sha256` beside it, the line of `sha256sum`. A
+package with no such line is not listed, and it is not installed.
+
+### The upload
+
+`agent22` keeps one upload at a time, in memory. Offset 0 starts it, and
+another offset 0 replaces it. The bytes go to `.upload` in the store, and
+`agent22` computes the sha256 as the chunks come. A chunk must go at the
+offset where the last chunk ended. With the last chunk, `agent22` compares
+the sha256 with the one given. Then the upload takes its name, and its
+`.sha256` is written. At offset 0, a package that the store has with the
+same size and sha256 is not uploaded again: the answer says
+`already_stored`. A restart of `agent22` loses an upload. The uploader then
+starts again at offset 0.
+
+An upload is refused when the file system of the store has less free space
+than the size of the package and 64 MiB more.
+
+Each refusal has its reason in `data.reason`:
+
+| Reason | When |
+|--------|------|
+| `no-permission` | The operator does not have the permission `upload-packages`. |
+| `bad-file` | `file` is not the name of a package of the store. |
+| `bad-size` | `size` is not 1 to 1 GiB. |
+| `bad-sha256` | `sha256` is not 64 hex digits. |
+| `bad-chunk` | `content64` is empty, is not base64, holds more than 8 MiB, or holds more bytes than are left. |
+| `no-space` | The store has not enough free space. |
+| `no-upload` | An offset that is not 0, and no upload in progress (it ended, or `agent22` restarted). |
+| `other-upload` | An offset that is not 0, for another file, size or sha256 than the upload in progress. |
+| `bad-offset` | The chunk is not at the offset where the last one ended. `data.expected_offset` gives that offset. |
+| `sha256-mismatch` | The bytes of the whole package have another sha256. The upload is dropped. |
+| `write-failed` | The store cannot be written. The upload is dropped. |
+
+### The install from the store
+
+`install-stored-package` writes `file` and `sha256` in
+`/yuneta/agent/install-package/`, in place of `url` and `sha256`, and runs
+the root program of [Installing a package](#agent22-install-package). The
+program copies the package from the store into
+`/var/lib/yuneta/install-package/download.<random>/`. It reads the package
+as `yuneta`, with `runuser`, so root opens nothing in a directory that
+`yuneta` writes. A link to a file of root then reads as `yuneta`, and fails.
+Then the steps are those of a download: the sha256 of the copy, the name of
+the package, the install, and the restart of the agents. Two results are
+only for the store:
+
+- `copy-failed <rc>`: the copy from the store failed with the exit code
+  `<rc>`.
+- `refused too-big`: the package has more than 1 GiB.
+
+`install-stored-package` refuses these cases, with their reason. Nothing is
+written and nothing is started:
+
+- `source-node`: a node that builds from source. The preinst of the package
+  refuses it too.
+- `not-stored`: the package is not in the store, or has no `.sha256`.
+- `sha256-mismatch`: the `.sha256` of the store has another sha256 than the
+  one given.
+- `no-program`: the package of the node has no
+  `/usr/libexec/yuneta/install-package`.
+- `not-started`: the program did not start the unit, for example because
+  another install runs. `data.output` has what it said.
+
+The permission of `upload-package` and `list-stored-packages` is
+`upload-packages`. It writes packages in the store and removes the old ones,
+and nothing else. The permission of `install-stored-package` is
+`install-package`, which is equivalent to root.
 
 (agent22-built-packages)=
 ## Taking a package of a source node
@@ -977,20 +1128,22 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `open-console`, `write-tty` | `open-console` |
 | `close-console` | `close-console` |
 | `list-consoles` | `list-consoles` |
-| `install-package`, `install-package-status` | `install-package` |
+| `install-package`, `install-stored-package`, `install-package-status` | `install-package` |
+| `upload-package`, `list-stored-packages` | `upload-packages` |
 | `upgrade-agent` | `upgrade-agent` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
 | `build-package`, `build-package-status` | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
-The `main.c` of the main agent seeds four roles. Each role grants one
+The `main.c` of the main agent seeds five roles. Each role grants one
 permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 
 | Role | Permission | Since |
 |------|------------|-------|
-| `agent22-install-package` | `install-package` (also `install-package-status`) | 7.32.5 |
+| `agent22-install-package` | `install-package` (`install-package`, `install-stored-package` and `install-package-status`) | 7.32.5 |
+| `agent22-upload-packages` | `upload-packages` (`upload-package` and `list-stored-packages`) | 7.34.18 |
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
 | `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
@@ -1006,6 +1159,7 @@ node, so the json file of the main agent names it:
                 "id": "deployer@example.com",
                 "roles": [
                     "roles^agent22-install-package^users",
+                    "roles^agent22-upload-packages^users",
                     "roles^agent22-upgrade-agent^users",
                     "roles^agent22-read-built-packages^users",
                     "roles^agent22-build-packages^users"
@@ -1051,7 +1205,8 @@ the user to it:
 Link the user to a role only when the agent that runs has that role. A seed
 that names a role that the store does not have is an ERROR at every start.
 For example, `agent22-read-built-packages` comes with the main agent of
-7.32.9, and `agent22-build-packages` with the main agent of 7.32.10. To link
+7.32.9, `agent22-build-packages` with the main agent of 7.32.10, and
+`agent22-upload-packages` with the main agent of 7.34.18. To link
 one on a node with an older agent, put the role itself in the json file
 too, as it is in the `main.c`.
 
@@ -1088,11 +1243,12 @@ the main agent itself, and it answers *"command not available:
 [IPC](../../../yunos/c/yuno_agent/IPC.md) tells how a command finds its
 service.
 
-Each command refuses the node that it is not for: `install-package` refuses a node that
+Each command refuses the node that it is not for: `install-package` and
+`install-stored-package` refuse a node that
 builds from source, and `upgrade-agent`, `list-built-packages`,
 `read-built-package` and `build-package` refuse a node of packages. The
 commands of the packages refuse a development machine too. So you can link
-the four roles on every node.
+the five roles on every node.
 
 The `id` is the operator that the control center asserts: the `sub` of the
 operator assertion (see [`controlcenter`](controlcenter.md)), which is the

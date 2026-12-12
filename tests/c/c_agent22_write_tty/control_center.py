@@ -35,7 +35,10 @@
 #   <answered|busy|other>". A line
 #   "KW <command> -- <json object>" sends <command> with the keys of the
 #   object in its kw, as a client sends a parameter that holds spaces; it
-#   takes DATA and AS before it like any command.
+#   takes DATA and AS before it like any command. A line "PUSH <file>
+#   <name> <chunk>" uploads the local <file> into the store of agent22 as
+#   <name> with upload-package, <chunk> bytes a request, one request at a
+#   time, as a deploy center does (push()).
 #
 #   Usage: control_center.py <cert> <key> <port> <line>...
 #   Exit 0 when the link lived through every line, 2 when the agent closed
@@ -185,6 +188,54 @@ def fetch(s, name, out, request="read-built-package file=%s", label="FETCH"):
                 return
     print("%s %s: %d chunks, %d bytes, the biggest %d, sha256 %s" % (
         label, name, chunks, offset, biggest, first.get("sha256")))
+
+
+def push(s, path, name, chunk):
+    """Upload the local file `path` into the store of agent22 as `name`
+    with upload-package, `chunk` bytes a request, one request at a time.
+    The bytes go in the kw (content64), as a client sends them. Prints
+    "PUSH <name>: <n> chunks, <bytes> bytes, complete <c>, already_stored
+    <a>, removed <list>", or "PUSH <name> FAIL at <offset>: <reason>:
+    <comment>"."""
+    import base64
+    import hashlib
+    with open(path, "rb") as f:
+        data = f.read()
+    sha = hashlib.sha256(data).hexdigest()
+    offset = 0
+    chunks = 0
+    d = {}
+    while True:
+        part = data[offset:offset + chunk]
+        kw = command("upload-package")
+        kw.update({
+            "file": name, "size": len(data), "sha256": sha, "offset": offset,
+            "content64": base64.b64encode(part).decode(),
+        })
+        send(s, "EV_MT_COMMAND", kw)
+        answer = None
+        end = time.time() + 20
+        try:
+            while answer is None and time.time() < end:
+                g = recv(s, max(0.1, end - time.time()))
+                if g.get("event") == "EV_MT_COMMAND_ANSWER":
+                    answer = g.get("kw") or {}
+        except socket.timeout:
+            pass
+        if answer is None:
+            print("PUSH %s FAIL at %d: no answer" % (name, offset))
+            return
+        d = answer.get("data") or {}
+        if answer.get("result") != 0:
+            print("PUSH %s FAIL at %d: %s: %s" % (name, offset, d.get("reason"), answer.get("comment")))
+            return
+        chunks += 1
+        if d.get("complete"):
+            break
+        offset = d.get("received", 0)
+    print("PUSH %s: %d chunks, %d bytes, complete %s, already_stored %s, removed %s" % (
+        name, chunks, len(data), json.dumps(d.get("complete")), json.dumps(d.get("already_stored")),
+        json.dumps(d.get("removed"))))
 
 
 def read_flood(s, n, name, request="read-built-package file=%s", label="READFLOOD", tail=None):
@@ -449,6 +500,10 @@ def main():
             continue
         if line.startswith("FETCH "):
             fetch(s, *line.split()[1:3])
+            continue
+        if line.startswith("PUSH "):
+            path, name, chunk = line.split()[1:4]
+            push(s, path, name, int(chunk))
             continue
         if line.startswith("FETCHFILE "):
             path, out = line.split()[1:3]

@@ -175,9 +175,18 @@ transient unit that downloads, checks and installs the package. Its header
 gives the layout, the checks and a `sudoers` line for a site whose `yuneta`
 has no `sudo`.
 
+The same program installs a package of the store of the node,
+`/yuneta/agent/packages` (`install-stored-package` of `yuneta_agent22`, and
+`yunetas install-stored-package`). Then `agent22` writes `file`, the name of
+the package in the store, in place of `url`. The unit copies the package from
+the store as `yuneta`, with `runuser`, so root opens nothing in a directory
+that `yuneta` writes. Then it checks the copy and installs it as it does with
+a download.
+
 `tests/test-install-package.sh` tests it as a normal user, in a fake root,
 with stubs for `curl`, `systemd-run`, `systemctl`, `apt-get`, `dpkg-deb`,
-`dnf`, `rpm` and `journalctl`:
+`dnf`, `rpm` and `journalctl`. It runs the installs from a URL and from the
+store:
 
 ```bash
 packages/tests/test-install-package.sh

@@ -321,6 +321,116 @@ check "rpm: dnf install" "$(grep -c '^dnf install -y .*/yuneta-agent-7.31.29-1.x
 check "rpm: no apt-get" "$(calls apt-get)" "0"
 
 #
+#   The store (install-stored-package): `file` names a package of
+#   /yuneta/agent/packages instead of a url. run copies it (as yuneta on a
+#   node, with runuser; here as the user of the test), checks the sha256 of
+#   the request on the copy, and installs the copy. A node without curl
+#   installs from its store.
+#
+STORE="${ROOT}/yuneta/agent/packages"
+STORED="yuneta-agent-7.34.18-1-amd64.deb"
+store_reset() {
+    reset
+    rm -f "${DATA}/url" "${STUBS}/curl"
+    mkdir -p "$STORE"
+    cp "$FIXTURE" "${STORE}/${STORED}"
+    printf '%s' "$STORED" > "${DATA}/file"
+}
+
+store_reset
+out="$(ip start)"
+rc=$?
+check "store start: exit 0" "$rc" "0"
+check "store start: says the unit and the package" \
+    "$(echo "$out" | grep -cE "^started yuneta-install-package-[0-9]{14} ${STORED}\$")" "1"
+check "store start: file copied" "$(cat "${STATE}/file")" "$STORED"
+check "store start: sha256 copied" "$(cat "${STATE}/sha256")" "$(cat "${DATA}/sha256")"
+check "store start: no url in the state" "$( [ -e "${STATE}/url" ] && echo there || echo none)" "none"
+check "store start: no name on the command line of systemd-run" \
+    "$(grep '^systemd-run ' "$LOG" | grep -c "$STORED")" "0"
+: > "$LOG"
+out="$(ip run)"
+rc=$?
+check "store run: exit 0" "$rc" "0"
+check "store run: result" "$(cat "${STATE}/result")" "done 0"
+check "store run: says the copy" "$(echo "$out" | grep -c "copy ${STORED} from ")" "1"
+check "store run: no download" "$(calls curl)" "0"
+check "store run: apt-get install of the copy in the state dir of root" \
+    "$(grep -cE "^apt-get install -y -o Dpkg::Options::=--force-confold ${STATE}/download\.[^/]+/${STORED}\$" "$LOG")" "1"
+check "store run: the copy is removed" "$(ls -d "${STATE}"/download.* 2>/dev/null | wc -l)" "0"
+check "store run: the store keeps its package" "$( [ -f "${STORE}/${STORED}" ] && echo kept)" "kept"
+
+#   ... and a url after it: the state keeps the url alone
+stub curl ':'
+printf '%s' "$URL" > "${DATA}/url"
+rm -f "${DATA}/file"
+ip start >/dev/null
+check "a url after a file: the url in the state" "$(cat "${STATE}/url")" "$URL"
+check "a url after a file: no file in the state" "$( [ -e "${STATE}/file" ] && echo there || echo none)" "none"
+
+store_reset
+printf '%s' "$URL" > "${DATA}/url"
+start_refused "a url and a file"
+check "a url and a file: says it" "$(ip start | grep -c 'has a url and a file')" "1"
+
+store_reset
+rm -f "${STORE}/${STORED}"
+start_refused "a file that is not in the store"
+
+store_reset
+mv "${STORE}/${STORED}" "${WORK}/elsewhere.deb"
+ln -s "${WORK}/elsewhere.deb" "${STORE}/${STORED}"
+start_refused "a file of the store that is a link"
+
+store_reset
+mv "$STORE" "${WORK}/other-store"
+ln -s "${WORK}/other-store" "$STORE"
+start_refused "the store is a link"
+
+store_reset
+rm -f "${DATA}/file"
+ln -s "${WORK}/secret" "${DATA}/file"
+start_refused "file is a link"
+check "file is a link: its target is not shown" "$(ip start | grep -c SECRET)" "0"
+
+for bad in "../${STORED}" "a/${STORED}" ".hidden.deb" "yuneta-agent-1-amd64.tar" "a.deb" \
+        "yuneta agent-1-amd64.deb" "$(printf 'yuneta-agent-1-amd64.deb\nb.deb')"; do
+    store_reset
+    printf '%s' "$bad" > "${DATA}/file"
+    start_refused "bad file $(printf '%s' "$bad" | head -c 40 | tr -c '[:graph:]' '?')"
+done
+
+store_reset
+ip start >/dev/null
+printf 'other bytes\n' > "${STORE}/${STORED}"
+: > "$LOG"
+ip run >/dev/null
+check "store run, other bytes: result" "$(cat "${STATE}/result")" "sha256-mismatch"
+check "store run, other bytes: nothing installed" "$(calls apt-get)" "0"
+
+store_reset
+ip start >/dev/null
+rm -f "${STORE}/${STORED}"
+: > "$LOG"
+ip run >/dev/null
+check "store run, the package is gone: result" "$(sed 's/ .*//' "${STATE}/result")" "copy-failed"
+check "store run, the package is gone: nothing installed" "$(calls apt-get)" "0"
+
+store_reset
+ip start >/dev/null
+: > "$LOG"
+MAX=8 ip run >/dev/null
+check "store run, over the bound: result" "$(cat "${STATE}/result")" "refused too-big"
+check "store run, over the bound: nothing installed" "$(calls apt-get)" "0"
+unset MAX
+
+store_reset
+ip start >/dev/null
+printf '%s\n' "$URL" > "${STATE}/url"
+ip run >/dev/null
+check "store run, a url and a file in the state: result" "$(cat "${STATE}/result")" "refused bad-data"
+
+#
 #   journal
 #
 reset

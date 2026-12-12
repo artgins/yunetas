@@ -1,5 +1,43 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **A store of packages on each node.** `/yuneta/agent/packages` holds the
+  `yuneta-agent` packages that the node can install. A deploy center pushes
+  a package there, so a node needs no URL that it can reach.
+    - `agent22` uploads a package into the store with `upload-package
+      file= size= sha256= offset= content64=`, chunk by chunk, 8 MiB at
+      most a chunk, one request at a time. It computes the sha256 as the
+      chunks come and checks it with the last one. A chunk at another
+      offset is refused `bad-offset`, with `expected_offset`. A package
+      that the store has with that sha256 answers `already_stored`.
+    - `list-stored-packages` gives the packages of the store, with their
+      version and the one installed.
+    - `install-stored-package file= sha256=` installs a package of the
+      store, as `install-package` installs a download. The root program
+      (`/usr/libexec/yuneta/install-package`) copies the package from the
+      store as `yuneta`, with `runuser`, so root opens nothing in a
+      directory that `yuneta` writes. New results: `copy-failed <rc>` and
+      `refused too-big`.
+    - When a package comes in, the store keeps it and the package of the
+      version installed, and removes the others: there is no downgrade.
+    - The permission of `upload-package` and `list-stored-packages` is the
+      new `upload-packages`. The main agent seeds the role
+      `agent22-upload-packages`. Link a user to it only on a node whose
+      main agent runs this release. `install-stored-package` takes the
+      permission `install-package`.
+    - The `yunetas` CLI 1.7.0 adds `list-stored-packages` and
+      `install-stored-package <name or path>`, and `yunetas package` copies
+      the package that it makes into the store (none on a development
+      machine).
+    - `install-package` now removes a `file` left in its data, because the
+      root program refuses a URL and a file at once.
+    - New test `test_c_agent22_stored_packages`. And
+      `packages/tests/test-install-package.sh` checks the install from the
+      store (224 checks).
+
 ## v7.34.17 (2026-12-12)
 
 A lite release of the packages. The service helper and the SysV script now

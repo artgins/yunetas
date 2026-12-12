@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 
 #include <c_pty.h>
@@ -91,6 +92,23 @@
 #define FILE_CHUNK_MAX_READ         8388608     // 8 MiB
 #define TEXT_OF(x)              TEXT_OF_(x)
 #define TEXT_OF_(x)             #x
+/*
+ *  The store of packages of this node (upload-package, list-stored-packages,
+ *  install-stored-package), yuneta's: a deploy center uploads a package
+ *  there chunk by chunk, `yunetas package` copies there the one it makes,
+ *  and install-stored-package has the root program install one of them.
+ *  Each package has its <name>.sha256 beside it, the line of sha256sum. An
+ *  upload is written in STORE_UPLOAD_FILE and takes its name once its
+ *  sha256 is checked. Then the store keeps that package and the one of the
+ *  version installed, and removes the others: there is no downgrade.
+ *  A chunk has UPLOAD_PACKAGE_MAX_CHUNK bytes at most, for the reason of
+ *  BUILT_PACKAGE_MAX_READ.
+ */
+#define STORE_DIR                   "/yuneta/agent/packages"
+#define STORE_UPLOAD_FILE           ".upload"
+#define STORE_PACKAGE_MAX_SIZE      1073741824  // 1 GiB, the bound of the root program
+#define STORE_FREE_MARGIN           67108864    // 64 MiB left free by an upload
+#define UPLOAD_PACKAGE_MAX_CHUNK    8388608     // 8 MiB
 /*
  *  build-package: agent22 writes the job (build_package_job.sh, that this
  *  binary carries), its request and its first status in BUILD_PACKAGE_DIR
@@ -164,6 +182,16 @@ PRIVATE int built_package_check(
     struct stat *st,
     const char **why
 );
+PRIVATE int read_sha256_file(hgobj gobj, const char *dir, const char *name, char sha256[65]);
+PRIVATE BOOL sha256_from_text(const char *text, char sha256[65]);
+PRIVATE int write_package_install_data(hgobj gobj, const char *key, const char *value, const char *sha256);
+PRIVATE json_t *start_package_install(char *unit, size_t unit_size);
+PRIVATE const char *stored_package_format(const char *name);
+PRIVATE const char *first_output_line(const char *command, char *bf, size_t bfsize);
+PRIVATE const char *package_file_version(hgobj gobj, const char *format, const char *path, char *bf, size_t bfsize);
+PRIVATE const char *installed_package_version(const char *format, char *bf, size_t bfsize);
+PRIVATE void prune_package_store(hgobj gobj, const char *keep, json_t *jn_removed);
+PRIVATE void forget_upload(hgobj gobj, BOOL remove_file);
 
 /***************************************************************************
  *              Resources
@@ -183,6 +211,9 @@ PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_upload_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_install_stored_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -233,6 +264,21 @@ PRIVATE sdata_desc_t pm_install_package_status[] = {
 SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the journal of the installs to show"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_upload_package[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "file",         0,              0,          "Name of the package in the store: yuneta-agent-<...>.deb or .rpm, of [A-Za-z0-9._+~-], no path"),
+SDATAPM (DTP_INTEGER,   "size",         0,              0,          "Bytes of the whole package, 1 GiB at most"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "sha256 of the whole package, 64 hex digits: it is stored only if the bytes have it"),
+SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "Where the chunk goes: 0 starts the upload, then the bytes received so far"),
+SDATAPM (DTP_STRING,    "content64",    0,              0,          "The chunk in base64, " TEXT_OF(UPLOAD_PACKAGE_MAX_CHUNK) " bytes (8 MiB) at most"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_install_stored_package[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "file",         0,              0,          "Name of a package that list-stored-packages gives (a name, no path)"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "sha256 of the package, 64 hex digits: it is installed only if the copy that root takes has it"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_read_built_package[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "file",         0,              0,          "Name of a package that list-built-packages gives (a name, no path)"),
@@ -281,7 +327,12 @@ SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nUpgrading this node\n-------------------"),
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "install-package", 0,                  0,                  pm_install_package,cmd_install_package,"Download a yuneta-agent package (.deb or .rpm) from an https url, check its sha256 and its name and install it, as root in a transient systemd unit started by " PACKAGE_PROGRAM " (in the package): its postinst restarts the main agent and then this one. Only on a node that runs from a package. The answer comes at once: install-package-status says how it went"),
-SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
+SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package or install-stored-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nPackages stored on this node\n----------------------------"),
+SDATACM2 (DTP_SCHEMA,    "list-stored-packages",0,              0,                  0,              cmd_list_stored_packages,"The packages of the store of this node (" STORE_DIR "), newest first: each with its size, its mtime, its sha256 (of its .sha256), its version, and whether it is the version installed. Permission upload-packages"),
+SDATACM2 (DTP_SCHEMA,    "upload-package",  0,                  0,                  pm_upload_package,cmd_upload_package,"Upload a yuneta-agent package into the store of this node, chunk by chunk, one request at a time. Offset 0 starts it, and each chunk goes where the last one ended: a chunk elsewhere is refused (bad-offset, with the offset expected). With the last chunk the sha256 is checked and the package takes its name. Then the store keeps it and the package of the version installed, and removes the others. A package already stored with that sha256 is not uploaded again (already_stored). A restart of agent22 loses an upload: start again at offset 0. Permission upload-packages"),
+SDATACM2 (DTP_SCHEMA,    "install-stored-package",0,            0,                  pm_install_stored_package,cmd_install_stored_package,"Install a package of the store, as install-package does with a download: root (" PACKAGE_PROGRAM ") copies it from the store as the user of the agents, checks the sha256 given and that it is yuneta-agent, and installs it in a transient systemd unit. Only on a node that runs from a package. The answer comes at once: install-package-status says how it went. Permission install-package"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nPackages built on this node\n---------------------------"),
 SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the yunetas CLI upgraded from PyPI (pipx upgrade yunetas; a failure is a WARNING), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
@@ -337,7 +388,8 @@ PRIVATE sdata_desc_t authz_table[] = {
 SDATAAUTHZ (DTP_SCHEMA, "open-console",     0,      0,      0,      "Permission to open a console, and to type in one (write-tty)"),
 SDATAAUTHZ (DTP_SCHEMA, "close-console",    0,      0,      0,      "Permission to close console"),
 SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission to list consoles"),
-SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, and to see how it went. Equivalent to root: the package is the one of the url and sha256 given, and its scripts run as root"),
+SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, from a url (install-package) or from the store of the node (install-stored-package), and to see how it went. Equivalent to root: the package is the one of the url, or of the name in the store, and of the sha256 given, and its scripts run as root"),
+SDATAAUTHZ (DTP_SCHEMA, "upload-packages",  0,      0,      0,      "Permission to upload yuneta-agent packages into the store of this node and to list it (upload-package, list-stored-packages). It writes packages in the store and removes the old ones, and nothing else: installing one is install-package"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
 SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
@@ -359,6 +411,17 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t t_read_busy_log;       // msectimer: the window of the last WARNING of a busy read-built-package
     json_int_t read_busy_refused;   // the busy read-built-package refused since that WARNING
+
+    /*
+     *  The upload in progress of upload-package: one at a time, in memory
+     *  only (a restart of agent22 loses it)
+     */
+    BOOL upload_active;
+    char upload_file[NAME_MAX];
+    json_int_t upload_size;
+    char upload_sha256[SHA256_HEX_LEN + 1];
+    json_int_t upload_received;
+    sha256_ctx_t upload_ctx;
 
     hgobj resource;
 } PRIVATE_DATA;
@@ -1523,26 +1586,7 @@ PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgo
     /*----------------------------------------*
      *  The data the program reads
      *----------------------------------------*/
-    if(!is_directory(PACKAGE_DIR) && mkrdir(PACKAGE_DIR, yuneta_xpermission()) < 0) {
-        // Error already logged
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf("%s: cannot create '%s'", gobj_yuno_role_plus_name(), PACKAGE_DIR),
-            0,
-            0,
-            kw  // owned
-        );
-    }
-    const char *legacy[] = {PACKAGE_LEGACY_SCRIPT, "result", "name", NULL};
-    for(int i = 0; legacy[i]; i++) {
-        char legacy_path[PATH_MAX];
-        if(build_path(legacy_path, sizeof(legacy_path), PACKAGE_DIR, legacy[i], NULL)) {
-            unlink(legacy_path);    // what an agent22 of 7.31.29 or before left, if any
-        }
-    }
-    if(write_small_file(gobj, PACKAGE_DIR, "url", url, 0644) < 0 ||
-            write_small_file(gobj, PACKAGE_DIR, "sha256", sha_lower, 0644) < 0) {
+    if(write_package_install_data(gobj, "url", url, sha_lower) < 0) {
         // Error already logged
         return msg_iev_build_response(
             gobj,
@@ -1558,21 +1602,8 @@ PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgo
     /*----------------------------------------*
      *  Start it: "started <unit> <file>"
      *----------------------------------------*/
-    json_t *output = command_output_lines("/usr/bin/sudo -n " PACKAGE_PROGRAM " start 2>&1");
-    char unit[NAME_MAX] = "";
-    size_t idx;
-    json_t *jn_line;
-    json_array_foreach(output, idx, jn_line) {
-        const char *line = json_string_value(jn_line);
-        if(line && strncmp(line, "started ", 8) == 0) {
-            const char *p = line + 8;
-            size_t len = strcspn(p, " ");
-            if(len > 0 && len < sizeof(unit)) {
-                memcpy(unit, p, len);
-                unit[len] = 0;
-            }
-        }
-    }
+    char unit[NAME_MAX];
+    json_t *output = start_package_install(unit, sizeof(unit));
     if(empty_string(unit)) {
         size_t n = json_array_size(output);
         const char *last = n > 0? json_string_value(json_array_get(output, n - 1)) : NULL;
@@ -1689,6 +1720,676 @@ PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *
             gobj_yuno_role_plus_name(), empty_string(result)? "no result (running, or none ran)" : result),
         0,
         jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The packages of the store of this node, newest first: each with its
+ *  size, its mtime, its sha256 (of its <name>.sha256), its version (as
+ *  dpkg-deb or rpm reads it) and whether that is the version of
+ *  yuneta-agent installed. Regular files named yuneta-agent-<...>.deb or
+ *  .rpm, with a .sha256 that names them; the other files are not listed
+ *  (the comment counts them). An upload in progress is said in the comment.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "upload-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    json_t *jn_packages = json_array();
+    int others = 0;
+    DIR *d = opendir(STORE_DIR);
+    if(!d) {
+        if(errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "opendir() FAILED",
+                "path",         "%s", STORE_DIR,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+    } else {
+        char installed_deb[NAME_MAX] = "";
+        char installed_rpm[NAME_MAX] = "";
+        BOOL deb_read = FALSE;
+        BOOL rpm_read = FALSE;
+        struct dirent *de;
+        while((de = readdir(d))) {
+            const char *name = de->d_name;
+            const char *format = stored_package_format(name);
+            if(!format) {
+                continue;   // not a package: a .sha256, an upload in progress
+            }
+            char path[PATH_MAX];
+            struct stat st;
+            char sha256[SHA256_HEX_LEN + 1];
+            if(!build_path(path, sizeof(path), STORE_DIR, name, NULL) ||
+                    lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
+                    read_sha256_file(gobj, STORE_DIR, name, sha256) < 0) {
+                others++;
+                continue;
+            }
+            char version[NAME_MAX];
+            package_file_version(gobj, format, path, version, sizeof(version));
+            const char *installed;
+            if(strcmp(format, "deb") == 0) {
+                if(!deb_read) {
+                    installed_package_version("deb", installed_deb, sizeof(installed_deb));
+                    deb_read = TRUE;
+                }
+                installed = installed_deb;
+            } else {
+                if(!rpm_read) {
+                    installed_package_version("rpm", installed_rpm, sizeof(installed_rpm));
+                    rpm_read = TRUE;
+                }
+                installed = installed_rpm;
+            }
+            json_t *jn_package = json_pack("{s:s, s:I, s:I, s:s, s:s, s:b}",
+                "file", name,
+                "size", (json_int_t)st.st_size,
+                "mtime", (json_int_t)st.st_mtime,
+                "sha256", sha256,
+                "version", version,
+                "installed", (!empty_string(version) && strcmp(version, installed) == 0)? 1 : 0
+            );
+            size_t idx = 0;
+            while(idx < json_array_size(jn_packages)) {
+                json_t *jn_other = json_array_get(jn_packages, idx);
+                if(json_integer_value(json_object_get(jn_other, "mtime")) < (json_int_t)st.st_mtime) {
+                    break;
+                }
+                idx++;
+            }
+            json_array_insert_new(jn_packages, idx, jn_package);
+        }
+        closedir(d);
+    }
+
+    json_t *jn_comment;
+    if(priv->upload_active) {
+        jn_comment = json_sprintf(
+            "%s: %d package(s) in the store%s; uploading %s, %" JSON_INTEGER_FORMAT
+            " of %" JSON_INTEGER_FORMAT " bytes",
+            gobj_yuno_role_plus_name(),
+            (int)json_array_size(jn_packages),
+            others? ", other yuneta-agent files not listed (a link, or no .sha256 that names them)" : "",
+            priv->upload_file,
+            priv->upload_received,
+            priv->upload_size
+        );
+    } else {
+        jn_comment = json_sprintf("%s: %d package(s) in the store%s",
+            gobj_yuno_role_plus_name(),
+            (int)json_array_size(jn_packages),
+            others? ", other yuneta-agent files not listed (a link, or no .sha256 that names them)" : ""
+        );
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        jn_packages, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A chunk of a package uploaded into the store. Offset 0 starts the
+ *  upload: the file, its size and its sha256 are kept in memory, the
+ *  bytes go to STORE_UPLOAD_FILE, and the sha256 is computed as they come.
+ *  Each chunk must go where the last one ended, with the same file, size
+ *  and sha256: a chunk elsewhere is refused bad-offset, with the offset
+ *  expected, so an uploader that lost an answer goes on from there. With
+ *  the last byte the sha256 is checked, the upload takes its name, its
+ *  <name>.sha256 is written beside it, and the store keeps it and the
+ *  package of the version installed (prune_package_store()). At offset 0,
+ *  a package already stored with that size and sha256 is not uploaded
+ *  again: the answer says already_stored. A restart of agent22 loses the
+ *  upload (no-upload): start again at offset 0. Refusals carry their
+ *  reason in `data.reason`.
+ ***************************************************************************/
+PRIVATE json_t *cmd_upload_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "upload-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The parameters
+     *----------------------------------------*/
+    const char *file = kw_get_str(gobj, kw, "file", "", 0);
+    json_int_t size = kw_get_int(gobj, kw, "size", 0, 0);
+    const char *sha256_text = kw_get_str(gobj, kw, "sha256", "", 0);
+    json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
+    const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
+
+    if(!stored_package_format(file)) {
+        return refuse_command(gobj, "bad-file",
+            json_sprintf(
+                "%s: file must be the name of a package, yuneta-agent-<...>.deb or .rpm, "
+                "of [A-Za-z0-9._+~-], no path: '%s'",
+                gobj_yuno_role_plus_name(), file
+            ),
+            kw  // owned
+        );
+    }
+    if(size <= 0 || size > STORE_PACKAGE_MAX_SIZE) {
+        return refuse_command(gobj, "bad-size",
+            json_sprintf("%s: size must be 1 to %d bytes", gobj_yuno_role_plus_name(),
+                STORE_PACKAGE_MAX_SIZE),
+            kw  // owned
+        );
+    }
+    char sha256[SHA256_HEX_LEN + 1];
+    if(!sha256_from_text(sha256_text, sha256)) {
+        return refuse_command(gobj, "bad-sha256",
+            json_sprintf("%s: sha256 must be 64 hex digits", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    size_t len64 = strlen(content64);
+    if(len64 == 0 || len64 > ((size_t)UPLOAD_PACKAGE_MAX_CHUNK + 2) / 3 * 4) {
+        return refuse_command(gobj, "bad-chunk",
+            json_sprintf("%s: content64 must hold 1 to %d bytes", gobj_yuno_role_plus_name(),
+                UPLOAD_PACKAGE_MAX_CHUNK),
+            kw  // owned
+        );
+    }
+
+    char upload_path[PATH_MAX];
+    char final_path[PATH_MAX];
+    if(!build_path(upload_path, sizeof(upload_path), STORE_DIR, STORE_UPLOAD_FILE, NULL) ||
+            !build_path(final_path, sizeof(final_path), STORE_DIR, file, NULL)) {
+        return refuse_command(gobj, "bad-file",
+            json_sprintf("%s: the path of '%s' in the store is too long",
+                gobj_yuno_role_plus_name(), file),
+            kw  // owned
+        );  // Error already logged
+    }
+
+    /*----------------------------------------*
+     *  Offset 0 starts the upload
+     *----------------------------------------*/
+    if(offset == 0) {
+        struct stat st;
+        char stored_sha256[SHA256_HEX_LEN + 1];
+        if(lstat(final_path, &st) == 0 && S_ISREG(st.st_mode) &&
+                (json_int_t)st.st_size == size &&
+                read_sha256_file(gobj, STORE_DIR, file, stored_sha256) == 0 &&
+                strcmp(stored_sha256, sha256) == 0) {
+            if(priv->upload_active && strcmp(priv->upload_file, file) == 0) {
+                forget_upload(gobj, TRUE);
+            }
+            json_t *jn_removed = json_array();
+            prune_package_store(gobj, file, jn_removed);
+            return msg_iev_build_response(
+                gobj,
+                0,
+                json_sprintf("%s: %s is already in the store with that sha256: nothing to upload",
+                    gobj_yuno_role_plus_name(), file),
+                0,
+                json_pack("{s:s, s:I, s:I, s:b, s:b, s:s, s:o}",
+                    "file", file,
+                    "size", size,
+                    "received", size,
+                    "complete", 1,
+                    "already_stored", 1,
+                    "sha256", sha256,
+                    "removed", jn_removed
+                ),
+                kw  // owned
+            );
+        }
+
+        if(!is_directory(STORE_DIR) && mkrdir(STORE_DIR, yuneta_xpermission()) < 0) {
+            return refuse_command(gobj, "write-failed",
+                json_sprintf("%s: cannot create '%s'", gobj_yuno_role_plus_name(), STORE_DIR),
+                kw  // owned
+            );  // Error already logged
+        }
+        struct statvfs vfs;
+        if(statvfs(STORE_DIR, &vfs) < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "statvfs() FAILED",
+                "path",         "%s", STORE_DIR,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+            return refuse_command(gobj, "write-failed",
+                json_sprintf("%s: cannot tell the free space of '%s'",
+                    gobj_yuno_role_plus_name(), STORE_DIR),
+                kw  // owned
+            );
+        }
+        unsigned long long free_bytes = (unsigned long long)vfs.f_bavail * vfs.f_frsize;
+        if(free_bytes < (unsigned long long)size + STORE_FREE_MARGIN) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "upload-package refused: no space in the store",
+                "file",         "%s", file,
+                "size",         "%" JSON_INTEGER_FORMAT, size,
+                "free",         "%llu", free_bytes,
+                NULL
+            );
+            return refuse_command(gobj, "no-space",
+                json_sprintf(
+                    "%s: '%s' has %llu bytes free: %" JSON_INTEGER_FORMAT
+                    " are needed, and %d more left free",
+                    gobj_yuno_role_plus_name(), STORE_DIR, free_bytes, size, STORE_FREE_MARGIN
+                ),
+                kw  // owned
+            );
+        }
+        if(priv->upload_active) {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "package upload replaced by a new one",
+                "file",         "%s", priv->upload_file,
+                "received",     "%" JSON_INTEGER_FORMAT, priv->upload_received,
+                "new_file",     "%s", file,
+                NULL
+            );
+        }
+        forget_upload(gobj, FALSE);
+        priv->upload_active = TRUE;
+        snprintf(priv->upload_file, sizeof(priv->upload_file), "%s", file);
+        priv->upload_size = size;
+        memcpy(priv->upload_sha256, sha256, sizeof(priv->upload_sha256));
+        priv->upload_received = 0;
+        sha256_init(&priv->upload_ctx);
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "package upload started",
+            "file",         "%s", file,
+            "size",         "%" JSON_INTEGER_FORMAT, size,
+            "sha256",       "%s", sha256,
+            NULL
+        );
+
+    } else if(!priv->upload_active) {
+        return refuse_command(gobj, "no-upload",
+            json_sprintf(
+                "%s: no upload in progress (it ended, or agent22 restarted): "
+                "start again at offset 0",
+                gobj_yuno_role_plus_name()
+            ),
+            kw  // owned
+        );
+
+    } else if(strcmp(priv->upload_file, file) != 0 || priv->upload_size != size ||
+            strcmp(priv->upload_sha256, sha256) != 0) {
+        return refuse_command(gobj, "other-upload",
+            json_sprintf(
+                "%s: the upload in progress is another one (%s): start this one at offset 0",
+                gobj_yuno_role_plus_name(), priv->upload_file
+            ),
+            kw  // owned
+        );
+    }
+
+    if(offset != priv->upload_received) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the chunk of %s must go at offset %" JSON_INTEGER_FORMAT,
+                gobj_yuno_role_plus_name(), file, priv->upload_received),
+            0,
+            json_pack("{s:s, s:I}",
+                "reason", "bad-offset",
+                "expected_offset", priv->upload_received
+            ),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The chunk
+     *----------------------------------------*/
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, content64, len64);
+    if(!gbuf) {
+        return refuse_command(gobj, "bad-chunk",
+            json_sprintf("%s: content64 is not base64", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );  // Warning already logged
+    }
+    size_t n = gbuffer_leftbytes(gbuf);
+    if(n == 0 || (json_int_t)n > size - priv->upload_received) {
+        GBUFFER_DECREF(gbuf)
+        return refuse_command(gobj, "bad-chunk",
+            json_sprintf(
+                "%s: the chunk has %lu bytes, and %" JSON_INTEGER_FORMAT " are left to upload",
+                gobj_yuno_role_plus_name(), (unsigned long)n, size - priv->upload_received
+            ),
+            kw  // owned
+        );
+    }
+    const char *bytes = gbuffer_cur_rd_pointer(gbuf);
+
+    int flags = O_WRONLY|O_NOFOLLOW|O_CLOEXEC;
+    if(offset == 0) {
+        flags |= O_CREAT|O_TRUNC;
+    }
+    int fd = open(upload_path, flags, 0644);
+    struct stat st;
+    BOOL written = FALSE;
+    if(fd >= 0 && fstat(fd, &st) == 0 && st.st_size == (off_t)offset) {
+        size_t done = 0;
+        while(done < n) {
+            ssize_t w = pwrite(fd, bytes + done, n - done, (off_t)offset + (off_t)done);
+            if(w < 0 && errno == EINTR) {
+                continue;
+            }
+            if(w <= 0) {
+                break;
+            }
+            done += (size_t)w;
+        }
+        written = (done == n)? TRUE : FALSE;
+    }
+    if(!written) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "package upload FAILED: cannot write the chunk, upload dropped",
+            "path",         "%s", upload_path,
+            "file",         "%s", file,
+            "offset",       "%" JSON_INTEGER_FORMAT, offset,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        GBUFFER_DECREF(gbuf)
+        forget_upload(gobj, TRUE);
+        return refuse_command(gobj, "write-failed",
+            json_sprintf("%s: cannot write the chunk of %s in '%s': the upload is dropped, "
+                "start again at offset 0",
+                gobj_yuno_role_plus_name(), file, upload_path),
+            kw  // owned
+        );
+    }
+    close(fd);
+    sha256_update(&priv->upload_ctx, bytes, n);
+    priv->upload_received += (json_int_t)n;
+    GBUFFER_DECREF(gbuf)
+
+    if(priv->upload_received < size) {
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: %s, %" JSON_INTEGER_FORMAT " of %" JSON_INTEGER_FORMAT " bytes",
+                gobj_yuno_role_plus_name(), file, priv->upload_received, size),
+            0,
+            json_pack("{s:s, s:I, s:I, s:b}",
+                "file", file,
+                "size", size,
+                "received", priv->upload_received,
+                "complete", 0
+            ),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The last chunk: the sha256, the name
+     *----------------------------------------*/
+    char got_sha256[SHA256_HEX_LEN + 1];
+    if(sha256_final_hex(&priv->upload_ctx, got_sha256, sizeof(got_sha256)) < 0 ||
+            strcmp(got_sha256, sha256) != 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "package upload dropped: its bytes have another sha256",
+            "file",         "%s", file,
+            "sha256",       "%s", sha256,
+            NULL
+        );
+        forget_upload(gobj, TRUE);
+        return refuse_command(gobj, "sha256-mismatch",
+            json_sprintf("%s: the bytes of %s have another sha256: not stored, "
+                "start again at offset 0",
+                gobj_yuno_role_plus_name(), file),
+            kw  // owned
+        );
+    }
+
+    char sha_name[NAME_MAX];
+    snprintf(sha_name, sizeof(sha_name), "%s.sha256", file);   // fits: stored_package_format()
+    char sha_line[SHA256_HEX_LEN + 2 + NAME_MAX + 2];
+    snprintf(sha_line, sizeof(sha_line), "%s  %s\n", sha256, file);
+    if(rename(upload_path, final_path) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "package upload FAILED: rename() of the upload",
+            "path",         "%s", final_path,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        forget_upload(gobj, TRUE);
+        return refuse_command(gobj, "write-failed",
+            json_sprintf("%s: cannot give %s its name in the store", gobj_yuno_role_plus_name(), file),
+            kw  // owned
+        );
+    }
+    if(write_small_file(gobj, STORE_DIR, sha_name, sha_line, 0644) < 0) {
+        unlink(final_path);  // a package with no .sha256 is not listed, nor installed
+        forget_upload(gobj, FALSE);
+        return refuse_command(gobj, "write-failed",
+            json_sprintf("%s: cannot write the .sha256 of %s", gobj_yuno_role_plus_name(), file),
+            kw  // owned
+        );  // Error already logged
+    }
+    forget_upload(gobj, FALSE);
+
+    json_t *jn_removed = json_array();
+    prune_package_store(gobj, file, jn_removed);
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "package stored",
+        "file",         "%s", file,
+        "size",         "%" JSON_INTEGER_FORMAT, size,
+        "sha256",       "%s", sha256,
+        "removed",      "%d", (int)json_array_size(jn_removed),
+        NULL
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %s stored, %" JSON_INTEGER_FORMAT " bytes, sha256 checked",
+            gobj_yuno_role_plus_name(), file, size),
+        0,
+        json_pack("{s:s, s:I, s:I, s:b, s:b, s:s, s:o}",
+            "file", file,
+            "size", size,
+            "received", size,
+            "complete", 1,
+            "already_stored", 0,
+            "sha256", sha256,
+            "removed", jn_removed
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Install a package of the store: the way install-package installs a
+ *  download, with the name of the package in the store instead of a url.
+ *  agent22 writes only data, `file` and `sha256`, in PACKAGE_DIR; the root
+ *  program copies the package from the store as the user of the agents,
+ *  checks the sha256 given and that it is yuneta-agent, and installs it in
+ *  a transient unit. The package must be listed by list-stored-packages,
+ *  with that sha256 in its .sha256. Refused on a node that builds from
+ *  source (the preinst refuses it too), as install-package is.
+ ***************************************************************************/
+PRIVATE json_t *cmd_install_stored_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "install-package";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    if(node_builds_from_source()) {
+        return refuse_command(gobj, "source-node",
+            json_sprintf(
+                "%s: this node builds from source (%s): it does not take a package, "
+                "its agent is upgraded with upgrade-agent",
+                gobj_yuno_role_plus_name(), YUNETAS_SOURCE_DIR
+            ),
+            kw  // owned
+        );
+    }
+
+    const char *file = kw_get_str(gobj, kw, "file", "", 0);
+    const char *sha256_text = kw_get_str(gobj, kw, "sha256", "", 0);
+    if(!stored_package_format(file)) {
+        return refuse_command(gobj, "bad-file",
+            json_sprintf(
+                "%s: file must be the name of a package of the store, yuneta-agent-<...>.deb "
+                "or .rpm, no path: '%s'",
+                gobj_yuno_role_plus_name(), file
+            ),
+            kw  // owned
+        );
+    }
+    char sha256[SHA256_HEX_LEN + 1];
+    if(!sha256_from_text(sha256_text, sha256)) {
+        return refuse_command(gobj, "bad-sha256",
+            json_sprintf("%s: sha256 must be 64 hex digits", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    char path[PATH_MAX];
+    struct stat st;
+    char stored_sha256[SHA256_HEX_LEN + 1];
+    if(!build_path(path, sizeof(path), STORE_DIR, file, NULL) ||
+            lstat(path, &st) < 0 || !S_ISREG(st.st_mode) ||
+            read_sha256_file(gobj, STORE_DIR, file, stored_sha256) < 0) {
+        return refuse_command(gobj, "not-stored",
+            json_sprintf("%s: %s is not a package of the store: see list-stored-packages",
+                gobj_yuno_role_plus_name(), file),
+            kw  // owned
+        );
+    }
+    if(strcmp(stored_sha256, sha256) != 0) {
+        return refuse_command(gobj, "sha256-mismatch",
+            json_sprintf("%s: the store has %s with the sha256 %s, not the one given",
+                gobj_yuno_role_plus_name(), file, stored_sha256),
+            kw  // owned
+        );
+    }
+
+    if(access(PACKAGE_PROGRAM, X_OK) != 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "install-stored-package refused: the package of this node has no " PACKAGE_PROGRAM,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return refuse_command(gobj, "no-program",
+            json_sprintf(
+                "%s: the package of this node has no %s: nothing done. "
+                "Upgrade the package by hand once (install.sh, or apt-get/dnf install as root)",
+                gobj_yuno_role_plus_name(), PACKAGE_PROGRAM
+            ),
+            kw  // owned
+        );
+    }
+
+    if(write_package_install_data(gobj, "file", file, sha256) < 0) {
+        return refuse_command(gobj, "write-failed",
+            json_sprintf("%s: cannot write the data of the install in '%s'",
+                gobj_yuno_role_plus_name(), PACKAGE_DIR),
+            kw  // owned
+        );  // Error already logged
+    }
+
+    char unit[NAME_MAX];
+    json_t *output = start_package_install(unit, sizeof(unit));
+    if(empty_string(unit)) {
+        size_t n = json_array_size(output);
+        const char *last = n > 0? json_string_value(json_array_get(output, n - 1)) : NULL;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "install-stored-package not started: package not installed",
+            "output",       "%s", last? last : "",
+            NULL
+        );
+        json_t *jn_comment = json_sprintf("%s: install-stored-package not started: %s",
+            gobj_yuno_role_plus_name(), last? last : "the program said nothing");
+        json_t *jn_data = json_pack("{s:s, s:o}", "reason", "not-started", "output", output);
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            jn_comment,
+            0,
+            jn_data, // owned
+            kw  // owned
+        );
+    }
+    JSON_DECREF(output)
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "yuneta-agent package install started, from the store",
+        "unit",         "%s", unit,
+        "file",         "%s", file,
+        "sha256",       "%s", sha256,
+        NULL
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: installing %s of the store in the unit %s. Its postinst restarts the main "
+            "agent and then this one: ask install-package-status when this agent is back",
+            gobj_yuno_role_plus_name(), file, unit
+        ),
+        0,
+        json_pack("{s:s, s:s, s:s}", "unit", unit, "file", file, "sha256", sha256),
         kw  // owned
     );
 }
@@ -3787,12 +4488,41 @@ PRIVATE int built_package_check(
     /*
      *  Its .sha256: the line of sha256sum that names it
      */
+    switch(read_sha256_file(gobj, dir, name, sha256)) {
+        case 0:
+            break;
+        case -1:
+            *why = "no <name>.sha256 beside it (made by hand, not by `yunetas package`?)";
+            return -1;
+        case -3:
+            *why = "the path of its .sha256 is too long";
+            return -1;  // Error already logged
+        default:
+            *why = "its .sha256 is not the line of sha256sum that names it";
+            return -1;
+    }
+
+    return 0;
+}
+
+/***************************************************************************
+ *  The sha256 of the package `name` of `dir`, from its <name>.sha256: the
+ *  line of sha256sum that names it, 64 hex digits, two blanks (or a blank
+ *  and a '*') and the name. In lower case in `sha256`. 0 when it is there;
+ *  -1 when there is no such regular file (a link is none); -2 when its line
+ *  is not that one; -3 when its path is too long (logged). A system failure
+ *  other than a missing file is logged. `name` has room for ".sha256" in
+ *  NAME_MAX (the callers check it).
+ ***************************************************************************/
+PRIVATE int read_sha256_file(hgobj gobj, const char *dir, const char *name, char sha256[65])
+{
+    sha256[0] = 0;
+    size_t len = strlen(name);
     char sha_name[NAME_MAX];
     snprintf(sha_name, sizeof(sha_name), "%s.sha256", name);
     char sha_path[PATH_MAX];
     if(!build_path(sha_path, sizeof(sha_path), dir, sha_name, NULL)) {
-        *why = "the path of its .sha256 is too long";
-        return -1;  // Error already logged
+        return -3;  // Error already logged
     }
     int fd = open(sha_path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd < 0) {
@@ -3807,7 +4537,6 @@ PRIVATE int built_package_check(
                 NULL
             );
         }
-        *why = "no <name>.sha256 beside it (made by hand, not by `yunetas package`?)";
         return -1;
     }
     struct stat sha_st;
@@ -3840,11 +4569,325 @@ PRIVATE int built_package_check(
     sha256[64] = 0;
     if(!sha_ok) {
         sha256[0] = 0;
-        *why = "its .sha256 is not the line of sha256sum that names it";
-        return -1;
+        return -2;
     }
-
     return 0;
+}
+
+/***************************************************************************
+ *  `text` as 64 lower-case hex digits in `sha256`. FALSE when it is not 64
+ *  hex digits: a value of the operator, so no error.
+ ***************************************************************************/
+PRIVATE BOOL sha256_from_text(const char *text, char sha256[65])
+{
+    sha256[0] = 0;
+    if(strlen(text) != SHA256_HEX_LEN) {
+        return FALSE;
+    }
+    for(int i = 0; i < SHA256_HEX_LEN; i++) {
+        char c = text[i];
+        if(c >= 'A' && c <= 'F') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if(!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            sha256[0] = 0;
+            return FALSE;
+        }
+        sha256[i] = c;
+    }
+    sha256[SHA256_HEX_LEN] = 0;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The data that the root program reads, in PACKAGE_DIR: `key` ("url" for
+ *  install-package, "file" for install-stored-package) with `value`, and
+ *  the sha256. The other key goes, with what an agent22 of 7.31.29 or
+ *  before left: the program refuses both keys at once. 0, or -1 logged.
+ ***************************************************************************/
+PRIVATE int write_package_install_data(hgobj gobj, const char *key, const char *value, const char *sha256)
+{
+    if(!is_directory(PACKAGE_DIR) && mkrdir(PACKAGE_DIR, yuneta_xpermission()) < 0) {
+        return -1;  // Error already logged
+    }
+    const char *old[] = {PACKAGE_LEGACY_SCRIPT, "result", "name", "url", "file", NULL};
+    for(int i = 0; old[i]; i++) {
+        char old_path[PATH_MAX];
+        if(build_path(old_path, sizeof(old_path), PACKAGE_DIR, old[i], NULL)) {
+            unlink(old_path);   // none there is the usual case
+        }
+    }
+    if(write_small_file(gobj, PACKAGE_DIR, key, value, 0644) < 0 ||
+            write_small_file(gobj, PACKAGE_DIR, "sha256", sha256, 0644) < 0) {
+        return -1;  // Error already logged
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  `sudo -n PACKAGE_PROGRAM start`: the program checks what agent22 wrote
+ *  in PACKAGE_DIR and starts the unit that installs it. The name of the
+ *  unit in `unit`, from its line "started <unit> <file>"; "" when it did not
+ *  start. Return its output, a line an item: yours.
+ ***************************************************************************/
+PRIVATE json_t *start_package_install(char *unit, size_t unit_size)
+{
+    unit[0] = 0;
+    json_t *output = command_output_lines("/usr/bin/sudo -n " PACKAGE_PROGRAM " start 2>&1");
+    size_t idx;
+    json_t *jn_line;
+    json_array_foreach(output, idx, jn_line) {
+        const char *line = json_string_value(jn_line);
+        if(line && strncmp(line, "started ", 8) == 0) {
+            const char *p = line + 8;
+            size_t len = strcspn(p, " ");
+            if(len > 0 && len < unit_size) {
+                memcpy(unit, p, len);
+                unit[len] = 0;
+            }
+        }
+    }
+    return output;
+}
+
+/***************************************************************************
+ *  The format ("deb" or "rpm") of the name of a package of the store:
+ *  yuneta-agent-<...>.deb or .rpm, of [A-Za-z0-9._+~-], no path, with room
+ *  for its ".sha256" in NAME_MAX. NULL when it is not one: a name comes
+ *  from the operator, so no error.
+ ***************************************************************************/
+PRIVATE const char *stored_package_format(const char *name)
+{
+    size_t len = strlen(name);
+    size_t prefix_len = strlen(BUILT_PACKAGE_PREFIX);
+    if(len <= prefix_len + 4 || len >= NAME_MAX - 7 ||
+            strncmp(name, BUILT_PACKAGE_PREFIX, prefix_len) != 0) {
+        return NULL;
+    }
+    for(const char *c = name; *c; c++) {
+        BOOL ok = (*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'z') ||
+            (*c >= 'A' && *c <= 'Z') || *c == '.' || *c == '_' || *c == '+' ||
+            *c == '~' || *c == '-';
+        if(!ok) {
+            return NULL;
+        }
+    }
+    if(strcmp(name + len - 4, ".deb") == 0) {
+        return "deb";
+    }
+    if(strcmp(name + len - 4, ".rpm") == 0) {
+        return "rpm";
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  The first line that `command` prints, in `bf`; "" when it prints none
+ *  (a tool that is not there, a package not installed).
+ ***************************************************************************/
+PRIVATE const char *first_output_line(const char *command, char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    json_t *lines = command_output_lines(command);
+    const char *first = json_string_value(json_array_get(lines, 0));
+    if(first) {
+        snprintf(bf, bfsize, "%s", first);
+    }
+    JSON_DECREF(lines)
+    return bf;
+}
+
+/***************************************************************************
+ *  The version-release of the package file `path` ("7.34.18-1", or
+ *  "7.34.18-1.el9" for a .rpm), as dpkg-deb or rpm reads it, in `bf`; ""
+ *  when the tool is not there or cannot read it. `path` is a file of the
+ *  store, of a name of stored_package_format(): no quote in it.
+ ***************************************************************************/
+PRIVATE const char *package_file_version(hgobj gobj, const char *format, const char *path, char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    char command[PATH_MAX + 128];
+    int n;
+    if(strcmp(format, "deb") == 0) {
+        n = snprintf(command, sizeof(command), "dpkg-deb -f '%s' Version 2>/dev/null", path);
+    } else {
+        n = snprintf(command, sizeof(command),
+            "rpm -qp --qf '%%{VERSION}-%%{RELEASE}\\n' '%s' 2>/dev/null", path);
+    }
+    if(n < 0 || (size_t)n >= sizeof(command)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "the command that reads the version of a package does not fit",
+            "path",         "%s", path,
+            NULL
+        );
+        return bf;
+    }
+    return first_output_line(command, bf, bfsize);
+}
+
+/***************************************************************************
+ *  The version-release of yuneta-agent installed, as dpkg or rpm (the tool
+ *  of `format`) says it, in `bf`; "" when it is not installed or the tool
+ *  is not there. dpkg must say "install ok installed": a package removed
+ *  with its configurations kept still has a version.
+ ***************************************************************************/
+PRIVATE const char *installed_package_version(const char *format, char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    if(strcmp(format, "deb") == 0) {
+        char line[NAME_MAX];
+        first_output_line(
+            "dpkg-query -W -f='${Status}|${Version}\\n' yuneta-agent 2>/dev/null",
+            line, sizeof(line)
+        );
+        const char *installed = "install ok installed|";
+        if(strncmp(line, installed, strlen(installed)) == 0) {
+            snprintf(bf, bfsize, "%s", line + strlen(installed));
+        }
+        return bf;
+    }
+    return first_output_line(
+        "rpm -q --quiet yuneta-agent 2>/dev/null && "
+        "rpm -q --qf '%{VERSION}-%{RELEASE}\\n' yuneta-agent 2>/dev/null",
+        bf, bfsize
+    );
+}
+
+/***************************************************************************
+ *  The store keeps the package `keep` (the one just stored) and the one of
+ *  the version installed, and removes every other package with its
+ *  .sha256: there is no downgrade, so an older package is not installed
+ *  again. A link or another file named like a package is left alone. The
+ *  names removed are appended to `jn_removed`. A removal that fails is
+ *  logged, and the others go on.
+ ***************************************************************************/
+PRIVATE void prune_package_store(hgobj gobj, const char *keep, json_t *jn_removed)
+{
+    DIR *d = opendir(STORE_DIR);
+    if(!d) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "opendir() FAILED",
+            "path",         "%s", STORE_DIR,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    json_t *jn_names = json_array();
+    struct dirent *de;
+    while((de = readdir(d))) {
+        if(stored_package_format(de->d_name) && strcmp(de->d_name, keep) != 0) {
+            json_array_append_new(jn_names, json_string(de->d_name));
+        }
+    }
+    closedir(d);
+
+    char installed_deb[NAME_MAX] = "";
+    char installed_rpm[NAME_MAX] = "";
+    BOOL deb_read = FALSE;
+    BOOL rpm_read = FALSE;
+    size_t idx;
+    json_t *jn_name;
+    json_array_foreach(jn_names, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        const char *format = stored_package_format(name);
+        char path[PATH_MAX];
+        struct stat st;
+        if(!build_path(path, sizeof(path), STORE_DIR, name, NULL) ||
+                lstat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
+            continue;   // a link, or gone: not ours to remove
+        }
+        const char *installed;
+        if(strcmp(format, "deb") == 0) {
+            if(!deb_read) {
+                installed_package_version("deb", installed_deb, sizeof(installed_deb));
+                deb_read = TRUE;
+            }
+            installed = installed_deb;
+        } else {
+            if(!rpm_read) {
+                installed_package_version("rpm", installed_rpm, sizeof(installed_rpm));
+                rpm_read = TRUE;
+            }
+            installed = installed_rpm;
+        }
+        char version[NAME_MAX];
+        package_file_version(gobj, format, path, version, sizeof(version));
+        if(!empty_string(installed) && strcmp(version, installed) == 0) {
+            continue;   // the package of the version installed
+        }
+        if(unlink(path) < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "cannot remove an old package of the store",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+            continue;
+        }
+        char sha_path[PATH_MAX];
+        char sha_name[NAME_MAX];
+        snprintf(sha_name, sizeof(sha_name), "%s.sha256", name);   // fits: stored_package_format()
+        if(build_path(sha_path, sizeof(sha_path), STORE_DIR, sha_name, NULL) &&
+                unlink(sha_path) < 0 && errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "cannot remove the .sha256 of an old package of the store",
+                "path",         "%s", sha_path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "old package removed from the store",
+            "file",         "%s", name,
+            "version",      "%s", version,
+            NULL
+        );
+        json_array_append_new(jn_removed, json_string(name));
+    }
+    JSON_DECREF(jn_names)
+}
+
+/***************************************************************************
+ *  No upload in progress any more; its file goes too when `remove_file`.
+ ***************************************************************************/
+PRIVATE void forget_upload(hgobj gobj, BOOL remove_file)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->upload_active = FALSE;
+    priv->upload_file[0] = 0;
+    priv->upload_size = 0;
+    priv->upload_sha256[0] = 0;
+    priv->upload_received = 0;
+    if(remove_file) {
+        char upload_path[PATH_MAX];
+        if(build_path(upload_path, sizeof(upload_path), STORE_DIR, STORE_UPLOAD_FILE, NULL) &&
+                unlink(upload_path) < 0 && errno != ENOENT) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "cannot remove the upload of the store",
+                "path",         "%s", upload_path,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+    }
 }
 
 /***************************************************************************

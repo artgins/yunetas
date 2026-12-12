@@ -12,6 +12,17 @@ package instead. Its root part is `/usr/libexec/yuneta/install-package`, a
 program of the package: `agent22` writes only the URL and the sha256. The page
 [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) gives the steps.
 
+Each node has a store of packages, `/yuneta/agent/packages` (7.34.18+). A
+deploy center uploads a package there through the control center with
+`upload-package`, chunk by chunk, and `list-stored-packages` lists the store.
+Their permission is `upload-packages` (role `agent22-upload-packages`).
+`install-stored-package file=<name> sha256=<hex>` installs a package of the
+store, as `install-package` installs a download, with the permission
+`install-package`. When a package comes in, the store keeps it and the
+package of the version installed, and removes the others. The page
+[`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them in
+*The store of packages*.
+
 The identity card of `agent22` says which of the two the node is, in the key
 `runtime_from` (7.32.6+): `"source"` or `"package"`. The control center shows
 it with `list-agents expand=1`.

@@ -39,7 +39,7 @@ source yunetas-env.sh
 | Projects | `clone-project`, `register-project`, `unregister-project`, `list-projects` |
 | Deploy targets | `register-node`, `unregister-node`, `list-nodes` |
 | Deploy | `sync`, `sync-binaries`, `sync-configs`, `upgrade-yunos`, `set-start-priorities` |
-| This node | `restart-agents` |
+| This node | `restart-agents`, `list-stored-packages`, `install-stored-package` |
 | Misc | `version` |
 
 `yunetas --help` documents every command and option in full (since CLI 0.18.0).
@@ -543,6 +543,10 @@ process, with the kconfiglib that comes with the CLI. It does not look for the
    hundreds of MB.
 5. It keeps the newest `--keep` packages of the target in `dist/` (2 by
    default), each with its `.sha256`, and removes the older ones.
+6. It copies the package, with its `.sha256`, to the store of packages of
+   the node, `/yuneta/agent/packages` (CLI 1.7.0+). The store keeps it and
+   the package of the version installed. A development machine
+   (`Agent22.development_machine`) gets no copy.
 
 The target is the `ID` and `VERSION_ID` of `/etc/os-release`. The identity
 card of `agent22` carries the same two values, in `os`. The packages of the
@@ -564,6 +568,37 @@ After the command:
   (`yunetas build <project>`) before you push their yunos from this machine.
 - The build installed the agents in `/yuneta/agent`.
   [`yunetas restart-agents`](#cli-restart-agents) starts them.
+
+(cli-stored-packages)=
+## The store of packages of this node
+
+Each node keeps the `yuneta-agent` packages that it can install in
+`/yuneta/agent/packages` (CLI 1.7.0+). A deploy center uploads them there
+through `agent22`, and `yunetas package` copies there the package that it
+makes. Run these commands on the node, as the user that owns the agents:
+
+```bash
+yunetas list-stored-packages                                    # the store, newest first
+yunetas install-stored-package yuneta-agent-7.34.18-1-amd64.deb  # install one of them
+yunetas install-stored-package /tmp/yuneta-agent-7.34.18-1-amd64.deb   # store a file, then install it
+yunetas install-stored-package -n <name>                        # show what it would install
+```
+
+`install-stored-package` writes the name and the sha256 of the package in
+`/yuneta/agent/install-package/` and runs `sudo -n
+/usr/libexec/yuneta/install-package start`, as the command of `agent22` does.
+The program of the package copies the package from the store, checks its
+sha256 and installs it in a transient systemd unit. Its postinst restarts the
+main agent, and then `agent22`. The command prints the unit. Follow it with
+`sudo journalctl -u <unit> -f`. The result is in
+`/var/lib/yuneta/install-package/result`.
+
+When a package comes in, the store keeps it and the package of the version
+installed, and removes the others. On a node that builds from source the
+command refuses, as the preinst of the package does, unless
+`/etc/yuneta/allow-package-over-source` is there. The page
+[`yuneta_agent22`](yunos/yuneta_agent22.md#agent22-stored-packages) gives the
+commands of `agent22` and the depth.
 
 (cli-deploy-targets)=
 ## Deploy targets

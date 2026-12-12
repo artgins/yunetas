@@ -101,10 +101,13 @@ PRIVATE char fixed_config[]= "\
  *  The users and roles of this agent are agent22's too: agent22 opens this
  *  store as a read-only replica (`Authz.master` false, `authz_service`
  *  agent) and seeds nothing of its own. So a role for a service of
- *  agent22 is seeded HERE. Four are, each granting one permission of
+ *  agent22 is seeded HERE. Five are, each granting one permission of
  *  agent22 and nothing else, for the account that deploys the nodes:
- *  `agent22-install-package` (install-package and install-package-status)
- *  and `agent22-upgrade-agent` (7.32.5+), `agent22-read-built-packages`
+ *  `agent22-install-package` (install-package, install-stored-package and
+ *  install-package-status) and `agent22-upgrade-agent` (7.32.5+),
+ *  `agent22-upload-packages` (upload-package and list-stored-packages,
+ *  7.34.18+: the deploy center pushes a package into the store of a node),
+ *  `agent22-read-built-packages`
  *  (list-built-packages and read-built-package, 7.32.9+: the deploy center
  *  takes the packages that `yunetas package` made on a node that builds
  *  from source), and `agent22-build-packages` (build-package and
@@ -122,6 +125,7 @@ PRIVATE char fixed_config[]= "\
  *                  "id": "deployer@example.com",
  *                  "roles": [
  *                      "roles^agent22-install-package^users",
+ *                      "roles^agent22-upload-packages^users",
  *                      "roles^agent22-upgrade-agent^users",
  *                      "roles^agent22-read-built-packages^users",
  *                      "roles^agent22-build-packages^users"
@@ -132,7 +136,8 @@ PRIVATE char fixed_config[]= "\
  *
  *  The lists of the file are added to the lists here (as a set: an item
  *  equal to one here is not repeated). Each command refuses the node it is
- *  not for (install-package a node that builds from source; upgrade-agent,
+ *  not for (install-package and install-stored-package a node that builds
+ *  from source; upgrade-agent,
  *  list-built-packages, read-built-package and build-package a node of
  *  packages, and the last three a development machine too), so the roles
  *  can be linked on every node. Link a user only once the agent that
@@ -231,6 +236,15 @@ PRIVATE char variable_config[]= "\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\
                     'permission': 'install-package'                 \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent22-upload-packages',                \n\
+                    'disabled': false,                              \n\
+                    'description': 'upload-package and list-stored-packages of agent22, nothing else', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent22',                           \n\
+                    'permission': 'upload-packages'                 \n\
                 },                                                  \n\
                 {                                                   \n\
                     'id': 'agent22-upgrade-agent',                  \n\

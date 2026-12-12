@@ -342,6 +342,11 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   board yet: its `agent22` was 7.32.9, so the package was made through the
   PTY.
 
+  Since 7.34.18 step 3 needs no URL that the node can reach: the deploy
+  center uploads the package into the store of the node with
+  `upload-package`, through the control center, and the node installs it
+  with `install-stored-package`. Not yet verified on a node.
+
 The deploy tooling already lives in this tier: `sync_binaries`, `sync_configs`
 and `set_start_priorities` (`yunetas.agent_tools.*`) drive a remote `wss://`
 agent through `ycommand` with a single OAuth2 password-grant login, reusing the
