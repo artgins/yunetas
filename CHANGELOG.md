@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- The postinst of the `.deb` and the `%post` of the `.rpm` restart
+  `agent22` only when the main agent answers `*list-realms` on its local
+  url, in 60 seconds or less. Up to 7.34.15 they restarted it when
+  `systemctl restart yuneta_agent` succeeded. The units are
+  `Type=forking`, so that happens when the process forks. When a main
+  agent started and then stopped, `agent22` went to the new binary too,
+  and a fault in their common code left the node with no way in. Now
+  `agent22` stays on its old binary, and the next `install-package` brings
+  the fix. An `agent22` that does not run is started even then.
 - The `help` of `yuneta_agent`, `yuneta_agent22` and `controlcenter` shows
   the commands in sections with titles. In `yuneta_agent`, each kind of
   record has its section (realms, binaries, configurations, yunos, public

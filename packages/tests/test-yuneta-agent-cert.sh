@@ -720,8 +720,12 @@ SYSV_TOOLS=deb
 #   .rpm's %pre, which stops the main agent for an upgrade, and the SysV
 #   script's _agent_outside_unit() (the .deb's is service/'s, checked above)
 #
-deb_into="$(sed -n '/^_agent_into_its_unit() {$/,/^}$/p' "${HERE}/../deb/make-yuneta-agent-deb.sh")"
-rpm_into="$(sed -n '/^    _agent_into_its_unit() {$/,/^    }$/p' "${HERE}/../rpm/make-yuneta-agent-rpm.sh")"
+#   The functions of each postinst, from _agent_outside_unit() to the code
+#   that calls them: _agent_into_its_unit() uses _agent_outside_unit()
+deb_into="$(awk '/DEBIAN\/postinst" <</{p=1} p && /^_agent_outside_unit\(\) \{$/{f=1} f && /^case "\$ACTION" in$/{exit} f' \
+    "${HERE}/../deb/make-yuneta-agent-deb.sh")"
+rpm_into="$(awk '/^%post$/{p=1} p && /^    _agent_outside_unit\(\) \{$/{f=1} f && /^    if \[ -d \/run\/systemd\/system \]/{exit} f' \
+    "${HERE}/../rpm/make-yuneta-agent-rpm.sh")"
 rpm_pre="$(sed -n '/^%pre$/,/^%post$/p' "${HERE}/../rpm/make-yuneta-agent-rpm.sh" \
     | sed -n '/^if \[ "\$1" = "2" \]; then$/,/^fi$/p')"
 deb_outside="$(sed -n '/^_agent_outside_unit() {$/,/^}$/p' "${SERVICE_DIR}/yuneta_agent")"
@@ -802,6 +806,105 @@ for sysv in deb rpm; do
         check ".$sysv SysV script, the agent outside its unit, $form: found" "$(cat "${WORK}/snippet.out")" "outside"
     done
 done
+
+#
+#   The wait of both postinsts: agent22 is restarted only once the main
+#   agent answers '*list-realms' (through su, as yuneta). If the main agent
+#   does not start or does not answer, a running agent22 is left as it was,
+#   and an agent22 that does not run is started. Here su answers the check
+#   as SU_ANSWER says, and sleep moves the clock of /proc/uptime 10 s on, so
+#   the 60 s of the wait are 6 tries
+#
+deb_decide="$(awk '/DEBIAN\/postinst" <</{p=1} p && /^            _main_failed=""$/{f=1} f{print} f && /^            fi$/{n++; if(n==2) exit}' \
+    "${HERE}/../deb/make-yuneta-agent-deb.sh")"
+rpm_decide="$(awk '/^%post$/{p=1} p && /^        if ! _agent_into_its_unit yuneta_agent; then$/{f=1} f{print} f && /^        fi$/{n++; if(n==2) exit}' \
+    "${HERE}/../rpm/make-yuneta-agent-rpm.sh")"
+check "the .deb's postinst: the wait for the main agent found" "$( [ -n "$deb_decide" ] && echo found)" "found"
+check "the .rpm's %post: the wait for the main agent found" "$( [ -n "$rpm_decide" ] && echo found)" "found"
+STUBS_WAIT="${WORK}/stubs-wait"
+mkdir -p "$STUBS_WAIT"
+cp "$STUBS"/* "$STUBS_WAIT"/
+cat > "${STUBS_WAIT}/su" <<'EOF'
+#!/bin/sh
+echo "su $*" >> "$SLOG"
+case "$*" in
+    *list-realms*)
+        exit "${SU_ANSWER:-0}"
+        ;;
+esac
+exit 0
+EOF
+cat > "${STUBS_WAIT}/sleep" <<'EOF'
+#!/bin/sh
+_t="$(cut -d. -f1 "${SROOT}/proc/uptime")"
+echo "$(( _t + 10 )).00 0.00" > "${SROOT}/proc/uptime"
+exit 0
+EOF
+printf '#!/bin/sh\necho "logger $*" >> "$SLOG"\nexit 0\n' > "${STUBS_WAIT}/logger"
+chmod 0755 "$STUBS_WAIT"/*
+wait_root() {    # agent22: running|stopped; ycommand: 1 there, 0 not there
+    service_root 1
+    service_units
+    echo "1000.00 0.00" > "${SROOT}/proc/uptime"
+    mkdir -p "${SROOT}/yuneta/bin"
+    if [ "$2" = "1" ]; then
+        printf '#!/bin/sh\nexit 0\n' > "${SROOT}/yuneta/bin/ycommand"
+        chmod 0755 "${SROOT}/yuneta/bin/ycommand"
+    fi
+    if [ "$1" = "running" ]; then
+        agent_running yuneta_agent22 301 "${SROOT}/yuneta/agent/yuneta_agent22" /yuneta/agent/yuneta_agent22
+    fi
+}
+run_wait() {    # flavour; env: FAIL_RESTART, SU_ANSWER
+    if [ "$1" = "deb" ]; then
+        printf 'set -eu\n%s\n%s\n' "$deb_into" "$deb_decide" > "${WORK}/snippet.in"
+    else
+        printf 'warn() { echo "WARN: $*"; }\nYUNETA_STARTED=0\nYUNETA_START_MSG=""\n%s\n%s\necho "msg=$YUNETA_START_MSG"\necho "started=$YUNETA_STARTED"\n' \
+            "$rpm_into" "$rpm_decide" > "${WORK}/snippet.in"
+    fi
+    sed "s#\([ \"'(=]\)/\(run\|usr\|lib\|etc\|yuneta\|proc\)/#\1${SROOT}/\2/#g" "${WORK}/snippet.in" \
+        > "${WORK}/snippet.sh"
+    : > "$SLOG"
+    env PATH="${STUBS_WAIT}:${PATH}" SLOG="$SLOG" SROOT="$SROOT" \
+        FAIL_RESTART="${FAIL_RESTART:-}" SU_ANSWER="${SU_ANSWER:-0}" \
+        sh "${WORK}/snippet.sh" > "${WORK}/snippet.out" 2>&1
+}
+answers() {    # the tries: the su that runs ycommand, not the warnings that name it
+    grep -c '^su .*list-realms' "$SLOG"
+}
+for flavour in deb rpm; do
+    wait_root running 1
+    SU_ANSWER=0 run_wait "$flavour"
+    check ".$flavour wait, the main agent answers: both restarted" "$(restarts)" \
+        "yuneta_agent.service yuneta_agent22.service"
+    check ".$flavour wait, the main agent answers: one try" "$(answers)" "1"
+    wait_root running 1
+    FAIL_RESTART="yuneta_agent.service" run_wait "$flavour"
+    check ".$flavour wait, the main agent does not start: agent22 left as it was" "$(restarts)" \
+        "yuneta_agent.service"
+    check ".$flavour wait, the main agent does not start: no try" "$(answers)" "0"
+    wait_root running 1
+    SU_ANSWER=1 run_wait "$flavour"
+    check ".$flavour wait, the main agent does not answer: agent22 left as it was" "$(restarts)" \
+        "yuneta_agent.service"
+    check ".$flavour wait, the main agent does not answer: 6 tries in the 60 s" "$(answers)" "6"
+    check ".$flavour wait, the main agent does not answer: said" \
+        "$(grep -c "does not answer '\*list-realms'" "${WORK}/snippet.out")" "1"
+    wait_root stopped 1
+    SU_ANSWER=1 run_wait "$flavour"
+    check ".$flavour wait, no answer and agent22 does not run: agent22 started" "$(restarts)" \
+        "yuneta_agent.service yuneta_agent22.service"
+    wait_root running 0
+    run_wait "$flavour"
+    check ".$flavour wait, no ycommand: agent22 left as it was" "$(restarts)" "yuneta_agent.service"
+    check ".$flavour wait, no ycommand: no try" "$(answers)" "0"
+done
+wait_root running 1
+SU_ANSWER=0 run_wait rpm
+check ".rpm wait, the main agent answers: the agent runs" "$(tail -n 1 "${WORK}/snippet.out")" "started=1"
+wait_root running 1
+SU_ANSWER=1 run_wait rpm
+check ".rpm wait, the main agent does not answer: the agent is not running" "$(tail -n 1 "${WORK}/snippet.out")" "started=0"
 
 #
 #   The warning of the agent's build (yuno_agent/CMakeLists.txt) about the

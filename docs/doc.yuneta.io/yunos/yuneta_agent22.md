@@ -369,7 +369,9 @@ change it. The install has these steps:
    with `apt-get install -y` (and `--force-confold`, so the configurations
    of the node stay). On Red Hat, it runs `dnf install -y`. Then it deletes
    the download and writes `result` in `/var/lib/yuneta/install-package/`.
-8. The postinst of the package restarts the main agent and then `agent22`.
+8. The postinst of the package restarts the main agent. It restarts
+   `agent22` only when the main agent answers `*list-realms` on its local
+   url, in 60 seconds or less.
 
 Each step has a reason:
 
@@ -381,6 +383,14 @@ Each step has a reason:
   create or replace a file there.
 - The install runs in its own unit, out of the cgroup of `agent22`. So the
   postinst can restart `agent22`, and the install goes on.
+- A successful `systemctl restart` does not prove that the main agent works.
+  The units are `Type=forking`, so the restart succeeds when the process
+  forks. A main agent that starts and then stops, or never answers, leaves
+  `agent22` on its old binary. The node keeps a way in, and the next
+  `install-package` brings the fix. An `agent22` that does not run is
+  started even then, because it has no old binary to keep. Up to 7.34.15,
+  the postinst restarted `agent22` when `systemctl restart` of the main
+  agent succeeded.
 - systemd expands `%` and `$` in the command line of a unit, and a URL can
   contain both. The option that stops it (`--expand-environment=no`) is in
   systemd 254 and later, and Rocky 9 has 252. So the URL goes in a file, and

@@ -2455,35 +2455,78 @@ else
     #   (exited)") is stopped first with its own --stop: a unit started
     #   beside it would find it running and leave, and systemd would then run
     #   the unit's ExecStop. Then the unit is (re)started.
-    _agent_into_its_unit() {
-        _a="$1"
+    #   "Once it runs" means once the main agent ANSWERS a command: the units
+    #   are Type=forking, so `systemctl restart` succeeds when the process
+    #   has forked, not when the agent works. A main agent that starts and
+    #   then dies, or never answers, leaves agent22 running its old binary:
+    #   the way into the node, to install a package that fixes it. An agent22
+    #   that does not run has nothing to keep, and is started even then.
+    _agent_outside_unit() {
         # found as its own --stop finds it, by the base name of its argv[0]:
         # `pgrep -x` alone also finds the SysV script (named yuneta_agent too,
         # whose argv[0] is its shell); its executable reads "(deleted)" here,
         # and may be renamed, behind a symlink, or unreadable without
         # CAP_SYS_PTRACE
-        _outside=0
-        for _p in $(pgrep -x "$_a" 2>/dev/null); do
+        for _p in $(pgrep -x "$1" 2>/dev/null); do
             _argv0="$(tr '\0' '\n' 2>/dev/null < "/proc/$_p/cmdline" | head -n 1)"
-            if [ "${_argv0##*/}" = "${_a}" ]; then
-                _outside=1
+            if [ "${_argv0##*/}" = "$1" ]; then
+                return 0
             fi
         done
-        if [ "$(systemctl show -p MainPID --value "${_a}.service")" = "0" ] && [ "$_outside" = "1" ]; then
+        return 1
+    }
+    _agent_runs() {
+        if [ "$(systemctl show -p MainPID --value "${1}.service")" != "0" ]; then
+            return 0
+        fi
+        _agent_outside_unit "$1"
+    }
+    _agent_into_its_unit() {
+        _a="$1"
+        if [ "$(systemctl show -p MainPID --value "${_a}.service")" = "0" ] && _agent_outside_unit "$_a"; then
             su -s /bin/sh -c "/yuneta/agent/${_a} --config-file=/yuneta/agent/${_a}.json --stop" yuneta >/dev/null 2>&1 || true
             sleep 2
         fi
         systemctl restart "${_a}.service"
     }
+    #   The check of `yunetas restart-agents`: '*list-realms' on the local
+    #   url of the main agent, for up to 60 s. A ycommand with no agent to
+    #   talk to retries for ever, so each try has its own timeout. The clock
+    #   is /proc/uptime, which no change of the date moves.
+    _main_agent_answers() {
+        if [ ! -x /yuneta/bin/ycommand ]; then
+            warn "/yuneta/bin/ycommand is not there: cannot tell whether yuneta_agent answers"
+            return 1
+        fi
+        _deadline=$(( $(cut -d. -f1 /proc/uptime) + 60 ))
+        while [ "$(cut -d. -f1 /proc/uptime)" -lt "$_deadline" ]; do
+            if su -s /bin/sh -c "timeout 10 /yuneta/bin/ycommand -c '*list-realms'" yuneta >/dev/null 2>&1; then
+                return 0
+            fi
+            sleep 1
+        done
+        return 1
+    }
     if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true
         systemctl enable yuneta_agent.service yuneta_agent22.service >/dev/null 2>&1 || true
-        if _agent_into_its_unit yuneta_agent; then
+        if ! _agent_into_its_unit yuneta_agent; then
+            YUNETA_STARTED=0
+        elif ! _main_agent_answers; then
+            YUNETA_STARTED=0
+            YUNETA_START_MSG="yuneta_agent started but does not answer '*list-realms' on its local url in 60 s. Diagnose: journalctl -u yuneta_agent.service"
+        else
             YUNETA_STARTED=1
+        fi
+        if [ "$YUNETA_STARTED" = "1" ]; then
             _agent_into_its_unit yuneta_agent22 \
                 || warn "yuneta_agent22.service did not start: systemctl status yuneta_agent22"
+        elif _agent_runs yuneta_agent22; then
+            warn "yuneta_agent22 left as it was: it is the way into the node"
         else
-            YUNETA_STARTED=0
+            warn "yuneta_agent22 did not run: it is started, as a way into the node"
+            _agent_into_its_unit yuneta_agent22 \
+                || warn "yuneta_agent22.service did not start: systemctl status yuneta_agent22"
         fi
     elif [ "$UUID_DEFERRED" = "1" ]; then
         #   A container or chroot without systemd and no node uuid: this may be the
@@ -2517,7 +2560,7 @@ if [ "$YUNETA_STARTED" = "1" ]; then
     info "yuneta_agent is running."
 else
     warn "================================================================"
-    warn "Yuneta files installed, but the AGENT IS NOT RUNNING:"
+    warn "Yuneta files installed, but the AGENT IS NOT RUNNING, or does not answer:"
     warn "  ${YUNETA_START_MSG}"
     warn "================================================================"
 fi
