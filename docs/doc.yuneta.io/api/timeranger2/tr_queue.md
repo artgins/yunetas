@@ -4,11 +4,11 @@ Persistent message queue with at-least-once semantics, built on timeranger2. Use
 
 Source code:
 
-- [`tr_queue.h`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.h)
-- [`tr_queue.c`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c)
+- [`tr_queue.h`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.h)
+- [`tr_queue.c`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c)
 
 (trq_answer)=
-## [`trq_answer()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L918)
+## [`trq_answer()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L918)
 
 `trq_answer()` extracts and returns a new JSON object containing only the metadata from the given message.
 
@@ -37,7 +37,7 @@ The function is specifically designed to extract the `__MD_TRQ__` metadata field
 ---
 
 (trq_check_backup)=
-## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L945)
+## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L945)
 
 `trq_check_backup()` backs the queue's topic up when it has grown to the
 `backup_queue_size` given to [`trq_open()`](<#trq_open>): the topic is moved to
@@ -180,7 +180,7 @@ if(trq_size(trq) == 0) {
 ---
 
 (trq_check_pending_rowid)=
-## [`trq_check_pending_rowid()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L744)
+## [`trq_check_pending_rowid()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L744)
 
 `trq_check_pending_rowid()` checks the pending status of a message identified by its `rowid` in the queue.
 
@@ -229,7 +229,7 @@ This function provides a low-level check for message status in the queue.
 ---
 
 (trq_close)=
-## [`trq_close()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L345)
+## [`trq_close()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L345)
 
 Closes the given `tr_queue`, releasing associated resources. After calling `trq_close()`, make sure that to invoke [`tranger2_shutdown()`](<#tranger2_shutdown>) if no other queues are in use.
 
@@ -256,7 +256,7 @@ Make sure that [`trq_close()`](<#trq_close>) is called before shutting down the 
 ---
 
 (trq_get_by_rowid)=
-## [`trq_get_by_rowid()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L695)
+## [`trq_get_by_rowid()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L695)
 
 `trq_get_by_rowid()` retrieves a message from the queue iterator using its row ID.
 
@@ -285,7 +285,7 @@ The returned message remains owned by the queue and must not be freed manually.
 ---
 
 (trq_get_metadata)=
-## [`trq_get_metadata()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L903)
+## [`trq_get_metadata()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L903)
 
 Retrieves the metadata associated with a given JSON object. The returned JSON object is not owned by the caller.
 
@@ -312,7 +312,7 @@ The returned JSON object is a reference and must not be altered or deallocated b
 ---
 
 (trq_load)=
-## [`trq_load()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L456)
+## [`trq_load()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L456)
 
 `trq_load()` loads the pending messages of the queue (the records flagged `TRQ_MSG_PENDING`) into memory, metadata only: the content is read when a message asks for it ([`trq_msg_json()`](<#trq_msg_json>)). The load starts at the queue's `first_rowid`, saved in `topic_var.json` by the previous load, and saves the rowid of the first pending message it finds as the new one (the size of the topic when none is pending).
 
@@ -352,7 +352,7 @@ Use [`trq_load_all()`](<#trq_load_all>) to load all messages, including non-pend
 ---
 
 (trq_load_all)=
-## [`trq_load_all()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L569)
+## [`trq_load_all()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L569)
 
 `trq_load_all()` loads all messages from the queue within the specified rowid range, optionally filtering by key.
 
@@ -383,7 +383,7 @@ Use [`trq_load_all()`](<#trq_load_all>) to retrieve messages efficiently within 
 ---
 
 (trq_msg_json)=
-## [`trq_msg_json()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L840)
+## [`trq_msg_json()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L840)
 
 `trq_msg_json()` reads the content of a queue message from the queue's store and returns it as JSON. The returned JSON is **yours**: decref it when you are done.
 
@@ -434,7 +434,7 @@ The returned JSON object must not be modified or freed by the caller.
 ---
 
 (trq_open)=
-## [`trq_open()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L56)
+## [`trq_open()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L56)
 
 `trq_open()` initializes and opens a persistent queue using the specified `tranger` instance and topic configuration.
 
@@ -469,7 +469,7 @@ Make sure that [`tranger2_startup()`](<#tranger2_startup>) is called before invo
 ---
 
 (trq_set_hard_flag)=
-## [`trq_set_hard_flag()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L801)
+## [`trq_set_hard_flag()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L801)
 
 `trq_set_hard_flag()` marks a message with a hard flag. This allows it to be recovered in the next queue open if the flag is used in [`trq_load()`](<#trq_load>).
 
@@ -500,7 +500,7 @@ A message must be flagged after being appended to the queue if it needs to be re
 ---
 
 (trq_set_metadata)=
-## [`trq_set_metadata()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L888)
+## [`trq_set_metadata()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L888)
 
 `trq_set_metadata()` sets a metadata key-value pair in the given JSON object.
 
@@ -531,7 +531,7 @@ The caller must make sure that `kw` is a valid JSON object before calling [`trq_
 ---
 
 (trq_set_soft_mark)=
-## [`trq_set_soft_mark()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L820)
+## [`trq_set_soft_mark()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L820)
 
 `trq_set_soft_mark()` sets or clears a soft mark on a given queue message.
 
@@ -562,7 +562,7 @@ Soft marks are used for temporary message state tracking and do not persist acro
 ---
 
 (trq_unload_msg)=
-## [`trq_unload_msg()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L790)
+## [`trq_unload_msg()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L790)
 
 The `trq_unload_msg()` function unloads a message from the queue iterator, removing it from memory.
 
@@ -591,7 +591,7 @@ Use `trq_unload_msg()` to free a message from the queue iterator after processin
 ---
 
 (trq_append2)=
-## [`trq_append2()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L649)
+## [`trq_append2()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L649)
 
 Appends a new message to the queue with an explicit timestamp and optional user flags.
 
@@ -620,7 +620,7 @@ Returns a `q_msg_t *` handle to the appended message, or `NULL` on failure.
 ---
 
 (trq_load_all_by_time)=
-## [`trq_load_all_by_time()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.c#L601)
+## [`trq_load_all_by_time()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.c#L601)
 
 Loads all messages from the queue within a specified time range.
 
@@ -647,7 +647,7 @@ Returns `0` on success, or a negative value on error.
 ---
 
 (trq_msg_md)=
-## [`trq_msg_md()`](https://github.com/artgins/yunetas/blob/7.34.14/kernel/c/timeranger2/src/tr_queue.h#L226)
+## [`trq_msg_md()`](https://github.com/artgins/yunetas/blob/7.34.15/kernel/c/timeranger2/src/tr_queue.h#L226)
 
 Retrieves the metadata record associated with a queue message.
 
