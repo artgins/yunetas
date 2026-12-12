@@ -827,16 +827,17 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
-SDATACM (DTP_SCHEMA,    "logout-user",      0,                  pm_logout_user, cmd_logout_user,"Logout user"),
+SDATACM2 (DTP_SCHEMA,   "my-permissions",   0,                  0,              0,              cmd_my_permissions,"The permissions of the user who asks, in this service"),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,              0,              0,              "\nAgents\n------"),
 SDATACM (DTP_SCHEMA,    "list-agents",      0,                  pm_list_agents, cmd_list_agents, "List connected agents, those whose uuid, version, hostname or os match the regular expressions given (PCRE2, 256 bytes at most, run with a match limit and 50 ms per command: a filter too costly is said in the answer)"),
-
 SDATACM2 (DTP_SCHEMA,   "command-agent",    SDF_WILD_CMD,       0,              pm_command_agent,cmd_command_agent,"Command to agent (agent id = UUID or HOSTNAME)"),
-
 SDATACM2 (DTP_SCHEMA,   "stats-agent",      SDF_WILD_CMD,       0,              pm_stats_agent, cmd_stats_agent, "Get statistics of agent"),
 SDATACM2 (DTP_SCHEMA,   "info-machine",     0,                  0,              pm_info_machine,cmd_info_machine,"The machine of a node (os, cpu, memory, disks, network interfaces, uptime): info-machine of its agent's yuno"),
-
 SDATACM2 (DTP_SCHEMA,   "drop-agent",       SDF_WILD_CMD,       0,              pm_drop_agent,cmd_drop_agent,"Drop connection to agent (agent id = UUID or HOSTNAME)"),
+SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    pm_write_tty,   0,              "Write data to tty (internal use)"),
 
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,              0,              0,              "\nNodes and their keys\n--------------------"),
 SDATACM2 (DTP_SCHEMA,   "list-nodes",       0,                  0,              pm_list_nodes,  cmd_list_nodes, "The nodes and the keys of their agents: pending, accepted, refused; filtered by state, and by uuid, version, hostname or os (regular expressions, as in list-agents)"),
 SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>), or accept as it is a node whose agent presents no key (without_key=1)"),
 SDATACM2 (DTP_SCHEMA,   "accept-hostname",  0,                  0,              pm_accept_hostname,cmd_accept_hostname,"Accept the hostname that the agent of an accepted node gives now (hostname=), or the address it connects from now (address=), as its accepted_hostname or accepted_address: the hosts an agent_url can use"),
@@ -845,15 +846,16 @@ SDATACM2 (DTP_SCHEMA,   "delete-node",      0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "open-enrollment",  0,                  0,              pm_open_enrollment,cmd_open_enrollment,"For some minutes, accept by itself the key that the agent of a node with no key accepted presents (a migration, a batch of new boxes); in memory only"),
 SDATACM2 (DTP_SCHEMA,   "close-enrollment", 0,                  0,              0,              cmd_close_enrollment,"Close the open enrollment now"),
 
-SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    pm_write_tty,   0,              "Write data to tty (internal use)"),
-
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,              0,              0,              "\nScenarios\n---------"),
 SDATACM2 (DTP_SCHEMA,   "scenarios",        0,                  0,              pm_scenario,    cmd_scenarios,  "List the scenarios, or one"),
 SDATACM2 (DTP_SCHEMA,   "save-scenario",    0,                  0,              pm_save_scenario,cmd_save_scenario,"Create or replace a scenario"),
 SDATACM2 (DTP_SCHEMA,   "delete-scenario",  0,                  0,              pm_scenario,    cmd_delete_scenario,"Delete a scenario and its runs"),
 SDATACM2 (DTP_SCHEMA,   "run-scenario",     0,                  0,              pm_run_scenario,cmd_run_scenario,"Run the steps of an action of a scenario, in order"),
 SDATACM2 (DTP_SCHEMA,   "scenario-runs",    0,                  0,              pm_scenario,    cmd_scenario_runs,"The runs of a scenario, newest first"),
 SDATACM2 (DTP_SCHEMA,   "watch-scenario",   0,                  0,              pm_watch_scenario,cmd_watch_scenario,"Watch the yunos of a scenario on one node (watch-yuno-stats to its agent, built here)"),
-SDATACM2 (DTP_SCHEMA,   "my-permissions",   0,                  0,              0,              cmd_my_permissions,"The permissions of the user who asks, in this service"),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,              0,              0,              "\nUsers\n-----"),
+SDATACM (DTP_SCHEMA,    "logout-user",      0,                  pm_logout_user, cmd_logout_user,"Logout user"),
 
 SDATA_END()
 };

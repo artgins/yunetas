@@ -1,5 +1,14 @@
 # **Changelog**
 
+## Unreleased
+
+- The `help` of `yuneta_agent`, `yuneta_agent22` and `controlcenter` shows
+  the commands in sections with titles. In `yuneta_agent`, each kind of
+  record has its section (realms, binaries, configurations, yunos, public
+  services, snaps), with its list commands first. No command, alias or
+  parameter changed. The console of `gui_agent` reads only the command
+  lines of a `help`, so the titles do not change it.
+
 ## v7.34.15 (2026-12-12)
 
 A new service of the kernel, `C_TASK_MANAGER`: the long tasks of a yuno,
