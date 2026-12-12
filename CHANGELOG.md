@@ -1,6 +1,12 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.17 (2026-12-12)
+
+A lite release of the packages. The service helper and the SysV script now
+wait for the main agent before they start `agent22`, as the postinst of the
+packages does since 7.34.16. No `.c` file changed, so no binary changed and
+there is no performance study. On the dev machine, the 7 scripts of
+`packages/tests` passed (259 checks in `test-yuneta-agent-cert.sh`).
 
 ### Fixed
 
@@ -8,8 +14,8 @@
   the main agent too.** They now do what the postinst of the packages does
   since 7.34.16. They start `agent22` only when the main agent answers
   `*list-realms` on its local url, for 60 seconds at most.
-    - The helper restarted `agent22` when `systemctl restart yuneta_agent`
-      succeeded. A main agent that started and then stopped sent `agent22`
+    - Up to 7.34.16, the helper restarted `agent22` when `systemctl restart
+      yuneta_agent` succeeded. A main agent that started and then stopped sent `agent22`
       to the new binary too.
     - The SysV script (`start`, and the start of a `restart`) moved an
       `agent22` that ran outside its unit into the unit, on the new binary,
@@ -17,8 +23,8 @@
     - When the main agent does not start or does not answer, a running
       `agent22` stays as it was. An `agent22` that does not run is started,
       because it has nothing to keep. Both scripts exit 1.
-    - Up to now, the helper left an `agent22` that did not run stopped when
-      the main agent did not restart.
+    - Up to 7.34.16, the helper left an `agent22` that did not run stopped
+      when the main agent did not restart.
     - Without the units, the SysV script does not wait. A `--start` of an
       agent that runs ends at once, so a running `agent22` already stays as
       it was.
