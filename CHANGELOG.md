@@ -1,6 +1,37 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.15 (2026-12-12)
+
+A new service of the kernel, `C_TASK_MANAGER`: the long tasks of a yuno,
+with a record that clients follow and command, kept in a timeranger2 store
+and resumed after a restart of the yuno. And two changes of `C_TASK`, which
+the manager needs: the attr `idx_job`, and a `gobj_results` with no attr
+`connected` that is always there. A full release: the kernel changes, and
+every yuno links it.
+
+- **Deploy notes:** no yuno of the SDK uses `C_TASK_MANAGER`. A yuno that
+  wants it declares the service and its task kinds in its configuration
+  ([C_TASK_MANAGER](https://doc.yuneta.io/task-timer)). Such a yuno sets
+  `enable_command_authz` and `enable_subscription_authz` when its tasks act
+  on other machines: the task commands ask their permissions only then.
+  Every yuno registers the gclass, so each static yuno is about 55 KB bigger
+  (stripped), 0.5%.
+- **Performance**, against 7.34.0 (the last release with a study): 79 of
+  82 figures inside their noise. Three figures of `perf_micro` left it, all
+  on functions of `helpers.c` whose source did not change. gcc compiled the
+  file into other instructions when 7.34.4 added `yuneta_getgrgid()`
+  (commit `b8490cadf`). The read of an ISO date is 2.25% slower (2 ns). It
+  is not the price of a fix, and it ships as it is. The read of a day with a
+  time zone is 3.56% faster, and the mask of a small json 2.25% faster: not
+  claimed. `perf_mqtt_churn` has its first A/B, inside its noise
+  ([performance](https://doc.yuneta.io/performance),
+  [raw figures](performance/reports/7.34.15.json)).
+- **Test suite**, on the dev machine only (`ulimit -Sn 1024`): after a clean
+  rebuild of the SDK and the projects, 541 of 541.
+- **External libraries**: every one of `linux-ext-libs` checked against its
+  upstream before the release. All are at their newest: OpenSSL 3.6.5 (its
+  branch), mbedTLS 4.3.0, PCRE2 10.49, liburing 2.15, nginx 1.31.11, and
+  jansson 2.15.1-yuneta.2.
 
 ### Added
 
