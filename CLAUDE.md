@@ -329,6 +329,18 @@ Corollaries:
   on one line if the whole expression fits in 80 bytes, else break with the
   format string first. Skip when `jn_comment == 0` or when the message already
   names a specific target gobj.
+- **A long command table goes in sections with titles** (rule of
+  2026-12-12). When you modify the `command_table[]` of a gclass with many
+  commands (about ten or more), group them in sections. `c_agent.c`,
+  `c_agent22.c` and `c_controlcenter.c` are the examples. `help` and
+  `authzs` come first, with no title. A title is a row with an empty name,
+  and its description is the title over an underline of the same length:
+  `SDATACM2 (DTP_SCHEMA, "", 0, 0, 0, 0, "\nConsoles\n--------"),`. Group the
+  commands by what they act on, with the list commands first. A table with
+  few commands stays as it is. The order changes no behavior: the parser
+  finds a command by its name, and the help parser of `gui_agent` reads only
+  the lines that start with `- `, so a title never starts with `- `. The
+  `yunetas` CLI does the same with typer panels (`rich_help_panel`).
 - **`SDF_RSTATS` attrs backed by a priv field need `mt_reading`** in the
   GMETHODS — `priv->counter++` alone leaves the attr at zero forever (typed
   readers consult `mt_reading` first; the stored attr is never written). Keep
