@@ -1,5 +1,22 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- A source node on RHEL, Rocky or Alma did not get `rpm-build`, and without
+  it the node cannot make its package. The `build-package` of agent22 built
+  the whole SDK and then stopped at its last step, with *"rpmbuild not found:
+  the builder of packages/rpm needs it"*. The CI of the release installs it,
+  so only the nodes showed the fault. Now the two installers of a source node
+  install `rpm-build`:
+    - `install-dependencies.sh`, in the repo.
+    - `/yuneta/bin/install-yuneta-dev-deps.sh`, which the `.rpm` installs. It
+      gets the change with the next package.
+
+  The list of the docs (`installation.md`, step 2) has it too. On Debian
+  nothing changes: `dpkg-deb` is part of `dpkg`, which every system has.
+
 ## v7.34.20 (2026-12-13)
 
 A treedb column can carry the new flag `version`, and a frontend then sorts

@@ -1448,7 +1448,8 @@ sudo dnf -y install \
   telnet \
   patch gettext fail2ban rsync gh \
   pkgconf-pkg-config ca-certificates glibc-devel kernel-headers \
-  glibc-static libstdc++-static libxcrypt-static
+  glibc-static libstdc++-static libxcrypt-static \
+  rpm-build
 
 python3 -m pip install --user pipx
 python3 -m pipx install yunetas
@@ -1512,6 +1513,7 @@ installs it from the distro.
 | `linux-libc-dev`                 | `glibc-devel kernel-headers`            |
 | *(static archives in `libc6-dev`)* | `glibc-static libstdc++-static libxcrypt-static` *(CRB)* |
 | `curl`                           | *(already present as `curl-minimal`)*   |
+| *(`dpkg-deb` is in `dpkg`, always installed)* | `rpm-build`                |
 
 `jansson-devel`, `liburing-devel`, `pcre2-devel` and `openssl-devel` give the
 development headers only. Yunetas builds its own static copies under
@@ -1533,6 +1535,7 @@ only for the dynamic link of nginx.
 - `kconfig-frontends`                 — alternative configuration tool (Debian only)
 - `telnet`                            — required by tests
 - `gh`                                — GitHub CLI, to work with the repositories (releases, issues, pull requests)
+- `rpm-build`                         — gives `rpmbuild`. A source node on RHEL, Rocky or Alma makes its `.rpm` with it (`yunetas package`, and the `build-package` of agent22). Without it the build ends with *"rpmbuild not found"*. On Debian, `dpkg-deb` is part of `dpkg`
 ```
 
 ### 3. Install the `yunetas` CLI

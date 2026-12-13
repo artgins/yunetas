@@ -188,6 +188,9 @@ if [[ "$FAMILY" == "rhel" ]]; then
     #       libc.a / libstdc++.a / libcrypt.a, needed for the default
     #       CONFIG_FULLY_STATIC=y build (-lc / -lstdc++ / -lcrypt). On Debian
     #       these static archives ship inside libc6-dev / build-essential.
+    #     - rpm-build gives rpmbuild: `yunetas package` (and the build-package
+    #       of agent22) makes the .rpm of a source node with it. On Debian
+    #       dpkg-deb is part of dpkg, which every system has.
     #
     RHEL_PKGS=(
         git mercurial make cmake ninja-build
@@ -202,6 +205,7 @@ if [[ "$FAMILY" == "rhel" ]]; then
         patch gettext fail2ban rsync
         pkgconf-pkg-config ca-certificates glibc-devel kernel-headers
         glibc-static libstdc++-static libxcrypt-static
+        rpm-build
     )
 
     echo "📦 Installing ${#RHEL_PKGS[@]} packages with dnf..."

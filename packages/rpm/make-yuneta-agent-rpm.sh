@@ -1754,6 +1754,7 @@ PKGS=(
     patch gettext fail2ban rsync gh
     pkgconf-pkg-config ca-certificates glibc-devel kernel-headers
     glibc-static libstdc++-static libxcrypt-static
+    rpm-build
 )
 
 echo "[i] Installing dev packages…"
