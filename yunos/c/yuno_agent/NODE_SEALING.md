@@ -118,8 +118,10 @@ console through the *other* agent's plane:
   a console opened there to do the stop/replace/start. If instead you entered
   through the agent's own plane (`.com:1996`) and killed it, you kill the very
   reverse channel your session rides on and **lose the node**.
-- To update **`yuneta_agent22`** → open a console through **`yuneta_agent`**
-  (`.com:1996`).
+- To update **`yuneta_agent22`** → through **`yuneta_agent`** (`.com:1996`):
+  its `restart-agent22` command (7.34.19) when the new binary is on disk
+  already (the build of a source node puts it there), or a console opened
+  there.
 - Rule: **you can never kill or restart the agent whose reverse channel carries
   your session.** Cross over — maintain each agent from the other's plane. This
   is the concrete operational reason for the two-agent design (mutual,
@@ -312,6 +314,17 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   through the control center, the agent came back in its unit, and no yuno
   restarted. See the `yuneta_agent22` page.
 
+- **Restarting `agent22` on a node that builds from source** (7.34.19).
+  The build (`build-package` of `agent22`) puts both agents on disk and
+  restarts neither, and `upgrade-agent` restarts only the main agent. The
+  main agent's `restart-agent22`, sent through the control center
+  (`.com:1996`) when the main agent answers again, restarts
+  `yuneta_agent22.service` with the binary on disk (`sudo -n systemctl
+  restart --no-block`). It starts the unit when `agent22` does not run.
+  Up to 7.34.18 nothing did it: on 2026-12-13 four source nodes ran an
+  `agent22` of 7.34.9 to 7.34.17 beside a main agent of 7.34.18, and two
+  of them were restarted over SSH. See the `yuneta_agent` page.
+
 - **Upgrading the agents on a package node** (7.31.27). `agent22`'s
   `install-package url=<https url> sha256=<hex>` installs the `yuneta-agent`
   package in a transient systemd unit, and the postinst restarts the main
@@ -441,9 +454,9 @@ here is a candidate for promotion to Tier 1:
   (installation guide, "Turn a source node into a package node"). On
   2026-11-28 the user decided that no agent command does it: two nodes need
   it, one time each, before they are sealed. A node sealed while it builds
-  from source keeps a larger dependency: `upgrade-agent` replaces only its
-  main agent, and `agent22` and the rest of its runtime need a build on the
-  node.
+  from source keeps a larger dependency: its runtime is built on the node
+  (`build-package` of `agent22`), `upgrade-agent` restarts its main agent,
+  and `restart-agent22` of the main agent (7.34.19) restarts `agent22`.
 - **Changing the configuration of the agents themselves** (2026-11-28).
   `/yuneta/agent/yuneta_agent.json` and `yuneta_agent22.json` are files of
   the node: no command writes them, and an agent applies its
@@ -506,13 +519,13 @@ here is a candidate for promotion to Tier 1:
   again. A per-yuno `data_path` the agent honours (or a `tmpfs` flag of the
   yuno record) is the Tier-1 answer.
 - Upgrading **the binary of `yuneta_agent22` on a node that builds from
-  source**. The agent is a standalone daemon, not a managed yuno:
-  `update-binary` does not reach it, and it is restarted with `systemctl
-  restart` of its unit (`--stop` then `--start` on a node without the units).
-  The main agent left this tier in 7.31.27 on both kinds of node (`agent22`'s
-  `upgrade-agent` and `install-package`, Tier 1 above). On a package node the
-  package brings `agent22` too. On a source node `agent22` has no command that
-  replaces it. It changes only when its PTY code changes.
+  source** left this tier in 7.34.19. The agent is a standalone daemon, not
+  a managed yuno: `update-binary` does not reach it, and it is restarted
+  with `systemctl restart` of its unit. The main agent left this tier in
+  7.31.27 on both kinds of node (`agent22`'s `upgrade-agent` and
+  `install-package`, Tier 1 above). On a package node the package brings
+  `agent22` too. On a source node the build puts the new `agent22` on disk,
+  and the main agent's `restart-agent22` restarts it (Tier 1 above).
   `yunetas restart-agents` (CLI 0.23.0) does the ordered restart (main,
   verify, then the spare), but it runs ON the node, so through a shell: it
   stays here, in Tier 2.

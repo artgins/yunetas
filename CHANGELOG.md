@@ -1,9 +1,40 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.19 (2026-12-13)
+
+A lite release of the main agent. On a node that builds from source,
+nothing restarted `agent22` after a build. The new `restart-agent22` of the
+main agent does it, and the deploy center sends it after `upgrade-agent`.
+On the dev machine, the tests that the change affects passed: the 17 tests
+of `yuneta_agent`, `yuneta_agent22` and `controlcenter`, with the new
+`test_c_agent_restart_agent22`. There is no performance study: the `.c`
+files that changed are those of the main agent, and no measured figure runs
+them.
 
 ### Added
 
+- **`restart-agent22` of the main agent restarts `agent22`** in its systemd
+  unit, with the binary on disk, or starts it when it does not run. It
+  uploads nothing.
+    - On a node that builds from source, the build puts both agents on disk
+      and restarts neither of them. `upgrade-agent` of `agent22` restarts
+      the main agent, and then `restart-agent22` restarts `agent22`. Up to
+      7.34.18 no command did it: on 2026-12-13 four source nodes ran an
+      `agent22` of 7.34.9 to 7.34.17 beside a main agent of 7.34.18.
+    - It refuses with a `reason` in the data: `no-permission`, `busy` (a
+      `build-package` job runs), `build-lock-error`, `not-agent22` (the
+      binary on disk does not say the role `yuneta_agent22`),
+      `outside-unit` (an `agent22` runs outside its unit) and
+      `restart-failed`.
+    - The answer gives `unit`, `version` (of the binary on disk) and
+      `was_running`. It comes before `agent22` is back.
+    - The permission is the new `restart-agent22` of the main agent. The
+      main agent seeds the role `agent-restart-agent22`. Link a user to it
+      only on a node whose main agent runs this release, or put the role
+      in the json file too.
+    - It runs `sudo -n systemctl restart`, so the page of the files outside
+      `/yuneta` lists it.
+    - New test `test_c_agent_restart_agent22`.
 - **The `yunetas` CLI 1.7.1 shows and changes the marks of a node:**
   `yunetas node-marks show|set|reset`. `allow-package-over-source` is the
   file `/etc/yuneta/allow-package-over-source`, which lets the package

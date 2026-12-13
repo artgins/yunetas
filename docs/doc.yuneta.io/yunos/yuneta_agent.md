@@ -1152,10 +1152,124 @@ Up to 7.30.26 the stop ended the watches after the pause had closed the
 treedb: the yunos were told nothing, and the log held an ERROR *"hgobj NULL
 or DESTROYED"* with a stack.
 
+(yuneta-agent-restart-agent22)=
+## Restarting agent22 (`restart-agent22`)
+
+`restart-agent22` restarts `agent22` in its unit with the binary on disk, or
+starts `agent22` when it does not run (7.34.19+). It uploads nothing:
+
+```bash
+ycommand -c 'restart-agent22'
+#   yuneta_agent^node1: restart of yuneta_agent22.service queued: it starts yuneta_agent22 7.34.19
+#   data: {"unit": "yuneta_agent22.service", "version": "7.34.19", "was_running": true}
+```
+
+Send it only while `agent22` is not the agent that carries your session.
+Never restart the two agents at the same time.
+
+On a node that builds from source, the build puts both agents on disk and
+restarts neither of them. This is the case for `build-package` of
+`agent22` and for `yunetas build`. Then the deploy center does two steps,
+one agent at a time:
+
+1. `upgrade-agent` of `agent22` restarts the main agent (see
+   [`yuneta_agent22`](#agent22-upgrade-agent)).
+2. When the main agent answers again, `restart-agent22` of the main agent
+   restarts `agent22`.
+
+Up to 7.34.18 no command did step 2. The `agent22` of a source node kept
+its old version until somebody restarted it on the node: on 2026-12-13
+four source nodes ran an `agent22` of 7.34.9 to 7.34.17 beside a main
+agent of 7.34.18. On a package node the postinst of the package restarts
+`agent22`. There, `restart-agent22` is a restart, for example after a
+change of the json file of `agent22`.
+
+The command takes no parameters. It does these steps:
+
+1. It refuses the command while a `build-package` job of `agent22` runs.
+   The job holds `/yuneta/agent/build-package/lock`, and it replaces the
+   agents on disk.
+2. It runs `/yuneta/agent/yuneta_agent22 --print-role`, with the limit
+   `timeout_print_role` of the agent. If the binary does not say the role
+   `yuneta_agent22`, the command refuses. The version that the binary says
+   is the `version` of the answer.
+3. It reads the main process of `yuneta_agent22.service` (`systemctl show
+   -p MainPID`). If the unit does not run `agent22`, but an `agent22` runs,
+   the command refuses. The agent knows that an `agent22` runs from the pid
+   that `agent22` writes at its start, in
+   `/yuneta/realms/agent/yuneta_agent22.pid`, and from the command line of
+   that pid.
+4. It runs `sudo -n systemctl restart --no-block yuneta_agent22.service`.
+   A restart starts a unit that does not run.
+
+The answer comes before `agent22` is back. The deploy center asks `agent22`
+its version when it connects again. `was_running` is false when the unit
+did not run `agent22`: then the comment says *"agent22 did not run: start
+of yuneta_agent22.service queued"*.
+
+A refusal has the result -1 and a `reason` in its data:
+
+| `reason` | When | What to do |
+|----------|------|------------|
+| `no-permission` | The operator does not have the permission `restart-agent22`. | Link the user to the role `agent-restart-agent22` (below). |
+| `busy` | A `build-package` job of `agent22` runs. | Ask again when `build-package-status` of `agent22` says that the job ended. |
+| `build-lock-error` | The agent cannot read the lock of `build-package`. | Read the log of the agent. |
+| `not-agent22` | `/yuneta/agent/yuneta_agent22` is not there, or it does not say the role `yuneta_agent22`. | Put an `agent22` binary there. |
+| `outside-unit` | An `agent22` runs, and its unit does not run it: somebody started it with `--start` in a shell. A start of the unit meets that `agent22` and fails. | Stop it with `--stop`, then start the unit. |
+| `restart-failed` | `sudo -n systemctl restart` failed: `yuneta` cannot use `sudo`, or the node has no unit. | Read the log of the agent. |
+
+The permission is `restart-agent22`. The role `root` has every permission.
+The `main.c` of the main agent seeds the role `agent-restart-agent22`
+(7.34.19), which grants this permission and nothing else. The json file of
+the main agent links the user of the deploy center to it:
+
+```json
+"global": {
+    "Authz.initial_load": {
+        "users": [
+            {
+                "id": "deployer@example.com",
+                "roles": [
+                    "roles^agent-restart-agent22^users"
+                ]
+            }
+        ]
+    }
+}
+```
+
+Link the user only when the agent that runs has the role. A seed that names
+a role that the store does not have is an ERROR at every start. To link it
+on a node with an agent older than 7.34.19, put the role itself in the json
+file too, as it is in the `main.c`:
+
+```json
+"roles": [
+    {
+        "id": "agent-restart-agent22",
+        "disabled": false,
+        "description": "restart-agent22 of the agent, nothing else: agent22 restarts with the binary on disk",
+        "realm_id": "*",
+        "parent_role_id": "",
+        "service": "agent",
+        "permission": "restart-agent22"
+    }
+]
+```
+
+The command refuses no kind of node, so the role can be linked on every
+node. The rules of these seeds (the case of the key `Authz.initial_load`,
+the lists merged as a set) are in the permissions of
+[`yuneta_agent22`](#agent22-permissions).
+
+The test `test_c_agent_restart_agent22` pins each case.
+
 ## Redundancy
 
 Every node also runs [`yuneta_agent22`](yuneta_agent22.md), a minimal second
 agent kept alive as an escape hatch so a node is never left unmanageable.
+Each agent can restart the other: `upgrade-agent` of `agent22` restarts the
+main agent, and `restart-agent22` of the main agent restarts `agent22`.
 
 ## Deep dive
 

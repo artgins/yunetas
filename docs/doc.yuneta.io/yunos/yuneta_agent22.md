@@ -300,6 +300,12 @@ Before 7.31.27, the answer to a large `content64` did not arrive. Each
 answer carried the whole command line back, and the control center dropped
 the client (see [`msg_iev_stack_command_line()`](#msg_iev_stack_command_line)).
 
+The build of a source node also puts the new `agent22` on disk, and
+`upgrade-agent` does not restart it. When the main agent answers again,
+send `restart-agent22` to the main agent (7.34.19+, see
+[`yuneta_agent`](#yuneta-agent-restart-agent22)). Up to 7.34.18 no command
+restarted `agent22` there, and it kept its old version.
+
 (agent22-install-package)=
 ## Installing a package
 
@@ -1177,6 +1183,13 @@ node, so the json file of the main agent names it:
     }
 }
 ```
+
+The `main.c` also seeds `agent-restart-agent22` (7.34.19). It is a role of
+the main agent, not of `agent22`: its service is `agent`, and it grants
+`restart-agent22`, the command of the main agent that restarts `agent22`.
+The deploy center needs it on a node that builds from source (see
+[`yuneta_agent`](#yuneta-agent-restart-agent22)). Link it in the same
+list: `"roles^agent-restart-agent22^users"`.
 
 No role of the `main.c` grants `read-files` (7.34.4+): it is for a person
 who looks at the node, not for the account that deploys it. The role `root`

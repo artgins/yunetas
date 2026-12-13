@@ -12,6 +12,12 @@ package instead. Its root part is `/usr/libexec/yuneta/install-package`, a
 program of the package: `agent22` writes only the URL and the sha256. The page
 [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) gives the steps.
 
+The other way round, the main agent restarts `agent22` with
+`restart-agent22` (7.34.19+), with the binary on disk. On a node that builds
+from source, the build puts the new `agent22` there, and nothing else
+restarts it. The page [`yuneta_agent`](https://doc.yuneta.io/yuneta-agent)
+describes the command.
+
 Each node has a store of packages, `/yuneta/agent/packages` (7.34.18+). A
 deploy center uploads a package there through the control center with
 `upload-package`, chunk by chunk, and `list-stored-packages` lists the store.

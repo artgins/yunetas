@@ -114,7 +114,11 @@ PRIVATE char fixed_config[]= "\
  *  build-package-status, 7.32.10+: the deploy center has such a node make
  *  its package at a tag; the tag is the version the node runs after its
  *  next restart, its agents and its web server, so it is as much as
- *  upgrade-agent, and agent22 refuses a tag older than itself). They grant
+ *  upgrade-agent, and agent22 refuses a tag older than itself). A sixth
+ *  role is for a command of THIS agent: `agent-restart-agent22`
+ *  (restart-agent22, 7.34.19+: on a node that builds from source the build
+ *  puts the new agent22 on disk, agent22's upgrade-agent restarts this
+ *  agent, and this agent restarts agent22). They grant
  *  nothing until a user is linked to them, and
  *  that is the node's: its json file names the user, the operator that the
  *  controlcenter asserts (the verified email of its login):
@@ -128,7 +132,8 @@ PRIVATE char fixed_config[]= "\
  *                      "roles^agent22-upload-packages^users",
  *                      "roles^agent22-upgrade-agent^users",
  *                      "roles^agent22-read-built-packages^users",
- *                      "roles^agent22-build-packages^users"
+ *                      "roles^agent22-build-packages^users",
+ *                      "roles^agent-restart-agent22^users"
  *                  ]
  *              }
  *          ]
@@ -272,6 +277,15 @@ PRIVATE char variable_config[]= "\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\
                     'permission': 'build-packages'                  \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-restart-agent22',                  \n\
+                    'disabled': false,                              \n\
+                    'description': 'restart-agent22 of the agent, nothing else: agent22 restarts with the binary on disk', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent',                             \n\
+                    'permission': 'restart-agent22'                 \n\
                 }                                                   \n\
             ],                                                      \n\
             'users': [                                              \n\

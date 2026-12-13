@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <dirent.h>
 
 #include <c_pty.h>
@@ -56,6 +57,17 @@
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
 #define CERT_SYNC_BUSY_WARN_TICKS 3 // ticks in a row with the lock taken before ONE WARNING (45 min at 900 s)
 
+/*
+ *  restart-agent22: agent22's binary, its unit, the pid file its worker
+ *  writes (in or out of the unit), and the lock a build-package job holds
+ *  while it runs (that job replaces both agents on disk)
+ */
+#define AGENT22_BINARY          "/yuneta/agent/yuneta_agent22"
+#define AGENT22_ROLE            "yuneta_agent22"
+#define AGENT22_UNIT            "yuneta_agent22.service"
+#define AGENT22_PID_FILE        "/yuneta/realms/agent/yuneta_agent22.pid"
+#define BUILD_PACKAGE_LOCK      "/yuneta/agent/build-package/lock"
+
 
 /***************************************************************************
  *              Structures
@@ -84,6 +96,11 @@ PRIVATE void add_failed_yuno_to_list(gbuffer_t *gbuf, int n_failed, const char *
 PRIVATE void close_failed_yunos_list(gbuffer_t *gbuf, int n_failed);
 PRIVATE int is_yuneta_agent(pid_t pid);
 PRIVATE void remove_pid_file(void);
+PRIVATE long agent22_unit_pid(void);
+PRIVATE BOOL agent22_runs(void);
+PRIVATE int build_package_lock_held(hgobj gobj);
+PRIVATE int restart_agent22_unit(hgobj gobj);
+PRIVATE json_t *yuno_basic_information(hgobj gobj, const char *cmd);
 PRIVATE uint64_t long_reference(void);
 
 PRIVATE char *yuneta_repos_yuno_dir(
@@ -461,6 +478,7 @@ PRIVATE json_t *cmd_public_services_instances(hgobj gobj, const char *cmd, json_
 
 PRIVATE json_t *cmd_ping(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1007,6 +1025,7 @@ SDATACM2 (DTP_SCHEMA,   "set-quick-kill",   0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "ping",             0,                  0,                  0,   cmd_ping,       "Ping command"),
 SDATACM2 (DTP_SCHEMA,   "node-uuid",        0,                  a_uuid,             0,   cmd_uuid,       "Get uuid of node"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       0,                  0,                  pm_check_json,  cmd_check_json, "Check json refcounts"),
+SDATACM2 (DTP_SCHEMA,   "restart-agent22",  0,                  0,                  0,              cmd_restart_agent22, "Restart agent22 in its systemd unit (yuneta_agent22.service) with the binary on disk (/yuneta/agent/yuneta_agent22), or start it when it does not run. Nothing is uploaded: on a node that builds from source the build puts the new agent22 there. Refused while a build-package job runs, when the binary on disk is not an agent22, and when agent22 runs outside its unit. It answers before agent22 is back"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nCertificates\n------------"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-now",    SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_now,"Run cert auto-sync immediately (copy letsencrypt + reload every yuno)"),
@@ -1178,6 +1197,7 @@ PRIVATE sdata_desc_t authz_table[] = {
 SDATAAUTHZ (DTP_SCHEMA, "open-console",     0,      0,      0,      "Permission to open a console, and to type in one (write-tty)"),
 SDATAAUTHZ (DTP_SCHEMA, "close-console",    0,      0,      0,      "Permission to close console"),
 SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission to list consoles"),
+SDATAAUTHZ (DTP_SCHEMA, "restart-agent22",  0,      0,      0,      "Permission to restart agent22 in its systemd unit, with the binary that is on disk (restart-agent22)"),
 SDATA_END()
 };
 
@@ -1904,6 +1924,150 @@ PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
         json_sprintf("%s: %s", gobj_yuno_role_plus_name(), node_uuid()),
         0,
         json_pack("{s:s}", "uuid", node_uuid()),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Restart agent22 in its systemd unit, with the binary on disk, or start
+ *  it when it does not run: the mirror of agent22's upgrade-agent, without
+ *  the upload. On a node that builds from source the build (build-package,
+ *  `yunetas build`) puts both agents on disk and restarts neither; agent22's
+ *  upgrade-agent restarts the main agent, and this restarts agent22. On a
+ *  package node the postinst restarts it, and this is a restart (a changed
+ *  json of agent22).
+ *
+ *  Refused (data.reason) without the permission (no-permission), while a
+ *  build-package job holds its lock (busy: it replaces the agents on disk;
+ *  build-lock-error when the lock cannot be read), when the binary on disk
+ *  does not say it is an agent22 (not-agent22), and when an agent22 runs
+ *  outside its unit (outside-unit: a start of the unit would meet it and
+ *  fail). `sudo -n systemctl restart --no-block`: the answer comes before
+ *  agent22 is back, and a failure of it is restart-failed.
+ ***************************************************************************/
+PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "restart-agent22";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            json_pack("{s:s}", "reason", "no-permission"),
+            kw  // owned
+        );
+    }
+
+    int held = build_package_lock_held(gobj);
+    if(held != 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            (held > 0)?
+                json_sprintf(
+                    "%s: a build-package job runs, and it replaces the agents on disk: "
+                    "ask again when it ends (build-package-status of agent22)",
+                    gobj_yuno_role_plus_name()) :
+                json_sprintf("%s: cannot read the lock of build-package (%s): see the log",
+                    gobj_yuno_role_plus_name(), BUILD_PACKAGE_LOCK),
+            0,
+            json_pack("{s:s}", "reason", (held > 0)? "busy" : "build-lock-error"),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The binary on disk, the one that starts
+     *----------------------------------------*/
+    json_t *jn_disk = yuno_basic_information(gobj, AGENT22_BINARY);
+    const char *disk_role = jn_disk? kw_get_str(gobj, jn_disk, "role", "", 0) : "";
+    if(strcmp(disk_role, AGENT22_ROLE) != 0) {
+        json_t *jn_comment = json_sprintf(
+            "%s: %s is not an agent22 (it says role '%s'): not restarted",
+            gobj_yuno_role_plus_name(), AGENT22_BINARY, disk_role
+        );
+        JSON_DECREF(jn_disk)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            jn_comment,
+            0,
+            json_pack("{s:s}", "reason", "not-agent22"),
+            kw  // owned
+        );
+    }
+    char version[NAME_MAX];
+    snprintf(version, sizeof(version), "%s", kw_get_str(gobj, jn_disk, "version", "", 0));
+    JSON_DECREF(jn_disk)
+
+    /*----------------------------------------*
+     *  The one that runs, in its unit or not
+     *----------------------------------------*/
+    long unit_pid = agent22_unit_pid();
+    if(unit_pid <= 0 && agent22_runs()) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf(
+                "%s: agent22 runs outside its systemd unit (%s): not restarted, "
+                "stop it and start the unit by hand",
+                gobj_yuno_role_plus_name(), AGENT22_UNIT),
+            0,
+            json_pack("{s:s}", "reason", "outside-unit"),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  Restart it
+     *----------------------------------------*/
+    if(restart_agent22_unit(gobj) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the restart of %s FAILED: see the log",
+                gobj_yuno_role_plus_name(), AGENT22_UNIT),
+            0,
+            json_pack("{s:s}", "reason", "restart-failed"),
+            kw  // owned
+        );
+    }
+
+    BOOL was_running = (unit_pid > 0)? TRUE : FALSE;
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", was_running? "agent22: restart queued" : "agent22: start queued",
+        "unit",         "%s", AGENT22_UNIT,
+        "version",      "%s", version,
+        NULL
+    );
+
+    json_t *jn_comment;
+    if(was_running) {
+        jn_comment = json_sprintf("%s: restart of %s queued: it starts %s %s",
+            gobj_yuno_role_plus_name(), AGENT22_UNIT, AGENT22_ROLE, version
+        );
+    } else {
+        jn_comment = json_sprintf("%s: agent22 did not run: start of %s queued (%s %s)",
+            gobj_yuno_role_plus_name(), AGENT22_UNIT, AGENT22_ROLE, version
+        );
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        json_pack("{s:s, s:s, s:b}",
+            "unit", AGENT22_UNIT,
+            "version", version,
+            "was_running", was_running
+        ),
         kw  // owned
     );
 }
@@ -8903,6 +9067,117 @@ PRIVATE int is_yuneta_agent(pid_t pid)
 PRIVATE void remove_pid_file(void)
 {
     unlink(pidfile);
+}
+
+/***************************************************************************
+ *  The MainPID of agent22's unit (its watcher): 0 when the unit does not
+ *  run it, or there is no systemctl
+ ***************************************************************************/
+PRIVATE long agent22_unit_pid(void)
+{
+    gbuffer_t *gbuf = run_command("systemctl show -p MainPID --value " AGENT22_UNIT " 2>/dev/null");
+    if(!gbuf) {
+        return 0;   // Error already logged
+    }
+    char *output = gbuffer_cur_rd_pointer(gbuf);
+    long unit_pid = output? strtol(output, NULL, 10) : 0;
+    gbuffer_decref(gbuf);
+    return unit_pid;
+}
+
+/***************************************************************************
+ *  Whether an agent22 runs, in its unit or not: the pid that its worker
+ *  wrote at its start, and that pid's cmdline
+ ***************************************************************************/
+PRIVATE BOOL agent22_runs(void)
+{
+    FILE *file = fopen(AGENT22_PID_FILE, "r");
+    if(!file) {
+        return FALSE;
+    }
+    int pid = 0;
+    int x = fscanf(file, "%d", &pid);
+    fclose(file);
+    if(x != 1 || pid <= 0) {
+        return FALSE;
+    }
+    if(kill(pid, 0) < 0 && errno != EPERM) {
+        return FALSE;
+    }
+    char cmdline[1024];
+    if(read_process_cmdline(cmdline, sizeof(cmdline), pid) < 0) {
+        return FALSE;
+    }
+    return strstr(cmdline, AGENT22_ROLE " ")? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Whether a build-package job of agent22 holds its lock (it holds it while
+ *  it runs): 1 held, 0 free (or no lock file), -1 cannot tell (logged).
+ *  The lock is taken here for an instant only: a job that starts meanwhile
+ *  waits for it (flock -w 30).
+ ***************************************************************************/
+PRIVATE int build_package_lock_held(hgobj gobj)
+{
+    int fd = open(BUILD_PACKAGE_LOCK, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        if(errno == ENOENT) {
+            return 0;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot open the lock of build-package",
+            "path",         "%s", BUILD_PACKAGE_LOCK,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    int held = 0;
+    if(flock(fd, LOCK_EX|LOCK_NB) < 0) {
+        if(errno == EWOULDBLOCK) {
+            held = 1;
+        } else {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "flock() FAILED on the lock of build-package",
+                "path",         "%s", BUILD_PACKAGE_LOCK,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+            held = -1;
+        }
+    }
+    close(fd);  // a lock taken here goes with it
+    return held;
+}
+
+/***************************************************************************
+ *  Restart agent22's unit (a restart starts a unit that does not run),
+ *  without waiting for it: 0 queued, -1 failed (logged)
+ ***************************************************************************/
+PRIVATE int restart_agent22_unit(hgobj gobj)
+{
+    char *const argv[] = {
+        "sudo", "-n", "systemctl", "restart", "--no-block", AGENT22_UNIT, NULL
+    };
+    int status = run_process2("/usr/bin/sudo", argv);
+    if(status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "sudo -n systemctl restart FAILED",
+            "unit",         "%s", AGENT22_UNIT,
+            "status",       "%d", status,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
 }
 
 /***************************************************************************
