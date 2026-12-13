@@ -709,6 +709,7 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 | `email`/`url`/`enum`/`wild` | Semantic types, mostly informational.                    |
 | `inherit`    | Inherits a value from a related node.                                   |
 | `time`/`now` | The column holds an instant (an integer epoch). `now` means the CLOCK writes it, whatever the kw says, on EVERY write — the create and every update, `writable` or not, persistent or volatile: *when this record was last written*. A `time` column WITHOUT `now` gets the clock at the create when the kw brings no value, and an update leaves it alone: *when this record was born*. (7.24.0 stamped a `now` column on an update only if it was `writable`. Since after 7.24.1, `writable` plays no part.) |
+| `version`  | The column holds a version, for example `"7.32.11-1"` or `"2.24.9-7.34.19"`. The store keeps it as a string. A frontend sorts it part by part, as `version_cmp()` compares two versions: `7.32.4` comes before `7.32.11`. A schema with this flag opens only on an SDK of 7.34.20 or later. An older SDK refuses the flag, and the yuno stops at `mt_play`. Example: `'version': {'header': 'Version', 'type': 'string', 'flag': ['persistent', 'version']}`. |
 
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
 in-memory only.
@@ -719,8 +720,8 @@ The whole vocabulary a column can carry is the `enum` of the `flag` column of
 `stats`, `rstats`, `pstats`, `hook`, `fkey`, `enum`, `template`, `uuid`,
 `rowid`, `qualified`, `password`, `email`, `url`, `time`, `now`, `date`,
 `color`, `image`, `icon`, `file`, `tel`, `table`, `id`, `currency`, `hex`,
-`binary`, `percent`, `base64`, `coordinates`, `gbuffer`. There is no `pkey`,
-`pkey2` or `tkey` flag.
+`binary`, `percent`, `base64`, `coordinates`, `gbuffer`, `version`. There is
+no `pkey`, `pkey2` or `tkey` flag.
 
 **`uuid`, `rowid` and `qualified` are the three ways the store hands a key
 out, and a column carries at most one of them.** All three sit on the `id`
@@ -2015,8 +2016,8 @@ it unfinished in the same way.
   twice:
 
   ```json
-  {"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 18}
-  {"id": "treedb_x", "schema_version": 2, "c_schema_version": 2, "system_schema_version": 18}
+  {"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 19}
+  {"id": "treedb_x", "schema_version": 2, "c_schema_version": 2, "system_schema_version": 19}
   ```
 
 - The open RECORDS what the projection left, in
@@ -2052,7 +2053,7 @@ it unfinished in the same way.
                                  "type": "string", "flag": ["persistent"],
                                  "__parents__": ["treedb_x.departments"], ...},
    ...},
- "system_schema_version": 18}
+ "system_schema_version": 19}
 ```
 
 `draft_kinds` holds the kind (`"saved"` or `"unsaved"`) of each operator's
@@ -2300,7 +2301,7 @@ Had the operator edited the header of `users.username` before, it answers
  "target_nodes": {"treedb_x.users.email": {"value": "email", "header": "Email", ...},
                   "treedb_x.departments": null, ...},
  "draft_kinds": {}, "replaced_kinds": {},
- "system_schema_version": 18}
+ "system_schema_version": 19}
 ```
 
 A projection with nothing to write records nothing. A record that cannot be
@@ -2342,7 +2343,7 @@ Nothing in that projection is a draft, and nothing is reported. For example, aft
 `delete-treedb` of `treedb_x` and a crash in the first open that follows:
 
 ```json
-{"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 18}
+{"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 19}
 ```
 
 The next open with the literal 1 (the file in use is 1, same content)
@@ -2465,7 +2466,7 @@ answers `draft_changed: {}` and writes:
                                              "type": "string", "__parents__": ["treedb_x.users"], ...},
                     ...},
  "topics": {"treedb_x.departments": "departments", "treedb_x.users.email": "users", ...},
- "system_schema_version": 18}
+ "system_schema_version": 19}
 ```
 
 Between the two opens, a save with no edit has nothing to save, and names

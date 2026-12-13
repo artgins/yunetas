@@ -119,7 +119,7 @@
 char treedb_system_schema[]= "\
 {                                                       \n\
     'id': 'treedb_system_schema',                       \n\
-    'schema_version': '18',                             \n\
+    'schema_version': '19',                             \n\
     'topics': [                                         \n\
         {                                               \n\
             'id': 'treedbs',                            \n\
@@ -325,7 +325,7 @@ char treedb_system_schema[]= "\
             'id': 'cols',                               \n\
             'pkey': 'id',                               \n\
             'system_flag': 'sf_string_key',             \n\
-            'topic_version': '11',                      \n\
+            'topic_version': '12',                      \n\
             'system_topic': true,                       \n\
             'pkey2s': 'value',                          \n\
             'cols': {                                   \n\
@@ -463,7 +463,8 @@ char treedb_system_schema[]= "\
                         'percent',                      \n\
                         'base64',                       \n\
                         'coordinates',                  \n\
-                        'gbuffer'                       \n\
+                        'gbuffer',                      \n\
+                        'version'                       \n\
                     ],                                  \n\
                     'flag': [                           \n\
                         'enum',                         \n\

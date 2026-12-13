@@ -206,6 +206,9 @@ PUBLIC int treedb_set_callback(
         "base64"
         "coordinates"
         "gbuffer"
+        "version"       // a version ("7.32.11-1", "2.24.9-7.34.19"): a frontend
+                        // sorts it part by part, as version_cmp() compares,
+                        // so 7.32.4 comes before 7.32.11
 
  ***************************************************************************/
 PUBLIC json_t *treedb_create_topic( // WARNING Return is NOT YOURS

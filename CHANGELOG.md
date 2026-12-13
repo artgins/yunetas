@@ -1,5 +1,57 @@
 # **Changelog**
 
+## v7.34.20 (2026-12-13)
+
+A treedb column can carry the new flag `version`, and a frontend then sorts
+it as a version: `7.32.4-1` before `7.32.11-1`. A string sort puts it after,
+and that is how a deploy center's table of packages showed it. The C side is
+one word in the meta-schema of the treedb. gobj-js 7.34.1 and gobj-ui 7.34.0
+carry the rest. On the dev machine the whole suite passed, 543 of 543
+(`ulimit -Sn 1024`). The only `.c` change is a string of the meta-schema
+(and two comments of `c_treedb.c`), which a treedb parses when it opens. So
+the A/B measured only the benchmarks that open a treedb: `perf_tr_treedb`,
+`perf_tr_treedb_read` and `perf_c_treedb`, 8 alternated rounds against
+7.34.15, the last studied release. All 17 figures stayed in their noise, for
+example the reopen of a treedb (18.31 to 18.32 us) and the first open of 40
+treedbs (9.63 to 9.57 s). No other measured figure runs the change, so there
+is no full study and no new report.
+
+### Added
+
+- **`version`, a new flag of a treedb column.** It says that the column holds
+  a version, for example `"7.32.11-1"` or `"2.24.9-7.34.19"`, as a string.
+  The store does nothing new with it. A frontend sorts it part by part.
+    - Declare it on a `string` column:
+      `'version': {'header': 'Version', 'type': 'string', 'flag':
+      ['persistent', 'version']}`.
+    - A schema that uses it opens only on 7.34.20 or later. An older SDK
+      refuses the flag (*"Wrong enum type"*), and the yuno stops at
+      `mt_play`. Upgrade the node before a schema of it uses the flag.
+    - The meta-schema `treedb_system_schema` goes from 18 to 19, and its
+      `cols` topic from 11 to 12. So the `__system__` treedb of each store
+      learns the flag at the next start of its yuno.
+    - `YUNO_TREEDB.md` lists the flag and gives the example.
+- **gobj-js 7.34.1**: `version_cmp(version1, version2)`, the twin of the C
+  `version_cmp()`, and the field type `version` in
+  `treedb_get_field_desc()`. Test `tests/version_cmp.test.js`, with the
+  cases of the C test.
+- **gobj-ui 7.34.0**: the treedb table sorts a `version` column with
+  `version_cmp`. The column has a header filter, a cell editor when it is
+  `writable`, and a text box in the form. The schema editor offers the flag.
+  gobj-ui now needs gobj-js ^7.34.1.
+- **The SPAs take gobj-ui 7.34.0**: gui_agent 1.7.5 (its schema editor
+  offers the flag, in English and Spanish), gui_treedb 1.5.9, and the `gui/`
+  of the project templates. The deploy round of gobj-ui deployed every app
+  and the public demo.
+
+### Fixed
+
+- **gobj-ui 7.34.0: the treedb table sorts its pkey in natural order**
+  (`d2` before `d10`), as its README said since 7.23.143. The code asked
+  for a column with no sorter, but every column had the default `"string"`.
+  So the id was sorted as text, and `yuneta-agent@7.32.11-1` came before
+  `yuneta-agent@7.32.4-1`.
+
 ## v7.34.19 (2026-12-13)
 
 A lite release of the main agent. On a node that builds from source,

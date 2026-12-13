@@ -5602,7 +5602,7 @@ PRIVATE const char *edited_kind(json_t *kinds_before, const char *topic_name)  /
  *       "draft_kinds": {"users": "saved"},     // drafts it could not replace
  *       "replaced_kinds": {},                  // drafts a projection that died replaced
  *       "leftover_nodes": {"tw.departments": {...}, ...},
- *       "system_schema_version": 18,           // meta-schema of those nodes
+ *       "system_schema_version": 19,           // meta-schema of those nodes
  *       "stamped_base": {...}}                 // see drafts_over_file_and_base
  *
  *  `leftovers` is every id of __system__ the projection left unlike the
@@ -7970,7 +7970,7 @@ PRIVATE void remove_unfinished_record(hgobj gobj, const char *treedb_name)
  *       "left_by_older_release": ["tw.departments", "tw.departments.id"],
  *       "leftover_nodes": {"tw.departments": {...}, ...},
  *       "topics": {"tw.departments": "departments", ...},
- *       "system_schema_version": 18}
+ *       "system_schema_version": 19}
  *
  *  Its presence says that an open by this release -- one that stamps a
  *  projection LAST and deletes what the schema does not declare -- has
