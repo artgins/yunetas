@@ -423,6 +423,21 @@ here is a candidate for promotion to Tier 1:
   persistent-attrs file). `read-file` reads that file on the old node. No
   agent command writes it on the new one, so it waits for the `write-file`
   of the first item of this tier.
+- **Moving the yunos of a node and their data to a new machine**
+  (2026-12-13). Two nodes of an application moved from virtual machines to
+  dedicated servers, and their DNS names moved with them. The agent built
+  the realms, the binaries, the configurations and the yunos on the new
+  node. The data had no agent command. The stores of the yunos under
+  `/yuneta/store/` (7 GB, with a queue of 6.4 GB) and the `data/`
+  directories of the yunos went from the old node to the new one with
+  `rsync` over SSH. The `data/` directories hold the persistent attributes,
+  with the SMTP and IdP credentials. `read-file-chunk` of `agent22` reads
+  these files, but no agent command writes a file. `replicate-node` is not
+  implemented in v7. A sealed node has no inbound SSH, so a copy of this
+  size needs its own channel between the two agents. The preparation of the
+  new node also went through SSH: the first Let's Encrypt certificates (the
+  DNS plugin of certbot and the file of the DNS credentials), the start of
+  `firewalld`, and the jails of `fail2ban`.
 - OS administration: `systemctl`, `nftables`, `sysctl`, `tmpfiles.d`,
   `core_pattern`/apport, certbot renewals, nginx reload, the node's
   time zone (`timedatectl set-timezone`, and the restart of `rsyslog`/`crond`
