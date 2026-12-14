@@ -1380,5 +1380,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.34.20/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.34.21/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.
