@@ -2167,13 +2167,17 @@ install -d -o yuneta -g yuneta -m 0755 /home/yuneta || true
 
 # Add 'yuneta' to a broad set of system-access groups (missing ones skipped).
 # RHEL uses 'wheel' for sudo (not 'sudo'); the rest mirror the Debian list.
+# Never name the list GROUPS: on RHEL /bin/sh is bash, where GROUPS cannot be
+# assigned and expands to the gid of the caller. Up to 7.34.20 the loop below
+# read it and ran `usermod -aG 0 yuneta`: yuneta in the group root, in none of
+# these groups, and YUNETA_GROUPS ignored.
 DEFAULT_GROUPS="adm,wheel,tty,dialout,cdrom,audio,video,plugdev,netdev,render,input,gpio,i2c,spi,uucp,wireshark,bluetooth,scanner,lp,kvm,libvirt,docker"
-GROUPS="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
+GROUP_LIST="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
 CREATE_MISSING="${YUNETA_CREATE_MISSING_GROUPS:-0}"
 
 OLDIFS="$IFS"
 IFS=','; set -f
-for grp in $GROUPS; do
+for grp in $GROUP_LIST; do
     [ -z "$grp" ] && continue
     if getent group "$grp" >/dev/null 2>&1; then
         usermod -aG "$grp" yuneta || true
@@ -2185,6 +2189,24 @@ for grp in $GROUPS; do
     fi
 done
 set +f; IFS="$OLDIFS"
+
+# Transition: take yuneta out of the group root, where the GROUPS bug above
+# put it up to 7.34.20. Nothing of Yuneta needs it, and on a site that takes
+# sudo away from yuneta it is a privilege nobody asked for. Kept when the
+# operator lists root in YUNETA_GROUPS.
+case ",$GROUP_LIST," in
+    *,root,*)
+        ;;
+    *)
+        if getent group root | cut -d: -f4 | tr ',' '\n' | grep -qx yuneta; then
+            if gpasswd -d yuneta root >/dev/null; then
+                info "Removed 'yuneta' from the group root (a mistake of the packages up to 7.34.20)."
+            else
+                warn "Could not remove 'yuneta' from the group root: run 'gpasswd -d yuneta root'."
+            fi
+        fi
+        ;;
+esac
 
 # Ensure agent configs exist without overwriting existing ones.
 # Default node_owner is "none" (standalone node, no controlcenter); the

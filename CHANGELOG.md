@@ -16,6 +16,19 @@
 
   The list of the docs (`installation.md`, step 2) has it too. On Debian
   nothing changes: `dpkg-deb` is part of `dpkg`, which every system has.
+- The `.rpm` put the user `yuneta` in the group `root`, and in none of the
+  groups of its list (`adm`, `wheel`, `dialout` and the others). Its `%post`
+  kept the list in a variable named `GROUPS`. On RHEL, Rocky and Alma
+  `/bin/sh` is bash, and in bash `GROUPS` cannot be assigned: it holds the
+  gid of the caller, `0`. So the loop ran `usermod -aG 0 yuneta`, and an
+  operator's `YUNETA_GROUPS` had no effect. The bug was there from the first
+  `.rpm` (7.5.5). The variable has a new name, and the `%post` of the next
+  `.rpm` adds the groups of the list and takes `yuneta` out of `root`. It
+  keeps `root` when `YUNETA_GROUPS` names it. With the standard
+  `NOPASSWD: ALL` of `yuneta`, the group `root` gave no more privilege. On a
+  site that takes `sudo` away from `yuneta`, it did. The `.deb` had the same
+  name, but on Debian `/bin/sh` is dash, so its list worked. It gets the new
+  name too.
 
 ## v7.34.20 (2026-12-13)
 

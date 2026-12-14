@@ -228,7 +228,9 @@ by a shorter road.
 2. Adds `yuneta` to a broad set of access groups (`wheel`, `dialout`, `tty`,
    `kvm`, `libvirt`, `docker`, …). It skips the groups that do not exist. To
    change the set, use `YUNETA_GROUPS`. To create the missing groups, use
-   `YUNETA_CREATE_MISSING_GROUPS=1`.
+   `YUNETA_CREATE_MISSING_GROUPS=1`. Then it takes `yuneta` out of the group
+   `root`, unless `YUNETA_GROUPS` names `root`. The packages up to 7.34.20
+   put `yuneta` there by a bug, in place of the groups of the set.
 3. Creates `/yuneta/agent/yuneta_agent*.json` from the bundled `.sample`. It
    never overwrites a file. The optional `YUNETA_OWNER=` substitutes
    `node_owner`.

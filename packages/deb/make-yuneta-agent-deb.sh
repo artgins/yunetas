@@ -2256,13 +2256,17 @@ install -d -o yuneta -g yuneta -m 0755 /home/yuneta || true
 
 # Add 'yuneta' to a broad, practical set of system-access groups
 DEFAULT_GROUPS="adm,sudo,tty,dialout,cdrom,audio,video,plugdev,netdev,render,input,gpio,i2c,spi,uucp,wireshark,bluetooth,scanner,lp,lpadmin,sambashare,docker,libvirt,kvm,lxd"
-GROUPS="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
+# Never name the list GROUPS: in bash that variable cannot be assigned and
+# expands to the gid of the caller (the .rpm, whose /bin/sh is bash, put
+# yuneta in the group root that way up to 7.34.20). Debian's /bin/sh is dash,
+# but a postinst must not depend on which shell /bin/sh is.
+GROUP_LIST="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
 CREATE_MISSING="${YUNETA_CREATE_MISSING_GROUPS:-0}"
 
 # SAFE iteration: do NOT use `set --` (it would clobber $1)
 OLDIFS="$IFS"
 IFS=','; set -f
-for grp in $GROUPS; do
+for grp in $GROUP_LIST; do
     [ -z "$grp" ] && continue
     if getent group "$grp" >/dev/null 2>&1; then
         usermod -aG "$grp" yuneta || true

@@ -131,6 +131,12 @@ own to `/etc/logrotate.d/yuneta.dpkg-bak`. An operator
 can give a different list of groups with the variable `YUNETA_GROUPS`
 at install time.
 
+The `.rpm` packages up to 7.34.20 did not use the list. A bug put `yuneta`
+in the group `root` in place of the groups of the list. The `%post` of the
+packages after 7.34.20 adds the groups of the list, and takes `yuneta` out
+of `root` unless `YUNETA_GROUPS` names `root`. To see the groups of
+`yuneta` on a node, run `id yuneta`.
+
 Two helpers in `/yuneta/bin` change the system, but only when an operator
 runs them as root:
 
