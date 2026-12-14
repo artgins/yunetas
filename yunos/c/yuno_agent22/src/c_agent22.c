@@ -65,6 +65,7 @@
 #define PACKAGE_UNIT_PREFIX "yuneta-install-package-"
 #define MAIN_AGENT          "yuneta_agent"
 #define MAIN_AGENT_UNIT     "yuneta_agent.service"
+#define MAIN_AGENT_PID_FILE "/yuneta/realms/agent/yuneta_agent.pid"   // written by its worker, in or out of the unit
 #define YUNETAS_SOURCE_DIR  "/yuneta/development/yunetas"
 /*
  *  list-built-packages / read-built-package: the packages that `yunetas
@@ -149,7 +150,9 @@ PRIVATE int delete_console(hgobj gobj, const char *name);
 PRIVATE BOOL node_builds_from_source(void);
 PRIVATE json_t *binary_role_info(hgobj gobj, const char *path);
 PRIVATE int restart_main_agent(hgobj gobj);
+PRIVATE int queue_main_agent_restart(hgobj gobj);
 PRIVATE long main_agent_unit_pid(void);
+PRIVATE BOOL main_agent_runs(void);
 PRIVATE int copy_running_main_agent(hgobj gobj, char *path, size_t path_size);
 PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize);
 PRIVATE int write_small_file(hgobj gobj, const char *dir, const char *name, const char *text, int mode);
@@ -209,6 +212,7 @@ PRIVATE json_t *cmd_list_consoles(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_open_console(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -326,6 +330,7 @@ SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nUpgrading this node\n-------------------"),
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
+SDATACM2 (DTP_SCHEMA,    "restart-agent",   0,                  0,                  0,              cmd_restart_agent,"Restart the main agent in its systemd unit (yuneta_agent.service) with the binary on disk (/yuneta/agent/yuneta_agent), or start it when it does not run. Nothing is uploaded: for a node whose main agent on disk is already the one it must run. Refused while a build-package job runs, when the binary on disk is not a main agent, and when the main agent runs outside its unit. It answers before the main agent is back"),
 SDATACM2 (DTP_SCHEMA,    "install-package", 0,                  0,                  pm_install_package,cmd_install_package,"Download a yuneta-agent package (.deb or .rpm) from an https url, check its sha256 and its name and install it, as root in a transient systemd unit started by " PACKAGE_PROGRAM " (in the package): its postinst restarts the main agent and then this one. Only on a node that runs from a package. The answer comes at once: install-package-status says how it went"),
 SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package or install-stored-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
 
@@ -391,6 +396,7 @@ SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission to install a yuneta-agent package, from a url (install-package) or from the store of the node (install-stored-package), and to see how it went. Equivalent to root: the package is the one of the url, or of the name in the store, and of the sha256 given, and its scripts run as root"),
 SDATAAUTHZ (DTP_SCHEMA, "upload-packages",  0,      0,      0,      "Permission to upload yuneta-agent packages into the store of this node and to list it (upload-package, list-stored-packages). It writes packages in the store and removes the old ones, and nothing else: installing one is install-package"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
+SDATAAUTHZ (DTP_SCHEMA, "restart-agent",    0,      0,      0,      "Permission to restart the main agent in its systemd unit, with the binary that is on disk (restart-agent)"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
 SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
 SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
@@ -1454,6 +1460,144 @@ PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
         jn_comment,
         0,
         jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Restart the main agent in its systemd unit, with the binary on disk, or
+ *  start it when it does not run: upgrade-agent without the upload, the
+ *  mirror of restart-agent22 of the main agent. For a node whose binary on
+ *  disk is already the one it must run, and only needs it to start: a json
+ *  of the main agent that changed, a group given to yuneta (a process keeps
+ *  the groups it started with), or a main agent that runs an older binary
+ *  than the one on disk.
+ *
+ *  Refused (data.reason) without the permission (no-permission), while a
+ *  build-package job holds its lock (busy: it replaces the agents on disk;
+ *  build-lock-error when the lock cannot be read), when the binary on disk
+ *  does not say it is a main agent (not-agent), and when the main agent
+ *  runs outside its unit (outside-unit: a start of the unit would meet it
+ *  and fail). `sudo -n systemctl restart --no-block`: the answer comes
+ *  before the main agent is back, and a failure of it is restart-failed.
+ ***************************************************************************/
+PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "restart-agent";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    int held = build_package_lock_held(gobj);
+    if(held > 0) {
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: a build-package job runs, and it replaces the agents on disk: "
+                "ask again when it ends (build-package-status)",
+                gobj_yuno_role_plus_name()
+            ),
+            kw  // owned
+        );
+    }
+    if(held < 0) {
+        return refuse_command(gobj, "build-lock-error",
+            json_sprintf("%s: cannot read the lock of build-package (%s/lock): see the log",
+                gobj_yuno_role_plus_name(), BUILD_PACKAGE_DIR),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The binary on disk, the one that starts
+     *----------------------------------------*/
+    char agent_path[PATH_MAX];
+    if(!build_path(agent_path, sizeof(agent_path), AGENT_DIR, MAIN_AGENT, NULL)) {
+        // Error already logged
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot build the path of the agent", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    json_t *jn_disk = binary_role_info(gobj, agent_path);
+    const char *disk_role = jn_disk? kw_get_str(gobj, jn_disk, "role", "", 0) : "";
+    if(strcmp(disk_role, MAIN_AGENT) != 0) {
+        json_t *jn_comment = json_sprintf(
+            "%s: %s is not a main agent (it says role '%s'): not restarted",
+            gobj_yuno_role_plus_name(), agent_path, disk_role
+        );
+        JSON_DECREF(jn_disk)
+        return refuse_command(gobj, "not-agent", jn_comment, kw);
+    }
+    char version[NAME_MAX];
+    snprintf(version, sizeof(version), "%s", kw_get_str(gobj, jn_disk, "version", "", 0));
+    JSON_DECREF(jn_disk)
+
+    /*----------------------------------------*
+     *  The one that runs, in its unit or not
+     *----------------------------------------*/
+    long unit_pid = main_agent_unit_pid();
+    if(unit_pid <= 0 && main_agent_runs()) {
+        return refuse_command(gobj, "outside-unit",
+            json_sprintf(
+                "%s: the main agent runs outside its systemd unit (%s): not restarted, "
+                "stop it and start the unit by hand",
+                gobj_yuno_role_plus_name(), MAIN_AGENT_UNIT),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  Restart it
+     *----------------------------------------*/
+    if(queue_main_agent_restart(gobj) < 0) {
+        return refuse_command(gobj, "restart-failed",
+            json_sprintf("%s: the restart of %s FAILED: see the log",
+                gobj_yuno_role_plus_name(), MAIN_AGENT_UNIT),
+            kw  // owned
+        );
+    }
+
+    BOOL was_running = (unit_pid > 0)? TRUE : FALSE;
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", was_running? "main agent: restart queued" : "main agent: start queued",
+        "unit",         "%s", MAIN_AGENT_UNIT,
+        "version",      "%s", version,
+        NULL
+    );
+
+    json_t *jn_comment;
+    if(was_running) {
+        jn_comment = json_sprintf("%s: restart of %s queued: it starts %s %s",
+            gobj_yuno_role_plus_name(), MAIN_AGENT_UNIT, MAIN_AGENT, version
+        );
+    } else {
+        jn_comment = json_sprintf("%s: the main agent did not run: start of %s queued (%s %s)",
+            gobj_yuno_role_plus_name(), MAIN_AGENT_UNIT, MAIN_AGENT, version
+        );
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        json_pack("{s:s, s:s, s:b}",
+            "unit", MAIN_AGENT_UNIT,
+            "version", version,
+            "was_running", was_running
+        ),
         kw  // owned
     );
 }
@@ -3551,6 +3695,15 @@ PRIVATE int restart_main_agent(hgobj gobj)
         return 1;
     }
 
+    return queue_main_agent_restart(gobj);
+}
+
+/***************************************************************************
+ *  Restart the unit of the main agent (a restart starts a unit that does
+ *  not run), without waiting for it: 0 queued, -1 failed (logged)
+ ***************************************************************************/
+PRIVATE int queue_main_agent_restart(hgobj gobj)
+{
     char *const argv[] = {
         "sudo", "-n", "systemctl", "restart", "--no-block", MAIN_AGENT_UNIT, NULL
     };
@@ -3583,6 +3736,32 @@ PRIVATE long main_agent_unit_pid(void)
     long main_pid = output? strtol(output, NULL, 10) : 0;
     gbuffer_decref(gbuf);
     return main_pid;
+}
+
+/***************************************************************************
+ *  Whether a main agent runs, in its unit or not: the pid that its worker
+ *  wrote at its start, and that pid's cmdline
+ ***************************************************************************/
+PRIVATE BOOL main_agent_runs(void)
+{
+    FILE *file = fopen(MAIN_AGENT_PID_FILE, "r");
+    if(!file) {
+        return FALSE;
+    }
+    int pid = 0;
+    int x = fscanf(file, "%d", &pid);
+    fclose(file);
+    if(x != 1 || pid <= 0) {
+        return FALSE;
+    }
+    if(kill(pid, 0) < 0 && errno != EPERM) {
+        return FALSE;
+    }
+    char cmdline[1024];
+    if(read_process_cmdline(cmdline, sizeof(cmdline), pid) < 0) {
+        return FALSE;
+    }
+    return strstr(cmdline, MAIN_AGENT " ")? TRUE : FALSE;
 }
 
 /***************************************************************************

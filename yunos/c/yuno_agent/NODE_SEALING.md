@@ -324,6 +324,17 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   Up to 7.34.18 nothing did it: on 2026-12-13 four source nodes ran an
   `agent22` of 7.34.9 to 7.34.17 beside a main agent of 7.34.18, and two
   of them were restarted over SSH. See the `yuneta_agent` page.
+- **Restarting the main agent with the binary on disk** (7.34.21).
+  `restart-agent` of `agent22`, sent through the control center
+  (`.com:1997`), restarts `yuneta_agent.service` (`sudo -n systemctl
+  restart --no-block`), or starts it when it does not run. It is for a node
+  whose main agent on disk is already the one it must run: a changed json
+  of the main agent, a new group of `yuneta` (a process keeps the groups it
+  started with), or a main agent older than the binary on disk. Up to
+  7.34.20 only `upgrade-agent` restarted it, and that uploads a binary: on
+  2026-12-14 `yuneta` got the group `adm` on central, so that `webstats`
+  reads `fail2ban.log`, and the restart of its main agent needed SSH. See
+  the `yuneta_agent22` page.
 
 - **Upgrading the agents on a package node** (7.31.27). `agent22`'s
   `install-package url=<https url> sha256=<hex>` installs the `yuneta-agent`

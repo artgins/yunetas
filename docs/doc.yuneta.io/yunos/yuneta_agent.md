@@ -1268,8 +1268,11 @@ The test `test_c_agent_restart_agent22` pins each case.
 
 Every node also runs [`yuneta_agent22`](yuneta_agent22.md), a minimal second
 agent kept alive as an escape hatch so a node is never left unmanageable.
-Each agent can restart the other: `upgrade-agent` of `agent22` restarts the
-main agent, and `restart-agent22` of the main agent restarts `agent22`.
+Each agent can restart the other. `upgrade-agent` of `agent22` replaces the
+binary of the main agent and restarts it, and `restart-agent` of `agent22`
+restarts it with the binary on disk (7.34.21+, see
+[`yuneta_agent22`](#agent22-restart-agent)). `restart-agent22` of the main
+agent restarts `agent22`.
 
 ## Deep dive
 

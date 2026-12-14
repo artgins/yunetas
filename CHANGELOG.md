@@ -1,6 +1,42 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.21 (2026-12-14)
+
+A lite release of `agent22`, and two fixes of the packages. `agent22` gets
+`restart-agent`: it restarts the main agent with the binary on disk, for a
+node that is up to date. Up to now only `upgrade-agent` restarted the main
+agent, and it uploads a binary. The `.rpm` no longer puts the user `yuneta`
+in the group `root`, and a source node on RHEL gets `rpm-build`. On the dev
+machine, the tests that the change affects passed: the 18 tests of
+`yuneta_agent`, `yuneta_agent22` and `controlcenter`, with the new
+`test_c_agent22_restart_agent`. There is no performance study: the `.c`
+files that changed are those of the two agents, and no measured figure runs
+them.
+
+### Added
+
+- **`restart-agent` of `agent22` restarts the main agent** in its systemd
+  unit, with the binary on disk, or starts it when it does not run. It
+  uploads nothing. It is the mirror of `restart-agent22` of the main agent.
+    - Use it on a node whose binary on disk is already the one that the
+      main agent must run: a changed json, a new group of `yuneta` (a
+      process keeps the groups it started with), or a main agent older than
+      the binary on disk. On 2026-12-14 `yuneta` got the group `adm` on a
+      node so that `webstats` reads `fail2ban.log`, and the restart of its
+      main agent needed SSH.
+    - It refuses with a `reason` in the data: `no-permission`, `busy` (a
+      `build-package` job runs), `build-lock-error`, `not-agent` (the binary
+      on disk does not say the role `yuneta_agent`), `outside-unit` (a main
+      agent runs outside its unit) and `restart-failed`.
+    - The answer gives `unit`, `version` (of the binary on disk) and
+      `was_running`. It comes before the main agent is back.
+    - The permission is the new `restart-agent` of `agent22`. The main
+      agent seeds the role `agent22-restart-agent`. Link a user to it only
+      on a node whose main agent runs this release, or put the role in the
+      json file too.
+    - It runs `sudo -n systemctl restart`, so the page of the files outside
+      `/yuneta` lists it.
+    - New test `test_c_agent22_restart_agent`.
 
 ### Fixed
 

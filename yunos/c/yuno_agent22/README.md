@@ -18,6 +18,13 @@ from source, the build puts the new `agent22` there, and nothing else
 restarts it. The page [`yuneta_agent`](https://doc.yuneta.io/yuneta-agent)
 describes the command.
 
+`restart-agent` (7.34.21+) restarts the main agent in its systemd unit with
+the binary on disk, and uploads nothing. It is for a node whose main agent on
+disk is already the one it must run: a changed json, a new group of the user
+`yuneta`, or a main agent older than its binary on disk. Its permission is
+`restart-agent` (role `agent22-restart-agent`). The page
+[`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes it.
+
 Each node has a store of packages, `/yuneta/agent/packages` (7.34.18+). A
 deploy center uploads a package there through the control center with
 `upload-package`, chunk by chunk, and `list-stored-packages` lists the store.

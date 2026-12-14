@@ -306,6 +306,76 @@ send `restart-agent22` to the main agent (7.34.19+, see
 [`yuneta_agent`](#yuneta-agent-restart-agent22)). Up to 7.34.18 no command
 restarted `agent22` there, and it kept its old version.
 
+(agent22-restart-agent)=
+## Restarting the main agent (`restart-agent`)
+
+`restart-agent` restarts the main agent in its unit with the binary on
+disk, or starts the main agent when it does not run (7.34.21+). It uploads
+nothing. Send the command through the control center to the `agent22` of
+the node:
+
+```bash
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="restart-agent"'
+#   yuneta_agent22^node1: restart of yuneta_agent.service queued: it starts yuneta_agent 7.34.21
+#   data: {"unit": "yuneta_agent.service", "version": "7.34.21", "was_running": true}
+```
+
+Send it only while the main agent is not the agent that carries your
+session. Never restart the two agents at the same time.
+
+Use it on a node whose binary on disk is already the one that the main
+agent must run. For example:
+
+- The json file of the main agent changed.
+- The user `yuneta` got a new group. A process keeps the groups that it
+  started with, so the agent and the yunos that it starts get the group only
+  after a restart. On 2026-12-14 `yuneta` got the group `adm` on a node, so
+  that `webstats` reads `fail2ban.log`, and nothing restarted the agent.
+- The main agent runs an older binary than the one on disk. The build of a
+  source node puts both agents on disk and restarts neither of them.
+
+`upgrade-agent` also restarts the main agent, but it uploads a binary
+first. Up to 7.34.20 that was the only command of `agent22` that restarted
+the main agent. The main agent restarts `agent22` with `restart-agent22`
+(see [`yuneta_agent`](#yuneta-agent-restart-agent22)).
+
+The command takes no parameters. It does these steps:
+
+1. It refuses the command while a `build-package` job runs. The job holds
+   `/yuneta/agent/build-package/lock`, and it replaces the agents on disk.
+2. It runs `/yuneta/agent/yuneta_agent --print-role`, with the limit
+   `timeout_print_role`. If the binary does not say the role
+   `yuneta_agent`, the command refuses. The version that the binary says is
+   the `version` of the answer.
+3. It reads the main process of `yuneta_agent.service` (`systemctl show -p
+   MainPID`). If the unit does not run the main agent, but a main agent
+   runs, the command refuses. `agent22` knows that a main agent runs from
+   the pid that the agent writes at its start, in
+   `/yuneta/realms/agent/yuneta_agent.pid`, and from the command line of
+   that pid.
+4. It runs `sudo -n systemctl restart --no-block yuneta_agent.service`. A
+   restart starts a unit that does not run.
+
+The answer comes before the main agent is back. The yunos keep running,
+because the unit stops only the agent (`KillMode=process`). `was_running`
+is false when the unit did not run the main agent: then the comment says
+*"the main agent did not run: start of yuneta_agent.service queued"*.
+
+A refusal has the result -1 and a `reason` in its data:
+
+| `reason` | When | What to do |
+|----------|------|------------|
+| `no-permission` | The operator does not have the permission `restart-agent`. | Link the user to the role `agent22-restart-agent` (see [Permissions](#agent22-permissions)). |
+| `busy` | A `build-package` job runs. | Ask again when `build-package-status` says that the job ended. |
+| `build-lock-error` | `agent22` cannot read the lock of `build-package`. | Read the log of `agent22`. |
+| `not-agent` | `/yuneta/agent/yuneta_agent` is not there, or it does not say the role `yuneta_agent`. | Put a main agent binary there. |
+| `outside-unit` | A main agent runs, and its unit does not run it: somebody started it with `--start` in a shell. A start of the unit meets that agent and fails. | Stop it with `--stop`, then start the unit. |
+| `restart-failed` | `sudo -n systemctl restart` failed: `yuneta` cannot use `sudo`, or the node has no unit. | Read the log of `agent22`. |
+
+The command refuses no kind of node: a package node and a source node take
+it alike. The test `test_c_agent22_restart_agent` pins each case.
+
 (agent22-install-package)=
 ## Installing a package
 
@@ -1145,12 +1215,13 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `install-package`, `install-stored-package`, `install-package-status` | `install-package` |
 | `upload-package`, `list-stored-packages` | `upload-packages` |
 | `upgrade-agent` | `upgrade-agent` |
+| `restart-agent` | `restart-agent` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
 | `build-package`, `build-package-status` | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
-The `main.c` of the main agent seeds five roles. Each role grants one
+The `main.c` of the main agent seeds six roles. Each role grants one
 permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 
@@ -1161,6 +1232,7 @@ deploys the nodes:
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
 | `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
+| `agent22-restart-agent` | `restart-agent` | 7.34.21 |
 
 A role grants nothing until a user is linked to it. The user belongs to the
 node, so the json file of the main agent names it:
@@ -1176,12 +1248,32 @@ node, so the json file of the main agent names it:
                     "roles^agent22-upload-packages^users",
                     "roles^agent22-upgrade-agent^users",
                     "roles^agent22-read-built-packages^users",
-                    "roles^agent22-build-packages^users"
+                    "roles^agent22-build-packages^users",
+                    "roles^agent22-restart-agent^users"
                 ]
             }
         ]
     }
 }
+```
+
+Link a role only when the main agent that runs has it. A seed that names a
+role that the store does not have is an ERROR at every start. To link
+`agent22-restart-agent` on a node with a main agent older than 7.34.21, put
+the role itself in the json file too, as it is in the `main.c`:
+
+```json
+"roles": [
+    {
+        "id": "agent22-restart-agent",
+        "disabled": false,
+        "description": "restart-agent of agent22, nothing else: the main agent restarts with the binary on disk",
+        "realm_id": "*",
+        "parent_role_id": "",
+        "service": "agent22",
+        "permission": "restart-agent"
+    }
+]
 ```
 
 The `main.c` also seeds `agent-restart-agent22` (7.34.19). It is a role of

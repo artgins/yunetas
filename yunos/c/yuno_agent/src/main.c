@@ -101,7 +101,7 @@ PRIVATE char fixed_config[]= "\
  *  The users and roles of this agent are agent22's too: agent22 opens this
  *  store as a read-only replica (`Authz.master` false, `authz_service`
  *  agent) and seeds nothing of its own. So a role for a service of
- *  agent22 is seeded HERE. Five are, each granting one permission of
+ *  agent22 is seeded HERE. Six are, each granting one permission of
  *  agent22 and nothing else, for the account that deploys the nodes:
  *  `agent22-install-package` (install-package, install-stored-package and
  *  install-package-status) and `agent22-upgrade-agent` (7.32.5+),
@@ -114,7 +114,9 @@ PRIVATE char fixed_config[]= "\
  *  build-package-status, 7.32.10+: the deploy center has such a node make
  *  its package at a tag; the tag is the version the node runs after its
  *  next restart, its agents and its web server, so it is as much as
- *  upgrade-agent, and agent22 refuses a tag older than itself). A sixth
+ *  upgrade-agent, and agent22 refuses a tag older than itself), and
+ *  `agent22-restart-agent` (restart-agent, 7.34.21+: this agent restarts
+ *  with the binary on disk, for a node that is up to date). A seventh
  *  role is for a command of THIS agent: `agent-restart-agent22`
  *  (restart-agent22, 7.34.19+: on a node that builds from source the build
  *  puts the new agent22 on disk, agent22's upgrade-agent restarts this
@@ -133,6 +135,7 @@ PRIVATE char fixed_config[]= "\
  *                      "roles^agent22-upgrade-agent^users",
  *                      "roles^agent22-read-built-packages^users",
  *                      "roles^agent22-build-packages^users",
+ *                      "roles^agent22-restart-agent^users",
  *                      "roles^agent-restart-agent22^users"
  *                  ]
  *              }
@@ -277,6 +280,15 @@ PRIVATE char variable_config[]= "\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\
                     'permission': 'build-packages'                  \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent22-restart-agent',                  \n\
+                    'disabled': false,                              \n\
+                    'description': 'restart-agent of agent22, nothing else: the main agent restarts with the binary on disk', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent22',                           \n\
+                    'permission': 'restart-agent'                   \n\
                 },                                                  \n\
                 {                                                   \n\
                     'id': 'agent-restart-agent22',                  \n\

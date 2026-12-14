@@ -161,6 +161,7 @@ rest of Yuneta works.
 | `install-package-status` of `yuneta_agent22` | `sudo -n /usr/libexec/yuneta/install-package journal <lines>` | The answer shows the error of `sudo` in place of the journal. |
 | `upgrade-agent` of `yuneta_agent22` (source nodes only) | `sudo -n systemctl restart yuneta_agent.service` | The new binary is on disk, but the agent does not restart. |
 | `restart-agent22` of `yuneta_agent` | `sudo -n systemctl restart --no-block yuneta_agent22.service` | `agent22` does not restart, and the command answers `restart-failed`. |
+| `restart-agent` of `yuneta_agent22` | `sudo -n systemctl restart --no-block yuneta_agent.service` | The main agent does not restart, and the command answers `restart-failed`. |
 | `restart-yuneta`, and the restart action of `logcenter` | `sudo -n systemctl restart yuneta_agent.service` | The script refuses and says so. |
 | `ylabel`, the label of the box, run by hand | `sudo /usr/libexec/yuneta/yuneta-node-label --title <title> --print` | `sudo` asks for a password or refuses. Root runs `/usr/libexec/yuneta/yuneta-node-label --print`. |
 
