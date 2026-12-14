@@ -2147,7 +2147,10 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
   (`performance/reports/<version>.json`) and a `performance/reports/README.md`
   that lists every report, newest first; attach the `.html` to the GitHub
   release as an asset; and link it from the release body and from the
-  repository `README.md` ("Performance"). GitHub shows an `.html` in the tree
+  repository `README.md` ("Performance"), which shows the LATEST report only:
+  one sentence and its links, replaced by the next one, never a growing list
+  (rule of 2026-12-14; the list is `performance/reports/README.md`). A README
+  is a summary with no padding. GitHub shows an `.html` in the tree
   as source, so every link names both the file and a rendered view of it. **And it is
   part of the documented history**: doc.yuneta.io carries a performance page
   (`docs/doc.yuneta.io/performance.md`, in the toc next to the CHANGELOG) that
