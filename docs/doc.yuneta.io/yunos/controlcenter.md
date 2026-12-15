@@ -1905,7 +1905,6 @@ ycommand ... -c 'run-scenario scenario_id=t1 action=stop'
 # -> ... cannot run 'stop' of 't1': step 0: command: the parameter 'date' is command-yuno's or a yuno's field: it would select the yuno; save the scenario again
 ```
 
-(controlcenter-configuration)=
 (controlcenter-other-clients)=
 ### A client of the scenarios that is not the web console
 
@@ -1952,6 +1951,7 @@ different from a browser:
    session, and each step carries it to the agent's audit (`__username__`). A
    client that acts for several people appears as its own user.
 
+(controlcenter-configuration)=
 ## Configuration
 
 The yuno composes `authz` ([`C_AUTHZ`](#gclass-c-authz)) + `controlcenter` (`C_CONTROLCENTER`,
