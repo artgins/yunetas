@@ -866,6 +866,7 @@ application's gate (one application).
   for that reason: showing a `max_run` stop that waits for its node
   (`stop_waits_node`), and a graphical editor of scenarios that compares a
   scenario with the yunos of its nodes.
+  The workspace itself is removed later (see the next section).
 
 ### Scenarios and the metrics of each test: in the deploy-center (user, 2026-12-15)
 
@@ -875,10 +876,27 @@ deploycenter 0.52.0), and the deploy-center runs them itself through
 `operate-scenarios`: `list-agents` and `command-agent`). So the results and
 the metrics of each test are designed and kept there too: the draft of
 2026-12-15 (one run id, samples recorded while a run goes, a flat summary,
-`metrics_def`, a baseline) went to Yuneta Deploy. The control center keeps
-its scenarios for the web console. Whether they are removed later is open,
-and gui_agent reads them. A need of the deploy-center that the SDK has to
-meet (a figure that no command of the agent gives) comes here.
+`metrics_def`, a baseline) went to Yuneta Deploy. A need of the deploy-center
+that the SDK has to meet (a figure that no command of the agent gives) comes
+here.
+
+- **Remove the scenarios from the control center and from gui_agent**
+  (user, 2026-12-15: "remove them later"). Do it when Yuneta Deploy says
+  that the deploy-center runs its scenarios itself (steps, `max_run`,
+  switches, watch). Until then they stay as they are. What goes:
+    - In the control center: the topics `scenarios` and `scenario_runs`
+      (a new `schema_version`), the commands `scenarios`, `save-scenario`,
+      `delete-scenario`, `run-scenario`, `scenario-runs` and
+      `watch-scenario`, the permissions `read-scenarios`,
+      `write-scenarios`, `run-scenarios` and `scenario-any-agent-url`, the
+      event `EV_SCENARIO_RUN_ENDED`, the test
+      `tests/c/c_controlcenter_scenarios`, and the sections of
+      `controlcenter.md`. Keep `#controlcenter-own-scenarios`, reworded.
+    - In gui_agent: the Scenarios workspace and its locale keys.
+    - What stays: `command-agent`, its relay of `EV_YUNO_STATS`, and
+      `watch-yuno-stats` of the agent. The deploy-center uses them.
+    - The CHANGELOG says it as a removal. A user with a role on those
+      permissions keeps the role, and the role then grants nothing.
 
 ### gui_treedb
 
