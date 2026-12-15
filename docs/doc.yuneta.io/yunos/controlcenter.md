@@ -1345,6 +1345,21 @@ ycommand ... -c 'scenarios scenario_id=t1'
 ycommand ... -c 'delete-scenario scenario_id=t1'      # and its runs
 ```
 
+A scenario with a blank in it (a description, a step with two parameters)
+goes between single quotes in the command line. The parser takes the value up
+to the next single quote, so the JSON must not hold one:
+
+```bash
+ycommand ... -c "save-scenario scenario='{\"id\":\"t1\",\"description\":\"a gate and its store\",\"node\":\"node-a\",\"yunos\":[{\"id\":\"7301\"}]}'"
+```
+
+A long scenario is easier to keep in a file and to send compact:
+
+```bash
+J="$(python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(',',':')))" t1.json)"
+ycommand ... -c "save-scenario scenario='$J'"
+```
+
 **Running an action.** `run-scenario scenario_id=<id> action=<action>` sends
 each step, in order, to the yuno's node as
 
@@ -1891,6 +1906,51 @@ ycommand ... -c 'run-scenario scenario_id=t1 action=stop'
 ```
 
 (controlcenter-configuration)=
+### A client of the scenarios that is not the web console
+
+A program can use the scenarios as the web console does: a yuno that serves
+its own web page, or a script. It talks to the control center through a
+`C_IEVENT_CLI` (or `ycommand`) and sends the same commands. Five things are
+different from a browser:
+
+1. **The end of a run.** The control center publishes `EV_SCENARIO_RUN_ENDED`
+   (public, no data) when any run ends: one asked by a user, or the stop of a
+   `max_run`. A client subscribes to it on the service `controlcenter`,
+   declares the event in its FSM, and reads `scenarios` or `scenario-runs`
+   again when it comes. It does not ask again on a timer.
+
+   ```c
+   gobj_subscribe_event(gobj_iev, EV_SCENARIO_RUN_ENDED,
+       json_pack("{s:s}", "__service__", "controlcenter"), gobj);
+   ```
+
+2. **The readings of a watch.** `watch-scenario` sends `EV_YUNO_STATS` to the
+   client along its channel. The client says that it takes them: it writes
+   `"__relays__": ["EV_YUNO_STATS"]` in the kw of the command and declares
+   `EV_YUNO_STATS` in its FSM. Without the marker the agent refuses the watch.
+   So `ycommand`, which cannot take the event, gets the refusal, and reads
+   `stats-agent` or `stats-yuno` instead. The `data` of each reading is the
+   one of [`watch-yuno-stats`](#yuneta-agent-watch-yuno-stats): its
+   `yuno_id`, its `kind` (`state`, `cpu` or `app`) and its figures.
+
+3. **The watch expires.** The answer of `watch-scenario` gives the `ttl` of
+   the watch (`watch_ttl` of the agent, 60000 ms). The client asks again
+   before it ends, every third of it. A watch not asked again expires.
+
+4. **One watch per requester and node.** The agent keeps one watch for each
+   requester, and the requester is the client's channel on the control center
+   and its connection. A client that shows several scenarios, or several
+   views, over one connection is ONE requester: a second `watch-scenario` on
+   the same node replaces the first one. Such a client keeps one watch per
+   node, with the keys of every yuno it shows on that node (`keys=k1,k2,...`),
+   and hands each reading to the views that show that yuno (by `yuno_id` and
+   service). Two tabs of a browser are two requesters: each one has its own
+   channel.
+
+5. **Who asked.** A run is recorded in `scenario_runs` with the user of the
+   session, and each step carries it to the agent's audit (`__username__`). A
+   client that acts for several people appears as its own user.
+
 ## Configuration
 
 The yuno composes `authz` ([`C_AUTHZ`](#gclass-c-authz)) + `controlcenter` (`C_CONTROLCENTER`,

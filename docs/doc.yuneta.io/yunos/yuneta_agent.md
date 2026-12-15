@@ -1042,6 +1042,7 @@ the user levels of the yuno's root gobj (`C_YUNO`), which has none: nothing
 was traced, only `traced` changed. It also skipped a yuno already traced
 (*"Yuno not found or already tracing"*), and `trace-off-yuno` one not traced.
 
+(yuneta-agent-watch-yuno-stats)=
 ## Stats pushed to a watcher (`watch-yuno-stats`)
 
 Since 7.25.13 a client can ask the agent to SEND it the stats of some yunos
