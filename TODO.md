@@ -881,9 +881,12 @@ that the SDK has to meet (a figure that no command of the agent gives) comes
 here.
 
 - **Remove the scenarios from the control center and from gui_agent**
-  (user, 2026-12-15: "remove them later"). Do it when Yuneta Deploy says
-  that the deploy-center runs its scenarios itself (steps, `max_run`,
-  switches, watch). Until then they stay as they are. What goes:
+  (user, 2026-12-15: "remove them later"). Do it when the live view of a
+  scenario works in the deploy-center (user, 2026-12-15, "when her Live
+  works"): gui_agent's live view goes with them, so there is always one.
+  The deploy-center runs its scenarios itself since deploycenter 0.54.0.
+  Deploy gui_agent first, then a lite release of the control center.
+  Until then they stay as they are. What goes:
     - In the control center: the topics `scenarios` and `scenario_runs`
       (a new `schema_version`), the commands `scenarios`, `save-scenario`,
       `delete-scenario`, `run-scenario`, `scenario-runs` and
@@ -892,7 +895,10 @@ here.
       event `EV_SCENARIO_RUN_ENDED`, the test
       `tests/c/c_controlcenter_scenarios`, and the sections of
       `controlcenter.md`. Keep `#controlcenter-own-scenarios`, reworded.
-    - In gui_agent: the Scenarios workspace and its locale keys.
+    - In gui_agent: the whole Scenarios workspace, its live view
+      included (`c_scenarios.js`, `c_agent_monitor.js`,
+      `c_monitor_link.js`, `monitor_helpers.js`, about 7,500 lines), their
+      tests and their locale keys.
     - What stays: `command-agent`, its relay of `EV_YUNO_STATS`, and
       `watch-yuno-stats` of the agent. The deploy-center uses them.
     - The CHANGELOG says it as a removal. A user with a role on those
