@@ -40,7 +40,7 @@ The function is specifically designed to extract the `__MD_TRQ__` metadata field
 ## [`trq_frame_msgs()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L945)
 
 `trq_frame_msgs()` gives the messages of a frame that a
-[`C_QIOGATE`](#C_QIOGATE) sent (7.34.26+). With `batch_msgs` above 1 the gate
+[`C_QIOGATE`](../gclass/gateway.md) sent (7.34.26+). With `batch_msgs` above 1 the gate
 sends several messages in one frame, `{"__trq_batch__": [msg, ...]}`. A
 consumer reads every frame with this function and handles each message as
 before. A plain frame gives a list of its one message.
