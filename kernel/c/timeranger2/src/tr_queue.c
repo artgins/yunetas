@@ -940,6 +940,53 @@ PUBLIC json_t *trq_answer(
 }
 
 /***************************************************************************
+ *  The messages of a frame (see the header)
+ ***************************************************************************/
+PUBLIC json_t *trq_frame_msgs(json_t *jn_frame)
+{
+    json_t *jn_batch = json_object_get(jn_frame, __TRQ_BATCH__);
+    if(!jn_batch) {
+        json_t *jn_msgs = json_array();
+        json_array_append(jn_msgs, jn_frame);
+        return jn_msgs;
+    }
+    if(!json_is_array(jn_batch)) {
+        return NULL;    // the frame is the peer's: the caller says it
+    }
+    size_t idx; json_t *jn_msg;
+    json_array_foreach(jn_batch, idx, jn_msg) {
+        if(!json_is_object(jn_msg)) {
+            return NULL;    // the frame is the peer's: the caller says it
+        }
+    }
+    return json_incref(jn_batch);
+}
+
+/***************************************************************************
+ *  A new ack of several messages (see the header)
+ ***************************************************************************/
+PUBLIC json_t *trq_answers(void)
+{
+    return json_pack("{s:[]}", __TRQ_ACKS__);
+}
+
+/***************************************************************************
+ *  Add an answer to an ack of several (see the header)
+ ***************************************************************************/
+PUBLIC int trq_answers_add(json_t *jn_answers, json_t *jn_message, int result)
+{
+    json_t *__md__ = json_object_get(jn_message, __MD_TRQ__);
+    json_t *jn_list = json_object_get(jn_answers, __TRQ_ACKS__);
+    if(!json_is_object(__md__) || !json_is_array(jn_list)) {
+        return -1;  // the message is the peer's, or the answers are not trq_answers(): the caller says it
+    }
+    json_t *jn_answer = json_copy(__md__);
+    json_object_set_new(jn_answer, "result", json_integer(result));
+    json_array_append_new(jn_list, jn_answer);
+    return 0;
+}
+
+/***************************************************************************
  *  Do backup
  ***************************************************************************/
 PUBLIC int trq_check_backup(tr_queue_t * trq)

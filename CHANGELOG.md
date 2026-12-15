@@ -1,5 +1,25 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **A `C_QIOGATE` can send several messages in one frame**, and take one
+  ack for several. Each frame and each ack costs a write, a call of the loop
+  to the kernel and the dump and the parse of an envelope: a batch of 100
+  pays them once for 100 messages.
+    - New attributes `batch_msgs` (default `1`: one frame each, as always)
+      and `batch_max_bytes` (default 1 MB), and the stat `batch_frames`.
+    - A batch is `{"__trq_batch__": [msg, ...]}`, each message as a plain
+      frame sends it. An ack of several is `{"__trq_acks__": [...]}`. The
+      ack of one message stays valid.
+    - With `batch_msgs` above 1, a new message goes at the end of the turn
+      of the loop, with the others of that turn.
+    - The peer reads the frames with the new `trq_frame_msgs()` and answers
+      with `trq_answers()` and `trq_answers_add()`.
+    - Raise `batch_msgs` only for a peer that reads batches: update the
+      peer first, then the gate's configuration.
+
 ## v7.34.25 (2026-12-15)
 
 A full release that fixes 7.34.24: the memory of a `C_QIOGATE` for its

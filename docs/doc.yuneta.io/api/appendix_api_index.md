@@ -1859,7 +1859,7 @@ it by hand, run the script.
 
 7. [**`build_msg2db_index_path`**](timeranger2/tr_msg2db.md#build_msg2db_index_path) — `PUBLIC char *build_msg2db_index_path( char *bf, int bfsize, const char *msg2db_name, const char *topic_name, const char *key )`
 
-### `tr_queue.h` — 17 functions
+### `tr_queue.h` — 20 functions
 
 **Source:** `kernel/c/timeranger2/src/tr_queue.h`
 
@@ -1895,7 +1895,13 @@ it by hand, run the script.
 
 16. [**`trq_answer`**](timeranger2/tr_queue.md#trq_answer) — `PUBLIC json_t *trq_answer( json_t *jn_message, int result )`
 
-17. [**`trq_check_backup`**](timeranger2/tr_queue.md#trq_check_backup) — `PUBLIC int trq_check_backup(tr_queue_t * trq)`
+17. [**`trq_frame_msgs`**](timeranger2/tr_queue.md#trq_frame_msgs) — `PUBLIC json_t *trq_frame_msgs( json_t *jn_frame )`
+
+18. [**`trq_answers`**](timeranger2/tr_queue.md#trq_answers) — `PUBLIC json_t *trq_answers(void)`
+
+19. [**`trq_answers_add`**](timeranger2/tr_queue.md#trq_answers_add) — `PUBLIC int trq_answers_add( json_t *jn_answers, json_t *jn_message, int result )`
+
+20. [**`trq_check_backup`**](timeranger2/tr_queue.md#trq_check_backup) — `PUBLIC int trq_check_backup(tr_queue_t * trq)`
 
 ### `tr_treedb.h` — 71 functions
 
@@ -2043,7 +2049,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 181 functions**
+**Total: 184 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2480,7 +2486,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1080 functions** sorted alphabetically with their source header.
+All **1083 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3463,10 +3469,13 @@ All **1080 functions** sorted alphabetically with their source header.
 | [**`trmsg_open_topics`**](timeranger2/tr_msg.md#trmsg_open_topics) | `tr_msg.h` | timeranger2 (Time-Series DB) |
 | [**`trmsg_record_instances`**](timeranger2/tr_msg.md#trmsg_record_instances) | `tr_msg.h` | timeranger2 (Time-Series DB) |
 | [**`trq_answer`**](timeranger2/tr_queue.md#trq_answer) | `tr_queue.h` | timeranger2 (Time-Series DB) |
+| [**`trq_answers`**](timeranger2/tr_queue.md#trq_answers) | `tr_queue.h` | timeranger2 (Time-Series DB) |
+| [**`trq_answers_add`**](timeranger2/tr_queue.md#trq_answers_add) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_append2`**](timeranger2/tr_queue.md#trq_append2) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_check_backup`**](timeranger2/tr_queue.md#trq_check_backup) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_check_pending_rowid`**](timeranger2/tr_queue.md#trq_check_pending_rowid) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_close`**](timeranger2/tr_queue.md#trq_close) | `tr_queue.h` | timeranger2 (Time-Series DB) |
+| [**`trq_frame_msgs`**](timeranger2/tr_queue.md#trq_frame_msgs) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_get_by_rowid`**](timeranger2/tr_queue.md#trq_get_by_rowid) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_get_metadata`**](timeranger2/tr_queue.md#trq_get_metadata) | `tr_queue.h` | timeranger2 (Time-Series DB) |
 | [**`trq_load`**](timeranger2/tr_queue.md#trq_load) | `tr_queue.h` | timeranger2 (Time-Series DB) |

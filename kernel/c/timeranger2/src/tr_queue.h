@@ -21,6 +21,8 @@ extern "C"{
  *              Constants
  ***************************************************************/
 #define __MD_TRQ__ "__md_trq__"
+#define __TRQ_BATCH__ "__trq_batch__"   // a frame of several messages: {"__trq_batch__": [msg, ...]}
+#define __TRQ_ACKS__ "__trq_acks__"     // an ack of several: {"__trq_acks__": [{__md_trq__ of each + result}, ...]}
 
 #define TRQ_MSG_PENDING   0x0001
 
@@ -292,6 +294,31 @@ PUBLIC json_t *trq_get_metadata( // WARNING The return json is not yours!
 */
 PUBLIC json_t *trq_answer(
     json_t *jn_message,  // not owned, Gps message, to get only __MD_TRQ__
+    int result
+);
+
+/**
+    The messages of a frame that a C_QIOGATE sent, YOURS: the list of a batch
+    ({"__trq_batch__": [msg, ...]}, with batch_msgs > 1), or a list of the one
+    message of a plain frame. NULL when a batch is not a list of objects.
+*/
+PUBLIC json_t *trq_frame_msgs(
+    json_t *jn_frame    // not owned
+);
+
+/**
+    A new ack of several messages, YOURS: {"__trq_acks__": []}. Each answer
+    goes in with trq_answers_add(), and the whole is sent back as one frame.
+*/
+PUBLIC json_t *trq_answers(void);
+
+/**
+    Add the answer of `jn_message` (its __md_trq__ and `result`) to
+    `jn_answers` (from trq_answers()). -1 when the message has no metadata.
+*/
+PUBLIC int trq_answers_add(
+    json_t *jn_answers, // not owned
+    json_t *jn_message, // not owned
     int result
 );
 

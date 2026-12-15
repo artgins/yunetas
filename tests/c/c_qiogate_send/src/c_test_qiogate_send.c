@@ -47,6 +47,11 @@
  *            opens, SENDS_PER_TURN (1000, c_qiogate.c) in that call and the
  *            rest on the next turns of the loop, in order, none read from
  *            the disk. Up to 7.34.23 one call sent the whole window.
+ *          - `batch_msgs` 3: seven messages go at the end of the turn as
+ *            two frames {"__trq_batch__": [3 messages]} and one plain frame,
+ *            in order (`batch_frames` 2); one ack of the seven
+ *            ({"__trq_acks__": [...]}, trq_answers()) empties the queue.
+ *            With `batch_max_bytes` 1 each message goes in a plain frame.
  *
  *          No warning nor error is expected.
  *
@@ -86,6 +91,9 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata);
 PRIVATE void start_batch(hgobj gobj, hgobj q);
 PRIVATE void check_batch(hgobj gobj, hgobj q);
 PRIVATE json_int_t frame_rowid(const char *frame);
+PRIVATE void start_batch_frames(hgobj gobj, hgobj q);
+PRIVATE void check_batch_frames(hgobj gobj, hgobj q);
+PRIVATE void check_batch_max_bytes(hgobj gobj, hgobj q);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -116,7 +124,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     json_t *frames;     // the frames the gates sent, as text, in order
-    int phase;          // 0: the gates, 1: the batch sent in turns
+    int phase;          // 0: the gates, 1: the batch sent in turns, 2 and 3: batch frames
     json_int_t batch_disk_reads;    // msgs_read_from_disk before the batch
 } PRIVATE_DATA;
 
@@ -621,6 +629,110 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
 }
 
 /***************************************************************************
+ *  batch_msgs 3, the bottom side open: seven messages, none sent at once
+ ***************************************************************************/
+PRIVATE void start_batch_frames(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    gobj_start_tree(q);
+    gobj_write_integer_attr(q, "max_pending_acks", 100);   // test_gate() left it at 1
+    gobj_write_integer_attr(q, "batch_msgs", 3);
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    json_array_clear(priv->frames);
+    for(int i = 0; i < 7; i++) {
+        gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "in_batch", i), gobj);
+    }
+    check(gobj, "batch_msgs: nothing is sent at once, it goes at the end of the turn", gate,
+        json_array_size(priv->frames) == 0
+    );
+}
+
+/***************************************************************************
+ *  Two batches of three and one plain frame, in order; one ack of them all
+ ***************************************************************************/
+PRIVATE void check_batch_frames(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    check(gobj, "batch_msgs 3: seven messages in three frames", gate,
+        json_array_size(priv->frames) == 3
+    );
+    check(gobj, "batch_msgs 3: two frames of more than one message", gate,
+        gobj_read_integer_attr(q, "batch_frames") == 2
+    );
+
+    json_t *jn_answers = trq_answers();
+    int n = 0;
+    BOOL in_order = TRUE;
+    size_t idx; json_t *jn_text;
+    json_array_foreach(priv->frames, idx, jn_text) {
+        json_t *jn_frame = json_loads(json_string_value(jn_text), 0, NULL);
+        json_t *jn_msgs = trq_frame_msgs(jn_frame);
+        check(gobj, "a frame of the batch is read by trq_frame_msgs()", gate, jn_msgs != NULL);
+        size_t expected = (idx < 2)? 3 : 1;
+        check(gobj, "batch_msgs 3: 3, 3 and 1 messages", gate,
+            json_array_size(jn_msgs) == expected &&
+            ((idx < 2) == (json_object_get(jn_frame, "__trq_batch__") != NULL))
+        );
+        size_t i; json_t *jn_msg;
+        json_array_foreach(jn_msgs, i, jn_msg) {
+            if(json_integer_value(json_object_get(jn_msg, "in_batch")) != n) {
+                in_order = FALSE;
+            }
+            check(gobj, "each message of a batch has its __md_trq__", gate,
+                trq_answers_add(jn_answers, jn_msg, 0) == 0
+            );
+            n++;
+        }
+        JSON_DECREF(jn_msgs)
+        JSON_DECREF(jn_frame)
+    }
+    check(gobj, "batch_msgs 3: the seven, in the order of the queue", gate, in_order && n == 7);
+
+    gbuffer_t *gbuf = json2gbuf(0, jn_answers, JSON_COMPACT);
+    gobj_send_event(q, EV_ON_MESSAGE, json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
+    check(gobj, "one ack of the seven empties the queue", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+
+    /*
+     *  batch_max_bytes 1: a batch ends at each message
+     */
+    gobj_write_integer_attr(q, "batch_max_bytes", 1);
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "in_batch", 7), gobj);
+    gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "in_batch", 8), gobj);
+}
+
+/***************************************************************************
+ *  batch_max_bytes 1: two plain frames
+ ***************************************************************************/
+PRIVATE void check_batch_max_bytes(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    check(gobj, "batch_max_bytes 1: each message in a plain frame", gate,
+        json_array_size(priv->frames) == 2 &&
+        gobj_read_integer_attr(q, "batch_frames") == 2
+    );
+    size_t idx; json_t *jn_text;
+    json_array_foreach(priv->frames, idx, jn_text) {
+        send_ack(gobj, q, json_string_value(jn_text));
+    }
+    check(gobj, "batch_max_bytes 1: the queue is empty", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 0
+    );
+
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    gobj_stop_tree(q);
+}
+
+/***************************************************************************
  *  The rowid of a frame (its __md_trq__), 0 when it has none
  ***************************************************************************/
 PRIVATE json_int_t frame_rowid(const char *frame)
@@ -721,8 +833,17 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         start_batch(gobj, gobj_find_service("output-q", TRUE));
         priv->phase = 1;
         set_timeout(priv->timer, 200);  // the loop sends the rest of the batch meanwhile
-    } else {
+    } else if(priv->phase == 1) {
         check_batch(gobj, gobj_find_service("output-q", TRUE));
+        start_batch_frames(gobj, gobj_find_service("output-qm", TRUE));
+        priv->phase = 2;
+        set_timeout(priv->timer, 200);
+    } else if(priv->phase == 2) {
+        check_batch_frames(gobj, gobj_find_service("output-qm", TRUE));
+        priv->phase = 3;
+        set_timeout(priv->timer, 200);
+    } else {
+        check_batch_max_bytes(gobj, gobj_find_service("output-qm", TRUE));
         set_yuno_must_die();
     }
 

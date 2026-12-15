@@ -286,6 +286,9 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `msgs_in_queue` | `integer` (stats) | Messages in the queue, not acked yet: a gauge, read live. |
 | `pending_acks` | `integer` (stats) | Messages sent and waiting for their ack: a gauge, read live. |
 | `dropped_msgs` | `integer` (stats) | Messages refused because the queue failed to save them, or failed to open, since the yuno started. |
+| `batch_msgs` | `integer` | Messages sent in one frame (default `1`, 7.34.26+): `{"__trq_batch__": [msg, ...]}`, each message as a plain frame sends it, with its `__md_trq__`. `1`: one frame each, as always. Raise it only when the peer reads batches ([`trq_frame_msgs()`](<#trq_frame_msgs>)): a peer that does not takes a batch for one strange message. With more than 1, a new message goes at the end of the turn of the loop, with the others of that turn. Example: `'kw': {'batch_msgs': 100}`. |
+| `batch_max_bytes` | `integer` | The most bytes of the messages of one batch, counted as their size in the queue's store (default `1048576`): a batch ends at `batch_msgs` messages or at this size. A batch of one message goes as a plain frame. Example: `'kw': {'batch_max_bytes': 262144}`. |
+| `batch_frames` | `integer` (stats) | Frames of more than one message sent, since the yuno started. |
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
 | `msgs_cached_bytes` | `integer` (stats) | Their size in the queue's store: a gauge, up to `max_cached_bytes`. |
 | `msgs_read_from_disk` | `integer` (stats) | Messages sent with their json read back from the disk, since the yuno started: a backlog bigger than `max_cached_msgs`, the messages loaded at the start, and the messages sent again after the bottom side closed. |
@@ -452,6 +455,38 @@ messages sent again after the bottom side closed are read back from the disk
 message back and parsed it. A gate near its CPU limit whose window filled
 (the start of 1,000 devices at once) then spent more on each message, and at
 20,000 messages/s it did not catch up while the load went on.
+
+### Batches
+
+With `batch_msgs` above 1 the gate sends several messages in one frame, and
+the peer can ack them in one frame (7.34.26+). The window (`max_pending_acks`)
+counts messages, not frames. Each frame and each ack costs a write, a call of
+the loop to the kernel and the dump and the parse of an envelope, so a batch
+of 100 pays them once for 100 messages.
+
+```json
+{"__trq_batch__": [
+    {"id": "dev-1", "tm": 1700000000, "__md_trq__": {"__msg_rowid__": 7, "__msg_md_rowid__": 7, "__msg_t__": 1796427154}},
+    {"id": "dev-2", "tm": 1700000000, "__md_trq__": {"__msg_rowid__": 8, "__msg_md_rowid__": 8, "__msg_t__": 1796427154}}
+]}
+```
+
+The peer reads every frame with [`trq_frame_msgs()`](<#trq_frame_msgs>) and
+answers with one ack of several ([`trq_answers()`](<#trq_answers>),
+[`trq_answers_add()`](<#trq_answers_add>)), or with an ack of each message as
+before. The gate takes both:
+
+```json
+{"__trq_acks__": [
+    {"__msg_rowid__": 7, "__msg_md_rowid__": 7, "__msg_t__": 1796427154, "result": 0},
+    {"__msg_rowid__": 8, "__msg_md_rowid__": 8, "__msg_t__": 1796427154, "result": 0}
+]}
+```
+
+A message that the peer does not ack is sent again, as always. A peer that
+stops in the middle of a batch gets the whole batch again, so the duplicates
+are still bounded by the window. Raise `batch_msgs` only for a peer that
+reads batches: the peer is updated first, then the gate's configuration.
 
 One call sends at most 1,000 messages from the queue. The rest go on the
 next turns of the loop, so a gate that sends a long backlog (a wide window, a

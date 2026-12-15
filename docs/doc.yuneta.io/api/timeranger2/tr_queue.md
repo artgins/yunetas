@@ -36,8 +36,124 @@ The function is specifically designed to extract the `__MD_TRQ__` metadata field
 
 ---
 
+(trq_frame_msgs)=
+## [`trq_frame_msgs()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L945)
+
+`trq_frame_msgs()` gives the messages of a frame that a
+[`C_QIOGATE`](#C_QIOGATE) sent (7.34.26+). With `batch_msgs` above 1 the gate
+sends several messages in one frame, `{"__trq_batch__": [msg, ...]}`. A
+consumer reads every frame with this function and handles each message as
+before. A plain frame gives a list of its one message.
+
+```C
+json_t *trq_frame_msgs(
+    json_t *jn_frame    // not owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `jn_frame` | `json_t *` | The frame as the consumer parsed it. Not owned. |
+
+**Returns**
+
+A list of the messages, yours to decref. `NULL` when `__trq_batch__` is not
+a list of objects: the frame is the peer's data, so the caller logs it.
+
+**Example**
+
+A consumer that acks each message of a frame in one answer:
+
+```C
+json_t *jn_msgs = trq_frame_msgs(jn_frame);
+if(!jn_msgs) {
+    gobj_log_warning(gobj, 0, "msg", "%s", "a batch that is not a list of messages", NULL);
+    return -1;
+}
+json_t *jn_answers = trq_answers();
+size_t idx; json_t *jn_msg;
+json_array_foreach(jn_msgs, idx, jn_msg) {
+    int result = save_message(gobj, jn_msg);    // the consumer's own work
+    if(result == 0) {
+        trq_answers_add(jn_answers, jn_msg, 0);
+    }   // a message not acked is sent again by the gate
+}
+JSON_DECREF(jn_msgs)
+send_to_gate(gobj, jn_answers);                 // one frame: {"__trq_acks__": [...]}
+```
+
+---
+
+(trq_answers)=
+## [`trq_answers()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L968)
+
+`trq_answers()` creates an ack of several messages, `{"__trq_acks__": []}`
+(7.34.26+). The consumer adds the answer of each message with
+[`trq_answers_add()`](<#trq_answers_add>) and sends the whole back as one
+frame. A `C_QIOGATE` takes it as the ack of each message in it. The ack of
+one message, [`trq_answer()`](<#trq_answer>), stays valid.
+
+```C
+json_t *trq_answers(void);
+```
+
+**Returns**
+
+A new JSON object, yours: `{"__trq_acks__": []}`.
+
+**Example**
+
+```C
+json_t *jn_answers = trq_answers();
+trq_answers_add(jn_answers, jn_msg1, 0);
+trq_answers_add(jn_answers, jn_msg2, 0);
+// {"__trq_acks__": [{"__msg_rowid__": 7, "__msg_md_rowid__": 7, "__msg_t__": 1796427154, "result": 0}, {...}]}
+```
+
+---
+
+(trq_answers_add)=
+## [`trq_answers_add()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L976)
+
+`trq_answers_add()` adds the answer of one message to an ack of several made
+by [`trq_answers()`](<#trq_answers>): its `__md_trq__` and `result` (7.34.26+).
+
+```C
+int trq_answers_add(
+    json_t *jn_answers, // not owned
+    json_t *jn_message, // not owned
+    int result
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `jn_answers` | `json_t *` | The ack of several, from `trq_answers()`. Not owned. |
+| `jn_message` | `json_t *` | A message as the gate sent it, with its `__md_trq__`. Not owned. |
+| `result` | `int` | The result of the message, `0` when it was taken. |
+
+**Returns**
+
+`0` when the answer was added. `-1` when the message has no `__md_trq__`, or
+`jn_answers` was not made by `trq_answers()`: the message is the peer's
+data, so the caller logs it.
+
+**Example**
+
+```C
+if(trq_answers_add(jn_answers, jn_msg, 0) < 0) {
+    gobj_log_warning(gobj, 0, "msg", "%s", "a message of a batch without its __md_trq__", NULL);
+}
+```
+
+---
+
 (trq_check_backup)=
-## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L945)
+## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L992)
 
 `trq_check_backup()` backs the queue's topic up when it has grown to the
 `backup_queue_size` given to [`trq_open()`](<#trq_open>): the topic is moved to
@@ -647,7 +763,7 @@ Returns `0` on success, or a negative value on error.
 ---
 
 (trq_msg_md)=
-## [`trq_msg_md()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.h#L226)
+## [`trq_msg_md()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.h#L228)
 
 Retrieves the metadata record associated with a queue message.
 
