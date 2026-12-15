@@ -494,6 +494,31 @@ stops in the middle of a batch gets the whole batch again, so the duplicates
 are still bounded by the window. Raise `batch_msgs` only for a peer that
 reads batches: the peer is updated first, then the gate's configuration.
 
+#### How big a batch is
+
+`batch_msgs` is a limit, not a size. The gate puts each message that arrives
+in its queue, and sends the queue on the next turn of the loop. So a batch
+holds the messages that arrived in one turn: when the network brings them,
+what one read of the gate's input brought. When the window is
+full, the gate sends only what each ack frees, so a batch then holds what
+one ack freed, and small batches stay small.
+
+For example, a producer has 20 devices and spreads their readings over each
+second: every 100 ms it sends the readings of 2 devices. Its gate has
+`'kw': {'batch_msgs': 100}`. Each read of the gate's input brings 2
+messages, so each frame carries 2 messages, not 100. When the producer sends
+the 20 readings at once every second, each frame carries 20.
+
+So the size of the batches depends on how the producer writes, and a higher
+`batch_msgs` does not change it. To get bigger batches, make the producer
+send many messages in one write. A producer that waits to send in bursts
+adds that wait to the delay of each message.
+
+To see the size, read the stats of the gate: `batch_frames` counts the
+frames of more than one message, so at `0` every frame carried one message.
+The peer knows the size of each frame: it is the length of the list that
+`trq_frame_msgs()` gives.
+
 One call sends at most 1,000 messages from the queue. The rest go on the
 next turns of the loop, so a gate that sends a long backlog (a wide window, a
 bottom side open again) still reads its inputs between two batches. Up to
