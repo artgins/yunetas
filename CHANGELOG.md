@@ -1,5 +1,34 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed
+
+- **A `C_QIOGATE` that falls behind its window catches up again.** A
+  message that the gate does not send at once (the window full, the bottom
+  side closed) keeps its json in memory, and its send from the queue takes
+  it from there. Up to now every send from the queue read the message back
+  from the disk and parsed it. A gate near its CPU limit whose window
+  filled then spent more on each message, and did not catch up while the
+  load went on.
+    - Measured on 2026-12-15 with `gate_central` at 20,000 records/s on a
+      Xeon E5-1620 v2: the start of 1,000 devices filled the window of
+      10,000 of two gates, and their queues grew to 2 million records. With
+      a window of 50,000 the same load stayed in real time.
+    - New attribute `max_cached_msgs` (default `50000`, `0`: none kept),
+      and two stats: `msgs_cached` (a gauge) and `msgs_read_from_disk`.
+    - Only the messages that do not fit, the messages loaded at the start
+      and the messages sent again after the bottom side closed are read
+      from the disk.
+- **A `C_QIOGATE` sends at most 1,000 messages from its queue in one
+  call**, and the rest on the next turns of the loop. Up to now one call
+  sent the whole window, so a gate that sent a long backlog read no input
+  meanwhile.
+- **The page of `C_QIOGATE` says how to size `max_pending_acks`**, and that
+  `0` is no limit: the transmit queue grows in memory, a peer that
+  connects again gets the whole queue at once, and a crash of the peer duplicates all
+  that was in flight.
+
 ## v7.34.23 (2026-12-15)
 
 A lite release of the packages. The unit of the web server gets

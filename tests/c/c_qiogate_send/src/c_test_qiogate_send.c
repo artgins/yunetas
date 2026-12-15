@@ -36,6 +36,16 @@
  *            when it opens.
  *          - `max_pending_acks` 1: of two messages the first is sent, the
  *            second when the ack of the first comes.
+ *          - A message not sent at once (the bottom side closed, the window
+ *            full) is kept in memory (`msgs_cached`) and sent from there,
+ *            with no read of the disk (`msgs_read_from_disk` stays); what
+ *            was sent and is sent again (the bottom side open again) is
+ *            read from the disk. With `max_cached_msgs` 0 it is read from
+ *            the disk, the same bytes.
+ *          - BATCH_MESSAGES queued with the bottom side closed go, when it
+ *            opens, SENDS_PER_TURN (1000, c_qiogate.c) in that call and the
+ *            rest on the next turns of the loop, in order, none read from
+ *            the disk. Up to 7.34.23 one call sent the whole window.
  *
  *          No warning nor error is expected.
  *
@@ -49,7 +59,9 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define N_MESSAGES  4
+#define N_MESSAGES      4
+#define BATCH_MESSAGES  2500
+#define SENDS_PER_TURN  1000    // as c_qiogate.c
 
 /***************************************************************************
  *              Structures
@@ -70,6 +82,9 @@ PRIVATE void check_frame(
 );
 PRIVATE void send_ack(hgobj gobj, hgobj q, const char *frame);
 PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata);
+PRIVATE void start_batch(hgobj gobj, hgobj q);
+PRIVATE void check_batch(hgobj gobj, hgobj q);
+PRIVATE json_int_t frame_rowid(const char *frame);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -100,6 +115,8 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     json_t *frames;     // the frames the gates sent, as text, in order
+    int phase;          // 0: the gates, 1: the batch sent in turns
+    json_int_t batch_disk_reads;    // msgs_read_from_disk before the batch
 } PRIVATE_DATA;
 
 
@@ -352,6 +369,7 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
     const char *gate = gobj_name(q);
     char first[N_MESSAGES + 1][2048];
     json_int_t rowid = 0;
+    json_int_t disk_reads = gobj_read_integer_attr(q, "msgs_read_from_disk");
 
     /*
      *  Each message sent at once, after its append
@@ -424,6 +442,10 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
             gobj_trace_msg(gobj, "from the queue  : %s", frame);
         }
     }
+    check(gobj, "the frames sent again are read from the disk", gate,
+        gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads + N_MESSAGES + 1
+    );
+    disk_reads = gobj_read_integer_attr(q, "msgs_read_from_disk");
 
     /*
      *  All acked but the second and the last of MESSAGES; the gate stopped
@@ -459,6 +481,10 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
     check(gobj, "the second loaded is the last sent", gate,
         strcmp(json_string_value(json_array_get(priv->frames, 1)), first[N_MESSAGES - 1])==0
     );
+    check(gobj, "the messages loaded at the start are read from the disk", gate,
+        gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads + 2
+    );
+    disk_reads = gobj_read_integer_attr(q, "msgs_read_from_disk");
     send_ack(gobj, q, first[1]);
     send_ack(gobj, q, first[N_MESSAGES - 1]);
     check(gobj, "the queue is empty", gate,
@@ -479,8 +505,15 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
         check(gobj, "bottom side closed: the message is queued", gate,
             gobj_read_integer_attr(q, "msgs_in_queue") == 1
         );
+        check(gobj, "bottom side closed: the message is kept in memory", gate,
+            gobj_read_integer_attr(q, "msgs_cached") == 1
+        );
         gobj_send_event(q, EV_ON_OPEN, 0, gobj);
         check(gobj, "sent when the bottom side opens", gate, json_array_size(priv->frames) == 1);
+        check(gobj, "sent from the memory, not read from the disk", gate,
+            gobj_read_integer_attr(q, "msgs_cached") == 0 &&
+            gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads
+        );
         const char *frame = json_string_value(json_array_get(priv->frames, 0));
         check_frame(gobj, gate, frame, jn_expected, ++rowid);
         send_ack(gobj, q, frame);
@@ -499,12 +532,19 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
         check(gobj, "max_pending_acks: only the first is sent", gate,
             json_array_size(priv->frames) == 1
         );
+        check(gobj, "max_pending_acks: the second is kept in memory", gate,
+            gobj_read_integer_attr(q, "msgs_cached") == 1
+        );
         check_frame(gobj, gate,
             json_string_value(json_array_get(priv->frames, 0)), jn_expected, ++rowid
         );
         send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 0)));
         check(gobj, "max_pending_acks: the second is sent after the ack", gate,
             json_array_size(priv->frames) == 2
+        );
+        check(gobj, "max_pending_acks: the second is sent from the memory", gate,
+            gobj_read_integer_attr(q, "msgs_cached") == 0 &&
+            gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads
         );
         kw_msg = build_message(0);
         check_frame(gobj, gate,
@@ -515,7 +555,114 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
         JSON_DECREF(kw_msg)
         send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 1)));
     }
+    /*
+     *  max_cached_msgs 0: nothing is kept, the second is read from the disk
+     */
+    json_array_clear(priv->frames);
+    gobj_write_integer_attr(q, "max_cached_msgs", 0);
+    {
+        gobj_send_event(q, EV_SEND_MESSAGE, build_message(3), gobj);
+        gobj_send_event(q, EV_SEND_MESSAGE, build_message(0), gobj);
+        check(gobj, "max_cached_msgs 0: nothing is kept in memory", gate,
+            json_array_size(priv->frames) == 1 &&
+            gobj_read_integer_attr(q, "msgs_cached") == 0
+        );
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 0)));
+        check(gobj, "max_cached_msgs 0: the second is read from the disk", gate,
+            json_array_size(priv->frames) == 2 &&
+            gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads + 1
+        );
+        json_t *kw_msg = build_message(0);
+        check_frame(gobj, gate,
+            json_string_value(json_array_get(priv->frames, 1)),
+            expected_content(kw_msg, with_metadata),
+            rowid + 2
+        );
+        rowid += 2;
+        JSON_DECREF(kw_msg)
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 1)));
+    }
+    gobj_write_integer_attr(q, "max_cached_msgs", 50000);
+
     check(gobj, "the queue is empty at the end", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    gobj_stop_tree(q);
+}
+
+/***************************************************************************
+ *  The rowid of a frame (its __md_trq__), 0 when it has none
+ ***************************************************************************/
+PRIVATE json_int_t frame_rowid(const char *frame)
+{
+    json_t *jn_frame = json_loads(frame? frame : "", JSON_ALLOW_NUL, NULL);
+    json_int_t rowid = json_integer_value(
+        json_object_get(json_object_get(jn_frame, "__md_trq__"), "__msg_rowid__")
+    );
+    JSON_DECREF(jn_frame)
+    return rowid;
+}
+
+/***************************************************************************
+ *  BATCH_MESSAGES queued with the bottom side closed, a window wide enough:
+ *  when it opens, SENDS_PER_TURN go in this call, the rest on the next
+ *  turns of the loop (check_batch())
+ ***************************************************************************/
+PRIVATE void start_batch(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    gobj_start_tree(q);
+    gobj_write_integer_attr(q, "max_pending_acks", BATCH_MESSAGES * 2);
+    json_array_clear(priv->frames);
+    for(int i = 0; i < BATCH_MESSAGES; i++) {
+        gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "batch", i), gobj);
+    }
+    check(gobj, "batch: all queued and kept in memory", gate,
+        gobj_read_integer_attr(q, "msgs_in_queue") == BATCH_MESSAGES &&
+        gobj_read_integer_attr(q, "msgs_cached") == BATCH_MESSAGES
+    );
+    priv->batch_disk_reads = gobj_read_integer_attr(q, "msgs_read_from_disk");
+
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "batch: the open sends SENDS_PER_TURN, no more", gate,
+        json_array_size(priv->frames) == SENDS_PER_TURN
+    );
+}
+
+/***************************************************************************
+ *  The batch, after some turns of the loop: all sent, in order, from memory
+ ***************************************************************************/
+PRIVATE void check_batch(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    check(gobj, "batch: the rest is sent on the next turns", gate,
+        json_array_size(priv->frames) == BATCH_MESSAGES
+    );
+    json_int_t first = frame_rowid(json_string_value(json_array_get(priv->frames, 0)));
+    BOOL in_order = first > 0;
+    size_t idx; json_t *jn_frame;
+    json_array_foreach(priv->frames, idx, jn_frame) {
+        if(frame_rowid(json_string_value(jn_frame)) != first + (json_int_t)idx) {
+            in_order = FALSE;
+        }
+    }
+    check(gobj, "batch: in the order of the queue", gate, in_order);
+    check(gobj, "batch: none read from the disk", gate,
+        gobj_read_integer_attr(q, "msgs_read_from_disk") == priv->batch_disk_reads &&
+        gobj_read_integer_attr(q, "msgs_cached") == 0
+    );
+
+    json_array_foreach(priv->frames, idx, jn_frame) {
+        send_ack(gobj, q, json_string_value(jn_frame));
+    }
+    check(gobj, "batch: the queue is empty", gate,
         gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
         gobj_read_integer_attr(q, "pending_acks") == 0
     );
@@ -539,10 +686,18 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    test_gate(gobj, gobj_find_service("output-q", TRUE), FALSE);
-    test_gate(gobj, gobj_find_service("output-qm", TRUE), TRUE);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    set_yuno_must_die();
+    if(priv->phase == 0) {
+        test_gate(gobj, gobj_find_service("output-q", TRUE), FALSE);
+        test_gate(gobj, gobj_find_service("output-qm", TRUE), TRUE);
+        start_batch(gobj, gobj_find_service("output-q", TRUE));
+        priv->phase = 1;
+        set_timeout(priv->timer, 200);  // the loop sends the rest of the batch meanwhile
+    } else {
+        check_batch(gobj, gobj_find_service("output-q", TRUE));
+        set_yuno_must_die();
+    }
 
     KW_DECREF(kw)
     return 0;
