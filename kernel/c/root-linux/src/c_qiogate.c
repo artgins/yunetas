@@ -155,6 +155,7 @@ SDATA (DTP_INTEGER,     "exitOnError",      SDF_RD,             "-1",       "Wha
 SDATA (DTP_STRING,      "alert_message",    SDF_WR|SDF_PERSIST, "ALERT Queuing", "Alert message"),
 SDATA (DTP_INTEGER,     "max_pending_acks", SDF_WR|SDF_PERSIST, "10000",    "Maximum messages pending of ack"),
 SDATA (DTP_INTEGER,     "max_cached_msgs",  SDF_WR|SDF_PERSIST, "50000",    "Messages queued and not sent yet whose json is kept in memory, to send them without reading them back from the disk (a backlog: a full window, a closed bottom side). 0: none kept, each one is read back"),
+SDATA (DTP_INTEGER,     "max_cached_bytes", SDF_WR|SDF_PERSIST, "67108864", "The most bytes of those messages kept in memory, counted as their size in the queue's store (the json in memory takes more). A message that does not fit is read back from the disk at its send. 0: none kept"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_WR|SDF_PERSIST, "1000000",  "Do backup at this size"),
 SDATA (DTP_INTEGER,     "alert_queue_size", SDF_WR|SDF_PERSIST, "2000",     "Alert (ERROR and email) at each step of this size the queue climbs; again only after it went half a step below. 0: no alert"),
 SDATA (DTP_INTEGER,     "timeout_ack",      SDF_WR|SDF_PERSIST, "60",       "Timeout ack in seconds"),
@@ -169,6 +170,7 @@ SDATA (DTP_INTEGER,     "msgs_in_queue",    SDF_RD|SDF_STATS,   "0",        "Mes
 SDATA (DTP_INTEGER,     "pending_acks",     SDF_RD|SDF_STATS,   "0",        "Messages sent and waiting for their ack (a gauge)"),
 SDATA (DTP_INTEGER,     "dropped_msgs",     SDF_RD|SDF_STATS,   "0",        "Messages refused because the queue could not save them (a full disk), or could not be opened (queue_ready false), since the yuno started"),
 SDATA (DTP_INTEGER,     "msgs_cached",      SDF_RD|SDF_STATS,   "0",        "Messages not sent yet whose json is kept in memory (a gauge, up to max_cached_msgs)"),
+SDATA (DTP_INTEGER,     "msgs_cached_bytes",SDF_RD|SDF_STATS,   "0",        "Their size in the queue's store (a gauge, up to max_cached_bytes)"),
 SDATA (DTP_INTEGER,     "msgs_read_from_disk",SDF_RD|SDF_STATS, "0",        "Messages sent with their json read back from the queue's disk, since the yuno started: a backlog bigger than max_cached_msgs, or a send again after the bottom side closed"),
 SDATA (DTP_BOOLEAN,     "queue_ready",      SDF_RD|SDF_STATS,   0,          "The persistent queue is open. False while stopped, and when it could not be opened at the start with exitOnError 0: the gate refuses messages (dropped_msgs), says it with ONE ERROR, and tries to open it again (from 1 s up to each 60 s); the yuno goes on"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,          "user data"),
@@ -216,7 +218,9 @@ typedef struct _PRIVATE_DATA {
     uint32_t pending_acks;
     uint32_t max_pending_acks;
     uint32_t max_cached_msgs;
+    json_int_t max_cached_bytes;
     json_t *unsent_msgs;            // {rowid: json}: queued, not sent yet, kept in memory
+    json_int_t unsent_bytes;        // their size in the store
     json_int_t msgs_read_from_disk;
     BOOL send_from_queue_posted;    // EV_SEND_FROM_QUEUE waits in the loop
 
@@ -281,6 +285,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(alert_queue_size,          gobj_read_integer_attr)
     SET_PRIV(max_pending_acks,          gobj_read_integer_attr)
     SET_PRIV(max_cached_msgs,           gobj_read_integer_attr)
+    SET_PRIV(max_cached_bytes,          gobj_read_integer_attr)
     SET_PRIV(disable_alert,             gobj_read_bool_attr)
     SET_PRIV(min_free_disk_percentage,  gobj_read_integer_attr)
 
@@ -304,6 +309,12 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(max_cached_msgs,       gobj_read_integer_attr)
         if(priv->max_cached_msgs == 0) {
             json_object_clear(priv->unsent_msgs);   // none kept: they are read from the disk
+            priv->unsent_bytes = 0;
+        }
+    ELIF_EQ_SET_PRIV(max_cached_bytes,      gobj_read_integer_attr)
+        if(priv->max_cached_bytes <= 0) {
+            json_object_clear(priv->unsent_msgs);   // none kept: they are read from the disk
+            priv->unsent_bytes = 0;
         }
     ELIF_EQ_SET_PRIV(disable_alert,         gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(min_free_disk_percentage, gobj_read_integer_attr)
@@ -401,6 +412,9 @@ PRIVATE SData_Value_t mt_reading(hgobj gobj, const char *name)
     } else if(strcmp(name, "msgs_cached")==0) {
         v.found = 1;
         v.v.i = (json_int_t)json_object_size(priv->unsent_msgs);
+    } else if(strcmp(name, "msgs_cached_bytes")==0) {
+        v.found = 1;
+        v.v.i = priv->unsent_bytes;
     } else if(strcmp(name, "msgs_read_from_disk")==0) {
         v.found = 1;
         v.v.i = priv->msgs_read_from_disk;
@@ -435,6 +449,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
     json_object_set_new(jn_data, "msgs_cached",
         json_integer((json_int_t)json_object_size(priv->unsent_msgs))
     );
+    json_object_set_new(jn_data, "msgs_cached_bytes", json_integer(priv->unsent_bytes));
     json_object_set_new(jn_data, "msgs_read_from_disk", json_integer(priv->msgs_read_from_disk));
 
     KW_DECREF(kw)
@@ -777,6 +792,7 @@ PRIVATE int close_queue(hgobj gobj)
 
     EXEC_AND_RESET(trq_close, priv->trq_msgs);
     json_object_clear(priv->unsent_msgs);   // their q_msg_t are gone with the queue
+    priv->unsent_bytes = 0;
 
     /*----------------------------------*
      *      Close Timeranger queues
@@ -1204,8 +1220,10 @@ PRIVATE int reset_soft_queue(hgobj gobj)
 /***************************************************************************
  *  A message queued and not sent at once (the window full, the messages
  *  before it not sent, the bottom side closed): its json, as the queue saved
- *  it, is kept in memory for its send from the queue, up to max_cached_msgs.
- *  Over that it is read back from the disk when its turn comes. Up to
+ *  it, is kept in memory for its send from the queue, up to max_cached_msgs
+ *  messages and max_cached_bytes (their size in the store: a message of a
+ *  whole controller can be tens of KB). Over that it is read back from the
+ *  disk when its turn comes. Up to
  *  7.34.23 every send from the queue read it back and parsed it: a gate
  *  that fell behind its window spent more on each message, and at a high
  *  rate it did not catch up while the load went on.
@@ -1214,13 +1232,17 @@ PRIVATE void keep_unsent_msg(hgobj gobj, q_msg_t *msg, json_t *jn_queued)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(!jn_queued || json_object_size(priv->unsent_msgs) >= priv->max_cached_msgs) {
+    json_int_t size = (json_int_t)trq_msg_md(msg)->__size__;
+    if(!jn_queued || json_object_size(priv->unsent_msgs) >= priv->max_cached_msgs ||
+            priv->unsent_bytes + size > priv->max_cached_bytes) {
         return; // none to keep, or no room: read from the disk at its send
     }
 
     char key[32];
     snprintf(key, sizeof(key), "%"PRIu64, (uint64_t)trq_msg_rowid(msg));
-    if(json_object_set(priv->unsent_msgs, key, jn_queued) < 0) {
+    if(json_object_set(priv->unsent_msgs, key, jn_queued) == 0) {
+        priv->unsent_bytes += size;
+    } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -1251,6 +1273,7 @@ PRIVATE json_t *take_unsent_msg(hgobj gobj, q_msg_t *msg)
     }
     json_incref(jn_msg);
     json_object_del(priv->unsent_msgs, key);
+    priv->unsent_bytes -= (json_int_t)trq_msg_md(msg)->__size__;
     return jn_msg;
 }
 

@@ -276,6 +276,7 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `topic_name` | `string` | Queue topic name. |
 | `max_pending_acks` | `integer` | The window: the most messages sent and not acked yet (default `10000`). A message that does not fit waits in the queue, and an ack sends the next one. Make it cover what arrives while an ack returns, with room for peaks: a gate that takes 6,700 messages/s, with acks that take up to 1 s under load and peaks of 25,000 in flight, needs `50000`. `0` is NO limit, not "none": every message goes to the bottom side as it arrives, a slow peer makes the transmit queue of `C_TCP` grow in memory without a bound, a peer that connects again gets the whole queue at once, and a crash of the peer duplicates all that was in flight. Example: `'kw': {'max_pending_acks': 50000}`. |
 | `max_cached_msgs` | `integer` | Messages queued and not sent yet whose json is kept in memory (default `50000`, 7.34.24+). A message that is not sent at once (the window full, the bottom side closed) is sent from memory when its turn comes. Over this number it is read back from the disk and parsed. `0`: none is kept. Example: `'kw': {'max_cached_msgs': 100000}`. |
+| `max_cached_bytes` | `integer` | The most bytes of those messages kept in memory, counted as their size in the queue's store (default `67108864`, 64 MB, 7.34.25+). The json in memory takes more than its text. A message that does not fit is read back from the disk at its send. Both limits apply: a gate of messages of tens of KB (a whole controller in one message) is held by this one. `0`: none is kept. Example: `'kw': {'max_cached_bytes': 268435456}`. |
 | `timeout_ack` | `integer` | Ack timeout in seconds. |
 | `timeout_poll` | `integer` | Poll of the queue, in milliseconds (default `1000`): it resends what waits for its ack and checks the backup. `0` or less is raised to 1000 ms with a WARNING, at start and when code writes it later (*"timeout_poll 0 or less never polls, the floor is used"*): up to 7.26.9 such a gate never resent anything. Example: `'kw': {'timeout_poll': 2000}`. |
 | `backup_queue_size` | `integer` | Backup retention size. |
@@ -286,6 +287,7 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `pending_acks` | `integer` (stats) | Messages sent and waiting for their ack: a gauge, read live. |
 | `dropped_msgs` | `integer` (stats) | Messages refused because the queue failed to save them, or failed to open, since the yuno started. |
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
+| `msgs_cached_bytes` | `integer` (stats) | Their size in the queue's store: a gauge, up to `max_cached_bytes`. |
 | `msgs_read_from_disk` | `integer` (stats) | Messages sent with their json read back from the disk, since the yuno started: a backlog bigger than `max_cached_msgs`, the messages loaded at the start, and the messages sent again after the bottom side closed. |
 | `exitOnError` | `integer` | What a queue that cannot be opened at the start does to the yuno (default `-1`). Not `0`: one ERROR, *"Queue cannot be opened: exiting"*, and the yuno exits with this code (`-1`: its watcher launches it again). `0`: the gate degrades and the yuno goes on (see *A queue that cannot be opened*). Example: `'kw': {'exitOnError': 0}`. |
 | `queue_ready` | `bool` (stats) | The queue is open. False while stopped, and when it failed to open at the start with `exitOnError` `0` (see *A queue that cannot be opened*). |
@@ -442,7 +444,8 @@ append sends the json it has just saved. Up to 7.33.0 that send read the
 record back and parsed it too.
 
 A message that is not sent at once keeps its json in memory (7.34.24+, up
-to `max_cached_msgs`), and its send from the queue takes it from there. Only
+to `max_cached_msgs` and, 7.34.25+, `max_cached_bytes`), and its send from
+the queue takes it from there. Only
 the messages that did not fit, the messages loaded at the start and the
 messages sent again after the bottom side closed are read back from the disk
 (`msgs_read_from_disk`). Up to 7.34.23 every send from the queue read its

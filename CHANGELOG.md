@@ -1,5 +1,18 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **The memory of a `C_QIOGATE` for its unsent messages has a limit in
+  bytes too**: `max_cached_bytes` (default 64 MB), counted as their size in
+  the queue's store, and the stat `msgs_cached_bytes`. 7.34.24 limited only
+  the number of messages (`max_cached_msgs`, 50,000). That is some 30 MB of
+  frames of a device, and several GB of messages of a whole controller
+  (tens of KB each, as `gate_mqtt` of yunovatios queues them). Both limits
+  apply. Found while reading a ramp of messages of a whole controller on
+  central, 2026-12-15, before any node ran 7.34.24.
+
 ## v7.34.24 (2026-12-15)
 
 A full release. A `C_QIOGATE` that falls behind its window catches up

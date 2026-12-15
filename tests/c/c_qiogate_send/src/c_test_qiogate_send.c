@@ -41,7 +41,8 @@
  *            with no read of the disk (`msgs_read_from_disk` stays); what
  *            was sent and is sent again (the bottom side open again) is
  *            read from the disk. With `max_cached_msgs` 0 it is read from
- *            the disk, the same bytes.
+ *            the disk, the same bytes, and so with `max_cached_bytes` 1
+ *            (no message fits); `msgs_cached_bytes` counts what is kept.
  *          - BATCH_MESSAGES queued with the bottom side closed go, when it
  *            opens, SENDS_PER_TURN (1000, c_qiogate.c) in that call and the
  *            rest on the next turns of the loop, in order, none read from
@@ -506,12 +507,14 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
             gobj_read_integer_attr(q, "msgs_in_queue") == 1
         );
         check(gobj, "bottom side closed: the message is kept in memory", gate,
-            gobj_read_integer_attr(q, "msgs_cached") == 1
+            gobj_read_integer_attr(q, "msgs_cached") == 1 &&
+            gobj_read_integer_attr(q, "msgs_cached_bytes") > 0
         );
         gobj_send_event(q, EV_ON_OPEN, 0, gobj);
         check(gobj, "sent when the bottom side opens", gate, json_array_size(priv->frames) == 1);
         check(gobj, "sent from the memory, not read from the disk", gate,
             gobj_read_integer_attr(q, "msgs_cached") == 0 &&
+            gobj_read_integer_attr(q, "msgs_cached_bytes") == 0 &&
             gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads
         );
         const char *frame = json_string_value(json_array_get(priv->frames, 0));
@@ -583,6 +586,30 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
         send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 1)));
     }
     gobj_write_integer_attr(q, "max_cached_msgs", 50000);
+
+    /*
+     *  max_cached_bytes 1: no message fits, the second is read from the disk
+     */
+    json_array_clear(priv->frames);
+    gobj_write_integer_attr(q, "max_cached_bytes", 1);
+    disk_reads = gobj_read_integer_attr(q, "msgs_read_from_disk");
+    {
+        gobj_send_event(q, EV_SEND_MESSAGE, build_message(3), gobj);
+        gobj_send_event(q, EV_SEND_MESSAGE, build_message(0), gobj);
+        check(gobj, "max_cached_bytes 1: nothing is kept in memory", gate,
+            json_array_size(priv->frames) == 1 &&
+            gobj_read_integer_attr(q, "msgs_cached") == 0 &&
+            gobj_read_integer_attr(q, "msgs_cached_bytes") == 0
+        );
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 0)));
+        check(gobj, "max_cached_bytes 1: the second is read from the disk", gate,
+            json_array_size(priv->frames) == 2 &&
+            gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads + 1
+        );
+        rowid += 2;
+        send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 1)));
+    }
+    gobj_write_integer_attr(q, "max_cached_bytes", 67108864);
 
     check(gobj, "the queue is empty at the end", gate,
         gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
