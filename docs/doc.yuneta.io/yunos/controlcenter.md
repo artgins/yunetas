@@ -1906,6 +1906,7 @@ ycommand ... -c 'run-scenario scenario_id=t1 action=stop'
 ```
 
 (controlcenter-configuration)=
+(controlcenter-other-clients)=
 ### A client of the scenarios that is not the web console
 
 A program can use the scenarios as the web console does: a yuno that serves
