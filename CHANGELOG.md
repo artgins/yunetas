@@ -1,6 +1,16 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.24 (2026-12-15)
+
+A full release. A `C_QIOGATE` that falls behind its window catches up
+again: the messages it does not send at once keep their json in memory, and
+it sends from its queue in turns of 1,000. On the dev machine the whole
+suite passed, 544 of 544 (`ulimit -Sn 1024`). The `.c` change is
+`C_QIOGATE` alone, so the A/B measured only `perf_qiogate`, 8 alternated
+rounds against 7.34.15, the last studied release. Both figures stayed in
+their noise: the ack of each message 14.56 to 14.42 us, the ack in batches
+13.67 to 13.65 us. No other measured figure runs the change, so there is no
+full study and no new report.
 
 ### Changed
 
