@@ -2032,6 +2032,34 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
    [](#controlcenter-answered-by)). In a serial action the program waits for
    the answer of the node before it sends the next step.
 
+   A `command-yuno` reaches only a yuno that is enabled and running. To a
+   yuno that is stopped or disabled, the agent answers `Yuno not found`. If
+   the yunos of a scenario stay stopped between two runs, the program starts
+   them with commands of the agent before the first `command-yuno`, and
+   stops them at the end. A yuno that others read from goes first: here the
+   store `5120`, then its gate `2120`:
+
+   ```bash
+   # start: enable, run without play, then play
+   command-agent agent_id=node-a cmd2agent="enable-yuno id=5120"
+   command-agent agent_id=node-a cmd2agent="enable-yuno id=2120"
+   command-agent agent_id=node-a cmd2agent="run-yuno id=5120 play=0"
+   command-agent agent_id=node-a cmd2agent="play-yuno id=5120"
+   command-agent agent_id=node-a cmd2agent="run-yuno id=2120 play=0"
+   command-agent agent_id=node-a cmd2agent="play-yuno id=2120"
+
+   # stop: the gate first, then the store
+   command-agent agent_id=node-a cmd2agent="kill-yuno id=2120"
+   command-agent agent_id=node-a cmd2agent="disable-yuno id=2120"
+   command-agent agent_id=node-a cmd2agent="kill-yuno id=5120"
+   command-agent agent_id=node-a cmd2agent="disable-yuno id=5120"
+   ```
+
+   Name the yuno in every one of these commands. A `run-yuno` with no `id`
+   starts every enabled yuno of the node. Before the program sends its first
+   `command-yuno` to a yuno, it waits until the `state` reading of its watch
+   (item 2) says `yuno_running` and `yuno_playing`.
+
 2. **A watch is a command of the agent too.** The program asks the agent for
    `watch-yuno-stats` with `command-agent`, and writes
    `"__relays__": ["EV_YUNO_STATS"]` in the kw:
