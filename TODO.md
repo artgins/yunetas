@@ -863,6 +863,15 @@ application's gate (one application).
 - **Show a `max_run` stop that waits for its node** (`stop_waits_node` of
   the controlcenter's `scenarios`, after 7.29.1). While it waits, `stop_at`
   stays at its due time, in the past; the scenario view shows neither.
+- **A graphical editor of scenarios** (asked by the user on 2026-12-15, for
+  later). Today a scenario is edited as JSON text, and its keys (`yunos`,
+  `links`, `actions`, `switch`, `queue_service`, `rate`, `view`) have to be
+  remembered. The editor works on the graph of the live view: it adds and
+  removes yunos (a card has no delete control today) and links, and edits
+  the switch and the actions of a yuno. It compares the scenario with the
+  yunos that run on its nodes (`list-yunos` of each agent): a yuno of the
+  scenario that its node does not have, and a yuno of the node that the
+  scenario leaves out.
 
 ### gui_treedb
 
