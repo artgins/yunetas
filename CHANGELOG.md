@@ -1,6 +1,11 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.23 (2026-12-15)
+
+A lite release of the packages. The unit of the web server gets
+`OOMPolicy=continue`, as the units of the agents got in 7.34.22. No `.c`
+file changed, so no test runs it and there is no performance study. A node
+that installs this package gets the three units changed.
 
 ### Changed
 
