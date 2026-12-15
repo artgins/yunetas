@@ -1,5 +1,24 @@
 # **Changelog**
 
+## v7.34.30 (2026-12-16)
+
+A lite release: only the agent changes. It replaces 7.34.29: install
+7.34.30 on the nodes, not 7.34.29. The tests of the agent passed on the dev
+machine (`test_c_agent_scenario_commands`, `helpers/test_store_path` and the
+other agent tests). No measured figure runs the change, so there is no study.
+
+### Fixed
+
+- **`delete-store` takes the owner of a path only at its place**
+  (`yuneta_agent`). In 7.34.29 a realm id or a `<role>^<name>` anywhere in
+  the path made a yuno its owner, so a directory named after a realm inside
+  another tree (`certs/<owner>/<realm_id>`) was deletable. Now a realm owns
+  `<service>/<owner>/<realm_id>/...` only, with its id as the third segment
+  and its owner as the second one, and a `<role>^<name>` counts only below
+  the first segment. The directories of the agents and the node (`agent`,
+  `certs`, `packages`, `backups`) are refused with the reason `reserved`.
+  Found by an automated review of the commit, before any node took 7.34.29.
+
 ## v7.34.29 (2026-12-16)
 
 A lite release: only the agent (`yuneta_agent`) and the tool `tr2check`
