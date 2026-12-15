@@ -1,6 +1,13 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.25 (2026-12-15)
+
+A full release that fixes 7.34.24: the memory of a `C_QIOGATE` for its
+unsent messages has a limit in bytes too. On the dev machine the whole suite
+passed, 544 of 544 (`ulimit -Sn 1024`). The A/B measured `perf_qiogate`, 8
+alternated rounds against 7.34.15: both figures stayed in their noise (the
+ack of each message 14.76 to 14.64 us, the ack in batches 13.73 to 13.83
+us). No full study and no new report.
 
 ### Fixed
 
