@@ -495,6 +495,8 @@ def main():
             continue
         if line.startswith("SH "):
             import subprocess
+            # The child writes to our stdout file: what we buffered goes first
+            sys.stdout.flush()
             rc = subprocess.call(["sh", "-c", line[3:]])
             print("SH %r: exit %d" % (line[3:], rc))
             continue
