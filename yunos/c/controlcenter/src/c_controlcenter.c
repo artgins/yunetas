@@ -573,6 +573,7 @@ PRIVATE BOOL steps_reach_a_node(hgobj gobj, json_t *steps);
 PRIVATE BOOL stop_reaches_a_node(hgobj gobj, const char *scenario_id);
 PRIVATE BOOL scenario_is_running(hgobj gobj, const char *scenario_id);
 PRIVATE void add_stop_at(hgobj gobj, json_t *scenario);
+PRIVATE void add_state(hgobj gobj, json_t *scenario);
 PRIVATE void arm_stop_timer(hgobj gobj);
 PRIVATE int stop_due_scenario(hgobj gobj);
 GOBJ_DECLARE_EVENT(EV_SCENARIO_RUN_ENDED);      // defined with the gclass, below
@@ -3750,6 +3751,7 @@ PRIVATE json_t *cmd_scenarios(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     size_t i_sc; json_t *jn_sc;
     json_array_foreach(jn_data, i_sc, jn_sc) {
         add_stop_at(gobj, jn_sc);
+        add_state(gobj, jn_sc);
     }
 
     if(whole_list) {
@@ -4020,6 +4022,7 @@ PRIVATE json_t *cmd_save_scenario(hgobj gobj, const char *cmd, json_t *kw, hgobj
     schedule_from_runs(gobj, scenario_id, TRUE);
     arm_stop_timer(gobj);
     add_stop_at(gobj, node);
+    add_state(gobj, node);
 
     json_t *jn_data = json_array();
     json_array_append_new(jn_data, node);
@@ -9449,6 +9452,23 @@ PRIVATE BOOL scenario_is_running(hgobj gobj, const char *scenario_id)
     char action[NAME_MAX];
     last_state_action(gobj, scenario_id, action, sizeof(action));
     return strcmp(action, "start")==0 || strcmp(action, "resume")==0;
+}
+
+/*  `state` of a scenario answered: what its last run that changed its
+ *  state left it in -- "running" (a start or a resume), "paused" (a pause)
+ *  or "stopped" (a stop, or none). A run going now is `run_in_flight`, and
+ *  a max_run stop not tried again `stop_given_up` (add_stop_at()).  */
+PRIVATE void add_state(hgobj gobj, json_t *scenario)
+{
+    char action[NAME_MAX];
+    last_state_action(gobj, kw_get_str(gobj, scenario, "id", "", 0), action, sizeof(action));
+    const char *state = "stopped";
+    if(strcmp(action, "start")==0 || strcmp(action, "resume")==0) {
+        state = "running";
+    } else if(strcmp(action, "pause")==0) {
+        state = "paused";
+    }
+    json_object_set_new(scenario, "state", json_string(state));
 }
 
 /*  `stop_at` of a scenario answered: when its max_run stops it; or

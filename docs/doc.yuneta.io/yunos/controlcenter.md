@@ -1824,7 +1824,18 @@ answers it as `stop_at` (epoch seconds, `stop_waits_node: true` while it
 waits for a node), and the run in flight of
 the scenario, if any, as `run_in_flight` (`id`, `action`, `username`,
 `started_at`, 7.28.4+), so a console can say that a start is still going and
-not offer another. Every run that ends
+not offer another. Since 7.34.28 it also answers the `state` of each scenario:
+what its last run that changed its state left it in. `running` is a start or a
+resume, `paused` a pause, and `stopped` a stop or no such run. A list can show
+whether each scenario runs without reading the runs of each one:
+
+```bash
+ycommand ... -c 'scenarios'
+# -> ... "id": "t1", "state": "running", "stop_at": 1797360000, ...
+```
+
+A run that did some of its steps only still changes the state: a pause that
+did two steps of three leaves the scenario `paused`. Every run that ends
 publishes `EV_SCENARIO_RUN_ENDED` (public, no data): the console says *"stops
 at 18:45"* while it runs, and sees it stopped -- by the control center, or by
 anybody -- at once. While a scenario runs (a run of it in flight, its
@@ -1953,6 +1964,41 @@ different from a browser:
 5. **Who asked.** A run is recorded in `scenario_runs` with the user of the
    session, and each step carries it to the agent's audit (`__username__`). A
    client that acts for several people appears as its own user.
+
+6. **A user of its own.** Give the program a user that holds the three
+   permissions of the scenarios and nothing else, not the user of other work
+   of the same program. Create its role by command, not in `initial_load`, so
+   that its permissions can change later:
+
+   ```json
+   {
+       "id": "operate-scenarios",
+       "description": "Reads, saves, deletes and runs the scenarios and their runs, and nothing else",
+       "realm_id": "<realm of the control center>",
+       "service": "controlcenter",
+       "permission": "read-scenarios",
+       "permissions": [
+           {"permission": "read-scenarios", "deny": false},
+           {"permission": "write-scenarios", "deny": false},
+           {"permission": "run-scenarios", "deny": false}
+       ]
+   }
+   ```
+
+   ```bash
+   ycommand ... --yuno_service=treedb_authzs \
+       -c 'update-node topic_name=roles content64=$$(./operate-scenarios.json) options={"create_only":true}'
+   ycommand ... --yuno_service=authz \
+       -c 'create-user username=scenarios@example.com role=roles^operate-scenarios^users'
+   ycommand ... --yuno_service=authz -c 'user-roles username=scenarios@example.com'
+   ```
+
+   The user also has to exist in the identity provider whose tokens the
+   control center accepts (`Authz.jwks`). Make sure that it can get a token
+   the way the program logs in (for example, a password grant through a
+   client with Direct Access Grants), and that it has no pending action (no
+   password change, no email to verify). Its password is set in the program
+   by the person who creates the account, and nobody else sees it.
 
 (controlcenter-configuration)=
 ## Configuration

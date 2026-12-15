@@ -2796,6 +2796,25 @@ PRIVATE json_int_t stop_at_of(hgobj gobj, hgobj client)
     return stop_at;
 }
 
+/*  The `state` that `scenarios` answers for a scenario: what its last run
+ *  that changed its state left it in  */
+PRIVATE int check_state(hgobj gobj, hgobj client, const char *scenario_id, const char *expected,
+    const char *what)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *kw = client_kw(gobj_name(client));
+    json_object_set_new(kw, "scenario_id", json_string(scenario_id));
+    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
+    const char *state = kw_get_str(gobj,
+        json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0), "state", "", 0);
+    int ret = 0;
+    if(strcmp(state, expected)!=0) {
+        ret = fail(gobj, what, state);
+    }
+    JSON_DECREF(response)
+    return ret;
+}
+
 PRIVATE int test_max_run_start(hgobj gobj, hgobj client)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -2815,6 +2834,7 @@ PRIVATE int test_max_run_start(hgobj gobj, hgobj client)
     if(stop_at_of(gobj, client) != 0) {
         ret += fail(gobj, "a scenario not started has a stop scheduled", "");
     }
+    ret += check_state(gobj, client, "mr", "stopped", "a scenario never started is stopped");
 
     kw = client_kw(gobj_name(client));
     json_object_set_new(kw, "scenario_id", json_string("mr"));
@@ -2873,6 +2893,7 @@ PRIVATE int test_max_run_start(hgobj gobj, hgobj client)
     if(priv->runs_ended != 1) {
         ret += fail(gobj, "the start that ended is told (EV_SCENARIO_RUN_ENDED)", "");
     }
+    ret += check_state(gobj, client, "mr", "running", "a scenario started is running");
     return ret;
 }
 
@@ -2906,6 +2927,7 @@ PRIVATE int test_max_run_stopped(hgobj gobj)
     if(stop_at_of(gobj, priv->client1) != 0) {
         ret += fail(gobj, "a stopped scenario has no stop scheduled", "");
     }
+    ret += check_state(gobj, priv->client1, "mr", "stopped", "the stop of its max_run leaves it stopped");
     if(priv->runs_ended != 2) {
         ret += fail(gobj, "the stop that ended is told (EV_SCENARIO_RUN_ENDED)", "");
     }
@@ -6805,6 +6827,8 @@ PRIVATE int test_parallel_unanswered_ended(hgobj gobj)
     }
     ret += check_step_results(gobj, run, pause_recorded, "the steps of the pause: answered, not answered");
     JSON_DECREF(run)
+    ret += check_state(gobj, client, PAR_SCENARIO, "paused",
+        "a pause that did some of its steps leaves it paused");
     return ret;
 }
 

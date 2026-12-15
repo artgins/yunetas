@@ -444,7 +444,9 @@ The control center rebuilds the schedule from the runs when it starts, so a
 restart does not lose it. A stop that is already due then waits for an agent,
 because no agent is connected yet. `scenarios` shows the schedule as
 `stop_at` (epoch seconds), with `stop_waits_node: true` while it waits for a
-node. Every run that ends publishes `EV_SCENARIO_RUN_ENDED` (public, no data).
+node. It also shows the `state` of each scenario (7.34.28): `running` (its
+last run that changed its state was a start or a resume), `paused` (a pause)
+or `stopped` (a stop, or no such run). Every run that ends publishes `EV_SCENARIO_RUN_ENDED` (public, no data).
 A console that watches a scenario then reads its state again. It sees it
 stopped by the control center, or by anybody.
 
