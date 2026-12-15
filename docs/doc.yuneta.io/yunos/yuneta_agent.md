@@ -1153,6 +1153,184 @@ Up to 7.30.26 the stop ended the watches after the pause had closed the
 treedb: the yunos were told nothing, and the log held an ERROR *"hgobj NULL
 or DESTROYED"* with a stack.
 
+(yuneta-agent-watch-node)=
+### The machine and the process of each yuno (`node=1`)
+
+Since 7.34.29 a watch with `node=1` also gets the figures of the machine,
+and of the process of each watched yuno that runs. A load test reads in them
+where its CPU, its memory and its disk go. The agent reads them itself in
+`/proc` and `/sys`, once each period, and asks no yuno:
+
+```json
+{"ids": "5120,2120", "period": 2000, "node": true, "__relays__": ["EV_YUNO_STATS"]}
+```
+
+Each period brings one reading of the kind `node`, with an empty `yuno_id`.
+It also brings one reading of the kind `proc` for each watched yuno that
+runs. The `data` of the event:
+
+```json
+{"yuno_id": "", "kind": "node", "service": "", "result": 0,
+ "data": {"cpus": 8, "cpu_percent": 38.5, "cpu_threads": 3.1,
+          "mem_total_mb": 31890, "mem_available_mb": 20512,
+          "disks": {"sda": {"busy_percent": 93.0, "read_kbs": 120.0, "write_kbs": 66800.0}},
+          "store": {"path": "/yuneta/store", "disk": "sda",
+                    "size_gb": 111, "free_gb": 67, "free_percent": 60}}}
+{"yuno_id": "5120", "kind": "proc", "service": "", "result": 0,
+ "data": {"pid": 4242, "threads": 3, "cpu_percent": 45.2,
+          "rss_kb": 2048000, "pss_kb": 1990000,
+          "read_bytes": 1024, "write_bytes": 68000000000,
+          "read_kbs": 0.0, "write_kbs": 66500.0}}
+```
+
+| Figure | Meaning |
+|---|---|
+| `cpu_percent` of `node` | The busy time of the machine, in % of all its threads. A wait for I/O counts as idle, because the kernel counts the waits of io_uring as iowait. |
+| `cpu_threads` | The same busy time in threads: `cpus` × `cpu_percent` / 100. |
+| `busy_percent` | The time that the disk had I/O in flight, from `/proc/diskstats`. |
+| `read_kbs`, `write_kbs` of a disk | What the disk read and wrote, in KB/s. |
+| `store` | The filesystem of `/yuneta/store`, and the disk that holds it. `disk` is empty when the filesystem is no block device (a tmpfs). |
+| `cpu_percent` of `proc` | The CPU of the process, in % of ONE thread. |
+| `rss_kb`, `pss_kb` | The resident memory of the process, and its proportional memory (`/proc/<pid>/smaps_rollup`). `pss_kb` is null when it cannot be read. |
+| `read_bytes`, `write_bytes` | What the process made the storage read and write since it started (`/proc/<pid>/io`). A write that the kernel canceled before it reached the disk is not counted. |
+| `read_kbs`, `write_kbs` of `proc` | The same, in KB/s. |
+
+A rate is the difference between two readings. So the first reading of a
+watch, and the first one of a new process, has `null` in its rates, never 0.
+The disks are the block devices with I/O since boot, with no partition, loop
+or ramdisk. When the agent cannot read a file, the reading has no figures
+from that file. The log says it once, until the file can be read again (*"a
+file of the node readings cannot be read: its figures are left out"*, a
+WARNING). A watch without
+`node=1` gets none of these readings, so a client that does not know the
+kinds `node` and `proc` sees no change.
+
+(yuneta-agent-crash-yuno)=
+## Crashing a yuno on purpose (`crash-yuno`)
+
+A test of faults crashes a yuno while a load runs. Then it measures what is
+lost, and how long the yuno takes to run again. Since 7.34.29 the agent does
+it with `crash-yuno`:
+
+```bash
+crash-yuno id=2120                  # SIGSEGV: a crash
+crash-yuno id=2120 signal=KILL      # what the OOM killer sends
+crash-yuno id=5120 signal=ABRT      # an abort
+```
+
+The user needs the permission `crash-yuno`. The agent sends the signal to
+the process of the yuno, after it makes sure that the pid is a process of
+that yuno (its `argv[0]` is its role, its configuration is in its bin
+directory). The signal never goes to the watcher of the yuno. The watcher
+launches the yuno again, also after a SIGKILL (7.34.22+). A yuno with no
+watcher stays down, and the answer says so:
+
+```text
+yuneta_agent^node-a: yuno 2120 (pid 4242) sent Segmentation fault: its watcher launches it again
+```
+
+The `data` of the answer is `{"id", "pid", "signal", "watcher"}`. A refusal
+has a `reason` in its `data`: `no-permission`, `no-id`, `bad-signal` (a
+signal that is not `SEGV`, `KILL` or `ABRT`), `not-found`, `not-running`,
+`not-its-process` or `kill-failed`. The log of the agent has an INFO *"yuno
+crashed on purpose (crash-yuno)"* with the pid and the signal. To stop a
+yuno in order, use `kill-yuno`.
+
+(yuneta-agent-stores)=
+## The stores of a load test (`check-store`, `delete-store`)
+
+A load test starts each run from an empty store, and checks the store at the
+end. Since 7.34.29 the agent does both, so a scenario needs no shell on the
+node:
+
+```bash
+# check a topic: records, keys, duplicates, gaps, rate, latency
+check-store path=mydb/myowner/stress.example.com/tracks/raw_tracks expected=72574000
+check-store-status                  # the last job; job=<job> for another one
+
+# empty the store of a realm and the queue of a gate, their yunos stopped
+delete-store path=mydb/myowner/stress.example.com/tracks/raw_tracks
+delete-store path=queues/gate_msgs2/gate_central^2120-0
+```
+
+A path is relative to `/yuneta/store`, or absolute inside it. It must be at
+least two levels down, with no segment that is `..`, `.` or empty, and with
+no symbolic link below the store.
+
+### Checking a topic (`check-store`)
+
+`check-store` runs [`tr2check`](#util-tr2check), the tool of the package
+(`/yuneta/bin/tr2check`), on a timeranger2 topic in a job of its own. The
+check of tens of millions of records takes minutes, and neither the agent
+nor a yuno waits for it. The tool opens the topic as not master, so the yuno
+of the topic can run. The user needs the permission `check-store`, also for
+`check-store-status`.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `path` | | The directory of the topic |
+| `expected` | `0` | The distinct sequences that the test sent, all keys together. 0: not checked |
+| `seq_field` | `seq` | The field with the sequence number |
+| `seq_scope` | `key` | `key`: one sequence for each key. `topic`: one for the whole topic |
+| `rkey` | | Check only the keys that match this regular expression (POSIX extended) |
+| `list_max` | `5` | The examples listed for each defect |
+
+The answer comes at once, with the job:
+
+```text
+yuneta_agent^node-a: check of '/yuneta/store/.../raw_tracks' started, job 1797377602419: check-store-status job=1797377602419 gives its result
+```
+
+`check-store-status` gives the `state` of the job: `running`, `done` with
+the `result` of tr2check, or `failed` when tr2check ended with no result. The
+`result` is the json of tr2check. Its own `result` is `PASS`, `FAIL`, or
+`ERROR` with the reason in `error`:
+
+```json
+{"job": "1797377602419", "path": "/yuneta/store/.../raw_tracks",
+ "started_at": 1797377602, "pid": 4242, "start_time": 991234,
+ "options": {"expected": 72574000, "seq_field": "seq", "...": "..."},
+ "state": "done",
+ "result": {"records": 72574000, "keys": 200000, "duplicated": 0,
+            "gaps": 0, "missing": 0, "result": "PASS", "...": "..."}}
+```
+
+One job runs at a time, because tr2check can take most of the free memory.
+A second one is refused with `busy`. The jobs are in
+`/yuneta/agent/check-store/<job>/`, and the agent keeps the last 10. A
+refusal has a `reason` in its `data`: `no-permission`, `bad-path`,
+`not-found`, `not-a-topic`, `bad-option`, `no-tool`, `busy`, `no-job-dir` or
+`launch-failed`, and for `check-store-status` also `bad-job`.
+
+### Deleting a directory of the store (`delete-store`)
+
+`delete-store` deletes one directory of the store. The user needs the
+permission `delete-store`. No role has it by default, except a role with the
+permission `*`. The agent refuses the delete in these cases, each one with
+its `reason` in the `data`:
+
+| Reason | When |
+|---|---|
+| `bad-path` | The path is outside the store or less than two levels down, has a segment `..`, or has a symbolic link or a file on the way |
+| `no-owner` | No yuno of this agent owns the path. A yuno owns it when its `realm_id` is a segment of the path (the stores of a realm: `<service>/<owner>/<realm_id>/...`). It also owns it when a segment starts with its `<role>^<name>`, followed by nothing, `-`, `.` or `_` (the queue of a gate: `queues/gate_msgs2/gate_central^2120-0`). So `agent`, `certs` and `packages` cannot be deleted |
+| `owner-running` | A yuno that owns the path runs, or lives with no channel to the agent. Stop it with `kill-yuno` first |
+| `open-files` | A process of the user of the agent has a file open under the path. The answer names the first one |
+| `mount-point` | The directory is a mount point, which cannot be renamed |
+
+The agent renames the directory at once, beside itself, to
+`.<name>.deleting-<ms>`. Then a daemon (`rm -rf`) removes it. So the
+directory is gone when the answer comes, and the agent does not stop for
+gigabytes of files:
+
+```text
+yuneta_agent^node-a: '/yuneta/store/queues/gate_msgs2/gate_central^2120-0' deleted (its space is freed in the background)
+```
+
+The `data` is `{"path", "deleted": true, "owners": [<yuno ids>], "trash",
+"rm_pid"}`. A path that is not there answers 0 with `"deleted": false`. The
+log of the agent has an INFO *"delete-store: directory of the store
+deleted"*, with the path and its owners.
+
 (yuneta-agent-restart-agent22)=
 ## Restarting agent22 (`restart-agent22`)
 

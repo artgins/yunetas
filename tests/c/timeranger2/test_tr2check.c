@@ -29,8 +29,11 @@
  *  database and its parent from the text of the path, and those two opened
  *  a directory that does not exist.
  *
- *  Nothing of it may write: the store is listed (path, size, mode, mtime)
- *  before the first run of the tool and after the last one.
+ *  --output=FILE writes the result in FILE, whole (FILE.tmp, then
+ *  renamed), and on an exit 2 it says why: {"result": "ERROR", "error"}.
+ *
+ *  Nothing of it may write in the store: the store is listed (path, size,
+ *  mode, mtime) before the first run of the tool and after the last one.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -464,6 +467,50 @@ PRIVATE int do_test(void)
     result += expect_int("exit code of <topic> from inside the db", exit_code, 0);
     result += expect_int("records", jn? kw_get_int(0, jn, "records", -1, 0) : -1, 10);
     JSON_DECREF(jn)
+    result += test_json(NULL);
+
+    /*-------------------------------------*
+     *  --output: the result in a file, whole (no .tmp left), nothing on
+     *  stdout; when the topic cannot be checked the file says why
+     *-------------------------------------*/
+    set_expected_results("tr2check: --output", NULL, NULL, NULL, 1);
+    char path_out[PATH_MAX];
+    char path_out_tmp[PATH_MAX + 8];
+    char cmd_out[PATH_MAX * 5];
+    build_path(path_out, sizeof(path_out), path_root, "tr2check-output.json", NULL);
+    snprintf(path_out_tmp, sizeof(path_out_tmp), "%s.tmp", path_out);
+    unlink(path_out);
+    if(snprintf(cmd_out, sizeof(cmd_out), "%s '%s' --key=A --output='%s' > '%s.stdout' 2>/dev/null",
+            TR2CHECK_BIN, path_topic, path_out, path_out) >= (int)sizeof(cmd_out)) {
+        printf("%sERROR%s --> the command of --output is too long\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    int status_out = system(cmd_out);
+    result += expect_int("exit code with --output", WIFEXITED(status_out)? WEXITSTATUS(status_out) : -1, 0);
+    char path_stdout[PATH_MAX + 8];
+    snprintf(path_stdout, sizeof(path_stdout), "%s.stdout", path_out);
+    result += expect_int("nothing on stdout with --output", (json_int_t)file_size(path_stdout), 0);
+    jn = json_load_file(path_out, 0, 0);
+    result += expect_str("the file holds the result", kw_get_str(0, jn, "result", "", 0), "PASS");
+    result += expect_int("records in the file", jn? kw_get_int(0, jn, "records", -1, 0) : -1, 10);
+    JSON_DECREF(jn)
+    result += expect_int("no .tmp left", access(path_out_tmp, F_OK) == 0? 1 : 0, 0);
+
+    if(snprintf(cmd_out, sizeof(cmd_out), "%s '%s' --output='%s' > '%s.stdout' 2>/dev/null",
+            TR2CHECK_BIN, path_database, path_out, path_out) >= (int)sizeof(cmd_out)) {
+        printf("%sERROR%s --> the command of --output is too long\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    status_out = system(cmd_out);
+    result += expect_int("exit code of a path that is not a topic, with --output",
+        WIFEXITED(status_out)? WEXITSTATUS(status_out) : -1, 2);
+    jn = json_load_file(path_out, 0, 0);
+    result += expect_str("the file says ERROR", kw_get_str(0, jn, "result", "", 0), "ERROR");
+    result += expect_int("the file says why",
+        strstr(kw_get_str(0, jn, "error", "", 0), "not a timeranger2 topic")? 1 : 0, 1);
+    JSON_DECREF(jn)
+    unlink(path_out);
+    unlink(path_stdout);
     result += test_json(NULL);
 
     /*-------------------------------------*

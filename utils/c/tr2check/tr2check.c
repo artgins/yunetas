@@ -98,6 +98,7 @@ struct arguments {
     char *to_t;
     char *list_max;
     int per_key;
+    char *output;
 };
 
 typedef struct {
@@ -219,6 +220,7 @@ static struct argp_option options[] = {
 {0,                     0,      0,                  0,      "Output",           6},
 {"list-max",            10,     "N",                0,      "Examples listed per defect (default: 20).", 6},
 {"per-key",             11,     0,                  0,      "Add the figures of every key.", 6},
+{"output",              12,     "FILE",             0,      "Write the json result in FILE instead of stdout, whole or not at all (FILE.tmp, then renamed). On exit 2 FILE says why: {\"result\": \"ERROR\", \"error\": ...}.", 6},
 
 {0}
 };
@@ -286,6 +288,9 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
     case 11:
         arguments_->per_key = 1;
         break;
+    case 12:
+        arguments_->output = arg;
+        break;
 
     case ARGP_KEY_ARG:
         if (state->arg_num >= MAX_ARGS) {
@@ -331,6 +336,75 @@ PRIVATE int stderr_fwrite(void *h, int priority, const char *fmt, ...)
 }
 
 /***************************************************************************
+ *  An error that ends the check: on stderr, and kept for the --output file
+ ***************************************************************************/
+PRIVATE char last_error[512];
+
+PRIVATE void say_error(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(last_error, sizeof(last_error), fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "%s\n", last_error);
+}
+
+/***************************************************************************
+ *  The result in the --output file: written as FILE.tmp and renamed, so a
+ *  FILE that exists holds a whole result
+ ***************************************************************************/
+PRIVATE int write_output(const char *s)
+{
+    char tmp[PATH_MAX];
+    if(snprintf(tmp, sizeof(tmp), "%s.tmp", arguments.output) >= (int)sizeof(tmp)) {
+        fprintf(stderr, "%s: --output is too long\n", NAME);
+        return -1;
+    }
+    FILE *fp = fopen(tmp, "w");
+    if(!fp) {
+        fprintf(stderr, "%s: cannot write '%s': %s\n", NAME, tmp, strerror(errno));
+        return -1;
+    }
+    BOOL ok = fputs(s, fp) >= 0 && fputc('\n', fp) != EOF;
+    if(fclose(fp) != 0) {
+        ok = FALSE;
+    }
+    if(!ok || rename(tmp, arguments.output) != 0) {
+        fprintf(stderr, "%s: cannot write '%s': %s\n", NAME, arguments.output, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The check could not be done (exit 2): the --output file says why
+ ***************************************************************************/
+PRIVATE void write_error_output(void)
+{
+    if(!arguments.output) {
+        return;
+    }
+    json_t *jn = json_pack("{s:s, s:s, s:s}",
+        "result", "ERROR",
+        "error", last_error[0]? last_error : "the topic could not be checked, see stderr",
+        "path", arguments.path? arguments.path : ""
+    );
+    char *s = jn? json_dumps(jn, JSON_INDENT(4)) : NULL;
+    if(s) {
+        write_output(s);
+        GBMEM_FREE(s)
+    }
+    JSON_DECREF(jn)
+}
+
+PRIVATE void leave_with_error(void)
+{
+    write_error_output();
+    exit(EXIT_ERROR);
+}
+
+/***************************************************************************
  *  Parse an integer option, or leave the tool
  ***************************************************************************/
 PRIVATE json_int_t option_int(const char *name, const char *value)
@@ -339,8 +413,8 @@ PRIVATE json_int_t option_int(const char *name, const char *value)
     errno = 0;
     long long v = strtoll(value, &end, 10);
     if(errno != 0 || !end || *end != 0 || end == value) {
-        fprintf(stderr, "%s: --%s must be an integer, not '%s'\n", NAME, name, value);
-        exit(EXIT_ERROR);
+        say_error("%s: --%s must be an integer, not '%s'", NAME, name, value);
+        leave_with_error();
     }
     return (json_int_t)v;
 }
@@ -711,7 +785,7 @@ PRIVATE json_int_t latency_percentile(double p)
 PRIVATE int check_topic(char *topic_path)
 {
     if(!file_exists(topic_path, "topic_desc.json")) {
-        fprintf(stderr, "%s: not a timeranger2 topic: '%s'\n", NAME, topic_path);
+        say_error("%s: not a timeranger2 topic: '%s'", NAME, topic_path);
         return EXIT_ERROR;
     }
 
@@ -721,13 +795,13 @@ PRIVATE int check_topic(char *topic_path)
      */
     char path[PATH_MAX];
     if(!realpath(topic_path, path)) {
-        fprintf(stderr, "%s: cannot resolve the path '%s': %s\n", NAME, topic_path, strerror(errno));
+        say_error("%s: cannot resolve the path '%s': %s", NAME, topic_path, strerror(errno));
         return EXIT_ERROR;
     }
     char *topic_name = pop_last_segment(path);
     char *database = pop_last_segment(path);
     if(empty_string(topic_name) || empty_string(database) || database == path) {
-        fprintf(stderr, "%s: a topic lives in <directory>/<database>/<topic>, not in '%s'\n",
+        say_error("%s: a topic lives in <directory>/<database>/<topic>, not in '%s'",
             NAME, topic_path);
         return EXIT_ERROR;
     }
@@ -740,13 +814,13 @@ PRIVATE int check_topic(char *topic_path)
         "database", database
     ), 0);
     if(!tranger) {
-        fprintf(stderr, "%s: cannot start up timeranger2 at '%s/%s'\n", NAME, path, database);
+        say_error("%s: cannot start up timeranger2 at '%s/%s'", NAME, path, database);
         return EXIT_ERROR;
     }
 
     json_t *topic = tranger2_open_topic(tranger, topic_name, FALSE);
     if(!topic) {
-        fprintf(stderr, "%s: cannot open the topic '%s'\n", NAME, topic_name);
+        say_error("%s: cannot open the topic '%s'", NAME, topic_name);
         tranger2_shutdown(tranger);
         return EXIT_ERROR;
     }
@@ -770,7 +844,7 @@ PRIVATE int check_topic(char *topic_path)
         }
         check_key(tranger, topic_name, key);
         if(check.load_aborted) {
-            fprintf(stderr, "%s: the records of key '%s' could not all be kept in memory: the check is incomplete\n",
+            say_error("%s: the records of key '%s' could not all be kept in memory: the check is incomplete",
                 NAME, key);
             break;
         }
@@ -882,14 +956,21 @@ PRIVATE int print_result(const char *topic_path)
     }
 
     char *s = json_dumps(jn_result, JSON_INDENT(4));
-    if(s) {
-        printf("%s\n", s);
-        GBMEM_FREE(s)
-    } else {
-        fprintf(stderr, "%s: cannot dump the result\n", NAME);
+    if(!s) {
+        say_error("%s: cannot dump the result", NAME);
         JSON_DECREF(jn_result)
         return EXIT_ERROR;
     }
+    if(arguments.output) {
+        if(write_output(s) < 0) {
+            GBMEM_FREE(s)
+            JSON_DECREF(jn_result)
+            return EXIT_ERROR;  // said on stderr: no file to say it in
+        }
+    } else {
+        printf("%s\n", s);
+    }
+    GBMEM_FREE(s)
     JSON_DECREF(jn_result)
 
     return pass? EXIT_PASS : EXIT_FAILED;
@@ -991,9 +1072,9 @@ int main(int argc, char *argv[])
     if(strcmp(arguments.seq_scope, "topic") == 0) {
         check.scope_topic = TRUE;
     } else if(strcmp(arguments.seq_scope, "key") != 0) {
-        fprintf(stderr, "%s: --seq-scope must be 'key' or 'topic', not '%s'\n",
+        say_error("%s: --seq-scope must be 'key' or 'topic', not '%s'",
             NAME, arguments.seq_scope);
-        exit(EXIT_ERROR);
+        leave_with_error();
     }
     check.seq_from = arguments.seq_from? option_int("seq-from", arguments.seq_from) : 1;
     if(arguments.seq_to) {
@@ -1003,8 +1084,8 @@ int main(int argc, char *argv[])
     if(arguments.expected) {
         json_int_t expected = option_int("expected", arguments.expected);
         if(expected < 0) {
-            fprintf(stderr, "%s: --expected cannot be negative\n", NAME);
-            exit(EXIT_ERROR);
+            say_error("%s: --expected cannot be negative", NAME);
+            leave_with_error();
         }
         check.expected_set = TRUE;
         check.expected = (uint64_t)expected;
@@ -1061,6 +1142,9 @@ int main(int argc, char *argv[])
         // Error already logged
     } else if(check_topic(topic_path) == 0) {
         exit_code = print_result(topic_path);
+    }
+    if(exit_code == EXIT_ERROR) {
+        write_error_output();
     }
 
     yev_loop_stop(yev_loop);

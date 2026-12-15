@@ -2058,7 +2058,26 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
    Name the yuno in every one of these commands. A `run-yuno` with no `id`
    starts every enabled yuno of the node. Before the program sends its first
    `command-yuno` to a yuno, it waits until the `state` reading of its watch
-   (item 2) says `yuno_running` and `yuno_playing`.
+   (item 2) says `yuno_running` and `yuno_playing`. `run-yuno` and
+   `kill-yuno` answer when the yuno opened, or left: through `command-agent`
+   that late answer reaches the client too, as every answer of the
+   agent does ([](#controlcenter-answered-by)).
+
+   The rest of a run of a load test has commands of the agent too (7.34.29+):
+   `check-store` checks the store at the end, `delete-store` empties it
+   between two runs, and `crash-yuno` crashes a yuno for a test of faults
+   ([](#yuneta-agent-stores), [](#yuneta-agent-crash-yuno)). With `node=1`,
+   the watch also gives the CPU, the memory and the disk of the node and of
+   the process of each yuno ([](#yuneta-agent-watch-node)):
+
+   ```bash
+   command-agent agent_id=node-a cmd2agent="delete-store path=queues/gate_msgs2/gate_central^2120-0"
+   command-agent agent_id=node-a cmd2agent="check-store path=mydb/myowner/stress.example.com/tracks/raw_tracks"
+   command-agent agent_id=node-a cmd2agent="crash-yuno id=2120 signal=KILL"
+   ```
+
+   Each one needs its permission in the agent, for the user of the program
+   (`delete-store`, `check-store`, `crash-yuno`).
 
 2. **A watch is a command of the agent too.** The program asks the agent for
    `watch-yuno-stats` with `command-agent`, and writes

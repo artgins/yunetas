@@ -21,6 +21,15 @@ tr2check /yuneta/store/<db>/<owner>/<realm>/events/raw_events \
 echo $?     # 0 pass, 1 a check failed, 2 the topic could not be checked
 ```
 
+The result in a file, for a program that starts the tool and reads the
+file when the tool ends (the agent's [`check-store`](#yuneta-agent-stores)
+does this, since 7.34.29):
+
+```bash
+tr2check $TOPIC --expected=36000000 --output=/tmp/result.json
+cat /tmp/result.json    # also on exit 2: {"result": "ERROR", "error": "tr2check: not a timeranger2 topic: '...'"}
+```
+
 One key, with the figures of each key and at most 5 examples per defect:
 
 ```bash
@@ -40,6 +49,7 @@ tr2check $TOPIC --key=SIM-0001 --per-key --list-max=5
 | `--from-t` / `--to-t` | — | Storage time window |
 | `--list-max=N` | `20` | Examples listed per defect |
 | `--per-key` | off | Add the figures of every key |
+| `--output=FILE` | stdout | Write the json result in FILE, and nothing on stdout. FILE is written as FILE.tmp and renamed, so a FILE that exists holds a whole result. On exit 2, FILE says why: `{"result": "ERROR", "error": "..."}` |
 
 ## What each check means
 

@@ -60,6 +60,7 @@ limit was higher, it made the hard limit lower.
 | `--from-t` / `--to-t` | none | Storage time window |
 | `--list-max=N` | `20` | Examples listed per defect |
 | `--per-key` | off | Add the figures of every key |
+| `--output=FILE` | stdout | Write the json result in FILE, and nothing on stdout. FILE is written as FILE.tmp and renamed, so a FILE that exists holds a whole result. On exit 2, FILE says why: `{"result": "ERROR", "error": "..."}` |
 
 The figures are:
 

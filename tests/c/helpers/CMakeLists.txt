@@ -61,6 +61,8 @@ set(SRCS
     test_dir_read_error
     test_switchs
     test_watch_request
+    test_node_sample
+    test_store_path
     test_yuno_config_file
     test_json_scan
     test_date_text
@@ -143,6 +145,22 @@ target_sources(test_watch_request PRIVATE
     ${YUNETAS_BASE}/yunos/c/yuno_agent/src/watch_request.c
 )
 target_include_directories(test_watch_request PRIVATE
+    ${YUNETAS_BASE}/yunos/c/yuno_agent/src
+)
+
+# test_node_sample tests the node and process readings of watch-yuno-stats node=1 (its own source)
+target_sources(test_node_sample PRIVATE
+    ${YUNETAS_BASE}/yunos/c/yuno_agent/src/node_sample.c
+)
+target_include_directories(test_node_sample PRIVATE
+    ${YUNETAS_BASE}/yunos/c/yuno_agent/src
+)
+
+# test_store_path tests the paths of delete-store and check-store (its own source)
+target_sources(test_store_path PRIVATE
+    ${YUNETAS_BASE}/yunos/c/yuno_agent/src/store_path.c
+)
+target_include_directories(test_store_path PRIVATE
     ${YUNETAS_BASE}/yunos/c/yuno_agent/src
 )
 

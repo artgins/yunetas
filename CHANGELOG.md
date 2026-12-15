@@ -1,5 +1,32 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **The agent runs the rest of a load test** (`yuneta_agent`), so a
+  scenario needs no shell on the node. Four new commands and one new
+  parameter, each one with its own permission where it writes:
+    - `watch-yuno-stats node=1`: each period also a reading of the machine
+      (kind `node`: CPU in % and in threads, memory, the busy time and the
+      KB/s of each disk, the filesystem of `/yuneta/store`) and one of the
+      process of each watched yuno that runs (kind `proc`: CPU, RSS, PSS,
+      bytes read and written). The agent reads them in `/proc` and `/sys`.
+      A watch without it gets no new reading.
+    - `crash-yuno id=<id> [signal=SEGV|KILL|ABRT]` (permission
+      `crash-yuno`): a signal to the process of a yuno, for a test of
+      faults. Its watcher launches it again.
+    - `check-store path=<topic>` and `check-store-status [job=<job>]`
+      (permission `check-store`): tr2check on a topic of the store, in a
+      job of its own, so no yuno and not the agent waits minutes for it.
+    - `delete-store path=<directory>` (permission `delete-store`): a
+      directory of `/yuneta/store` that a yuno of the agent owns (its realm,
+      or its `<role>^<name>` in the path), with no owner running and no file
+      open in it. Renamed at once, removed by a daemon.
+- **`tr2check --output=FILE`**: the json result in FILE, whole or not at all
+  (FILE.tmp, then renamed), and on exit 2 the reason of the error, for a
+  program that reads the file when the tool ends.
+
 ## v7.34.28 (2026-12-15)
 
 A lite release: only the control center changes. The tests of the control

@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <dirent.h>
+#include <ctype.h>
 
 #include <c_pty.h>
 #include "c_agent.h"
@@ -30,7 +31,9 @@
 #include "dir_listing.h"
 #include "file_content.h"
 #include "find_new_yunos.h"
+#include "node_sample.h"
 #include "restart_plan.h"
+#include "store_path.h"
 #include "watch_request.h"
 #include "yuno_config_file.h"
 
@@ -326,6 +329,7 @@ PRIVATE void log_answer_dropped(
 );
 PRIVATE int watch_rearm_timer(hgobj gobj);
 PRIVATE int watch_tick(hgobj gobj, const char *only_route);
+PRIVATE void watch_node_readings(hgobj gobj, const char *only_route);
 PRIVATE int publications_arm(hgobj gobj, json_t *yuno, const char *yuno_id, json_t *jn_services);
 PRIVATE BOOL publication_is_on(hgobj gobj, const char *yuno_id, const char *service);
 PRIVATE int publications_stop(hgobj gobj, const char *yuno_id);
@@ -457,6 +461,10 @@ PRIVATE json_t *cmd_set_multiple(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_stats_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_crash_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_store_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_command_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_stats_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -716,6 +724,33 @@ PRIVATE sdata_desc_t pm_watch_yuno_stats[] = {
 SDATAPM (DTP_STRING,    "ids",          0,              "",         "Yuno ids to watch, comma separated. `id:service` reads that service's counters instead of the one named as the role"),
 SDATAPM (DTP_INTEGER,   "period",       0,              "2000",     "Milliseconds between two readings (never under watch_min_period)"),
 SDATAPM (DTP_BOOLEAN,   "stop",         0,              "0",        "Stop the watch of this requester"),
+SDATAPM (DTP_BOOLEAN,   "node",         0,              "0",        "Also a reading of the machine (kind node) and one of the process of each watched yuno that runs (kind proc), each period"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_crash_yuno[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              "",         "Id of the yuno"),
+SDATAPM (DTP_STRING,    "signal",       0,              "SEGV",     "SEGV (a crash), KILL (what the OOM killer sends) or ABRT (an abort)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_check_store[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "path",         0,              "",         "Directory of a timeranger2 topic in /yuneta/store: relative to it, or absolute"),
+SDATAPM (DTP_INTEGER,   "expected",     0,              "0",        "Distinct sequences the test sent, all keys together (0: not checked)"),
+SDATAPM (DTP_STRING,    "seq_field",    0,              "seq",      "Field with the sequence number"),
+SDATAPM (DTP_STRING,    "seq_scope",    0,              "key",      "key: one sequence per key; topic: one for the whole topic"),
+SDATAPM (DTP_STRING,    "rkey",         0,              "",         "Check only the keys matching this regular expression (POSIX extended)"),
+SDATAPM (DTP_INTEGER,   "list_max",     0,              "5",        "Examples listed per defect"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_check_store_status[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "job",          0,              "",         "Job of check-store (empty: the last one)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_store[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "path",         0,              "",         "Directory to delete, in /yuneta/store: relative to it, or absolute"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_authzs_yuno[] = {
@@ -1050,6 +1085,11 @@ SDATACM2 (DTP_SCHEMA,   "read-json",        0,                  a_read_json,    
 SDATACM2 (DTP_SCHEMA,   "read-file",        0,                  a_read_file,        pm_read_file,   0,              "Read a text file"),
 SDATACM2 (DTP_SCHEMA,   "read-binary-file", 0,                  a_read_binary_file, pm_read_binary_file, 0,         "Read a binary file (encoded in base64)"),
 
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nStores\n------"),
+SDATACM2 (DTP_SCHEMA,   "check-store",      0,                  0,                  pm_check_store, cmd_check_store, "Check a timeranger2 topic of /yuneta/store with tr2check, in a job of its own (permission check-store): records, keys, duplicates, gaps, rate, latency. It answers at once: check-store-status gives the result"),
+SDATACM2 (DTP_SCHEMA,   "check-store-status",0,                 0,                  pm_check_store_status, cmd_check_store_status, "The state of a job of check-store, and its result when it ended (permission check-store)"),
+SDATACM2 (DTP_SCHEMA,   "delete-store",     0,                  0,                  pm_delete_store, cmd_delete_store, "Delete a directory of /yuneta/store of yunos of this agent, none of them running and no file of it open (permission delete-store). The space is freed in the background"),
+
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRealms\n------"),
 SDATACM2 (DTP_SCHEMA,   "list-realms",      0,                  a_list_realms,      pm_list_realms,      cmd_list_realms,"List realms"),
 SDATACM2 (DTP_SCHEMA,   "list-realms-instances",0,              a_realms_instances, pm_list_realms,      cmd_realms_instances,"List realms instances"),
@@ -1089,6 +1129,7 @@ SDATACM2 (DTP_SCHEMA,   "view-yuno-config", 0,                  a_view_yuno_conf
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRunning yunos\n-------------"),
 SDATACM2 (DTP_SCHEMA,   "run-yuno",         0,                  0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
 SDATACM2 (DTP_SCHEMA,   "kill-yuno",        0,                  0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
+SDATACM2 (DTP_SCHEMA,   "crash-yuno",       0,                  0,                  pm_crash_yuno,  cmd_crash_yuno, "Crash a running yuno on purpose, for a test of faults: a signal to its process (SEGV by default, KILL, ABRT), and its watcher launches it again (permission crash-yuno)"),
 SDATACM2 (DTP_SCHEMA,   "play-yuno",        0,                  0,                  pm_play_yuno,   cmd_play_yuno,  "Play yuno"),
 SDATACM2 (DTP_SCHEMA,   "pause-yuno",       0,                  0,                  pm_pause_yuno,  cmd_pause_yuno, "Pause yuno"),
 SDATACM2 (DTP_SCHEMA,   "enable-yuno",      0,                  0,                  pm_enable_yuno, cmd_enable_yuno,"Enable yuno"),
@@ -1199,6 +1240,9 @@ SDATAAUTHZ (DTP_SCHEMA, "open-console",     0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "close-console",    0,      0,      0,      "Permission to close console"),
 SDATAAUTHZ (DTP_SCHEMA, "list-consoles",    0,      0,      0,      "Permission to list consoles"),
 SDATAAUTHZ (DTP_SCHEMA, "restart-agent22",  0,      0,      0,      "Permission to restart agent22 in its systemd unit, with the binary that is on disk (restart-agent22)"),
+SDATAAUTHZ (DTP_SCHEMA, "check-store",      0,      0,      0,      "Permission to check a topic of /yuneta/store with tr2check (check-store, check-store-status)"),
+SDATAAUTHZ (DTP_SCHEMA, "delete-store",     0,      0,      0,      "Permission to delete a directory of /yuneta/store (delete-store)"),
+SDATAAUTHZ (DTP_SCHEMA, "crash-yuno",       0,      0,      0,      "Permission to crash a running yuno on purpose (crash-yuno)"),
 SDATA_END()
 };
 
@@ -1227,6 +1271,7 @@ typedef struct _PRIVATE_DATA {
     json_t *publishing;     // publish-stats asked to the watched yunos: {id: {pid, period, renew, services: {service: state}}}
     hgobj watch_timer;
     json_int_t watch_period; // period the watch timer runs at, 0 = stopped
+    json_t *node_sample;    // the last node and proc readings of the watches with node=1 (node_sample.h)
 
     hgobj restart_wait_timer;   // restart_nodes(): the yunos killed must be gone before the relaunch
     json_t *restart_wait;       // restart_nodes(): {yuno_id: [[pid, start_time] killed, not seen gone yet]}
@@ -1340,6 +1385,7 @@ PRIVATE void mt_create(hgobj gobj)
      *---------------------------------------*/
     priv->watch_timer = gobj_create_pure_child("watch_stats", C_TIMER, 0, gobj);
     priv->watches = json_object();
+    priv->node_sample = json_object();
     priv->publishing = json_object();
 
     /*---------------------------------------*
@@ -1546,6 +1592,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->list_consoles);
     JSON_DECREF(priv->console_transports);
     JSON_DECREF(priv->watches);
+    JSON_DECREF(priv->node_sample);
     JSON_DECREF(priv->publishing);
     JSON_DECREF(priv->restart_wait);
     JSON_DECREF(priv->restart_held);
@@ -7946,14 +7993,16 @@ PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hg
         json_integer_value(gobj_read_user_data(watch_gate, "__session__")) : 0;
 
     json_int_t ttl = gobj_read_integer_attr(gobj, "watch_ttl");
-    json_t *jn_watch = json_pack("{s:s, s:s, s:O, s:O, s:I, s:I, s:I}",
+    BOOL node = kw_get_bool(gobj, kw, "node", 0, 0);
+    json_t *jn_watch = json_pack("{s:s, s:s, s:O, s:O, s:I, s:I, s:I, s:b}",
         "route_service", route_service,
         "route_child", route_child,
         "__md_iev__", kw_get_dict(gobj, kw, "__md_iev__", 0, KW_REQUIRED),
         "yunos", jn_yunos,
         "period", period,
         "expires", (json_int_t)(ttl > 0? start_msectimer((uint64_t)ttl) : 0),
-        "session", watch_session
+        "session", watch_session,
+        "node", node
     );
     if(!jn_watch) {
         gobj_log_error(gobj, 0,
@@ -7977,11 +8026,12 @@ PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hg
     json_object_set_new(priv->watches, route_name, jn_watch);
     watch_rearm_timer(gobj);
 
-    json_t *jn_data = json_pack("{s:O, s:o, s:I, s:I}",
+    json_t *jn_data = json_pack("{s:O, s:o, s:I, s:I, s:b}",
         "yunos", jn_yunos,
         "missing", jn_missing,   // owned
         "period", period,
-        "ttl", ttl
+        "ttl", ttl,
+        "node", node
     );
     jn_comment = json_array_size(jn_missing) > 0?
         json_sprintf("%s: watching %d yunos every %d ms, %d of them not found here",
@@ -7998,6 +8048,822 @@ PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hg
     gobj_post_event(gobj, EV_WATCH_READING, json_pack("{s:s}", "route", route_name), gobj);
 
     return msg_iev_build_response(gobj, 0, jn_comment, 0, jn_data, kw);
+}
+
+/***************************************************************************
+ *  A refusal of a command of the stores or of crash-yuno: its comment
+ *  (owned), and its reason in the data, for a program to read
+ ***************************************************************************/
+PRIVATE json_t *refuse_with_reason(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw)
+{
+    return msg_iev_build_response(
+        gobj,
+        -1,
+        jn_comment,
+        0,
+        json_pack("{s:s}", "reason", reason),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The signal that crash-yuno sends: SEGV, KILL or ABRT (with or without
+ *  "SIG"). 0 for any other.
+ ***************************************************************************/
+PRIVATE int crash_signal(const char *name)
+{
+    if(strncmp(name, "SIG", 3) == 0) {
+        name += 3;
+    }
+    if(strcmp(name, "SEGV") == 0) {
+        return SIGSEGV;
+    }
+    if(strcmp(name, "KILL") == 0) {
+        return SIGKILL;
+    }
+    if(strcmp(name, "ABRT") == 0) {
+        return SIGABRT;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Crash a running yuno on purpose, for a test of faults (what a fault run
+ *  of a load test did with a kill by hand): SEGV is what a process that
+ *  crashes gets, KILL what the OOM killer sends, ABRT an abort. Only to
+ *  the process of the yuno, checked to be one of its own (its argv[0] its
+ *  role, its configuration in its bin dir): never its watcher, which
+ *  launches it again (also after a SIGKILL, since 7.34.22). A yuno with no
+ *  watcher stays down, and the answer says so.
+ ***************************************************************************/
+PRIVATE json_t *cmd_crash_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "crash-yuno";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_with_reason(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    const char *signal_name = kw_get_str(gobj, kw, "signal", "SEGV", 0);
+    if(empty_string(id)) {
+        return refuse_with_reason(gobj, "no-id",
+            json_sprintf("%s: what yuno? id=<id of the yuno>", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    int sig = crash_signal(signal_name);
+    if(!sig) {
+        return refuse_with_reason(gobj, "bad-signal",
+            json_sprintf("%s: signal '%s' is not SEGV, KILL or ABRT",
+                gobj_yuno_role_plus_name(), signal_name),
+            kw  // owned
+        );
+    }
+
+    json_t *yuno = gobj_get_node(
+        priv->resource,
+        "yunos",
+        json_pack("{s:s}", "id", id),
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+    if(!yuno) {
+        return refuse_with_reason(gobj, "not-found",
+            json_sprintf("%s: Yuno not found: %s", gobj_yuno_role_plus_name(), id),
+            kw  // owned
+        );
+    }
+    BOOL running = kw_get_bool(gobj, yuno, "yuno_running", 0, 0);
+    pid_t pid = (pid_t)kw_get_int(gobj, yuno, "yuno_pid", 0, 0);
+    pid_t watcher_pid = (pid_t)kw_get_int(gobj, yuno, "watcher_pid", 0, 0);
+    if(!running || pid <= 1) {
+        JSON_DECREF(yuno)
+        return refuse_with_reason(gobj, "not-running",
+            json_sprintf("%s: yuno %s is not running: nothing to crash",
+                gobj_yuno_role_plus_name(), id),
+            kw  // owned
+        );
+    }
+    json_t *jn_pids = find_living_yuno_pids(gobj, yuno);
+    BOOL its_own = jn_pids? is_yuno_process(jn_pids, pid) : FALSE;
+    BOOL has_watcher = jn_pids? is_yuno_process(jn_pids, watcher_pid) : FALSE;
+    JSON_DECREF(jn_pids)
+    JSON_DECREF(yuno)
+    if(!its_own) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "crash-yuno refused: the pid of the yuno is not a process of it",
+            "yuno_id",      "%s", id,
+            "pid",          "%d", (int)pid,
+            NULL
+        );
+        return refuse_with_reason(gobj, "not-its-process",
+            json_sprintf("%s: pid %d is not a process of yuno %s: nothing sent",
+                gobj_yuno_role_plus_name(), (int)pid, id),
+            kw  // owned
+        );
+    }
+
+    if(kill(pid, sig) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "crash-yuno: kill() failed",
+            "yuno_id",      "%s", id,
+            "pid",          "%d", (int)pid,
+            "signal",       "%d", sig,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return refuse_with_reason(gobj, "kill-failed",
+            json_sprintf("%s: yuno %s (pid %d): kill() failed: %s",
+                gobj_yuno_role_plus_name(), id, (int)pid, strerror(errno)),
+            kw  // owned
+        );
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "yuno crashed on purpose (crash-yuno)",
+        "yuno_id",      "%s", id,
+        "pid",          "%d", (int)pid,
+        "signal",       "%s", strsignal(sig),
+        "watcher",      "%s", has_watcher? "yes" : "no",
+        NULL
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        has_watcher?
+            json_sprintf("%s: yuno %s (pid %d) sent %s: its watcher launches it again",
+                gobj_yuno_role_plus_name(), id, (int)pid, strsignal(sig)) :
+            json_sprintf("%s: yuno %s (pid %d) sent %s: it has no watcher, it stays down",
+                gobj_yuno_role_plus_name(), id, (int)pid, strsignal(sig)),
+        0,
+        json_pack("{s:s, s:i, s:s, s:b}",
+            "id", id,
+            "pid", (int)pid,
+            "signal", signal_name,
+            "watcher", has_watcher
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The directory of the jobs of check-store, or of one of them
+ ***************************************************************************/
+#define CHECK_STORE_JOBS_KEPT   10
+
+PRIVATE char *check_store_dir(char *bf, size_t bfsize, const char *job)
+{
+    return build_path(bf, bfsize, yuneta_root_dir(), "agent", "check-store", job, NULL);
+}
+
+/***************************************************************************
+ *  The jobs of check-store, oldest first (their names are the time they
+ *  started, in milliseconds: all of one length)
+ ***************************************************************************/
+PRIVATE int cmp_job_names(const void *a, const void *b)
+{
+    return strcmp(json_string_value(*(json_t * const *)a), json_string_value(*(json_t * const *)b));
+}
+
+PRIVATE json_t *check_store_jobs(void)
+{
+    json_t *jn_jobs = json_array();
+    char dir[PATH_MAX];
+    if(!check_store_dir(dir, sizeof(dir), NULL)) {
+        return jn_jobs;   // Error already logged
+    }
+    DIR *d = opendir(dir);
+    if(!d) {
+        return jn_jobs;   // no job yet
+    }
+    struct dirent *dent;
+    while((dent = readdir(d))) {
+        if(!isdigit((unsigned char)dent->d_name[0])) {
+            continue;
+        }
+        json_array_append_new(jn_jobs, json_string(dent->d_name));
+    }
+    closedir(d);
+
+    size_t n = json_array_size(jn_jobs);
+    if(n > 1) {
+        json_t **items = gbmem_malloc(n * sizeof(json_t *));
+        if(items) {
+            for(size_t i = 0; i < n; i++) {
+                items[i] = json_incref(json_array_get(jn_jobs, i));
+            }
+            qsort(items, n, sizeof(json_t *), cmp_job_names);
+            json_array_clear(jn_jobs);
+            for(size_t i = 0; i < n; i++) {
+                json_array_append_new(jn_jobs, items[i]);
+            }
+            gbmem_free(items);
+        }
+    }
+    return jn_jobs;
+}
+
+/***************************************************************************
+ *  A job name is digits only: it names a directory
+ ***************************************************************************/
+PRIVATE BOOL is_job_name(const char *job)
+{
+    if(empty_string(job) || strlen(job) > 32) {
+        return FALSE;
+    }
+    for(const char *p = job; *p; p++) {
+        if(!isdigit((unsigned char)*p)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The process of a job runs: its pid lives, with the start time it had
+ *  at its launch (not its name: the launch returns once the exec closed
+ *  the pipe, a moment before the kernel names the process after the tool)
+ ***************************************************************************/
+PRIVATE BOOL check_store_job_runs(hgobj gobj, pid_t pid, uint64_t start_time)
+{
+    if(pid <= 1 || !start_time) {
+        return FALSE;
+    }
+    return !process_is_gone(gobj, pid, start_time);
+}
+
+/***************************************************************************
+ *  The state of a job (yours), NULL when there is no such job: its
+ *  request, and `state` running, done (with the `result` of tr2check:
+ *  PASS, FAIL or ERROR inside) or failed (it ended with no result)
+ ***************************************************************************/
+PRIVATE json_t *check_store_job_state(hgobj gobj, const char *job)
+{
+    char dir[PATH_MAX];
+    if(!check_store_dir(dir, sizeof(dir), job)) {
+        return NULL;    // Error already logged
+    }
+    if(!file_exists(dir, "request.json")) {
+        return NULL;
+    }
+    json_t *jn_job = load_json_from_file(gobj, dir, "request.json", 0);
+    if(!jn_job) {
+        return NULL;    // Error already logged
+    }
+    if(file_exists(dir, "result.json")) {
+        json_t *jn_result = load_json_from_file(gobj, dir, "result.json", 0);
+        json_object_set_new(jn_job, "state", json_string(jn_result? "done" : "failed"));
+        json_object_set_new(jn_job, "result", jn_result? jn_result : json_null());
+    } else if(check_store_job_runs(gobj,
+            (pid_t)kw_get_int(gobj, jn_job, "pid", 0, 0),
+            (uint64_t)kw_get_int(gobj, jn_job, "start_time", 0, 0))) {
+        json_object_set_new(jn_job, "state", json_string("running"));
+        json_object_set_new(jn_job, "result", json_null());
+    } else {
+        json_object_set_new(jn_job, "state", json_string("failed"));
+        json_object_set_new(jn_job, "result", json_null());
+    }
+    return jn_job;
+}
+
+/***************************************************************************
+ *  Check a timeranger2 topic of the store with tr2check, the tool of the
+ *  package (/yuneta/bin/tr2check), in a job of its own: a daemon writes
+ *  its result in /yuneta/agent/check-store/<job>/result.json, whole or
+ *  not at all. A check of tens of millions of records takes minutes: no
+ *  yuno and not the agent stops for it. The topic is read as not master,
+ *  so its yuno may run. One job at a time (tr2check may take most of the
+ *  free memory), and the last CHECK_STORE_JOBS_KEPT are kept.
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "check-store";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_with_reason(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The topic
+     */
+    char store_dir[PATH_MAX];
+    char abs_path[PATH_MAX];
+    if(!build_path(store_dir, sizeof(store_dir), yuneta_root_dir(), "store", NULL)) {
+        return refuse_with_reason(gobj, "bad-path",
+            json_sprintf("%s: the store directory is too long", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    json_t *jn_why = NULL;
+    const char *path = kw_get_str(gobj, kw, "path", "", 0);
+    if(!store_path_resolve(abs_path, sizeof(abs_path), store_dir, path, 2, &jn_why)) {
+        json_t *jn_comment = json_sprintf("%s: check-store refused: %s",
+            gobj_yuno_role_plus_name(), json_string_value(jn_why));
+        JSON_DECREF(jn_why)
+        return refuse_with_reason(gobj, "bad-path", jn_comment, kw);
+    }
+    int walked = store_path_walk(store_dir, abs_path, &jn_why);
+    if(walked != 0) {
+        json_t *jn_comment = (walked > 0)?
+            json_sprintf("%s: check-store refused: '%s' is not there",
+                gobj_yuno_role_plus_name(), abs_path) :
+            json_sprintf("%s: check-store refused: %s",
+                gobj_yuno_role_plus_name(), json_string_value(jn_why));
+        JSON_DECREF(jn_why)
+        return refuse_with_reason(gobj, (walked > 0)? "not-found" : "bad-path", jn_comment, kw);
+    }
+    if(!file_exists(abs_path, "topic_desc.json")) {
+        return refuse_with_reason(gobj, "not-a-topic",
+            json_sprintf("%s: check-store refused: '%s' is not a timeranger2 topic",
+                gobj_yuno_role_plus_name(), abs_path),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  Its options
+     */
+    json_int_t expected = kw_get_int(gobj, kw, "expected", 0, 0);
+    const char *seq_field = kw_get_str(gobj, kw, "seq_field", "seq", 0);
+    const char *seq_scope = kw_get_str(gobj, kw, "seq_scope", "key", 0);
+    const char *rkey = kw_get_str(gobj, kw, "rkey", "", 0);
+    json_int_t list_max = kw_get_int(gobj, kw, "list_max", 5, 0);
+    if(empty_string(seq_field) || (strcmp(seq_scope, "key") != 0 && strcmp(seq_scope, "topic") != 0) ||
+            expected < 0 || list_max < 0) {
+        return refuse_with_reason(gobj, "bad-option",
+            json_sprintf("%s: check-store refused: seq_field must not be empty, seq_scope is "
+                "key or topic, expected and list_max are not negative",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The tool, and no other job running
+     */
+    char tool[PATH_MAX];
+    if(!build_path(tool, sizeof(tool), yuneta_root_dir(), "bin", "tr2check", NULL) ||
+            access(tool, X_OK) != 0) {
+        return refuse_with_reason(gobj, "no-tool",
+            json_sprintf("%s: check-store refused: no tr2check in %s/bin",
+                gobj_yuno_role_plus_name(), yuneta_root_dir()),
+            kw  // owned
+        );
+    }
+    json_t *jn_jobs = check_store_jobs();
+    size_t n_jobs = json_array_size(jn_jobs);
+    if(n_jobs > 0) {
+        const char *last = json_string_value(json_array_get(jn_jobs, n_jobs - 1));
+        json_t *jn_last = check_store_job_state(gobj, last);
+        BOOL runs = jn_last && strcmp(kw_get_str(gobj, jn_last, "state", "", 0), "running") == 0;
+        JSON_DECREF(jn_last)
+        if(runs) {
+            json_t *jn_comment = json_sprintf(
+                "%s: check-store refused: job %s runs, one check at a time",
+                gobj_yuno_role_plus_name(), last);
+            JSON_DECREF(jn_jobs)
+            return refuse_with_reason(gobj, "busy", jn_comment, kw);
+        }
+    }
+    JSON_DECREF(jn_jobs)
+
+    /*
+     *  The job
+     */
+    char job[32];
+    snprintf(job, sizeof(job), "%llu", (unsigned long long)time_in_milliseconds());
+    char dir[PATH_MAX];
+    char result_path[PATH_MAX];
+    if(!check_store_dir(dir, sizeof(dir), job) ||
+            !build_path(result_path, sizeof(result_path), dir, "result.json", NULL) ||
+            mkrdir(dir, yuneta_xpermission()) < 0) {
+        return refuse_with_reason(gobj, "no-job-dir",
+            json_sprintf("%s: check-store: cannot make the directory of the job, see the log",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+
+    char a_output[PATH_MAX + 16];
+    char a_seq_field[NAME_MAX + 16];
+    char a_seq_scope[32];
+    char a_list_max[48];
+    char a_expected[48];
+    char a_rkey[PATH_MAX];
+    snprintf(a_output, sizeof(a_output), "--output=%s", result_path);
+    snprintf(a_seq_field, sizeof(a_seq_field), "--seq-field=%s", seq_field);
+    snprintf(a_seq_scope, sizeof(a_seq_scope), "--seq-scope=%s", seq_scope);
+    snprintf(a_list_max, sizeof(a_list_max), "--list-max=%lld", (long long)list_max);
+    snprintf(a_expected, sizeof(a_expected), "--expected=%lld", (long long)expected);
+    snprintf(a_rkey, sizeof(a_rkey), "--rkey=%s", rkey);
+    /*
+     *  The options that may be absent go last: a NULL ends the list
+     */
+    const char *opt1 = NULL;
+    const char *opt2 = NULL;
+    if(expected > 0) {
+        opt1 = a_expected;
+        if(!empty_string(rkey)) {
+            opt2 = a_rkey;
+        }
+    } else if(!empty_string(rkey)) {
+        opt1 = a_rkey;
+    }
+
+    json_t *jn_request = json_pack("{s:s, s:s, s:I, s:I, s:{s:I, s:s, s:s, s:s, s:I}}",
+        "job", job,
+        "path", abs_path,
+        "started_at", (json_int_t)time_in_seconds(),
+        "pid", (json_int_t)0,
+        "options",
+            "expected", expected,
+            "seq_field", seq_field,
+            "seq_scope", seq_scope,
+            "rkey", rkey,
+            "list_max", list_max
+    );
+    if(save_json_to_file(gobj, dir, "request.json",
+            yuneta_xpermission(), yuneta_rpermission(), 0, TRUE, FALSE, json_incref(jn_request)) < 0) {
+        // Error already logged
+        JSON_DECREF(jn_request)
+        rmrdir(dir);
+        return refuse_with_reason(gobj, "no-job-dir",
+            json_sprintf("%s: check-store: cannot write the request of the job, see the log",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    pid_t pid = launch_daemon(TRUE, tool, abs_path,
+        a_output, a_seq_field, a_seq_scope, a_list_max, opt1, opt2, NULL);
+    if(pid <= 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "check-store: tr2check could not be launched",
+            "path",         "%s", abs_path,
+            NULL
+        );
+        JSON_DECREF(jn_request)
+        rmrdir(dir);
+        return refuse_with_reason(gobj, "launch-failed",
+            json_sprintf("%s: check-store: tr2check could not be launched, see the log",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    json_object_set_new(jn_request, "pid", json_integer(pid));
+    char pid_state = 0;
+    uint64_t start_time = 0;
+    if(read_process_stat(gobj, pid, &pid_state, NULL, &start_time) < 0) {
+        start_time = 0;     // ended already (or cannot be told, logged): its result says
+    }
+    json_object_set_new(jn_request, "start_time", json_integer((json_int_t)start_time));
+    if(save_json_to_file(gobj, dir, "request.json",
+            yuneta_xpermission(), yuneta_rpermission(), 0, TRUE, FALSE, json_incref(jn_request)) < 0) {
+        // Error already logged: check-store-status says failed until the result is written
+    }
+
+    /*
+     *  The oldest jobs go
+     */
+    jn_jobs = check_store_jobs();
+    while(json_array_size(jn_jobs) > CHECK_STORE_JOBS_KEPT) {
+        char old_dir[PATH_MAX];
+        if(check_store_dir(old_dir, sizeof(old_dir), json_string_value(json_array_get(jn_jobs, 0)))) {
+            rmrdir(old_dir);
+        }
+        json_array_remove(jn_jobs, 0);
+    }
+    JSON_DECREF(jn_jobs)
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "check-store: tr2check launched",
+        "job",          "%s", job,
+        "path",         "%s", abs_path,
+        "pid",          "%d", (int)pid,
+        NULL
+    );
+    json_object_set_new(jn_request, "state", json_string("running"));
+    json_object_set_new(jn_request, "result", json_null());
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: check of '%s' started, job %s: check-store-status job=%s gives its result",
+            gobj_yuno_role_plus_name(), abs_path, job, job),
+        0,
+        jn_request, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The state of a job of check-store (the last one with no job=), and
+ *  the result of tr2check when it ended
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_store_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "check-store";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_with_reason(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    char job[40];
+    snprintf(job, sizeof(job), "%s", kw_get_str(gobj, kw, "job", "", 0));
+    if(empty_string(job)) {
+        json_t *jn_jobs = check_store_jobs();
+        size_t n = json_array_size(jn_jobs);
+        if(n > 0) {
+            snprintf(job, sizeof(job), "%s", json_string_value(json_array_get(jn_jobs, n - 1)));
+        }
+        JSON_DECREF(jn_jobs)
+        if(empty_string(job)) {
+            return refuse_with_reason(gobj, "not-found",
+                json_sprintf("%s: no job of check-store", gobj_yuno_role_plus_name()),
+                kw  // owned
+            );
+        }
+    }
+    if(!is_job_name(job)) {
+        return refuse_with_reason(gobj, "bad-job",
+            json_sprintf("%s: '%s' is no job of check-store (digits only)",
+                gobj_yuno_role_plus_name(), job),
+            kw  // owned
+        );
+    }
+    json_t *jn_job = check_store_job_state(gobj, job);
+    if(!jn_job) {
+        return refuse_with_reason(gobj, "not-found",
+            json_sprintf("%s: job %s of check-store not found", gobj_yuno_role_plus_name(), job),
+            kw  // owned
+        );
+    }
+    const char *state = kw_get_str(gobj, jn_job, "state", "", 0);
+    const char *result = kw_get_str(gobj, jn_job, "result`result", "", 0);
+    json_t *jn_comment;
+    if(strcmp(state, "done") == 0) {
+        jn_comment = json_sprintf("%s: job %s done: %s",
+            gobj_yuno_role_plus_name(), job, empty_string(result)? "?" : result);
+    } else if(strcmp(state, "running") == 0) {
+        jn_comment = json_sprintf("%s: job %s runs", gobj_yuno_role_plus_name(), job);
+    } else {
+        jn_comment = json_sprintf("%s: job %s ended with no result (tr2check died)",
+            gobj_yuno_role_plus_name(), job);
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        jn_job, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Delete a directory of the store, for a load test that starts each run
+ *  from an empty store (the database of the records, the queues of the
+ *  gates). What makes it safe on any node:
+ *
+ *  - the path is in /yuneta/store, two levels down at least, with no
+ *    segment ".." and no symbolic link on the way;
+ *  - a yuno of this agent owns it: its realm_id is a segment of the path
+ *    (<service>/<owner>/<realm_id>/...), or a segment starts with
+ *    "<role>^<name>" (queues/gate_msgs2/gate_central^2120-0). So nothing
+ *    of the agents (agent/, certs/, packages/) can be deleted;
+ *  - none of its owners runs, or is alive with no channel;
+ *  - no process of the user of the agent has a file open under it.
+ *
+ *  The directory is renamed at once beside itself (.<name>.deleting-<ms>)
+ *  and removed by a daemon (rm -rf): gigabytes of files would hold the
+ *  agent for seconds. A mount point cannot be renamed: refused.
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "delete-store";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_with_reason(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The path
+     */
+    char store_dir[PATH_MAX];
+    char abs_path[PATH_MAX];
+    if(!build_path(store_dir, sizeof(store_dir), yuneta_root_dir(), "store", NULL)) {
+        return refuse_with_reason(gobj, "bad-path",
+            json_sprintf("%s: the store directory is too long", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    json_t *jn_why = NULL;
+    const char *path = kw_get_str(gobj, kw, "path", "", 0);
+    if(!store_path_resolve(abs_path, sizeof(abs_path), store_dir, path, 2, &jn_why)) {
+        json_t *jn_comment = json_sprintf("%s: delete-store refused: %s",
+            gobj_yuno_role_plus_name(), json_string_value(jn_why));
+        JSON_DECREF(jn_why)
+        return refuse_with_reason(gobj, "bad-path", jn_comment, kw);
+    }
+    int walked = store_path_walk(store_dir, abs_path, &jn_why);
+    if(walked < 0) {
+        json_t *jn_comment = json_sprintf("%s: delete-store refused: %s",
+            gobj_yuno_role_plus_name(), json_string_value(jn_why));
+        JSON_DECREF(jn_why)
+        return refuse_with_reason(gobj, "bad-path", jn_comment, kw);
+    }
+    if(walked > 0) {
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: '%s' is not there: nothing to delete",
+                gobj_yuno_role_plus_name(), abs_path),
+            0,
+            json_pack("{s:s, s:b}", "path", abs_path, "deleted", 0),
+            kw  // owned
+        );
+    }
+    const char *rel_path = abs_path + strlen(store_dir);
+    while(*rel_path == '/') {
+        rel_path++;
+    }
+
+    /*
+     *  Its owners, none running
+     */
+    json_t *jn_yunos = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        0,
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    json_t *jn_owners = store_path_owners(rel_path, jn_yunos);
+    JSON_DECREF(jn_yunos)
+    if(json_array_size(jn_owners) == 0) {
+        JSON_DECREF(jn_owners)
+        return refuse_with_reason(gobj, "no-owner",
+            json_sprintf("%s: delete-store refused: no yuno of this agent owns '%s' "
+                "(neither its realm_id nor its <role>^<name> is a segment of the path)",
+                gobj_yuno_role_plus_name(), rel_path),
+            kw  // owned
+        );
+    }
+    json_t *jn_owner_ids = json_array();
+    json_t *jn_alive = json_array();
+    size_t idx;
+    json_t *jn_owner;
+    json_array_foreach(jn_owners, idx, jn_owner) {
+        const char *owner_id = kw_get_str(gobj, jn_owner, "id", "", 0);
+        json_array_append_new(jn_owner_ids, json_string(owner_id));
+        BOOL alive = kw_get_bool(gobj, jn_owner, "yuno_running", 0, 0);
+        if(!alive) {
+            json_t *jn_pids = find_living_yuno_pids(gobj, jn_owner);
+            alive = !jn_pids || json_array_size(jn_pids) > 0;  // no list: not known, taken as alive
+            JSON_DECREF(jn_pids)
+        }
+        if(alive) {
+            json_array_append_new(jn_alive, json_string(owner_id));
+        }
+    }
+    JSON_DECREF(jn_owners)
+    if(json_array_size(jn_alive) > 0) {
+        char *s = json_dumps(jn_alive, JSON_COMPACT);
+        json_t *jn_comment = json_sprintf(
+            "%s: delete-store refused: yunos that own '%s' are running: %s (kill-yuno first)",
+            gobj_yuno_role_plus_name(), rel_path, s? s : "?");
+        GBMEM_FREE(s)
+        JSON_DECREF(jn_owner_ids)
+        JSON_DECREF(jn_alive)
+        return refuse_with_reason(gobj, "owner-running", jn_comment, kw);
+    }
+    JSON_DECREF(jn_alive)
+
+    /*
+     *  No file of it open
+     */
+    json_t *jn_open = store_path_open_by("/proc", geteuid(), abs_path);
+    if(!jn_open || json_array_size(jn_open) > 0) {
+        json_t *jn_first = json_array_get(jn_open, 0);
+        json_t *jn_comment = jn_first?
+            json_sprintf("%s: delete-store refused: %d process(es) have a file of '%s' open, "
+                "the first one %s (pid %d): %s",
+                gobj_yuno_role_plus_name(), (int)json_array_size(jn_open), rel_path,
+                kw_get_str(gobj, jn_first, "name", "", 0),
+                (int)kw_get_int(gobj, jn_first, "pid", 0, 0),
+                kw_get_str(gobj, jn_first, "file", "", 0)) :
+            json_sprintf("%s: delete-store refused: the open files cannot be looked at, see the log",
+                gobj_yuno_role_plus_name());
+        JSON_DECREF(jn_open)
+        JSON_DECREF(jn_owner_ids)
+        return refuse_with_reason(gobj, "open-files", jn_comment, kw);
+    }
+    JSON_DECREF(jn_open)
+
+    /*
+     *  Out of the store at once, removed in the background
+     */
+    char parent[PATH_MAX];
+    snprintf(parent, sizeof(parent), "%s", abs_path);
+    char *base = strrchr(parent, '/');
+    *base = 0;  // abs_path is two levels under the store at least: a '/' is there
+    base++;
+    char trash_name[NAME_MAX + 1];
+    char trash[PATH_MAX];
+    snprintf(trash_name, sizeof(trash_name), ".%.200s.deleting-%llu",
+        base, (unsigned long long)time_in_milliseconds());
+    if(!build_path(trash, sizeof(trash), parent, trash_name, NULL)) {
+        JSON_DECREF(jn_owner_ids)
+        return refuse_with_reason(gobj, "bad-path",
+            json_sprintf("%s: delete-store refused: the path is too long", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    if(rename(abs_path, trash) < 0) {
+        int err = errno;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "delete-store: the directory cannot be renamed, nothing deleted",
+            "path",         "%s", abs_path,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        JSON_DECREF(jn_owner_ids)
+        return refuse_with_reason(gobj, (err == EBUSY)? "mount-point" : "rename-failed",
+            json_sprintf("%s: delete-store: '%s' cannot be renamed (%s): nothing deleted",
+                gobj_yuno_role_plus_name(), abs_path, strerror(err)),
+            kw  // owned
+        );
+    }
+    const char *rm = is_regular_file("/bin/rm")? "/bin/rm" : "/usr/bin/rm";
+    pid_t rm_pid = launch_daemon(TRUE, rm, "-rf", "--", trash, NULL);
+    if(rm_pid <= 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "delete-store: rm could not be launched: the space is not freed",
+            "path",         "%s", abs_path,
+            "trash",        "%s", trash,
+            NULL
+        );
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", "delete-store: directory of the store deleted",
+        "path",         "%s", abs_path,
+        "owners",       "%j", jn_owner_ids,
+        "trash",        "%s", trash,
+        "rm_pid",       "%d", (int)rm_pid,
+        NULL
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        (rm_pid > 0)?
+            json_sprintf("%s: '%s' deleted (its space is freed in the background)",
+                gobj_yuno_role_plus_name(), abs_path) :
+            json_sprintf("%s: '%s' deleted, but its space is not freed: remove %s by hand (see the log)",
+                gobj_yuno_role_plus_name(), abs_path, trash),
+        0,
+        json_pack("{s:s, s:b, s:o, s:s, s:i}",
+            "path", abs_path,
+            "deleted", 1,
+            "owners", jn_owner_ids, // owned
+            "trash", trash,
+            "rm_pid", (int)rm_pid
+        ),
+        kw  // owned
+    );
 }
 
 /***************************************************************************
@@ -10006,15 +10872,18 @@ PRIVATE int watch_rearm_timer(hgobj gobj)
 
 /***************************************************************************
  *  Send one EV_YUNO_STATS to every requester watching `yuno_id` (and
- *  `service`, when given), or to the one of `only_route`. A requester that
- *  is gone takes its watch with it.
+ *  `service`, when given), or to the one of `only_route`. `node_only`: to
+ *  the requesters that asked for node readings (node=1) only, and with no
+ *  `yuno_id` (the reading of the machine) to every one of them. A
+ *  requester that is gone takes its watch with it.
  ***************************************************************************/
 PRIVATE int watch_send(
     hgobj gobj,
     const char *only_route, // NULL: every requester
-    const char *yuno_id,
+    const char *yuno_id,    // NULL: no yuno (a node reading, with node_only)
     const char *service,    // NULL: whatever service the requester reads
-    json_t *jn_data         // not owned
+    json_t *jn_data,        // not owned
+    BOOL node_only
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -10030,13 +10899,20 @@ PRIVATE int watch_send(
         if(only_route && strcmp(route_name, only_route) != 0) {
             continue;
         }
-        json_t *jn_yunos = kw_get_dict(gobj, jn_watch, "yunos", 0, KW_REQUIRED);
-        json_t *jn_services = json_object_get(jn_yunos, yuno_id);
-        if(!jn_services) {
+        if(node_only && !json_is_true(json_object_get(jn_watch, "node"))) {
             continue;
         }
-        if(service && !json_str_in_list(gobj, jn_services, service, FALSE)) {
-            continue;
+        if(yuno_id) {
+            json_t *jn_yunos = kw_get_dict(gobj, jn_watch, "yunos", 0, KW_REQUIRED);
+            json_t *jn_services = json_object_get(jn_yunos, yuno_id);
+            if(!jn_services) {
+                continue;
+            }
+            if(service && !json_str_in_list(gobj, jn_services, service, FALSE)) {
+                continue;
+            }
+        } else if(!node_only) {
+            continue;   // a reading of no yuno goes to the node watches only
         }
         const char *route_service = kw_get_str(gobj, jn_watch, "route_service", "", KW_REQUIRED);
         const char *route_child = kw_get_str(gobj, jn_watch, "route_child", "", KW_REQUIRED);
@@ -10166,7 +11042,7 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
             "yuno_playing", yuno? kw_get_bool(gobj, yuno, "yuno_playing", 0, 0) : 0,
             "yuno_disabled", yuno? kw_get_bool(gobj, yuno, "yuno_disabled", 0, 0) : 0
         );
-        watch_send(gobj, only_route, yuno_id, NULL, jn_state);
+        watch_send(gobj, only_route, yuno_id, NULL, jn_state, FALSE);
         JSON_DECREF(jn_state)
 
         if(running && channel_gobj) {
@@ -10207,6 +11083,8 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
         JSON_DECREF(yuno)
     }
 
+    watch_node_readings(gobj, only_route);
+
     /*
      *  The yunos nobody watches any more stop publishing
      */
@@ -10221,6 +11099,92 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
 
     JSON_DECREF(jn_asked)
     return 0;
+}
+
+/***************************************************************************
+ *  The readings of the machine (kind "node") and of the process of each
+ *  watched yuno that runs (kind "proc"), for the watches that asked for
+ *  them (node=1): read here once per tick, from /proc and /sys, with no
+ *  round trip to a yuno (node_sample.h). With `only_route`, for that watch
+ *  only (its first readings).
+ ***************************************************************************/
+PRIVATE void watch_node_readings(hgobj gobj, const char *only_route)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  The yunos of the watches with node=1
+     */
+    json_t *jn_node_yunos = json_object();
+    BOOL any = FALSE;
+    const char *route_name; json_t *jn_watch;
+    json_object_foreach(priv->watches, route_name, jn_watch) {
+        if(only_route && strcmp(route_name, only_route) != 0) {
+            continue;
+        }
+        if(!json_is_true(json_object_get(jn_watch, "node"))) {
+            continue;
+        }
+        any = TRUE;
+        json_t *jn_yunos = kw_get_dict(gobj, jn_watch, "yunos", 0, KW_REQUIRED);
+        const char *yuno_id; json_t *jn_;
+        json_object_foreach(jn_yunos, yuno_id, jn_) {
+            json_object_set_new(jn_node_yunos, yuno_id, json_true());
+        }
+    }
+    if(!any) {
+        JSON_DECREF(jn_node_yunos)
+        return;
+    }
+
+    uint64_t now_ms = time_in_milliseconds_monotonic();
+    char store_dir[PATH_MAX];
+    if(!build_path(store_dir, sizeof(store_dir), yuneta_root_dir(), "store", NULL)) {
+        store_dir[0] = 0;   // Error already logged: no figures of the store
+    }
+    json_t *jn_reading = json_pack("{s:s, s:s, s:s, s:i, s:o}",
+        "yuno_id", "",
+        "kind", "node",
+        "service", "",
+        "result", 0,
+        "data", node_sample_read(gobj, "/proc", "/sys", store_dir, priv->node_sample, now_ms)
+    );
+    watch_send(gobj, only_route, NULL, NULL, jn_reading, TRUE);
+    JSON_DECREF(jn_reading)
+
+    const char *yuno_id; json_t *jn_;
+    json_object_foreach(jn_node_yunos, yuno_id, jn_) {
+        json_t *yuno = gobj_get_node(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s}", "id", yuno_id),
+            json_pack("{s:b}", "only_id", 1),
+            gobj
+        );
+        BOOL running = yuno? kw_get_bool(gobj, yuno, "yuno_running", 0, 0) : FALSE;
+        pid_t pid = yuno? (pid_t)kw_get_int(gobj, yuno, "yuno_pid", 0, 0) : 0;
+        JSON_DECREF(yuno)
+        if(!running || pid <= 1) {
+            continue;   // no process: its state reading says so
+        }
+        json_t *jn_proc = proc_sample_read(gobj, "/proc", pid, priv->node_sample, now_ms);
+        if(!jn_proc) {
+            continue;   // the process ended between two readings
+        }
+        json_t *jn_r = json_pack("{s:s, s:s, s:s, s:i, s:o}",
+            "yuno_id", yuno_id,
+            "kind", "proc",
+            "service", "",
+            "result", 0,
+            "data", jn_proc
+        );
+        watch_send(gobj, only_route, yuno_id, NULL, jn_r, TRUE);
+        JSON_DECREF(jn_r)
+    }
+    if(!only_route) {
+        node_sample_forget_procs(priv->node_sample);
+    }
+    JSON_DECREF(jn_node_yunos)
 }
 
 /***************************************************************************
@@ -10470,7 +11434,7 @@ PRIVATE int watch_answer(hgobj gobj, json_t *jn_watch_md, json_t *kw)
         return -1;
     }
     watch_send(gobj, empty_string(route)? NULL : route, yuno_id,
-        strcmp(kind, "app")==0? service : NULL, jn_data);
+        strcmp(kind, "app")==0? service : NULL, jn_data, FALSE);
     JSON_DECREF(jn_data)
     return 0;
 }
