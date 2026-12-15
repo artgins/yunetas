@@ -1,6 +1,19 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.29 (2026-12-16)
+
+A lite release: only the agent (`yuneta_agent`) and the tool `tr2check`
+change. No yuno links them, so no yuno is rebuilt. The tests of the agent
+passed on the dev machine (`test_c_agent_scenario_commands`, new, and the
+other agent tests: sandbox, answer routing, consoles, control center link,
+restart-agent22, command loop, peer close, find-new-yunos, file content,
+treedb open), with `helpers/test_node_sample`, `helpers/test_store_path`,
+`timeranger2/test_tr2check`, `test_c_yuno_publish_stats` and
+`test_c_controlcenter_scenarios`. No measured figure runs the change, so
+there is no study and no new report. Update the agents of the nodes with
+the package. A scenario uses the new commands through `command-agent`: its
+user needs the permissions `check-store`, `delete-store` and `crash-yuno` in
+each agent where it uses them.
 
 ### Added
 
