@@ -434,6 +434,15 @@ here is a candidate for promotion to Tier 1:
   persistent-attrs file). `read-file` reads that file on the old node. No
   agent command writes it on the new one, so it waits for the `write-file`
   of the first item of this tier.
+- **Upgrading a service that is not a yuno** (2026-12-15). Keycloak of the
+  company server went from 26.8.2 to 26.8.3, a release of security fixes. Its
+  database was copied with `pg_dump`. The new release was downloaded and its
+  checksum checked, then the new directory got the configuration and the
+  systemd unit and was built (`kc.sh build`) beside the running one. The cut
+  was a stop of the unit, a swap of the two directories and a start: 10
+  seconds. The old directory stays for a way back. Each step runs as root or
+  as the owner of the service, outside `/yuneta/store`, and the agent has no
+  command for any of it, so it all went through SSH.
 - **Moving the yunos of a node and their data to a new machine**
   (2026-12-13). Two nodes of an application moved from virtual machines to
   dedicated servers, and their DNS names moved with them. The agent built
