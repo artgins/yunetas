@@ -1030,17 +1030,18 @@ PRIVATE q_msg_t *enqueue_message(
      */
     json_t *kw_clean_clone;
     if(!priv->with_metadata) {
+        // Drops every "__" key, __trq_batch__ and __trq_acks__ too
         kw_clean_clone = kw_filter_metadata(gobj, kw_incref(kw));
     } else {
         kw_clean_clone = kw_duplicate(gobj, kw);
         json_object_del(kw_clean_clone, "__temp__");    // local: a pointer of this process
+        /*
+         *  The keys of the queue's own frames are never a message's: a
+         *  payload with them would look like a batch or an ack to the peer
+         */
+        json_object_del(kw_clean_clone, __TRQ_BATCH__);
+        json_object_del(kw_clean_clone, __TRQ_ACKS__);
     }
-    /*
-     *  The keys of the queue's own frames are never a message's: a payload
-     *  with them would look like a batch or an ack to the peer
-     */
-    json_object_del(kw_clean_clone, __TRQ_BATCH__);
-    json_object_del(kw_clean_clone, __TRQ_ACKS__);
     kw_serialize(gobj, kw_clean_clone);
 
     /*
