@@ -1,6 +1,14 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.22 (2026-12-15)
+
+A full release. The watcher of every yuno relaunches a yuno that SIGKILL
+ended, the signal of the OOM killer, and the agents' units keep running
+after an OOM kill. Every yuno takes the change at its next start with this
+release. On the dev machine, the full suite passed: 544 tests, under
+`ulimit -Sn 1024`. There is no performance study: the `.c` files that
+changed are those of the watcher, the main agent and `yshutdown`, and no
+measured figure runs them.
 
 ### Changed behavior of the agents
 
