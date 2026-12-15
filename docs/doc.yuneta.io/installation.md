@@ -589,7 +589,9 @@ and with no difference of layout. The full inventory is in
 > outside its unit is stopped first and started in it. Up to 7.25.21 there was no native unit: an agent
 > started by hand was invisible to systemd, and `yuneta_agent22` had no unit
 > at all. The web server has its own unit (`yuneta-webserver.service`) and is
-> not started or stopped with the agent.
+> not started or stopped with the agent. It has `OOMPolicy=continue` too
+> (7.34.23+): when the OOM killer kills a worker, the master starts a new
+> one, and the server keeps its requests in flight.
 >
 > **How an agent outside its unit is recognized.** The SysV script, the
 > packages' install scripts and `install-yuneta-service.sh` look for a process

@@ -568,6 +568,13 @@ TimeoutStopSec=30
 Restart=on-failure
 RestartSec=2
 
+#   OOMPolicy=continue: the OOM killer kills ONE process with SIGKILL. When
+#   it is a worker, the master starts a new one; when it is the master,
+#   Restart=on-failure starts the server again. systemd's default, stop,
+#   ended the whole server when the OOM killer killed one worker, and the
+#   requests in flight with it (7.34.23).
+OOMPolicy=continue
+
 [Install]
 WantedBy=multi-user.target
 EOF

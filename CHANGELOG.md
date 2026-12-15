@@ -1,5 +1,16 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed
+
+- **The web server's unit: `OOMPolicy=continue`.** As the agents' units in
+  7.34.22. With the default of systemd, `stop`, an OOM kill of one nginx
+  worker ended the whole server, and the requests in flight with it. Now
+  the master starts a new worker. An OOM kill of the master is restarted by
+  `Restart=on-failure`, as before. An upgrade of the package installs the
+  new unit.
+
 ## v7.34.22 (2026-12-15)
 
 A full release. The watcher of every yuno relaunches a yuno that SIGKILL
