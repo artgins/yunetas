@@ -461,7 +461,8 @@ the time of the answer still tells it from a user with a password. And
 ### A deny against a grant (`deny_wins`)
 
 A role grants its `permission` and the entries of its `permissions` list,
-and an entry (or the role) with `"deny": true` denies instead. The grants
+and an entry (or the role) with `"deny": true` denies instead. A `permission`
+of `*` is every permission of the role's service. The grants
 and the denies of ALL the roles of a user are weighed into one table, in
 the order the roles are read, and by default the ORDER decides:
 

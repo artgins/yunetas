@@ -1433,7 +1433,10 @@ checked by the commands themselves, always -- not only when the yuno turns
 own session, so **`write-scenarios` together with `run-scenarios` is as much
 as `command-agent`**: whoever can write a scenario and run it can send any
 command to any yuno of a connected node. Grant them as you grant
-`command-agent`.
+`command-agent`. A role with `"permission": "*"` on the service `controlcenter`
+holds the three, and `command-agent` too. The role `controlcenter` that the
+configuration of a control center seeds for the user of a deploy center is
+one.
 
 (controlcenter-agent-url)=
 ### The host of a direct scenario: `agent_url`
