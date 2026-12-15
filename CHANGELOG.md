@@ -1,6 +1,6 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.26 (2026-12-15)
 
 ### Added
 
