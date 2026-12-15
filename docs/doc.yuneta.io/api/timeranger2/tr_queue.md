@@ -43,7 +43,9 @@ The function is specifically designed to extract the `__MD_TRQ__` metadata field
 [`C_QIOGATE`](../gclass/gateway.md) sent (7.34.26+). With `batch_msgs` above 1 the gate
 sends several messages in one frame, `{"__trq_batch__": [msg, ...]}`. A
 consumer reads every frame with this function and handles each message as
-before. A plain frame gives a list of its one message.
+before. Any other frame gives a list of its one message. A batch is the key
+`__trq_batch__` ALONE: a frame that also has its `__md_trq__` is one message,
+so a payload with a key `__trq_batch__` cannot pass as a batch.
 
 ```C
 json_t *trq_frame_msgs(
@@ -87,7 +89,7 @@ send_to_gate(gobj, jn_answers);                 // one frame: {"__trq_acks__": [
 ---
 
 (trq_answers)=
-## [`trq_answers()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L968)
+## [`trq_answers()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L974)
 
 `trq_answers()` creates an ack of several messages, `{"__trq_acks__": []}`
 (7.34.26+). The consumer adds the answer of each message with
@@ -115,7 +117,7 @@ trq_answers_add(jn_answers, jn_msg2, 0);
 ---
 
 (trq_answers_add)=
-## [`trq_answers_add()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L976)
+## [`trq_answers_add()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L982)
 
 `trq_answers_add()` adds the answer of one message to an ack of several made
 by [`trq_answers()`](<#trq_answers>): its `__md_trq__` and `result` (7.34.26+).
@@ -153,7 +155,7 @@ if(trq_answers_add(jn_answers, jn_msg, 0) < 0) {
 ---
 
 (trq_check_backup)=
-## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L992)
+## [`trq_check_backup()`](https://github.com/artgins/yunetas/blob/7.34.25/kernel/c/timeranger2/src/tr_queue.c#L998)
 
 `trq_check_backup()` backs the queue's topic up when it has grown to the
 `backup_queue_size` given to [`trq_open()`](<#trq_open>): the topic is moved to

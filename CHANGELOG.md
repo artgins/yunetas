@@ -19,6 +19,10 @@
       with `trq_answers()` and `trq_answers_add()`.
     - Raise `batch_msgs` only for a peer that reads batches: update the
       peer first, then the gate's configuration.
+    - A batch is the key `__trq_batch__` alone. The gate takes
+      `__trq_batch__` and `__trq_acks__` out of every message it queues
+      (`with_metadata` too), and `trq_frame_msgs()` reads a frame with its
+      `__md_trq__` as one message, so a payload cannot pass as a batch.
 
 ## v7.34.25 (2026-12-15)
 

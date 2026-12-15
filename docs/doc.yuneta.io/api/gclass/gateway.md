@@ -483,6 +483,12 @@ before. The gate takes both:
 ]}
 ```
 
+A batch is the gate's envelope: the key `__trq_batch__` alone, with no
+`__md_trq__`. The gate takes `__trq_batch__` and `__trq_acks__` out of every
+message it queues (`with_metadata` too), and `trq_frame_msgs()` reads any
+frame with its `__md_trq__` as one message. So a payload cannot pass as a
+batch and choose messages and metadata of its own.
+
 A message that the peer does not ack is sent again, as always. A peer that
 stops in the middle of a batch gets the whole batch again, so the duplicates
 are still bounded by the window. Raise `batch_msgs` only for a peer that

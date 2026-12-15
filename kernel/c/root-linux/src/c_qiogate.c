@@ -1035,6 +1035,12 @@ PRIVATE q_msg_t *enqueue_message(
         kw_clean_clone = kw_duplicate(gobj, kw);
         json_object_del(kw_clean_clone, "__temp__");    // local: a pointer of this process
     }
+    /*
+     *  The keys of the queue's own frames are never a message's: a payload
+     *  with them would look like a batch or an ack to the peer
+     */
+    json_object_del(kw_clean_clone, __TRQ_BATCH__);
+    json_object_del(kw_clean_clone, __TRQ_ACKS__);
     kw_serialize(gobj, kw_clean_clone);
 
     /*

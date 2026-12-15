@@ -944,8 +944,14 @@ PUBLIC json_t *trq_answer(
  ***************************************************************************/
 PUBLIC json_t *trq_frame_msgs(json_t *jn_frame)
 {
+    /*
+     *  A batch is the gate's envelope: one key, __trq_batch__, and no
+     *  __md_trq__. A plain frame always has its __md_trq__, so a payload
+     *  with a key __trq_batch__ of its own is one message, never a batch
+     *  whose messages and metadata the payload would choose.
+     */
     json_t *jn_batch = json_object_get(jn_frame, __TRQ_BATCH__);
-    if(!jn_batch) {
+    if(!jn_batch || json_object_size(jn_frame) != 1) {
         json_t *jn_msgs = json_array();
         json_array_append(jn_msgs, jn_frame);
         return jn_msgs;

@@ -299,8 +299,9 @@ PUBLIC json_t *trq_answer(
 
 /**
     The messages of a frame that a C_QIOGATE sent, YOURS: the list of a batch
-    ({"__trq_batch__": [msg, ...]}, with batch_msgs > 1), or a list of the one
-    message of a plain frame. NULL when a batch is not a list of objects.
+    ({"__trq_batch__": [msg, ...]}, with batch_msgs > 1: that key ALONE), or a
+    list of the one message of any other frame. NULL when a batch is not a
+    list of objects.
 */
 PUBLIC json_t *trq_frame_msgs(
     json_t *jn_frame    // not owned

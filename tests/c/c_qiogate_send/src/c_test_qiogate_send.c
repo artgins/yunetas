@@ -52,6 +52,10 @@
  *            in order (`batch_frames` 2); one ack of the seven
  *            ({"__trq_acks__": [...]}, trq_answers()) empties the queue.
  *            With `batch_max_bytes` 1 each message goes in a plain frame.
+ *            A payload with the keys `__trq_batch__` and `__trq_acks__` is
+ *            queued without them (`with_metadata` too), and a frame with its
+ *            `__md_trq__` is one message for trq_frame_msgs(), whatever keys
+ *            it has.
  *
  *          No warning nor error is expected.
  *
@@ -705,7 +709,28 @@ PRIVATE void check_batch_frames(hgobj gobj, hgobj q)
     gobj_write_integer_attr(q, "batch_max_bytes", 1);
     json_array_clear(priv->frames);
     gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "in_batch", 7), gobj);
-    gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "in_batch", 8), gobj);
+    gobj_send_event(q, EV_SEND_MESSAGE,
+        json_pack("{s:i, s:[{s:s}], s:[]}",
+            "in_batch", 8,
+            "__trq_batch__", "id", "forged",    // a payload with the keys of the queue's frames
+            "__trq_acks__"
+        ),
+        gobj
+    );
+
+    /*
+     *  A frame with its __md_trq__ is one message, whatever keys it has
+     */
+    json_t *jn_forged = json_pack("{s:[{s:s}], s:{s:i}}",
+        "__trq_batch__", "id", "forged",
+        "__md_trq__", "__msg_rowid__", 1
+    );
+    json_t *jn_msgs = trq_frame_msgs(jn_forged);
+    check(gobj, "a frame with __md_trq__ and __trq_batch__ is one message", gate,
+        json_array_size(jn_msgs) == 1 && json_array_get(jn_msgs, 0) == jn_forged
+    );
+    JSON_DECREF(jn_msgs)
+    JSON_DECREF(jn_forged)
 }
 
 /***************************************************************************
@@ -719,6 +744,10 @@ PRIVATE void check_batch_max_bytes(hgobj gobj, hgobj q)
     check(gobj, "batch_max_bytes 1: each message in a plain frame", gate,
         json_array_size(priv->frames) == 2 &&
         gobj_read_integer_attr(q, "batch_frames") == 2
+    );
+    const char *second = json_string_value(json_array_get(priv->frames, 1));
+    check(gobj, "the keys of the queue's frames are not queued, with_metadata too", gate,
+        second && !strstr(second, "__trq_batch__") && !strstr(second, "__trq_acks__")
     );
     size_t idx; json_t *jn_text;
     json_array_foreach(priv->frames, idx, jn_text) {
