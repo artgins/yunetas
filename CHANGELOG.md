@@ -1,5 +1,29 @@
 # **Changelog**
 
+## v7.34.28 (2026-12-15)
+
+A lite release: only the control center changes. The tests of the control
+center passed (`test_c_controlcenter_scenarios`, `test_c_agent_controlcenter_link`).
+No measured figure runs the change, so there is no study and no new report.
+Update the control center (1996 and 1997) only.
+
+### Added
+
+- **`scenarios` answers the `state` of each scenario**: what its last run
+  that changed its state left it in. `running` is a start or a resume,
+  `paused` a pause, and `stopped` a stop or no such run. `save-scenario`
+  answers it too. A list of scenarios shows whether each one runs without
+  reading the runs of each one. A run that did some of its steps only still
+  changes the state. A run going now stays `run_in_flight`, and a `max_run`
+  stop not tried again stays `stop_given_up`. Asked for by the GUI of
+  scenarios that yunetadeploy builds.
+- **Docs: a client of the scenarios that is not the web console**
+  (`controlcenter`): how it subscribes to `EV_SCENARIO_RUN_ENDED`, takes the
+  readings of `watch-scenario`, renews the watch, keeps one watch per node
+  for all its views, and gets a user of its own with exactly the three
+  permissions of the scenarios (the role `operate-scenarios`, made by
+  command).
+
 ## v7.34.27 (2026-12-15)
 
 A full release. gobj-c reads the items of a json array from its text, as it
