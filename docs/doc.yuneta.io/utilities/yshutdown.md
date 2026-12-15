@@ -13,6 +13,14 @@ yshutdown --no-kill-agent     # stop the yunos, leave the agent running (-n)
 yshutdown --no-kill-system    # leave logcenter running too (-s)
 ```
 
+Each yuno is killed with SIGKILL, by the pid of its `yuno.pid`. Before that,
+its watcher gets a SIGQUIT: the parent of that pid, when the parent is the
+same program. The watcher then does not relaunch the yuno. Since 7.34.22 a
+watcher relaunches a child that SIGKILL ended, because the OOM killer sends
+SIGKILL. A `yuno.pid` that holds no pid above 1 is said and skipped: up to
+7.34.21 a pid of 0 went to `kill()`, which sends the signal to the whole
+process group of `yshutdown`.
+
 `yuneta_agent22` is never stopped: it writes no `yuno.pid`, and the agent
 is looked for by its exact name. On a node with the agents' systemd units,
 `yshutdown` followed by `yuneta_agent --start` starts the agent OUTSIDE its

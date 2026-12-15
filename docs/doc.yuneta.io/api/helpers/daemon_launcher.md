@@ -210,7 +210,10 @@ Returns `0` on normal shutdown, or a non-zero value on error.
 **Notes**
 
 - The watcher process relaunches the child each time it exits
-  abnormally: 2 s after its end the first time. When each new child ends
+  abnormally: a non-zero exit code, or any signal. SIGKILL is a signal like
+  the others, because the OOM killer sends it. Up to 7.34.21 the watcher
+  did not relaunch a child that SIGKILL ended. The first relaunch is 2 s
+  after the end. When each new child ends
   within 60 s of its start, the wait doubles, up to 60 s, and a child that
   lived longer sets it back to 2 s ([Entry point §4.3](#entry-point-watcher)).
   See [`get_relaunch_times()`](#get_relaunch_times) to
@@ -218,7 +221,9 @@ Returns `0` on normal shutdown, or a non-zero value on error.
 - Use [`daemon_shutdown()`](#daemon_shutdown) from another process (or
   the child itself) to terminate both watcher and child cleanly.
 - A SIGQUIT to the watcher is the stop: its child is not relaunched, and
-  the watcher passes the SIGQUIT to the child it waits for. So a stop that
+  the watcher passes the SIGQUIT to the child it waits for. It is the only
+  way to say "do not relaunch". A process that kills the child with SIGKILL
+  on purpose sends the watcher a SIGQUIT first. So a stop that
   comes while the watcher forks a child, which the sender did not know,
   stops that child too. Up to 7.29.3 only a stop that came before the
   watcher looked at it after the fork reached the child. A later one

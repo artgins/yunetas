@@ -546,7 +546,10 @@ and with no difference of layout. The full inventory is in
 > `yuneta_agent22.service`. Start, stop and restart them with `systemctl`.**
 > Each unit runs the agent's own daemon (`--start`), whose watcher relaunches
 > the agent when it crashes, and writes the watcher's pid for systemd
-> (`--pid-file`). Stopping or restarting a unit does not stop the yunos
+> (`--pid-file`). The watcher also relaunches an agent or a yuno that the
+> OOM killer ends, and the units keep running then (`OOMPolicy=continue`,
+> 7.34.22+). With the default of systemd, `stop`, an OOM kill of any yuno
+> stopped the main agent's unit. Stopping or restarting a unit does not stop the yunos
 > (`KillMode=process`). The units are independent: one agent can be stopped,
 > upgraded or fail while the other keeps the node reachable, so never stop
 > both at once.

@@ -439,6 +439,12 @@ Up to 7.30.17 every pid that a refused card gave got the SIGKILL, so a
 session was able to kill any process of the user. With `"pid": -1` that was every
 process of the user, `yuneta_agent22` included.
 
+Before the SIGKILL, the parent of that pid gets a SIGQUIT, when the parent is
+a process of that yuno too: its watcher. The watcher then does not relaunch
+the yuno. Since 7.34.22 a watcher relaunches a child that SIGKILL ended,
+because the OOM killer sends SIGKILL. Without the SIGQUIT, a refused yuno
+is relaunched 2 s later and is refused again.
+
 **A card the agent accepts.** The `pid` and `watcher_pid` of an accepted card
 are recorded as `yuno_pid` and `watcher_pid` only when they pass the same
 test. Any other value is recorded as 0, with one WARNING:
@@ -521,7 +527,13 @@ An **orderly shutdown**, not a SIGKILL, performed by
 
    That is a pid that ended and was given to another process. Up to 7.30.17
    it was also a pid taken from a card: see the next paragraph.
-3. If the chosen signal is `SIGKILL` and the yuno got it (or was already
+3. If the chosen signal is `SIGKILL`, the watcher gets a SIGQUIT before the
+   yuno gets its SIGKILL, when both are processes of the yuno. The watcher
+   then does not relaunch the yuno: since 7.34.22 a watcher relaunches a
+   child that SIGKILL ended, the signal of the OOM killer. A watcher that
+   cannot get the SIGQUIT is a WARNING (*"Cannot stop the watcher of the
+   yuno before its SIGKILL: it can relaunch the yuno"*).
+   If the yuno got its SIGKILL (or was already
    gone), the watcher is killed too, when it is a process of the yuno. A watcher that cannot be signalled is a
    WARNING and not a failure of the kill: a watcher whose child ends leaves
    by itself. The WARNING says which case it is (*"Cannot kill the watcher
@@ -557,7 +569,8 @@ or outlived a restart of the agent: §4.6) is reached too. It is found in
 `/proc` as the sweeps find it, and its processes -- watcher and child -- get
 the same signal: `signal2kill`, or SIGKILL with `force=1`. The watcher
 notes a SIGQUIT (it does not relaunch the child) and ends with its child's
-exit. Nothing will say it closed, so it is not waited for: the answer says
+exit. With SIGKILL, both processes get a SIGQUIT first, so the watcher does
+not relaunch the child that the SIGKILL ends. Nothing will say it closed, so it is not waited for: the answer says
 it at once, with its pids -- and says that a `run-yuno` sent before they are
 gone does not launch them again (it finds them alive) --, and the answer of
 the connected ones adds how many were signalled.
@@ -590,7 +603,7 @@ not poll pids. It does not know "exited normally" from "segfaulted".
 **The restart, however, does not depend on the agent.** Every yuno
 started with `--start` runs under a per-yuno watcher process (the
 first-fork survivor in [`ydaemon.c`](https://github.com/artgins/yunetas/blob/7.34.21/kernel/c/root-linux/src/ydaemon.c)). When the yuno child dies abnormally
-(any signal other than `SIGKILL`, or any non-zero exit code), the watcher
+(any signal, `SIGKILL` included, or any non-zero exit code), the watcher
 waits and re-execs the same binary: 2 s the first time, doubling up to 60 s
 while each new child ends within 60 s of its start. During that wait the
 watcher is alive, so the agent sees the yuno as alive but not connected and
@@ -873,12 +886,14 @@ This is the worst form of flapping. If you suspect a stale pid, clear
 SIGKILL". A yuno that discards `SIGQUIT`, or whose signalfd handler is
 blocked, stays alive, and the record of the agent stays at `running`.
 
-A `kill -9 <yuno_pid>` from the shell ends the yuno for good: the watcher
-takes a SIGKILL on its child as a decision, not a crash, and exits too
-(`ydaemon.c`. Any other signal is a crash, and the child is relaunched
-after 2s). `kill-yuno force=1` and `set-quick-kill` send
-SIGKILL to both pids, the watcher too. That is the only way for the agent to
-stop a yuno that does not cooperate
+A `kill -9 <yuno_pid>` from the shell does not end the yuno: the watcher
+relaunches it 2 s later, as after any signal. SIGKILL is the signal of the
+OOM killer, and a yuno that it ends must run again. Up to 7.34.21 the watcher
+took a SIGKILL on its child as a decision and exited, and the yuno stayed
+down. To stop a yuno from the shell, send its watcher a SIGQUIT
+(`kill -QUIT <watcher_pid>`). `kill-yuno force=1` and `set-quick-kill` send
+the watcher a SIGQUIT, then SIGKILL to both pids. That is the only way for the
+agent to stop a yuno that does not cooperate
 ([`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.21/yunos/c/yuno_agent/src/c_agent.c), and [`ENTRY_POINT.md §7`](ENTRY_POINT.md#entry-point-kill-yuno)).
 
 ### 5.4 `pause` ≠ `SIGSTOP`, `play` ≠ `SIGCONT`

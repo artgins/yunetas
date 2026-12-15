@@ -147,11 +147,12 @@ PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id);
 PRIVATE json_t *find_living_yuno_pids(hgobj gobj, json_t *yuno);
 PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno);
 PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid);
+PRIVATE void send_stop_before_kill(json_t *jn_pids);
 PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id, pid_t pid);
 PRIVATE json_t *signal_unconnected_yunos(hgobj gobj, json_t *kw_filter, BOOL app, int signal2kill, int *not_signalled, hgobj src);
 PRIVATE void kill_yuno_unregistered(hgobj gobj, json_t *yuno, json_t *jn_killed);
 PRIVATE void restart_wait_tick(hgobj gobj);
-PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, uint64_t *start_time);
+PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, pid_t *ppid, uint64_t *start_time);
 PRIVATE BOOL process_is_gone(hgobj gobj, pid_t pid, uint64_t start_time);
 PRIVATE void restart_spare_tick(hgobj gobj);
 PRIVATE BOOL launch_spared_yuno(hgobj gobj, const char *yuno_id, json_t *jn_pids);
@@ -12059,12 +12060,35 @@ PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid)
 }
 
 /***************************************************************************
+ *  A SIGQUIT to each process of a yuno (`jn_pids`, its watcher and its
+ *  child) before the SIGKILL that kills it on purpose: the watcher notes
+ *  the stop and does not relaunch the child that the SIGKILL ends. A
+ *  watcher relaunches a child ended by SIGKILL (7.34.22+), the signal of
+ *  the OOM killer. The child gets the SIGQUIT too, and the SIGKILL cuts
+ *  the orderly stop it begins.
+ ***************************************************************************/
+PRIVATE void send_stop_before_kill(json_t *jn_pids)
+{
+    int idx; json_t *jn_pid;
+    json_array_foreach(jn_pids, idx, jn_pid) {
+        pid_t pid = (pid_t)json_integer_value(jn_pid);
+        if(pid > 1) {
+            kill(pid, SIGQUIT); // a failure is said by the SIGKILL that follows
+        }
+    }
+}
+
+/***************************************************************************
  *  SIGKILL the process that sent an identity card the agent refuses, only
  *  when it is one of the processes of that yuno (find_living_yuno_pids():
  *  argv[0] its role, its configuration in its bin dir). The pid of a card
  *  is the peer's word: up to 7.30.17 whatever pid it said got the SIGKILL,
  *  a process of anybody's, and -1 every process of the user, yuneta_agent22
  *  included. `yuno` is the agent's record of that id, NULL if it has none.
+ *  Its watcher, its parent when it is a process of that yuno too, gets a
+ *  SIGQUIT first, so it does not relaunch it: since 7.34.22 a watcher
+ *  relaunches a child ended by SIGKILL, and a refused yuno would be
+ *  relaunched to be refused again.
  ***************************************************************************/
 PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id, pid_t pid)
 {
@@ -12073,12 +12097,20 @@ PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id
     }
 
     BOOL its_own = FALSE;
+    pid_t watcher_pid = 0;
     if(yuno && pid > 1) {
         json_t *jn_pids = find_living_yuno_pids(gobj, yuno);
         if(!jn_pids) {
             return; // Error already logged
         }
         its_own = is_yuno_process(jn_pids, pid);
+        char state = 0;
+        pid_t ppid = 0;
+        uint64_t start_time = 0;
+        if(its_own && read_process_stat(gobj, pid, &state, &ppid, &start_time) == 0 &&
+                is_yuno_process(jn_pids, ppid)) {
+            watcher_pid = ppid;
+        }
         JSON_DECREF(jn_pids)
     }
 
@@ -12094,6 +12126,19 @@ PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id
         return;
     }
 
+    if(watcher_pid && kill(watcher_pid, SIGQUIT) < 0 && errno != ESRCH) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot stop the watcher of a refused identity card: it can relaunch the yuno",
+            "yuno_id",      "%s", yuno_id?yuno_id:"",
+            "pid",          "%d", (int)pid,
+            "watcher_pid",  "%d", (int)watcher_pid,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
     if(kill(pid, SIGKILL) < 0 && errno != ESRCH) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -12111,7 +12156,8 @@ PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id
 /***************************************************************************
  *  A bounce of the node (restart_nodes()) kills every yuno before it runs
  *  them again: also the ones alive that the agent does not know running,
- *  or they would outlive it beside their new instance
+ *  or they would outlive it beside their new instance. Their watchers are
+ *  stopped first (send_stop_before_kill()).
  ***************************************************************************/
 PRIVATE void kill_yuno_unregistered(
     hgobj gobj,
@@ -12124,6 +12170,7 @@ PRIVATE void kill_yuno_unregistered(
         return; // Error already logged
     }
 
+    send_stop_before_kill(jn_pids);
     int idx; json_t *jn_pid;
     json_array_foreach(jn_pids, idx, jn_pid) {
         pid_t pid = (pid_t)json_integer_value(jn_pid);
@@ -12157,7 +12204,8 @@ PRIVATE void kill_yuno_unregistered(
  *  kill-yuno of the yunos alive that the agent does not know running: the
  *  processes of each one (its watcher and its child) get `signal2kill`; a
  *  SIGQUIT tells the watcher not to relaunch, and it ends with its child's
- *  exit (or at once, when it is waiting to relaunch), SIGKILL takes both. Return a list of {id, yuno_role, yuno_name, pids}, owned:
+ *  exit (or at once, when it is waiting to relaunch), SIGKILL takes both,
+ *  after a SIGQUIT to both (send_stop_before_kill()). Return a list of {id, yuno_role, yuno_name, pids}, owned:
  *  the pids signalled. A process that could not be signalled (logged) is
  *  counted in `not_signalled`, not listed: in 7.30.18 it was said
  *  "signalled" all the same.
@@ -12200,6 +12248,9 @@ PRIVATE json_t *signal_unconnected_yunos(
         if(json_array_size(jn_pids) == 0) {
             JSON_DECREF(jn_pids)
             continue;
+        }
+        if(signal2kill == SIGKILL) {
+            send_stop_before_kill(jn_pids);
         }
         json_t *jn_signalled_pids = json_array();
         int idx2; json_t *jn_pid;
@@ -12406,7 +12457,10 @@ PRIVATE int run_yuno(
  *  refuses the signal, "yuno PID NULL" when the record has no pid, and
  *  "not a process of that yuno" when its pid is alive and is not one of
  *  find_living_yuno_pids(): only a process of the yuno is signalled, and
- *  its watcher only when it is one too.
+ *  its watcher only when it is one too. With SIGKILL the watcher gets a
+ *  SIGQUIT before the yuno its SIGKILL, so it does not relaunch it: since
+ *  7.34.22 a watcher relaunches a child ended by SIGKILL, the signal of
+ *  the OOM killer.
  *  A yuno already gone (ESRCH) is no failure, and kill-yuno waits for its
  *  EV_ON_CLOSE like the others': a process closes its sockets when it
  *  exits, before it can be reaped, so the end of its channel is already
@@ -12469,10 +12523,28 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
     BOOL watcher_is_yuno = is_yuno_process(jn_yuno_pids, watcher_pid);
     JSON_DECREF(jn_yuno_pids)
 
+    if(signal2kill == SIGKILL && pid_is_yuno && watcher_is_yuno) {
+        if(kill(watcher_pid, SIGQUIT) < 0 && errno != ESRCH) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot stop the watcher of the yuno before its SIGKILL: it can relaunch the yuno",
+                "yuno_id",      "%s", yuno_id,
+                "watcher_pid",  "%d", (int)watcher_pid,
+                "yuno_role",    "%s", yuno_role,
+                "yuno_name",    "%s", yuno_name?yuno_name:"",
+                "yuno_release", "%s", yuno_release?yuno_release:"",
+                "error",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+    }
+
     if(!pid_is_yuno) {
         char state = 0;
         uint64_t start_time = 0;
-        int st = (pid > 1)? read_process_stat(gobj, pid, &state, &start_time) : 0;
+        int st = (pid > 1)? read_process_stat(gobj, pid, &state, NULL, &start_time) : 0;
         if(pid > 1 && (st == -1 || (st == 0 && state == 'Z'))) {
             yuno_was_gone = TRUE;   // ended, or dead and not reaped yet
         } else {
@@ -13596,7 +13668,7 @@ PRIVATE void note_killed(hgobj gobj, json_t *jn_killed, const char *yuno_id, jso
         pid_t pid = (pid_t)json_integer_value(jn_pid);
         uint64_t start_time = 0;
         char state;
-        int r = read_process_stat(gobj, pid, &state, &start_time);
+        int r = read_process_stat(gobj, pid, &state, NULL, &start_time);
         if(r == -1) {
             continue;   // gone already: nothing to wait for
         }
@@ -13853,15 +13925,15 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
 }
 
 /***************************************************************************
- *  The state of a process and its start time (clock ticks since boot),
- *  from /proc/<pid>/stat. 0 read; -1 the process does not exist (ENOENT,
- *  ESRCH); -2 it cannot be told (another errno -- EMFILE, a hidepid mount
- *  -- or a content that does not parse), logged at the transition only:
- *  the restart asks every 100 ms.
+ *  The state of a process, its parent (`ppid`, NULL to skip it) and its
+ *  start time (clock ticks since boot), from /proc/<pid>/stat. 0 read; -1
+ *  the process does not exist (ENOENT, ESRCH); -2 it cannot be told
+ *  (another errno -- EMFILE, a hidepid mount -- or a content that does not
+ *  parse), logged at the transition only: the restart asks every 100 ms.
  ***************************************************************************/
 PRIVATE BOOL proc_stat_failing_said = FALSE;
 
-PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, uint64_t *start_time)
+PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, pid_t *ppid, uint64_t *start_time)
 {
     char path[PATH_MAX];
     char bf[1024];
@@ -13897,7 +13969,7 @@ PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, uint64_t *star
     bf[n] = 0;
     /*
      *  After the command, which may hold spaces and ')': its state (field
-     *  3) and, 19 fields later, its start time (field 22)
+     *  3), its parent (field 4) and its start time (field 22)
      */
     char *p = strrchr(bf, ')');
     if(p) {
@@ -13906,6 +13978,10 @@ PRIVATE int read_process_stat(hgobj gobj, pid_t pid, char *state, uint64_t *star
         for(int field = 3; tok; field++, tok = strtok_r(NULL, " ", &save)) {
             if(field == 3) {
                 *state = tok[0];
+            } else if(field == 4) {
+                if(ppid) {
+                    *ppid = (pid_t)strtol(tok, NULL, 10);
+                }
             } else if(field == 22) {
                 *start_time = strtoull(tok, NULL, 10);
                 proc_stat_failing_said = FALSE;
@@ -13941,7 +14017,7 @@ PRIVATE BOOL process_is_gone(hgobj gobj, pid_t pid, uint64_t start_time)
 {
     char state = 0;
     uint64_t now_start = 0;
-    int r = read_process_stat(gobj, pid, &state, &now_start);
+    int r = read_process_stat(gobj, pid, &state, NULL, &now_start);
     if(r == -1) {
         return TRUE;
     }

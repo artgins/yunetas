@@ -3,12 +3,19 @@
  *
  *          Shutdown all Yuneta processes, including the agent
  *
+ *          Each yuno is killed by the pid of its pid file (SIGKILL), after
+ *          a SIGQUIT to its watcher: since 7.34.22 a watcher relaunches a
+ *          child ended by SIGKILL, the signal of the OOM killer, and none
+ *          after a SIGQUIT.
+ *
  *          Copyright (c) 2016 Niyamaka.
+ *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
 #include <stdio.h>
 #include <argp-standalone.h>
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <unistd.h>
 #include <string.h>
@@ -135,6 +142,68 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 }
 
 /***************************************************************************
+ *  The name (comm) and the parent of a process, from /proc/<pid>/stat.
+ *  0 read, -1 gone or not readable.
+ ***************************************************************************/
+static int read_comm_and_parent(int pid, char *comm, size_t comm_size, int *ppid)
+{
+    char path[PATH_MAX];
+    char bf[1024];
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    FILE *file = fopen(path, "r");
+    if(!file) {
+        return -1;
+    }
+    size_t n = fread(bf, 1, sizeof(bf) - 1, file);
+    fclose(file);
+    bf[n] = 0;
+    char *start = strchr(bf, '(');
+    char *end = strrchr(bf, ')');
+    if(!start || !end || end < start) {
+        return -1;
+    }
+    char state;
+    if(sscanf(end + 1, " %c %d", &state, ppid) != 2) {
+        return -1;
+    }
+    *end = 0;
+    snprintf(comm, comm_size, "%s", start + 1);
+    return 0;
+}
+
+/***************************************************************************
+ *  A SIGQUIT to the watcher of `pid`: its parent, when it is the same
+ *  program (the watcher forks its child, it does not exec it). A yuno with
+ *  no watcher (run in the foreground) has another parent, left alone.
+ ***************************************************************************/
+static void stop_watcher_of(int pid, int verbose)
+{
+    char comm[NAME_MAX];
+    char parent_comm[NAME_MAX];
+    int ppid = 0;
+    int parent_ppid = 0;
+    if(read_comm_and_parent(pid, comm, sizeof(comm), &ppid) < 0 || ppid <= 1) {
+        return; // gone, or no watcher: the kill that follows says it
+    }
+    if(read_comm_and_parent(ppid, parent_comm, sizeof(parent_comm), &parent_ppid) < 0) {
+        return; // the parent is gone: nobody to relaunch it
+    }
+    if(strcmp(comm, parent_comm) != 0) {
+        return; // not a watcher
+    }
+    int ret = kill(ppid, SIGQUIT);
+    int err = (ret < 0)? errno : 0;
+    if(verbose) {
+        printf("Stop ret %d, watcher pid %d of pid %d, errno %d\n", ret, ppid, pid, err);
+    }
+    if(ret < 0 && err != ESRCH) {
+        printf("Watcher pid %d of pid %d, cannot stop it: it can relaunch the yuno. Error '%s'\n",
+            ppid, pid, strerror(err)
+        );
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 static int kill_yuno(const char *directory, const char *pidfile, int verbose)
@@ -148,6 +217,11 @@ static int kill_yuno(const char *directory, const char *pidfile, int verbose)
     if(x) {} // avoid warning
     fclose(file);
 
+    if(pid <= 1) {
+        printf("Pid file '%s' holds no pid of a process (%d): not killed\n", pidfile, pid);
+        return -1;
+    }
+    stop_watcher_of(pid, verbose);
     int ret = kill(pid, SIGKILL);
     if(verbose) {
         printf("Kill ret %d, pid %d, errno %d, file '%s'\n", ret, pid, ret<0?errno:0, pidfile);

@@ -83,7 +83,10 @@ PRIVATE sigset_t yuno_set;
  *  SIGQUIT, the stop, is not ignored by the watcher: it is noted, and the
  *  child that ends after it is not relaunched, whatever its end (SA_RESTART:
  *  the wait goes on). Up to 7.25.22 it was ignored, and an agent that
- *  crashed in its orderly stop was relaunched 2 s later. It is unblocked
+ *  crashed in its orderly stop was relaunched 2 s later. It is the only
+ *  way to say "not again": a child ended by a signal, SIGKILL included, is
+ *  relaunched, so whoever kills a yuno with SIGKILL on purpose sends its
+ *  watcher a SIGQUIT first. It is unblocked
  *  too: a yuno starts with its signals blocked (entry_point.c), and one
  *  that the agent launched up to 7.29.3 inherited the agent's mask.
  *
@@ -403,6 +406,12 @@ PRIVATE int relauncher(
         }
 
         if(WIFSIGNALED(status)) {
+            /*
+             *  Every signal is relaunched, SIGKILL too: it is what the OOM
+             *  killer sends. Who kills a yuno on purpose stops its watcher
+             *  first (SIGQUIT). Up to 7.34.21 a SIGKILL was taken for a kill
+             *  on purpose, and a yuno that the OOM killer ended stayed down.
+             */
             signal_code = (int)(int8_t)(WTERMSIG(status));
             if(debug) {
                 print_error(0, "Process child signalized with signal %d, process %s, pid %d",
@@ -410,9 +419,6 @@ PRIVATE int relauncher(
                     process_name,
                     getpid()
                 );
-            }
-            if(signal_code == SIGKILL) {
-                return 1; // Exit
             }
             return -1; // relaunch
 

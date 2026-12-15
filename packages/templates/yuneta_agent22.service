@@ -42,6 +42,13 @@
 #   disk: after the uuid, so the clone's first boot gets its own key). Both
 #   agents serve that pair, so both units run it; it locks too.
 #
+#   OOMPolicy=continue: the OOM killer kills ONE process of the cgroup
+#   (the agent, or a program it runs) with SIGKILL, and the watcher
+#   relaunches the agent (7.34.22+). systemd's default, stop, stopped this whole unit when the
+#   OOM killer killed any process in it, and with Restart=no the agent
+#   stayed down (seen on 2026-12-15: OOMPolicy=stop on Debian 13 and on
+#   Rocky 9). OOMPolicy came in systemd 243; an older one ignores the key.
+#
 #   An agent started by hand with `--start` runs outside this unit, and
 #   systemd does not see it: start and stop it with systemctl.
 #
@@ -69,6 +76,7 @@ ExecStopPost=-/bin/sh -c 'cg=$$(systemctl show -p ControlGroup --value %n); for 
 KillMode=process
 SuccessExitStatus=SIGKILL
 Restart=no
+OOMPolicy=continue
 TimeoutStartSec=30
 TimeoutStopSec=30
 

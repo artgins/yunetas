@@ -21,8 +21,9 @@
 #        - an unknown yuno, pid -1: nothing is killed. Up to 7.30.17 the
 #          agent sent SIGKILL to the pid of every card it refused, and -1 is
 #          every process of the user: this peer too (run_test.sh fails).
-#      The yuno killed with SIGKILL stays down (a watcher does not relaunch
-#      a yuno killed that way), and a run-yuno runs it again.
+#      The yuno killed stays down: the agent sends its watcher a SIGQUIT
+#      before the SIGKILL (since 7.34.22 a watcher relaunches a child ended
+#      by SIGKILL), and a run-yuno runs it again.
 #   5. a card the agent ACCEPTS, of a yuno registered and not running, with
 #      pid -1 and watcher_pid -1: neither is recorded (a WARNING), and a
 #      kill-yuno of it is refused (no pid). Up to 7.30.17 the agent recorded
@@ -45,7 +46,10 @@
 #      watcher is a process of the yuno), and the agent registers the
 #      relaunched one: one instance, and no "ALREADY living" beyond the two
 #      cards of 4 (run_test.sh). It is the order of events of a relaunch by
-#      the watcher that meets a launch by the agent.
+#      the watcher that meets a launch by the agent. Then a SIGKILL from
+#      outside the agent, the signal of the OOM killer: the same watcher
+#      relaunches it (up to 7.34.21 it stayed down). Then kill-yuno force=1:
+#      the agent stops its watcher first, and it stays down.
 #   8. trace-on-yuno and trace-off-yuno of a yuno not connected (killed):
 #      refused, naming it, and `traced` not touched; run again it has its
 #      saved trace, and a trace-off then resets it. Up to 7.30.22
@@ -237,16 +241,22 @@ async def run_and_wait(ws, yid):
     return None
 
 
-async def kill_and_wait(ws, yid, row):
+async def kill_and_wait(ws, yid, row, force=False):
     """kill-yuno of the yuno of `row` (list-yunos), and wait until it and
     its watcher are gone. kill-yuno answers when the yuno left the agent;
     its watcher ends right after (its child ended with 0), and until then a
     run-yuno is refused ("alive but not connected"), as it must be while a
-    process of the yuno lives"""
+    process of the yuno lives. With `force`, kill-yuno force=1: SIGKILL,
+    after a SIGQUIT to the watcher"""
     pid = row.get("yuno_pid") or 0
     watcher_pid = row.get("watcher_pid") or 0
-    r = await ask(ws, "kill-yuno", {"id": yid}, secs=30)
-    check("kill-yuno %s: %s" % (yid, r.get("comment")), r.get("result") == 0)
+    kw = {"id": yid}
+    how = "kill-yuno"
+    if force:
+        kw["force"] = True
+        how = "kill-yuno force=1"
+    r = await ask(ws, "kill-yuno", kw, secs=30)
+    check("%s %s: %s" % (how, yid, r.get("comment")), r.get("result") == 0)
     for i in range(100):
         r = await ask(ws, "list-yunos", {"id": yid})
         rows = r.get("data") or []
@@ -254,7 +264,7 @@ async def kill_and_wait(ws, yid, row):
                 rows and not rows[0].get("yuno_running"):
             return
         await asyncio.sleep(0.1)
-    check("kill-yuno %s: it and its watcher ended" % yid, False)
+    check("%s %s: it and its watcher ended" % (how, yid), False)
 
 
 async def saved(path):
@@ -460,8 +470,8 @@ async def main():
     await refused_card("logcenter", yuno["yuno_pid"], **same_yuno)
     check("a second card of the running yuno, its own pid: killed", not alive(yuno["yuno_pid"]))
 
-    #   The agent killed it with SIGKILL, and a watcher does not relaunch a
-    #   yuno killed that way (ydaemon.c): the yuno is down until it is run
+    #   The agent killed it with SIGKILL, after a SIGQUIT to its watcher, so
+    #   the watcher does not relaunch it: the yuno is down until it is run
     #   again. Then run-yuno: its new pid is recorded
     for i in range(100):    # up to 10 s
         r = await ask(ws, "list-yunos", {"yuno_role": "logcenter", "yuno_name": "x"})
@@ -471,7 +481,7 @@ async def main():
         await asyncio.sleep(0.1)
     check("the killed logcenter is down", bool(rows) and not rows[0].get("yuno_running"))
     await asyncio.sleep(3)  # a watcher relaunches a crashed yuno 2 s after its end
-    check("its watcher does not relaunch a yuno killed with SIGKILL",
+    check("its watcher does not relaunch a yuno that the agent killed",
         not processes_named("logcenter"))
     r = await ask(ws, "list-yunos", {"yuno_role": "logcenter", "yuno_name": "x"})
     rows = r.get("data") or []
@@ -543,7 +553,35 @@ async def main():
             check("one instance: its watcher and its child",
                 sorted(processes_named("logcenter")) ==
                     sorted([relaunched["watcher_pid"], relaunched["yuno_pid"]]))
-        await kill_and_wait(ws, yid, relaunched)
+
+            #   A SIGKILL from outside the agent, the signal of the OOM
+            #   killer: the same watcher relaunches it. Up to 7.34.21 the
+            #   watcher took it for a kill on purpose and the yuno stayed down
+            killed = relaunched
+            os.kill(killed["yuno_pid"], signal.SIGKILL)
+            relaunched = None
+            for i in range(150):    # up to 15 s
+                r = await ask(ws, "list-yunos", {"id": yid})
+                rows = r.get("data") or []
+                if rows and rows[0].get("yuno_running") and \
+                        rows[0].get("yuno_pid") not in (0, killed["yuno_pid"]):
+                    relaunched = rows[0]
+                    break
+                await asyncio.sleep(0.1)
+            check("a SIGKILL from outside: relaunched by the same watcher",
+                relaunched is not None and relaunched.get("watcher_pid") == killed.get("watcher_pid"))
+
+        if relaunched:
+            #   kill-yuno force=1: the agent sends the watcher a SIGQUIT
+            #   before the SIGKILL, and the yuno stays down
+            await kill_and_wait(ws, yid, relaunched, force=True)
+            await asyncio.sleep(3)  # a watcher relaunches 2 s after the end
+            check("kill-yuno force=1: its watcher does not relaunch it",
+                not processes_named("logcenter"))
+            r = await ask(ws, "list-yunos", {"id": yid})
+            rows = r.get("data") or []
+            check("kill-yuno force=1: down for the agent too",
+                bool(rows) and not rows[0].get("yuno_running"))
 
         #   8. trace-on-yuno and trace-off-yuno of a yuno not connected to
         #      the agent: nothing reaches it, the answer says so, and

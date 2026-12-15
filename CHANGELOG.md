@@ -1,5 +1,51 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed behavior of the agents
+
+Update the staging node (`wattyzer`) first. This release changes what the
+watcher of every yuno does, so every yuno takes it at its next start with
+this release, and the agents too.
+
+- **A yuno that the OOM killer ends is relaunched, and the agent stays up.**
+  The OOM killer ends a process with SIGKILL. The watcher (the process that
+  relaunches its yuno, `ydaemon.c`) took a SIGKILL of its child for a kill
+  on purpose, and did not relaunch it. Now it relaunches the child after
+  any signal, SIGKILL included, with the same wait: 2 s, then doubled while
+  the child keeps ending within 60 s of its start, up to 60 s.
+    - The stop of a watcher is a SIGQUIT to it, as before. It is now the
+      only way to say "do not relaunch". Whoever kills a yuno on purpose
+      with SIGKILL sends the watcher a SIGQUIT first.
+    - The agent does this in `kill-yuno force=1`, `set-quick-kill`,
+      `disable-yuno`, `deactivate-snap` and `activate-snap`, for a yuno
+      alive but not connected, and for a refused identity card. For the
+      card, the SIGQUIT goes to the parent of the card's pid when it is the
+      watcher of the yuno. Without it, a refused yuno was relaunched 2 s
+      later and was refused again.
+    - `yshutdown` does it too: the parent of the pid of each `yuno.pid`,
+      when it is the same program.
+    - A `kill -9 <yuno pid>` from a shell gives a yuno that is back 2 s
+      later. To stop a yuno, use `kill-yuno`, or `kill -QUIT <watcher pid>`.
+    - Found in the comparison of 2026-12-14: a gate killed with SIGKILL was
+      not relaunched.
+- **The agents' units: `OOMPolicy=continue`.** The default of systemd is
+  `stop`: when the OOM killer ends any process of a unit, systemd stops the
+  whole unit. Every yuno lives in the cgroup of `yuneta_agent.service`, so
+  an OOM kill of any yuno stopped the main agent, and with `Restart=no` it
+  stayed down. Seen on Debian 13 (systemd 257) and Rocky 9 (systemd 252),
+  and checked with a unit that the OOM killer hits: `stop` ends the unit
+  (`Result=oom-kill`), `continue` keeps it. Now the units keep running, and
+  the watcher relaunches the process. An upgrade of the package installs
+  the new units.
+
+### Fixed
+
+- **`yshutdown` no longer sends SIGKILL to pid 0.** A `yuno.pid` that held
+  no number left the pid at 0, and `kill(0, SIGKILL)` kills every process
+  of the group of `yshutdown`, the script that runs it too. Now a pid of 1
+  or less is said and skipped.
+
 ## v7.34.21 (2026-12-14)
 
 A lite release of `agent22`, and two fixes of the packages. `agent22` gets

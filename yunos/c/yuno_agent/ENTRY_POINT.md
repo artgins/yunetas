@@ -260,6 +260,22 @@ after it is **not relaunched**, whatever its end (`SA_RESTART` keeps the
 `waitpid()` going). Up to 7.25.22 SIGQUIT was ignored too, and an agent that
 crashed during its orderly stop was relaunched 2 s later.
 
+**SIGQUIT is the only way to say "do not relaunch".** A child that a signal
+ends is relaunched, and SIGKILL is no exception, because SIGKILL is the
+signal of the OOM killer. So a process that kills a yuno with SIGKILL on
+purpose first sends its watcher a SIGQUIT. The agent does this (§7), and so
+does `yshutdown`. A plain `kill -9 <yuno pid>` from a shell gives a yuno that
+is back 2 s later. To stop a yuno, use `kill-yuno`, or send its watcher a
+SIGQUIT:
+
+```bash
+kill -QUIT <watcher pid>    # the yuno stops in order and is not relaunched
+```
+
+Up to 7.34.21 the watcher took a SIGKILL of its child for a kill on purpose
+and exited. A yuno that the OOM killer ended stayed down, and so did the
+agent itself.
+
 - **Set before the first fork.** `daemon_run()` sets them in the process it
   starts in, so the watcher has them from its first instruction, and a stop
   that comes before the first child is forked launches nothing. Up to 7.29.3
@@ -334,9 +350,9 @@ grep -E 'SigIgn|SigBlk' /proc/<yuno pid>/status   # the same before and after a 
 |--------------------------------------------|--------------------------------------|
 | `WIFEXITED && exit_code == 0`              | return 1 → exit (no relaunch)        |
 | `WIFEXITED && exit_code != 0`              | return -1 → wait + relaunch          |
-| `WIFSIGNALED && signal == SIGKILL`         | return 1 → exit (no relaunch)        |
-| `WIFSIGNALED && signal != SIGKILL` (SEGV…) | return -1 → wait + relaunch          |
+| `WIFSIGNALED`, any signal, SIGKILL too     | return -1 → wait + relaunch          |
 | anything else                              | return -1 → wait + relaunch          |
+| a SIGQUIT came first (the stop)            | return 1 → exit (no relaunch)        |
 
 **The wait grows while the child keeps failing.** The first relaunch comes
 2 s after the end, so a yuno that crashed once is back at once. When the
@@ -719,6 +735,9 @@ treedb:
 
 ```c
 int signal2kill = gobj_read_integer_attr(gobj, "signal2kill");   // default SIGQUIT
+if(signal2kill == SIGKILL) {
+    kill(watcher_pid, SIGQUIT);        // the stop: the watcher does not relaunch
+}
 kill(yuno_pid, signal2kill);
 if(signal2kill == SIGKILL) {
     kill(watcher_pid, signal2kill);    // only on --force / set-quick-kill
@@ -731,11 +750,18 @@ Two modes, toggled by the agent's `signal2kill` attribute (SDATA default
 - **Graceful kill (`set-graceful-kill`, default).** SIGQUIT to the child →
   child's signalfd handler runs `set_yuno_must_die()` → clean exit code
   0 → watcher exits on its own. The agent does **not** touch the watcher.
-- **Quick kill (`set-quick-kill`, or `kill-yuno force=1`).** SIGKILL to
-  the child *and* to the watcher. A SIGKILL on the child alone is enough:
-  the watcher exits on it (table above), it does not relaunch -- the
-  watcher's own SIGKILL is belt and braces. (This line said the opposite
-  until 2026-10, against the code.)
+- **Quick kill (`set-quick-kill`, or `kill-yuno force=1`).** A SIGQUIT to
+  the watcher, then SIGKILL to the child and to the watcher. The SIGQUIT is
+  what stops the relaunch: since 7.34.22 a watcher relaunches a child that
+  SIGKILL ended (table above), because the OOM killer sends SIGKILL. The
+  watcher's own SIGKILL comes microseconds after the child's, before the
+  2 s wait of a relaunch ends, so it stopped the relaunch too. The SIGQUIT
+  makes that independent of the time between the two signals.
+  `deactivate-snap`, `activate-snap` and `disable-yuno` kill this way.
+  A yuno alive but not connected gets the SIGQUIT on each of its
+  processes, its watcher and its child, before the SIGKILL. For a refused
+  identity card, the SIGQUIT goes to the parent of the card's pid, when
+  that parent is the watcher of the yuno.
 
 That is why `kill-yuno` with default options can fail to make a wedged
 yuno go away: the child has to cooperate with SIGQUIT. If a yuno hangs
