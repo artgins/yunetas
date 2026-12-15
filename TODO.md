@@ -860,67 +860,25 @@ application's gate (one application).
 
 ### gui_agent
 
-- **Show a `max_run` stop that waits for its node** (`stop_waits_node` of
-  the controlcenter's `scenarios`, after 7.29.1). While it waits, `stop_at`
-  stays at its due time, in the past; the scenario view shows neither.
-- **A graphical editor of scenarios** (asked by the user on 2026-12-15, for
-  later). Today a scenario is edited as JSON text, and its keys (`yunos`,
-  `links`, `actions`, `switch`, `queue_service`, `rate`, `view`) have to be
-  remembered. The editor works on the graph of the live view: it adds and
-  removes yunos (a card has no delete control today) and links, and edits
-  the switch and the actions of a yuno. It compares the scenario with the
-  yunos that run on its nodes (`list-yunos` of each agent): a yuno of the
-  scenario that its node does not have, and a yuno of the node that the
-  scenario leaves out.
+- **gui_agent stays as it is** (user, 2026-12-15). The GUI of the scenarios
+  goes on in the deploy-center (session Yuneta Deploy), and the scenarios
+  workspace of gui_agent gets no new features. Two items left this list
+  for that reason: showing a `max_run` stop that waits for its node
+  (`stop_waits_node`), and a graphical editor of scenarios that compares a
+  scenario with the yunos of its nodes.
 
-### Control center: the results and the metrics of each test (design under discussion, 2026-12-15)
+### Scenarios and the metrics of each test: in the deploy-center (user, 2026-12-15)
 
-The user's goal: when a test runs, its metrics are kept, so that a person, or
-Claude, sees later or live whether they improve or get worse, and looks in the
-SDK for the cause. The GUI that operates the scenarios and their tests goes to
-the session Yuneta Deploy (decision of the user, 2026-12-15). Where it lives
-(yunetadeploy or another place) is for the user to say. The control center
-side is the SDK's. Nothing of this is built yet. The draft below joins the
-first proposal and what Yuneta Deploy asked for:
-
-- **One run id** joins `scenario_runs`, the test record and its samples.
-- **The control center records the samples while a run goes**, not only a
-  script at its end. A test started from a GUI (`run-scenario start` and
-  `stop`) leaves its metrics too, and a script that dies loses nothing. The
-  script of the test (for example `pasada.sh` of a bench) adds at its end
-  what only it knows (duplicates, gaps, latencies), on the same run id.
-- **A topic `test_runs`**, linked to `scenarios`: the run id, the scenario,
-  the name of the test and its parameters (a free json), the SDK version and
-  the version of each yuno (`{key: version}`), the nodes with their system
-  and CPU, start and end, `result` (`pass`, `fail` or `aborted`) and why,
-  `baseline` (the run of reference of that scenario and test), notes, and a
-  `summary` of FLAT metrics with stable names and units, so that a trend and
-  a comparison need to know no test: `records`, `duplicates`, `gaps`, `lost`,
-  `lat_p50_ms`, `lat_p95_ms`, `lat_p99_ms`, `lat_max_ms`, `drain_s`, and per
-  yuno `cpu_avg.<key>`, `us_per_msg.<key>`, `queue_max.<key>`,
-  `mem_max.<key>`.
-- **The samples**, a timeranger2 series per run: the time, and per yuno
-  `rate_rx`, `rate_tx`, `queue`, `cpu`, `mem`, and per node `cpu`, free
-  memory and disk -- the names of the readings of the live watch, so that one
-  code draws the curve kept and the live one.
-- **`metrics_def`**, in the scenario or in the test: the direction of each
-  metric (higher is better, or worse) and, optionally, a threshold. Without
-  it no GUI can say "regression".
-- **Commands:** `save-test-result run_id=...`, `test-runs scenario_id=
-  [test=] [from= to=] [limit=]` (the summaries, newest first), `test-run
-  run_id=` (one, whole), `test-samples run_id= [keys=] [from= to=]
-  [max_points=]` (reduced in the control center: a run of an hour, every 7 s,
-  of 10 yunos does not travel whole), `set-test-baseline run_id=`,
-  `delete-test-run run_id=`, and an event `EV_TEST_RUN_SAVED`, so that no GUI
-  asks again on a timer.
-- **For whom.** A GUI served by a yuno reaches the control center as ONE user
-  (for example `deploycenter@artgins.com`). Two questions for the user: does
-  that user get `read-scenarios`, `write-scenarios` and `run-scenarios`, and
-  do `run-scenario` and `save-test-result` take an "on behalf of" field, so
-  that `scenario_runs` keeps the person who asked?
-- **The validator.** A question for the user: to publish `validate_scenario()`
-  and the model of `yunos/js/gui_agent/src/monitor_helpers.js` (in gobj-ui),
-  so that a second GUI does not copy them.
+The scenarios and their runs are in `treedb_deploycenter` (yunetadeploy,
+deploycenter 0.52.0), and the deploy-center runs them itself through
+`command-agent`, as the user `scenarios@artgins.com` (role
+`operate-scenarios`: `list-agents` and `command-agent`). So the results and
+the metrics of each test are designed and kept there too: the draft of
+2026-12-15 (one run id, samples recorded while a run goes, a flat summary,
+`metrics_def`, a baseline) went to Yuneta Deploy. The control center keeps
+its scenarios for the web console. Whether they are removed later is open,
+and gui_agent reads them. A need of the deploy-center that the SDK has to
+meet (a figure that no command of the agent gives) comes here.
 
 ### gui_treedb
 

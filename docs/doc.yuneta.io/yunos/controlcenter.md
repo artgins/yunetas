@@ -465,6 +465,7 @@ That token is old and cannot be renewed on the nodes. With a
 its user in `Authz.token_age_exempt_users`, or the agents of before cannot
 log in.
 
+(controlcenter-operator-assertion)=
 ### Who asks: the operator assertion (7.30.9+)
 
 When the control center forwards a command to an agent, it says who asks in
@@ -1922,6 +1923,11 @@ ycommand ... -c 'run-scenario scenario_id=t1 action=stop'
 (controlcenter-other-clients)=
 ### A client of the scenarios that is not the web console
 
+The scenarios of the control center are the model of the web console. A
+program that needs another model (fields of its own, a record of the results
+of each test) keeps its scenarios in its own treedb and drives the nodes with
+`command-agent`. See [](#controlcenter-own-scenarios).
+
 A program can use the scenarios as the web console does: a yuno that serves
 its own web page, or a script. It talks to the control center through a
 `C_IEVENT_CLI` (or `ycommand`) and sends the same commands. Five things are
@@ -1999,6 +2005,73 @@ different from a browser:
    client with Direct Access Grants), and that it has no pending action (no
    password change, no email to verify). Its password is set in the program
    by the person who creates the account, and nobody else sees it.
+
+   A role created by command can change. Send `update-node` again without
+   `create_only`: the list of `permissions` is replaced whole.
+
+(controlcenter-own-scenarios)=
+### A client that keeps its own scenarios
+
+A program can keep its scenarios in its own treedb, with the fields and the
+records that it needs. Then the control center is only the road to the
+nodes. It does not run the steps, stop a `max_run`, record the runs or
+publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
+`command-agent`:
+
+1. **A step is a command of the agent.** The control center sends a step of
+   its own scenarios as `command-yuno` to the agent of the node, and the
+   program does the same:
+
+   ```bash
+   command-agent agent_id=node-b cmd2agent="command-yuno id=pp1 service=sim_controllers command=pause-generation"
+   # -> 0 "Command sent to 1 nodes", then the answer of the node
+   ```
+
+   The control center answers at once with the dispatch, and the answer of
+   the node comes after it ([](#controlcenter-dispatch-answer),
+   [](#controlcenter-answered-by)). In a serial action the program waits for
+   the answer of the node before it sends the next step.
+
+2. **A watch is a command of the agent too.** The program asks the agent for
+   `watch-yuno-stats` with `command-agent`, and writes
+   `"__relays__": ["EV_YUNO_STATS"]` in the kw:
+
+   ```bash
+   command-agent agent_id=node-b cmd2agent="watch-yuno-stats ids=pp1,pp2:sim_controllers period=2000"
+   ```
+
+   Items 2, 3 and 4 of the list above apply: the marker and the event in the
+   FSM, the renewal every third of the `ttl`, and one watch per requester and
+   node. A program that shows several scenarios keeps one watch per node,
+   with every yuno that it shows on that node, and gives each reading to the
+   scenarios that show that yuno.
+
+3. **Who asked.** The agent records each command with the user of the
+   program's session ([](#controlcenter-operator-assertion)). Only the
+   program knows the person who started a run, so the program records that
+   person in its own runs.
+
+4. **A user of its own.** The user of the program needs `list-agents` and
+   `command-agent`. With `command-agent` it can send any command of the agent
+   to any node that the control center reaches, so it can do on the nodes
+   what an operator does. A user of its own does not limit that. It keeps the
+   audit of the scenarios apart from the other work of the program, and the
+   account can be closed without stopping that other work. Create it as in
+   item 6 above, with this role:
+
+   ```json
+   {
+       "id": "command-agents",
+       "description": "Lists the agents and sends them commands",
+       "realm_id": "<realm of the control center>",
+       "service": "controlcenter",
+       "permission": "list-agents",
+       "permissions": [
+           {"permission": "list-agents", "deny": false},
+           {"permission": "command-agent", "deny": false}
+       ]
+   }
+   ```
 
 (controlcenter-configuration)=
 ## Configuration
