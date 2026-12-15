@@ -834,6 +834,34 @@ PUBLIC int json_scan_object_members(
     int n_members
 );
 
+/**rst**
+    An item of a json array as json_scan_array_items() finds it in the
+    TEXT of the array: offsets into that text, nothing copied.
+**rst**/
+typedef struct {
+    json_type type;         // type of the item
+    size_t value_offset;    // the item is text + value_offset, value_length bytes
+    size_t value_length;
+} json_item_span_t;
+
+/**rst**
+    Scan `text` (`len` bytes, no NUL needed): the number of items (0 or
+    more) if it is ONE json array that json_loadb(text, len, flags)
+    accepts, -1 if not. `flags` is 0 or JSON_ALLOW_NUL. It builds nothing
+    and allocates nothing.
+    The spans of the first `max_items` items go to `items`; an answer above
+    `max_items` says how many to ask for, as snprintf() does. With -1 the
+    items are not to be read.
+    Logs only a bad parameter: a text that is not json is an answer.
+**rst**/
+PUBLIC int json_scan_array_items(
+    const char *text,
+    size_t len,
+    size_t flags,
+    json_item_span_t *items,        // out, NULL when max_items is 0
+    int max_items
+);
+
 
 /**rst**
     Set real precision (use in conversion of json to string functions)

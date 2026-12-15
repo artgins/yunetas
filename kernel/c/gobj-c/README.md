@@ -29,7 +29,7 @@ The core GObject framework of Yuneta, in C. The rest of the C kernel and every y
 | `src/glogger.c/h` | Structured JSON logger |
 | `src/gbuffer.c/h` | Growable byte buffer |
 | `src/helpers.c/h` | Paths, timers, strings, static NSS replacements for `CONFIG_FULLY_STATIC` |
-| `src/json_scan.c` | `json_scan_object_members()`: reads the members of a json object from its text, with the verdict of `json_loadb()`, and does not build the object (declared in `helpers.h`) |
+| `src/json_scan.c` | `json_scan_object_members()` and `json_scan_array_items()`: read the members of a json object, or the items of a json array, from its text, with the verdict of `json_loadb()`, and do not build it (declared in `helpers.h`) |
 | `src/dl_list.c/h` | Intrusive doubly-linked list |
 
 ## Typical GClass layout

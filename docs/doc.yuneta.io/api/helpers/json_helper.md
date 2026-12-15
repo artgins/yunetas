@@ -790,6 +790,86 @@ A text that is not json is an answer, not an error: the function writes no log f
 
 ---
 
+(json_scan_array_items)=
+## [`json_scan_array_items()`](https://github.com/artgins/yunetas/blob/7.34.26/kernel/c/gobj-c/src/json_scan.c#L885)
+
+Reads the TEXT of a json array without building it. It answers if the text is one json array, with the same verdict as `json_loadb()`, and it counts the items. For each item, it says where the item is in the text. It builds no json node and allocates no memory.
+
+Use it to read the items of an array one at a time, as text. For example, a `C_QIOGATE` with `batch_msgs` above 1 sends a batch of messages as `{"__trq_batch__": [msg, ...]}`. With this function, the receiver can store each message as the text that it came in, without a parse of the batch and a dump of each message.
+
+```C
+typedef struct {
+    json_type type;         // type of the item
+    size_t value_offset;    // the item is text + value_offset, value_length bytes
+    size_t value_length;
+} json_item_span_t;
+
+int json_scan_array_items(
+    const char *text,
+    size_t len,
+    size_t flags,
+    json_item_span_t *items,        // out, NULL when max_items is 0
+    int max_items
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `text` | `const char *` | The text. It does not need a NUL at the end. |
+| `len` | `size_t` | The number of bytes of `text`. |
+| `flags` | `size_t` | `0` or `JSON_ALLOW_NUL`: the flags that `json_loadb()` gets. Any other flag is an error. |
+| `items` | `json_item_span_t *` | The function writes the span of each item here. `NULL` when `max_items` is `0`. |
+| `max_items` | `int` | The number of entries in `items`. `0` only counts the items. |
+
+**Returns**
+
+The number of items, `0` or more, if `text` is one json array that `json_loadb(text, len, flags)` accepts. `-1` if it is not, or if a parameter is wrong. When the function returns `-1`, do not read `items`.
+
+- The function writes the spans of the first `max_items` items only, and never writes past them. When the return value is more than `max_items`, call the function again with room for that number of items, as you do with `snprintf()`.
+- `type` is the jansson type of the item: `JSON_OBJECT`, `JSON_ARRAY`, `JSON_STRING`, `JSON_INTEGER`, `JSON_REAL`, `JSON_TRUE`, `JSON_FALSE` or `JSON_NULL`.
+- `value_offset` and `value_length` give the text of the item. The text of an item that is an object is a text that [`json_scan_object_members()`](#json_scan_object_members) accepts.
+
+**Example**
+
+```C
+/*
+ *  Store each message of a batch as the text that it came in
+ */
+json_member_span_t m = {.key = "__trq_batch__"};
+if(json_scan_object_members(text, len, JSON_ALLOW_NUL, &m, 1) < 0 ||
+        m.count != 1 || m.type != JSON_ARRAY) {
+    return process_frame_parsed(gobj, gbuf);    // the usual path logs what is wrong
+}
+const char *array = text + m.value_offset;
+
+json_item_span_t items_bf[128];
+json_item_span_t *items = items_bf;
+int n = json_scan_array_items(array, m.value_length, JSON_ALLOW_NUL, items, 128);
+if(n > 128) {
+    items = gbmem_malloc((size_t)n * sizeof(json_item_span_t));
+    if(!items) {
+        return -1;  // Error already logged
+    }
+    json_scan_array_items(array, m.value_length, JSON_ALLOW_NUL, items, n);
+}
+for(int i = 0; i < n; i++) {
+    store_message_as_text(gobj, array + items[i].value_offset, items[i].value_length);
+}
+if(items != items_bf) {
+    gbmem_free(items);
+}
+```
+
+**Notes**
+
+The function and [`json_scan_object_members()`](#json_scan_object_members) run the same scanner, so they have the same verdict as jansson 2.15 and the same one known difference: a raw NUL byte after a number or a literal is refused. The difference between the two is the top level. This function accepts an array only. `json_loadb()` without `JSON_DECODE_ANY` accepts an array or an object. The test `tests/c/helpers/test_json_scan.c` compares the verdict and each item with jansson on the jansson test corpus and on a fuzz of mutated arrays.
+
+A text that is not json is an answer, not an error: the function writes no log for it. It writes an ERROR log for a wrong parameter, and a WARNING log for an array of more items than an `int` counts (a text of more than 4 GB).
+
+---
+
 (json_str_in_list)=
 ## [`json_str_in_list()`](https://github.com/artgins/yunetas/blob/7.34.26/kernel/c/gobj-c/src/helpers.c#L6443)
 

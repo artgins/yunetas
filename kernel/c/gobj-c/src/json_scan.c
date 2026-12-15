@@ -1,8 +1,8 @@
 /****************************************************************************
  *          json_scan.c
  *
- *          Read the top-level members of a json object from its TEXT,
- *          without building the object.
+ *          Read the top-level members of a json object, or the items of
+ *          a json array, from its TEXT, without building it.
  *
  *          json_scan_object_members() answers the question json_loadb()
  *          answers -- is this text one json object? -- with the same
@@ -13,8 +13,16 @@
  *          two or three members of a large object, and the rest of it only
  *          as text, saves the parse, the free and the dump of the whole.
  *
- *          The verdict is the contract: a text this function accepts is a
- *          text jansson accepts, and the other way round. The test
+ *          json_scan_array_items() asks the same of a json array, and
+ *          says where each of its items is in the text: a receiver of a
+ *          batch of messages reads each one as the text it came in.
+ *
+ *          Both run ONE scanner (scan_text()): an object and an array
+ *          differ only in what is recorded of their top level, so the
+ *          grammar is written once.
+ *
+ *          The verdict is the contract: a text these functions accept is
+ *          a text jansson accepts, and the other way round. The test
  *          (tests/c/helpers/test_json_scan.c) holds it to that with
  *          jansson's own corpus and a fuzz against json_loadb().
  *
@@ -23,6 +31,7 @@
  ****************************************************************************/
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
 
 #include "helpers.h"
 
@@ -551,60 +560,25 @@ static inline void skip_whitespace(scan_t *s)
     }
 }
 
-
-
-
-                    /***************************
-                     *      Public
-                     ***************************/
-
-
-
-
 /***************************************************************************
- *  Scan `text` (`len` bytes): 0 if it is ONE json object that
- *  json_loadb(text, len, flags) accepts, -1 if it is not. For each of
- *  `members` it says whether the object has that key at its top level,
- *  and where in the text it is -- the LAST occurrence, as jansson keeps.
+ *  The scanner of both: 0 if `text` (`len` bytes) is ONE json object (an
+ *  array with `is_array`) that json_loadb(text, len, flags) accepts, -1 if
+ *  it is not. Of an object it records the `members` asked for, of an array
+ *  the span of each item (the first `max_items`) and, in *n_items, how
+ *  many there are. Parameters are checked by the callers.
  ***************************************************************************/
-PUBLIC int json_scan_object_members(
+PRIVATE int scan_text(
     const char *text,
     size_t len,
     size_t flags,
+    BOOL is_array,
     json_member_span_t *members,
-    int n_members
+    int n_members,
+    json_item_span_t *items,
+    int max_items,
+    int *n_items
 )
 {
-    if(!text || (n_members > 0 && !members) || n_members < 0) {
-        gobj_log_error(0, LOG_OPT_TRACE_STACK,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "text or members NULL",
-            "n_members",    "%d", n_members,
-            NULL
-        );
-        return -1;
-    }
-    if(flags & ~(size_t)JSON_ALLOW_NUL) {
-        gobj_log_error(0, LOG_OPT_TRACE_STACK,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "only JSON_ALLOW_NUL is a flag of the scan",
-            "flags",        "0x%x", (unsigned)flags,
-            NULL
-        );
-        return -1;
-    }
-
-    for(int i = 0; i < n_members; i++) {
-        members[i].count = 0;
-        members[i].type = JSON_NULL;
-        members[i].value_offset = 0;
-        members[i].value_length = 0;
-        members[i].cut_offset = 0;
-        members[i].cut_length = 0;
-    }
-
     scan_t scan = {
         .text = (const unsigned char *)text,
         .p = (const unsigned char *)text,
@@ -612,6 +586,7 @@ PUBLIC int json_scan_object_members(
         .flags = flags
     };
     scan_t *s = &scan;
+    int n_array_items = 0;
 
     /*
      *  The open containers, a bit each: 1 object, 0 array.
@@ -634,7 +609,7 @@ PUBLIC int json_scan_object_members(
     json_type value_type = JSON_NULL;
 
     skip_whitespace(s);
-    if(s->p >= s->end || *s->p != '{') {
+    if(s->p >= s->end || *s->p != (is_array? '[' : '{')) {
         return -1;
     }
 
@@ -772,9 +747,33 @@ PUBLIC int json_scan_object_members(
             case AFTER_VALUE:
                 if(n_open == 0) {
                     skip_whitespace(s);
-                    return (s->p == s->end)? 0 : -1;
+                    if(s->p != s->end) {
+                        return -1;
+                    }
+                    if(n_items) {
+                        *n_items = n_array_items;
+                    }
+                    return 0;
                 }
-                if(n_open == 1) {
+                if(n_open == 1 && is_array) {
+                    if(n_array_items == INT_MAX) {
+                        // The text's own size, not our contract: a warning
+                        gobj_log_warning(0, 0,
+                            "function",     "%s", __FUNCTION__,
+                            "msgset",       "%s", MSGSET_JSON,
+                            "msg",          "%s", "An array of more items than an int counts",
+                            NULL
+                        );
+                        return -1;
+                    }
+                    if(n_array_items < max_items) {
+                        json_item_span_t *item = &items[n_array_items];
+                        item->type = value_type;
+                        item->value_offset = value_offset;
+                        item->value_length = (size_t)(s->p - s->text) - value_offset;
+                    }
+                    n_array_items++;
+                } else if(n_open == 1) {
                     size_t value_end = (size_t)(s->p - s->text);
                     if(member_idx >= 0) {
                         json_member_span_t *m = &members[member_idx];
@@ -803,8 +802,8 @@ PUBLIC int json_scan_object_members(
                     return -1;
                 }
                 {
-                    size_t top = n_open - 1;
-                    BOOL in_object = (is_object[top/8] & (1u << (top%8)))? TRUE : FALSE;
+                    size_t innermost = n_open - 1;
+                    BOOL in_object = (is_object[innermost/8] & (1u << (innermost%8)))? TRUE : FALSE;
                     if(*s->p == ',') {
                         s->p++;
                         state = in_object? EXPECT_KEY : EXPECT_VALUE;
@@ -819,4 +818,102 @@ PUBLIC int json_scan_object_members(
                 break;
         }
     }
+}
+
+
+
+
+                    /***************************
+                     *      Public
+                     ***************************/
+
+
+
+
+/***************************************************************************
+ *  Scan `text` (`len` bytes): 0 if it is ONE json object that
+ *  json_loadb(text, len, flags) accepts, -1 if it is not. For each of
+ *  `members` it says whether the object has that key at its top level,
+ *  and where in the text it is -- the LAST occurrence, as jansson keeps.
+ ***************************************************************************/
+PUBLIC int json_scan_object_members(
+    const char *text,
+    size_t len,
+    size_t flags,
+    json_member_span_t *members,
+    int n_members
+)
+{
+    if(!text || (n_members > 0 && !members) || n_members < 0) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "text or members NULL",
+            "n_members",    "%d", n_members,
+            NULL
+        );
+        return -1;
+    }
+    if(flags & ~(size_t)JSON_ALLOW_NUL) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "only JSON_ALLOW_NUL is a flag of the scan",
+            "flags",        "0x%x", (unsigned)flags,
+            NULL
+        );
+        return -1;
+    }
+
+    for(int i = 0; i < n_members; i++) {
+        members[i].count = 0;
+        members[i].type = JSON_NULL;
+        members[i].value_offset = 0;
+        members[i].value_length = 0;
+        members[i].cut_offset = 0;
+        members[i].cut_length = 0;
+    }
+
+    return scan_text(text, len, flags, FALSE, members, n_members, NULL, 0, NULL);
+}
+
+/***************************************************************************
+ *  Scan `text` (`len` bytes): the number of items if it is ONE json array
+ *  that json_loadb(text, len, flags) accepts, -1 if it is not. The spans
+ *  of the first `max_items` items go to `items`.
+ ***************************************************************************/
+PUBLIC int json_scan_array_items(
+    const char *text,
+    size_t len,
+    size_t flags,
+    json_item_span_t *items,
+    int max_items
+)
+{
+    if(!text || (max_items > 0 && !items) || max_items < 0) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "text or items NULL",
+            "max_items",    "%d", max_items,
+            NULL
+        );
+        return -1;
+    }
+    if(flags & ~(size_t)JSON_ALLOW_NUL) {
+        gobj_log_error(0, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "only JSON_ALLOW_NUL is a flag of the scan",
+            "flags",        "0x%x", (unsigned)flags,
+            NULL
+        );
+        return -1;
+    }
+
+    int n_items = 0;
+    if(scan_text(text, len, flags, TRUE, NULL, 0, items, max_items, &n_items) < 0) {
+        return -1;
+    }
+    return n_items;
 }

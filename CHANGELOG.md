@@ -1,5 +1,40 @@
 # **Changelog**
 
+## v7.34.27 (2026-12-15)
+
+A full release. gobj-c reads the items of a json array from its text, as it
+already reads the members of a json object. On the dev machine the whole
+suite passed, 544 of 544 (`ulimit -Sn 1024`).
+
+The A/B measured the scanner alone: 32 alternated runs of each side, against
+the gobj-c library of 7.34.26. The scan of an object costs 6 to 8 ns more a
+call: +1.5 % on a record of 820 bytes, +3.3 % on a record of 200 bytes, and
+within the noise on a record of 3.6 KB. That is the price of one grammar for
+the two scans: the object scan is now a call to the scanner they share. A
+text append of timeranger2 costs some 20 to 30 us, so the difference is about
+0.03 % of it. No other measured figure runs the change, so there is no full
+study and no new report.
+
+### Added
+
+- **`json_scan_array_items()`** (gobj-c, declared in `helpers.h`) reads the
+  TEXT of a json array without building it. It returns the number of items
+  if the text is one json array that `json_loadb()` accepts, and -1 if it is
+  not. For each item it gives the type and the place of the item in the
+  text (`json_item_span_t`). It builds no json node and allocates no memory.
+    - It writes the spans of the first `max_items` items only. A return
+      value above `max_items` says how many to ask for, as with `snprintf()`.
+    - It runs the scanner of `json_scan_object_members()`, so the two have
+      the same verdict as jansson. `test_json_scan` compares the verdict and
+      each item with jansson, on the jansson corpus and on a fuzz of
+      mutated arrays.
+    - The use: a receiver of a batch of a `C_QIOGATE`
+      (`{"__trq_batch__": [msg, ...]}`) stores each message as the text that
+      it came in, with no parse of the batch and no dump of each message.
+      An application that stored the messages of a batch this way used 17 %
+      to 19 % less CPU a message than with the batch parsed whole, in
+      batches of 20 and of 100.
+
 ## v7.34.26 (2026-12-15)
 
 ### Added

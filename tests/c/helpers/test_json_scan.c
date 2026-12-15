@@ -1,17 +1,19 @@
 /****************************************************************************
  *          test_json_scan.c
  *
- *          json_scan_object_members() (kernel/c/gobj-c/src/json_scan.c)
- *          must give json_loadb()'s verdict on every text: a text it
- *          accepts is one jansson accepts as an object, and the other way
- *          round. A store that takes the text of a record without parsing
- *          it trusts this verdict; a text it lets through that jansson
- *          refuses is a record nobody can read back.
+ *          json_scan_object_members() and json_scan_array_items()
+ *          (kernel/c/gobj-c/src/json_scan.c) must give json_loadb()'s
+ *          verdict on every text: a text one accepts is one jansson accepts
+ *          as an object (as an array), and the other way round. A store
+ *          that takes the text of a record without parsing it trusts this
+ *          verdict; a text it lets through that jansson refuses is a record
+ *          nobody can read back.
  *
  *          Cases:
  *          1. jansson's own corpus (test/suites/valid, invalid and
  *             invalid-unicode of jansson 2.15, MIT, copied below), each
- *             text as it is and as the value of a member, {"k": <text>};
+ *             text as it is, as the value of a member, {"k": <text>}, and
+ *             as an item of an array, [<text>, 1];
  *          2. the edges jansson refuses or takes: integer and real ranges
  *             (the real overflow threshold, digit by digit), surrogates,
  *             \u0000 with and without JSON_ALLOW_NUL, nesting depth;
@@ -24,7 +26,11 @@
  *             NUL byte right after a number or a literal, which
  *             json_loadb() skips and the scan refuses (json_loads()
  *             refuses it too: it ends there);
- *          5. bad parameters: -1, logged.
+ *          5. bad parameters: -1, logged;
+ *          6. the items of an array: their count, type and text, each one
+ *             parsed alone equal to jansson's item, never a span written
+ *             past max_items, the messages of a batch {"__trq_batch__":
+ *             [...]}, and a fuzz of mutated arrays.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -184,6 +190,20 @@ PRIVATE json_t *jansson_object(const char *text, size_t len, size_t flags)
 }
 
 /***************************************************************************
+ *  What jansson says of the text: the array, or NULL if it refuses it
+ *  or if it is not an array
+ ***************************************************************************/
+PRIVATE json_t *jansson_array(const char *text, size_t len, size_t flags)
+{
+    json_t *jn = json_loadb(text, len, flags, 0);
+    if(jn && !json_is_array(jn)) {
+        JSON_DECREF(jn)
+        return NULL;
+    }
+    return jn;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void show_text(const char *what, const char *text, size_t len)
@@ -323,13 +343,134 @@ PRIVATE int compare_with_jansson(const char *text, size_t len, size_t flags)
 }
 
 /***************************************************************************
- *  Both flags, the text and the text as the value of a member
+ *  A span no scan writes: it marks the slots past max_items
+ ***************************************************************************/
+#define UNTOUCHED_OFFSET    ((size_t)-7)
+
+PRIVATE void mark_untouched(json_item_span_t *items, int from, int to)
+{
+    for(int i = from; i < to; i++) {
+        items[i].type = JSON_NULL;
+        items[i].value_offset = UNTOUCHED_OFFSET;
+        items[i].value_length = 0;
+    }
+}
+
+PRIVATE BOOL are_untouched(json_item_span_t *items, int from, int to)
+{
+    for(int i = from; i < to; i++) {
+        if(items[i].value_offset != UNTOUCHED_OFFSET) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The items the scan finds, against the array jansson built: their
+ *  count, type and text (parsed alone, equal to jansson's item), and the
+ *  answer when there is room for fewer of them.
+ ***************************************************************************/
+PRIVATE int check_items(const char *text, size_t len, size_t flags, json_t *jn_array)
+{
+    int ret = 0;
+    int n = (int)json_array_size(jn_array);
+    json_item_span_t *items = gbmem_malloc((size_t)(n + 1) * sizeof(json_item_span_t));
+    mark_untouched(items, 0, n + 1);
+
+    int answer = json_scan_array_items(text, len, flags, items, n + 1);
+    if(answer != n) {
+        show_text("the scan counts other items than jansson", text, len);
+        printf("    scan %d, jansson %d\n", answer, n);
+        ret = -1;
+        goto end;
+    }
+    if(!are_untouched(items, n, n + 1)) {
+        show_text("a span is written past the last item", text, len);
+        ret = -1;
+        goto end;
+    }
+
+    for(int i = 0; i < n; i++) {
+        json_item_span_t *item = &items[i];
+        json_t *jn_expected = json_array_get(jn_array, (size_t)i);
+        if(item->type != json_typeof(jn_expected)) {
+            show_text("item of another type", text, len);
+            printf("    item %d: %d, jansson %d\n", i, item->type, json_typeof(jn_expected));
+            ret = -1;
+            continue;
+        }
+        json_t *jn_v = json_loadb(
+            text + item->value_offset, item->value_length, flags|JSON_DECODE_ANY, 0
+        );
+        if(!jn_v || !json_equal(jn_v, jn_expected)) {
+            show_text("item text is not its value", text, len);
+            printf("    item %d: '%.*s'\n", i, (int)item->value_length, text + item->value_offset);
+            ret = -1;
+        }
+        JSON_DECREF(jn_v)
+    }
+
+    /*
+     *  Room for half of them: the count of all, and nothing written past
+     *  the room
+     */
+    if(ret == 0 && n > 1) {
+        int room = n / 2;
+        mark_untouched(items, 0, n + 1);
+        answer = json_scan_array_items(text, len, flags, items, room);
+        if(answer != n || are_untouched(items, 0, room) || !are_untouched(items, room, n + 1)) {
+            show_text("with room for fewer items", text, len);
+            printf("    room %d: answer %d, jansson %d\n", room, answer, n);
+            ret = -1;
+        }
+    }
+    if(ret == 0 && json_scan_array_items(text, len, flags, NULL, 0) != n) {
+        show_text("with no room, the count", text, len);
+        ret = -1;
+    }
+
+end:
+    gbmem_free(items);
+    return ret;
+}
+
+/***************************************************************************
+ *  The verdict of the array scan against jansson's, with these flags.
+ *  Return 0 if they agree (and the items check), -1 if not.
+ ***************************************************************************/
+PRIVATE int compare_array_with_jansson(const char *text, size_t len, size_t flags)
+{
+    json_t *jn_array = jansson_array(text, len, flags);
+    int scan = json_scan_array_items(text, len, flags, NULL, 0);
+
+    int ret = 0;
+    if(jn_array && scan < 0 && memchr(text, 0, len)) {
+        n_skipped_nul++;    // as in compare_with_jansson()
+    } else if(jn_array && scan < 0) {
+        show_text("jansson accepts the array, the scan refuses", text, len);
+        ret = -1;
+    } else if(!jn_array && scan >= 0) {
+        show_text("jansson refuses the array, the scan ACCEPTS", text, len);
+        ret = -1;
+    } else if(jn_array) {
+        ret = check_items(text, len, flags, jn_array);
+    }
+    JSON_DECREF(jn_array)
+    return ret;
+}
+
+/***************************************************************************
+ *  Both flags, both scans: the text, the text as the value of a member,
+ *  and the text as an item of an array
  ***************************************************************************/
 PRIVATE int compare_all_ways(const char *text, size_t len)
 {
     int ret = 0;
     ret += compare_with_jansson(text, len, 0);
     ret += compare_with_jansson(text, len, JSON_ALLOW_NUL);
+    ret += compare_array_with_jansson(text, len, 0);
+    ret += compare_array_with_jansson(text, len, JSON_ALLOW_NUL);
 
     gbuffer_t *gbuf = gbuffer_create(len + 32, len + 32);
     gbuffer_append_string(gbuf, "{\"k\": ");
@@ -339,6 +480,16 @@ PRIVATE int compare_all_ways(const char *text, size_t len)
     gbuffer_append_string(gbuf, ", \"z\":1}");
     ret += compare_with_jansson(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), 0);
     ret += compare_with_jansson(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), JSON_ALLOW_NUL);
+    GBUFFER_DECREF(gbuf)
+
+    gbuf = gbuffer_create(len + 32, len + 32);
+    gbuffer_append_string(gbuf, "[");
+    if(len > 0) {
+        gbuffer_append(gbuf, (void *)text, len);
+    }
+    gbuffer_append_string(gbuf, ", 1]");
+    ret += compare_array_with_jansson(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), 0);
+    ret += compare_array_with_jansson(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), JSON_ALLOW_NUL);
     GBUFFER_DECREF(gbuf)
     return ret? -1 : 0;
 }
@@ -733,6 +884,281 @@ PRIVATE void test_bad_parameters(void)
     } else {
         printf("ok   bad parameters refused (3 errors logged above)\n");
     }
+
+    json_item_span_t item;
+    int a1 = json_scan_array_items(NULL, 0, 0, NULL, 0);
+    int a2 = json_scan_array_items("[]", 2, 0, NULL, 1);
+    int a3 = json_scan_array_items("[]", 2, 0, &item, -1);
+    int a4 = json_scan_array_items("[]", 2, JSON_DECODE_ANY, &item, 1);
+    if(a1 != -1 || a2 != -1 || a3 != -1 || a4 != -1) {
+        printf("FAIL bad parameters of the array scan: %d %d %d %d\n", a1, a2, a3, a4);
+        global_result += -1;
+    } else {
+        printf("ok   bad parameters of the array scan refused (4 errors logged above)\n");
+    }
+}
+
+/***************************************************************************
+ *  An array the scan must take with `expected` items, or refuse (-1),
+ *  and that jansson must judge the same way
+ ***************************************************************************/
+PRIVATE void check_array_edge(const char *what, const char *text, size_t len, size_t flags, int expected)
+{
+    int scan = json_scan_array_items(text, len, flags, NULL, 0);
+    json_t *jn = jansson_array(text, len, flags);
+    int jansson = jn? (int)json_array_size(jn) : -1;
+    JSON_DECREF(jn)
+
+    if(scan != expected || jansson != expected) {
+        printf("FAIL %-44s scan %d, jansson %d, expected %d\n", what, scan, jansson, expected);
+        global_result += -1;
+    } else if(expected < 0) {
+        printf("ok   %-44s refused\n", what);
+    } else {
+        printf("ok   %-44s %d items\n", what, expected);
+    }
+    if(compare_all_ways(text, len) < 0) {
+        printf("FAIL %-44s (all ways)\n", what);
+        global_result += -1;
+    }
+}
+
+#define ARRAY_EDGE(what, text, flags, expected) \
+    check_array_edge(what, text, sizeof(text) - 1, flags, expected)
+
+/***************************************************************************
+ *  6. The items of an array
+ ***************************************************************************/
+PRIVATE void test_items(void)
+{
+    ARRAY_EDGE("empty array", "[]", 0, 0);
+    ARRAY_EDGE("empty array with whitespace", " \t\r\n[ \n ] \n", 0, 0);
+    ARRAY_EDGE("three items", " [ 1 , {\"a\":[2]} , \"x\" ] ", 0, 3);
+    ARRAY_EDGE("an object is not an array", "{\"a\":1}", 0, -1);
+    ARRAY_EDGE("a scalar is not an array", "\"x\"", 0, -1);
+    ARRAY_EDGE("two arrays", "[1][2]", 0, -1);
+    ARRAY_EDGE("text after the array", "[1] x", 0, -1);
+    ARRAY_EDGE("trailing comma", "[1,]", 0, -1);
+    ARRAY_EDGE("leading comma", "[,1]", 0, -1);
+    ARRAY_EDGE("two commas", "[1,,2]", 0, -1);
+    ARRAY_EDGE("not closed", "[1, 2", 0, -1);
+    ARRAY_EDGE("\\u0000 in an item", "[\"x\\u0000y\"]", 0, -1);
+    ARRAY_EDGE("\\u0000 in an item, ALLOW_NUL", "[\"x\\u0000y\"]", JSON_ALLOW_NUL, 1);
+    ARRAY_EDGE("max int item", "[9223372036854775807, -9223372036854775808]", 0, 2);
+    ARRAY_EDGE("max int + 1 item", "[9223372036854775808]", 0, -1);
+
+    /*
+     *  Depth with the array at the top: n arrays, the deepest at depth n
+     */
+    for(int extra = -1; extra <= 1; extra++) {
+        int n_arrays = JSON_PARSER_MAX_DEPTH + extra;
+        gbuffer_t *gbuf = gbuffer_create(2*(size_t)n_arrays + 8, 2*(size_t)n_arrays + 8);
+        for(int i = 0; i < n_arrays; i++) {
+            gbuffer_append_char(gbuf, '[');
+        }
+        for(int i = 0; i < n_arrays; i++) {
+            gbuffer_append_char(gbuf, ']');
+        }
+        char what[80];
+        snprintf(what, sizeof(what), "array at the top, depth %d", n_arrays);
+        check_array_edge(
+            what, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), 0,
+            (n_arrays <= JSON_PARSER_MAX_DEPTH)? 1 : -1
+        );
+        GBUFFER_DECREF(gbuf)
+    }
+
+    /*
+     *  Known items: type and text of each, and room for three of nine
+     */
+    {
+        const char text[] =
+            "[ \"A\\u0042\" , 17,1.5 ,{\"id\":\"inner\"}, true,false,null,[2] , -0.5e-3 ]";
+        size_t len = sizeof(text) - 1;
+        struct {
+            json_type type;
+            const char *value;
+        } expected[] = {
+            {JSON_STRING,  "\"A\\u0042\""},
+            {JSON_INTEGER, "17"},
+            {JSON_REAL,    "1.5"},
+            {JSON_OBJECT,  "{\"id\":\"inner\"}"},
+            {JSON_TRUE,    "true"},
+            {JSON_FALSE,   "false"},
+            {JSON_NULL,    "null"},
+            {JSON_ARRAY,   "[2]"},
+            {JSON_REAL,    "-0.5e-3"},
+        };
+        json_item_span_t items[10];
+        mark_untouched(items, 0, 10);
+        int n = json_scan_array_items(text, len, 0, items, 10);
+        if(n != 9) {
+            printf("FAIL items: %d items, expected 9\n", n);
+            global_result += -1;
+        } else {
+            for(int i = 0; i < 9; i++) {
+                BOOL ok = (items[i].type == expected[i].type &&
+                    items[i].value_length == strlen(expected[i].value) &&
+                    memcmp(text + items[i].value_offset, expected[i].value, items[i].value_length) == 0)?
+                    TRUE : FALSE;
+                printf("%s item %d type %d value '%.*s'\n",
+                    ok? "ok  " : "FAIL", i, items[i].type,
+                    (int)items[i].value_length, text + items[i].value_offset
+                );
+                if(!ok) {
+                    global_result += -1;
+                }
+            }
+        }
+
+        mark_untouched(items, 0, 10);
+        n = json_scan_array_items(text, len, 0, items, 3);
+        BOOL ok = (n == 9 && !are_untouched(items, 2, 3) && are_untouched(items, 3, 10))? TRUE : FALSE;
+        printf("%s room for 3 of 9: answer %d, nothing written past the room\n", ok? "ok  " : "FAIL", n);
+        if(!ok) {
+            global_result += -1;
+        }
+    }
+
+    /*
+     *  The messages of a batch, as a receiver reads them: the member
+     *  __trq_batch__ of the frame, then its items, each one the text of a
+     *  message
+     */
+    {
+        const char frame[] =
+            "{\"__trq_batch__\":[{\"id\":\"D1\",\"tm\":1,\"__md_trq__\":{\"__msg_rowid__\":7}},"
+            " {\"id\":\"D2\",\"tm\":2,\"__md_trq__\":{\"__msg_rowid__\":8}} ]}";
+        size_t len = sizeof(frame) - 1;
+        json_member_span_t m = {.key = "__trq_batch__"};
+        json_item_span_t items[4];
+        BOOL ok = (json_scan_object_members(frame, len, 0, &m, 1) == 0 &&
+            m.count == 1 && m.type == JSON_ARRAY &&
+            json_scan_array_items(frame + m.value_offset, m.value_length, 0, items, 4) == 2)? TRUE : FALSE;
+
+        json_t *jn_frame = json_loadb(frame, len, 0, 0);
+        json_t *jn_msgs = json_object_get(jn_frame, "__trq_batch__");
+        for(int i = 0; ok && i < 2; i++) {
+            json_member_span_t mid = {.key = "id"};
+            const char *msg = frame + m.value_offset + items[i].value_offset;
+            json_t *jn_msg = json_loadb(msg, items[i].value_length, 0, 0);
+            if(items[i].type != JSON_OBJECT ||
+                    json_scan_object_members(msg, items[i].value_length, 0, &mid, 1) != 0 ||
+                    mid.count != 1 ||
+                    !jn_msg || !json_equal(jn_msg, json_array_get(jn_msgs, (size_t)i))) {
+                ok = FALSE;
+            }
+            JSON_DECREF(jn_msg)
+        }
+        JSON_DECREF(jn_frame)
+        printf("%s the messages of a batch, each one read as its text\n", ok? "ok  " : "FAIL");
+        if(!ok) {
+            global_result += -1;
+        }
+    }
+
+    /*
+     *  The seed record and the members case as items
+     */
+    {
+        gbuffer_t *gbuf = gbuffer_create(4096, 4096);
+        gbuffer_printf(gbuf, "[%s,%s,[],{}]", seed_record, seed_record);
+        if(compare_array_with_jansson(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), 0) < 0) {
+            printf("FAIL items against jansson\n");
+            global_result += -1;
+        }
+        GBUFFER_DECREF(gbuf)
+    }
+}
+
+/***************************************************************************
+ *  6. Fuzz of arrays: two or three seeds as items, mutated
+ ***************************************************************************/
+PRIVATE void test_fuzz_arrays(int iterations)
+{
+    const char *seeds[sizeof(corpus)/sizeof(corpus[0]) + 2];
+    size_t seed_lens[sizeof(corpus)/sizeof(corpus[0]) + 2];
+    int n_seeds = 0;
+    seeds[n_seeds] = seed_record;
+    seed_lens[n_seeds++] = strlen(seed_record);
+    seeds[n_seeds] = "{\"a\":\"\\uD834\\uDD1E\",\"b\":-0.0e-0,\"c\":[{\"d\":\"\\u00e9\"}],\"\\u0061\":9223372036854775807}";
+    seed_lens[n_seeds] = strlen(seeds[n_seeds]);
+    n_seeds++;
+    for(size_t i = 0; i < sizeof(corpus)/sizeof(corpus[0]); i++) {
+        if(strncmp(corpus[i].name, "valid/", 6) == 0) {
+            seeds[n_seeds] = corpus[i].text;
+            seed_lens[n_seeds++] = corpus[i].len;
+        }
+    }
+
+    int failed = 0;
+    int accepted = 0;
+    char *bf = gbmem_malloc(8192);
+
+    for(int it = 0; it < iterations; it++) {
+        size_t len = 0;
+        bf[len++] = '[';
+        int n_items = 1 + (int)(rng() % 3);
+        for(int k = 0; k < n_items; k++) {
+            int s = (int)(rng() % (uint64_t)n_seeds);
+            if(k > 0) {
+                bf[len++] = ',';
+            }
+            memcpy(bf + len, seeds[s], seed_lens[s]);
+            len += seed_lens[s];
+        }
+        bf[len++] = ']';
+
+        int n_mutations = 1 + (int)(rng() % 3);
+        for(int k = 0; k < n_mutations && len > 0; k++) {
+            size_t pos = (size_t)(rng() % len);
+            unsigned char b = (rng() % 4 == 0)?
+                (unsigned char)rng() : fuzz_bytes[rng() % sizeof(fuzz_bytes)];
+            switch(rng() % 5) {
+                case 0:     // replace
+                    bf[pos] = (char)b;
+                    break;
+                case 1:     // insert
+                    if(len < 8000) {
+                        memmove(bf + pos + 1, bf + pos, len - pos);
+                        bf[pos] = (char)b;
+                        len++;
+                    }
+                    break;
+                case 2:     // delete
+                    memmove(bf + pos, bf + pos + 1, len - pos - 1);
+                    len--;
+                    break;
+                case 3:     // truncate
+                    len = pos + 1;
+                    break;
+                case 4:     // repeat a piece
+                    {
+                        size_t piece = 1 + (size_t)(rng() % 16);
+                        if(pos + piece <= len && len + piece < 8000) {
+                            memmove(bf + pos + piece, bf + pos, len - pos);
+                            len += piece;
+                        }
+                    }
+                    break;
+            }
+        }
+
+        size_t flags = (it & 1)? JSON_ALLOW_NUL : 0;
+        if(compare_array_with_jansson(bf, len, flags) < 0) {
+            failed++;
+        }
+        if(json_scan_array_items(bf, len, flags, NULL, 0) >= 0) {
+            accepted++;
+        }
+    }
+    gbmem_free(bf);
+
+    if(failed) {
+        global_result += -1;
+    }
+    printf("%s fuzz of arrays: %d texts, %d valid, %d disagree with jansson\n",
+        failed? "FAIL" : "ok  ", iterations, accepted, failed);
 }
 
 /***************************************************************************
@@ -768,6 +1194,8 @@ int main(int argc, char *argv[])
         rng_state = strtoull(argv[2], NULL, 0);
     }
     test_fuzz(iterations);
+    test_items();
+    test_fuzz_arrays(iterations);
     test_bad_parameters();
 
     gobj_end();
