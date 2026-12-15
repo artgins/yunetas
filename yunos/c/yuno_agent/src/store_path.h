@@ -50,19 +50,29 @@ PUBLIC int store_path_walk(
 );
 
 /*
+ *  TRUE when the first segment of `rel_path` (the path relative to the
+ *  store) is a directory of the agents and the node, never a store of a
+ *  yuno: agent, certs, packages, backups.
+ */
+PUBLIC BOOL store_path_is_reserved(const char *rel_path);
+
+/*
  *  The yunos that own `rel_path` (the path relative to the store), from
  *  `jn_yunos` (not owned), a list of yuno records ({id, realm_id,
  *  yuno_role, yuno_name, ...}, realm_id a string or the list of the
- *  agent's treedb): a yuno owns it when its realm_id is a segment of the
- *  path (the stores of a realm: <service>/<owner>/<realm_id>/...), or when
- *  a segment starts with "<yuno_role>^<yuno_name>" and goes on with
- *  nothing, '-', '.' or '_' (a store of one yuno:
- *  queues/gate_msgs2/gate_central^2120-0). Returns the list of their
- *  records (yours), empty when none owns it.
+ *  agent's treedb). A yuno owns it in two cases, each one at its place:
+ *  - the store of its realm, <service>/<owner>/<realm_id>/...: the third
+ *    segment is its realm_id, and the second one the owner of that realm
+ *    in `jn_realm_owners` ({realm_id: realm_owner}, not owned);
+ *  - a store of its own: a segment below the first one starts with
+ *    "<yuno_role>^<yuno_name>" and goes on with nothing, '-', '.' or '_'
+ *    (queues/gate_msgs2/gate_central^2120-0).
+ *  Returns the list of their records (yours), empty when none owns it.
  */
 PUBLIC json_t *store_path_owners(
     const char *rel_path,
-    json_t *jn_yunos
+    json_t *jn_yunos,
+    json_t *jn_realm_owners
 );
 
 /*

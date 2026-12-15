@@ -17,7 +17,8 @@
 #      there, one level only, a directory that is no topic, a bad option, a
 #      job name that is no number.
 #   4. delete-store: refused one level only, "..", a symbolic link on the
-#      way, a directory nobody owns (certs/private), a store of the realm
+#      way, a reserved directory (certs/...), one whose realm is not at its
+#      place (other/x/<realm>: no owner), a store of the realm
 #      while its yuno runs, and one with a file open; deleted once the yuno
 #      is stopped and the file closed (renamed at once, removed in the
 #      background); a path not there is nothing to delete; a queue named
@@ -293,7 +294,8 @@ async def check_store(ws):
 async def delete_store(ws, yid, row):
     realm_store = STORE + "/testdb/t/w.prod.test"
     queue = STORE + "/queues/q1/logcenter^x-0"
-    for d in (realm_store + "/tracks/raw_tracks", queue, STORE + "/certs/private"):
+    for d in (realm_store + "/tracks/raw_tracks", queue, STORE + "/certs/private",
+            STORE + "/other/x/w.prod.test", STORE + "/certs/t/w.prod.test"):
         os.makedirs(d, exist_ok=True)
     for d in (realm_store + "/tracks/raw_tracks", queue):
         with open(d + "/data.bin", "wb") as f:
@@ -305,7 +307,9 @@ async def delete_store(ws, yid, row):
         ("testdb", "bad-path"),
         ("testdb/../certs", "bad-path"),
         ("testdb/t/link/private", "bad-path"),
-        ("certs/private", "no-owner"),
+        ("certs/private", "reserved"),
+        ("certs/t/w.prod.test", "reserved"),
+        ("other/x/w.prod.test", "no-owner"),
         ("testdb/t/w.prod.test", "owner-running"),
     ):
         r = await ask(ws, "delete-store", {"path": path})

@@ -11,10 +11,12 @@
  *             empty, or less than two levels down, is refused;
  *          2. the walk down the path refuses a symbolic link and a file on
  *             the way, and tells a path that is not there;
- *          3. the owners of a path: the yunos whose realm is one of its
- *             segments, and the yuno whose "<role>^<name>" starts one
- *             (gate_central^2120-0 is of 2120, not of 21200); nobody owns
- *             certs/private;
+ *          3. the owners of a path: the yunos of the realm of
+ *             <service>/<owner>/<realm_id>/..., with the owner of that
+ *             realm, and the yuno whose "<role>^<name>" starts a segment
+ *             below the first one (gate_central^2120-0 is of 2120, not of
+ *             21200); a realm id or a <role>^<name> at another place owns
+ *             nothing; agent, certs, packages and backups are reserved;
  *          4. a process of the user with a file open under the path is
  *             found; a sibling with the same prefix is not the path.
  *
@@ -79,9 +81,9 @@ PRIVATE int walk(const char *rel)
 /***************************************************************************
  *  The ids of the owners of a path, joined by ','
  ***************************************************************************/
-PRIVATE BOOL owners_are(json_t *jn_yunos, const char *rel, const char *expected)
+PRIVATE BOOL owners_are(json_t *jn_yunos, json_t *jn_realm_owners, const char *rel, const char *expected)
 {
-    json_t *jn_owners = store_path_owners(rel, jn_yunos);
+    json_t *jn_owners = store_path_owners(rel, jn_yunos, jn_realm_owners);
     char bf[256] = "";
     size_t idx;
     json_t *jn_owner;
@@ -147,16 +149,32 @@ PRIVATE void test_owners(void)
         "id", "2120", "realm_id", "realm1", "yuno_role", "gate_central", "yuno_name", "2120",
         "id", "7000", "realm_id", "realms^realm2^yunos", "yuno_role", "other", "yuno_name", "7000"
     );
-    check(owners_are(jn_yunos, "db/owner/realm1/tracks/raw_tracks", "5120,2120"),
-        "the yunos of the realm own its stores");
-    check(owners_are(jn_yunos, "queues/gate_msgs2/gate_central^2120-0", "2120"),
+    json_t *jn_realm_owners = json_pack("{s:s, s:s}", "realm1", "owner", "realm2", "owner2");
+    check(owners_are(jn_yunos, jn_realm_owners, "db/owner/realm1/tracks/raw_tracks", "5120,2120"),
+        "the yunos of the realm own its stores: <service>/<owner>/<realm_id>");
+    check(owners_are(jn_yunos, jn_realm_owners, "queues/gate_msgs2/gate_central^2120-0", "2120"),
         "a yuno owns the segment that starts with its <role>^<name>");
-    check(owners_are(jn_yunos, "queues/gate_msgs2/gate_central^21200-0", ""),
+    check(owners_are(jn_yunos, jn_realm_owners, "queues/gate_msgs2/gate_central^21200-0", ""),
         "gate_central^21200 is not of gate_central^2120");
-    check(owners_are(jn_yunos, "db/owner/realm2/x", "7000"),
+    check(owners_are(jn_yunos, jn_realm_owners, "db/owner2/realm2/x", "7000"),
         "a realm written as realms^<id>^yunos");
-    check(owners_are(jn_yunos, "certs/private", ""), "nobody owns certs/private");
-    check(owners_are(jn_yunos, "db/owner/realm10/x", ""), "realm10 is not realm1");
+    check(owners_are(jn_yunos, jn_realm_owners, "db/owner/realm10/x", ""), "realm10 is not realm1");
+    check(owners_are(jn_yunos, jn_realm_owners, "db/other_owner/realm1/x", ""),
+        "the realm with another owner in the path: nobody");
+    check(owners_are(jn_yunos, jn_realm_owners, "db/x/owner/realm1", ""),
+        "the realm id at another place than the third segment: nobody");
+    check(owners_are(jn_yunos, jn_realm_owners, "realm1/x/y", ""),
+        "the realm id as the first segment: nobody");
+    check(owners_are(jn_yunos, jn_realm_owners, "gate_central^2120-0/x", ""),
+        "a <role>^<name> as the first segment: nobody");
+    check(owners_are(jn_yunos, NULL, "db/owner/realm1/tracks", ""),
+        "no owners of the realms known: no realm store is anybody's");
+    check(store_path_is_reserved("certs/private") && store_path_is_reserved("agent/x") &&
+        store_path_is_reserved("packages/y") && store_path_is_reserved("backups/z"),
+        "agent, certs, packages and backups are reserved");
+    check(!store_path_is_reserved("certsx/y") && !store_path_is_reserved("queues/q"),
+        "certsx and queues are not reserved");
+    JSON_DECREF(jn_realm_owners)
     JSON_DECREF(jn_yunos)
 }
 

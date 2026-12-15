@@ -209,12 +209,53 @@ PRIVATE void realm_of_yuno(json_t *jn_yuno, char *bf, size_t bfsize)
 /***************************************************************************
  *  See store_path.h
  ***************************************************************************/
+PUBLIC BOOL store_path_is_reserved(const char *rel_path)
+{
+    static const char *reserved[] = {"agent", "certs", "packages", "backups", 0};
+    const char *slash = strchr(rel_path, '/');
+    size_t l = slash? (size_t)(slash - rel_path) : strlen(rel_path);
+    for(int i = 0; reserved[i]; i++) {
+        if(l == strlen(reserved[i]) && strncmp(rel_path, reserved[i], l) == 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The segment `n` (from 0) of a path: its start and length, or NULL
+ ***************************************************************************/
+PRIVATE const char *path_segment(const char *path, int n, size_t *len)
+{
+    const char *p = path;
+    for(int i = 0; i < n && p; i++) {
+        p = strchr(p, '/');
+        if(p) {
+            p++;
+        }
+    }
+    if(!p || !*p) {
+        return NULL;
+    }
+    const char *q = strchr(p, '/');
+    *len = q? (size_t)(q - p) : strlen(p);
+    return p;
+}
+
+/***************************************************************************
+ *  See store_path.h
+ ***************************************************************************/
 PUBLIC json_t *store_path_owners(
     const char *rel_path,
-    json_t *jn_yunos
+    json_t *jn_yunos,
+    json_t *jn_realm_owners
 )
 {
     json_t *jn_owners = json_array();
+    size_t owner_len = 0, realm_seg_len = 0;
+    const char *owner_seg = path_segment(rel_path, 1, &owner_len);
+    const char *realm_seg = path_segment(rel_path, 2, &realm_seg_len);
+
     size_t idx;
     json_t *jn_yuno;
     json_array_foreach(jn_yunos, idx, jn_yuno) {
@@ -227,19 +268,29 @@ PUBLIC json_t *store_path_owners(
             snprintf(role_name, sizeof(role_name), "%s^%s", role, name);
         }
         size_t rn_len = strlen(role_name);
-        size_t realm_len = strlen(realm_id);
 
+        /*
+         *  The store of its realm: <service>/<owner>/<realm_id>/...
+         */
         BOOL owns = FALSE;
-        const char *p = rel_path;
-        while(p && *p && !owns) {
-            const char *q = strchr(p, '/');
-            size_t l = q? (size_t)(q - p) : strlen(p);
-            if(realm_len > 0 && l == realm_len && strncmp(p, realm_id, l) == 0) {
-                owns = TRUE;
-            } else if(rn_len > 0 && segment_of_yuno(p, l, role_name, rn_len)) {
-                owns = TRUE;
+        const char *realm_owner = empty_string(realm_id)? NULL :
+            json_string_value(json_object_get(jn_realm_owners, realm_id));
+        if(realm_seg && owner_seg && !empty_string(realm_owner) &&
+                realm_seg_len == strlen(realm_id) && strncmp(realm_seg, realm_id, realm_seg_len) == 0 &&
+                owner_len == strlen(realm_owner) && strncmp(owner_seg, realm_owner, owner_len) == 0) {
+            owns = TRUE;
+        }
+
+        /*
+         *  A store of its own, below the first level
+         */
+        for(int n = 1; !owns && rn_len > 0; n++) {
+            size_t l;
+            const char *seg = path_segment(rel_path, n, &l);
+            if(!seg) {
+                break;
             }
-            p = q? q + 1 : NULL;
+            owns = segment_of_yuno(seg, l, role_name, rn_len);
         }
         if(owns) {
             json_array_append(jn_owners, jn_yuno);

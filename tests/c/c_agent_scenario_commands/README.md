@@ -30,8 +30,10 @@ commands that a scenario of a load test uses.
    no number is refused (`bad-job`), and one that is not there too
    (`not-found`).
 4. `delete-store` is refused for `testdb` (one level only), `testdb/../certs`
-   and a path through a symbolic link (`bad-path`), for `certs/private`
-   (`no-owner`), and for the store of the realm while its yuno runs
+   and a path through a symbolic link (`bad-path`), for `certs/private` and
+   `certs/t/w.prod.test` (`reserved`), for `other/x/w.prod.test`, whose
+   realm is not in its place (`no-owner`), and for the store of the realm
+   while its yuno runs
    (`owner-running`). After a `kill-yuno`, it is refused while the client
    has a file open in it (`open-files`, naming the process). With the file
    closed, the store is deleted: gone at once, its files removed in the

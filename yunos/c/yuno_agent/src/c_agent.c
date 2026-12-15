@@ -8648,10 +8648,11 @@ PRIVATE json_t *cmd_check_store_status(hgobj gobj, const char *cmd, json_t *kw, 
  *
  *  - the path is in /yuneta/store, two levels down at least, with no
  *    segment ".." and no symbolic link on the way;
- *  - a yuno of this agent owns it: its realm_id is a segment of the path
- *    (<service>/<owner>/<realm_id>/...), or a segment starts with
- *    "<role>^<name>" (queues/gate_msgs2/gate_central^2120-0). So nothing
- *    of the agents (agent/, certs/, packages/) can be deleted;
+ *  - it is not in a directory of the agents and the node (agent/, certs/,
+ *    packages/, backups/);
+ *  - a yuno of this agent owns it: the store of its realm
+ *    (<service>/<realm owner>/<realm_id>/...), or a segment below the first
+ *    one starts with its "<role>^<name>" (queues/gate_msgs2/gate_central^2120-0);
  *  - none of its owners runs, or is alive with no channel;
  *  - no process of the user of the agent has a file open under it.
  *
@@ -8713,10 +8714,35 @@ PRIVATE json_t *cmd_delete_store(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     while(*rel_path == '/') {
         rel_path++;
     }
+    if(store_path_is_reserved(rel_path)) {
+        return refuse_with_reason(gobj, "reserved",
+            json_sprintf("%s: delete-store refused: '%s' is in a directory of the agents and the node",
+                gobj_yuno_role_plus_name(), rel_path),
+            kw  // owned
+        );
+    }
 
     /*
      *  Its owners, none running
      */
+    json_t *jn_realm_owners = json_object();
+    json_t *jn_realms = gobj_list_nodes(
+        priv->resource,
+        "realms",
+        0,
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    size_t i_realm;
+    json_t *jn_realm;
+    json_array_foreach(jn_realms, i_realm, jn_realm) {
+        const char *realm_id = kw_get_str(gobj, jn_realm, "id", "", 0);
+        const char *realm_owner = kw_get_str(gobj, jn_realm, "realm_owner", "", 0);
+        if(!empty_string(realm_id) && !empty_string(realm_owner)) {
+            json_object_set_new(jn_realm_owners, realm_id, json_string(realm_owner));
+        }
+    }
+    JSON_DECREF(jn_realms)
     json_t *jn_yunos = gobj_list_nodes(
         priv->resource,
         "yunos",
@@ -8724,13 +8750,15 @@ PRIVATE json_t *cmd_delete_store(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         gobj
     );
-    json_t *jn_owners = store_path_owners(rel_path, jn_yunos);
+    json_t *jn_owners = store_path_owners(rel_path, jn_yunos, jn_realm_owners);
     JSON_DECREF(jn_yunos)
+    JSON_DECREF(jn_realm_owners)
     if(json_array_size(jn_owners) == 0) {
         JSON_DECREF(jn_owners)
         return refuse_with_reason(gobj, "no-owner",
             json_sprintf("%s: delete-store refused: no yuno of this agent owns '%s' "
-                "(neither its realm_id nor its <role>^<name> is a segment of the path)",
+                "(neither <service>/<realm owner>/<realm_id>/... of its realm, "
+                "nor its <role>^<name> below the first level)",
                 gobj_yuno_role_plus_name(), rel_path),
             kw  // owned
         );

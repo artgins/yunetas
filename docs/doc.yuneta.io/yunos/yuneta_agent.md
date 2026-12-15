@@ -1312,7 +1312,8 @@ its `reason` in the `data`:
 | Reason | When |
 |---|---|
 | `bad-path` | The path is outside the store or less than two levels down, has a segment `..`, or has a symbolic link or a file on the way |
-| `no-owner` | No yuno of this agent owns the path. A yuno owns it when its `realm_id` is a segment of the path (the stores of a realm: `<service>/<owner>/<realm_id>/...`). It also owns it when a segment starts with its `<role>^<name>`, followed by nothing, `-`, `.` or `_` (the queue of a gate: `queues/gate_msgs2/gate_central^2120-0`). So `agent`, `certs` and `packages` cannot be deleted |
+| `reserved` | The path is in a directory of the agents and the node: `agent`, `certs`, `packages` or `backups` |
+| `no-owner` | No yuno of this agent owns the path. A yuno owns the stores of its realm, `<service>/<owner>/<realm_id>/...`, with its realm id as the third segment and the owner of that realm as the second one. It also owns a segment below the first one that starts with its `<role>^<name>`, followed by nothing, `-`, `.` or `_` (the queue of a gate: `queues/gate_msgs2/gate_central^2120-0`). A realm id or a `<role>^<name>` at another place owns nothing (since 7.34.30) |
 | `owner-running` | A yuno that owns the path runs, or lives with no channel to the agent. Stop it with `kill-yuno` first |
 | `open-files` | A process of the user of the agent has a file open under the path. The answer names the first one |
 | `mount-point` | The directory is a mount point, which cannot be renamed |
