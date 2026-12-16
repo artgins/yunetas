@@ -1,5 +1,18 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed
+
+- **`install-yuneta-dev-deps.sh` brings the `yunetas` CLI to its last
+  version** (`.deb` and `.rpm`). A `pipx install` of an installed CLI does
+  nothing, so the CLI of a node stayed at the version of its first install
+  (1.0.7, 1.0.8 and 1.1.2 on three nodes in 2026-12). Now the script
+  reinstalls an installed CLI. It also removes a kconfiglib installed apart
+  with pipx: the installation guide asked for one before the CLI carried it
+  (CLI 1.3.0), and its scripts in `~/.local/bin` made every
+  `pipx upgrade yunetas` warn "File exists ... Not modifying".
+
 ## v7.34.32 (2026-12-16)
 
 It replaces 7.34.31: install 7.34.32 on the nodes, not 7.34.31. Only

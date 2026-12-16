@@ -2018,8 +2018,24 @@ if command -v pipx >/dev/null 2>&1; then
             runuser -l "${pipx_user}" -c "pipx $*"
         fi
     }
-    echo "[i] Installing yunetas via pipx (user: ${pipx_user})…"
-    run_pipx install --include-deps yunetas || echo "[!] pipx install yunetas failed (continuing)"
+    # A kconfiglib of its own (the installation guide asked for one before the
+    # CLI carried it, CLI 1.3.0) holds the names of its scripts in
+    # ~/.local/bin, and every 'pipx upgrade yunetas' then warns that it does
+    # not modify them: removed.
+    if run_pipx list --short 2>/dev/null | grep -q '^kconfiglib '; then
+        echo "[i] Removing the kconfiglib of its own (the yunetas CLI carries it since 1.3.0)…"
+        run_pipx uninstall kconfiglib || echo "[!] pipx uninstall kconfiglib failed (continuing)"
+    fi
+    # An installed CLI is reinstalled at the last version: 'pipx install' of an
+    # installed package does nothing, and the CLI of a node stayed at the
+    # version of its first install (1.0.7 on a board in 2026-12).
+    if run_pipx list --short 2>/dev/null | grep -q '^yunetas '; then
+        echo "[i] Reinstalling yunetas via pipx, last version (user: ${pipx_user})…"
+        run_pipx reinstall yunetas || echo "[!] pipx reinstall yunetas failed (continuing)"
+    else
+        echo "[i] Installing yunetas via pipx (user: ${pipx_user})…"
+        run_pipx install --include-deps yunetas || echo "[!] pipx install yunetas failed (continuing)"
+    fi
 else
     echo "[!] pipx not installed; the yunetas CLI is not installed." >&2
 fi

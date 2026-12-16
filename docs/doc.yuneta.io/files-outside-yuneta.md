@@ -145,7 +145,11 @@ runs them as root:
 - `install-yuneta-dev-deps.sh` installs the developer packages of the distro,
   and installs the `yunetas` CLI with pipx into `/home/yuneta/.local/bin`
   (kconfiglib comes with it). On RHEL 9 and its clones no repo has pipx, so
-  the script installs pipx too, with pip, into `/home/yuneta/.local`.
+  the script installs pipx too, with pip, into `/home/yuneta/.local`. When
+  the CLI is installed already, the script reinstalls it at its last version
+  (7.34.33+). It also removes a kconfiglib installed apart with pipx: the
+  installation guide asked for one before the CLI carried it (CLI 1.3.0), and
+  its scripts in `~/.local/bin` make every `pipx upgrade yunetas` warn.
 
 (files-outside-yuneta-sudo)=
 ## What needs root at run time

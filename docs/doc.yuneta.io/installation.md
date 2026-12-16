@@ -468,7 +468,9 @@ You can also download the package from the
 This installs the runtime and its declared dependencies only. To add the
 developer toolchain after that, run
 `sudo /yuneta/bin/install-yuneta-dev-deps.sh`, or use the one-line command
-above:
+above. Run it again to bring the `yunetas` CLI of a node to its last version
+(7.34.33+): a `pipx install` of an installed CLI does nothing, so the script
+reinstalls it.
 
 ```bash
 # Debian / Ubuntu
