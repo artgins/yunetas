@@ -21,11 +21,18 @@
 #define APP_DATETIME    __DATE__ " " __TIME__
 #define APP_SUPPORT     "<support at artgins.com>"
 
+/*
+ *  A message carries a file in base64 (install-binary, the install-tool
+ *  of program_runner), and jansson reads that text into a buffer that
+ *  doubles from 16 bytes: the largest block is the next power of two above
+ *  the base64. A file of 128 MB is 171 MB of base64 and a block of 256 MB
+ *  (7.34.31; up to 7.34.30 the 200 MB block took files up to some 96 MB).
+ */
 #define USE_OWN_SYSTEM_MEMORY   FALSE
 #define MEM_MIN_BLOCK           512
-#define MEM_MAX_BLOCK           (200*1024*1024L)     // 200*M
-#define MEM_SUPERBLOCK          (200*1024*1024L)     // 200*M
-#define MEM_MAX_SYSTEM_MEMORY   (2*1024*1024*1024L)    // 2*G
+#define MEM_MAX_BLOCK           (512*1024*1024L)     // 512*M
+#define MEM_SUPERBLOCK          (512*1024*1024L)     // 512*M
+#define MEM_MAX_SYSTEM_MEMORY   (4*1024*1024*1024L)  // 4*G
 
 /***************************************************************************
  *                      Default config

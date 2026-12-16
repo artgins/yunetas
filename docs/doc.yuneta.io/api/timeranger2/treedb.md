@@ -986,7 +986,7 @@ const char *treedb_content_type_of_name(
 
 **Returns**
 
-A static string: one of `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `application/pdf`, `video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`, `video/x-matroska`, `audio/mpeg`, `audio/mp4`, `audio/ogg`, `audio/wav`, `audio/webm`, `audio/flac`. `""` when the name has no extension or an unknown one.
+A static string: one of `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `application/pdf`, `video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`, `video/x-matroska`, `audio/mpeg`, `audio/mp4`, `audio/ogg`, `audio/wav`, `audio/webm`, `audio/flac`, and since 7.34.31 `application/gzip` (`.gz`, `.tgz`) and `application/x-xz` (`.xz`, `.txz`). `""` when the name has no extension or an unknown one.
 
 **Example**
 
@@ -994,6 +994,7 @@ A static string: one of `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `a
 treedb_content_type_of_name("site-1.JPG");     /* "image/jpeg" */
 treedb_content_type_of_name("voice.m4a");      /* "audio/mp4" */
 treedb_content_type_of_name("notes.txt");      /* "" */
+treedb_content_type_of_name("node-v24.12.0-linux-x64.tar.xz");  /* "application/x-xz" */
 ```
 
 ---
@@ -1892,7 +1893,7 @@ const char *treedb_file_ext(
 
 **Returns**
 
-A static string without the dot: `jpg`, `png`, `webp`, `gif`, `pdf`, `mp4`, `webm`, `mov`, `ogv`, `mkv`, `mp3`, `m4a`, `ogg`, `wav`, `weba`, `flac`. `bin` for an empty or unknown type.
+A static string without the dot: `jpg`, `png`, `webp`, `gif`, `pdf`, `mp4`, `webm`, `mov`, `ogv`, `mkv`, `mp3`, `m4a`, `ogg`, `wav`, `weba`, `flac`, `gz` (`application/gzip` and `application/x-gzip`, 7.34.31+), `xz` (`application/x-xz`, 7.34.31+). `bin` for an empty or unknown type.
 
 **Example**
 
@@ -3971,7 +3972,7 @@ Snapshots allow restoring the TreeDB to a previous state using [`treedb_activate
 (treedb_sniff_content_type)=
 ## [`treedb_sniff_content_type()`](https://github.com/artgins/yunetas/blob/7.34.30/kernel/c/timeranger2/src/tr_treedb.c#L17739)
 
-The mime type the BYTES say, from their first bytes (magic numbers). Containers shared by several types answer one representative (`video/mp4` for the ISO-BMFF family, `video/webm` for EBML, `audio/ogg` for Ogg). The declared type then picks the member. An SVG or any HTML/XML text is recognized on purpose, as `image/svg+xml` / `text/html`, so the allowlist can REFUSE it by name. Otherwise, declared as `image/png` by a client, it walks past the check.
+The mime type the BYTES say, from their first bytes (magic numbers). Containers shared by several types answer one representative (`video/mp4` for the ISO-BMFF family, `video/webm` for EBML, `audio/ogg` for Ogg). The declared type then picks the member. An SVG or any HTML/XML text is recognized on purpose, as `image/svg+xml` / `text/html`, so the allowlist can REFUSE it by name. Otherwise, declared as `image/png` by a client, it walks past the check. Since 7.34.31 it also knows the gzip (`application/gzip`, the bytes `1F 8B`) and xz (`application/x-xz`, the bytes `FD 37 7A 58 5A 00`) archives, for a treedb that keeps the files of a program ([`program_runner`](../../yunos/program_runner.md)). They are not in the default list of types: only a treedb that names them in `files_content_types` takes them. `application/x-gzip`, the name some browsers give, is taken as gzip.
 
 ```C
 const char *treedb_sniff_content_type(
@@ -3996,6 +3997,7 @@ A static string: a mime type, or `""` when the content is not recognized.
 ```C
 treedb_sniff_content_type("\x89PNG\r\n\x1a\n....", 12);   /* "image/png" */
 treedb_sniff_content_type("  <svg xmlns=...", 16);          /* "image/svg+xml": refused */
+treedb_sniff_content_type("\x1f\x8b\x08\x00....", 8);      /* "application/gzip" */
 ```
 
 ---

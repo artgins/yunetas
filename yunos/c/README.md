@@ -18,6 +18,7 @@ yunos/
     ├── archive_keeper/     # Keeps them on the backup machine
     ├── dba_postgres/       # PostgreSQL database adapter
     ├── sgateway/           # Simple gateway: raw TCP relay
+    ├── program_runner/     # Runs an external program and handles it as a yuno
     └── watchfs/            # Filesystem watcher — run commands on file changes
 ```
 
@@ -43,6 +44,7 @@ yunos/
 | dba_postgres | `dba_postgres` | `C_DBA_POSTGRES` | `${YUNOS_DEST_DIR}` | PostgreSQL adapter |
 | sgateway | `sgateway` | `C_SGATEWAY` | `${YUNOS_DEST_DIR}` | Simple gateway |
 | watchfs | `watchfs` | `C_WATCHFS` | `${YUNOS_DEST_DIR}`, `/yuneta/bin` | Filesystem watcher |
+| program_runner | `program_runner` | `C_PROGRAM_RUNNER` | `${YUNOS_DEST_DIR}` | Runs an external program (a load generator, a script) and handles it as a yuno: its tools, its parameters, its runs |
 
 ---
 
@@ -288,6 +290,10 @@ Dependency: `sudo apt-get install postgresql-server-dev-all libpq-dev`
 ### sgateway
 
 Raw TCP relay. It takes one connection on `input_url` and relays its bytes, both ways, to its own connection to `output_url`. It opens one output connection for each client, with back-pressure. See [`sgateway/README.md`](sgateway/README.md).
+
+### program_runner
+
+Runs an external program, one that is not a yuno, and handles it as a yuno: play starts a run, pause stops it with SIGTERM, and the tools of the program (archives declared by their sha256) are installed through the agent. See [`program_runner/README.md`](program_runner/README.md).
 
 ### watchfs
 

@@ -17659,6 +17659,7 @@ PRIVATE const char *files_default_types[] = {
 PRIVATE const char *files_family_isobmff[] = {"video/mp4", "video/quicktime", "audio/mp4", 0};
 PRIVATE const char *files_family_ebml[]    = {"video/webm", "video/x-matroska", "audio/webm", 0};
 PRIVATE const char *files_family_ogg[]     = {"audio/ogg", "video/ogg", 0};
+PRIVATE const char *files_family_gzip[]    = {"application/gzip", "application/x-gzip", 0};
 
 typedef struct {
     hgobj gobj;
@@ -17684,6 +17685,8 @@ PUBLIC const char *treedb_file_ext(const char *content_type)
         {"video/ogg", "ogv"}, {"video/x-matroska", "mkv"},
         {"audio/mpeg", "mp3"}, {"audio/mp4", "m4a"}, {"audio/ogg", "ogg"},
         {"audio/wav", "wav"}, {"audio/webm", "weba"}, {"audio/flac", "flac"},
+        {"application/gzip", "gz"}, {"application/x-gzip", "gz"},
+        {"application/x-xz", "xz"},
         {0, 0}
     };
     if(empty_string(content_type)) {
@@ -17711,6 +17714,8 @@ PUBLIC const char *treedb_content_type_of_name(const char *name)
         {"ogv", "video/ogg"}, {"mkv", "video/x-matroska"},
         {"mp3", "audio/mpeg"}, {"m4a", "audio/mp4"}, {"ogg", "audio/ogg"},
         {"wav", "audio/wav"}, {"weba", "audio/webm"}, {"flac", "audio/flac"},
+        {"gz", "application/gzip"}, {"tgz", "application/gzip"},
+        {"xz", "application/x-xz"}, {"txz", "application/x-xz"},
         {0, 0}
     };
     if(empty_string(name)) {
@@ -17734,7 +17739,10 @@ PUBLIC const char *treedb_content_type_of_name(const char *name)
  *  bytes say (one representative per shared container), or "" when the
  *  content is not recognised. An svg or any html/xml text is recognised on
  *  purpose, so that it can be REFUSED by name: called `image/png` by a
- *  client, it would otherwise walk past the allowlist.
+ *  client, it would otherwise walk past the allowlist. The gzip and xz
+ *  archives (7.34.31) are recognised for a treedb that keeps programs and
+ *  their files (program_runner's tools); they are not in the default list
+ *  of types, so only a treedb that names them takes them.
  ***************************************************************************/
 PUBLIC const char *treedb_sniff_content_type(const char *data, size_t len)
 {
@@ -17781,6 +17789,12 @@ PUBLIC const char *treedb_sniff_content_type(const char *data, size_t len)
     if(p[0]==0xFF && (p[1] & 0xE0)==0xE0 && (p[1] & 0x18)!=0x08 && (p[1] & 0x06)!=0) {
         return "audio/mpeg";         /* an MPEG audio frame sync */
     }
+    if(p[0]==0x1F && p[1]==0x8B) {
+        return "application/gzip";   /* a .gz, a .tar.gz */
+    }
+    if(len >= 6 && memcmp(p, "\xFD" "7zXZ\x00", 6)==0) {
+        return "application/x-xz";   /* a .xz, a .tar.xz */
+    }
 
     /*
      *  Text that a browser would RUN: named so the allowlist refuses it.
@@ -17816,7 +17830,7 @@ PRIVATE BOOL content_type_compatible(const char *declared, const char *sniffed)
         return TRUE;
     }
     const char **families[] = {
-        files_family_isobmff, files_family_ebml, files_family_ogg, 0
+        files_family_isobmff, files_family_ebml, files_family_ogg, files_family_gzip, 0
     };
     for(int f = 0; families[f]; f++) {
         BOOL d = str_in_list(families[f], declared, FALSE);

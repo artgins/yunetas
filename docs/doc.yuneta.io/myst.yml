@@ -346,6 +346,7 @@ project:
           file: yunos/development-and-testing.md
           children:
             - file: yunos/watchfs.md
+            - file: yunos/program_runner.md
 
     - title: Utilities
       file: utilities.md

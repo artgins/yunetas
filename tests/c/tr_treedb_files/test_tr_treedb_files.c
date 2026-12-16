@@ -83,6 +83,8 @@
 #define PNG_J   "\x89PNG\r\n\x1a\n" "IHDR fixture J, handed to a replica"
 #define PNG_K   "\x89PNG\r\n\x1a\n" "IHDR fixture K, renamed by an autolink that fails"
 #define SVG_A   "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
+#define GZ_A    "\x1f\x8b\x08\x00" "fixture, a tarball of the files of a program"
+#define XZ_A    "\xfd" "7zXZ\x00" "fixture, the tarball of a runtime"
 
 /*  One CONTAINER, two legal names for it: isobmff is 'video/mp4' by its
  *  bytes and 'audio/mp4' just as compatibly.  */
@@ -385,6 +387,95 @@ PRIVATE int test_type_from_bytes(json_t *tranger)
         printf("%s  FAIL: the sniffed type was not stored%s\n", On_Red BWhite, Color_Off);
         result += -1;
     }
+
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  The archives (gzip, xz) are known by their bytes, and taken only by a
+ *  treedb that names them: the default list of types leaves them out.
+ ***************************************************************************/
+PRIVATE int test_archives_only_where_named(json_t *tranger)
+{
+    int result = 0;
+    const char *test = "the archives are known, and taken only where named";
+    set_expected_results(
+        test,
+        json_pack("[{s:s},{s:s}]",
+            "msg", "File REFUSED: content_type not allowed",
+            "msg", "File REFUSED: content_type not allowed"
+        ),
+        NULL, NULL, 1
+    );
+
+    /*  What the bytes and the names say  */
+    if(strcmp(treedb_sniff_content_type(GZ_A, sizeof(GZ_A)-1), "application/gzip")!=0 ||
+            strcmp(treedb_sniff_content_type(XZ_A, sizeof(XZ_A)-1), "application/x-xz")!=0) {
+        printf("%s  FAIL: a gzip or an xz is not known by its bytes%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(strcmp(treedb_content_type_of_name("generator.tar.gz"), "application/gzip")!=0 ||
+            strcmp(treedb_content_type_of_name("generator.tgz"), "application/gzip")!=0 ||
+            strcmp(treedb_content_type_of_name("node-v24.12.0-linux-x64.tar.xz"), "application/x-xz")!=0) {
+        printf("%s  FAIL: the name of an archive does not give its type%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(strcmp(treedb_file_ext("application/gzip"), "gz")!=0 ||
+            strcmp(treedb_file_ext("application/x-gzip"), "gz")!=0 ||
+            strcmp(treedb_file_ext("application/x-xz"), "xz")!=0) {
+        printf("%s  FAIL: the extension of an archive is not gz or xz%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  The default list of the treedb does not take them  */
+    json_t *node = create_item_with_image(tranger, "item-gz", GZ_A, sizeof(GZ_A)-1, "application/gzip", 0);
+    if(node) {
+        printf("%s  FAIL: a gzip was taken by the default list of types%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    node = create_item_with_image(tranger, "item-xz", XZ_A, sizeof(XZ_A)-1, "application/x-xz", 0);
+    if(node) {
+        printf("%s  FAIL: an xz was taken by the default list of types%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  A treedb that names them takes them, the gzip of a browser too  */
+    treedb_set_files_limits(tranger, TREEDB_NAME, 0, json_pack("[s,s,s,s]",
+        "image/png", "application/gzip", "application/x-gzip", "application/x-xz"
+    ));
+    node = create_item_with_image(tranger, "item-gz", GZ_A, sizeof(GZ_A)-1, "application/x-gzip", 0);
+    json_t *asset = node?
+        treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, sha(GZ_A, sizeof(GZ_A)-1)) : NULL;
+    if(!asset || strcmp(kw_get_str(0, asset, "content_type", "", 0), "application/x-gzip")!=0 ||
+            !blob_exists(tranger, sha(GZ_A, sizeof(GZ_A)-1), "application/x-gzip")) {
+        printf("%s  FAIL: a gzip called application/x-gzip was not stored%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_t *kw = json_pack("{s:s, s:s, s:s, s:{s:{s:o, s:s}}}",
+        "id", "item-xz",
+        "name", "item-xz",
+        "label_code", "",
+        "__files__", "image",
+            "content64", b64(XZ_A, sizeof(XZ_A)-1),
+            "original_name", "node-v24.12.0-linux-x64.tar.xz"
+    );
+    node = treedb_create_node(tranger, TREEDB_NAME, "items", kw);
+    asset = node?
+        treedb_get_node(tranger, TREEDB_NAME, TREEDB_ASSETS_TOPIC, sha(XZ_A, sizeof(XZ_A)-1)) : NULL;
+    if(!asset || strcmp(kw_get_str(0, asset, "content_type", "", 0), "application/x-xz")!=0 ||
+            !blob_exists(tranger, sha(XZ_A, sizeof(XZ_A)-1), "application/x-xz")) {
+        printf("%s  FAIL: an xz typed by its name was not stored%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*  Back to the default list  */
+    treedb_set_files_limits(tranger, TREEDB_NAME, 0, json_pack(
+        "[s,s,s,s,s, s,s,s,s,s, s,s,s,s,s,s]",
+        "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf",
+        "video/mp4", "video/webm", "video/quicktime", "video/ogg", "video/x-matroska",
+        "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"
+    ));
 
     result += test_json(NULL);
     return result;
@@ -2883,6 +2974,8 @@ PRIVATE int do_test(void)
     result += test_gc_takes_orphan_blobs(tranger);
     result += test_now_is_stamped_on_update(tranger);
     result += test_failed_autolink_tells_the_asset_write(tranger);
+    /*  last: it leaves nodes and blobs that the gc cases would count  */
+    result += test_archives_only_where_named(tranger);
 
     {
         const char *test = "close and shutdown";
