@@ -1329,6 +1329,15 @@ Canonical example: `yunos/js/gui_agent/src/c_agent_console.js` (the full
 
 ### JS GUI conventions
 
+- **Five principles decide every view** (the user, 2026-12-16), and the rules
+  of GUI below are cases of them: (1) the screen has little space, so use it
+  for what the reader needs; (2) easy, and clear at once, on any device;
+  (3) the attention on what is important; (4) simple, with no filler on the
+  first level; (5) the detail behind a link or a button. When no rule covers
+  a case, they decide it. Apply them to a view when you make it or change it
+  for another reason, never as a pass over every view. The text, with the
+  rules that come from each one, is in gobj-ui's README ("Conventions" ->
+  *The principles of a view*).
 - **EVERY action goes through the FSM — a button click IS an action.** This is
   the GUI face of the general rule above (*the OS boundary is where events are
   born*): in a browser the DOM **is** the operating system, so its callbacks —
