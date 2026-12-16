@@ -1257,6 +1257,9 @@ A path is relative to `/yuneta/store`, or absolute inside it. It must be at
 least two levels down, with no segment that is `..`, `.` or empty, and with
 no symbolic link below the store.
 
+A role that grants `check-store`, `delete-store` and `crash-yuno`, and
+nothing else, is in [](#controlcenter-own-scenarios), item 4.
+
 ### Checking a topic (`check-store`)
 
 `check-store` runs [`tr2check`](#util-tr2check), the tool of the package

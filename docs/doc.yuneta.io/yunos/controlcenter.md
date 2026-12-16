@@ -2120,6 +2120,41 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
    }
    ```
 
+   The commands of item 1 that a scenario sends around a load test
+   (`check-store`, `delete-store`, `crash-yuno`) also need their permissions
+   in the agent of each node. The agent looks for the operator of the
+   assertion in its own users and roles, not in those of the control center.
+   So give the same user a role in each agent, by command, with an operator
+   that has the role `root` in that agent:
+
+   ```json
+   {
+       "id": "agent-scenarios",
+       "disabled": false,
+       "description": "check-store, delete-store and crash-yuno of the agent: what a scenario needs around a load test, nothing else",
+       "realm_id": "*",
+       "service": "agent",
+       "permission": "check-store",
+       "permissions": [
+           {"permission": "check-store", "deny": false},
+           {"permission": "delete-store", "deny": false},
+           {"permission": "crash-yuno", "deny": false}
+       ]
+   }
+   ```
+
+   ```bash
+   ycommand --url=wss://<agent of the node>:1993 ... --yuno_service=treedb_authzs \
+       -c 'update-node topic_name=roles content64=$$(./agent-scenarios.json) options={"create_only":true}'
+   ycommand --url=wss://<agent of the node>:1993 ... --yuno_service=authz \
+       -c 'create-user username=scenarios@example.com role=roles^agent-scenarios^users'
+   ```
+
+   A role is data, so an agent older than 7.34.29 takes it too. It grants
+   the commands when the agent has them. If the user already exists in the
+   agent, link it with `link-nodes parent_ref=roles^agent-scenarios^users
+   child_ref=users^scenarios@example.com` on `treedb_authzs`.
+
 (controlcenter-configuration)=
 ## Configuration
 
