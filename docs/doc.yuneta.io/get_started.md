@@ -1,6 +1,6 @@
 # Get Started
 
-**Current version: [7.34.31](https://github.com/artgins/yunetas/tree/7.34.31)** ·
+**Current version: [7.34.32](https://github.com/artgins/yunetas/tree/7.34.32)** ·
 *Documentation updated: 2026-12-16*
 
 ## What is Yuneta
@@ -16,7 +16,7 @@ Start here if this is your first contact with the framework.
 ## In this section
 
 - [Installation](installation.md) — system prerequisites, the apt dependency
-  list, and the one-time environment setup ([`yunetas menuconfig`](installation.md#configure-menuconfig), [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.34.31/yunetas-env.sh),
+  list, and the one-time environment setup ([`yunetas menuconfig`](installation.md#configure-menuconfig), [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.34.32/yunetas-env.sh),
   building the external libraries).
 - [Activate the environment](#activate-environment) — `yunetas-env.sh`, in
   every shell that builds or deploys.
