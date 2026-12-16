@@ -22,8 +22,9 @@
  *            parameters go in the arguments only (program, cwd and env take
  *            only the tools), and set-params refuses a text that would be
  *            an option ('-'), an absolute path ('/'), a way out ('..') or
- *            that has a control char: whoever can set a parameter cannot
- *            choose the binary nor hand it an option. It is
+ *            that has a control char, and a negative number whose {param}
+ *            starts an argument: whoever can set a parameter cannot choose
+ *            the binary nor hand it an option. It is
  *            the leader of a process group of its own, because it can have
  *            children of its own.
  *          - Its stdout and stderr go through two pipes that the event loop
@@ -830,6 +831,25 @@ PRIVATE const char *param_text_refused(const char *s)
 }
 
 /***************************************************************************
+ *  Does `{<param>}` start an argument of the template? A negative number
+ *  there is an argument that starts with '-': an option of the program.
+ ***************************************************************************/
+PRIVATE BOOL param_starts_an_argument(hgobj gobj, const char *param)
+{
+    char placeholder[NAME_MAX + 3];
+    snprintf(placeholder, sizeof(placeholder), "{%s}", param);
+    size_t len = strlen(placeholder);
+    size_t idx; json_t *jn_arg;
+    json_array_foreach(gobj_read_json_attr(gobj, "args"), idx, jn_arg) {
+        const char *arg = json_string_value(jn_arg);
+        if(arg && strncmp(arg, placeholder, len)==0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  set-params <param>=<value> ...: all or nothing. The keys of the agent
  *  (id, service) and of the framework (__*__) are not parameters.
  ***************************************************************************/
@@ -865,6 +885,12 @@ PRIVATE json_t *cmd_set_params(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         }
         const char *refused = json_is_string(jn_value)?
             param_text_refused(json_string_value(jn_value)) : NULL;
+        if(!refused && ((json_is_integer(jn_value) && json_integer_value(jn_value) < 0) ||
+                (json_is_real(jn_value) && json_real_value(jn_value) < 0)) &&
+                param_starts_an_argument(gobj, key)) {
+            refused = "is a negative number that starts an argument (it would be an option): "
+                "write it inside one, as --<option>={<param>}";
+        }
         if(refused) {
             JSON_DECREF(jn_value)
             JSON_DECREF(jn_new)

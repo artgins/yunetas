@@ -18,8 +18,9 @@ column.
   the directories of its tools. The program runs with no shell. The
   parameters go only in the arguments. `set-params` refuses a text that
   starts with `-` (an option) or `/` (an absolute path), or that has a `..`
-  segment. So whoever can set a parameter cannot choose the binary or give
-  it an option.
+  segment, and a negative number whose `{param}` starts an argument. So
+  whoever can set a parameter cannot choose the binary or give it an
+  option.
     - The tools are `.tar.gz` or `.tar.xz` archives. The configuration
       declares the sha256 of each one, and `install-tool` refuses other
       bytes. They are installed through the agent, so the node needs no

@@ -120,7 +120,9 @@ type. A text that is an integer is an integer for an integer parameter
 `..` segment, or that has a control character. Such a text goes into an
 argument of the program, and there it is an option (`--require` runs code
 in node) or a path out of the tools. An url passes. A negative number
-is a number, not a text: give it to an integer parameter. The keys `id` and `service` are not parameters: the agent puts
+passes only inside an argument (`--duration={duration}`): when its
+`{param}` starts an argument, the argument starts with `-`, and set-params
+refuses it. The keys `id` and `service` are not parameters: the agent puts
 them in every `command-yuno`. Do not give a parameter the name of a column of
 the yunos of the agent (`id`, `date`, `size`, `tags`, `version`,
 `description`, ...): `command-yuno` takes such a key as a filter of the yuno.

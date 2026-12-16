@@ -8,8 +8,8 @@
  *
  *          0. The tool: refused with other bytes, installed with its own.
  *             The parameters: set as text and as json, refused when not
- *             declared, of another type, or a text that is an option or
- *             has '..'. Play.
+ *             declared, of another type, a text that is an option or has
+ *             '..', or a negative number that starts an argument. Play.
  *          1. A run that ends by itself: unpacked, run, its last csv line
  *             as a dict, its summary, its files.
  *          2. A run until a pause (duration -1), stopped with SIGTERM: its
@@ -48,17 +48,25 @@
 
 PRIVATE const char gen_sh[] =
     "#!/bin/sh\n"
+    "count=0; duration=0; mode=normal\n"
+    "for a in \"$@\"; do\n"
+    "    case \"$a\" in\n"
+    "        count=*) count=${a#count=} ;;\n"
+    "        duration=*) duration=${a#duration=} ;;\n"
+    "        mode=*) mode=${a#mode=} ;;\n"
+    "    esac\n"
+    "done\n"
     "n=0\n"
     "summary() {\n"
     "    printf '{\\n    \"sent\": %d,\\n    \"result\": \"%s\"\\n}\\n' \"$n\" \"$1\" >&2\n"
     "}\n"
-    "if [ \"$3\" = ignore ]; then\n"
+    "if [ \"$mode\" = ignore ]; then\n"
     "    trap '' TERM\n"
     "else\n"
     "    trap 'summary stopped; exit 0' TERM\n"
     "fi\n"
     "echo 'time,sent,rate'\n"
-    "while [ \"$2\" -lt 0 ] || [ \"$n\" -lt \"$1\" ]; do\n"
+    "while [ \"$duration\" -lt 0 ] || [ \"$n\" -lt \"$count\" ]; do\n"
     "    n=$((n+1))\n"
     "    echo \"$(date +%s),$n,1.5\"\n"
     "    sleep 0.1\n"
@@ -342,10 +350,10 @@ PRIVATE int prepare(hgobj gobj)
         return -1;  // Error already logged
     }
 
-    json_t *kw = json_pack("{s:s, s:[s,s,s,s], s:{s:i, s:i, s:s}, s:{s:s}, s:s, s:s, s:i, s:i}",
+    json_t *kw = json_pack("{s:s, s:[s,s,s,s,s], s:{s:i, s:i, s:s, s:i}, s:{s:s}, s:s, s:s, s:i, s:i}",
         "program", "/bin/sh",
-        "args", "{tool:gen}/gen.sh", "{count}", "{duration}", "{mode}",
-        "params", "count", 3, "duration", 1, "mode", "normal",
+        "args", "{tool:gen}/gen.sh", "count={count}", "duration={duration}", "mode={mode}", "{offset}",
+        "params", "count", 3, "duration", 1, "mode", "normal", "offset", 0,
         "tools", "gen", priv->sha256,
         "stdout_format", "csv",
         "stderr_format", "json",
@@ -392,6 +400,9 @@ PRIVATE int prepare(hgobj gobj)
     }
     if(command(gobj, "set-params mode=../../bin/sh", 0, NULL) != -1) {
         fail("set-params of a text with '..' was taken", NULL);
+    }
+    if(command(gobj, "set-params offset=-3", 0, NULL) != -1) {
+        fail("set-params of a negative number that starts an argument was taken", NULL);
     }
     resp = NULL;
     command(gobj, "params", 0, &resp);
