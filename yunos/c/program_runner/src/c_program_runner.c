@@ -852,20 +852,26 @@ PRIVATE BOOL param_starts_an_argument(hgobj gobj, const char *param)
 }
 
 /***************************************************************************
- *  set-params <param>=<value> ...: all or nothing. The keys of the agent and
- *  of the framework are not parameters: command-yuno forwards its whole kw,
- *  the filter of the yuno included (id, service, realm_id, and yuno_disabled
- *  and yuno_running, which it adds itself to every one), and __*__ are the
+ *  set-params <param>=<value> ...: all or nothing. The keys of those that
+ *  relay the command are not parameters. command-yuno of the agent forwards
+ *  its whole kw, the filter of the yuno included (id, service, realm_id, and
+ *  yuno_disabled and yuno_running, which it adds itself to every one).
+ *  command-agent of the controlcenter leaves its own keys in the kw it sends
+ *  to the agent (agent_id, cmd2agent, agent_service). __*__ are the
  *  framework's. Up to 7.34.33 the yuno_* of the agent made every set-params
- *  through the agent fail, and a play after it ran with the configuration.
+ *  through the agent fail, and a play after it ran with the configuration;
+ *  up to 7.34.34 agent_id did the same through the controlcenter.
  ***************************************************************************/
-PRIVATE BOOL is_key_of_the_agent(const char *key)
+PRIVATE BOOL is_key_of_a_relay(const char *key)
 {
     return (strncmp(key, "__", 2)==0 ||
         strncmp(key, "yuno_", 5)==0 ||
         strcmp(key, "id")==0 ||
         strcmp(key, "service")==0 ||
-        strcmp(key, "realm_id")==0)? TRUE : FALSE;
+        strcmp(key, "realm_id")==0 ||
+        strcmp(key, "agent_id")==0 ||
+        strcmp(key, "cmd2agent")==0 ||
+        strcmp(key, "agent_service")==0)? TRUE : FALSE;
 }
 
 PRIVATE json_t *cmd_set_params(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -877,7 +883,7 @@ PRIVATE json_t *cmd_set_params(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     int changed = 0;
     const char *key; json_t *jn_given;
     json_object_foreach(kw, key, jn_given) {
-        if(is_key_of_the_agent(key)) {
+        if(is_key_of_a_relay(key)) {
             continue;
         }
         json_t *jn_default = json_object_get(jn_config, key);

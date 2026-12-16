@@ -399,6 +399,15 @@ PRIVATE int prepare(hgobj gobj)
             "yuno_disabled", 0, "yuno_running", 1), NULL) != 0) {
         fail("set-params with the keys of the agent was refused", NULL);
     }
+    /*  As the controlcenter relays it: command-agent leaves its own keys in
+     *  the kw it sends to the agent (7.34.35)  */
+    if(command(gobj, "set-params count=4", json_pack("{s:s, s:s, s:s, s:s, s:s, s:b, s:b}",
+            "agent_id", "0a1b2c3d-node", "cmd2agent",
+            "command-yuno id=gen1 service=program_runner command=set-params count=4",
+            "agent_service", "", "id", "gen1", "service", "program_runner",
+            "yuno_disabled", 0, "yuno_running", 1), NULL) != 0) {
+        fail("set-params with the keys of the controlcenter was refused", NULL);
+    }
     if(command(gobj, "set-params bogus=1", 0, NULL) != -1) {
         fail("set-params of a parameter not declared was taken", NULL);
     }

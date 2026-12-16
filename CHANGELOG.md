@@ -1,5 +1,22 @@
 # **Changelog**
 
+## v7.34.35 (2026-12-16)
+
+Only `program_runner` and its test change. `program_runner/test` ran, with
+a new case. No measured figure runs the change, so there is no study.
+
+### Fixed
+
+- **`set-params` of `program_runner` works through the controlcenter.**
+  `command-agent` of the controlcenter leaves its own keys in the kw that it
+  sends to the agent: `agent_id`, `cmd2agent`, and `agent_service` when it
+  is given. `command-yuno` of the agent forwards that kw whole to the yuno.
+  `set-params` took `agent_id` for an unknown parameter and refused the
+  whole command. The fix of 7.34.34 worked straight to the agent, but not
+  through the controlcenter, and that is the only path of a deploy center.
+  Now `set-params` leaves out those three keys too. Test:
+  `program_runner/test` sends them as the controlcenter does.
+
 ## v7.34.34 (2026-12-16)
 
 Only `program_runner` and its test change. `program_runner/test` ran, with

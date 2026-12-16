@@ -116,11 +116,15 @@ separate `-1` for an option, and the program exits with an error.
 
 `set-params` refuses a name that is not in `params`, and a value of another
 type. A text that is an integer is an integer for an integer parameter
-(`count=4`). The keys of the agent are not parameters, and set-params
-leaves them out: `id`, `service`, `realm_id`, and every key that starts with
-`yuno_`. `command-yuno` forwards its whole kw, with its filter of the yuno,
-and it adds `yuno_disabled` and `yuno_running` to every one (up to 7.34.33
-they made every set-params through the agent fail). So do not give a
+(`count=4`). The keys of those that relay the command are not parameters,
+and set-params leaves them out. The keys of the agent are `id`, `service`,
+`realm_id`, and every key that starts with `yuno_`. The keys of the
+controlcenter are `agent_id`, `cmd2agent` and `agent_service`. `command-yuno` forwards its whole
+kw, with its filter of the yuno, and it adds `yuno_disabled` and
+`yuno_running` to every one (up to 7.34.33 they made every set-params
+through the agent fail). `command-agent` of the controlcenter leaves its
+own keys in the kw that it sends to the agent (up to 7.34.34 `agent_id` made
+every set-params through the controlcenter fail). So do not give a
 parameter one of those names. It also refuses a text that starts with `-` or `/`, that has a
 `..` segment, or that has a control character. Such a text goes into an
 argument of the program, and there it is an option (`--require` runs code
