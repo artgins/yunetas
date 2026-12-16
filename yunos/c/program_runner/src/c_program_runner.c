@@ -18,7 +18,12 @@
  *            a directory named by the sha256 of its archive.
  *          - The program is spawned with posix_spawn and NO shell: the line
  *            is a list of arguments made from the template `args` with the
- *            parameters put in, so no value can smuggle a command. It is
+ *            parameters put in, so no value can smuggle a command. The
+ *            parameters go in the arguments only (program, cwd and env take
+ *            only the tools), and set-params refuses a text that would be
+ *            an option ('-'), an absolute path ('/'), a way out ('..') or
+ *            that has a control char: whoever can set a parameter cannot
+ *            choose the binary nor hand it an option. It is
  *            the leader of a process group of its own, because it can have
  *            children of its own.
  *          - Its stdout and stderr go through two pipes that the event loop
@@ -799,6 +804,32 @@ PRIVATE json_t *param_value_of(json_t *jn_default, json_t *jn_given)
 }
 
 /***************************************************************************
+ *  A text given by set-params goes into an argument of the program: it
+ *  must not be an option (a leading '-': node --require runs code), an
+ *  absolute path or a way out of one ('..'), nor carry a control char.
+ *  An url passes. NULL when it is good, else why not.
+ ***************************************************************************/
+PRIVATE const char *param_text_refused(const char *s)
+{
+    if(s[0] == '-') {
+        return "starts with '-' (it would be an option of the program)";
+    }
+    if(s[0] == '/') {
+        return "starts with '/' (an absolute path)";
+    }
+    if(strcmp(s, "..")==0 || strncmp(s, "../", 3)==0 || strstr(s, "/../") ||
+            (strlen(s) >= 3 && strcmp(s + strlen(s) - 3, "/..")==0)) {
+        return "has a '..' segment";
+    }
+    for(const unsigned char *c = (const unsigned char *)s; *c; c++) {
+        if(*c < 0x20 || *c == 0x7F) {
+            return "has a control character";
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  set-params <param>=<value> ...: all or nothing. The keys of the agent
  *  (id, service) and of the framework (__*__) are not parameters.
  ***************************************************************************/
@@ -829,6 +860,17 @@ PRIVATE json_t *cmd_set_params(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             return msg_iev_build_response(gobj, -1,
                 json_sprintf("%s: parameter '%s' must be of the type of its default",
                     gobj_yuno_role_plus_name(), key),
+                0, 0, kw
+            );
+        }
+        const char *refused = json_is_string(jn_value)?
+            param_text_refused(json_string_value(jn_value)) : NULL;
+        if(refused) {
+            JSON_DECREF(jn_value)
+            JSON_DECREF(jn_new)
+            return msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: parameter '%s' refused: its text %s",
+                    gobj_yuno_role_plus_name(), key, refused),
                 0, 0, kw
             );
         }
@@ -1129,11 +1171,14 @@ PRIVATE void param_text(json_t *jn_value, gbuffer_t *gbuf)
 /***************************************************************************
  *  A template with {<param>} and {tool:<name>} put in ({{ is a '{'), as a
  *  new json string; NULL, with the cause in `reason`, when it names an
- *  unknown parameter or tool.
+ *  unknown parameter or tool. The parameters go only in the arguments
+ *  (`with_params`): in `program`, `cwd` and `env` only the tools, or a
+ *  parameter would choose the binary that runs, or its NODE_OPTIONS.
  ***************************************************************************/
 PRIVATE json_t *expand_template(
     hgobj gobj,
     const char *tmpl,
+    BOOL with_params,
     char *reason,
     size_t reason_size
 )
@@ -1174,6 +1219,12 @@ PRIVATE json_t *expand_template(
             }
             gbuffer_append_string(gbuf, dir);
         } else {
+            if(!with_params) {
+                snprintf(reason, reason_size,
+                    "the parameter '%s' is in program, cwd or env: they take only {tool:<name>}", name);
+                GBUFFER_DECREF(gbuf)
+                return NULL;
+            }
             json_t *jn_value = json_object_get(priv->params, name);
             if(!jn_value) {
                 snprintf(reason, reason_size, "template names the parameter '%s', not in 'params'", name);
@@ -1790,7 +1841,8 @@ PRIVATE void launch_program(hgobj gobj)
     /*
      *  The line, the directory, the environment: from the templates
      */
-    json_t *jn_program = expand_template(gobj, gobj_read_str_attr(gobj, "program"), reason, sizeof(reason));
+    json_t *jn_program = expand_template(gobj, gobj_read_str_attr(gobj, "program"), FALSE,
+        reason, sizeof(reason));
     if(!jn_program) {
         fail_run(gobj, reason);
         return;
@@ -1807,7 +1859,7 @@ PRIVATE void launch_program(hgobj gobj)
     size_t idx; json_t *jn_arg;
     json_array_foreach(gobj_read_json_attr(gobj, "args"), idx, jn_arg) {
         json_t *jn = expand_template(gobj, json_string_value(jn_arg)? json_string_value(jn_arg) : "",
-            reason, sizeof(reason));
+            TRUE, reason, sizeof(reason));
         if(!jn) {
             JSON_DECREF(jn_program)
             JSON_DECREF(jn_argv)
@@ -1820,7 +1872,7 @@ PRIVATE void launch_program(hgobj gobj)
     const char *key; json_t *jn_value;
     json_object_foreach(gobj_read_json_attr(gobj, "env"), key, jn_value) {
         json_t *jn = expand_template(gobj, json_string_value(jn_value)? json_string_value(jn_value) : "",
-            reason, sizeof(reason));
+            FALSE, reason, sizeof(reason));
         if(!jn) {
             JSON_DECREF(jn_program)
             JSON_DECREF(jn_argv)
@@ -1838,7 +1890,8 @@ PRIVATE void launch_program(hgobj gobj)
         fail_run(gobj, "cannot make the directory of the run");
         return;
     }
-    json_t *jn_cwd = expand_template(gobj, gobj_read_str_attr(gobj, "cwd"), reason, sizeof(reason));
+    json_t *jn_cwd = expand_template(gobj, gobj_read_str_attr(gobj, "cwd"), FALSE,
+        reason, sizeof(reason));
     if(!jn_cwd) {
         JSON_DECREF(jn_program)
         JSON_DECREF(jn_argv)

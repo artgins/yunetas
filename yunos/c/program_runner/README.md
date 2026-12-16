@@ -85,9 +85,11 @@ it.
 
 The templates:
 
-- `{<param>}` is the value of a parameter. It can be inside an argument
-  (`--url={url}`), but an argument stays one argument: a value with blanks
-  is not split.
+- `{<param>}` is the value of a parameter, in `args` only. It can be inside
+  an argument (`--url={url}`), but an argument stays one argument: a value
+  with blanks is not split. `program`, `cwd` and `env` take only
+  `{tool:<name>}`. A parameter there chooses the binary that runs, or an
+  environment variable that changes it (`NODE_OPTIONS`).
 - `{tool:<name>}` is the directory where the archive of that tool is
   unpacked.
 - `{{` is a `{`.
@@ -114,7 +116,11 @@ separate `-1` for an option, and the program exits with an error.
 
 `set-params` refuses a name that is not in `params`, and a value of another
 type. A text that is an integer is an integer for an integer parameter
-(`count=4`). The keys `id` and `service` are not parameters: the agent puts
+(`count=4`). It also refuses a text that starts with `-` or `/`, that has a
+`..` segment, or that has a control character. Such a text goes into an
+argument of the program, and there it is an option (`--require` runs code
+in node) or a path out of the tools. An url passes. A negative number
+is a number, not a text: give it to an integer parameter. The keys `id` and `service` are not parameters: the agent puts
 them in every `command-yuno`. Do not give a parameter the name of a column of
 the yunos of the agent (`id`, `date`, `size`, `tags`, `version`,
 `description`, ...): `command-yuno` takes such a key as a filter of the yuno.

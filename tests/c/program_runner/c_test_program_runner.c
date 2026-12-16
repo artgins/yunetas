@@ -8,7 +8,8 @@
  *
  *          0. The tool: refused with other bytes, installed with its own.
  *             The parameters: set as text and as json, refused when not
- *             declared or of another type. Play.
+ *             declared, of another type, or a text that is an option or
+ *             has '..'. Play.
  *          1. A run that ends by itself: unpacked, run, its last csv line
  *             as a dict, its summary, its files.
  *          2. A run until a pause (duration -1), stopped with SIGTERM: its
@@ -385,6 +386,12 @@ PRIVATE int prepare(hgobj gobj)
     }
     if(command(gobj, "set-params count=four", 0, NULL) != -1) {
         fail("set-params of a text for an integer was taken", NULL);
+    }
+    if(command(gobj, "set-params mode=--require=/tmp/x.js", 0, NULL) != -1) {
+        fail("set-params of a text that is an option was taken", NULL);
+    }
+    if(command(gobj, "set-params mode=../../bin/sh", 0, NULL) != -1) {
+        fail("set-params of a text with '..' was taken", NULL);
     }
     resp = NULL;
     command(gobj, "params", 0, &resp);
