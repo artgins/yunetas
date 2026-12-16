@@ -1471,6 +1471,14 @@ Canonical example: `yunos/js/gui_agent/src/c_agent_console.js` (the full
   shows something else than its value, `yui_tree_filter` for a `dataTree`,
   `yui_table_wire`), are in gobj-ui's README ("Conventions" -> *A table: a
   filter on every column, the paginator always, the toolbar in one row*).
+- **A tab does not repeat its name, and a row of controls stays still**
+  (rule of 2026-12-16). The label of a tab names what it shows, so its
+  content does not show the name again as a title. The controls of a row do
+  not move when the reader changes tab or when the data changes: nothing with
+  a width that changes (a name, a count, a state) goes before them in their
+  row. The rule in full, with its example and its check, is in gobj-ui's
+  README ("Conventions" -> *A tab does not repeat its name, and a row of
+  controls stays still*).
 - **Indentation is always FOUR spaces.** Anywhere structure is shown as
   indentation — a rendered tree (site map, JSON viewer), a `<pre>` dump, any
   `JSON.stringify` that reaches the screen — one level is four characters:
