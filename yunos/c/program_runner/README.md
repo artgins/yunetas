@@ -116,7 +116,12 @@ separate `-1` for an option, and the program exits with an error.
 
 `set-params` refuses a name that is not in `params`, and a value of another
 type. A text that is an integer is an integer for an integer parameter
-(`count=4`). It also refuses a text that starts with `-` or `/`, that has a
+(`count=4`). The keys of the agent are not parameters, and set-params
+leaves them out: `id`, `service`, `realm_id`, and every key that starts with
+`yuno_`. `command-yuno` forwards its whole kw, with its filter of the yuno,
+and it adds `yuno_disabled` and `yuno_running` to every one (up to 7.34.33
+they made every set-params through the agent fail). So do not give a
+parameter one of those names. It also refuses a text that starts with `-` or `/`, that has a
 `..` segment, or that has a control character. Such a text goes into an
 argument of the program, and there it is an option (`--require` runs code
 in node) or a path out of the tools. An url passes. A negative number
@@ -125,10 +130,9 @@ passes only inside an argument (`--duration={duration}`): when its
 refuses it. The run checks the arguments as they are built, too: an
 argument whose template does not start with a literal, and that starts
 with `-` (`{prefix}{shift}` with an empty `prefix` and a negative `shift`),
-stops the run before the program starts, with the cause in `run-status`. The keys `id` and `service` are not parameters: the agent puts
-them in every `command-yuno`. Do not give a parameter the name of a column of
-the yunos of the agent (`id`, `date`, `size`, `tags`, `version`,
-`description`, ...): `command-yuno` takes such a key as a filter of the yuno.
+stops the run before the program starts, with the cause in `run-status`. Do not give a parameter the name of a column of the yunos of the agent
+(`id`, `date`, `size`, `tags`, `version`, `description`, ...):
+`command-yuno` takes such a key as a filter of the yuno.
 
 `install-tool` refuses the bytes in these cases, each one with its `reason`
 in the `data` of the answer:

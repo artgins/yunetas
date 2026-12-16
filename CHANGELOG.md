@@ -1,5 +1,23 @@
 # **Changelog**
 
+## v7.34.34 (2026-12-16)
+
+Only `program_runner` and its test change. `program_runner/test` ran, with
+a new case. No measured figure runs the change, so there is no study.
+
+### Fixed
+
+- **`set-params` of `program_runner` works through the agent.**
+  `command-yuno` forwards its whole kw to the yuno, with its filter of the
+  yuno, and it adds `yuno_disabled` and `yuno_running` to every one.
+  `set-params` took those keys for unknown parameters and refused the whole
+  command, and no load was set through the agent. A play after it ran
+  with the parameters of the configuration: on the controller of a load test
+  that was the full load against a bench that ran, for 5 minutes. Now
+  `set-params` leaves out `id`, `service`, `realm_id` and every key that
+  starts with `yuno_`. Test: `program_runner/test` sends them as the agent
+  does.
+
 ## v7.34.33 (2026-12-16)
 
 A lite release: only the packaging changes, no `.c` file. Its main reason is

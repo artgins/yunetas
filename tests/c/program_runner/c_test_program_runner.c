@@ -392,6 +392,13 @@ PRIVATE int prepare(hgobj gobj)
     if(command(gobj, "set-params count=4", 0, NULL) != 0) {
         fail("set-params count=4 was refused", NULL);
     }
+    /*  As the agent sends it: command-yuno forwards its whole kw, its
+     *  filter of the yuno included (7.34.34)  */
+    if(command(gobj, "set-params count=4", json_pack("{s:s, s:s, s:s, s:b, s:b}",
+            "id", "gen1", "service", "program_runner", "realm_id", "stress.example.com",
+            "yuno_disabled", 0, "yuno_running", 1), NULL) != 0) {
+        fail("set-params with the keys of the agent was refused", NULL);
+    }
     if(command(gobj, "set-params bogus=1", 0, NULL) != -1) {
         fail("set-params of a parameter not declared was taken", NULL);
     }
