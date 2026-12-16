@@ -1,6 +1,19 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.33 (2026-12-16)
+
+A lite release: only the packaging changes, no `.c` file. Its main reason is
+a package of 7.34.32 that left out `program_runner`. A deploy center that
+builds the packages from source ran `yunetas build` with CLI 1.7.1 or older.
+That CLI skipped a module with no build directory, and `program_runner` was
+a new one. CLI 1.7.2 configures such a module. A package of 7.34.32 rebuilt
+with it has the same version as the one installed, so a node does not take
+it. Build 7.34.33 with CLI 1.7.2 or newer, and update the nodes to it. The
+package of the release workflow of 7.34.32 has `program_runner`. No
+measured figure runs the change, so there is no study. The new block of
+`install-yuneta-dev-deps.sh` was run in an isolated pipx (`PIPX_HOME`), from
+the state of the nodes: a kconfiglib installed apart and the CLI installed
+with `--include-deps`.
 
 ### Changed
 
