@@ -2094,14 +2094,15 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
    scenarios that show that yuno.
 
    A reading of the node (`kind` `node`, with `node=1`) has an empty
-   `yuno_id`, so only the watch says whose node it is. Write the node in the
-   key `monitor_node` of the `__md_iev__` of the `command-agent` that asks
-   for the watch. The control center keeps it with the watch, and writes it
-   in the `__md_iev__` of every reading of that agent
-   ([](#controlcenter-dispatch-answer)). Take the node of a reading from
-   that key only. A program that takes it from anything else, such as the
-   order in which the readings come, can show the figures of one node under
-   another:
+   `yuno_id`, so the reading itself does not say whose node it is. Its
+   `__md_iev__` says it. The control center writes `cc_answered_by` in every
+   reading that it relays: `id` is the uuid of the node that sent it, from
+   the session of that agent ([](#controlcenter-answered-by)). The program
+   does nothing for it. A program can also write its own name of the node
+   in the key `monitor_node` of the `__md_iev__` of the `command-agent` of
+   the watch. The control center writes it back in every reading of that
+   agent ([](#controlcenter-dispatch-answer)). Take the node from one of
+   these two keys, never from the order in which the readings come:
 
    ```json
    {
@@ -2110,6 +2111,12 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
        "__relays__": ["EV_YUNO_STATS"],
        "__md_iev__": {"monitor_node": "node-b"}
    }
+   ```
+
+   Each reading of that agent then has this in its `__md_iev__`:
+
+   ```json
+   {"cc_answered_by": {"id": "<uuid of node-b>", "host": "node-b"}, "monitor_node": "node-b"}
    ```
 
 3. **Who asked.** The agent records each command with the user of the
