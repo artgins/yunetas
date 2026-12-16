@@ -2093,6 +2093,25 @@ publish `EV_SCENARIO_RUN_ENDED`. The program does that work with
    with every yuno that it shows on that node, and gives each reading to the
    scenarios that show that yuno.
 
+   A reading of the node (`kind` `node`, with `node=1`) has an empty
+   `yuno_id`, so only the watch says whose node it is. Write the node in the
+   key `monitor_node` of the `__md_iev__` of the `command-agent` that asks
+   for the watch. The control center keeps it with the watch, and writes it
+   in the `__md_iev__` of every reading of that agent
+   ([](#controlcenter-dispatch-answer)). Take the node of a reading from
+   that key only. A program that takes it from anything else, such as the
+   order in which the readings come, can show the figures of one node under
+   another:
+
+   ```json
+   {
+       "agent_id": "node-b",
+       "cmd2agent": "watch-yuno-stats ids=pp1,pp2:sim_controllers period=2000 node=1",
+       "__relays__": ["EV_YUNO_STATS"],
+       "__md_iev__": {"monitor_node": "node-b"}
+   }
+   ```
+
 3. **Who asked.** The agent records each command with the user of the
    program's session ([](#controlcenter-operator-assertion)). Only the
    program knows the person who started a run, so the program records that
