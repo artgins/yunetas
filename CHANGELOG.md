@@ -1,5 +1,54 @@
 # **Changelog**
 
+## v7.34.31 (2026-12-16)
+
+A release with a new yuno, `program_runner`, and a change in timeranger2.
+The whole suite ran on the dev machine before the tag (`yunetas test`).
+There is no study of speed, by the decision of the user: the change adds no
+work to a hot path. The type of a file is read once, at the door of a `file`
+column.
+
+### Added
+
+- **`program_runner`: an external program handled as a yuno**
+  (`yunos/c/program_runner`, new). It runs a program that is not a yuno (a
+  node script, a binary) in runs. Play starts a run. Pause stops it with
+  SIGTERM, and with SIGKILL to its process group after `stop_grace`. The
+  command line is a template with parameters (`set-params`, not saved) and
+  the directories of its tools. The program runs with no shell.
+    - The tools are `.tar.gz` or `.tar.xz` archives. The configuration
+      declares the sha256 of each one, and `install-tool` refuses other
+      bytes. They are installed through the agent, so the node needs no
+      shell.
+    - The run is in the stats (`run`), in `run-status` and on disk
+      (`runs/<time>/`: `run.json`, `stdout.txt`, `stderr.txt`). With
+      `stdout_format` csv the last line is a dict, and with `stderr_format`
+      json the summary of the program is parsed.
+    - A run of a previous life that is still alive is killed at the next
+      start, with a WARNING.
+    - First use: the MQTT.js generator of a load test, so a scenario starts
+      and stops it with `command-agent`. Test: `program_runner/test`.
+- **timeranger2: a `file` column can hold gzip and xz archives**
+  (`tr_treedb.c`). `treedb_sniff_content_type()` knows `application/gzip`
+  (the bytes `1F 8B`) and `application/x-xz` (`FD 37 7A 58 5A 00`).
+  `treedb_file_ext()` gives `gz` and `xz`, and
+  `treedb_content_type_of_name()` reads `.gz`, `.tgz`, `.xz` and `.txz`.
+  `application/x-gzip`, the name that some browsers give, is the same family
+  as `application/gzip`. They are not in the default list of types: only a
+  treedb that names them in `files_content_types` takes them. Test:
+  `test_tr_treedb_files`, a new case.
+
+### Changed
+
+- **The largest memory block of the agent and of the control center is
+  512 MB** (`yuneta_agent`, `controlcenter`). It was 200 MB, and the limit of
+  the system memory is now 4 GB (was 2 GB). A message that carries a file in
+  base64 (`install-binary`, `install-tool`) is read by jansson into a buffer
+  that doubles, so the largest block is the next power of two above the
+  base64. The 200 MB block took files up to about 96 MB. The 512 MB block
+  takes a file of 128 MB (`files_max_size`), which needs a block of 256 MB.
+  No command of the agents changes.
+
 ## v7.34.30 (2026-12-16)
 
 A lite release: only the agent changes. It replaces 7.34.29: install
