@@ -23,8 +23,9 @@
  *            only the tools), and set-params refuses a text that would be
  *            an option ('-'), an absolute path ('/'), a way out ('..') or
  *            that has a control char, and a negative number whose {param}
- *            starts an argument: whoever can set a parameter cannot choose
- *            the binary nor hand it an option. It is
+ *            starts an argument. And the run itself refuses an argument
+ *            built by parameters that starts with '-': whoever can set a
+ *            parameter cannot choose the binary nor hand it an option. It is
  *            the leader of a process group of its own, because it can have
  *            children of its own.
  *          - Its stdout and stderr go through two pipes that the event loop
@@ -114,6 +115,7 @@ PRIVATE void close_outputs(hgobj gobj);
 PRIVATE void kill_run_group(hgobj gobj);
 PRIVATE void end_run(hgobj gobj);
 PRIVATE void fail_run(hgobj gobj, const char *reason);
+PRIVATE void param_text(json_t *jn_value, gbuffer_t *gbuf);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -885,11 +887,16 @@ PRIVATE json_t *cmd_set_params(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         }
         const char *refused = json_is_string(jn_value)?
             param_text_refused(json_string_value(jn_value)) : NULL;
-        if(!refused && ((json_is_integer(jn_value) && json_integer_value(jn_value) < 0) ||
-                (json_is_real(jn_value) && json_real_value(jn_value) < 0)) &&
-                param_starts_an_argument(gobj, key)) {
-            refused = "is a negative number that starts an argument (it would be an option): "
-                "write it inside one, as --<option>={<param>}";
+        if(!refused && json_is_number(jn_value) && param_starts_an_argument(gobj, key)) {
+            gbuffer_t *gbuf = gbuffer_create(64, 64);
+            if(gbuf) {
+                param_text(jn_value, gbuf);
+                if(gbuffer_leftbytes(gbuf) > 0 && *(char *)gbuffer_cur_rd_pointer(gbuf) == '-') {
+                    refused = "is a negative number that starts an argument (it would be an option): "
+                        "write it inside one, as --<option>={<param>}";
+                }
+                GBUFFER_DECREF(gbuf)
+            }
         }
         if(refused) {
             JSON_DECREF(jn_value)
@@ -1182,7 +1189,9 @@ PRIVATE void param_text(json_t *jn_value, gbuffer_t *gbuf)
 {
     char bf[64];
     if(json_is_string(jn_value)) {
-        gbuffer_append_string(gbuf, json_string_value(jn_value));
+        if(!empty_string(json_string_value(jn_value))) {
+            gbuffer_append_string(gbuf, json_string_value(jn_value));
+        }
     } else if(json_is_integer(jn_value)) {
         snprintf(bf, sizeof(bf), "%lld", (long long)json_integer_value(jn_value));
         gbuffer_append_string(gbuf, bf);
@@ -1884,9 +1893,26 @@ PRIVATE void launch_program(hgobj gobj)
     json_array_append(jn_argv, jn_program);
     size_t idx; json_t *jn_arg;
     json_array_foreach(gobj_read_json_attr(gobj, "args"), idx, jn_arg) {
-        json_t *jn = expand_template(gobj, json_string_value(jn_arg)? json_string_value(jn_arg) : "",
-            TRUE, reason, sizeof(reason));
+        const char *tmpl = json_string_value(jn_arg)? json_string_value(jn_arg) : "";
+        json_t *jn = expand_template(gobj, tmpl, TRUE, reason, sizeof(reason));
         if(!jn) {
+            JSON_DECREF(jn_program)
+            JSON_DECREF(jn_argv)
+            fail_run(gobj, reason);
+            return;
+        }
+        /*
+         *  An argument that does not start with a literal of the template
+         *  starts with what the parameters gave: it must not be an option.
+         *  Checked on the argument built, whatever made it ({a}{b} with an
+         *  empty a, a -0 of a real): set-params refuses most of them first.
+         */
+        BOOL literal_start = (tmpl[0] != '{' || tmpl[1] == '{');
+        if(!literal_start && json_string_value(jn)[0] == '-') {
+            snprintf(reason, sizeof(reason),
+                "argument %d ('%s') starts with '-' and comes from parameters: it would be an option",
+                (int)idx + 1, tmpl);
+            JSON_DECREF(jn)
             JSON_DECREF(jn_program)
             JSON_DECREF(jn_argv)
             fail_run(gobj, reason);

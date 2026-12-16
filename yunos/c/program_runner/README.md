@@ -122,7 +122,10 @@ argument of the program, and there it is an option (`--require` runs code
 in node) or a path out of the tools. An url passes. A negative number
 passes only inside an argument (`--duration={duration}`): when its
 `{param}` starts an argument, the argument starts with `-`, and set-params
-refuses it. The keys `id` and `service` are not parameters: the agent puts
+refuses it. The run checks the arguments as they are built, too: an
+argument whose template does not start with a literal, and that starts
+with `-` (`{prefix}{shift}` with an empty `prefix` and a negative `shift`),
+stops the run before the program starts, with the cause in `run-status`. The keys `id` and `service` are not parameters: the agent puts
 them in every `command-yuno`. Do not give a parameter the name of a column of
 the yunos of the agent (`id`, `date`, `size`, `tags`, `version`,
 `description`, ...): `command-yuno` takes such a key as a filter of the yuno.

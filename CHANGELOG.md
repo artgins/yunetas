@@ -1,6 +1,29 @@
 # **Changelog**
 
+## v7.34.32 (2026-12-16)
+
+It replaces 7.34.31: install 7.34.32 on the nodes, not 7.34.31. Only
+`program_runner` and its test change. The whole suite ran on 7.34.31 on the
+dev machine (548 of 548 passed), and `program_runner/test` ran again on
+this one. No measured figure runs the change, so there is no study.
+
+### Fixed
+
+- **`program_runner` checks the arguments as they are built.** In 7.34.31
+  `set-params` read the template: `{prefix}{shift}` with an empty `prefix`
+  left a negative `shift` at the start of an argument, an option of the
+  program, and a real `-0.0` was not below zero but is written `-0`. Now a
+  number is checked by its text, and the run refuses an argument whose
+  template does not start with a literal and that starts with `-`, before
+  the program starts. A parameter of an empty text no longer logs an ERROR
+  ("len is ZERO") when the line is built. Found by an automated review of
+  the commit, before any node took 7.34.31.
+
 ## v7.34.31 (2026-12-16)
+
+Superseded by 7.34.32 (an argument built by parameters can start with
+`-`).
+
 
 A release with a new yuno, `program_runner`, and a change in timeranger2.
 The whole suite ran on the dev machine before the tag (`yunetas test`).

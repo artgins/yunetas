@@ -9,7 +9,9 @@
  *          0. The tool: refused with other bytes, installed with its own.
  *             The parameters: set as text and as json, refused when not
  *             declared, of another type, a text that is an option or has
- *             '..', or a negative number that starts an argument. Play.
+ *             '..', or a negative number (or -0.0) that starts an argument.
+ *             Play, with an argument that an empty parameter leaves
+ *             starting with '-': the run does not start, and says why.
  *          1. A run that ends by itself: unpacked, run, its last csv line
  *             as a dict, its summary, its files.
  *          2. A run until a pause (duration -1), stopped with SIGTERM: its
@@ -350,10 +352,11 @@ PRIVATE int prepare(hgobj gobj)
         return -1;  // Error already logged
     }
 
-    json_t *kw = json_pack("{s:s, s:[s,s,s,s,s], s:{s:i, s:i, s:s, s:i}, s:{s:s}, s:s, s:s, s:i, s:i}",
+    json_t *kw = json_pack("{s:s, s:[s,s,s,s,s,s], s:{s:i, s:i, s:s, s:f, s:s, s:i}, s:{s:s}, s:s, s:s, s:i, s:i}",
         "program", "/bin/sh",
-        "args", "{tool:gen}/gen.sh", "count={count}", "duration={duration}", "mode={mode}", "{offset}",
-        "params", "count", 3, "duration", 1, "mode", "normal", "offset", 0,
+        "args", "{tool:gen}/gen.sh", "count={count}", "duration={duration}", "mode={mode}",
+            "{offset}", "{prefix}{shift}",
+        "params", "count", 3, "duration", 1, "mode", "normal", "offset", 0.0, "prefix", "", "shift", 0,
         "tools", "gen", priv->sha256,
         "stdout_format", "csv",
         "stderr_format", "json",
@@ -403,6 +406,14 @@ PRIVATE int prepare(hgobj gobj)
     }
     if(command(gobj, "set-params offset=-3", 0, NULL) != -1) {
         fail("set-params of a negative number that starts an argument was taken", NULL);
+    }
+    if(command(gobj, "set-params", json_pack("{s:f}", "offset", -0.0), NULL) != -1) {
+        fail("set-params of a -0.0 that starts an argument was taken", NULL);
+    }
+    /*  {prefix}{shift}: shift does not start the template, but with an empty
+     *  prefix it starts the argument -- taken here, refused by the run  */
+    if(command(gobj, "set-params shift=-2", 0, NULL) != 0) {
+        fail("set-params of a number inside an argument was refused", NULL);
     }
     resp = NULL;
     command(gobj, "params", 0, &resp);
@@ -512,6 +523,23 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
         case 1:
             /*
+             *  An argument that the parameters start with '-': the run
+             *  does not start
+             */
+            if(strcmp(run_state(gobj), "failed")==0) {
+                if(!strstr(run_str(gobj, "reason"), "starts with '-'")) {
+                    fail("The run with an argument that starts with '-' does not say why",
+                        run_str(gobj, "reason"));
+                }
+                command(gobj, "set-params shift=0", 0, NULL);
+                gobj_pause(priv->runner);
+                gobj_play(priv->runner);
+                next_step(gobj);
+            }
+            break;
+
+        case 2:
+            /*
              *  A run that ends by itself
              */
             if(strcmp(run_state(gobj), "ended")==0) {
@@ -539,7 +567,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 2:
+        case 3:
             /*
              *  A run until a pause
              */
@@ -549,7 +577,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 3:
+        case 4:
             if(strcmp(run_state(gobj), "ended")==0) {
                 if(strcmp(run_str(gobj, "stopped_by"), "pause") != 0 ||
                         strcmp(run_str(gobj, "summary`result"), "stopped") != 0 ||
@@ -563,7 +591,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 4:
+        case 5:
             /*
              *  A program that ignores the SIGTERM
              */
@@ -573,7 +601,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 5:
+        case 6:
             if(strcmp(run_state(gobj), "ended")==0) {
                 if(run_int(gobj, "exit_code") != 128 + SIGKILL) {
                     fail("The program that ignores the SIGTERM was not killed", NULL);
@@ -596,7 +624,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 6:
+        case 7:
             /*
              *  A play with the tool missing
              */
@@ -615,7 +643,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 7:
+        case 8:
             {
                 int status = 0;
                 pid_t pid = waitpid(priv->orphan, &status, WNOHANG);

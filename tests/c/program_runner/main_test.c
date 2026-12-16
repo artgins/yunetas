@@ -105,7 +105,7 @@ static int register_yuno_and_more(void)
     /*------------------------------------------------*
      *  The logs of the test, in order
      *------------------------------------------------*/
-    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         /*  the store of the tools  */
@@ -118,6 +118,8 @@ static int register_yuno_and_more(void)
         "msg", "Creating topic",
         /*  0. the tool  */
         "msg", "tool installed",
+        /*  an argument that starts with '-': the run does not start  */
+        "msg", "the run cannot start",
         /*  1. a run that ends by itself  */
         "msg", "run started",
         "msg", "run ended",
