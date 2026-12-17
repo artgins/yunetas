@@ -265,7 +265,7 @@ typedef struct _PRIVATE_DATA {
     int exit_code;
     time_t started_at;
 
-    json_t *jn_run;             // the run, as the stats and run-status give it (in gobj_jn_stats)
+    json_t *jn_run;             // the run: the stats and run-status give a copy of it
 } PRIVATE_DATA;
 
 
@@ -311,7 +311,6 @@ PRIVATE void mt_create(hgobj gobj)
     priv->to_unpack = json_array();
 
     priv->jn_run = json_pack("{s:s}", "state", "idle");
-    json_object_set(gobj_jn_stats(gobj), "run", priv->jn_run);
 }
 
 /***************************************************************************
@@ -593,6 +592,34 @@ PRIVATE int mt_pause(hgobj gobj)
         gobj_send_event(gobj, EV_STOP_RUN, json_object(), gobj);
     }
     return 0;
+}
+
+/***************************************************************************
+ *      Framework Method stats
+ *  The stats give a copy of the run under `run`. The run is no counter: a
+ *  __reset__ leaves it as it is (the stats parser resets the counters, and
+ *  program_runner has none). Up to 7.34.35 the run was in gobj_jn_stats(),
+ *  with the parameters and the tools by reference, and the __reset__ of the
+ *  stats parser, which zeroes every number, boolean and array that it finds
+ *  there at any depth, zeroed the parameters of the next run.
+ ***************************************************************************/
+PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_data = build_stats(gobj, stats, kw_incref(kw), src);
+    if(empty_string(stats) || strcmp(stats, "__reset__")==0 || strstr(stats, "run")) {
+        json_object_set_new(jn_data, "run", json_deep_copy(priv->jn_run));
+    }
+
+    KW_DECREF(kw)
+    return build_stats_response(
+        gobj,
+        0,          // result
+        0,          // jn_comment
+        0,          // jn_schema
+        jn_data     // jn_data, owned
+    );
 }
 
 
@@ -2065,8 +2092,8 @@ PRIVATE void launch_program(hgobj gobj)
     json_object_set_new(priv->jn_run, "started_at", json_integer((json_int_t)priv->started_at));
     json_object_set_new(priv->jn_run, "argv", json_incref(jn_argv));
     json_object_set_new(priv->jn_run, "cwd", json_string(cwd));
-    json_object_set(priv->jn_run, "params", priv->params);
-    json_object_set(priv->jn_run, "tools", gobj_read_json_attr(gobj, "tools"));
+    json_object_set_new(priv->jn_run, "params", json_deep_copy(priv->params));
+    json_object_set_new(priv->jn_run, "tools", json_deep_copy(gobj_read_json_attr(gobj, "tools")));
     json_object_set_new(priv->jn_run, "run_dir", json_string(priv->run_dir));
     save_run(gobj);
 
@@ -2186,7 +2213,6 @@ PRIVATE int ac_start_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->start_pending = FALSE;
     JSON_DECREF(priv->jn_run)
     priv->jn_run = json_pack("{s:s}", "state", "starting");
-    json_object_set(gobj_jn_stats(gobj), "run", priv->jn_run);
     priv->run_dir[0] = 0;
     priv->unpack_tmp[0] = 0;
     json_object_clear(priv->tool_dirs);
@@ -2435,6 +2461,7 @@ PRIVATE const GMETHODS gmt = {
     .mt_stop    = mt_stop,
     .mt_play    = mt_play,
     .mt_pause   = mt_pause,
+    .mt_stats   = mt_stats,
 };
 
 /*------------------------*

@@ -215,8 +215,12 @@ and ends the run.
 ```
 
 `stopped_by` is `pause`, `its own end`, `stop of the yuno`, or `killed at the
-next start`. The stats of the yuno give the same object under `run`, so the
-`app` reading of `watch-yuno-stats` shows the run while it goes on.
+next start`. The stats of the yuno give a copy of the same object under `run`,
+so the `app` reading of `watch-yuno-stats` shows the run while it goes on. The
+run is not a counter: a reset of the stats (`stats-yuno ... stats=__reset__`)
+leaves the run and the parameters as they are. Up to 7.34.35 the reset
+set the numbers and booleans of the parameters of the next run to zero, and a
+`set-params` after it changed only the parameters that it named.
 
 ## The tools
 

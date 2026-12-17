@@ -1,5 +1,25 @@
 # **Changelog**
 
+## v7.34.36 (2026-12-17)
+
+Only `program_runner` and its test change. `program_runner/test` ran, with
+a new case. No measured figure runs the change, so there is no study.
+
+### Fixed
+
+- **A reset of the stats of `program_runner` no longer changes its
+  parameters.** The yuno kept its run in `gobj_jn_stats()`, and the run held
+  the parameters of the next run and the `tools` attribute by reference. The
+  `__reset__` of the stats parser sets to zero every number, boolean and
+  array that it finds in `gobj_jn_stats()`, at any depth. So a
+  `stats-yuno ... stats=__reset__` set the numbers and booleans of the
+  parameters to zero, and a `set-params` after it changed only the
+  parameters that it named. On a load test the next run sent about 16 times
+  its load. Now the stats give a copy of the run (an `mt_stats`), a reset
+  leaves the run as it is, and the run keeps a copy of its parameters and
+  its tools. Test: `program_runner/test` resets the stats after a run and
+  checks the parameters and the run.
+
 ## v7.34.35 (2026-12-16)
 
 Only `program_runner` and its test change. `program_runner/test` ran, with

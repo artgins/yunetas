@@ -102,6 +102,7 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_content64;       // the tool, in base64
     json_t *jn_bad64;           // other bytes, in base64
     pid_t orphan;               // the sleep of a run of a previous life
+    json_t *jn_stats;           // the stats of the runner, read at each tick
 } PRIVATE_DATA;
 
 
@@ -165,6 +166,7 @@ PRIVATE void mt_destroy(hgobj gobj)
 
     JSON_DECREF(priv->jn_content64)
     JSON_DECREF(priv->jn_bad64)
+    JSON_DECREF(priv->jn_stats)
 }
 
 
@@ -252,12 +254,23 @@ PRIVATE BOOL tool_state_is(hgobj gobj, const char *state)
 }
 
 /***************************************************************************
- *  The run, as the stats give it (not yours)
+ *  The stats of the runner, read once at each tick: the run_*() read them
+ ***************************************************************************/
+PRIVATE void read_stats(hgobj gobj, const char *stats)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->jn_stats)
+    priv->jn_stats = gobj_stats(priv->runner, stats, json_object(), gobj);
+}
+
+/***************************************************************************
+ *  The run, as the last stats read give it (not yours)
  ***************************************************************************/
 PRIVATE json_t *run_of(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    return json_object_get(gobj_jn_stats(priv->runner), "run");
+    return json_object_get(json_object_get(priv->jn_stats, "data"), "run");
 }
 
 PRIVATE const char *run_state(hgobj gobj)
@@ -527,6 +540,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->runner) {
+        read_stats(gobj, "");
+    }
+
     switch(priv->step) {
         case 0:
             if(prepare(gobj) < 0) {
@@ -572,6 +589,23 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     fail("The files of the run are not there", run_str(gobj, "run_dir"));
                 }
                 tool_state_is(gobj, "installed");
+
+                /*
+                 *  A reset of the stats resets no parameter and no run
+                 *  (up to 7.34.35 it zeroed the parameters of the next run)
+                 */
+                read_stats(gobj, "__reset__");
+                json_t *resp = NULL;
+                command(gobj, "params", 0, &resp);
+                if(kw_get_int(gobj, resp, "data`params`count", 0, 0) != 4 ||
+                        kw_get_int(gobj, resp, "data`params`duration", 0, 0) != 1 ||
+                        run_int(gobj, "summary`sent") != 4 ||
+                        run_int(gobj, "params`count") != 4) {
+                    fail("A reset of the stats changed the parameters or the run", NULL);
+                    gobj_trace_json(gobj, resp, "params");
+                }
+                JSON_DECREF(resp)
+
                 json_t *jn = gobj_command(priv->runner, "set-params", json_pack("{s:i}", "duration", -1), gobj);
                 if(kw_get_int(gobj, jn, "result", -1, 0) != 0) {
                     fail("set-params duration=-1 (json) was refused", NULL);
