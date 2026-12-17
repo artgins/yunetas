@@ -274,7 +274,7 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `tranger_path` | `string` | Path for the timeranger queue storage. |
 | `tranger_database` | `string` | Database name. |
 | `topic_name` | `string` | Queue topic name. |
-| `max_pending_acks` | `integer` | The window: the most messages sent and not acked yet (default `10000`). A message that does not fit waits in the queue, and an ack sends the next one. Make it cover what arrives while an ack returns, with room for peaks: a gate that takes 6,700 messages/s, with acks that take up to 1 s under load and peaks of 25,000 in flight, needs `50000`. `0` is NO limit, not "none": every message goes to the bottom side as it arrives, a slow peer makes the transmit queue of `C_TCP` grow in memory without a bound, a peer that connects again gets the whole queue at once, and a crash of the peer duplicates all that was in flight. Example: `'kw': {'max_pending_acks': 50000}`. |
+| `max_pending_acks` | `integer` | The window: the most messages sent and not acked yet (default `10000`). A message that does not fit waits in the queue, and an ack sends the next one. Make it cover what arrives while an ack returns, with room for peaks: a gate that takes 6,700 messages/s, with acks that take up to 1 s under load and peaks of 25,000 in flight, needs `50000`. `0` is NO limit, not "none": every message goes to the bottom side as it arrives, a slow peer makes the transmit queue of `C_TCP` grow in memory without a bound, a peer that connects again gets the whole queue at once, and a crash of the peer duplicates all that was in flight. It is also in the stats (7.34.37+), next to `pending_acks`. Example: `'kw': {'max_pending_acks': 50000}`. |
 | `max_cached_msgs` | `integer` | Messages queued and not sent yet whose json is kept in memory (default `50000`, 7.34.24+). A message that is not sent at once (the window full, the bottom side closed) is sent from memory when its turn comes. Over this number it is read back from the disk and parsed. `0`: none is kept. Example: `'kw': {'max_cached_msgs': 100000}`. |
 | `max_cached_bytes` | `integer` | The most bytes of those messages kept in memory, counted as their size in the queue's store (default `67108864`, 64 MB, 7.34.25+). The json in memory takes more than its text. A message that does not fit is read back from the disk at its send. Both limits apply: a gate of messages of tens of KB (a whole controller in one message) is held by this one. `0`: none is kept. Example: `'kw': {'max_cached_bytes': 268435456}`. |
 | `timeout_ack` | `integer` | Ack timeout in seconds. |
@@ -286,7 +286,7 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `msgs_in_queue` | `integer` (stats) | Messages in the queue, not acked yet: a gauge, read live. |
 | `pending_acks` | `integer` (stats) | Messages sent and waiting for their ack: a gauge, read live. |
 | `dropped_msgs` | `integer` (stats) | Messages refused because the queue failed to save them, or failed to open, since the yuno started. |
-| `batch_msgs` | `integer` | Messages sent in one frame (default `1`, 7.34.26+): `{"__trq_batch__": [msg, ...]}`, each message as a plain frame sends it, with its `__md_trq__`. `1`: one frame each, as always. Raise it only when the peer reads batches ([`trq_frame_msgs()`](<#trq_frame_msgs>)): a peer that does not takes a batch for one strange message. With more than 1, a new message goes at the end of the turn of the loop, with the others of that turn. Example: `'kw': {'batch_msgs': 100}`. |
+| `batch_msgs` | `integer` | Messages sent in one frame (default `1`, 7.34.26+): `{"__trq_batch__": [msg, ...]}`, each message as a plain frame sends it, with its `__md_trq__`. `1`: one frame each, as always. Raise it only when the peer reads batches ([`trq_frame_msgs()`](<#trq_frame_msgs>)): a peer that does not takes a batch for one strange message. With more than 1, a new message goes at the end of the turn of the loop, with the others of that turn. It is also in the stats (7.34.37+), next to `batch_frames`. Example: `'kw': {'batch_msgs': 100}`. |
 | `batch_max_bytes` | `integer` | The most bytes of the messages of one batch, counted as their size in the queue's store (default `1048576`): a batch ends at `batch_msgs` messages or at this size. A batch of one message goes as a plain frame. Example: `'kw': {'batch_max_bytes': 262144}`. |
 | `batch_frames` | `integer` (stats) | Frames of more than one message sent, since the yuno started. |
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
@@ -301,9 +301,14 @@ per child (up to 7.25.21 only the gate's own `mt_stats` said them, which a
 `C_MQIOGATE` never asks: the size of a persistent link's queue was not readable
 through it).
 
+`max_pending_acks` and `batch_msgs` are in the stats too (7.34.37+). So one
+answer gives each figure with its limit: `pending_acks` with
+`max_pending_acks`, and `batch_frames` with `batch_msgs`. Up to 7.34.36 the two
+limits were only attributes, and only `view-attrs` showed them.
+
 ```bash
 ycommand -c 'stats-yuno id=<id> service=__output_side__'
-# {"output-qiogate-sensors": {"msgs_in_queue": 12, "pending_acks": 3, "dropped_msgs": 0, ...}, ...}
+# {"output-qiogate-sensors": {"msgs_in_queue": 12, "pending_acks": 3, "max_pending_acks": 10000, "dropped_msgs": 0, "batch_msgs": 1, ...}, ...}
 ```
 
 **An ack is the peer's data.** The gate sends each message with its
@@ -516,6 +521,10 @@ adds that wait to the delay of each message.
 
 To see the size, read the stats of the gate: `batch_frames` counts the
 frames of more than one message, so at `0` every frame carried one message.
+The stats also give `batch_msgs` (7.34.37+), the limit that the gate uses.
+That value can differ from the configuration: a `write-attr` saves the
+attribute in the persistent attributes of the gate, and at the next start that
+saved value replaces the value of the configuration.
 The peer knows the size of each frame: it is the length of the list that
 `trq_frame_msgs()` gives.
 

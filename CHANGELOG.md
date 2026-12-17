@@ -1,5 +1,27 @@
 # **Changelog**
 
+## v7.34.37 (2026-12-17)
+
+A lite release: only `C_QIOGATE` (root-linux) and its test change. The tests
+of the gate ran: `test_c_qiogate_stats` with new checks, `test_c_qiogate_send`,
+`test_c_qiogate_alert` and `test_exit_on_error`. The change adds two fields to
+the answer of the stats. No measured figure runs it, so there is no study.
+
+### Added
+
+- **The stats of a `C_QIOGATE` give `max_pending_acks` and `batch_msgs`.**
+  The stats gave `pending_acks` and `batch_frames`, but not the limits of
+  those two figures. The limits were only attributes, and only `view-attrs`
+  showed them. The value that runs can differ from the configuration: a
+  `write-attr` saves it in the persistent attributes of the gate, and at the
+  next start that value replaces the configuration. Now both are `SDF_STATS`
+  attributes and the `mt_stats` of the gate gives them. So they are in the
+  stats of the gate, and in those of a `C_MQIOGATE`, one entry per child. A
+  reset of the stats does not change them. The yunos of an application show
+  them when they are built against 7.34.37. Test: `test_c_qiogate_stats`
+  reads them in the two stats, with values of the configuration and with
+  the defaults.
+
 ## v7.34.36 (2026-12-17)
 
 Only `program_runner` and its test change. `program_runner/test` ran, with

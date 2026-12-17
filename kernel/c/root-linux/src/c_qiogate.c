@@ -155,10 +155,10 @@ SDATA (DTP_STRING,      "system_flag",      SDF_RD,             "",         "trq
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "16",       "LOG_OPT_TRACE_STACK (0x0010)"),
 SDATA (DTP_INTEGER,     "exitOnError",      SDF_RD,             "-1",       "What a queue that cannot be opened at the start does to the yuno (a disk, a permission, a path that cannot be made, a bad tranger_path/tranger_database/topic_name). Not 0: one ERROR, and the yuno exits with this code (-1: its watcher launches it again, from 2 s up to each 60 s, so it opens by itself when the cause is gone). 0: the gate degrades, the yuno goes on: it refuses messages (dropped_msgs, queue_ready false), says it with ONE ERROR, and tries to open the queue again from 1 s up to each 60 s"),
 SDATA (DTP_STRING,      "alert_message",    SDF_WR|SDF_PERSIST, "ALERT Queuing", "Alert message"),
-SDATA (DTP_INTEGER,     "max_pending_acks", SDF_WR|SDF_PERSIST, "10000",    "Maximum messages pending of ack"),
+SDATA (DTP_INTEGER,     "max_pending_acks", SDF_WR|SDF_PERSIST|SDF_STATS, "10000", "Maximum messages pending of ack. Also in the stats, beside pending_acks"),
 SDATA (DTP_INTEGER,     "max_cached_msgs",  SDF_WR|SDF_PERSIST, "50000",    "Messages queued and not sent yet whose json is kept in memory, to send them without reading them back from the disk (a backlog: a full window, a closed bottom side). 0: none kept, each one is read back"),
 SDATA (DTP_INTEGER,     "max_cached_bytes", SDF_WR|SDF_PERSIST, "67108864", "The most bytes of those messages kept in memory, counted as their size in the queue's store (the json in memory takes more). A message that does not fit is read back from the disk at its send. 0: none kept"),
-SDATA (DTP_INTEGER,     "batch_msgs",       SDF_WR|SDF_PERSIST, "1",        "Messages sent in one frame, {\"__trq_batch__\": [msg, ...]}, which the peer may ack in one frame, {\"__trq_acks__\": [...]}. 1: one frame each, as always. More only when the peer reads batches (trq_frame_msgs()). A new message then goes at the end of the turn of the loop, with the others of that turn"),
+SDATA (DTP_INTEGER,     "batch_msgs",       SDF_WR|SDF_PERSIST|SDF_STATS, "1",  "Messages sent in one frame, {\"__trq_batch__\": [msg, ...]}, which the peer may ack in one frame, {\"__trq_acks__\": [...]}. 1: one frame each, as always. More only when the peer reads batches (trq_frame_msgs()). A new message then goes at the end of the turn of the loop, with the others of that turn. Also in the stats, beside batch_frames"),
 SDATA (DTP_INTEGER,     "batch_max_bytes",  SDF_WR|SDF_PERSIST, "1048576",  "The most bytes of the messages of one batch, counted as their size in the queue's store: a batch ends at batch_msgs messages or at this size"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_WR|SDF_PERSIST, "1000000",  "Do backup at this size"),
 SDATA (DTP_INTEGER,     "alert_queue_size", SDF_WR|SDF_PERSIST, "2000",     "Alert (ERROR and email) at each step of this size the queue climbs; again only after it went half a step below. 0: no alert"),
@@ -471,6 +471,8 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
     json_object_set_new(jn_data, "msgs_cached_bytes", json_integer(priv->unsent_bytes));
     json_object_set_new(jn_data, "msgs_read_from_disk", json_integer(priv->msgs_read_from_disk));
     json_object_set_new(jn_data, "batch_frames", json_integer(priv->batch_frames));
+    json_object_set_new(jn_data, "max_pending_acks", json_integer((json_int_t)priv->max_pending_acks));
+    json_object_set_new(jn_data, "batch_msgs", json_integer((json_int_t)priv->batch_msgs));
 
     KW_DECREF(kw)
     return build_stats_response(

@@ -86,6 +86,8 @@ PRIVATE char variable_config[]= "\
                         'tranger_path': '" QUEUES_PATH "',          \n\
                         'tranger_database': 'q1',                   \n\
                         'timeout_poll': -5,                            \n\
+                        'max_pending_acks': 123,                    \n\
+                        'batch_msgs': 7,                            \n\
                         'topic_name': 'msgs',                       \n\
                         'tkey': 'tm',                               \n\
                         'system_flag': 'sf_string_key'              \n\

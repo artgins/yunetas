@@ -24,6 +24,12 @@
  *            (what `stats-yuno service=<it>` does) are the response
  *            envelope, result 0 and the data in `data`: up to 7.25.21 both
  *            answered the bare data, and stats-yuno said -1
+ *          - The stats say the window and the batch size of each gate,
+ *            max_pending_acks and batch_msgs (123 and 7 in output-q1, the
+ *            defaults 10000 and 1 in output-q2), in the stats of the
+ *            C_MQIOGATE and in those of the C_QIOGATE asked directly. Up to
+ *            7.34.36 they were only attrs, and the stats said pending_acks
+ *            and batch_frames with no limit to read them against
  *          - A queue that cannot save a message refuses it and holds on: with
  *            min_free_disk_percentage 101 (a disk always too full) the gate
  *            refuses N_REFUSED messages (the sender gets -1), counts them in
@@ -335,6 +341,15 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     check(gobj, "the child's attr msgs_in_queue",
                         child && gobj_read_integer_attr(child, "msgs_in_queue") == N_MSGS
                     );
+                    BOOL q1 = strcmp(child_name, "output-q1")==0;
+                    check(gobj, "the C_MQIOGATE stats say max_pending_acks of each child",
+                        json_object_get(jn_child, "max_pending_acks") &&
+                        json_integer_value(json_object_get(jn_child, "max_pending_acks")) == (q1? 123 : 10000)
+                    );
+                    check(gobj, "and its batch_msgs",
+                        json_object_get(jn_child, "batch_msgs") &&
+                        json_integer_value(json_object_get(jn_child, "batch_msgs")) == (q1? 7 : 1)
+                    );
                 }
                 check(gobj, "two C_QIOGATE children in the stats", children == 2);
 
@@ -353,6 +368,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 );
                 check(gobj, "and their data say msgs_in_queue",
                     kw_get_int(gobj, jn_q, "data`msgs_in_queue", -1, 0) == N_MSGS
+                );
+                check(gobj, "and max_pending_acks",
+                    kw_get_int(gobj, jn_q, "data`max_pending_acks", -1, 0) == 123
+                );
+                check(gobj, "and batch_msgs",
+                    kw_get_int(gobj, jn_q, "data`batch_msgs", -1, 0) == 7
                 );
                 check(gobj, "and the data of its C_IOGATE below",
                     json_object_get(kw_get_dict(gobj, jn_q, "data", 0, 0), "txMsgs") != NULL
