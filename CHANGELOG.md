@@ -4,15 +4,16 @@
 
 ### Added
 
-- **gobj-ui 7.34.1: the values of the point under the cursor are in a box
+- **gobj-ui 7.34.1 and 7.34.2: the values of the point under the cursor are in a box
   beside the pointer, over the chart.** Up to gobj-ui 7.34.0 a chart showed
   them only in its legend, under the chart. The box shows the X value and a
   row for each series that the legend shows, with the value written as the
   legend writes it. `C_YUI_UPLOT` adds the box unless its new attribute
   `tooltip` is `false`. A uPlot that an application builds adds the plugin
-  `yui_uplot_tooltip()` of `src/yui_uplot_tooltip.js`. The page of
-  `C_YUI_UPLOT` on the docs site gives the example. The links of the JS API
-  pages are repinned to gobj-ui 7.34.1.
+  `yui_uplot_tooltip()` of `src/yui_uplot_tooltip.js`. Charts that sync
+  their cursors show the box only in the chart under the pointer (gobj-ui
+  7.34.2). The page of `C_YUI_UPLOT` on the docs site gives the example. The
+  links of the JS API pages are repinned to gobj-ui 7.34.2.
 
 ## v7.34.37 (2026-12-17)
 
