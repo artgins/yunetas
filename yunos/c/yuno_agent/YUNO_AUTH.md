@@ -824,13 +824,15 @@ A role grants its `permission`, and each entry of its `permissions` list
 of values, the kw of the check must carry. A grant whose scope does not match
 the kw is left out, as if the role did not have it. An entry of `permissions`
 can carry its own `parameters`, which replace the role's for that entry. A
-role with no `parameters` grants as before.
+role with no `parameters` grants as before. The examples below are of a
+service `scenarios` that keeps scenarios by id (`tests/c/authz_scoped_permissions`
+plays one; the control center was one up to 7.34.37).
 
 ```json
 {
     "id": "load-test-viewer",
     "realm_id": "*",
-    "service": "controlcenter",
+    "service": "scenarios",
     "permission": "read-scenarios",
     "parameters": {"scenario_id": ["load-test"]},
     "permissions": [
@@ -877,9 +879,9 @@ parser builds from the command it found:
 {"permission": "__execute_command__", "parameters": {"command": ["list-yunos", "stats"]}}
 ```
 Declaring a key is a promise: the service checks that permission with a kw it
-BUILDS from the thing it acts on, never with the client's. The control center
-declares `scenario_id` for its three scenario permissions and asks them with
-`{scenario_id, __username__}` only:
+BUILDS from the thing it acts on, never with the client's. The service
+`scenarios` declares `scenario_id` for its three permissions and asks them
+with `{scenario_id, __username__}` only:
 
 ```c
 PRIVATE sdata_desc_t pm_authz_scenario[] = {
@@ -892,11 +894,8 @@ SDATAAUTHZ (DTP_SCHEMA, "read-scenarios",   0,      0,      pm_authz_scenario, "
 };
 ```
 
-The control center does it
-for its scenario permissions ([*A user who may see one
-scenario*](#controlcenter-one-scenario)). A service that checks with a kw that
-does not carry the key refuses every scoped grant. Pinned by
-`tests/c/authz_scoped_permissions`.
+A service that checks with a kw that does not carry the key refuses every
+scoped grant. Pinned by `tests/c/authz_scoped_permissions`.
 
 **A deny against a grant: the order decides, unless `deny_wins`.** The
 grants and the denies of all the roles of a user go into one table in the

@@ -13,7 +13,7 @@
  *          poison. Built over the allocators gbmem had, installed before
  *          anything is allocated (json included: the entry point hands
  *          jansson the allocators it finds). The same technique as
- *          tests/c/c_controlcenter_scenarios.
+ *          tests/c/c_controlcenter.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.

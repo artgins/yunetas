@@ -1,9 +1,10 @@
 /****************************************************************************
  *          MAIN.C
  *
- *          Main of test_c_controlcenter_scenarios
- *          Tests the scenarios of the control center, and the routing of
- *          what its agents send back (c_controlcenter.c)
+ *          Main of test_c_controlcenter
+ *          Tests the control center (c_controlcenter.c): the routing of
+ *          what its agents send back, the keys of the nodes, the operator
+ *          assertions
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -20,9 +21,9 @@
 /***************************************************************************
  *                      Names
  ***************************************************************************/
-#define APP_NAME        "test_c_controlcenter_scenarios"
-#define APP_DOC         "Test the scenarios of the control center"
-#define ASSERTION_KEY_FILE "/tmp/test_c_controlcenter_scenarios_assertion.jwk"
+#define APP_NAME        "test_c_controlcenter"
+#define APP_DOC         "Test the control center"
+#define ASSERTION_KEY_FILE "/tmp/test_c_controlcenter_assertion.jwk"
 
 #define APP_VERSION     "1.0.0"
 #define APP_SUPPORT     "<support@artgins.com>"
@@ -133,27 +134,12 @@ PRIVATE int write_assertion_key(void)
  *  Every command of the control center asks a permission. With no checker
  *  installed the default one is C_AUTHZ's, which this test yuno does not
  *  run. This test is about what the commands do, not about who may ask:
- *  everybody may do everything, but "viewer", who may only read the
- *  scenario "scn", and "writer", who may read and write "scn", "mr", "wr",
- *  "mrw", "mrc" and "url" but run nothing (nor save any agent_url) -- the
- *  scope a role's `parameters` gives in C_AUTHZ
- *  (tests/c/authz_scoped_permissions), which is what the control center
- *  asks per scenario (case 14).
+ *  everybody may do everything, but "viewer", who may do nothing.
  ***************************************************************************/
 static BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj src)
 {
-    BOOL allow = TRUE;
     const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
-    BOOL on_scn = strcmp(kw_get_str(gobj, kw, "scenario_id", "", 0), "scn")==0;
-    if(strcmp(username, "viewer")==0) {
-        allow = strcmp(authz, "read-scenarios")==0 && on_scn;
-    } else if(strcmp(username, "writer")==0) {
-        const char *id = kw_get_str(gobj, kw, "scenario_id", "", 0);
-        BOOL on_mine = on_scn || strcmp(id, "mr")==0 || strcmp(id, "wr")==0 ||
-            strcmp(id, "mrw")==0 || strcmp(id, "mrc")==0 || strcmp(id, "url")==0;
-        allow = (strcmp(authz, "read-scenarios")==0 || strcmp(authz, "write-scenarios")==0) &&
-            on_mine;
-    }
+    BOOL allow = strcmp(username, "viewer")!=0;
     KW_DECREF(kw)
     return allow;
 }
@@ -260,7 +246,7 @@ PRIVATE void release_quarantine(void)
 /***************************************************************************
  *  Strict FIFO: every log of info level and above the run emits, in order.
  *  The control center opens two treedbs: __system__ (seven topics) and its
- *  own treedb_controlcenter (its two, and the treedb's four: __snaps__,
+ *  own treedb_controlcenter (its `nodes`, and the treedb's four: __snaps__,
  *  __graphs__, __assets__, __icons__).
  ***************************************************************************/
 PRIVATE const char *expected_msgs[] = {
@@ -278,8 +264,6 @@ PRIVATE const char *expected_msgs[] = {
     "Creating __timeranger2__.json",
     "Opening TreeDB with the schema from C, __system__ not read",
     "Creating TreeDB schema file",
-    "Creating topic",
-    "Creating topic",
     "Creating topic",
     "Creating topic",
     "Creating topic",
@@ -468,15 +452,8 @@ PRIVATE const char *expected_msgs[] = {
     "Two agents with the same node uuid on other hosts: a copy of a node, give each its own uuid (yuneta-node-uuid)||||WARNING",   // 0: the copy, not the same host
     "Not in session||||WARNING",                            // 47: command-agent, the agent's link closing
     "Not in session||||WARNING",                            // 47: stats-agent
-    "Not in session||||WARNING",                            // 47: the start's first step
-    "Not in session||||WARNING",                            // 47: the stop's first step
-    "Not in session||||WARNING",                            // 47: the stop's second step
     "Not in session||||WARNING",                            // 47: write-tty
-    "Json of a peer with 'gbuffer' keys, a binary field name: dropped||||WARNING", // 59: the scenario as a json string, its four keys
-    "data of a peer is not json||||WARNING",                // 59: its text with a NUL inside
-    "data of a peer is not json||||WARNING",                // 59: a text that is not json
-    "event of an agent not from the agents' side, dropped",   // once a minute: the other seven counted
-    "answer of a scenario run step that is over, dropped||1",  // 4: the first of five, the others counted
+    "event of an agent not from the agents' side, dropped",   // 6: its frame written by hand, once a minute: the rest counted
     "answer for a web client that is gone, dropped: its channel holds another connection now",  // the first of four: the others counted
     "stream for a web client that is gone, dropped",          // the first of two frames
     "requester gone before its answer, answer dropped",     // 52: an honest agent, its client gone (EV_READ_FILE)
@@ -486,74 +463,11 @@ PRIVATE const char *expected_msgs[] = {
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sb, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sc, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-sd, by a token (56)
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-url4
-    "Node key decided",                                                              // 58: accept uuid-url4
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-url6
-    "Node key decided",                                                              // 58: accept uuid-url6
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urll
-    "Node key decided",                                                              // 58: accept uuid-urll
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlp, pending
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh1
-    "Node key decided",                                                              // 58: accept uuid-urlh1
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh2
-    "Node key decided",                                                              // 58: accept uuid-urlh2
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh3
-    "Node key decided",                                                              // 58: accept uuid-urlh3
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlh4
-    "Node key decided",                                                              // 58: accept uuid-urlh4
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln1
-    "Node key decided",                                                              // 58: accept uuid-urln1
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln2
-    "Node key decided",                                                              // 58: accept uuid-urln2
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln3
-    "Node key decided",                                                              // 58: accept uuid-urln3
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln4
-    "Node key decided",                                                              // 58: accept uuid-urln4
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urln5
-    "Node key decided",                                                              // 58: accept uuid-urln5
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlx1
-    "Node key decided",                                                              // 58: accept uuid-urlx1
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 58: uuid-urlx2
-    "Node key decided",                                                              // 58: accept uuid-urlx2
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another host
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a pending node
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: before an @, a port
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: after a backslash
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a subdomain
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: split by a tab
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a loopback address
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: localhost
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: localhost, another case
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: under localhost
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: ip6-loopback
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 127.0.0.2 as a hostname
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 127.1
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 2130706433
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0x7f.0.0.1
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0177.0.0.1
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: 0.0.0.0
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a punycode label
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: a punycode label, another case
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 58: another scheme
-    "A node to accept: its agent presents a key never accepted (accept-node)",       // 60: uuid-urlf
-    "Node key decided",                                                              // 60: accept uuid-urlf as url-node-a
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname it gives now
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the address it connects from now
-    "Node hostname accepted|||||url-node-a",                                         // 60: accept-hostname url-node-evil
-    "Node address accepted|||||10.0.0.70",                                           // 60: accept-hostname 203.0.113.66
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the hostname accepted before
-    "save-scenario refused: its agent_url is not the host of a node accepted here||||WARNING", // 60: the address accepted before
-    "Node hostname accepted|||||url-node-6",                                         // 60: uuid-url6, both
-    "Node address accepted|||||[2001:db8::58]",                                      // 60: uuid-url6, both
     "web client that does not take what is relayed to it, dropped",            // 50
     "web client that does not take what is relayed to it, dropped",            // 51: in bytes
     "answer of an agent for no requester of this control center, dropped",  // the first of four: a local service, a link that did not ask and the link after the agent's close are counted
     "PTY output of an agent for no requester of this control center, dropped",  // two frames, said once
     "event of the users store not sent by the store, ignored||||WARNING",  // 15: three forged, said once
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-amb1, by a token
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-amb2, by a token
-    "Two agents of different nodes give one hostname: reach them by their node uuid||||WARNING", // 35: host-amb
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-1, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-2, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-lv, by a token
@@ -589,46 +503,17 @@ PRIVATE const char *expected_msgs[] = {
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-bud-27, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-bud-28, by a token
     "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-la-bud-29, by a token
-    "stopping a scenario: its max_run is reached",          // 16
-    "a step of a scenario run was not answered",            // 17: one step, said once
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-mra1, by a token
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-mra2, by a token
-    "Two agents of different nodes give one hostname: reach them by their node uuid||||WARNING", // 36: host-mra
-    "stopping a scenario: its max_run is reached",          // 36: mra, its name two nodes'
-    "the stop of a scenario's max_run did nothing, tried again in a minute",    // 36
-    "stopping a scenario: its max_run is reached",          // 19: mrx, its node away
-    "the stop of a scenario's max_run did nothing, tried again when a node of it connects",
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-ghost, by a token
-    "stopping a scenario: its max_run is reached",          // 19: its node connected
-    "stopping a scenario: its max_run is reached",          // 20: mrn, its node connected
-    "the stop of a scenario's max_run did nothing, tried again in a minute",    // 20: refused there
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-mrp, by a token
-    "stopping a scenario: its max_run is reached",          // 38: mrp, a node of it away
-    "the stop of a scenario's max_run did not do every step, the rest tried again when a node of it connects", // 38
-    "stopping a scenario: its max_run is reached",          // 38: the rest, its node back
-    "A node recorded pending: its agent presents no key (a session of a token)", // pending: uuid-mrw, by a token
-    "stopping a scenario: its max_run is reached",          // 41: mrw, a node of it away
-    "the stop of a scenario's max_run did not do every step, the rest tried again when a node of it connects", // 41
-    "stopping a scenario: its max_run is reached",          // 41: its node back
-    "the stop of a scenario's max_run cannot run, tried again in a minute",    // 41: none of the rest in it
-    "stopping a scenario: its max_run is reached",          // 42: mrg, its yuno not found
-    "the stop of a scenario's max_run did nothing, tried again in a minute",    // 42
-    "stopping a scenario: its max_run is reached",          // 43: mrc, its last try
-    "the stop of a scenario's max_run did nothing in its last tries: not tried again",  // 43
-    "stopping a scenario: its max_run is reached",          // 46: mrb, its stop gone
-    "the stop of a scenario's max_run cannot run: not tried again",    // 46
     /*  11: a 300 ms window (C_TIMER ticks every 100 ms here, the
      *  timeout_periodic above). "msg|when|dropped": fields checked too  */
     "stream for a web client that is gone, dropped|its window ended|1",
     "PTY output of an agent for no requester of this control center, dropped|its window ended|1",
-    "event of an agent not from the agents' side, dropped|its window ended|12",
+    "event of an agent not from the agents' side, dropped|its window ended|12",  // 6: seven, 10: five
     "answer of an agent for a web client that did not ask that agent, dropped|its window ended|46",  // 49: 38, 54: 5, 55: 3
     "answer of an agent for no requester of this control center, dropped|its window ended|3",
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
-    "answer of a scenario run step that is over, dropped|its window ended|4",  // 4: the agent's step, five times more
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)||1",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)|its window ended|3",
-    "All controlcenter scenarios tests PASSED",
+    "All controlcenter tests PASSED",
     "Exit to die",
     "Exit to die",
     "Pausing yuno",
@@ -653,7 +538,7 @@ static int register_yuno_and_more(void)
      *--------------------------------------*/
     char root_dir[PATH_MAX];
     build_path(root_dir, sizeof(root_dir), getenv("HOME"), "tests_yuneta", NULL);
-    register_yuneta_environment(root_dir, "c_controlcenter_scenarios", 02770, 0660);
+    register_yuneta_environment(root_dir, "c_controlcenter", 02770, 0660);
 
     /*--------------------*
      *  Register gclass

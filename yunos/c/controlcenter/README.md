@@ -4,9 +4,7 @@
 from one central point. Its gclass `C_CONTROLCENTER` is a server: the agents
 of the nodes connect to it, and the control center never connects out to them.
 Administrators send commands and stats queries to any connected node through
-the control center. The control center also keeps the scenarios of the fleet
-in its own treedb. A scenario is a set of yunos that you watch and test
-together. It holds the commands of its actions and the runs of those actions.
+the control center. It also keeps the key of each node in its own treedb.
 
 ## Usage
 
@@ -24,8 +22,6 @@ together. It holds the commands of its actions and the runs of those actions.
 
 4. For `command-agent`, give `ycommand` a wait of some seconds (`-w 10`). The
    node answers after the control center.
-5. To run an action of a scenario, use `run-scenario`. See "Data model:
-   scenarios and their runs" below.
 
 ## How nodes connect
 
@@ -89,8 +85,6 @@ list-nodes hostname=^box- version=^7.31.   # uuid, version, hostname, os: regula
 list-nodes hostname='^web|^db-[0-9]{2}$'        # a PCRE2 pattern of 256 bytes at most, run with limits
 accept-node node_id=<uuid> spki_sha256=<the key read on the node>
 accept-node node_id=<uuid> without_key=1   # an agent before 7.30.10, which presents no key
-accept-hostname node_id=<uuid> hostname=<the hostname it gives now>   # the name an agent_url can use
-accept-hostname node_id=<uuid> address=<the address it connects from now>   # the address an agent_url can use
 delete-node node_id=<uuid>    # a node refused or pending, not connected: a machine that is gone
 ```
 
@@ -127,10 +121,6 @@ key in these cases:
 - A node that was let in with no key (an older agent).
 - A uuid that came with two keys.
 - A key of another node.
-
-A node that the enrollment accepts keeps the hostname and the address of the
-session that presented its key as its accepted hostname and address. Thus the
-`agent_url` of a scenario can name it at once (see below).
 
 The enrollment closes after its minutes, at `max_nodes`, with
 `close-enrollment`, or when the control center pauses. It exists in memory
@@ -171,7 +161,7 @@ Detail: `docs/doc.yuneta.io/yunos/controlcenter.md`, "Each node's key".
 
 ## A node is reached by its uuid
 
-`command-agent`, `stats-agent`, `write-tty` and the scenarios name a node by
+`command-agent`, `stats-agent` and `write-tty` name a node by
 its uuid or by its hostname.
 
 The uuid is the identity for which the control center accepted the session of
@@ -190,9 +180,7 @@ other name that two nodes give. It also refuses a name that is the uuid of a
 session and the hostname of another node (*"is the hostname of more than one
 node: give its node uuid"*). `drop-agent` names a node the same way.
 `write-tty` goes to one agent only, and the control center refuses it without
-`agent_id`. A scenario run in order does not start on such a name. A stop does
-what it reaches and names the rest. The stop of a `max_run` tries again in a
-minute, and does not wait for a node.
+`agent_id`.
 
 ```text
 command-agent agent_id=board-b cmd2agent=list-yunos
@@ -234,13 +222,7 @@ The commands are in the `command_table` of `src/c_controlcenter.c`:
 | `info-machine`   | Show the machine of a node: os, cpu, memory, disks, network interfaces, uptime (`info-machine agent_id=<uuid or hostname>`, permission `list-agents`). Give `ycommand` a `-w`. |
 | `drop-agent`     | Drop every session of a node (`agent_id` as for `command-agent`, empty for every agent). |
 | `write-tty`      | Write bytes to the PTY console of one node (the `yuno_agent22` backdoor). `agent_id` is required. The agent asks the operator for `open-console` (7.32.5+). |
-| `scenarios`      | List the scenarios, or one (`scenario_id=`).                                  |
-| `save-scenario`  | Create or replace a whole scenario (`scenario={...}`), after validation. With `revision=` (the `__md_treedb__.g_rowid` it was read at), the command refuses the save when somebody saved the scenario after that revision. |
-| `delete-scenario`| Delete a scenario and its runs (`scenario_id=`).                              |
-| `run-scenario`   | Run the steps of an action of a scenario, in order (`scenario_id= action=`). `action=on|off scenario_yuno=<key>` turns the switch of one yuno (7.28.6). |
-| `scenario-runs`  | The runs of a scenario, newest first (`scenario_id=`).                        |
-| `watch-scenario` | Watch the yunos of a scenario on one node (`scenario_id= node= [keys=] [period=] [stop=1]`). The control center builds the `watch-yuno-stats` of the agent HERE, from the scenario, so the command needs only `read-scenarios` on it. |
-| `my-permissions` | The permissions of the user who asks: `true`, `false`, or the list of scenarios a scoped role grants it for. |
+| `my-permissions` | The permissions of the user who asks: `true` or `false` for each one. |
 
 Besides answers, the control center relays what the agent of a node PUSHES
 along the route of a request. That is the PTY of `open-console`
@@ -308,8 +290,8 @@ The control center writes `cc_answered_by` in everything that it relays of an
 agent, also when the session of the agent has no identity card (then `id` is
 empty). It writes none in an answer that it makes itself. So an answer with
 no `cc_answered_by` is the answer of the control center. A client that waits
-for an answer of the control center itself (`list-agents`, `scenarios`,
-`my-permissions`) drops an answer with the key: a node gave it, with the keys
+for an answer of the control center itself (`list-agents`, `my-permissions`)
+drops an answer with the key: a node gave it, with the keys
 of a request that the client sent to that node. A control center before
 7.33.0 writes no `cc_answered_by` at all.
 
@@ -323,11 +305,9 @@ center tells what such a capped warning counted after it last spoke (`when=`,
 loop on that. A new `drops_warning_window` applies at once to the open
 windows. A value under 1 is refused, and 60000 is put back.
 `drops_timer_armed` (read-only) tells whether a count waits for its window.
-The same cap applies to what an agent in session sends with a route or a
-mark of its own: an answer for no requester, an answer for a channel that
-holds another connection now, and the answer of a step of a scenario run
-that is over or that is not from the agent of the step. Up to 7.33.0 each of
-those frames was a WARNING.
+The same cap applies to what an agent in session sends with a route of its
+own: an answer for no requester, and an answer for a channel that holds
+another connection now. Up to 7.33.0 each of those frames was a WARNING.
 
 To talk to it with `ycommand`, use the commands in "Usage" above.
 
@@ -344,8 +324,8 @@ in the second command of "Usage"), or stay interactive (`-i`).
 Since 7.33.0 the `data` of the first answer tells where the command went:
 `agent_id` as the client gave it, `id` (the node uuid) and `host` (the
 hostname of the session that got the command). The answers of the node carry
-the same uuid in `cc_answered_by.id`. `stats-agent`, `info-machine` and
-`watch-scenario` answer the same way. An answer -1 has no `data`. For
+the same uuid in `cc_answered_by.id`. `stats-agent` and `info-machine` answer
+the same way. An answer -1 has no `data`. For
 example:
 
 ```text
@@ -362,9 +342,9 @@ own role in its line, and the role can hold a text such as
 When the link of the agent is closing, the link refuses the request at once.
 The first answer is then the only one, -1 with its reason:
 *"controlcenter^cc1: service 'input-7' not in session: Command sent to 0
-nodes"*. The same occurs for `stats-agent`, a `write-tty`, and a step of a
-scenario run, which fails at once. Up to 7.30.26 the refusal was dropped, and
-the operator or the run waited for an answer that nobody sent.
+nodes"*. The same occurs for `stats-agent` and a `write-tty`. Up to 7.30.26
+the refusal was dropped, and the operator waited for an answer that nobody
+sent.
 
 The control center finds the matching connected agent and forwards the
 command. That agent is a `C_IEVENT_SRV` child of its `__input_side__` gate in
@@ -374,9 +354,9 @@ itself send it to a specific yuno with its own `command-yuno`.
 ## Stats
 
 `rxMsgs`/`txMsgs` count the messages that the control center relays, once in
-each direction. In: a `command-agent`/`stats-agent`/`write-tty`/`run-scenario`
-of a client, or an answer or stream of an agent. Out: a request to an agent, a
-step of a run, an answer or stream to a client, or the answer of a run.
+each direction. In: a `command-agent`/`stats-agent`/`write-tty` of a client,
+or an answer or stream of an agent. Out: a request to an agent, or an answer
+or stream to a client.
 
 `rxMsgsec`/`txMsgsec` are their rates. The control center computes them on a
 tick every `timeout` ms (1000), over the exact interval since the last tick.
@@ -384,290 +364,35 @@ So a reading returns the same value, whoever reads it. `maxrxMsgsec`/`maxtxMsgse
 are the highest rates of any tick (write 0 to start again). `stats=__reset__`
 sets them all to zero. Up to 7.25.20 nothing counted them, and all six read 0.
 
-## A generator turned by hand: the `switch` of a yuno (7.28.6)
-
-A yuno of a scenario can carry `switch: {on: [steps], off: [steps]}`. The
-steps are like those of an action, and a step that names no `yuno` goes to the
-yuno of the switch. So you turn one generator on or off while the others
-continue. That lets you increase the load one fleet at a time:
-
-```json
-{"key": "gen2", "id": "gen2", "service": "sim_load", "rate": "tx", "node": "node-a",
- "switch": {"on":  [{"command": "set-clients clients=100"}, {"command": "resume-load"}],
-            "off": [{"command": "pause-load"}, {"command": "set-clients clients=0"}]}}
-```
-
-```bash
-ycommand ... -c 'run-scenario scenario_id=load-test action=on scenario_yuno=gen2'
-```
-
-`on` runs its steps in order, and only while the scenario RUNS. The scenario
-runs when its last run that changed its state is a start or a resume. So the
-`max_run` stop is always there to turn it off. `off` sends its steps at once,
-in any state. The control center writes and reports a switch run like any
-other run (*"on gen2 done, 2 steps"*). But a switch run changes neither the
-state of the scenario nor its `max_run` clock. So the `stop` of the scenario
-must reach every yuno with a switch. gui_agent draws the switch on the card of
-the yuno. Details: `docs/doc.yuneta.io/yunos/controlcenter.md`.
-
-## A test left running: `max_run`
-
-The `max_run` of a scenario is a safeguard, in seconds (0 = none, at most a
-week). These rules apply to its clock:
-
-- A `start` that did any step schedules its `stop` `max_run` seconds after the
-  start ended.
-- A `stop` that did any step cancels the scheduled stop.
-- Pause and resume leave the clock as it is.
-
-When the stop is due, the control center runs `stop` itself. This is one more
-run, written with the name of the control center as the user and the reason
-in the comment (*"max_run of 2100 s reached (started by ops@example.com); run
-...: stop done, 16 steps"*). If another run is in flight, the stop runs a few
-seconds later. A stop that was not able to do anything is written once, with a
-warning, and tried again.
-
-If a node of the scenario is connected, the control center tries the stop
-again in a minute. That happens when its yuno refused the stop, or did not
-answer (perhaps because it was restarting). A save, a report or a switch
-inside that minute keeps that delay. Up to 7.29.3 they brought the stop
-forward to at once.
-
-If no node is connected, the stop waits for the agent of one of its nodes to
-connect. It runs again at that connection, not on a clock. Up to 7.29.1 the
-control center tried it every minute, and every try wrote a run for as long as
-the node was down. Version 7.29.2 made every stop wait, so a stop refused on a
-connected node was never tried again. A save of the scenario or another run of
-it does not end the wait.
-
-The control center rebuilds the schedule from the runs when it starts, so a
-restart does not lose it. A stop that is already due then waits for an agent,
-because no agent is connected yet. `scenarios` shows the schedule as
-`stop_at` (epoch seconds), with `stop_waits_node: true` while it waits for a
-node. It also shows the `state` of each scenario (7.34.28): `running` (its
-last run that changed its state was a start or a resume), `paused` (a pause)
-or `stopped` (a stop, or no such run). Every run that ends publishes `EV_SCENARIO_RUN_ENDED` (public, no data).
-A console that watches a scenario then reads its state again. It sees it
-stopped by the control center, or by anybody.
-
-While a scenario runs, saving it needs `run-scenarios` too (7.27.19). A
-scenario runs when a run of it is in flight, or when its last run that did
-anything is not a stop. Whatever max_run the save leaves, the control center
-can run the stop steps that the save writes. So writing them is the same as
-running them. A user who can write a scenario but cannot run it gets
-*"scenario 'x' runs: saving it needs 'run-scenarios' too"*.
-
-Deleting a running scenario needs `run-scenarios` too (after 7.29.1). Up to
-7.29.1, `write-scenarios` was enough. The delete takes away its stop steps and
-the stop that its max_run schedules. So nobody can stop its yunos from the
-control center any more: *"scenario 'x' runs: deleting it needs
-'run-scenarios' too"*. If a user who can run the scenario deletes it, the
-answer says *"it was running: its yunos are left as they are"*, and a WARNING
-names the user.
-
-```json
-{"id": "load-test", "max_run": 2100, "node": "node-b", ...}
-```
-
-## Permissions scoped to scenarios
-
-Every scenario command asks for its permission (`read-scenarios`,
-`write-scenarios`, `run-scenarios`, `scenario-any-agent-url`) with the
-`scenario_id` that it acts on. So
-a role of the `authz` store can scope a permission with its `parameters`
-(`{"scenario_id": ["load-test"]}`, C_AUTHZ 7.27.15+). Such a role grants the
-permission for those scenarios only. Then `scenarios` lists only them, the
-control center refuses the others by id, and `save-scenario` asks for the
-permission on the id that it saves.
-
-Such a user watches a scenario live with `watch-scenario`. The control center
-builds the watch of the agent from the scenario that it keeps. So the user
-never needs `command-agent`, which sends anything to any node.
-`my-permissions` tells the console what to offer. Details and the role row:
-doc.yuneta.io, *controlcenter* -> *"A user who may see one scenario"*.
-
-The permissions can change while the control center runs (7.27.16+). The
-control center watches its `authz` store (`treedb_authzs`). It publishes
-`EV_PERMISSIONS_CHANGED`, a public event with no data, in two cases. One is
-that a role is created, changed or deleted. The other is that a link whose
-parent is a role is made or undone (a user given or taken a role, a child
-role). A client subscribed to it on the service `controlcenter` asks
-`my-permissions` again. The console then shows the new controls without a
-reload. The control center does not watch the own record of a user, because it
-changes at every login (its sessions). Also, disabling or deleting a user
-already drops its sessions.
-
-## Data model: scenarios and their runs
+## Data model
 
 `src/treedb_schema_controlcenter.c` declares `treedb_controlcenter`, the own
-treedb of the control center (`schema_version` 7). It has three topics,
-`scenarios`, `scenario_runs` and `nodes` (the key of each node, see *Each
-node's key* above). A run is linked to its scenario (`scenarios.runs` hook,
-`scenario_runs.scenario_id` fkey). The connected agents are NOT in it. The control center discovers them live, when it scans
-the `__input_side__` gate for sessions. The users are not in it either. The
+treedb of the control center (`schema_version` 8). It has one topic, `nodes`:
+the key of each node (see *Each node's key* above). The connected agents are
+NOT in it. The control center discovers them live, when it scans the
+`__input_side__` gate for sessions. The users are not in it either. The
 `authz` store (`C_AUTHZ`) of the control center holds who can use it.
 
-A scenario is a document that is saved whole:
-
-```json
-{
-    "id": "stress-demo",
-    "description": "sim_load -> gate -> db_events, both nodes",
-    "group": "demo",
-    "node": "node-a",
-    "yunos": [
-        {"key": "sim",      "id": "gen1",   "service": "sim_load", "rate": "tx"},
-        {"key": "gate_a",   "id": "7601",   "label": "gate",
-         "queue_service": "__output_side__"},
-        {"key": "events_a", "id": "7501",   "label": "db_events"},
-        {"key": "gate_b",   "id": "7601",   "label": "gate", "node": "node-b"},
-        {"key": "events_b", "id": "7501",   "label": "db_events", "node": "node-b"}
-    ],
-    "links": [["sim", "gate_a"], ["gate_a", "events_a"], ["gate_b", "events_b"]],
-    "actions": {
-        "start":  [{"yuno": "sim", "command": "set-clients clients=10"},
-                   {"yuno": "sim", "command": "resume-load"}],
-        "stop":   [{"yuno": "sim", "command": "set-clients clients=0"}],
-        "report": [{"yuno": "gate_a", "service": "__yuno__", "command": "view-config"}]
-    },
-    "view": {"mode": "graph"}
-}
-```
-
-`node` is the default node of the scenario, and a yuno can carry its own.
-`queue_service` (7.27.21+) names the service that holds the output queue of a
-yuno, when it is not the service that the yuno is watched on. For example, the
-queue of a gate towards its store is in `__output_side__`, and its main
-service reports none. `watch-scenario` adds that service to the watch
-(`ids=7601,7601:__output_side__`). The console shows that queue on the card
-and in a chart of its own.
-
-`agent_url` instead of `node` makes a DIRECT scenario. The web console watches
-a DIRECT scenario through its own link to that agent, and `run-scenario`
-refuses it.
-
-The web console connects to the `agent_url` with the access token of the
-operator who opens the scenario. So `save-scenario` takes an `agent_url` only
-when its host is a host of a node that this control center accepted. The host
-of a node is its accepted hostname (in any case) or its accepted address. The
-table of `list-nodes` shows both, in the columns *Accepted Hostname*
-(`accepted_hostname`) and *Accepted Address* (`accepted_address`). They are
-the hostname that the node had, and the address that its agent connected
-from, when it was accepted (by `accept-node` or by an enrollment). For a
-knocking node they are the ones of its last knock with the key accepted (up
-to 7.32.13, of its first knock). The
-address has no port, and an IPv6 address is in brackets (`[2001:db8::58]`). At each session the node writes its
-`hostname`, and the control center writes the address of the session in
-`peername` (column *Address*). A node that is not honest, or a copy of its
-key on another machine, can give another name and connect from another
-address. So `agent_url` does not use those two fields. When a node changes its hostname or its address, accept the
-new one with `accept-hostname` (permission `manage-nodes`). Write the hostname
-again, as `list-nodes` shows it, or the address, without the port. The control
-center refuses any other one. Each change is an INFO in the log, *"Node
-hostname accepted"* or *"Node address accepted"*, with the value before it in
-`previous`.
-
-```bash
-accept-hostname node_id=<uuid> hostname=web-02
-# -> 0 "controlcenter^cc: node '<uuid>' accepted as 'web-02'"
-accept-hostname node_id=<uuid> address=203.0.113.20
-# -> 0 "controlcenter^cc: node '<uuid>' accepted at '203.0.113.20'"
-accept-hostname node_id=<uuid> hostname=web-02 address=2001:db8::20
-# -> 0 "controlcenter^cc: node '<uuid>' accepted as 'web-02' at '[2001:db8::20]'"
-accept-hostname node_id=<uuid> address=198.51.100.7
-# -> -1 "controlcenter^cc: node '<uuid>': its agent connects from '203.0.113.20', not '198.51.100.7'"
-```
-
-A node accepted by an earlier control center has no accepted hostname and no
-accepted address, and the control center does not fill them. So no
-`agent_url` names that node. Find these nodes with `list-nodes
-state=accepted`: their columns *Accepted Hostname* and *Accepted Address* are
-empty. Run `accept-hostname` once for each node that your direct scenarios
-use.
-The loopback is never a host of a
-node: a loopback address, `localhost`, a name that ends in `.localhost`, and
-the other names of the loopback in `/etc/hosts` (`localhost.localdomain`,
-`ip6-localhost`, `ip6-loopback`, ...). The address `0.0.0.0` is not a host of
-a node either. A host that a browser reads as an IPv4 address (its last
-label is a number) must be a plain dotted quad: `127.1`, `2130706433` and
-`0x7f.0.0.1` are each `127.0.0.1` for a browser. The control center refuses
-`wss://localhost:1993/` and `wss://127.1/` also when a node has that
-hostname. For a browser, the loopback is the computer of the operator.
-A host with a label that starts with `xn--` (in any case) is not a host of a
-node either. Such a label is punycode, and a browser decodes it:
-`xn--localhost-` is `localhost`. So the control center refuses
-`wss://xn--localhost-:1993/` also when a node has that hostname.
-A user with the permission `scenario-any-agent-url` saves any url. No role has
-it by default, and the role `root` has every permission:
-
-```bash
-ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://web-01:1993","yunos":[{"id":"7301"}]}'
-# -> 0 "controlcenter^cc: scenario created: t2"     (web-01: an accepted node)
-ycommand ... -c 'save-scenario scenario={"id":"t2","agent_url":"wss://other.example.com:1993","yunos":[{"id":"7301"}]}'
-# -> -1 "controlcenter^cc: scenario 't2': agent_url host 'other.example.com' is no node accepted here
-#        (its hostname or its address): saving it needs 'scenario-any-agent-url'"
-```
-
-A role row that gives the permission:
-
-```json
-{"id": "direct-scenarios", "service": "controlcenter", "permission": "scenario-any-agent-url",
- "realm_id": "<the realm of the control center>"}
-```
-
-The control center reads the host as a browser reads it. It takes only the
-plain form `ws[s]://<host>[:<port>][/...]`, with a host of letters, digits,
-`.` and `-`, or an IPv6 address in brackets. So it refuses a url such as
-`wss://web-01@other.example.com/`, where a browser connects to
-`other.example.com`. A refusal is also a WARNING in the log. A scenario saved
-before this rule keeps its `agent_url` until somebody saves it again. Up to
-7.32.13 a user with `write-scenarios` saved any url, and the token of each
-operator who opened the scenario went to that host. Details: doc.yuneta.io,
-*controlcenter* -> *"The host of a direct scenario"*.
-
-An action is `start`, `pause`, `resume`, `stop` or `report`, and each action
-is a list of steps. A step has a yuno of the scenario (its `key`, default its
-`id`), an optional service, and one command line with its `key=value`
-parameters. A parameter cannot have the name of a parameter of
-`command-yuno` (`id`, `service`, `command`). It also cannot have the name of a
-column of the `yunos` topic of the agent, because then it selects the yuno. It
-cannot start with `__` either (a framework key: `__md_iev__`, `__username__`,
-...). `run-scenario` tests the steps again. So it refuses a scenario saved
-before such a test existed, and names the step, until the scenario is saved
-again.
-
-`run-scenario scenario_id=<id> action=<action>` sends each step to the node of
-the yuno as `command-yuno id=<yuno> [service=<svc>] command=<command>`, with
-the user who asked. It sends one step at a time: a step goes only when the
-step before it answered. The run ends at a step that fails, that does not
-answer in `run_step_timeout` (30000 ms), or whose agent disconnects. The
-control center then writes the run to `scenario_runs`. The record holds the
-action, the user, the start and end, and the result and answer of every step.
-For a `report`, it also holds what each step answered (`data`). The requester
-gets this record as the answer. Only one run occurs at a time. The control
-center takes the answer of a step only from the agent that the step went to.
-`command-agent` removes the marks of a step (`__md_iev__` `cc_run`,
-`cc_step`) from what a client forwards.
+Up to 7.34.37 the treedb also kept the scenarios of the fleet and the runs of
+their actions (topics `scenarios` and `scenario_runs`), with the commands
+`scenarios`, `save-scenario`, `delete-scenario`, `run-scenario`,
+`scenario-runs` and `watch-scenario`, the permissions `read-scenarios`,
+`write-scenarios`, `run-scenarios` and `scenario-any-agent-url`,
+`accept-hostname`, and the fields `accepted_hostname` and `accepted_address`
+of a node. 7.34.38 removed them. The scenarios live in the deploy center,
+which runs them with `command-agent`. The two topics stay in the store of a
+node that ran them, and nothing reads them. A role that grants one of the four
+permissions grants nothing now.
 
 The control center tells a web client apart by its connection, not by its
 channel name, because the next client takes that name. Answers
-(`command-agent`, `stats-agent`), streams (the PTY of `open-console`,
-`EV_YUNO_STATS`) and run answers reach the channel only while it holds the
-same connection. This applies since 7.25.15 for the stats and the runs, and
-since 7.25.20 for all of them. The control center takes those events only from
+(`command-agent`, `stats-agent`) and streams (the PTY of `open-console`,
+`EV_YUNO_STATS`) reach the channel only while it holds the same connection
+(7.25.20+). The control center takes those events only from
 `__input_side__`. If a web client sends one itself, the control center drops
-that event with a warning. Several consoles can be mirrored through the connection of
-one agent. When that connection closes, the client of each console is dropped,
-once, and only if it is still the same connection. `write-scenarios` together
-with `run-scenarios` is as much as `command-agent`, because the steps run on
-the session of the control center.
-
-The commands themselves always ask for the permissions `read-scenarios`,
-`write-scenarios`, `run-scenarios` and `scenario-any-agent-url`.
-
-```bash
-ycommand -c 'command-yuno id=<cc> service=controlcenter command=run-scenario scenario_id=stress-demo action=start'
-```
+that event with a warning. Several consoles can be mirrored through the
+connection of one agent. When that connection closes, the client of each
+console is dropped, once, and only if it is still the same connection.
 
 The treedb uses the standard graph model. See
 [`YUNO_TREEDB.md`](../yuno_agent/YUNO_TREEDB.md).

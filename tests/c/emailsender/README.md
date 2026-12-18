@@ -36,7 +36,7 @@ against a fake SMTP server.
 
 `pause_in_flight`, `shutdown_in_flight`, `set_url_stash` and `no_recipients`
 run with freed memory poisoned (`poison_alloc.c`, the technique of
-`tests/c/c_controlcenter_scenarios`): every block freed is filled with `0x5A`
+`tests/c/c_controlcenter`): every block freed is filled with `0x5A`
 and held in a quarantine of 4096 blocks before it is given back, so a read
 after a free reads the poison. Without it the queue opened again after a pause
 loads the same message into the very block just freed, and a dangling

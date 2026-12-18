@@ -1,9 +1,11 @@
 /***********************************************************************
  *          C_TEST_CC.C
  *
- *          GClass to test the scenarios of the control center, and the
- *          routing of what its agents send back, on the control center's
- *          own source (yunos/c/controlcenter/src/c_controlcenter.c).
+ *          GClass to test the control center: the routing of what its
+ *          agents send back, the keys of the nodes, the operator
+ *          assertions, on the control center's own source
+ *          (yunos/c/controlcenter/src/c_controlcenter.c). Up to 7.34.37 it
+ *          tested its scenarios too (test_c_controlcenter_scenarios).
  *
  *          The control center runs as in production, between two sides
  *          played by C_TEST_CC_PEER: `__top_side__`, whose channels are web
@@ -13,17 +15,6 @@
  *          (msg_iev_build_response() on the request).
  *
  *          Verified:
- *              - save-scenario with the scenario as a string answers with
- *                its id: the id was read from the parsed json after it
- *                was freed;
- *              - a step parameter named like a framework key (`__md_iev__`,
- *                `__username__`) is refused by save-scenario;
- *              - a scenario saved before those checks (written straight into
- *                the treedb here) is checked again at run-scenario, and the
- *                run refused naming the step;
- *              - a step answer is taken only from the agent the step went
- *                to, and only as this control center marked it: a client
- *                cannot pass one through command-agent, nor inject one;
  *              - what an agent sends back for a web client (a command's or
  *                a stats' answer, the PTY mirror) reaches its channel only
  *                while it is the connection that asked: a closed channel's
@@ -44,16 +35,9 @@
  *                asked that agent; a flood of it, or of agent events
  *                injected by a client, is said once a minute, also when
  *                the client loops connect/inject/leave;
- *              - a user who may read one scenario lists that one only,
- *                watches it with watch-scenario (the line the agent gets
- *                is built here) and is told so by my-permissions;
  *              - a change of a role, or of a link from a role, in the users
  *                store is told as EV_PERMISSIONS_CHANGED; a user's own
  *                update is not;
- *              - a stop, a pause or a report sends every step at once and
- *                waits for them all, naming each step that failed or was
- *                not answered; a start ends at its first failed step; and
- *                `scenarios` says the run in flight;
  *              - the key of a node (NODE KEYS of c_controlcenter.c): a
  *                node never seen is recorded pending; accept-node pins its
  *                key; with enforce_node_keys another key, a pending or a
@@ -86,12 +70,10 @@
  *                no session of a token takes its name nor leaves a name
  *                behind; the session that logged in by the key gets what
  *                goes to its uuid; the card of a session of a token is
- *                checked; a scenario on a name of more than one node does
- *                not start, its stop does what it reaches, and its max_run
- *                stop is tried again in a minute;
+ *                checked;
  *              - an agent whose link is closing refuses an order at once:
  *                command-agent, stats-agent and write-tty are answered with
- *                that refusal, and a step of a run fails at once;
+ *                that refusal;
  *              - what the agent answers to its own requests (read-file,
  *                view-config...) reaches the client that asked them;
  *              - a console a client asks an agent to open is kept only
@@ -103,10 +85,7 @@
  *                that gave it (`cc_answered_by`, written here over what the
  *                agent wrote), to a web client and to a link;
  *              - the dispatch answer of a request sent to an agent says
- *                where it went: `data` {agent_id, id, host};
- *              - save-scenario takes as agent_url only the host of a node
- *                accepted here (its hostname or its address), unless the
- *                user has scenario-any-agent-url.
+ *                where it went: `data` {agent_id, id, host}.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -121,7 +100,6 @@
  *              Constants
  ***************************************************************************/
 #define AGENT_HOST  "node1"
-#define GHOST_HOST  "ghost"     // case 19: a node whose agent connects late
 #define DROPS_WAIT_MS   5000    // the most a phase waits for the drops timer
 
 /*
@@ -130,7 +108,6 @@
 PRIVATE const char *ASSERTION_PUBLIC_JWK = "{\"kid\":\"controlcenter\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"use\":\"sig\",\"x\":\"nXhUxejW5sVCIMMt5VPATGJS_nsEIvIHbw_xYLdpa1Q\",\"y\":\"EmyPj6BtdnzvQTYMrLgqtRxTZig5KqIS1hh2YEB2kW8\"}";
 
 GOBJ_DECLARE_EVENT(EV_PERMISSIONS_CHANGED);     // c_controlcenter.c
-GOBJ_DECLARE_EVENT(EV_SCENARIO_RUN_ENDED);      // c_controlcenter.c
 
 /***************************************************************************
  *              Structures
@@ -139,7 +116,6 @@ GOBJ_DECLARE_EVENT(EV_SCENARIO_RUN_ENDED);      // c_controlcenter.c
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
-PRIVATE int write_failed_tries(hgobj gobj, const char *scenario_id);
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE hgobj open_keyed_session(
     hgobj gobj,
@@ -213,8 +189,6 @@ typedef struct _PRIVATE_DATA {
 
     hgobj agent_channel;    // the agent's channel in __input_side__
     hgobj agent_wire;       // below its C_IEVENT_SRV: what is sent to the agent
-    hgobj ghost_channel;    // case 19: the agent of GHOST_HOST, connected late
-    hgobj ghost_wire;
 
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
@@ -224,12 +198,6 @@ typedef struct _PRIVATE_DATA {
     json_int_t rates_tx0;
     json_int_t rates_rx0;
     int permissions_changed;    // EV_PERMISSIONS_CHANGED published by the control center
-    int runs_ended;             // EV_SCENARIO_RUN_ENDED published by the control center
-    json_int_t max_run_started; // when the start of case 16 ended (its stop is due 1 s after)
-    hgobj mra_1;                // case 36: the two nodes that give the name of "mra"
-    hgobj mra_2;
-    hgobj mrp_node;             // case 38: the node of the second yuno of "mrp"
-    hgobj mrw_node;             // case 41: the node of the second yuno of "mrw"
 } PRIVATE_DATA;
 
 
@@ -597,344 +565,6 @@ PRIVATE int connect_agent(hgobj gobj)
 }
 
 /***************************************************************************
- *  1. save-scenario, the scenario as a string: answered with its id.
- *
- *  The command parser already parses a DTP_JSON parameter that arrives as
- *  a string, so the handler sees a string only when the json itself is a
- *  string holding the scenario -- encoded twice, as a client that
- *  stringifies what it already stringified sends it.
- ***************************************************************************/
-PRIVATE int test_save_scenario_as_string(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *jn_text = json_string(
-        "{\"id\": \"string-form-scenario-0001\", \"node\": \"" AGENT_HOST "\","
-        " \"yunos\": [{\"id\": \"1234\"}],"
-        " \"actions\": {\"start\": [{\"yuno\": \"1234\", \"command\": \"resume-load\"}]}}"
-    );
-    char *encoded = json_dumps(jn_text, JSON_ENCODE_ANY);
-    JSON_DECREF(jn_text)
-    if(!encoded) {
-        return fail(gobj, "save-scenario as a string", "cannot encode it");
-    }
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_string(encoded));
-    gbmem_free(encoded);
-    return check_response(gobj,
-        gobj_command(priv->cc, "save-scenario", kw, client),
-        0,
-        "scenario created: string-form-scenario-0001",
-        "save-scenario as a string names the scenario"
-    );
-}
-
-/***************************************************************************
- *  59. A scenario given as a json STRING is a peer's json: as in case 1,
- *      encoded twice, because the command parser parses a DTP_JSON given
- *      as text once (and drops the "gbuffer" keys of THAT text). Its
- *      "gbuffer" keys are dropped at any depth, with ONE WARNING.
- *      "gbuffer" is the name of the binary field of a kw
- *      (kw_add_binary_type()), and kw_incref(), kw_decref() and the copies
- *      of a kw take a peer's integer under it for a gbuffer_t pointer. The
- *      scenario "gbk" carries one at the top, in a yuno, in a step and two
- *      levels down its view: it is saved without any. Its text encoded
- *      once and followed by a NUL and more (the command parser hands a
- *      string with a NUL on as it came), and a text that is not json, are
- *      refused: -1 "the scenario is not valid json", with the WARNING of
- *      the parser. Up to 7.32.13 the keys were saved, a text with a NUL was
- *      read up to the NUL (and saved with its keys), and a text that was
- *      not json was answered "it must be a dict" with no log.
- ***************************************************************************/
-PRIVATE int save_scenario_text(hgobj gobj, hgobj client, const char *text, size_t len,
-    int expected_result, const char *comment_part, const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_stringn(text, len));
-    return check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        expected_result, comment_part, what);
-}
-
-PRIVATE int test_save_scenario_gbuffer_keys(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    const char *raw =
-        "{\"id\": \"gbk\", \"node\": \"" AGENT_HOST "\", \"gbuffer\": 1094795585,"
-        " \"yunos\": [{\"id\": \"1234\", \"gbuffer\": 1094795585}],"
-        " \"actions\": {\"start\": [{\"yuno\": \"1234\", \"command\": \"resume-load\","
-        " \"gbuffer\": 1094795585}]},"
-        " \"view\": {\"layout\": {\"gbuffer\": 1094795585, \"x\": 1}}}";
-    json_t *jn_text = json_string(raw);
-    char *encoded = json_dumps(jn_text, JSON_ENCODE_ANY);
-    JSON_DECREF(jn_text)
-    if(!encoded) {
-        return fail(gobj, "save-scenario with gbuffer keys", "cannot encode it");
-    }
-    ret += save_scenario_text(gobj, client, encoded, strlen(encoded),
-        0, "scenario created: gbk", "save-scenario of a json string with gbuffer keys");
-    gbmem_free(encoded);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("gbk"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
-    json_t *saved = kw_get_list_value(gobj, kw_get_list(gobj, response, "data", 0, 0), 0, 0);
-    char *dump = saved? json_dumps(saved, JSON_COMPACT) : NULL;
-    if(!dump) {
-        ret += fail(gobj, "the scenario gbk read back", "not found");
-    } else if(strstr(dump, "\"gbuffer\"")) {
-        ret += fail(gobj, "the scenario gbk is saved without its gbuffer keys", dump);
-    } else if(!strstr(dump, "\"layout\":{\"x\":1}")) {
-        ret += fail(gobj, "the scenario gbk keeps the rest of its view", dump);
-    }
-    if(dump) {
-        gbmem_free(dump);
-    }
-    JSON_DECREF(response)
-
-    /*
-     *  The text once, then a NUL and more: the command parser hands a
-     *  string with a NUL on as it came, and C read it up to the NUL
-     */
-    size_t len = strlen(raw);
-    char *with_nul = gbmem_malloc(len + sizeof("\0junk"));
-    if(!with_nul) {
-        return fail(gobj, "save-scenario with a NUL", "no memory");
-    }
-    memcpy(with_nul, raw, len);
-    memcpy(with_nul + len, "\0junk", sizeof("\0junk"));
-    ret += save_scenario_text(gobj, client, with_nul, len + sizeof("\0junk") - 1,
-        -1, ": the scenario is not valid json", "save-scenario of a json text with a NUL inside");
-    gbmem_free(with_nul);
-
-    const char *broken = "{\"id\": \"gbk\", \"yunos\": [";
-    ret += save_scenario_text(gobj, client, broken, strlen(broken),
-        -1, ": the scenario is not valid json", "save-scenario of a text that is not json");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("gbk"));
-    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
-        0, 0, "delete-scenario of gbk");
-    return ret;
-}
-
-/***************************************************************************
- *  A scenario whose start is one step of `command`, to save (yours)
- ***************************************************************************/
-PRIVATE json_t *scenario_with_step(const char *id, const char *command)
-{
-    return json_pack("{s:s, s:s, s:[{s:s}], s:{s:[{s:s, s:s}]}}",
-        "id", id,
-        "node", AGENT_HOST,
-        "yunos", "id", "1234",
-        "actions", "start", "yuno", "1234", "command", command
-    );
-}
-
-/***************************************************************************
- *  2. A step parameter named like a framework key is refused
- ***************************************************************************/
-PRIVATE int test_save_refuses_framework_keys(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    const char *commands[] = {
-        "resume-load __md_iev__=x",
-        "resume-load __username__=root",
-        "resume-load __md_command__=x",
-        0
-    };
-    for(int i=0; commands[i]; i++) {
-        json_t *kw = client_kw(gobj_name(client));
-        json_object_set_new(kw, "scenario", scenario_with_step("framework-keys", commands[i]));
-        ret += check_response(gobj,
-            gobj_command(priv->cc, "save-scenario", kw, client),
-            -1,
-            "actions.start[0]: command",
-            commands[i]
-        );
-    }
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", scenario_with_step("scn", "resume-load rate=10"));
-    ret += check_response(gobj,
-        gobj_command(priv->cc, "save-scenario", kw, client),
-        0,
-        "scenario created: scn",
-        "a plain step is saved"
-    );
-    return ret;
-}
-
-/***************************************************************************
- *  3. A scenario saved before the step checks is checked at the run
- ***************************************************************************/
-PRIVATE int test_run_checks_old_scenarios(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
-    const char *commands[] = {
-        "resume-load __username__=root",
-        "resume-load id=4321",
-        0
-    };
-    for(int i=0; commands[i]; i++) {
-        char id[64];
-        snprintf(id, sizeof(id), "saved-before-checks-%d", i);
-        json_t *record = scenario_with_step(id, commands[i]);
-        json_object_set_new(record, "links", json_array());
-        json_object_set_new(record, "view", json_object());
-        json_t *node = gobj_update_node(treedb, "scenarios", record,
-            json_pack("{s:b}", "create", 1), gobj);
-        if(!node) {
-            ret += fail(gobj, "write an old scenario", id);
-            continue;
-        }
-        JSON_DECREF(node)
-
-        json_t *kw = client_kw(gobj_name(client));
-        json_object_set_new(kw, "scenario_id", json_string(id));
-        json_object_set_new(kw, "action", json_string("start"));
-        ret += check_response(gobj,
-            gobj_command(priv->cc, "run-scenario", kw, client),
-            -1,
-            "step 0",
-            commands[i]
-        );
-    }
-    json_t *sent = take_received(priv->agent_wire);
-    if(json_array_size(sent) != 0) {
-        ret += fail(gobj, "a refused run sends nothing", "");
-    }
-    JSON_DECREF(sent)
-    return ret;
-}
-
-/***************************************************************************
- *  4. A step answer counts only from the step's agent, as marked here
- ***************************************************************************/
-PRIVATE int test_forged_step_answers(hgobj gobj, hgobj requester, hgobj other)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(requester));
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, requester);
-    if(response) {
-        ret += fail(gobj, "run-scenario answers when the run is over",
-            kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    json_t *step = agent_request(gobj, "the step goes to the agent");
-    if(!step) {
-        return -1;
-    }
-    const char *run_id = kw_get_str(gobj, step, "__md_iev__`cc_run", "", 0);
-
-    /*
-     *  Another client, through command-agent, with the marks of the step
-     */
-    kw = client_kw(gobj_name(other));
-    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
-    json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
-    kw_set_subdict_value(gobj, kw, "__md_iev__", "cc_run", json_string(run_id));
-    kw_set_subdict_value(gobj, kw, "__md_iev__", "cc_step", json_integer(0));
-    ret += check_response(gobj,
-        gobj_command(priv->cc, "command-agent", kw, other),
-        0, 0, "command-agent with the marks of a step"
-    );
-    json_t *forwarded = agent_request(gobj, "command-agent reaches the agent");
-    if(forwarded) {
-        if(kw_has_key(kw_get_dict(gobj, forwarded, "__md_iev__", 0, 0), "cc_run") ||
-                kw_has_key(kw_get_dict(gobj, forwarded, "__md_iev__", 0, 0), "cc_step")) {
-            ret += fail(gobj, "command-agent forwards the marks of a step", run_id);
-        }
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, forwarded, 0, "forged through command-agent");
-        JSON_DECREF(forwarded)
-    } else {
-        ret += -1;
-    }
-    if(count_received(requester, EV_MT_COMMAND_ANSWER, 0) != 0) {
-        ret += fail(gobj, "an answer through command-agent ended the run", run_id);
-    }
-    if(count_received(other, EV_MT_COMMAND_ANSWER, "forged through command-agent") != 1) {
-        ret += fail(gobj, "the answer of command-agent reaches its client", "");
-    }
-
-    /*
-     *  A client injects the answer, a frame with a "__temp__" of its own
-     *  whose channel is an address it chose: decoded as __top_side__'s
-     *  C_IEVENT_SRV decodes it, and given its channel as C_IOGATE gives it.
-     *  It is the first of the drops window, so its channel is read for the
-     *  warning: up to 7.30.26 the peer's list was left in place (C_IOGATE
-     *  could not write into it) and the address was read, a SIGSEGV.
-     *  The bytes are written by hand, as a peer writes them:
-     *  iev_create_to_gbuffer() leaves "__temp__" out of every frame.
-     */
-    json_t *forged = msg_iev_build_response(gobj, 0, json_string("forged by a client"), 0, 0,
-        json_deep_copy(step));
-    char *forged_text = json2uglystr(forged);
-    KW_DECREF(forged)
-    gbuffer_t *frame = gbuffer_create(256, 256*1024);
-    if(frame && forged_text && forged_text[0] == '{') {
-        gbuffer_printf(frame,
-            "{\"event\": \"%s\", \"kw\": {\"__temp__\": [%lld], %s}",
-            EV_MT_COMMAND_ANSWER,
-            (long long)0x41414141,
-            forged_text + 1     // the members of the kw, after its '{'
-        );
-    }
-    GBMEM_FREE(forged_text)
-    gobj_event_t frame_event = NULL;
-    forged = frame? iev_create_from_gbuffer(gobj, &frame_event, frame, 1) : NULL;
-    if(!forged || frame_event != EV_MT_COMMAND_ANSWER) {
-        KW_DECREF(forged)
-        return ret + fail(gobj, "the frame of a client is decoded", "");
-    }
-    kw_set_subdict_value(gobj, forged, "__temp__", "channel",
-        json_string(gobj_name(other)));
-    kw_set_subdict_value(gobj, forged, "__temp__", "channel_gobj",
-        json_integer((json_int_t)(uintptr_t)other));
-    gobj_send_event(priv->cc, EV_MT_COMMAND_ANSWER, forged, priv->top_side);
-    if(count_received(requester, EV_MT_COMMAND_ANSWER, 0) != 0) {
-        ret += fail(gobj, "an answer injected by a client ended the run", run_id);
-    }
-
-    /*
-     *  The agent's
-     */
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "resumed");
-    if(count_received(requester, EV_MT_COMMAND_ANSWER, "done, 1 steps") != 1) {
-        ret += fail(gobj, "the step's answer ends the run", run_id);
-    }
-
-    /*
-     *  The agent sends the answer of that step five times more, the run
-     *  over: the first is said, the other four are counted and said when
-     *  the window ends (case 11, the expected logs). Up to 7.33.0, five
-     *  WARNINGs: an agent in session wrote one per frame.
-     */
-    for(int i=0; i<5; i++) {
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "resumed again");
-    }
-    if(count_received(requester, EV_MT_COMMAND_ANSWER, 0) != 0) {
-        ret += fail(gobj, "the answer of a step that is over reached the client", run_id);
-    }
-    JSON_DECREF(step)
-    return ret;
-}
-
-/***************************************************************************
  *  5. What the agent sends back reaches a channel only while it is the
  *     connection that asked
  ***************************************************************************/
@@ -1063,12 +693,43 @@ PRIVATE int test_late_answers_to_another_client(hgobj gobj, hgobj client)
 /***************************************************************************
  *  6. A web client cannot send what only an agent sends: an answer or a
  *     stream injected from __top_side__, routed by the client to another
- *     client's channel and connection, reaches nobody
+ *     client's channel and connection, reaches nobody.
+ *     First, a frame that the client writes by hand with a "__temp__" of
+ *     its own whose channel is an address it chose: decoded as
+ *     __top_side__'s C_IEVENT_SRV decodes it, and given its channel as
+ *     C_IOGATE gives it. It is the first of the drops window, so its
+ *     channel is read for the warning: up to 7.30.26 the peer's list was
+ *     left in place (C_IOGATE could not write into it) and the address
+ *     was read, a SIGSEGV in is_from_agent_side(). The bytes are written
+ *     by hand, as a peer writes them: iev_create_to_gbuffer() leaves
+ *     "__temp__" out of every frame. Up to 7.34.37 case 4 sent it, as the
+ *     answer of a step of a scenario run.
  ***************************************************************************/
 PRIVATE int test_injected_agent_events(hgobj gobj, hgobj victim, hgobj attacker)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
+
+    gbuffer_t *frame = gbuffer_create(256, 256*1024);
+    if(frame) {
+        gbuffer_printf(frame,
+            "{\"event\": \"%s\", \"kw\": {\"__temp__\": [%lld], "
+            "\"result\": 0, \"comment\": \"forged by a client\"}}",
+            EV_MT_COMMAND_ANSWER,
+            (long long)0x41414141
+        );
+    }
+    gobj_event_t frame_event = NULL;
+    json_t *forged = frame? iev_create_from_gbuffer(gobj, &frame_event, frame, 1) : NULL;
+    if(!forged || frame_event != EV_MT_COMMAND_ANSWER) {
+        KW_DECREF(forged)
+        return fail(gobj, "the frame of a client is decoded", "");
+    }
+    kw_set_subdict_value(gobj, forged, "__temp__", "channel",
+        json_string(gobj_name(attacker)));
+    kw_set_subdict_value(gobj, forged, "__temp__", "channel_gobj",
+        json_integer((json_int_t)(uintptr_t)attacker));
+    gobj_send_event(priv->cc, EV_MT_COMMAND_ANSWER, forged, priv->top_side);
 
     gobj_event_t events[] = {
         EV_MT_COMMAND_ANSWER,
@@ -2381,8 +2042,8 @@ PRIVATE int test_answered_by(hgobj gobj)
 }
 
 /***************************************************************************
- *  A request of `client` as the user "viewer", who may read the scenario
- *  "scn" and nothing else (test_authz_checker() of main.c)
+ *  A request of `client` as the user "viewer", who may do nothing
+ *  (test_authz_checker() of main.c)
  ***************************************************************************/
 PRIVATE json_t *viewer_kw(hgobj client)
 {
@@ -2432,7 +2093,7 @@ PRIVATE int check_sent_to(
  *      the agent_id as the client gave it (a hostname or a uuid), and the
  *      node uuid and the host of the session it went to, the ones that
  *      `cc_answered_by` gives in its answers. For command-agent,
- *      stats-agent, info-machine and watch-scenario. A dispatch that
+ *      stats-agent and info-machine. A dispatch that
  *      sends nothing has no data. A client learns from it which node a
  *      name reaches: up to 7.32.13 gui_agent learned it from the lines of
  *      list-agents, where a node writes its own role, and a node that
@@ -2467,16 +2128,10 @@ PRIVATE int test_sent_to(hgobj gobj, hgobj client)
     ret += check_sent_to(gobj, gobj_command(priv->cc, "info-machine", kw, client),
         AGENT_HOST, uuid_a, AGENT_HOST, "info-machine says the node it went to");
 
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    ret += check_sent_to(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        AGENT_HOST, uuid_a, AGENT_HOST, "watch-scenario says the node it went to");
-
     json_t *sent = take_received(priv->agent_wire);
-    if(json_array_size(sent) != 5) {
+    if(json_array_size(sent) != 4) {
         char detail[64];
-        snprintf(detail, sizeof(detail), "%d requests, expected 5", (int)json_array_size(sent));
+        snprintf(detail, sizeof(detail), "%d requests, expected 4", (int)json_array_size(sent));
         ret += fail(gobj, "each dispatch reached the agent", detail);
     }
     JSON_DECREF(sent)
@@ -2496,205 +2151,6 @@ PRIVATE int test_sent_to(hgobj gobj, hgobj client)
     JSON_DECREF(response)
 
     count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    return ret;
-}
-
-/*  The line the agent got, compared; the request is taken  */
-PRIVATE int check_agent_line(hgobj gobj, const char *expected, const char *what)
-{
-    json_t *forwarded = agent_request(gobj, what);
-    if(!forwarded) {
-        return -1;
-    }
-    int ret = 0;
-    const char *line = kw_get_str(gobj, forwarded, "__command__", "", 0);
-    if(strcmp(line, expected)!=0) {
-        ret = fail(gobj, what, line);
-    }
-    const char *own[] = {"scenario_id", "node", "keys", "period", "stop", 0};
-    for(int i=0; own[i]; i++) {
-        if(json_object_get(forwarded, own[i])) {
-            ret += fail(gobj, "a parameter of watch-scenario reaches the agent", own[i]);
-        }
-    }
-    JSON_DECREF(forwarded)
-    return ret;
-}
-
-/***************************************************************************
- *  14. A user who may read ONE scenario: the list has that one only, the
- *      others are refused by id, `command-agent` is refused, and
- *      `watch-scenario` builds the watch of its yunos on a node -- the
- *      line the agent gets is the control center's, not the client's;
- *      `my-permissions` says what the user may do
- ***************************************************************************/
-PRIVATE int test_scoped_viewer(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *response = gobj_command(priv->cc, "scenarios", viewer_kw(client), client);
-    json_t *data = kw_get_list(gobj, response, "data", 0, 0);
-    if(kw_get_int(gobj, response, "result", -99, KW_WILD_NUMBER) != 0 ||
-            json_array_size(data) != 1 ||
-            strcmp(kw_get_str(gobj, json_array_get(data, 0), "id", "", 0), "scn")!=0) {
-        char *s = json_dumps(data, JSON_COMPACT);
-        ret += fail(gobj, "the viewer's list holds 'scn' only", s? s : "");
-        if(s) {
-            gbmem_free(s);
-        }
-    }
-    JSON_DECREF(response)
-
-    json_t *kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("string-form-scenario-0001"));
-    ret += check_response(gobj, gobj_command(priv->cc, "scenarios", kw, client),
-        -1, "no permission to 'read-scenarios'", "another scenario is refused by id");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    ret += check_response(gobj, gobj_command(priv->cc, "scenario-runs", kw, client),
-        0, 0, "the viewer reads the runs of 'scn'");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
-    json_object_set_new(kw, "cmd2agent", json_string("watch-yuno-stats ids=1234"));
-    ret += check_response(gobj, gobj_command(priv->cc, "command-agent", kw, client),
-        -1, "No permission to 'command-agent'", "the viewer may not command an agent");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario", scenario_with_step("scn", "resume-load rate=10"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "no permission to 'write-scenarios'", "the viewer may not save 'scn'");
-
-    /*
-     *  Who may write "scn" only cannot save another scenario by naming
-     *  "scn" beside it: the permission is asked of the id saved, never of
-     *  the client's kw
-     */
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "scenario", scenario_with_step("not-scn", "resume-load rate=10"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "no permission to 'write-scenarios'", "a scenario_id beside another scenario is no permission");
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario", scenario_with_step("wr", "resume-load rate=10"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: wr", "the writer of 'wr' saves it");
-    /*  "scn" runs (case 4 started it): writing it would be running it  */
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario", scenario_with_step("scn", "resume-load rate=10"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "scn' runs: saving it needs 'run-scenarios' too", "the writer may not save a running scn");
-
-    /*  Nor read another by naming "scn" in the kw of the whole list  */
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string(""));
-    json_object_set_new(kw, "other", json_string("scn"));
-    response = gobj_command(priv->cc, "scenarios", kw, client);
-    if(json_array_size(kw_get_list(gobj, response, "data", 0, 0)) != 1) {
-        ret += fail(gobj, "the viewer's list, asked with keys of its own, holds 'scn' only", "");
-    }
-    JSON_DECREF(response)
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    json_object_set_new(kw, "period", json_integer(1000));
-    json_object_set_new(kw, "__relays__", json_pack("[s]", EV_YUNO_STATS));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        0, "Command sent to 1 nodes", "the viewer watches 'scn'");
-    ret += check_agent_line(gobj, "watch-yuno-stats ids=1234 period=1000",
-        "watch-scenario builds the watch of the node's yunos");
-
-    /*
-     *  A yuno whose queue is another service's (a gate's __output_side__)
-     *  is watched on that service too; a queue_service that is no name is
-     *  refused
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_pack("{s:s, s:s, s:[{s:s, s:s}]}",
-        "id", "qs", "node", AGENT_HOST, "yunos", "id", "1234", "queue_service", "a b"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "queue_service: letters", "a queue_service that is no name is refused");
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_pack("{s:s, s:s, s:[{s:s, s:s}]}",
-        "id", "qs", "node", AGENT_HOST, "yunos", "id", "1234", "queue_service", "__output_side__"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: qs", "a scenario with a queue_service");
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("qs"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        0, 0, "watch-scenario of qs");
-    ret += check_agent_line(gobj, "watch-yuno-stats ids=1234,1234:__output_side__ period=2000",
-        "watch-scenario watches the queue_service too");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    json_object_set_new(kw, "keys", json_string("1234"));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        0, 0, "the viewer watches some keys of 'scn'");
-    ret += check_agent_line(gobj, "watch-yuno-stats ids=1234 period=2000",
-        "watch-scenario keys= keeps the keys asked");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    json_object_set_new(kw, "keys", json_string("12,123,12345"));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        -1, "has no yuno to watch on node", "keys of no yuno of the node");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string("another-node"));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        -1, "has no yuno to watch on node", "a node of no yuno of the scenario");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    json_object_set_new(kw, "stop", json_true());
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        0, 0, "the viewer stops its watch");
-    ret += check_agent_line(gobj, "watch-yuno-stats stop=1", "watch-scenario stop=1");
-
-    kw = viewer_kw(client);
-    json_object_set_new(kw, "scenario_id", json_string("string-form-scenario-0001"));
-    json_object_set_new(kw, "node", json_string(AGENT_HOST));
-    ret += check_response(gobj, gobj_command(priv->cc, "watch-scenario", kw, client),
-        -1, "no permission to 'read-scenarios'", "the viewer may not watch another scenario");
-
-    response = gobj_command(priv->cc, "my-permissions", viewer_kw(client), client);
-    json_t *expected = json_pack("{s:b, s:b, s:b, s:b, s:b, s:b, s:[s], s:b, s:b, s:b}",
-        "list-agents", 0, "command-agent", 0, "drop-agent", 0, "logout-user", 0,
-        "write-tty", 0, "manage-nodes", 0, "read-scenarios", "scn", "write-scenarios", 0,
-        "run-scenarios", 0, "scenario-any-agent-url", 0
-    );
-    data = kw_get_dict(gobj, response, "data", 0, 0);
-    if(!data || !json_equal(data, expected)) {
-        char *s = data? json_dumps(data, JSON_COMPACT) : 0;
-        ret += fail(gobj, "my-permissions of the viewer", s? s : "no data");
-        if(s) {
-            gbmem_free(s);
-        }
-    }
-    JSON_DECREF(expected)
-    JSON_DECREF(response)
-
-    response = gobj_command(priv->cc, "my-permissions", client_kw(gobj_name(client)), client);
-    data = kw_get_dict(gobj, response, "data", 0, 0);
-    const char *key; json_t *v;
-    json_object_foreach(data, key, v) {
-        if(!json_is_true(v)) {
-            ret += fail(gobj, "my-permissions of a user who may do everything", key);
-        }
-    }
-    JSON_DECREF(response)
     return ret;
 }
 
@@ -2757,233 +2213,6 @@ PRIVATE int test_permissions_changed(hgobj gobj)
     }
     gobj_unsubscribe_event(priv->cc, EV_PERMISSIONS_CHANGED, 0, gobj);
     return ret;
-}
-
-/***************************************************************************
- *  16. A scenario's max_run: its start schedules its stop, which the
- *      control center runs itself when it is due. A: the scenario "mr"
- *      (max_run 1 s) is saved and started; its stop is due ~1 s after,
- *      `scenarios` says when (`stop_at`); a max_run out of 0..a week is
- *      refused, and while it runs a user who may write it but not run it
- *      cannot save it. B (the next phase, past it): the control center sent the
- *      stop step by itself, answered here as the agent does; the run is
- *      written as the control center's with the reason, and the stop is
- *      no longer scheduled. Every run that ends is told
- *      (EV_SCENARIO_RUN_ENDED).
- ***************************************************************************/
-PRIVATE json_t *max_run_scenario(json_int_t max_run)
-{
-    return json_pack("{s:s, s:s, s:I, s:[{s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", "mr",
-        "node", AGENT_HOST,
-        "max_run", max_run,
-        "yunos", "id", "1234",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load"
-    );
-}
-
-PRIVATE json_int_t stop_at_of(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mr"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
-    json_int_t stop_at = kw_get_int(gobj,
-        json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0), "stop_at", 0, KW_WILD_NUMBER);
-    JSON_DECREF(response)
-    return stop_at;
-}
-
-/*  The `state` that `scenarios` answers for a scenario: what its last run
- *  that changed its state left it in  */
-PRIVATE int check_state(hgobj gobj, hgobj client, const char *scenario_id, const char *expected,
-    const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(scenario_id));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
-    const char *state = kw_get_str(gobj,
-        json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0), "state", "", 0);
-    int ret = 0;
-    if(strcmp(state, expected)!=0) {
-        ret = fail(gobj, what, state);
-    }
-    JSON_DECREF(response)
-    return ret;
-}
-
-PRIVATE int test_max_run_start(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    gobj_subscribe_event(priv->cc, EV_SCENARIO_RUN_ENDED, 0, gobj);
-    priv->runs_ended = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", max_run_scenario(-1));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "max_run: seconds", "a negative max_run is refused");
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", max_run_scenario(1));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mr", "a scenario with a max_run");
-    if(stop_at_of(gobj, client) != 0) {
-        ret += fail(gobj, "a scenario not started has a stop scheduled", "");
-    }
-    ret += check_state(gobj, client, "mr", "stopped", "a scenario never started is stopped");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mr"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the start step of mr goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    /*
-     *  It runs, and its max_run will stop it: who may write it but not run
-     *  it cannot save it now -- the control center would run the stop steps
-     *  that save writes
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario", max_run_scenario(1));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "saving it needs 'run-scenarios' too", "a writer who may not run cannot save a running mr");
-
-    /*
-     *  Nor delete it: its delete would take its stop steps, and the stop
-     *  its max_run schedules
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario_id", json_string("mr"));
-    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
-        -1, "deleting it needs 'run-scenarios' too", "a writer who may not run cannot delete a running mr");
-
-    /*
-     *  Nor the scenario "scn", which runs with no max_run (case 4 started
-     *  it): a max_run saved now would schedule the stop steps saved now
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_t *scn = scenario_with_step("scn", "resume-load rate=10");
-    json_object_set_new(scn, "max_run", json_integer(1));
-    json_object_set_new(kw, "scenario", scn);
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "saving it needs 'run-scenarios' too", "a writer cannot give a running scn a max_run");
-
-    priv->max_run_started = (json_int_t)time_in_seconds();
-    json_int_t stop_at = stop_at_of(gobj, client);
-    if(stop_at < priv->max_run_started || stop_at > priv->max_run_started + 1) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%lld, started %lld", (long long)stop_at,
-            (long long)priv->max_run_started);
-        ret += fail(gobj, "a start schedules its stop at the end of the start + max_run", detail);
-    }
-    if(priv->runs_ended != 1) {
-        ret += fail(gobj, "the start that ended is told (EV_SCENARIO_RUN_ENDED)", "");
-    }
-    ret += check_state(gobj, client, "mr", "running", "a scenario started is running");
-    return ret;
-}
-
-PRIVATE int test_max_run_stopped(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the stop of mr by itself");
-    if(!step) {
-        return -1;
-    }
-    if(!strstr(kw_get_str(gobj, step, "__command__", "", 0), "pause-load")) {
-        ret += fail(gobj, "the stop step of mr", kw_get_str(gobj, step, "__command__", "", 0));
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mr"));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, priv->client1);
-    json_t *newest = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    if(strcmp(kw_get_str(gobj, newest, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, newest, "result", -1, KW_WILD_NUMBER) != 0 ||
-            !strstr(kw_get_str(gobj, newest, "comment", "", 0), "max_run of 1 s reached (started by alice)") ||
-            strcmp(kw_get_str(gobj, newest, "username", "", 0), gobj_yuno_role_plus_name())!=0) {
-        ret += fail(gobj, "the stop of the max_run is a run of the control center, with its reason",
-            kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(response)
-    if(stop_at_of(gobj, priv->client1) != 0) {
-        ret += fail(gobj, "a stopped scenario has no stop scheduled", "");
-    }
-    ret += check_state(gobj, priv->client1, "mr", "stopped", "the stop of its max_run leaves it stopped");
-    if(priv->runs_ended != 2) {
-        ret += fail(gobj, "the stop that ended is told (EV_SCENARIO_RUN_ENDED)", "");
-    }
-    gobj_unsubscribe_event(priv->cc, EV_SCENARIO_RUN_ENDED, 0, gobj);
-    return ret;
-}
-
-/***************************************************************************
- *  19. The stop of a max_run whose node is not connected. The scenario
- *      "mrx" (max_run 1 s) starts a yuno on AGENT_HOST and stops one on
- *      GHOST_HOST, whose agent is not connected. A (phase 3): started.
- *      B (phase 4, past the stop): the control center ran the stop, which
- *      did nothing (one run, failed, and a warning), and the stop waits for
- *      a node of it (`stop_waits_node` in `scenarios`), not for a minute:
- *      up to 7.29.1 it was tried every minute, a run written each time, for
- *      as long as the node was down. Saved again as it is, it still waits
- *      (in 7.29.2 the save dropped the wait: due at once, one more failed
- *      run). The agent of GHOST_HOST connects.
- *      C (phase 5): the stop went to it at once; answered, the run is the
- *      second stop, done, and nothing is scheduled any more.
- ***************************************************************************/
-PRIVATE int ghost_connects(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    priv->ghost_channel = create_peer("agent-2", priv->input_side);
-    priv->ghost_wire = create_peer("agent-2-wire", priv->ghost_channel);
-
-    json_t *kw_srv = json_pack("{s:s, s:s, s:s, s:{s:s, s:{s:[{s:s}]}}}",
-        "client_yuno_role", "yuneta_agent",
-        "client_yuno_name", GHOST_HOST,
-        "client_yuno_service", "agent",
-        "identity_card",
-            "id", "uuid-" GHOST_HOST,
-            "__md_iev__",
-                "ievent_gate_stack",
-                    "host", GHOST_HOST
-    );
-    json_t *identity_card = json_incref(json_object_get(kw_srv, "identity_card"));
-    hgobj srv = gobj_create("agent-2", C_IEVENT_SRV, kw_srv, priv->ghost_channel);
-    if(!srv) {
-        JSON_DECREF(identity_card)
-        return fail(gobj, "ghost_connects", "cannot create the C_IEVENT_SRV");
-    }
-    gobj_set_bottom_gobj(srv, priv->ghost_wire);
-    gobj_start(srv);
-    gobj_change_state(srv, ST_SESSION);
-
-    gobj_send_event(priv->cc, EV_ON_OPEN,
-        json_pack("{s:{s:I}, s:o}",
-            "__temp__", "channel_gobj", (json_int_t)(uintptr_t)priv->ghost_channel,
-            "identity_card", identity_card
-        ),
-        priv->input_side
-    );
-    return 0;
 }
 
 /***************************************************************************
@@ -3546,7 +2775,7 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
         json_t *response = gobj_command(priv->cc, "list-nodes", client_kw(gobj_name(client)), client);
         json_t *schema = kw_get_list(gobj, response, "schema", 0, 0);
         json_t *col0 = json_array_get(schema, 0);
-        if(json_array_size(schema) != 11 ||
+        if(json_array_size(schema) != 9 ||
                 strcmp(kw_get_str(gobj, col0, "id", "", 0), "id")!=0 ||
                 kw_get_int(gobj, col0, "fillspace", 0, 0) < 38) {
             ret += fail(gobj, "list-nodes answers with the schema of its table view", "");
@@ -3711,8 +2940,7 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
     /*
      *  A node that knocks, gets another address (DHCP) and knocks again with
      *  the same key: accept-node takes the hostname and the address of its
-     *  last knock. Up to 7.32.13 it took those of the first one, and an
-     *  agent_url to the old address passed the rule
+     *  last knock. Up to 7.32.13 it took those of the first one
      */
 #define KEY_MV  "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a"
 #define KEY_MV_START "9a9a9a9a9a9a9a9a"
@@ -3733,9 +2961,7 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
     json_object_set_new(kw, "presented", json_string(KEY_MV_START));
     ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
         0, "node 'uuid-moved' accepted", "accept-node presented=<start> of a node that moved");
-    ret += check_node_field(gobj, client, "uuid-moved", "accepted_address", "10.0.0.9",
-        "accept-node takes the address of the last knock with the same key");
-    ret += check_node_field(gobj, client, "uuid-moved", "accepted_hostname", "movedhost-b",
+    ret += check_node_field(gobj, client, "uuid-moved", "hostname", "movedhost-b",
         "accept-node takes the hostname of the last knock with the same key");
 
     gobj_write_integer_attr(priv->cc, "max_knocking_nodes", 2);
@@ -4020,10 +3246,6 @@ PRIVATE int test_node_enrollment(hgobj gobj, hgobj client)
         "the enrollment pins the key presented");
     ret += check_node_field(gobj, client, "uuid-en1", "decided_by", "enrollment:alice",
         "a node accepted by the enrollment is decided by who opened it");
-    ret += check_node_field(gobj, client, "uuid-en1", "accepted_hostname", "enrolled",
-        "the enrollment keeps the hostname of a node that knocked with the same key");
-    ret += check_node_field(gobj, client, "uuid-en1", "accepted_address", "10.0.0.1",
-        "the enrollment keeps the address of a node that knocked with the same key");
     const char *ip_before = peer_ip;
     peer_ip = "10.0.0.82";
     BOOL en2_in = logs_in_by_key(gobj, "en-2", "uuid-en2", KEY_EN2);
@@ -4031,10 +3253,6 @@ PRIVATE int test_node_enrollment(hgobj gobj, hgobj client)
     if(!en2_in) {
         ret += fail(gobj, "the enrollment accepts a node never seen", "");
     }
-    ret += check_node_field(gobj, client, "uuid-en2", "accepted_hostname", "enrolled",
-        "the enrollment keeps the hostname of a node never seen, from its session");
-    ret += check_node_field(gobj, client, "uuid-en2", "accepted_address", "10.0.0.82",
-        "the enrollment keeps the address of a node never seen, from its session");
     {
         json_t *en2 = node_record(gobj, client, "uuid-en2");
         if(!en2 || kw_get_int(gobj, en2, "first_seen", 0, KW_WILD_NUMBER) <= 0) {
@@ -4359,341 +3577,6 @@ PRIVATE int accept_node_with(hgobj gobj, hgobj client, const char *uuid, const c
     json_object_set_new(kw, "spki_sha256", json_string(spki));
     return check_response(gobj, gobj_command(priv->cc, "accept-node", kw, client),
         expected_result, comment_part, what);
-}
-
-/***************************************************************************
- *  58. The agent_url of a scenario is where the web console connects
- *      DIRECTLY, with the access token of the operator who opens the
- *      scenario. So save-scenario takes only the host of a node accepted
- *      here -- its hostname (any case) or the address the control center
- *      sees it connect from, not a loopback one -- unless the user has
- *      `scenario-any-agent-url`. Accepted: "uuid-url4" (Url-Node-4, from
- *      10.0.0.58), "uuid-url6" (url-node-6, from [2001:db8::58]) and
- *      "uuid-urll" (url-node-loop, from 127.0.0.1), four nodes whose
- *      hostname is the loopback, from 10.0.0.61-64: "localhost",
- *      "app.localhost", "ip6-loopback" and "127.0.0.2", and five whose
- *      hostname a browser reads as an address of its own machine, from
- *      10.0.0.65-69: "127.1", "2130706433", "0x7f.0.0.1", "0177.0.0.1"
- *      (each one 127.0.0.1) and "0.0.0.0", and two whose hostname has a
- *      punycode label, from 10.0.0.71-72: "xn--localhost-" (localhost,
- *      decoded) and "app.XN--nxasmq6b". Pending:
- *      "uuid-urlp" (url-node-pending). "writer" (who may write "url" and
- *      has not the permission) saves "url":
- *        - with the hostname of an accepted node in another case, a port
- *          and a path; with its IPv4 address; with its IPv6 address
- *          written in another way; with the hostname of the loopback
- *          node; without agent_url (a node): saved;
- *        - with another host, the hostname of a pending node, an accepted
- *          hostname before an `@` (with and without a port), after a `\`,
- *          as a subdomain, split by a tab, a loopback address, another
- *          scheme, and each hostname of the loopback nodes and of the
- *          address nodes (localhost also in another case), and of the
- *          punycode nodes (also in another case): refused, -1 naming the host and the
- *          permission, and a WARNING. In a browser the loopback is the
- *          machine of the operator, whatever name a node gives;
- *      "alice" (who may do everything) saves another host. Up to 7.32.13
- *      any url was saved, and the token of whoever opened the scenario
- *      went to that host.
- ***************************************************************************/
-#define KEY_URL4    "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4"
-#define KEY_URL6    "e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6"
-#define KEY_URLL    "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"
-#define KEY_URLP    "e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8"
-#define KEY_URLH1   "e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9"
-#define KEY_URLH2   "eaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaeaea"
-#define KEY_URLH3   "ebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebeb"
-#define KEY_URLH4   "ecececececececececececececececececececececececececececececececec"
-#define KEY_URLN1   "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
-#define KEY_URLN2   "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
-#define KEY_URLN3   "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3"
-#define KEY_URLN4   "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4"
-#define KEY_URLN5   "f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5"
-#define KEY_URLX1   "f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7"
-#define KEY_URLX2   "f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8"
-
-/*  A node whose agent opened a session from `ip`, with `spki`: accepted or pending  */
-PRIVATE int url_node(hgobj gobj, hgobj client, const char *name, const char *uuid,
-    const char *host, const char *ip, const char *spki, BOOL accept)
-{
-    const char *ip_before = peer_ip;
-    peer_ip = ip;
-    hgobj ch = open_keyed_session(gobj, name, uuid, host, spki);
-    peer_ip = ip_before;
-    if(!ch) {
-        return -1;  // Error already logged
-    }
-    close_session(ch);
-    if(!accept) {
-        return 0;
-    }
-    return accept_node_with(gobj, client, uuid, spki, 0, "accepted", "accept-node of a url node");
-}
-
-/*  save-scenario of "url" by `username`, with `agent_url` (NULL: none, a node)  */
-PRIVATE int save_url_scenario(hgobj gobj, hgobj client, const char *username,
-    const char *agent_url, int expected_result, const char *comment_part, const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *scenario = json_pack("{s:s, s:[{s:s}]}", "id", "url", "yunos", "id", "1234");
-    if(agent_url) {
-        json_object_set_new(scenario, "agent_url", json_string(agent_url));
-    } else {
-        json_object_set_new(scenario, "node", json_string(AGENT_HOST));
-    }
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string(username));
-    json_object_set_new(kw, "scenario", scenario);
-    return check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        expected_result, comment_part, what);
-}
-
-PRIVATE int test_agent_url_of_a_node(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    BOOL enforce = gobj_read_bool_attr(priv->cc, "enforce_node_keys");
-    gobj_write_bool_attr(priv->cc, "enforce_node_keys", FALSE);
-    ret += url_node(gobj, client, "url-4", "uuid-url4", "Url-Node-4", "10.0.0.58", KEY_URL4, TRUE);
-    ret += url_node(gobj, client, "url-6", "uuid-url6", "url-node-6", "[2001:db8::58]", KEY_URL6, TRUE);
-    ret += url_node(gobj, client, "url-l", "uuid-urll", "url-node-loop", "127.0.0.1", KEY_URLL, TRUE);
-    ret += url_node(gobj, client, "url-p", "uuid-urlp", "url-node-pending", "10.0.0.59", KEY_URLP, FALSE);
-    ret += url_node(gobj, client, "url-h1", "uuid-urlh1", "localhost", "10.0.0.61", KEY_URLH1, TRUE);
-    ret += url_node(gobj, client, "url-h2", "uuid-urlh2", "app.localhost", "10.0.0.62", KEY_URLH2, TRUE);
-    ret += url_node(gobj, client, "url-h3", "uuid-urlh3", "ip6-loopback", "10.0.0.63", KEY_URLH3, TRUE);
-    ret += url_node(gobj, client, "url-h4", "uuid-urlh4", "127.0.0.2", "10.0.0.64", KEY_URLH4, TRUE);
-    ret += url_node(gobj, client, "url-n1", "uuid-urln1", "127.1", "10.0.0.65", KEY_URLN1, TRUE);
-    ret += url_node(gobj, client, "url-n2", "uuid-urln2", "2130706433", "10.0.0.66", KEY_URLN2, TRUE);
-    ret += url_node(gobj, client, "url-n3", "uuid-urln3", "0x7f.0.0.1", "10.0.0.67", KEY_URLN3, TRUE);
-    ret += url_node(gobj, client, "url-n4", "uuid-urln4", "0177.0.0.1", "10.0.0.68", KEY_URLN4, TRUE);
-    ret += url_node(gobj, client, "url-n5", "uuid-urln5", "0.0.0.0", "10.0.0.69", KEY_URLN5, TRUE);
-    ret += url_node(gobj, client, "url-x1", "uuid-urlx1", "xn--localhost-", "10.0.0.71", KEY_URLX1, TRUE);
-    ret += url_node(gobj, client, "url-x2", "uuid-urlx2", "app.XN--nxasmq6b", "10.0.0.72", KEY_URLX2, TRUE);
-    gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
-
-    struct {
-        const char *agent_url;
-        const char *what;
-    } taken[] = {
-        {"wss://URL-NODE-4:1993/agent",     "the hostname of an accepted node, in another case"},
-        {"ws://10.0.0.58:1993",             "the IPv4 address of an accepted node"},
-        {"wss://[2001:DB8:0:0::58]:1993/",  "the IPv6 address of an accepted node, written in another way"},
-        {"wss://url-node-loop",             "the hostname of an accepted node seen at a loopback address"},
-        {NULL,                              "no agent_url: a node"},
-    };
-    for(size_t i=0; i<ARRAY_SIZE(taken); i++) {
-        ret += save_url_scenario(gobj, client, "writer", taken[i].agent_url,
-            0, ": url", taken[i].what);
-    }
-
-    ret += save_url_scenario(gobj, client, "writer", "wss://evil.example.com:1993/",
-        -1, ": scenario 'url': agent_url host 'evil.example.com' is no node accepted here "
-        "(its hostname or its address): saving it needs 'scenario-any-agent-url'",
-        "another host is refused, naming the host and the permission");
-    struct {
-        const char *agent_url;
-        const char *what;
-    } refused[] = {
-        {"wss://url-node-pending:1993/",            "the hostname of a pending node"},
-        {"wss://url-node-6@evil.example.com/",      "an accepted hostname before an @"},
-        {"wss://url-node-6:1993@evil.example.com/", "an accepted hostname and a port before an @"},
-        {"wss://evil.example.com\\@url-node-6/",    "an accepted hostname after a backslash"},
-        {"wss://url-node-6.evil.example.com/",      "a subdomain of an accepted hostname"},
-        {"wss://url-node-6\t.evil.example.com/",    "an accepted hostname split by a tab"},
-        {"ws://127.0.0.1:1993",                     "a loopback address of an accepted node"},
-        {"wss://localhost:1993/",                   "the hostname of an accepted node, localhost"},
-        {"wss://LocalHost/",                        "the hostname localhost, in another case"},
-        {"wss://app.localhost:1993/",               "the hostname of an accepted node under localhost"},
-        {"wss://ip6-loopback:1993/",                "the hostname of an accepted node, ip6-loopback"},
-        {"ws://127.0.0.2:1993",                     "the hostname of an accepted node, a loopback address"},
-        {"wss://127.1/",                            "the hostname of an accepted node, 127.0.0.1 for a browser"},
-        {"wss://2130706433/",                       "the hostname of an accepted node, 127.0.0.1 as one number"},
-        {"wss://0x7f.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in hex"},
-        {"wss://0177.0.0.1/",                       "the hostname of an accepted node, 127.0.0.1 in octal"},
-        {"wss://0.0.0.0/",                          "the hostname of an accepted node, the unspecified address"},
-        {"wss://xn--localhost-:1993/",              "the hostname of an accepted node, a punycode label"},
-        {"wss://APP.xn--NXASMQ6B/",                 "the hostname of an accepted node, its punycode label in another case"},
-        {"https://url-node-6/",                     "another scheme"},
-    };
-    for(size_t i=0; i<ARRAY_SIZE(refused); i++) {
-        ret += save_url_scenario(gobj, client, "writer", refused[i].agent_url,
-            -1, "saving it needs 'scenario-any-agent-url'", refused[i].what);
-    }
-
-    ret += save_url_scenario(gobj, client, "alice", "wss://evil.example.com:1993/",
-        0, "scenario saved: url", "who has scenario-any-agent-url saves another host");
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("url"));
-    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
-        0, 0, "delete-scenario of url");
-    return ret;
-}
-
-/***************************************************************************
- *  60. The hostname and the address that agent_url takes are the ones
- *      accepted, not the ones the node gives now. accept-node keeps the
- *      hostname and the address of that moment in `accepted_hostname` and
- *      `accepted_address`, which no session of the node writes, and
- *      list-nodes shows them in its table. "uuid-urlf" is accepted as
- *      "url-node-a" from 10.0.0.70, and its agent, logged in by its key,
- *      then gives "url-node-evil" (its record's `hostname`) and connects
- *      from 203.0.113.66 (its `peername`): wss://url-node-evil and
- *      wss://203.0.113.66 are refused, wss://url-node-a and ws://10.0.0.70
- *      are saved. `accept-hostname` (permission manage-nodes) takes the
- *      hostname the node gives now (hostname=, any case) and the address
- *      it connects from now (address=, an IPv6 one with or without its
- *      brackets), which the operator writes again: refused to "writer",
- *      with neither, with a hostname or an address the node does not
- *      give, with an address that is none, and for a node that is not
- *      accepted. Each one taken is an INFO that names the one it replaces
- *      (`previous`, checked in main.c). Then wss://url-node-evil and
- *      wss://203.0.113.66 are saved, wss://url-node-a and ws://10.0.0.70
- *      refused. Up to 7.32.13 there was no agent_url rule; before this
- *      rule the name a node gave at each session was enough, and the
- *      address it connected from at its last session.
- ***************************************************************************/
-#define KEY_URLF    "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
-
-/*  accept-hostname by `username` (hostname= and address=, NULL: not given), its answer compared  */
-PRIVATE int accept_hostname(hgobj gobj, hgobj client, const char *username, const char *node_id,
-    const char *hostname, const char *address, int expected_result, const char *comment_part,
-    const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string(username));
-    json_object_set_new(kw, "node_id", json_string(node_id));
-    if(hostname) {
-        json_object_set_new(kw, "hostname", json_string(hostname));
-    }
-    if(address) {
-        json_object_set_new(kw, "address", json_string(address));
-    }
-    return check_response(gobj, gobj_command(priv->cc, "accept-hostname", kw, client),
-        expected_result, comment_part, what);
-}
-
-/*  The table of list-nodes has the column `id`  */
-PRIVATE int check_list_nodes_column(hgobj gobj, hgobj client, const char *id, const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *response = gobj_command(priv->cc, "list-nodes", client_kw(gobj_name(client)), client);
-    BOOL found = FALSE;
-    size_t idx; json_t *jn;
-    json_array_foreach(kw_get_list(gobj, response, "schema", 0, 0), idx, jn) {
-        if(strcmp(kw_get_str(gobj, jn, "id", "", 0), id)==0) {
-            found = TRUE;
-            break;
-        }
-    }
-    JSON_DECREF(response)
-    return found? 0 : fail(gobj, what, id);
-}
-
-PRIVATE int test_agent_url_accepted_hostname(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    BOOL enforce = gobj_read_bool_attr(priv->cc, "enforce_node_keys");
-    gobj_write_bool_attr(priv->cc, "enforce_node_keys", FALSE);
-    ret += url_node(gobj, client, "url-f", "uuid-urlf", "url-node-a", "10.0.0.70", KEY_URLF, TRUE);
-    gobj_write_bool_attr(priv->cc, "enforce_node_keys", enforce);
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
-        "accept-node keeps the hostname of that moment");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
-        "accept-node keeps the address of that moment, without the port");
-    ret += check_node_field(gobj, client, "uuid-url6", "accepted_address", "[2001:db8::58]",
-        "accept-node keeps an IPv6 address in brackets");
-    ret += check_list_nodes_column(gobj, client, "accepted_hostname",
-        "list-nodes shows the accepted hostname in its table");
-    ret += check_list_nodes_column(gobj, client, "accepted_address",
-        "list-nodes shows the accepted address in its table");
-
-    const char *ip_before = peer_ip;
-    peer_ip = "10.0.0.70";
-    hgobj ch = open_key_login(gobj, "url-f2", "uuid-urlf", "url-node-evil", KEY_URLF);
-    peer_ip = ip_before;
-    if(!ch) {
-        return -1;  // Error already logged
-    }
-    close_session(ch);
-    ret += check_node_field(gobj, client, "uuid-urlf", "hostname", "url-node-evil",
-        "a session by the key writes the hostname the node gives");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
-        "a session by the key does not write the accepted hostname");
-
-    peer_ip = "203.0.113.66";
-    ch = open_key_login(gobj, "url-f3", "uuid-urlf", "url-node-evil", KEY_URLF);
-    peer_ip = ip_before;
-    if(!ch) {
-        return -1;  // Error already logged
-    }
-    close_session(ch);
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
-        "a session by the key does not write the accepted address");
-
-    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
-        -1, "saving it needs 'scenario-any-agent-url'", "the hostname the node gives now");
-    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
-        0, ": url", "the hostname accepted");
-    ret += save_url_scenario(gobj, client, "writer", "wss://203.0.113.66:1993/",
-        -1, "saving it needs 'scenario-any-agent-url'", "the address the node connects from now");
-    ret += save_url_scenario(gobj, client, "writer", "ws://10.0.0.70:1993",
-        0, ": url", "the address accepted");
-
-    ret += accept_hostname(gobj, client, "writer", "uuid-urlf", "url-node-evil", NULL,
-        -1, "No permission to 'manage-nodes'", "accept-hostname needs manage-nodes");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, NULL,
-        -1, "what hostname or address?", "accept-hostname with neither hostname nor address");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "url-node-b", NULL,
-        -1, "its agent gives the hostname 'url-node-evil'", "accept-hostname of another hostname");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "10.0.0.70",
-        -1, "its agent connects from '203.0.113.66', not '10.0.0.70'",
-        "accept-hostname of another address");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "203.0.113.66:40001",
-        -1, "is no IPv4 or IPv6 address", "accept-hostname of an address with a port");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL", "10.0.0.70",
-        -1, "its agent connects from '203.0.113.66'",
-        "accept-hostname of the hostname given now and another address: nothing taken");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlp", "url-node-pending", NULL,
-        -1, "is not accepted", "accept-hostname of a node not accepted");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-a",
-        "a refused accept-hostname writes nothing");
-
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", "URL-NODE-EVIL", NULL,
-        0, "node 'uuid-urlf' accepted as 'url-node-evil'", "accept-hostname of the hostname given now");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_hostname", "url-node-evil",
-        "accept-hostname writes the hostname the node gives");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "10.0.0.70",
-        "accept-hostname of a hostname leaves the address");
-    ret += accept_hostname(gobj, client, "alice", "uuid-urlf", NULL, "203.0.113.66",
-        0, "node 'uuid-urlf' accepted at '203.0.113.66'", "accept-hostname of the address given now");
-    ret += check_node_field(gobj, client, "uuid-urlf", "accepted_address", "203.0.113.66",
-        "accept-hostname writes the address the node connects from");
-
-    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-evil:1993/",
-        0, ": url", "the hostname accepted by accept-hostname");
-    ret += save_url_scenario(gobj, client, "writer", "wss://url-node-a:1993/",
-        -1, "saving it needs 'scenario-any-agent-url'", "the hostname accepted before");
-    ret += save_url_scenario(gobj, client, "writer", "wss://203.0.113.66:1993/",
-        0, ": url", "the address accepted by accept-hostname");
-    ret += save_url_scenario(gobj, client, "writer", "ws://10.0.0.70:1993",
-        -1, "saving it needs 'scenario-any-agent-url'", "the address accepted before");
-
-    ret += accept_hostname(gobj, client, "alice", "uuid-url6", "url-node-6", "2001:DB8:0::58",
-        0, "node 'uuid-url6' accepted as 'url-node-6' at '[2001:db8::58]'",
-        "accept-hostname of both, an IPv6 address without brackets in another way");
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("url"));
-    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
-        0, 0, "delete-scenario of url");
-    return ret;
 }
 
 /***************************************************************************
@@ -5914,208 +4797,6 @@ PRIVATE int test_list_agents_filtered(hgobj gobj, hgobj client)
     return ret;
 }
 
-/***************************************************************************
- *  35. A scenario over a name that more than one node gives. The scenario
- *      "amb" has a yuno on AGENT_HOST and one on `host-amb`, which two
- *      nodes without a key give:
- *      - its start is refused, saying so ("more than one node"), and
- *        nothing reaches any agent;
- *      - its stop stops what it reaches (the agent of AGENT_HOST) and names
- *        the rest: the run fails with "node 'host-amb' is the hostname of
- *        more than one node", and neither node of `host-amb` gets a step.
- *      In 7.30.15 the start ran its first step, and said "a node of the run
- *      is not connected" at the second; the stop said "not connected".
- ***************************************************************************/
-PRIVATE json_t *amb_scenario(void)
-{
-    return json_pack(
-        "{s:s, s:s, s:[{s:s}, {s:s, s:s}], s:{s:[{s:s, s:s}, {s:s, s:s}], s:[{s:s, s:s}, {s:s, s:s}]}}",
-        "id", "amb",
-        "node", AGENT_HOST,
-        "yunos", "id", "1234", "id", "5678", "node", "host-amb",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load", "yuno", "5678", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load", "yuno", "5678", "command", "pause-load"
-    );
-}
-
-PRIVATE int test_scenario_ambiguous_name(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", amb_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: amb", "a scenario with a yuno on a name two nodes give");
-
-    hgobj s1 = open_keyed_session(gobj, "amb-1", "uuid-amb1", "host-amb", NULL);
-    hgobj s2 = open_keyed_session(gobj, "amb-2", "uuid-amb2", "host-amb", NULL);
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("amb"));
-    json_object_set_new(kw, "action", json_string("start"));
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", kw, client),
-        -1, "'host-amb' is the hostname of more than one node", "the start of a scenario on a name two nodes give");
-    json_t *received = take_received(priv->agent_wire);
-    if(json_array_size(received) != 0) {
-        ret += fail(gobj, "a start refused for a name two nodes give sends a step", "");
-    }
-    JSON_DECREF(received)
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("amb"));
-    json_object_set_new(kw, "action", json_string("stop"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the stop of amb reaches the agent of " AGENT_HOST);
-    if(step) {
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-        JSON_DECREF(step)
-    }
-    if(count_received(client, EV_MT_COMMAND_ANSWER,
-            "node 'host-amb' is the hostname of more than one node") != 1) {
-        ret += fail(gobj, "the stop of amb names the step of a name two nodes give", "");
-    }
-    if(frames_differ(frames_to(s1), frames_to(s2), 0, 0)) {
-        ret += fail(gobj, "a step on a name two nodes give reaches one of them", "");
-    }
-    close_session(s1);
-    close_session(s2);
-    return ret;
-}
-
-/***************************************************************************
- *  36. The stop of a max_run whose name more than one node gives. The
- *      scenario "mra" (max_run 1 s) starts and stops a yuno on `host-mra`.
- *      A (phase 2): it starts on the one node that gives `host-mra`, and a
- *      second node gives it then. B (phase 3, past the stop): the control
- *      center ran the stop, which did nothing, its step naming the name of
- *      more than one node; the stop is tried again in a minute (the warning
- *      "... tried again in a minute", a `stop_at` a minute away), and does
- *      not wait for a node to connect: they are connected, and waiting
- *      would never end. The second node goes, and a stop by the user stops
- *      it. In 7.30.15 the stop waited for a node to connect
- *      (`stop_waits_node`), and nothing ever woke it up.
- ***************************************************************************/
-PRIVATE json_t *mra_scenario(void)
-{
-    return json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", "mra",
-        "node", "host-mra",
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load"
-    );
-}
-
-/*  The node of `channel` answers the last request it got: `result`  */
-PRIVATE int session_answers(hgobj gobj, hgobj channel, int result, const char *comment, const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *received = take_received(wire_of(channel));
-    size_t n = json_array_size(received);
-    json_t *step = n? json_incref(json_object_get(json_array_get(received, n-1), "kw")) : NULL;
-    JSON_DECREF(received)
-    if(!step) {
-        return fail(gobj, what, "the node got no request");
-    }
-    json_t *kw = msg_iev_build_response(gobj, result, json_string(comment), 0, 0, json_deep_copy(step));
-    kw_set_subdict_value(gobj, kw, "__temp__", "channel_gobj",
-        json_integer((json_int_t)(uintptr_t)channel));
-    gobj_send_event(priv->cc, EV_MT_COMMAND_ANSWER, kw, priv->input_side);
-    JSON_DECREF(step)
-    return 0;
-}
-
-PRIVATE int test_max_run_ambiguous_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mra_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mra", "a scenario on a name that two nodes give later");
-
-    priv->mra_1 = open_keyed_session(gobj, "mra-1", "uuid-mra1", "host-mra", NULL);
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mra"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    ret += session_answers(gobj, priv->mra_1, 0, "generating", "the start of mra reaches its node");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    priv->mra_2 = open_keyed_session(gobj, "mra-2", "uuid-mra2", "host-mra", NULL);
-    return ret;
-}
-
-PRIVATE int test_max_run_ambiguous_retried(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mra"));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, client);
-    json_t *newest = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    json_t *step = json_array_get(kw_get_list(gobj, newest, "steps", 0, 0), 0);
-    if(strcmp(kw_get_str(gobj, newest, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, newest, "result", 0, KW_WILD_NUMBER) >= 0 ||
-            !strstr(kw_get_str(gobj, step, "comment", "", 0), "more than one node")) {
-        ret += fail(gobj, "the stop of mra ran, and named the name of more than one node",
-            kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(response)
-
-    json_int_t now = (json_int_t)time_in_seconds();
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mra"));
-    response = gobj_command(priv->cc, "scenarios", kw, client);
-    json_t *mra = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    json_int_t stop_at = kw_get_int(gobj, mra, "stop_at", 0, KW_WILD_NUMBER);
-    if(json_object_get(mra, "stop_waits_node")) {
-        ret += fail(gobj, "the stop of a max_run on a name of two nodes waits for a node", "");
-    }
-    if(stop_at < now + 55 || stop_at > now + 60) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%lld, now %lld", (long long)stop_at, (long long)now);
-        ret += fail(gobj, "the stop of a max_run on a name of two nodes is tried again in a minute", detail);
-    }
-    JSON_DECREF(response)
-    if(frames_differ(frames_to(priv->mra_1), frames_to(priv->mra_2), 0, 0)) {
-        ret += fail(gobj, "the stop on a name two nodes give reaches one of them", "");
-    }
-
-    close_session(priv->mra_2);
-    priv->mra_2 = 0;
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mra"));
-    json_object_set_new(kw, "action", json_string("stop"));
-    response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    ret += session_answers(gobj, priv->mra_1, 0, "paused", "the stop of mra by the user reaches its node");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mra"));
-    response = gobj_command(priv->cc, "scenarios", kw, client);
-    mra = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    if(json_object_get(mra, "stop_at") || json_object_get(mra, "stop_waits_node")) {
-        ret += fail(gobj, "a stopped mra has no stop scheduled", "");
-    }
-    JSON_DECREF(response)
-    close_session(priv->mra_1);
-    priv->mra_1 = 0;
-    return ret;
-}
-
 PRIVATE int test_twin_agents(hgobj gobj)
 {
     hgobj again = open_agent_session(gobj, "agent-again", "uuid-" AGENT_HOST, AGENT_HOST);
@@ -6129,394 +4810,6 @@ PRIVATE int test_twin_agents(hgobj gobj)
     gobj_destroy(again);
     agent_opens(gobj);  // its link back: the record names AGENT_HOST again, not the copy's
     return 0;
-}
-
-/*  The runs of "mrx" that are a stop, and the newest of them (yours)  */
-PRIVATE int mrx_stops(hgobj gobj, json_t **newest_stop)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrx"));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, priv->client1);
-    int n = 0;
-    *newest_stop = NULL;
-    size_t idx; json_t *run;
-    json_array_foreach(kw_get_list(gobj, response, "data", 0, 0), idx, run) {
-        if(strcmp(kw_get_str(gobj, run, "action", "", 0), "stop")!=0) {
-            continue;
-        }
-        if(!*newest_stop) {
-            *newest_stop = json_incref(run);
-        }
-        n++;
-    }
-    JSON_DECREF(response)
-    return n;
-}
-
-PRIVATE json_t *mrx_scenario(void)
-{
-    return json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}, {s:s, s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", "mrx",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234", "id", "9999", "node", GHOST_HOST,
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load",
-            "stop", "yuno", "9999", "command", "pause-load"
-    );
-}
-
-PRIVATE int test_max_run_no_node_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrx_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mrx", "a scenario whose stop is on a node not connected");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrx"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the start step of mrx goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    return ret;
-}
-
-PRIVATE int test_max_run_no_node_waits(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *newest = NULL;
-    int n = mrx_stops(gobj, &newest);
-    if(n != 1 || kw_get_int(gobj, newest, "result", 0, KW_WILD_NUMBER) >= 0) {
-        ret += fail(gobj, "the stop of mrx ran once, and did nothing", "");
-    }
-    JSON_DECREF(newest)
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrx"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, priv->client1);
-    json_t *mrx = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    if(!json_is_true(json_object_get(mrx, "stop_waits_node"))) {
-        ret += fail(gobj, "the stop of mrx waits for a node of it (stop_waits_node)", "");
-    }
-    JSON_DECREF(response)
-
-    /*
-     *  Saved again as it is, it goes on waiting: up to 7.29.2 the save
-     *  rebuilt its stop from the runs without the wait, due at once, and
-     *  one more failed run was written
-     */
-    kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario", mrx_scenario());
-    json_t *saved = gobj_command(priv->cc, "save-scenario", kw, priv->client1);
-    mrx = json_array_get(kw_get_list(gobj, saved, "data", 0, 0), 0);
-    if(kw_get_int(gobj, saved, "result", -1, KW_WILD_NUMBER) < 0 ||
-            !json_is_true(json_object_get(mrx, "stop_waits_node"))) {
-        ret += fail(gobj, "a save of mrx keeps its stop waiting for a node",
-            kw_get_str(gobj, saved, "comment", "", 0));
-    }
-    JSON_DECREF(saved)
-
-    ret += ghost_connects(gobj);
-    return ret;
-}
-
-PRIVATE int test_max_run_no_node_reached(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *received = take_received(priv->ghost_wire);
-    size_t nr = json_array_size(received);
-    json_t *step = nr? json_incref(json_object_get(json_array_get(received, nr-1), "kw")) : NULL;
-    JSON_DECREF(received)
-    if(!step) {
-        return fail(gobj, "the stop of mrx goes to the agent of its node when it connects",
-            "the agent got no request");
-    }
-    if(!strstr(kw_get_str(gobj, step, "__command__", "", 0), "pause-load")) {
-        ret += fail(gobj, "the stop step of mrx", kw_get_str(gobj, step, "__command__", "", 0));
-    }
-    json_t *kw = msg_iev_build_response(gobj, 0, json_string("paused"), 0, 0, json_deep_copy(step));
-    kw_set_subdict_value(gobj, kw, "__temp__", "channel_gobj",
-        json_integer((json_int_t)(uintptr_t)priv->ghost_channel));
-    gobj_send_event(priv->cc, EV_MT_COMMAND_ANSWER, kw, priv->input_side);
-    JSON_DECREF(step)
-
-    json_t *newest = NULL;
-    int n = mrx_stops(gobj, &newest);
-    if(n != 2 || kw_get_int(gobj, newest, "result", -1, KW_WILD_NUMBER) != 0) {
-        ret += fail(gobj, "the stop of mrx, tried again, is done", "");
-    }
-    JSON_DECREF(newest)
-
-    kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrx"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, priv->client1);
-    json_t *mrx = json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0);
-    if(json_object_get(mrx, "stop_at") || json_object_get(mrx, "stop_waits_node")) {
-        ret += fail(gobj, "a stopped mrx has no stop scheduled", "");
-    }
-    JSON_DECREF(response)
-    return ret;
-}
-
-/***************************************************************************
- *  20. The stop of a max_run whose node IS connected, and refuses it (its
- *      yuno restarting): it is tried again in a minute. It does not wait for
- *      an agent to connect: its own is connected, and no other may ever
- *      come. The scenario "mrn" (max_run 1 s) starts and stops a yuno on
- *      AGENT_HOST. A (phase 5): started. B (phase 6, past the stop): the
- *      control center sent the stop step by itself, answered -1 here (one
- *      failed run, and the warning "... tried again in a minute");
- *      `scenarios` says no `stop_waits_node` and a `stop_at` a minute away,
- *      and a save of mrn keeps that minute (up to 7.29.3 it brought the stop
- *      forward to at once). In 7.29.2 it waited for an agent to connect, so the safety stop was
- *      never tried again. A stop by the user then stops it: nothing is
- *      scheduled any more.
- ***************************************************************************/
-PRIVATE json_t *mrn_scenario_of(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrn"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, priv->client1);
-    json_t *mrn = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return mrn;
-}
-
-PRIVATE json_t *mrn_scenario(void)
-{
-    return json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", "mrn",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load"
-    );
-}
-
-PRIVATE int test_max_run_node_refuses_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrn_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mrn", "a scenario whose stop is on a node connected");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrn"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the start step of mrn goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    return ret;
-}
-
-PRIVATE int test_max_run_node_refuses_retried(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the stop of mrn by itself");
-    if(!step) {
-        return -1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, -1, "the yuno is restarting");
-    JSON_DECREF(step)
-
-    json_int_t now = (json_int_t)time_in_seconds();
-    json_t *mrn = mrn_scenario_of(gobj);
-    json_int_t stop_at = kw_get_int(gobj, mrn, "stop_at", 0, KW_WILD_NUMBER);
-    if(json_object_get(mrn, "stop_waits_node")) {
-        ret += fail(gobj, "a stop refused on a node connected does not wait for a node", "");
-    }
-    if(stop_at < now + 59 || stop_at > now + 60) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%lld, now %lld", (long long)stop_at, (long long)now);
-        ret += fail(gobj, "a stop refused on a node connected is tried again in a minute", detail);
-    }
-    JSON_DECREF(mrn)
-
-    /*
-     *  Saved again as it is, the stop keeps its minute: up to 7.29.3 the
-     *  save rebuilt it from the runs without the retry, due at once
-     */
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrn_scenario());
-    json_t *saved = gobj_command(priv->cc, "save-scenario", kw, client);
-    json_t *saved_mrn = json_array_get(kw_get_list(gobj, saved, "data", 0, 0), 0);
-    json_int_t saved_stop_at = kw_get_int(gobj, saved_mrn, "stop_at", 0, KW_WILD_NUMBER);
-    if(kw_get_int(gobj, saved, "result", -1, KW_WILD_NUMBER) < 0 || saved_stop_at != stop_at) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%lld, was %lld",
-            (long long)saved_stop_at, (long long)stop_at);
-        ret += fail(gobj, "a save of mrn keeps its stop tried again in a minute", detail);
-    }
-    JSON_DECREF(saved)
-    mrn = mrn_scenario_of(gobj);
-    if(kw_get_int(gobj, mrn, "stop_at", 0, KW_WILD_NUMBER) != stop_at) {
-        ret += fail(gobj, "after a save, scenarios still says the stop of mrn in a minute", "");
-    }
-    JSON_DECREF(mrn)
-
-    /*  Stopped by the user: nothing is scheduled any more  */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrn"));
-    json_object_set_new(kw, "action", json_string("stop"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    step = agent_request(gobj, "the stop step of mrn, by the user, goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    mrn = mrn_scenario_of(gobj);
-    if(json_object_get(mrn, "stop_at") || json_object_get(mrn, "stop_waits_node")) {
-        ret += fail(gobj, "a stopped mrn has no stop scheduled", "");
-    }
-    JSON_DECREF(mrn)
-    return ret;
-}
-
-/***************************************************************************
- *  17. A stop, a pause or a report asks every yuno at once, and waits for
- *      them all; a start or a resume goes in order and ends at the first
- *      step that fails. The scenario "par" has three yunos on the agent,
- *      one step each in its start, stop and pause.
- *      A (case 0): the start, its second step failing: the third is not
- *      sent, the run fails there. The stop: the three steps are sent at
- *      once, `scenarios` says the run in flight (`run_in_flight`), the
- *      steps are answered out of order and the second fails; the run waits
- *      for the third, and ends naming only the one that failed, the others
- *      recorded with their result 0. B (the next phase, after case 16's):
- *      the pause, with `run_step_timeout` set to PAR_STEP_TIMEOUT_MS and
- *      its second step never answered: in flight while it waits; C (the
- *      phase after, once it is not in flight): the step not answered is
- *      named, and said once (a warning, in the expected logs).
- ***************************************************************************/
-#define PAR_SCENARIO            "par"
-#define PAR_STEP_TIMEOUT_MS     300
-#define PAR_DEFAULT_TIMEOUT_MS  30000   // run_step_timeout's default, put back
-#define PAR_WAIT_MS             5000    // the most phase C waits for the run to end
-
-PRIVATE json_t *parallel_scenario(void)
-{
-    const char *yunos[] = {"1234", "1235", "1236", 0};
-    struct {
-        const char *action;
-        const char *command;
-    } defs[] = {
-        {"start",   "resume-load"},
-        {"stop",    "pause-load"},
-        {"pause",   "pause-load"},
-        {0, 0}
-    };
-
-    json_t *jn_yunos = json_array();
-    for(int y=0; yunos[y]; y++) {
-        json_array_append_new(jn_yunos, json_pack("{s:s}", "id", yunos[y]));
-    }
-    json_t *actions = json_object();
-    for(int a=0; defs[a].action; a++) {
-        json_t *steps = json_array();
-        for(int y=0; yunos[y]; y++) {
-            json_array_append_new(steps, json_pack("{s:s, s:s}",
-                "yuno", yunos[y],
-                "command", defs[a].command
-            ));
-        }
-        json_object_set_new(actions, defs[a].action, steps);
-    }
-    return json_pack("{s:s, s:s, s:o, s:o}",
-        "id", PAR_SCENARIO,
-        "node", AGENT_HOST,
-        "yunos", jn_yunos,
-        "actions", actions
-    );
-}
-
-/*  The kw of every request the agent got since the last time (yours)  */
-PRIVATE json_t *agent_requests(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *received = take_received(priv->agent_wire);
-    json_t *requests = json_array();
-    size_t idx; json_t *jn;
-    json_array_foreach(received, idx, jn) {
-        json_array_append(requests, json_object_get(jn, "kw"));
-    }
-    JSON_DECREF(received)
-    return requests;
-}
-
-/*  What the agent got since the last time, left there (not yours)  */
-PRIVATE json_t *agent_requests_peek(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    return gobj_read_user_data(priv->agent_wire, "received");
-}
-
-/*  The `run_in_flight` `scenarios` says of "par" (yours), or NULL  */
-PRIVATE json_t *par_run_in_flight(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(PAR_SCENARIO));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, client);
-    json_t *in_flight = json_object_get(
-        json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0), "run_in_flight");
-    json_incref(in_flight);
-    JSON_DECREF(response)
-    return in_flight;
-}
-
-/*  The newest run of "par", as `scenario-runs` says it (yours), or NULL  */
-PRIVATE json_t *par_newest_run(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(PAR_SCENARIO));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, client);
-    json_t *newest = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return newest;
 }
 
 /***************************************************************************
@@ -6567,1137 +4860,6 @@ PRIVATE int check_assertion(hgobj gobj, json_t *request, const char *sub, const 
     JSON_DECREF(payload)
     jwt_checker_free(checker);
     jwks_free(jwk_set);
-    return ret;
-}
-
-/*
- *  The requests of a run in parallel: one per step, all at once, each
- *  marked with its step and with the line of its yuno
- */
-PRIVATE int check_parallel_requests(hgobj gobj, json_t *requests, const char *command, const char *what)
-{
-    int ret = 0;
-    const char *yunos[] = {"id=1234", "id=1235", "id=1236", 0};
-
-    if(json_array_size(requests) != 3) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%d requests, expected 3", (int)json_array_size(requests));
-        return fail(gobj, what, detail);
-    }
-    for(int i=0; yunos[i]; i++) {
-        json_t *request = json_array_get(requests, (size_t)i);
-        const char *line = kw_get_str(gobj, request, "__command__", "", 0);
-        if(!strstr(line, yunos[i]) || !strstr(line, command) ||
-                kw_get_int(gobj, request, "__md_iev__`cc_step", -1, KW_WILD_NUMBER) != i) {
-            ret += fail(gobj, what, line);
-        }
-        ret += check_assertion(gobj, request, NULL, "a step of a run carries its operator assertion");
-    }
-    return ret;
-}
-
-/*  The result of each step of a run record: `results` -1, 0, or 1 (no result)  */
-PRIVATE int check_step_results(hgobj gobj, json_t *run, const int results[3], const char *what)
-{
-    int ret = 0;
-    json_t *steps = kw_get_list(gobj, run, "steps", 0, 0);
-    if(json_array_size(steps) != 3) {
-        return fail(gobj, what, "the run record has not its 3 steps");
-    }
-    for(int i=0; i<3; i++) {
-        json_t *step = json_array_get(steps, (size_t)i);
-        char detail[64];
-        snprintf(detail, sizeof(detail), "step %d", i);
-        if(results[i] > 0) {
-            if(kw_has_key(step, "result")) {
-                ret += fail(gobj, what, detail);
-            }
-        } else if(!kw_has_key(step, "result") ||
-                kw_get_int(gobj, step, "result", -99, KW_WILD_NUMBER) != results[i]) {
-            ret += fail(gobj, what, detail);
-        }
-    }
-    return ret;
-}
-
-/*  A: the start stays in order; the stop goes in parallel  */
-PRIVATE int test_parallel_stop(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", parallel_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: " PAR_SCENARIO, "a scenario of three yunos");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    /*
-     *  The start: its second step fails, the third is not sent
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(PAR_SCENARIO));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    if(response) {
-        ret += fail(gobj, "the start of par answers when the run is over",
-            kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    const char *start_yunos[] = {"id=1234", "id=1235", 0};
-    const int start_results[] = {0, -1};
-    for(int i=0; start_yunos[i]; i++) {
-        json_t *requests = agent_requests(gobj);
-        json_t *step = json_array_get(requests, 0);
-        if(json_array_size(requests) != 1 ||
-                !strstr(kw_get_str(gobj, step, "__command__", "", 0), start_yunos[i])) {
-            ret += fail(gobj, "a start sends its steps one after the other", start_yunos[i]);
-            JSON_DECREF(requests)
-            return ret;
-        }
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, start_results[i],
-            start_results[i] < 0? "the yuno refused" : "resumed");
-        JSON_DECREF(requests)
-    }
-    json_t *requests = agent_requests(gobj);
-    if(json_array_size(requests) != 0) {
-        ret += fail(gobj, "a start sends no step after the one that failed",
-            kw_get_str(gobj, json_array_get(requests, 0), "__command__", "", 0));
-    }
-    JSON_DECREF(requests)
-    if(count_received(client, EV_MT_COMMAND_ANSWER, "start failed, 1 of 3 steps done: a step failed") != 1) {
-        ret += fail(gobj, "a start ends at the step that fails", "");
-    }
-    json_t *run = par_newest_run(gobj, client);
-    const int start_recorded[3] = {0, -1, 1};
-    if(strcmp(kw_get_str(gobj, run, "action", "", 0), "start")!=0 ||
-            kw_get_int(gobj, run, "result", 0, KW_WILD_NUMBER) != -1) {
-        ret += fail(gobj, "the start that failed is written, failed",
-            kw_get_str(gobj, run, "comment", "", 0));
-    }
-    ret += check_step_results(gobj, run, start_recorded, "the steps of the start: done, failed, not sent");
-    JSON_DECREF(run)
-
-    /*
-     *  The stop: every step at once
-     */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(PAR_SCENARIO));
-    json_object_set_new(kw, "action", json_string("stop"));
-    response = gobj_command(priv->cc, "run-scenario", kw, client);
-    if(response) {
-        ret += fail(gobj, "the stop of par answers when the run is over",
-            kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    requests = agent_requests(gobj);
-    if(check_parallel_requests(gobj, requests, "pause-load",
-            "a stop sends every step at once") < 0) {
-        JSON_DECREF(requests)
-        return ret - 1;
-    }
-    char run_id[NAME_MAX];
-    snprintf(run_id, sizeof(run_id), "%s",
-        kw_get_str(gobj, json_array_get(requests, 0), "__md_iev__`cc_run", "", 0));
-
-    json_t *in_flight = par_run_in_flight(gobj, client);
-    if(!in_flight ||
-            strcmp(kw_get_str(gobj, in_flight, "id", "", 0), run_id)!=0 ||
-            strcmp(kw_get_str(gobj, in_flight, "action", "", 0), "stop")!=0 ||
-            strcmp(kw_get_str(gobj, in_flight, "username", "", 0), "alice")!=0 ||
-            kw_get_int(gobj, in_flight, "started_at", 0, KW_WILD_NUMBER) <= 0) {
-        ret += fail(gobj, "scenarios says the run in flight", run_id);
-    }
-    JSON_DECREF(in_flight)
-
-    /*
-     *  Answered out of order; the one that fails does not end the run
-     */
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 2), 0, "paused");
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 1), -1, "the yuno refused");
-    if(count_received(client, EV_MT_COMMAND_ANSWER, 0) != 0) {
-        ret += fail(gobj, "a stop waits for every step, also after one failed", run_id);
-    }
-    in_flight = par_run_in_flight(gobj, client);
-    if(!in_flight) {
-        ret += fail(gobj, "a stop with a step waiting is in flight", run_id);
-    }
-    JSON_DECREF(in_flight)
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 0), 0, "paused");
-    JSON_DECREF(requests)
-
-    const char *failure =
-        "stop failed, 2 of 3 steps done: 1 of 3 steps failed; "
-        "step 1 (command-yuno id=1235 command=pause-load): the yuno refused";
-    if(count_received(client, EV_MT_COMMAND_ANSWER, failure) != 1) {
-        ret += fail(gobj, "a stop ends when every step answered, naming the one that failed", failure);
-    }
-    in_flight = par_run_in_flight(gobj, client);
-    if(in_flight) {
-        ret += fail(gobj, "scenarios says no run in flight once it ended",
-            kw_get_str(gobj, in_flight, "id", "", 0));
-    }
-    JSON_DECREF(in_flight)
-
-    run = par_newest_run(gobj, client);
-    const char *comment = kw_get_str(gobj, run, "comment", "", 0);
-    const int stop_recorded[3] = {0, -1, 0};
-    if(strcmp(kw_get_str(gobj, run, "id", "", 0), run_id)!=0 ||
-            strcmp(kw_get_str(gobj, run, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, run, "result", 0, KW_WILD_NUMBER) != -1 ||
-            !strstr(comment, failure) ||
-            strstr(comment, "step 0 (") || strstr(comment, "step 2 (")) {
-        ret += fail(gobj, "the stop is written failed, naming only the step that failed", comment);
-    }
-    ret += check_step_results(gobj, run, stop_recorded, "the steps of the stop: each its own answer");
-    JSON_DECREF(run)
-    return ret;
-}
-
-/*  B: a pause, its second step never answered: in flight while it waits  */
-PRIVATE int test_parallel_unanswered_sent(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-    hgobj client = priv->client1;
-
-    gobj_write_integer_attr(priv->cc, "run_step_timeout", PAR_STEP_TIMEOUT_MS);
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(PAR_SCENARIO));
-    json_object_set_new(kw, "action", json_string("pause"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    if(response) {
-        ret += fail(gobj, "the pause of par answers when the run is over",
-            kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    json_t *requests = agent_requests(gobj);
-    if(check_parallel_requests(gobj, requests, "pause-load",
-            "a pause sends every step at once") < 0) {
-        JSON_DECREF(requests)
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 0), 0, "paused");
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 2), 0, "paused");
-
-    json_t *in_flight = par_run_in_flight(gobj, client);
-    if(!in_flight ||
-            strcmp(kw_get_str(gobj, in_flight, "id", "", 0),
-                kw_get_str(gobj, json_array_get(requests, 0), "__md_iev__`cc_run", "", 0))!=0 ||
-            strcmp(kw_get_str(gobj, in_flight, "action", "", 0), "pause")!=0) {
-        ret += fail(gobj, "scenarios says the run in flight while a step is not answered", "");
-    }
-    JSON_DECREF(in_flight)
-    JSON_DECREF(requests)
-    if(count_received(client, EV_MT_COMMAND_ANSWER, 0) != 0) {
-        ret += fail(gobj, "a pause waits for the step not answered yet", "");
-    }
-    return ret;
-}
-
-/*  C: past the deadline, the step not answered is named  */
-PRIVATE int test_parallel_unanswered_ended(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-    hgobj client = priv->client1;
-
-    gobj_write_integer_attr(priv->cc, "run_step_timeout", PAR_DEFAULT_TIMEOUT_MS);
-
-    char failure[256];
-    snprintf(failure, sizeof(failure),
-        "pause failed, 2 of 3 steps done: 1 of 3 steps failed; "
-        "step 1 (command-yuno id=1235 command=pause-load): not answered in %d ms",
-        PAR_STEP_TIMEOUT_MS);
-    if(count_received(client, EV_MT_COMMAND_ANSWER, failure) != 1) {
-        ret += fail(gobj, "a pause ends at its deadline, naming the step not answered", failure);
-    }
-    json_t *run = par_newest_run(gobj, client);
-    const int pause_recorded[3] = {0, -1, 0};
-    if(strcmp(kw_get_str(gobj, run, "action", "", 0), "pause")!=0 ||
-            kw_get_int(gobj, run, "result", 0, KW_WILD_NUMBER) != -1 ||
-            !strstr(kw_get_str(gobj, run, "comment", "", 0), failure)) {
-        ret += fail(gobj, "the pause is written failed, naming the step not answered",
-            kw_get_str(gobj, run, "comment", "", 0));
-    }
-    ret += check_step_results(gobj, run, pause_recorded, "the steps of the pause: answered, not answered");
-    JSON_DECREF(run)
-    ret += check_state(gobj, client, PAR_SCENARIO, "paused",
-        "a pause that did some of its steps leaves it paused");
-    return ret;
-}
-
-/***************************************************************************
- *  38. The stop of a max_run that does some steps only: the steps it did
- *      not do are tried again until each is done. The scenario "mrp"
- *      (max_run 1 s) has a yuno on the agent and one on `host-mrp`, a node
- *      in session by a token. A (phase 6): started, both steps answered,
- *      and the node of `host-mrp` goes. B (phase 7, past the stop): the
- *      control center sent the stop; the agent's step answered, the other
- *      not connected: one failed run (1 of 2 steps done), the warning
- *      "... did not do every step, the rest tried again when a node of it
- *      connects", and `stop_waits_node`. The node comes back. C (phase 8):
- *      the stop went to it alone, the agent got nothing; answered, it is
- *      done, and no stop is scheduled. In 7.30.16 the stop that did some
- *      steps ended the schedule, with no log, and the yuno on `host-mrp`
- *      went on.
- ***************************************************************************/
-PRIVATE json_t *mrp_scenario_of(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrp"));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, priv->client1);
-    json_t *mrp = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return mrp;
-}
-
-/*  The newest run of "mrp" (yours), or NULL  */
-PRIVATE json_t *mrp_newest_run(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string("mrp"));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, priv->client1);
-    json_t *newest = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return newest;
-}
-
-PRIVATE int test_max_run_partial_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}, {s:s, s:s}], s:{s:[{s:s, s:s}, {s:s, s:s}], s:[{s:s, s:s}, {s:s, s:s}]}}",
-        "id", "mrp",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234", "id", "5678", "node", "host-mrp",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load", "yuno", "5678", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load", "yuno", "5678", "command", "pause-load"
-    ));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mrp", "a scenario on two nodes");
-
-    priv->mrp_node = open_keyed_session(gobj, "mrp-1", "uuid-mrp", "host-mrp", NULL);
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrp"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the start step of mrp goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    ret += session_answers(gobj, priv->mrp_node, 0, "generating", "the start of mrp reaches its second node");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    close_session(priv->mrp_node);
-    priv->mrp_node = 0;
-    return ret;
-}
-
-PRIVATE int test_max_run_partial_waits(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the stop of mrp to the agent");
-    if(!step) {
-        return -1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-
-    json_t *newest = mrp_newest_run(gobj);
-    if(strcmp(kw_get_str(gobj, newest, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, newest, "result", 0, KW_WILD_NUMBER) >= 0 ||
-            !strstr(kw_get_str(gobj, newest, "comment", "", 0), "1 of 2 steps done")) {
-        ret += fail(gobj, "the stop of mrp did one step of two", kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(newest)
-
-    json_t *mrp = mrp_scenario_of(gobj);
-    if(!json_is_true(json_object_get(mrp, "stop_waits_node"))) {
-        ret += fail(gobj, "the rest of the stop of mrp waits for its node (stop_waits_node)", "");
-    }
-    JSON_DECREF(mrp)
-
-    priv->mrp_node = open_keyed_session(gobj, "mrp-2", "uuid-mrp", "host-mrp", NULL);
-    return ret;
-}
-
-PRIVATE int test_max_run_partial_retried(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *requests = agent_requests(gobj);
-    if(json_array_size(requests) != 0) {
-        ret += fail(gobj, "the rest of the stop of mrp goes to the agent again", "");
-    }
-    JSON_DECREF(requests)
-
-    json_t *received = take_received(wire_of(priv->mrp_node));
-    size_t nr = json_array_size(received);
-    json_t *step = nr? json_incref(json_object_get(json_array_get(received, nr-1), "kw")) : NULL;
-    JSON_DECREF(received)
-    if(nr != 1 || !step) {
-        JSON_DECREF(step)
-        return ret + fail(gobj, "the rest of the stop of mrp goes to its node when it connects",
-            "not one request");
-    }
-    if(!strstr(kw_get_str(gobj, step, "__command__", "", 0), "id=5678")) {
-        ret += fail(gobj, "the rest of the stop of mrp", kw_get_str(gobj, step, "__command__", "", 0));
-    }
-    json_t *kw = msg_iev_build_response(gobj, 0, json_string("paused"), 0, 0, json_deep_copy(step));
-    kw_set_subdict_value(gobj, kw, "__temp__", "channel_gobj",
-        json_integer((json_int_t)(uintptr_t)priv->mrp_node));
-    gobj_send_event(priv->cc, EV_MT_COMMAND_ANSWER, kw, priv->input_side);
-    JSON_DECREF(step)
-
-    json_t *newest = mrp_newest_run(gobj);
-    if(strcmp(kw_get_str(gobj, newest, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, newest, "result", -1, KW_WILD_NUMBER) != 0 ||
-            json_array_size(kw_get_list(gobj, newest, "steps", 0, 0)) != 1) {
-        ret += fail(gobj, "the rest of the stop of mrp, one step, is done",
-            kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(newest)
-
-    json_t *mrp = mrp_scenario_of(gobj);
-    if(json_object_get(mrp, "stop_at") || json_object_get(mrp, "stop_waits_node")) {
-        ret += fail(gobj, "a stopped mrp has no stop scheduled", "");
-    }
-    JSON_DECREF(mrp)
-
-    /*
-     *  A stop by a user that does some steps only cancels the max_run, as
-     *  before: its rest is not the max_run's to try (it is not due)
-     */
-    hgobj client = priv->client1;
-    const char *actions[] = {"start", "stop"};
-    for(int i=0; i<2; i++) {
-        kw = client_kw(gobj_name(client));
-        json_object_set_new(kw, "scenario_id", json_string("mrp"));
-        json_object_set_new(kw, "action", json_string(actions[i]));
-        json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-        JSON_DECREF(response)
-        step = agent_request(gobj, "a step of mrp by the user goes to the agent");
-        if(!step) {
-            return ret - 1;
-        }
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "done");
-        JSON_DECREF(step)
-        ret += session_answers(gobj, priv->mrp_node, i == 0? 0 : -1, "refused",
-            "a step of mrp by the user goes to its second node");
-        count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    }
-    newest = mrp_newest_run(gobj);
-    if(!strstr(kw_get_str(gobj, newest, "comment", "", 0), "stop failed, 1 of 2 steps done")) {
-        ret += fail(gobj, "the stop of mrp by the user did one step of two",
-            kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(newest)
-    mrp = mrp_scenario_of(gobj);
-    if(json_object_get(mrp, "stop_at") || json_object_get(mrp, "stop_waits_node")) {
-        ret += fail(gobj, "a stop by a user that did some steps cancels the max_run", "");
-    }
-    JSON_DECREF(mrp)
-    close_session(priv->mrp_node);
-    priv->mrp_node = 0;
-    return ret;
-}
-
-/***************************************************************************
- *  A scenario as `scenarios` gives it, and its newest run (yours, or NULL)
- ***************************************************************************/
-PRIVATE json_t *scenario_named(hgobj gobj, const char *id)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string(id));
-    json_t *response = gobj_command(priv->cc, "scenarios", kw, priv->client1);
-    json_t *scenario = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return scenario;
-}
-
-PRIVATE json_t *newest_run_named(hgobj gobj, const char *id)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(priv->client1));
-    json_object_set_new(kw, "scenario_id", json_string(id));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, priv->client1);
-    json_t *newest = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return newest;
-}
-
-/*  Does `scenarios` give a stop scheduled for `id`?  */
-PRIVATE BOOL stop_scheduled(hgobj gobj, const char *id)
-{
-    json_t *scenario = scenario_named(gobj, id);
-    BOOL scheduled = json_object_get(scenario, "stop_at") ||
-        json_object_get(scenario, "stop_waits_node");
-    JSON_DECREF(scenario)
-    return scheduled;
-}
-
-/*  A scenario with one yuno on the agent, started by the user: its start answered  */
-PRIVATE int start_one_yuno_scenario(hgobj gobj, const char *id)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", id,
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load",
-            "stop", "yuno", "1234", "command", "pause-load"
-    ));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, 0, id);
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(id));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, id);
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    return ret;
-}
-
-/***************************************************************************
- *  41. Who may write a scenario but not run it does not make the control
- *      center run what it writes. The scenario "mrw" (max_run 1 s; the
- *      "writer" of main.c may write it) has a yuno on the agent and one on
- *      `host-mrw`, a node in session by a token that goes after the start.
- *      A (phase 8): started. B (phase 9, past the stop): the stop did the
- *      agent's step only, its rest waits for `host-mrw`. The writer saves
- *      "mrw" with another stop, and deletes it: both refused, its stop
- *      still pending. The step of `host-mrw` is changed in the treedb
- *      itself (not by save-scenario, which schedules again), and the node
- *      comes back. C (phase 10): the rest is due, and none of its steps is
- *      in the scenario: the stop does not run (a warning, it is tried again
- *      in a minute), and nothing reaches the agent nor the node. A user who
- *      may run it saves that stop: the rest is dropped, no stop is
- *      scheduled. In 7.30.17 the stop
- *      that did some steps made the scenario look stopped, so the writer's
- *      save went through, and a rest none of whose steps was in the
- *      scenario ran the whole new stop.
- ***************************************************************************/
-PRIVATE json_t *mrw_scenario(json_t *stop)  // owned
-{
-    json_t *scenario = json_pack(
-        "{s:s, s:s, s:I, s:[{s:s}, {s:s, s:s}, {s:s}], s:{s:[{s:s, s:s}, {s:s, s:s}]}}",
-        "id", "mrw",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234", "id", "5678", "node", "host-mrw", "id", "9999",
-        "actions",
-            "start", "yuno", "1234", "command", "resume-load", "yuno", "5678", "command", "resume-load"
-    );
-    json_object_set_new(json_object_get(scenario, "actions"), "stop", stop);
-    return scenario;
-}
-
-/*  The stop with the step of host-mrw changed  */
-PRIVATE json_t *mrw_changed_stop(void)
-{
-    return json_pack("[{s:s, s:s}, {s:s, s:s}]",
-        "yuno", "1234", "command", "pause-load", "yuno", "5678", "command", "stop-load");
-}
-
-PRIVATE int test_mrw_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrw_scenario(json_pack("[{s:s, s:s}, {s:s, s:s}]",
-        "yuno", "1234", "command", "pause-load", "yuno", "5678", "command", "pause-load")));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: mrw", "a scenario the writer may write, on two nodes");
-
-    priv->mrw_node = open_keyed_session(gobj, "mrw-1", "uuid-mrw", "host-mrw", NULL);
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrw"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the start step of mrw goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "generating");
-    JSON_DECREF(step)
-    ret += session_answers(gobj, priv->mrw_node, 0, "generating", "the start of mrw reaches its second node");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    close_session(priv->mrw_node);
-    priv->mrw_node = 0;
-    return ret;
-}
-
-PRIVATE int test_mrw_writer(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the stop of mrw to the agent");
-    if(!step) {
-        return -1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-    if(!stop_scheduled(gobj, "mrw")) {
-        ret += fail(gobj, "the rest of the stop of mrw waits for its node", "");
-    }
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario", mrw_scenario(json_pack("[{s:s, s:s, s:s}]",
-        "yuno", "9999", "service", "__yuno__", "command", "shutdown")));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "saving it needs 'run-scenarios' too",
-        "a writer who may not run cannot save a scenario whose stop is pending");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario_id", json_string("mrw"));
-    ret += check_response(gobj, gobj_command(priv->cc, "delete-scenario", kw, client),
-        -1, "deleting it needs 'run-scenarios' too",
-        "a writer who may not run cannot delete a scenario whose stop is pending");
-    if(!stop_scheduled(gobj, "mrw")) {
-        ret += fail(gobj, "the refused writer leaves the stop of mrw pending", "");
-    }
-
-    /*
-     *  The stop of host-mrw changed in the treedb itself, not by
-     *  save-scenario (which schedules again): the rest is still due
-     */
-    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
-    json_t *record = mrw_scenario(mrw_changed_stop());
-    json_object_set_new(record, "links", json_array());
-    json_object_set_new(record, "view", json_object());
-    json_t *node = gobj_update_node(treedb, "scenarios", record, json_pack("{s:b}", "create", 1), gobj);
-    if(!node) {
-        ret += fail(gobj, "write the stop of mrw in the treedb", "");
-    }
-    JSON_DECREF(node)
-
-    priv->mrw_node = open_keyed_session(gobj, "mrw-2", "uuid-mrw", "host-mrw", NULL);
-    return ret;
-}
-
-PRIVATE int test_mrw_nothing_runs(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *requests = agent_requests(gobj);
-    if(json_array_size(requests) != 0) {
-        ret += fail(gobj, "a stop the run did not have does not reach the agent", "");
-    }
-    JSON_DECREF(requests)
-    json_t *received = take_received(wire_of(priv->mrw_node));
-    if(json_array_size(received) != 0) {
-        ret += fail(gobj, "a stop the run did not have does not reach host-mrw", "");
-    }
-    JSON_DECREF(received)
-
-    hgobj client = priv->client1;
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrw_scenario(mrw_changed_stop()));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, 0, "a user who may run saves mrw with another stop for host-mrw");
-    if(stop_scheduled(gobj, "mrw")) {
-        ret += fail(gobj, "a rest that is not in the scenario saved is not scheduled", "");
-    }
-    close_session(priv->mrw_node);
-    priv->mrw_node = 0;
-    return ret;
-}
-
-/***************************************************************************
- *  42. The stop of a max_run whose step is answered "Yuno not found" is
- *      not done: the agent answers it also for a yuno that lives and is not
- *      connected to it yet (an agent just restarted, when the stops that
- *      waited for it are tried). It is tried again in a minute, as any
- *      stop that did nothing. The scenario "mrg" (max_run 1 s, one yuno on
- *      the agent). A (phase 10): started. B (phase 11, past the stop):
- *      answered "Yuno not found", the run is a failed stop, the warning
- *      "... tried again in a minute", and `scenarios` says a `stop_at` a
- *      minute away, no `stop_waits_node`. The yuno back, a stop by the user
- *      stops it: nothing is scheduled any more. In 7.30.18 such a stop was
- *      done, and the max_run of a yuno not reconnected yet was lost.
- ***************************************************************************/
-PRIVATE int test_mrg_start(hgobj gobj)
-{
-    return start_one_yuno_scenario(gobj, "mrg");
-}
-
-PRIVATE int test_mrg_yuno_not_found(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the stop of mrg");
-    if(!step) {
-        return -1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, -1, "yuno_agent^node1: Yuno not found");
-    JSON_DECREF(step)
-
-    json_t *newest = newest_run_named(gobj, "mrg");
-    if(strcmp(kw_get_str(gobj, newest, "action", "", 0), "stop")!=0 ||
-            kw_get_int(gobj, newest, "result", 0, KW_WILD_NUMBER) >= 0) {
-        ret += fail(gobj, "the stop of mrg is a failed run", kw_get_str(gobj, newest, "comment", "", 0));
-    }
-    JSON_DECREF(newest)
-
-    json_int_t now = (json_int_t)time_in_seconds();
-    json_t *mrg = scenario_named(gobj, "mrg");
-    json_int_t stop_at = kw_get_int(gobj, mrg, "stop_at", 0, KW_WILD_NUMBER);
-    if(json_object_get(mrg, "stop_waits_node")) {
-        ret += fail(gobj, "a stop answered 'Yuno not found' does not wait for a node", "");
-    }
-    if(stop_at < now + 59 || stop_at > now + 60) {
-        char detail[64];
-        snprintf(detail, sizeof(detail), "%lld, now %lld", (long long)stop_at, (long long)now);
-        ret += fail(gobj, "a stop answered 'Yuno not found' is tried again in a minute", detail);
-    }
-    JSON_DECREF(mrg)
-
-    /*  The yuno back: stopped by the user, nothing is scheduled any more  */
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrg"));
-    json_object_set_new(kw, "action", json_string("stop"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    step = agent_request(gobj, "the stop step of mrg, by the user, goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    if(stop_scheduled(gobj, "mrg")) {
-        ret += fail(gobj, "mrg stopped by the user has no stop scheduled", "");
-    }
-    return ret;
-}
-
-/***************************************************************************
- *  43. The stop of a max_run is not tried again after MRC_TRIES tries in
- *      a row that did nothing, and that end is said once and shown. The
- *      scenario "mrc" (max_run 1 s, one yuno on the agent). A (phase 11):
- *      started; the tries before the last are written into the treedb as
- *      the control center writes them (a minute apart, they would take
- *      minutes). B (phase 12, past the stop): the last try, answered -1
- *      ("the yuno is restarting"): no stop is scheduled, and a warning says
- *      why (in the expected logs). `scenarios` says `stop_given_up`, and no
- *      `stop_at`; the scenario runs, so the writer (who may not run it)
- *      cannot save it. A user who may run it saves it as it is: the stop is
- *      tried again (a `stop_at`, no `stop_given_up`). A stop by the user
- *      then stops it. In 7.30.17 a step that answered an error for ever
- *      was tried every minute, for ever; in 7.30.18 the stop given up was
- *      shown nowhere, and a save did not try it again.
- ***************************************************************************/
-#define MRC_TRIES   10      // MAX_RUN_STOP_TRIES of c_controlcenter.c: tries in a row
-
-PRIVATE int test_mrc_start(hgobj gobj)
-{
-    int ret = start_one_yuno_scenario(gobj, "mrc");
-    ret += write_failed_tries(gobj, "mrc");
-    return ret;
-}
-
-PRIVATE int test_mrc_given_up(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-    int ret = 0;
-
-    json_t *step = agent_request(gobj, "the control center sends the last try of the stop of mrc");
-    if(!step) {
-        return -1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, -1, "the yuno is restarting");
-    JSON_DECREF(step)
-    if(stop_scheduled(gobj, "mrc")) {
-        ret += fail(gobj, "the stop of a max_run is not tried again after its last try", "");
-    }
-    json_t *mrc = scenario_named(gobj, "mrc");
-    if(!json_is_true(json_object_get(mrc, "stop_given_up"))) {
-        ret += fail(gobj, "scenarios says the stop of mrc given up", "");
-    }
-    json_t *mrc_saved = json_pack("{s:s, s:s, s:I, s:O, s:O}",
-        "id", "mrc",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", json_object_get(mrc, "yunos"),
-        "actions", json_object_get(mrc, "actions")
-    );
-    JSON_DECREF(mrc)
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "__username__", json_string("writer"));
-    json_object_set_new(kw, "scenario", json_incref(mrc_saved));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "saving it needs 'run-scenarios' too",
-        "a writer who may not run cannot save a scenario whose stop was given up");
-
-    /*  Saved by a user who may run it: its stop is tried again  */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", mrc_saved);
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, 0, "mrc saved as it is");
-    mrc = scenario_named(gobj, "mrc");
-    if(json_object_get(mrc, "stop_given_up") || !json_object_get(mrc, "stop_at")) {
-        ret += fail(gobj, "a save of mrc tries its stop again", "");
-    }
-    JSON_DECREF(mrc)
-
-    /*  Stopped by the user before that try: nothing is scheduled any more  */
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("mrc"));
-    json_object_set_new(kw, "action", json_string("stop"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    JSON_DECREF(response)
-    step = agent_request(gobj, "the stop step of mrc, by the user, goes to the agent");
-    if(!step) {
-        return ret - 1;
-    }
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "paused");
-    JSON_DECREF(step)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    mrc = scenario_named(gobj, "mrc");
-    if(json_object_get(mrc, "stop_at") || json_object_get(mrc, "stop_given_up")) {
-        ret += fail(gobj, "mrc stopped by the user has no stop scheduled nor given up", "");
-    }
-    JSON_DECREF(mrc)
-    return ret;
-}
-
-/***************************************************************************
- *  46. A max_run stop that cannot even start (the scenario lost its `stop`
- *      outside save-scenario) writes no run: its attempts count towards the
- *      same MRC_TRIES. The scenario "mrb" (max_run 1 s, one yuno on the
- *      agent). A (phase 12): started; the tries before the last are written
- *      into the treedb, as in case 43, and a save of "mrb" as it is counts
- *      them; then "mrb" loses its `stop` in the treedb itself. B (phase 13,
- *      past the stop): it could not start, nothing reached the agent, no
- *      stop is scheduled, and a warning says it once (in the expected
- *      logs). In 7.30.17 it was tried every minute, for ever, a warning
- *      each time.
- ***************************************************************************/
-PRIVATE int write_failed_tries(hgobj gobj, const char *scenario_id)
-{
-    int ret = 0;
-
-    json_t *start = newest_run_named(gobj, scenario_id);
-    const char *start_id = kw_get_str(gobj, start, "id", "", 0);
-    json_int_t started_at = kw_get_int(gobj, start, "started_at", 0, KW_WILD_NUMBER);
-    if(strcmp(kw_get_str(gobj, start, "action", "", 0), "start")!=0) {
-        JSON_DECREF(start)
-        return fail(gobj, "the start is the newest run", scenario_id);
-    }
-
-    /*  Newer than the start: its second, and an id that sorts after its id  */
-    char parent_ref[NAME_MAX];
-    snprintf(parent_ref, sizeof(parent_ref), "scenarios^%s^runs", scenario_id);
-    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
-    for(int i=1; i<MRC_TRIES; i++) {
-        char id[NAME_MAX];
-        snprintf(id, sizeof(id), "%s-try%d", start_id, i);
-        json_t *record = json_pack(
-            "{s:s, s:s, s:s, s:s, s:I, s:I, s:i, s:s, s:[{s:s, s:s, s:i, s:s}]}",
-            "id", id,
-            "scenario_id", parent_ref,
-            "action", "stop",
-            "username", gobj_yuno_role_plus_name(),
-            "started_at", started_at,
-            "ended_at", started_at,
-            "result", -1,
-            "comment", "a try of the stop, written by the test",
-            "steps",
-                "node", AGENT_HOST,
-                "line", "command-yuno id=1234 command=pause-load",
-                "result", -1,
-                "comment", "the yuno is restarting"
-        );
-        json_t *node = gobj_update_node(treedb, "scenario_runs", record,
-            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "fkey_only_id", 1), gobj);
-        if(!node) {
-            ret += fail(gobj, "write a try of a stop", id);
-        }
-        JSON_DECREF(node)
-    }
-    JSON_DECREF(start)
-    return ret;
-}
-
-PRIVATE int test_mrb_start(hgobj gobj)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    hgobj client = priv->client1;
-
-    int ret = start_one_yuno_scenario(gobj, "mrb");
-    ret += write_failed_tries(gobj, "mrb");
-
-    /*  Saved as it is: the stop is scheduled again, counting the tries  */
-    json_t *scenario = scenario_named(gobj, "mrb");
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", json_pack("{s:s, s:s, s:I, s:O, s:O}",
-        "id", "mrb",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", json_object_get(scenario, "yunos"),
-        "actions", json_object_get(scenario, "actions")
-    ));
-    JSON_DECREF(scenario)
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, 0, "mrb saved as it is");
-    if(!stop_scheduled(gobj, "mrb")) {
-        ret += fail(gobj, "mrb saved as it is keeps its stop", "");
-    }
-
-    /*  Its stop gone, in the treedb itself  */
-    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
-    json_t *record = json_pack("{s:s, s:s, s:I, s:[{s:s}], s:{s:[{s:s, s:s}]}, s:[], s:{}}",
-        "id", "mrb",
-        "node", AGENT_HOST,
-        "max_run", (json_int_t)1,
-        "yunos", "id", "1234",
-        "actions", "start", "yuno", "1234", "command", "resume-load",
-        "links",
-        "view"
-    );
-    json_t *node = gobj_update_node(treedb, "scenarios", record, json_pack("{s:b}", "create", 1), gobj);
-    if(!node) {
-        ret += fail(gobj, "write mrb without its stop", "");
-    }
-    JSON_DECREF(node)
-    json_t *requests = agent_requests(gobj);
-    JSON_DECREF(requests)
-    return ret;
-}
-
-PRIVATE int test_mrb_given_up(hgobj gobj)
-{
-    int ret = 0;
-
-    json_t *requests = agent_requests(gobj);
-    if(json_array_size(requests) != 0) {
-        ret += fail(gobj, "a stop that cannot start sends nothing", "");
-    }
-    JSON_DECREF(requests)
-    if(stop_scheduled(gobj, "mrb")) {
-        ret += fail(gobj, "a stop that cannot start is not tried again after its last try", "");
-    }
-    return ret;
-}
-
-/***************************************************************************
- *  18. The switch of a yuno: `run-scenario action=on|off scenario_yuno=`.
- *      The scenario "sw": a generator "sim" with a switch (on: two steps,
- *      the second naming no yuno, so it goes to "sim"; off: two steps) and
- *      a gate, whose start and stop are one step on the gate. A switch
- *      without its off is refused by save-scenario, and so is a step of it
- *      naming no yuno of the scenario. On while the scenario is stopped is
- *      refused, and so are on without a scenario_yuno and a scenario_yuno
- *      with start. Started: on sends its steps in order (to "sim", the
- *      line of its yuno and its service), on of a yuno with no switch is
- *      refused, its answer names the yuno, and
- *      the scenario still runs (on again is not refused for the state);
- *      off sends both at once. Stopped: on is refused again.
- ***************************************************************************/
-#define SW_SCENARIO "sw"
-
-PRIVATE json_t *switch_scenario(BOOL with_off, const char *on_yuno)
-{
-    json_t *jn_switch = json_pack("{s:[{s:s, s:s}, {s:s}]}",
-        "on",
-            "yuno", on_yuno, "command", "set-clients clients=5",
-            "command", "resume-load"
-    );
-    if(with_off) {
-        json_object_set_new(jn_switch, "off", json_pack("[{s:s}, {s:s}]",
-            "command", "pause-load",
-            "command", "set-clients clients=0"
-        ));
-    }
-    return json_pack("{s:s, s:s, s:[{s:s, s:s, s:s, s:o}, {s:s, s:s}], s:{s:[{s:s, s:s}], s:[{s:s, s:s}]}}",
-        "id", SW_SCENARIO,
-        "node", AGENT_HOST,
-        "yunos",
-            "key", "sim", "id", "gen1", "service", "sim_load", "switch", jn_switch,
-            "key", "gate", "id", "7601",
-        "actions",
-            "start", "yuno", "gate", "command", "play-yuno",
-            "stop", "yuno", "gate", "command", "pause-yuno"
-    );
-}
-
-PRIVATE json_t *run_kw(hgobj client, const char *action, const char *scenario_yuno)
-{
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(SW_SCENARIO));
-    json_object_set_new(kw, "action", json_string(action));
-    if(scenario_yuno) {
-        json_object_set_new(kw, "scenario_yuno", json_string(scenario_yuno));
-    }
-    return kw;
-}
-
-/*  Run `action` of "sw" whose steps are answered one by one, each 0  */
-PRIVATE int run_serial(hgobj gobj, hgobj client, const char *action, const char *scenario_yuno,
-    const char **lines, const char *what)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *response = gobj_command(priv->cc, "run-scenario", run_kw(client, action, scenario_yuno), client);
-    if(response) {
-        ret += fail(gobj, what, kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    for(int i=0; lines[i]; i++) {
-        json_t *requests = agent_requests(gobj);
-        json_t *step = json_array_get(requests, 0);
-        if(json_array_size(requests) != 1 ||
-                strcmp(kw_get_str(gobj, step, "__command__", "", 0), lines[i])!=0) {
-            ret += fail(gobj, what, step? kw_get_str(gobj, step, "__command__", "", 0) : "no step");
-            JSON_DECREF(requests)
-            return ret;
-        }
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "done");
-        JSON_DECREF(requests)
-    }
-    return ret;
-}
-
-PRIVATE int test_switch(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-
-    json_t *left = agent_requests(gobj);    // what the cases before left
-    JSON_DECREF(left)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", switch_scenario(FALSE, "sim"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "yunos[0]: switch: {on: [steps], off: [steps]}", "a switch without its off is refused");
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", switch_scenario(TRUE, "nobody"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        -1, "yunos[0].switch.on[0]: yuno: a key of its yunos", "a switch step of no yuno is refused");
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", switch_scenario(TRUE, "sim"));
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: " SW_SCENARIO, "a scenario with a switch");
-
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "on", "sim"), client),
-        -1, "a switch is turned on only while its scenario runs", "on while stopped is refused");
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "on", NULL), client),
-        -1, "scenario_yuno goes with on and off", "on without a scenario_yuno is refused");
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "start", "sim"), client),
-        -1, "scenario_yuno goes with on and off", "a scenario_yuno with start is refused");
-    if(json_array_size(agent_requests_peek(gobj)) != 0) {
-        ret += fail(gobj, "nothing refused reaches the agent", "");
-    }
-
-    const char *start_lines[] = {"command-yuno id=7601 command=play-yuno", 0};
-    ret += run_serial(gobj, client, "start", NULL, start_lines, "the start of sw");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "on", "gate"), client),
-        -1, "yuno 'gate' has no switch", "on of a yuno with no switch is refused");
-
-    const char *on_lines[] = {
-        "command-yuno id=gen1 service=sim_load command=set-clients clients=5",
-        "command-yuno id=gen1 service=sim_load command=resume-load",
-        0
-    };
-    ret += run_serial(gobj, client, "on", "sim", on_lines, "on sends its steps in order, to its yuno");
-    if(count_received(client, EV_MT_COMMAND_ANSWER, ": on sim done, 2 steps") != 1) {
-        ret += fail(gobj, "the answer of on names its yuno", "");
-    }
-
-    /*  The scenario still runs: on is refused for no state, only for the run in flight  */
-    json_t *response = gobj_command(priv->cc, "run-scenario", run_kw(client, "off", "sim"), client);
-    if(response) {
-        ret += fail(gobj, "off of a running scenario runs", kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-        return ret;
-    }
-    json_t *requests = agent_requests(gobj);
-    if(json_array_size(requests) != 2 ||
-            !strstr(kw_get_str(gobj, json_array_get(requests, 0), "__command__", "", 0), "pause-load") ||
-            !strstr(kw_get_str(gobj, json_array_get(requests, 1), "__command__", "", 0), "clients=0")) {
-        ret += fail(gobj, "off sends its steps at once", "");
-    }
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "on", "sim"), client),
-        -1, "a run is in flight", "one run at a time, a switch too");
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 1), 0, "done");
-    agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 0), 0, "done");
-    JSON_DECREF(requests)
-    if(count_received(client, EV_MT_COMMAND_ANSWER, ": off sim done, 2 steps") != 1) {
-        ret += fail(gobj, "off ends when both steps answered", "");
-    }
-
-    /*  The switch runs left the scenario running: on again goes  */
-    ret += run_serial(gobj, client, "on", "sim", on_lines, "a switch does not change the state");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-
-    const char *stop_lines[] = {"command-yuno id=7601 command=pause-yuno", 0};
-    response = gobj_command(priv->cc, "run-scenario", run_kw(client, "stop", NULL), client);
-    JSON_DECREF(response)
-    requests = agent_requests(gobj);
-    if(json_array_size(requests) != 1 ||
-            strcmp(kw_get_str(gobj, json_array_get(requests, 0), "__command__", "", 0), stop_lines[0])!=0) {
-        ret += fail(gobj, "the stop of sw", "");
-    } else {
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, json_array_get(requests, 0), 0, "done");
-    }
-    JSON_DECREF(requests)
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    ret += check_response(gobj, gobj_command(priv->cc, "run-scenario", run_kw(client, "on", "sim"), client),
-        -1, "a switch is turned on only while its scenario runs", "on once stopped is refused");
     return ret;
 }
 
@@ -7939,8 +5101,8 @@ PRIVATE int test_rates_read(hgobj gobj)
 
     /*
      *  Every relay is counted, once each way: a write-tty (in from the
-     *  client, out to the agent) and a run (the run-scenario in, its step
-     *  out, the step's answer in, the run's answer out)
+     *  client, out to the agent) and a command-agent (the request in, out
+     *  to the agent, the agent's answer in, out to the client)
      */
     hgobj client = priv->client1;
     json_t *kw = client_kw(gobj_name(client));
@@ -7952,17 +5114,17 @@ PRIVATE int test_rates_read(hgobj gobj)
     JSON_DECREF(written)
 
     kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("scn"));
-    json_object_set_new(kw, "action", json_string("start"));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
+    json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
+    json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
+    json_t *response = gobj_command(priv->cc, "command-agent", kw, client);
     JSON_DECREF(response)
-    json_t *step = agent_request(gobj, "the step of the run goes to the agent");
-    if(step) {
-        agent_sends(gobj, EV_MT_COMMAND_ANSWER, step, 0, "resumed");
-        JSON_DECREF(step)
+    json_t *request = agent_request(gobj, "the command-agent of the rates test goes to the agent");
+    if(request) {
+        agent_sends(gobj, EV_MT_COMMAND_ANSWER, request, 0, "rates answer");
+        JSON_DECREF(request)
     }
-    if(count_received(client, EV_MT_COMMAND_ANSWER, "done, 1 steps") != 1) {
-        ret += fail(gobj, "the run of the rates test ends", "");
+    if(count_received(client, EV_MT_COMMAND_ANSWER, "rates answer") != 1) {
+        ret += fail(gobj, "the answer of the rates test reaches the client", "");
     }
     json_int_t rx = gobj_read_integer_attr(priv->cc, "rxMsgs");
     json_int_t tx = gobj_read_integer_attr(priv->cc, "txMsgs");
@@ -7970,7 +5132,7 @@ PRIVATE int test_rates_read(hgobj gobj)
         char detail[80];
         snprintf(detail, sizeof(detail), "rx %lld tx %lld, expected 3 each",
             (long long)rx, (long long)tx);
-        ret += fail(gobj, "write-tty and a run are counted, once each way", detail);
+        ret += fail(gobj, "write-tty and a command-agent are counted, once each way", detail);
     }
     return ret;
 }
@@ -8116,11 +5278,6 @@ PRIVATE int test_commands_with_gbuffer(hgobj gobj, hgobj client)
     json_object_set_new(kw, "agent_id", json_string("nobody-node"));
     ret += check_command_with_gbuffer(gobj, client, "drop-agent", kw, -1, FALSE,
         "drop-agent of nobody with a gbuffer");
-
-    kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string("no-such-scenario"));
-    ret += check_command_with_gbuffer(gobj, client, "watch-scenario", kw, -1, FALSE,
-        "watch-scenario of nothing with a gbuffer");
 
     /*  Refused: no permission  */
     kw = viewer_kw(client);
@@ -8330,97 +5487,19 @@ PRIVATE int test_gates_keep_a_shared_kw(hgobj gobj)
  *  47. The agent's link is closing (its transport in ST_DISCONNECTED, as a
  *      peer's Close leaves it before EV_ON_CLOSE): C_IEVENT_SRV refuses an
  *      order at once, -1 "not in session". command-agent and stats-agent
- *      answer -1 with it; the start of a scenario (its steps in order)
- *      fails at its first step at once, and its stop (every step at once)
- *      fails at once, each step naming it; a write-tty is answered with
- *      it. Up to 7.30.26 the control center dropped that answer: "Command
- *      sent to 1 nodes", a run that waited its whole run_step_timeout, and
- *      keystrokes lost with no word.
+ *      answer -1 with it, and a write-tty is answered with it. Up to
+ *      7.30.26 the control center dropped that answer: "Command sent to 1
+ *      nodes", and keystrokes lost with no word.
  ***************************************************************************/
-#define CLS_SCENARIO    "cls"
-
-PRIVATE json_t *closing_link_scenario(void)
-{
-    return json_pack("{s:s, s:s, s:[{s:s}, {s:s}], s:{s:[{s:s, s:s}, {s:s, s:s}], s:[{s:s, s:s}, {s:s, s:s}]}}",
-        "id", CLS_SCENARIO,
-        "node", AGENT_HOST,
-        "yunos",
-            "id", "1301",
-            "id", "1302",
-        "actions",
-            "start",
-                "yuno", "1301", "command", "resume-load",
-                "yuno", "1302", "command", "resume-load",
-            "stop",
-                "yuno", "1301", "command", "pause-load",
-                "yuno", "1302", "command", "pause-load"
-    );
-}
-
-PRIVATE json_t *closing_link_newest_run(hgobj gobj, hgobj client)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(CLS_SCENARIO));
-    json_t *response = gobj_command(priv->cc, "scenario-runs", kw, client);
-    json_t *newest = json_incref(json_array_get(kw_get_list(gobj, response, "data", 0, 0), 0));
-    JSON_DECREF(response)
-    return newest;
-}
-
-PRIVATE int closing_link_run(hgobj gobj, hgobj client, const char *action, const char *answer,
-    int steps_failed)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    int ret = 0;
-    char what[128];
-    snprintf(what, sizeof(what), "the %s of a scenario, the agent's link closing", action);
-
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario_id", json_string(CLS_SCENARIO));
-    json_object_set_new(kw, "action", json_string(action));
-    json_t *response = gobj_command(priv->cc, "run-scenario", kw, client);
-    if(response) {
-        ret += fail(gobj, what, kw_get_str(gobj, response, "comment", "", 0));
-        JSON_DECREF(response)
-    }
-    if(count_received(client, EV_MT_COMMAND_ANSWER, answer) != 1) {
-        ret += fail(gobj, what, "not answered at once, failed");
-    }
-    json_t *run = closing_link_newest_run(gobj, client);
-    json_t *steps = kw_get_list(gobj, run, "steps", 0, 0);
-    int failed = 0;
-    size_t idx; json_t *step;
-    json_array_foreach(steps, idx, step) {
-        if(kw_has_key(step, "result") && kw_get_int(gobj, step, "result", 0, KW_WILD_NUMBER) == -1 &&
-                strstr(kw_get_str(gobj, step, "comment", "", 0), "not in session")) {
-            failed++;
-        }
-    }
-    if(strcmp(kw_get_str(gobj, run, "action", "", 0), action)!=0 || failed != steps_failed) {
-        ret += fail(gobj, what, "its run is not written with its steps failed, naming the link");
-    }
-    JSON_DECREF(run)
-    return ret;
-}
 
 PRIVATE int test_agent_link_closing(hgobj gobj, hgobj client)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
 
-    json_t *kw = client_kw(gobj_name(client));
-    json_object_set_new(kw, "scenario", closing_link_scenario());
-    ret += check_response(gobj, gobj_command(priv->cc, "save-scenario", kw, client),
-        0, "scenario created: " CLS_SCENARIO, "a scenario of two yunos (case 47)");
-    count_received(client, EV_MT_COMMAND_ANSWER, 0);
-    json_t *sent = take_received(priv->agent_wire);
-    JSON_DECREF(sent)
-
     gobj_change_state(priv->agent_wire, ST_DISCONNECTED);
 
-    kw = client_kw(gobj_name(client));
+    json_t *kw = client_kw(gobj_name(client));
     json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
     json_object_set_new(kw, "cmd2agent", json_string("list-yunos"));
     ret += check_response(gobj, gobj_command(priv->cc, "command-agent", kw, client),
@@ -8432,9 +5511,6 @@ PRIVATE int test_agent_link_closing(hgobj gobj, hgobj client)
     ret += check_response(gobj, gobj_command(priv->cc, "stats-agent", kw, client),
         -1, "not in session: Stats sent to 0 nodes", "stats-agent, the agent's link closing");
 
-    ret += closing_link_run(gobj, client, "start", "start failed, 0 of 2 steps done: a step failed", 1);
-    ret += closing_link_run(gobj, client, "stop", "stop failed, 0 of 2 steps done: 2 of 2 steps failed", 2);
-
     kw = client_kw(gobj_name(client));
     json_object_set_new(kw, "agent_id", json_string(AGENT_HOST));
     json_object_set_new(kw, "name", json_string("console-a"));
@@ -8444,7 +5520,7 @@ PRIVATE int test_agent_link_closing(hgobj gobj, hgobj client)
         ret += fail(gobj, "write-tty, the agent's link closing", "not answered at once");
     }
 
-    sent = take_received(priv->agent_wire);
+    json_t *sent = take_received(priv->agent_wire);
     if(json_array_size(sent) != 0) {
         ret += fail(gobj, "nothing reaches an agent whose link is closing", "");
     }
@@ -8498,11 +5574,6 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_write_tty_refused(gobj, client1);
     result += test_gates_keep_a_shared_kw(gobj);
     result += test_agent_link_closing(gobj, client1);
-    result += test_save_scenario_as_string(gobj, client1);
-    result += test_save_scenario_gbuffer_keys(gobj, client1);
-    result += test_save_refuses_framework_keys(gobj, client1);
-    result += test_run_checks_old_scenarios(gobj, client1);
-    result += test_forged_step_answers(gobj, client1, client2);
     result += test_injected_agent_events(gobj, client1, client2);
     result += test_late_answers_to_another_client(gobj, client3);
     result += test_several_mirrors(gobj, client1, client2);
@@ -8515,20 +5586,13 @@ PRIVATE int run_tests(hgobj gobj)
     result += test_console_requests_bounded(gobj);
     result += test_answered_by(gobj);
     result += test_sent_to(gobj, client1);
-    result += test_agent_url_of_a_node(gobj, client1);
-    result += test_agent_url_accepted_hostname(gobj, client1);
     result += test_client_that_does_not_take(gobj, client2);
     result += test_client_that_holds_bytes(gobj, client2);
     result += test_answer_to_local_requesters(gobj, client1);
     result += test_inject_in_a_loop(gobj, client2);
-    result += test_scoped_viewer(gobj, client1);
     result += test_permissions_changed(gobj);
-    result += test_scenario_ambiguous_name(gobj, client1);
     result += test_list_agents_filtered(gobj, client1);
     result += test_info_machine(gobj, client1);
-    result += test_switch(gobj, client1);
-    result += test_parallel_stop(gobj, client1);    // before 16: it counts the runs ended
-    result += test_max_run_start(gobj, client1);
 
     priv->client1 = client1;
     priv->client3 = client3;
@@ -8542,7 +5606,8 @@ PRIVATE int run_tests(hgobj gobj)
  *
  *  Phase 1, every window opened by the cases above over 400 ms old:
  *  drops_warning_window = 300 ms. Their counts (case 5's frame, case 9's
- *  PTY frame, the 12 injected of cases 6 and 10) are due now.
+ *  PTY frame, the 12 injected by cases 6 and 10 after case 6's frame
+ *  written by hand, which is said at once) are due now.
  ***************************************************************************/
 PRIVATE int test_drops_window_shortened(hgobj gobj)
 {
@@ -8624,31 +5689,15 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     /*
-     *  Phase 2 waits for the run of case 17 B to end (no run in flight),
-     *  and phases 14 and 15 for the control center's drops timer to have
+     *  Phases 2 and 3 wait for the control center's drops timer to have
      *  fired (drops_timer_armed back to false), checked at each 100 ms
-     *  tick, at most PAR_WAIT_MS / DROPS_WAIT_MS: a stall of the loop
-     *  delays them, it does not reorder them; a timer that never fires
-     *  fails, loudly. Phase 17 waits for the rate tick that measures the
-     *  3 messages of phase 16, at most two ticks: a fixed window of one
-     *  tick held two of them on a slow machine, and the second read 0.
+     *  tick, at most DROPS_WAIT_MS: a stall of the loop delays them, it
+     *  does not reorder them; a timer that never fires fails, loudly.
+     *  Phase 5 waits for the rate tick that measures the 3 messages of
+     *  phase 4, at most two ticks: a fixed window of one tick held two of
+     *  them on a slow machine, and the second read 0.
      */
-    if(priv->phase == 2) {
-        json_t *in_flight = par_run_in_flight(gobj, priv->client1);
-        BOOL waiting = in_flight? TRUE : FALSE;
-        JSON_DECREF(in_flight)
-        if(waiting) {
-            if(!test_msectimer(priv->t_wait)) {
-                set_timeout(priv->timer, 100);
-                KW_DECREF(kw)
-                return 0;
-            }
-            priv->result += fail(gobj, "the run with a step not answered did not end in time",
-                "phase 2");
-            priv->phase = 18;
-        }
-    }
-    if(priv->phase == 14 || priv->phase == 15) {
+    if(priv->phase == 2 || priv->phase == 3) {
         if(gobj_read_bool_attr(priv->cc, "drops_timer_armed")) {
             if(!test_msectimer(priv->t_wait)) {
                 set_timeout(priv->timer, 100);
@@ -8656,12 +5705,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 return 0;
             }
             priv->result += fail(gobj, "the drops timer did not fire in time",
-                priv->phase == 14? "phase 14" : "phase 15");
-            priv->phase = 18;
+                priv->phase == 2? "phase 2" : "phase 3");
+            priv->phase = 6;
         }
     }
 
-    if(priv->phase == 17) {
+    if(priv->phase == 5) {
         if(gobj_read_integer_attr(priv->cc, "txMsgsec") == 0 ||
                 gobj_read_integer_attr(priv->cc, "rxMsgsec") == 0) {
             if(!test_msectimer(priv->t_wait)) {
@@ -8676,107 +5725,36 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     switch(priv->phase++) {
         case 0:
             priv->result += run_tests(gobj);
-            /*  past every window opened above, and past the stop the
-             *  max_run of case 16 schedules (1 s, on a clock of seconds)  */
-            set_timeout(priv->timer, 2500);
+            /*  past every window opened above (drops_warning_window is
+             *  shortened to 300 ms in phase 1: they must be over 400 ms old)  */
+            set_timeout(priv->timer, 1000);
             KW_DECREF(kw)
             return 0;
         case 1:
-            priv->result += test_max_run_stopped(gobj);
-            priv->result += test_parallel_unanswered_sent(gobj);
-            priv->t_wait = start_msectimer(PAR_WAIT_MS);
-            set_timeout(priv->timer, 100);
-            KW_DECREF(kw)
-            return 0;
-        case 2:
-            priv->result += test_parallel_unanswered_ended(gobj);
-            priv->result += test_max_run_ambiguous_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 3:
-            priv->result += test_max_run_ambiguous_retried(gobj);
-            priv->result += test_max_run_no_node_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 4:
-            priv->result += test_max_run_no_node_waits(gobj);
-            set_timeout(priv->timer, 1500);     // the stop timer, at least 1 s
-            KW_DECREF(kw)
-            return 0;
-        case 5:
-            priv->result += test_max_run_no_node_reached(gobj);
-            priv->result += test_max_run_node_refuses_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 6:
-            priv->result += test_max_run_node_refuses_retried(gobj);
-            priv->result += test_max_run_partial_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 7:
-            priv->result += test_max_run_partial_waits(gobj);
-            set_timeout(priv->timer, 1500);     // the stop timer, at least 1 s
-            KW_DECREF(kw)
-            return 0;
-        case 8:
-            priv->result += test_max_run_partial_retried(gobj);
-            priv->result += test_mrw_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 9:
-            priv->result += test_mrw_writer(gobj);
-            set_timeout(priv->timer, 1500);     // the stop timer, at least 1 s
-            KW_DECREF(kw)
-            return 0;
-        case 10:
-            priv->result += test_mrw_nothing_runs(gobj);
-            priv->result += test_mrg_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 11:
-            priv->result += test_mrg_yuno_not_found(gobj);
-            priv->result += test_mrc_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 12:
-            priv->result += test_mrc_given_up(gobj);
-            priv->result += test_mrb_start(gobj);
-            set_timeout(priv->timer, 2500);     // past the stop its max_run schedules
-            KW_DECREF(kw)
-            return 0;
-        case 13:
-            priv->result += test_mrb_given_up(gobj);
             priv->result += test_drops_window_shortened(gobj);
             priv->t_wait = start_msectimer(DROPS_WAIT_MS);
             set_timeout(priv->timer, 100);
             KW_DECREF(kw)
             return 0;
-        case 14:
+        case 2:
             priv->result += test_drops_counted_again(gobj);
             priv->t_wait = start_msectimer(DROPS_WAIT_MS);
             set_timeout(priv->timer, 100);
             KW_DECREF(kw)
             return 0;
-        case 15:
+        case 3:
             priv->result += test_drops_timer_said(gobj);
             priv->result += test_rates_traffic(gobj);
             set_timeout(priv->timer, 2*RATES_TICK_MS + 500);    // past two ticks
             KW_DECREF(kw)
             return 0;
-        case 16:
+        case 4:
             priv->result += test_rates_read(gobj);
             priv->t_wait = start_msectimer(2*RATES_TICK_MS + 500);  // a tick with the 3 messages
             set_timeout(priv->timer, 100);
             KW_DECREF(kw)
             return 0;
-        case 17:
+        case 5:
             priv->result += test_stop_outside_shutdown(gobj);
             priv->result += test_no_assertion_key_with_gbuffer(gobj);
             break;
@@ -8787,7 +5765,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(priv->result == 0) {
         gobj_log_info(gobj, 0,
             "msgset", "%s", MSGSET_INFO,
-            "msg", "%s", "All controlcenter scenarios tests PASSED",
+            "msg", "%s", "All controlcenter tests PASSED",
             NULL
         );
     }
@@ -8810,17 +5788,6 @@ PRIVATE int ac_permissions_changed(hgobj gobj, gobj_event_t event, json_t *kw, h
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     priv->permissions_changed++;
-    KW_DECREF(kw)
-    return 0;
-}
-
-/***************************************************************************
- *  EV_SCENARIO_RUN_ENDED of the control center (case 16)
- ***************************************************************************/
-PRIVATE int ac_run_ended(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    priv->runs_ended++;
     KW_DECREF(kw)
     return 0;
 }
@@ -8891,7 +5858,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,                ac_timeout,         0},
         {EV_STOPPED,                ac_stopped,         0},
         {EV_PERMISSIONS_CHANGED,    ac_permissions_changed, 0},
-        {EV_SCENARIO_RUN_ENDED,     ac_run_ended,       0},
         {0, 0, 0}
     };
 
@@ -8904,7 +5870,6 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,                0},
         {EV_STOPPED,                0},
         {EV_PERMISSIONS_CHANGED,    0},
-        {EV_SCENARIO_RUN_ENDED,     0},
         {0, 0}
     };
 

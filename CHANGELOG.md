@@ -1,6 +1,14 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.38 (2026-12-18)
+
+A lite release: only the control center and its test change in C. The
+tests of the control center ran: `test_c_controlcenter` (the former
+`test_c_controlcenter_scenarios`) and `test_c_agent_controlcenter_link`. No
+measured figure runs the control center, so there is no study. The rest of
+this section is the JavaScript work of the day: gobj-ui 7.34.1 to 7.34.5,
+gui_agent 1.7.9 to 1.8.1 and gui_treedb 1.5.10 to 1.5.13, all published and
+deployed.
 
 ### Added
 
@@ -48,9 +56,34 @@
   The rail of the `.com` plane has Commands, Terminal, Schemas and Users. A
   user whose permissions in the control center do not include
   `command-agent` gets no shell: the session ends, and the login screen says
-  why. Up to gui_agent 1.7.12 that user got a shell with Scenarios only. The
-  scenario commands of the control center stay until its own lite release
-  removes them (`TODO.md`).
+  why. Up to gui_agent 1.7.12 that user got a shell with Scenarios only.
+  gui_agent 1.8.1 gives `command=list-yunos` as the example of the scope of a
+  role, not `scenario_id=load-test`.
+- **The control center keeps no scenarios.** The deploy center keeps its own
+  scenarios and runs them with `command-agent`, and gui_agent 1.8.0 removed
+  the last client of the scenarios of the control center. 7.34.38 removes:
+    - The commands `scenarios`, `save-scenario`, `delete-scenario`,
+      `run-scenario`, `scenario-runs` and `watch-scenario`. A client that
+      still sends one gets -1 *"command not available"*.
+    - The permissions `read-scenarios`, `write-scenarios`, `run-scenarios`
+      and `scenario-any-agent-url`. A role that grants one of them keeps it,
+      and it grants nothing. `my-permissions` answers only `true` or `false`
+      for each permission.
+    - The runs, the `max_run` stops and their timers, the switches, the
+      attribute `run_step_timeout` and the event `EV_SCENARIO_RUN_ENDED`.
+    - `accept-hostname` and the fields `accepted_hostname` and
+      `accepted_address` of a node, which only the `agent_url` of a direct
+      scenario used. `list-nodes` has no columns for them.
+  The treedb `treedb_controlcenter` goes to `schema_version` 8 with one topic,
+  `nodes` (`topic_version` 4). At its first start the control center writes
+  the new schema file (INFO *"Re-Creating TreeDB schema file"*). The topics
+  `scenarios` and `scenario_runs` stay in the store, and nothing reads them.
+  `c_controlcenter.c` goes from 10,560 lines to 6,932. The test of the
+  control center is `test_c_controlcenter` now, without its scenario cases,
+  and it takes 7 s instead of 35 s. Case 6 now sends the frame that a client
+  writes by hand with a `__temp__` of its own (up to 7.30.26 a SIGSEGV in
+  `is_from_agent_side()`): case 4, a scenario case, sent it before. Update
+  both control centers (1996 and 1997).
 
 ## v7.34.37 (2026-12-17)
 

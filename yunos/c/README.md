@@ -195,9 +195,9 @@ A third agent variant (built from `main44.c`). It uses the `C_AGENT22` GClass ag
 
 ### controlcenter
 
-Central management of distributed Yuneta agents. The agents connect in, and the controlcenter dispatches commands across the fleet. It also keeps the scenarios of the fleet and the runs of their actions. A scenario is a set of yunos that are watched and tested together.
+Central management of distributed Yuneta agents. The agents connect in, and the controlcenter dispatches commands across the fleet. It also keeps the key of each node. Up to 7.34.37 it also kept the scenarios of the fleet: they live in the deploy center now.
 
-TreeDB schema: `treedb_schema_controlcenter.c` (`scenarios`, `scenario_runs`)
+TreeDB schema: `treedb_schema_controlcenter.c` (`nodes`)
 
 Commands:
 
@@ -211,11 +211,11 @@ Commands:
 | `stats-agent` | Get agent statistics |
 | `drop-agent` | Drop agent connection |
 | `write-tty` | Write data to tty |
-| `scenarios` | List the scenarios, or one |
-| `save-scenario` | Create or replace a scenario |
-| `delete-scenario` | Delete a scenario and its runs |
-| `run-scenario` | Run the steps of an action of a scenario, in order |
-| `scenario-runs` | The runs of a scenario, newest first |
+| `info-machine` | The machine of a node |
+| `my-permissions` | The permissions of the user who asks |
+| `list-nodes` | The nodes and the keys of their agents |
+| `accept-node`, `refuse-node`, `delete-node` | Decide about the key of a node |
+| `open-enrollment`, `close-enrollment` | Accept the keys of new nodes for some minutes |
 
 ---
 

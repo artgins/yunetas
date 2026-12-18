@@ -2,7 +2,7 @@
 #   CMake
 ##############################################
 cmake_minimum_required(VERSION 3.11)
-project(test_c_controlcenter_scenarios C)
+project(test_c_controlcenter C)
 
 #-----------------------------------------------------#
 #   Resolve YUNETAS_BASE

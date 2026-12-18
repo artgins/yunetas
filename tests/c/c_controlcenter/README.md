@@ -1,8 +1,11 @@
-# c_controlcenter_scenarios test
+# c_controlcenter test
 
-Tests the scenarios of the control center, and the routing of what its agents
-send back, on the control center's own source
-(`yunos/c/controlcenter/src/c_controlcenter.c`, compiled into the test).
+Tests the control center on its own source
+(`yunos/c/controlcenter/src/c_controlcenter.c`, compiled into the test): the
+routing of what its agents send back, the keys of the nodes, the operator
+assertions. Up to 7.34.37 it was `c_controlcenter_scenarios` and tested the
+scenarios of the control center too. Their cases (1-4, 14, 16-20, 35, 36,
+38, 41-43, 46, 58-60) went with them, and the numbers of the others stay.
 
 The control center runs as in production, between two sides played by
 `C_TEST_CC_PEER`: `__top_side__`, whose channels are web clients, and
@@ -22,32 +25,6 @@ still reported and fails the test.
 
 ## What it pins
 
-1. `save-scenario` with the scenario as a string answers with its id. The
-   command parser already parses a `DTP_JSON` parameter that arrives as a
-   string, so the handler sees a string only when the json is itself a string
-   holding the scenario (encoded twice). Up to 7.25.20 the id was read from the
-   parsed json after it was freed: the answer said
-   *"scenario created: ZZZZ..."*.
-2. A step parameter named like a framework key (`__md_iev__`, `__username__`,
-   `__md_command__`) is refused by `save-scenario`. A plain one is saved.
-3. A scenario saved before those checks (written straight into the treedb by
-   the test, as 7.25.14 saved it) is checked again by `run-scenario`: the run
-   is refused naming the step (`step 0: command: ...`) and nothing is sent to
-   the agent. Up to 7.25.20 it ran.
-4. A step's answer counts only from the agent the step went to. Another client
-   sends `command-agent` with the marks of the run's step in its `__md_iev__`
-   (`cc_run`, `cc_step`): they do not reach the agent, and the agent's answer
-   goes to that client, not to the run. A client injects the step's answer
-   itself: dropped with a warning. Its answer is a frame whose bytes the test
-   writes by hand (`iev_create_to_gbuffer()` leaves `__temp__` out of every
-   frame, so it cannot write this one), decoded as `__top_side__`'s
-   `C_IEVENT_SRV` decodes it (`iev_create_from_gbuffer()`), that carries a
-   `__temp__` of its own, `[0x41414141]`: the warning names the client's
-   channel. Without the deletion of a peer's `__temp__` in
-   `iev_create_from_gbuffer()` the test dies here with SIGSEGV. The agent's answer ends the run. Up to 7.25.20 the answer
-   through `command-agent` ended the run. Up to 7.30.26 the peer's `__temp__`
-   was kept, C_IOGATE failed to write the channel into a list, and the warning
-   read `0x41414141` as the channel: the control center died with SIGSEGV.
 5. What the agent sends back reaches a channel only while it is the connection
    that asked. A client sends `command-agent`, `stats-agent` and
    `open-console`. The console's `EV_TTY_OPEN` reaches it, and when the agent's
@@ -65,11 +42,20 @@ still reported and fails the test.
    client's connection: nothing reaches it, one warning each, and the
    sender's channel takes no mirror. Up to 7.25.20 the first six were
    delivered. The warning is
-   said once a minute, with `dropped=` counting the others: the one injected
-   in case 4 is said, these seven are counted (one warning per injected frame
-   let an authenticated client flood the log). The seven counted are said
-   when their window ends (case 11), with the five of case 10
-   (`dropped=12`). The same holds for the second late `EV_TTY_DATA` of case 5 and the
+   said once a minute, with `dropped=` counting the others: the first frame
+   is said, these seven are counted (one warning per injected frame let an
+   authenticated client flood the log). The seven counted are said when
+   their window ends (case 11), with the five of case 10 (`dropped=12`).
+   The first frame is one whose bytes the test writes by hand
+   (`iev_create_to_gbuffer()` leaves `__temp__` out of every frame, so it
+   cannot write this one), decoded as `__top_side__`'s `C_IEVENT_SRV`
+   decodes it (`iev_create_from_gbuffer()`), that carries a `__temp__` of
+   its own, `[0x41414141]`: the warning names the client's channel. Up to
+   7.30.26 the peer's `__temp__` was kept, `C_IOGATE` failed to write the
+   channel into a list, and the warning read `0x41414141` as the channel:
+   the control center died with SIGSEGV. Up to 7.34.37 case 4 sent it, as
+   the answer of a step of a scenario run. The same holds for the second
+   late `EV_TTY_DATA` of case 5 and the
    second PTY frame routed to nobody of case 9. Before, a count with no later
    event was never said.
 7. Several consoles mirrored through one agent's channel. Two clients, two
@@ -128,22 +114,10 @@ still reported and fails the test.
     the rate of the tick that saw the burst, over its exact interval:
     between 200*1000/2250 and 200*1000/1500 (a rate divided by whole seconds
     gives 200 or, read 3.5 s later, 66: both out). `stats=__reset__` zeroes
-    counters, rates and maxima. Then a `write-tty` and a run (its request,
-    its step, the step's answer, its answer) count 3 in and 3 out. Up to
+    counters, rates and maxima. Then a `write-tty` and a `command-agent` (its
+    request, out to the agent, the agent's answer, out to the client) count
+    3 in and 3 out. Up to
     7.25.20 all of them read 0.
-
-14. A user who can read ONE scenario ("viewer": the test's checker grants
-    it `read-scenarios` with `scenario_id` "scn" only, the scope a role's
-    `parameters` gives in C_AUTHZ). `scenarios` lists "scn" alone. Another
-    scenario asked by id, `command-agent` and `save-scenario` of "scn" are
-    refused. `scenario-runs` of "scn" answers. `watch-scenario` sends the
-    agent the line the control center builds from the scenario
-    (`watch-yuno-stats ids=1234 period=1000`, none of its own parameters
-    along). `keys=` keeps the keys asked, keys or a node of no yuno of the
-    scenario are refused (*"has no yuno to watch on node"*), `stop=1` sends
-    `watch-yuno-stats stop=1`, and another scenario is refused.
-    `my-permissions` says `read-scenarios: ["scn"]` and false for the rest
-    to the viewer, true for everything to a user who can do everything.
 
 15. What a user can do changed in the users store. The store's events are
     published to the control center by the store (a service
@@ -156,86 +130,15 @@ still reported and fails the test.
     by the store, ignored"*). Up to 7.30.26 each told every client to ask
     `my-permissions` again. Mutant killed: the check of the source removed.
 
-16. A scenario's `max_run`: its start schedules its stop, which the control
-    center runs itself when it is due. The scenario "mr" (`max_run` 1 s) is
-    saved and started. `scenarios` says when its stop is due (`stop_at`). A
-    `max_run` out of range is refused, and while it runs a user who can
-    write it but not run it cannot save it, nor delete it (*"deleting it
-    needs 'run-scenarios' too"*. Up to 7.29.1 the delete went through and
-    took the stop with it). In the next phase the control
-    center sent the stop step by itself (*"stopping a scenario: its
-    max_run is reached"*). The run is written as the control center's, with
-    the reason, and the stop is no longer scheduled. Every run that ends is
-    told (`EV_SCENARIO_RUN_ENDED`).
-17. A stop, a pause or a report asks every yuno at once and waits for them
-    all. A start or a resume goes in order. The scenario "par" has three
-    yunos on the agent, one step each. Its start, with the second step
-    answered -1: the third step is not sent, and the run ends there
-    (*"start failed, 1 of 3 steps done: a step failed"*). Its stop: the
-    agent gets the three steps at once. While they wait, `scenarios` gives
-    the run in `run_in_flight` (its id, action, user, start). The steps are
-    answered out of order and the second one -1, and the run still waits
-    for the last one. Then it ends with -1 and *"1 of 3 steps failed; step 1
-    (command-yuno id=1235 command=pause-load): the yuno refused"*, the
-    other steps keep their result 0 in `scenario-runs`, and `scenarios`
-    gives no `run_in_flight`. Its pause, in the phase after case 16's,
-    with `run_step_timeout` set to 300 ms and the second step never
-    answered: in flight while it waits. Once it is not (checked every
-    100 ms, for at most 5 s), it names the step *"not answered in 300 ms"*,
-    with one warning (*"a step of a scenario run was not answered"*), and
-    the other two keep their result 0. `run_step_timeout` goes back to its
-    default after. It runs before case 16, which counts the runs that end,
-    and its pause runs before the drops timer of case 11 has a short
-    window, so its warning has one place in the expected logs. Up to 7.28.3
-    a stop ran its steps in order and ended at the first one that failed or
-    did not answer: one dead yuno left the yunos after it running.
-18. The SWITCH of a yuno (`run-scenario action=on|off scenario_yuno=<key>`).
-    The scenario "sw": a generator "sim" whose switch has two steps in `on`
-    (the second names no yuno, so it goes to "sim") and two in `off`, and a
-    gate whose start and stop are one step each. `save-scenario` refuses a
-    switch without its `off`, and a switch step that names no yuno of the
-    scenario. `on` while the scenario is stopped is refused (*"a switch is
-    turned on only while its scenario runs"*), and so are `on` without a
-    `scenario_yuno` and a `scenario_yuno` with `start`. Nothing reaches the
-    agent. Started: `on` of the gate is refused (*"has no switch"*), and `on` of
-    "sim" sends its steps in order, each the line of "sim" with its service,
-    and its answer names the yuno (*"on sim done, 2 steps"*). `off` sends
-    both steps at once, as a stop does, and another run is refused while it
-    waits. The switch runs leave the scenario running: `on` goes again.
-    Stopped: `on` is refused again.
-19. The stop of a `max_run` whose node is not connected. The scenario "mrx"
-    (`max_run` 1 s) starts a yuno on the agent and stops one on `ghost`,
-    whose agent is not connected. Past its stop, the control center ran
-    it once, it did nothing (one run, failed, and the warning *"the stop of
-    a scenario's max_run did nothing, tried again when a node of it
-    connects"*), and `scenarios` says `stop_waits_node`. Saved again as it
-    is, it still waits (in 7.29.2 the save rebuilt the stop without the
-    wait, due at once, and one more failed run was written). The agent of
-    `ghost` connects (`EV_ON_OPEN` from `__input_side__`): the stop goes to
-    it a second later. Answered, it is the second stop run, done, and no
-    stop is scheduled. Up to 7.29.1 the stop was tried every minute, a run
-    written each time, for as long as the node was down. It runs in phases
-    3-5, between case 17 and case 11.
-20. The stop of a `max_run` whose node IS connected, and refuses it. The
-    scenario "mrn" (`max_run` 1 s) starts and stops a yuno on the agent.
-    Past its stop, the control center has sent the stop step, answered -1
-    (*"the yuno is restarting"*): one failed run, the warning *"the stop of
-    a scenario's max_run did nothing, tried again in a minute"*, no
-    `stop_waits_node`, and a `stop_at` a minute away. A stop by the user then
-    stops it, and no stop is scheduled. In 7.29.2 it waited for an agent to
-    connect, and its own was already connected: the safety stop was never
-    tried again. It runs in phases 5-6, after case 19.
-
 21. The operator assertion (7.30.9). The agent's identity card says
     `knows_operator_assertion`, and the control center has an
     `operator_assertion_key` (a test key that `main.c` writes to
-    `/tmp/test_c_controlcenter_scenarios_assertion.jwk` for the run). A
+    `/tmp/test_c_controlcenter_assertion.jwk` for the run). A
     `command-agent` from *alice@example.com* reaches the agent with an
     `__operator_assertion__`. The test verifies it with the public key, as the
     agent's `C_AUTHZ` does: `iss` `controlcenter`, `aud` the agent's node
     uuid, `sub` the user, and 60 s of life. A `command-agent` with no user
-    reaches the agent with none. Every step of a parallel run carries one
-    too. This yuno has no `C_AUTHZ`, so the test sets libjwt's allocators
+    reaches the agent with none. This yuno has no `C_AUTHZ`, so the test sets libjwt's allocators
     itself. Without them, the control center signs nothing.
 
 22. The key of a node (7.30.10), run first. Agent sessions present a key
@@ -272,11 +175,9 @@ still reported and fails the test.
       `accept-node` without `spki_sha256` is refused.
     - `uuid-moved` knocks with one key from 10.0.0.5 as `movedhost-a`, then
       with the same key from 10.0.0.9 as `movedhost-b` (a new DHCP lease).
-      `accept-node presented=<start>` gives it the `accepted_address`
-      `10.0.0.9` and the `accepted_hostname` `movedhost-b`, the ones of its
-      last knock. Up to 7.32.13 it got `10.0.0.5` and `movedhost-a`, the
-      ones of its first knock, and an `agent_url` to the old address passed
-      the rule of case 58.
+      `accept-node presented=<start>` gives it the hostname `movedhost-b`,
+      the one of its last knock. Up to 7.32.13 it got `movedhost-a`, the one
+      of its first knock.
     - `refuse-node` drops the agent in session with an INFO (*"A session of
       the node dropped"*).
 
@@ -286,13 +187,8 @@ still reported and fails the test.
     3 nodes, `list-nodes` says so in its comment, and:
     - A node that knocked before with the key it presents now, and a node
       never seen, are accepted by themselves (`decided_by:
-      enrollment:alice`) and log in by the key. Each one keeps the hostname
-      and the address of its session as its `accepted_hostname` and
-      `accepted_address`: `enrolled` and `10.0.0.1` for the node that
-      knocked, `enrolled` and `10.0.0.82` for the node never seen. Without
-      the fix the node never seen kept both fields empty, so
-      `save-scenario` refused every `agent_url` with its host. Its
-      `first_seen` is the time of that login (up to 7.32.13 it was 0).
+      enrollment:alice`) and log in by the key. The `first_seen` of the
+      node never seen is the time of that login (up to 7.32.13 it was 0).
     - A node accepted with another key keeps its key and is not let in. A
       node let in with no key (pending, an agent of before), a uuid that
       knocked with two keys and a key accepted for another node are not
@@ -349,15 +245,6 @@ still reported and fails the test.
 24. One key, one node: `accept-node` of a key accepted for another node is
     refused (a WARNING), and nothing is written. Up to 7.30.14 it was
     accepted.
-4b. (in case 4) After the run ended, the agent sends the answer of its step
-    five times more: the first is a WARNING *"answer of a scenario run step
-    that is over, dropped"* (`dropped=1`), the other four are counted and
-    said when the window ends (case 11, `dropped=4`), and nothing reaches
-    the client. The answers for no requester of case 9 (four) and the
-    answers for a channel that holds another connection now of case 5
-    (four) are capped the same way: one said, three counted and said in
-    case 11. Up to 7.33.0 each of these frames was a WARNING, and an agent
-    in session sends as many as it likes.
 25. The card of an agent not authenticated yet: an `id` that is not a string
     or not shaped as a node uuid (a backtick, 300 characters), a `host`
     that is not a string or is longer than a host name, and a
@@ -449,18 +336,6 @@ still reported and fails the test.
     first one. In 7.30.15 the first session
     got it, the bad card was let in, with an ERROR from each of those, and
     the non-boolean gave an ERROR with a stack at each command.
-35. A scenario ("amb") with a yuno on a name that two nodes without a key
-    give: its start is refused, saying so (*"is the hostname of more than
-    one node"*), and no step is sent. Its stop stops the yuno on the agent
-    and names the other step. In 7.30.15 the start ran its first step, and
-    both said *"not connected"*.
-36. The stop of a `max_run` on such a name. The scenario "mra" (`max_run`
-    1 s) starts on the one node that gives `host-mra`, and a second node gives
-    it then. Past the stop, the stop ran once, its step naming the name of
-    more than one node, and it is tried again in a minute (*"... tried again
-    in a minute"*, no `stop_waits_node`). The second node goes, and a stop by
-    the user stops it. In 7.30.15 it waited for a node to connect, for ever.
-    It runs in phases 2-3, between case 17 and case 19.
 37. `accept-node` does not keep the name that a session of a token wrote.
     `enforce_node_keys` off. Node B is accepted with its key, its hostname
     `host-q12b`. Node P presented its key once (a `pending` record). Then a
@@ -469,23 +344,11 @@ still reported and fails the test.
     `host-q12b` reaches B. Node R, whose last session presented the key
     accepted, keeps its hostname. In 7.30.16 P was accepted with the name
     `host-q12b`, and the name named two nodes until P logged in by its key.
-38. The stop of a `max_run` that does some steps only. The scenario "mrp"
-    (`max_run` 1 s) has a yuno on the agent and one on `host-mrp`, a node in
-    session by a token, which goes after the start. Past the stop, the run
-    did 1 of 2 steps, the warning says *"... did not do every step, the rest
-    tried again when a node of it connects"*, and `scenarios` says
-    `stop_waits_node`. The node connects again: the stop goes to it only (the
-    agent gets nothing), and when it is answered nothing is scheduled. Then a
-    start and a stop by the user, whose second step fails: nothing is
-    scheduled (the rest of a user's stop is not the `max_run`'s). In 7.30.16
-    the stop that did some steps ended the schedule with no log, and the
-    yuno on `host-mrp` continued to run. It runs in phases 6-8, after case 20
-    and before case 11.
 39. A request that carries a gbuffer, as `kw_deserialize()` leaves one of a
     peer's `"__gbuffer___"` (`test_commands_with_gbuffer`): `command-agent`
     and `stats-agent` that reach the agent (which gets the bytes),
-    `drop-agent` of a node that is not there, `watch-scenario` of no
-    scenario, and `command-agent`, `stats-agent` and `drop-agent` of a user
+    `drop-agent` of a node that is not there, and `command-agent`,
+    `stats-agent` and `drop-agent` of a user
     who cannot. After each, the gbuffer holds only the test's reference.
     In 7.30.16 the handlers copied the kw with `json_deep_copy()` (the
     integer without its reference) and released the copy with `KW_DECREF`:
@@ -501,45 +364,6 @@ still reported and fails the test.
     client takes (*"Event NOT DEFINED"*). The kw given to the agent was the
     request itself, whose gbuffer the agent's gate serialized away, so one
     reference was never released.
-41. Who can write a scenario but not run it does not make the control
-    center run what it writes. The scenario "mrw" (`max_run` 1 s, and the
-    "writer" of `main.c` can write it) has a yuno on the agent and one on
-    `host-mrw`, a node in session by a token that goes after the start.
-    Past the stop, the stop did the agent's step only, and the rest waits
-    for `host-mrw`. The writer saves "mrw" with another stop (`command-yuno
-    id=9999 service=__yuno__ command=shutdown`), and deletes it: both
-    refused (*"saving it needs 'run-scenarios' too"*, *"deleting it needs
-    'run-scenarios' too"*), the stop still pending. The step of `host-mrw`
-    is changed in the treedb itself (not by `save-scenario`, which schedules
-    again), and the node connects again: the rest is due and none of its steps
-    is in the scenario, so the stop does not run (*"... cannot run, tried
-    again in a minute"*), and nothing reaches the agent nor the node. A user
-    who can run it saves that stop: the rest is dropped, and no stop is
-    scheduled. In 7.30.17 the stop that did some
-    steps made the scenario look stopped, so the writer's save and delete
-    went through. And a rest none of whose steps was in the scenario ran the
-    whole new stop. It runs in phases 8-10, after case 38.
-42. A `max_run` stop whose step is answered *"Yuno not found"* is not done:
-    the agent answers it also for a yuno that lives and did not reach it
-    yet (an agent just restarted). The run is a failed stop, the warning
-    *"... tried again in a minute"*, and `scenarios` says a `stop_at` a
-    minute away, no `stop_waits_node`. A stop by the user then stops it:
-    nothing is scheduled. In 7.30.18 such a stop was done, and the
-    `max_run` of a yuno not connected again yet was lost. The scenario
-    "mrg", in phases 10-11.
-43. The `max_run` stop is not tried again after 10 tries in a row that did
-    nothing (`MAX_RUN_STOP_TRIES`), and that end is said once (*"the stop of
-    a scenario's max_run did nothing in its last tries: not tried again"*)
-    and shown: `scenarios` says `stop_given_up` and no `stop_at`. The
-    scenario runs, so the "writer" (who cannot run it) cannot save it. A
-    user who can run it saves it as it is, and the stop is tried again (a
-    `stop_at`, no `stop_given_up`). A stop by the user then stops it. The
-    scenario "mrc": the 9 tries before the last are written into the
-    treedb by the test, as the control center writes them (a minute apart,
-    they take 9 minutes). The last, answered -1, ends it. In 7.30.17
-    a step that answered an error for ever was tried every minute, for
-    ever. In 7.30.18 the stop given up was shown nowhere, and a save did not
-    try it again. In phases 11-12.
 44. A control center with no `operator_assertion_key` (after case 12's
     stop, which drops the key and closes the treedb, so the agent is named
     by its uuid): `command-agent` and `stats-agent` with a gbuffer reach the
@@ -554,28 +378,16 @@ still reported and fails the test.
     the gbuffer's 1 (released with it, and the memory audit at the end finds no
     leak). In 7.30.17 `mt_command()` and `mt_stats()` of both gates wrote
     their stacks in the caller's kw and serialized its gbuffer away.
-46. A `max_run` stop that cannot even start writes no run: its attempts
-    count towards the same 10. The scenario "mrb": started, 9 failed tries
-    written into the treedb as in case 43 and counted by a save of "mrb" as
-    it is. Then its `stop` is taken away in the treedb itself. Past the
-    stop: nothing reaches the agent, no stop is scheduled, and one warning
-    (*"the stop of a scenario's max_run cannot run: not tried again"*). In
-    7.30.17 it was tried every minute, for ever. In phases 12-13.
 47. The agent's link is closing: the transport below its `C_IEVENT_SRV` is
     put in `ST_DISCONNECTED` (`C_TEST_CC_PEER`'s, as a peer's Close leaves
     `C_WEBSOCKET` before `EV_ON_CLOSE`), and the link refuses every order at
     once, -1 *"... not in session"*, with one WARNING *"Not in session"* each
-    (six, in the expected logs). `command-agent` and `stats-agent` answer -1
+    (three, in the expected logs). `command-agent` and `stats-agent` answer -1
     *"...: service 'agent-1' not in session: Command sent to 0 nodes"* (and
-    *"Stats ..."*). The start of the scenario "cls" (two yunos, its steps in
-    order) ends at once, *"start failed, 0 of 2 steps done: a step failed"*,
-    and its stop (both steps at once) too, *"stop failed, 0 of 2 steps done:
-    2 of 2 steps failed"*, each step written with -1 and the link's reason.
-    A `write-tty` is answered `EV_MT_COMMAND_ANSWER` -1 with it, and nothing
-    reaches the agent. Up to 7.30.26 the control center dropped the link's
-    answer: *"Command sent to 1 nodes"*, a run that waited for its whole
-    `run_step_timeout` (and every later run refused, *"a run is in flight"*),
-    and keystrokes lost with no answer. In case 0, after case 45.
+    *"Stats ..."*). A `write-tty` is answered `EV_MT_COMMAND_ANSWER` -1 with
+    it, and nothing reaches the agent. Up to 7.30.26 the control center
+    dropped the link's answer: *"Command sent to 1 nodes"*, and keystrokes
+    lost with no answer. In case 0, after case 45.
 48. What the agent answers to its own requests reaches the client that asked
     them by `command-agent`, each with its own event: `read-file`,
     `read-json`, `read-binary-file`, `edit-config`, `view-config`,
@@ -676,88 +488,13 @@ still reported and fails the test.
     client gave it), `id` (the node uuid) and `host` (the host of the card
     of the session), and its `__md_iev__` has no `cc_answered_by`. The
     test asks `node1` by its hostname and by its uuid with `command-agent`,
-    and by its hostname with `stats-agent`, `info-machine` and
-    `watch-scenario`. Each dispatch answer has `id` `uuid-node1` and
-    `host` `node1`, and the agent gets 5 requests. A `command-agent` to a
+    and by its hostname with `stats-agent` and `info-machine`. Each
+    dispatch answer has `id` `uuid-node1` and `host` `node1`, and the agent
+    gets 4 requests. A `command-agent` to a
     name of no node answers -1 with no `data`. Up to 7.32.13 the dispatch
     answer had no `data`. The only place for a client to learn which node
     a hostname names was the text lines of `list-agents`, where a node
     writes its own role.
-58. `save-scenario` takes as `agent_url` only a host of a node accepted by
-    the control center, unless the user has `scenario-any-agent-url`. The
-    web console connects to that url with the access token of the operator
-    who opens the scenario. Fourteen nodes are accepted: `Url-Node-4` (its
-    agent connects from 10.0.0.58), `url-node-6` (from `[2001:db8::58]`),
-    `url-node-loop` (from 127.0.0.1), four nodes whose hostname is a
-    name or an address of the loopback (`localhost`, `app.localhost`,
-    `ip6-loopback` and `127.0.0.2`), five nodes whose hostname a
-    browser reads as an address of its own computer (`127.1`,
-    `2130706433`, `0x7f.0.0.1`, `0177.0.0.1` and `0.0.0.0`), and two
-    nodes whose hostname has a punycode label (`xn--localhost-`, which is
-    `localhost` decoded, and `app.XN--nxasmq6b`).
-    `url-node-pending` is pending.
-    "writer" can write the scenario "url" and has not the permission. The
-    control center saves its scenario with these `agent_url` values:
-    - The hostname of an accepted node in another case, with a port and a
-      path.
-    - The IPv4 address of a node.
-    - The IPv6 address of a node, written in another way.
-    - The hostname of the node that connects from the loopback.
-    - No `agent_url` (a `node`).
-
-    The control center refuses its save (-1, naming the host and the
-    permission, and a WARNING) with another host, the hostname of the
-    pending node, an accepted hostname before an `@` (with and without a
-    port), after a `\`, as a subdomain or split by a tab, a loopback
-    address, and another scheme. It also refuses the hostname of each of
-    the nine nodes of the loopback and of the address forms (`localhost`
-    also as `LocalHost`), and of the two punycode nodes (the second as
-    `APP.xn--NXASMQ6B`). In a browser, the loopback is the computer of
-    the operator, whatever name a node gives.
-    "alice", who has every permission, saves another host. Up to 7.32.13
-    any url was saved.
-59. A scenario given as a json string is the json of a peer. As in case 1,
-    it is encoded twice, because the command parser parses the text of a
-    `DTP_JSON` once. The scenario "gbk" has a `gbuffer` key at the top, in
-    a yuno, in a step, and two levels down in its view. The control center
-    saves it without them, with one WARNING (*"Json of a peer with
-    'gbuffer' keys, a binary field name: dropped"*). `gbuffer` is the name
-    of the binary field of a kw, and `kw_incref()`, `kw_decref()` and the
-    copies of a kw read a number under it as a `gbuffer_t` pointer. The
-    control center refuses two texts with -1 *"the scenario is not valid
-    json"* and the WARNING of the parser (*"data of a peer is not json"*):
-    the text of "gbk", encoded once, then a NUL and more, and a text that
-    is not json. Up to 7.32.13 the keys were saved, the text with a NUL was
-    read up to the NUL and saved with its keys, and the text that is not
-    json got *"it must be a dict"* and no log.
-60. The hostname and the address that `agent_url` takes are the accepted
-    ones, not the ones that the node gives now. The node `uuid-urlf` is
-    accepted as `url-node-a`, from 10.0.0.70: its `accepted_hostname` is
-    `url-node-a` and its `accepted_address` is `10.0.0.70` (no port).
-    `url-node-6` of case 58 has `[2001:db8::58]`. The table of
-    `list-nodes` has the columns `accepted_hostname` and
-    `accepted_address`. Then its agent, logged in by its key, gives
-    `url-node-evil`, and connects again from 203.0.113.66: its record has
-    that `hostname` and that `peername`, and the two accepted fields do not
-    change. `wss://url-node-evil` and `wss://203.0.113.66` are refused,
-    `wss://url-node-a` and `ws://10.0.0.70` are saved. The control center
-    refuses `accept-hostname` to "writer" (no `manage-nodes`), with neither
-    `hostname` nor `address`, with a hostname or an address that the node
-    does not give, with an address that has a port, with a good hostname
-    and an address that the node does not give (it takes neither), and for
-    a node that is not accepted. With the hostname that the node gives,
-    written as `URL-NODE-EVIL`, it writes `url-node-evil` and logs an INFO
-    (*"Node hostname accepted"*, `previous` `url-node-a`). With
-    `address=203.0.113.66` it writes that address and logs an INFO (*"Node
-    address accepted"*, `previous` `10.0.0.70`). Then
-    `wss://url-node-evil` and `wss://203.0.113.66` are saved, and
-    `wss://url-node-a` and `ws://10.0.0.70` are refused. Last, both at
-    once for `url-node-6`, its address written without brackets and in
-    another way (`2001:DB8:0::58`): two INFOs, and the answer says
-    `[2001:db8::58]`. `main.c` checks the `previous` of each INFO. Before,
-    the hostname that the node gave at its last session was enough, and so
-    was the address of that session.
-
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match
 all of them. The control center refuses a pattern that does not compile, one
@@ -809,5 +546,5 @@ logs check the priority (`msg|when|dropped|refusal|priority` in `main.c`).
 ## Run
 
 ```bash
-ctest -R '^test_c_controlcenter_scenarios$' --output-on-failure --test-dir build
+ctest -R '^test_c_controlcenter$' --output-on-failure --test-dir build
 ```

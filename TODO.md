@@ -876,28 +876,11 @@ the metrics of each test are designed and kept there too: the draft of
 that the SDK has to meet (a figure that no command of the agent gives) comes
 here.
 
-- **Remove the scenarios from the control center** (user, 2026-12-15:
-  "remove them later"). gui_agent's half is done: gui_agent 1.8.0
-  (2026-12-18, user: "En gui_agent ya puedes quitar todo de los
-  escenarios") removed its Scenarios workspace and is deployed on both
-  planes, so the control center's commands have no client left. The
-  deploy-center runs its scenarios itself since deploycenter 0.54.0. Next:
-  a lite release of the control center, when the user asks for it. What
-  goes:
-    - In the control center: the topics `scenarios` and `scenario_runs`
-      (a new `schema_version`), the commands `scenarios`, `save-scenario`,
-      `delete-scenario`, `run-scenario`, `scenario-runs` and
-      `watch-scenario`, the permissions `read-scenarios`,
-      `write-scenarios`, `run-scenarios` and `scenario-any-agent-url`, the
-      event `EV_SCENARIO_RUN_ENDED`, the test
-      `tests/c/c_controlcenter_scenarios`, and the sections of
-      `controlcenter.md`. Keep `#controlcenter-own-scenarios`, reworded.
-    - What stays: `command-agent`, its relay of `EV_YUNO_STATS`, and
-      `watch-yuno-stats` of the agent. The deploy-center uses them.
-    - The CHANGELOG says it as a removal. A user with a role on those
-      permissions keeps the role, and the role then grants nothing.
-    - Then gui_agent's Users and its QA (`--check roles`, `roleswrite`)
-      stop using `read-scenarios` and `scenario_id` as their examples.
+- **The scenarios are removed from the control center and from gui_agent**
+  (2026-12-18: the user asked to remove all that the deploy center does already):
+  gui_agent 1.8.0 and 1.8.1, control center 7.34.38. What stays:
+  `command-agent`, its relay of `EV_YUNO_STATS`, and `watch-yuno-stats` of
+  the agent. The deploy-center uses them.
 
 ### gui_treedb
 
