@@ -39,6 +39,19 @@
   1.5.13 take it (the Monitor of gui_agent keeps its own head), and the `gui/`
   of the project templates takes `^7.34.5`.
 
+### Removed
+
+- **gui_agent 1.8.0: the Scenarios workspace goes to the deploy center.**
+  gui_agent no longer has the list of the scenarios, the tree of yunos in it,
+  or the live view of a scenario with its direct link to an agent. The
+  scenarios live in the deploy center, which runs them with `command-agent`.
+  The rail of the `.com` plane has Commands, Terminal, Schemas and Users. A
+  user whose permissions in the control center do not include
+  `command-agent` gets no shell: the session ends, and the login screen says
+  why. Up to gui_agent 1.7.12 that user got a shell with Scenarios only. The
+  scenario commands of the control center stay until its own lite release
+  removes them (`TODO.md`).
+
 ## v7.34.37 (2026-12-17)
 
 A lite release: only `C_QIOGATE` (root-linux) and its test change. The tests

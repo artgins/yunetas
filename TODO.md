@@ -861,12 +861,8 @@ application's gate (one application).
 ### gui_agent
 
 - **gui_agent stays as it is** (user, 2026-12-15). The GUI of the scenarios
-  goes on in the deploy-center (session Yuneta Deploy), and the scenarios
-  workspace of gui_agent gets no new features. Two items left this list
-  for that reason: showing a `max_run` stop that waits for its node
-  (`stop_waits_node`), and a graphical editor of scenarios that compares a
-  scenario with the yunos of its nodes.
-  The workspace itself is removed later (see the next section).
+  goes on in the deploy-center (session Yuneta Deploy). The Scenarios
+  workspace of gui_agent was removed in gui_agent 1.8.0 (2026-12-18).
 
 ### Scenarios and the metrics of each test: in the deploy-center (user, 2026-12-15)
 
@@ -880,13 +876,14 @@ the metrics of each test are designed and kept there too: the draft of
 that the SDK has to meet (a figure that no command of the agent gives) comes
 here.
 
-- **Remove the scenarios from the control center and from gui_agent**
-  (user, 2026-12-15: "remove them later"). Do it when the live view of a
-  scenario works in the deploy-center (user, 2026-12-15, "when her Live
-  works"): gui_agent's live view goes with them, so there is always one.
-  The deploy-center runs its scenarios itself since deploycenter 0.54.0.
-  Deploy gui_agent first, then a lite release of the control center.
-  Until then they stay as they are. What goes:
+- **Remove the scenarios from the control center** (user, 2026-12-15:
+  "remove them later"). gui_agent's half is done: gui_agent 1.8.0
+  (2026-12-18, user: "En gui_agent ya puedes quitar todo de los
+  escenarios") removed its Scenarios workspace and is deployed on both
+  planes, so the control center's commands have no client left. The
+  deploy-center runs its scenarios itself since deploycenter 0.54.0. Next:
+  a lite release of the control center, when the user asks for it. What
+  goes:
     - In the control center: the topics `scenarios` and `scenario_runs`
       (a new `schema_version`), the commands `scenarios`, `save-scenario`,
       `delete-scenario`, `run-scenario`, `scenario-runs` and
@@ -895,14 +892,12 @@ here.
       event `EV_SCENARIO_RUN_ENDED`, the test
       `tests/c/c_controlcenter_scenarios`, and the sections of
       `controlcenter.md`. Keep `#controlcenter-own-scenarios`, reworded.
-    - In gui_agent: the whole Scenarios workspace, its live view
-      included (`c_scenarios.js`, `c_agent_monitor.js`,
-      `c_monitor_link.js`, `monitor_helpers.js`, about 7,500 lines), their
-      tests and their locale keys.
     - What stays: `command-agent`, its relay of `EV_YUNO_STATS`, and
       `watch-yuno-stats` of the agent. The deploy-center uses them.
     - The CHANGELOG says it as a removal. A user with a role on those
       permissions keeps the role, and the role then grants nothing.
+    - Then gui_agent's Users and its QA (`--check roles`, `roleswrite`)
+      stop using `read-scenarios` and `scenario_id` as their examples.
 
 ### gui_treedb
 

@@ -1257,6 +1257,13 @@ third topic, `nodes`, keeps the key of each node
 agents (discovered live, above) nor the users (who can use the control center
 is its `authz` store, [`C_AUTHZ`](#gclass-c-authz)).
 
+:::{note}
+gui_agent 1.8.0 removed its Scenarios workspace, which was the client of
+these commands. The scenarios live in the deploy center, which runs them
+with `command-agent`. The commands, topics and permissions of this section
+stay in the control center until a lite release removes them.
+:::
+
 ```
                       scenarios
             ┌───────────────────────────┐
@@ -1645,7 +1652,7 @@ What the scope does in each command:
 | `command-agent`, `stats-agent`, `list-agents` | Refused: not granted |
 
 **Watching a scenario without `command-agent`.** The live view of the console
-watched the yunos of a scenario with `command-agent cmd2agent="watch-yuno-stats
+(gui_agent up to 1.7.12) watched the yunos of a scenario with `command-agent cmd2agent="watch-yuno-stats
 ids=..."` to each node -- which needs `command-agent`. `watch-scenario` asks
 only `read-scenarios` on the scenario, and the control center BUILDS the
 watch itself from the scenario it keeps: the yunos of that node (`keys=`, a
@@ -1667,8 +1674,9 @@ ycommand ... -c 'watch-scenario scenario_id=load-test node=node-b stop=1'
 **What can I do here?** `my-permissions` answers, for the user who asks, every
 permission of the control center: `true`, `false`, or the list of the
 scenarios it is granted for. It needs no permission. The console asks it
-before it builds its shell, and a user without `command-agent` gets one of
-Scenarios only:
+before it builds its shell. A user without `command-agent` gets no shell: the
+session ends, and the login screen says why (gui_agent 1.8.0). Up to gui_agent
+1.7.12 that user got a shell with Scenarios only:
 
 ```bash
 ycommand ... -c 'my-permissions'
@@ -1678,17 +1686,18 @@ ycommand ... -c 'my-permissions'
 #     "scenario-any-agent-url": false}
 ```
 
-On a control center of `agent22`s (1997), the console offers Commands and
-Terminal only (gui_agent 1.6.3). An `agent22` has no `command-agent` and runs
-no yunos, so Schemas, Users and Scenarios have nothing to show there.
+On a control center of `agent22`s (1997), the console offers Commands,
+Terminal and Files only (gui_agent 1.6.3 and 1.7.0). An `agent22` has no
+`command-agent` and runs no yunos, so Schemas and Users have nothing to show
+there.
 
 **When the permissions change** (7.27.16+). The control center watches its
 `authz` store and publishes `EV_PERMISSIONS_CHANGED` (public, no data) when a
 role is created, changed or deleted, or a role is given, taken, or made the
 child of another. A client subscribes to it on the service `controlcenter`
-and asks `my-permissions` again. The console does, so a user given
-`run-scenarios` while their console is open sees the actions appear without
-a reload. An update of a user's own record (its sessions, at every login) is
+and asks `my-permissions` again. The console does, so a user whose
+`command-agent` is taken while their console is open is signed out without a
+reload. An update of a user's own record (its sessions, at every login) is
 not announced. Only the store itself is believed: the same event from any
 other source is ignored, with a WARNING at most once per 10 s (*"event of the
 users store not sent by the store, ignored"*, `MSGSET_AUTH`). A peer cannot
@@ -1699,9 +1708,9 @@ send it anyway: a session's `EV_TREEDB_NODE_*` is refused at the frontier
 gobj_subscribe_event(iev, "EV_PERMISSIONS_CHANGED", {__service__: "controlcenter"}, subscriber);
 ```
 
-**A link to a scenario.** The console shows a saved scenario at
-`https://<console>/#/scenarios/live/<id>`, so that address is a link to send:
-the user signs in and lands on it.
+**A link to a scenario.** Up to gui_agent 1.7.12 the console showed a saved
+scenario at `https://<console>/#/scenarios/live/<id>`. gui_agent 1.8.0 has no
+such route: the address lands on Commands.
 
 **A test left running: `max_run`** (7.27.19+). A scenario can say how long a
 start can run, in seconds (0 = no limit, a week at most):
