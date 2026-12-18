@@ -13,7 +13,14 @@
   `yui_uplot_tooltip()` of `src/yui_uplot_tooltip.js`. Charts that sync
   their cursors show the box only in the chart under the pointer (gobj-ui
   7.34.2). The page of `C_YUI_UPLOT` on the docs site gives the example. The
-  links of the JS API pages are repinned to gobj-ui 7.34.2.
+  links of the JS API pages are repinned to gobj-ui 7.34.3.
+- **gobj-ui 7.34.3: the `description` of a column of a treedb schema shows in
+  the treedb editor.** The table writes it as the title of the header of the
+  column. The form of a record writes it in a line under the field, so a reader
+  on a phone reads it too. The schema editor already edits it, and its text is
+  its own i18n key. A description added to a column of a topic that exists
+  reaches the GUI after the `topic_version` of the topic goes up. The page of
+  `C_YUI_TREEDB_TOPIC_WITH_FORM` gives a C schema example.
 - **The SPAs take gobj-ui 7.34.2**: gui_agent 1.7.9 (the charts of its
   Monitor show the box) and gui_treedb 1.5.10, through gobj-ui's deploy
   round. The `gui/` of the project templates takes `^7.34.2`.
