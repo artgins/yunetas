@@ -14,6 +14,9 @@
   their cursors show the box only in the chart under the pointer (gobj-ui
   7.34.2). The page of `C_YUI_UPLOT` on the docs site gives the example. The
   links of the JS API pages are repinned to gobj-ui 7.34.2.
+- **The SPAs take gobj-ui 7.34.2**: gui_agent 1.7.9 (the charts of its
+  Monitor show the box) and gui_treedb 1.5.10, through gobj-ui's deploy
+  round. The `gui/` of the project templates takes `^7.34.2`.
 
 ## v7.34.37 (2026-12-17)
 
