@@ -22,9 +22,9 @@
   own i18n key, so it is written in lower case, as every key, and the `en`
   locale of the application gives it its capitals. A description added to a column of a topic that exists
   reaches the GUI after the `topic_version` of the topic goes up. The page of
-  `C_YUI_TREEDB_TOPIC_WITH_FORM` gives a C schema example. gui_agent 1.7.10
-  and gui_treedb 1.5.11 take it, and the `gui/` of the project templates
-  takes `^7.34.3`.
+  `C_YUI_TREEDB_TOPIC_WITH_FORM` gives a C schema example. gui_agent 1.7.11
+  and gui_treedb 1.5.12 take it, and the `gui/` of the project templates
+  takes `^7.34.4`.
 - **The SPAs take gobj-ui 7.34.2**: gui_agent 1.7.9 (the charts of its
   Monitor show the box) and gui_treedb 1.5.10, through gobj-ui's deploy
   round. The `gui/` of the project templates takes `^7.34.2`.
