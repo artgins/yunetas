@@ -12,8 +12,7 @@
   `tooltip` is `false`. A uPlot that an application builds adds the plugin
   `yui_uplot_tooltip()` of `src/yui_uplot_tooltip.js`. Charts that sync
   their cursors show the box only in the chart under the pointer (gobj-ui
-  7.34.2). The page of `C_YUI_UPLOT` on the docs site gives the example. The
-  links of the JS API pages are repinned to gobj-ui 7.34.4.
+  7.34.2). The page of `C_YUI_UPLOT` on the docs site gives the example.
 - **gobj-ui 7.34.3 and 7.34.4: the `description` of a column of a treedb
   schema shows in the treedb editor.** The table writes it as the title of the
   whole header of the column (7.34.4: before, only of its name, and a pointer
@@ -28,6 +27,17 @@
 - **The SPAs take gobj-ui 7.34.2**: gui_agent 1.7.9 (the charts of its
   Monitor show the box) and gui_treedb 1.5.10, through gobj-ui's deploy
   round. The `gui/` of the project templates takes `^7.34.2`.
+- **gobj-ui 7.34.5: the frame of every chart, and no box under a drag.** The
+  box beside the pointer hides while a button of the mouse is pressed: a drag
+  selects a span to zoom, and the box covered the selection. The new
+  `src/yui_uplot_frame.js` puts a head over the plot of a chart: the title, the
+  unit, and a button that opens or folds the legend of uPlot, folded at first.
+  The box shows only while the legend is folded, and the browser remembers the
+  choice for each chart. `C_YUI_UPLOT` takes the frame in its new attribute
+  `frame`. The page of `C_YUI_UPLOT` gives both examples. The links of the JS
+  API pages are repinned to gobj-ui 7.34.5. gui_agent 1.7.12 and gui_treedb
+  1.5.13 take it (the Monitor of gui_agent keeps its own head), and the `gui/`
+  of the project templates takes `^7.34.5`.
 
 ## v7.34.37 (2026-12-17)
 
