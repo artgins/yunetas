@@ -1,7 +1,7 @@
 # Get Started
 
 **Current version: [7.34.37](https://github.com/artgins/yunetas/tree/7.34.37)** ·
-*Documentation updated: 2026-12-17*
+*Documentation updated: 2026-12-18*
 
 ## What is Yuneta
 
