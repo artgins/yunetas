@@ -869,6 +869,51 @@ async def main():
     check("cert-sync-status: interval_sec 60 after write-attr", (await status()).get("interval_sec") == 60)
     await sync_now(0, "reloaded", "the store changed before a write-attr of the interval")
 
+    #   14. The id of a yuno is a key of the whole node (REALMS.md 7.6):
+    #       create-yuno refuses an id that another yuno holds, of another
+    #       realm or another name, and names that yuno. A new release of the
+    #       same yuno (the path of find-new-yunos create=1) is accepted. Up
+    #       to 7.34.38 an id of another realm or name was taken when its
+    #       release was another one: a second release of the id, of the
+    #       other realm and name, that a deactivate-snap would promote over
+    #       the first.
+    def config_of(version):
+        return base64.b64encode(json.dumps(
+            {"__version__": version, "__description__": "sandbox"}).encode()).decode()
+
+    def held_by_g(row):
+        return "w.prod.test" in json.dumps(row.get("realm_id")) and row.get("yuno_name") == "g"
+
+    gid = "sandbox_g"
+    for cmd, kw in (
+        ("create-realm", {"id": "v.prod.test", "realm_owner": "t", "realm_role": "prod",
+            "realm_name": "v", "realm_env": "test", "bind_ip": "127.0.0.1"}),
+        ("create-config", {"id": "logcenter.g", "content64": config_of("1")}),
+        ("create-config", {"id": "logcenter.h", "content64": config_of("2")}),
+        ("create-yuno", {"id": gid, "realm_id": "w.prod.test", "yuno_role": "logcenter",
+            "yuno_name": "g"}),
+    ):
+        r = await ask(ws, cmd, kw, secs=30)
+        check("14. %s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    for realm_id, what in (("v.prod.test", "another realm and name"), ("w.prod.test", "another name")):
+        r = await ask(ws, "create-yuno",
+            {"id": gid, "realm_id": realm_id, "yuno_role": "logcenter", "yuno_name": "h"})
+        check("create-yuno of the id %s with %s: refused, naming the yuno that holds it: %s" % (
+            gid, what, r.get("comment")),
+            r.get("result") == -1 and "w.prod.test" in (r.get("comment") or ""))
+    r = await ask(ws, "create-config", {"id": "logcenter.g", "content64": config_of("2")})
+    check("create-config of logcenter.g at version 2: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "create-yuno", {"id": gid, "realm_id": "w.prod.test", "yuno_role": "logcenter",
+        "yuno_name": "g", "name_version": "2"})
+    check("create-yuno of a new release of the same yuno: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "list-yunos-instances", {"id": gid})
+    rows = r.get("data") or []
+    check("the id %s has two releases, both of w.prod.test and g: %s" % (
+        gid, [(x.get("realm_id"), x.get("yuno_name"), x.get("yuno_release")) for x in rows]),
+        len(rows) == 2 and all(held_by_g(x) for x in rows))
+    r = await ask(ws, "delete-yuno", {"id": gid, "whole": True})
+    check("delete-yuno %s whole=1: %s" % (gid, r.get("comment")), r.get("result") == 0)
+
     await ws.close()
 
 

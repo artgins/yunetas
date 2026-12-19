@@ -1,5 +1,23 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **`create-yuno` of the agent refuses an id that another yuno of the node
+  holds.** The key of a yuno is its `id`, for the whole node, and the key
+  holds no realm (REALMS.md §7.6). Up to 7.34.38 `create-yuno` compared only
+  the realm, the role, the name and the release. So it took the id of a yuno
+  of another realm or another name when the release was another one, and
+  the create became a new release of THAT id. It was the highest release, so
+  the next `deactivate-snap` promoted it over the yuno. It also took the
+  release name that the next real upgrade of the yuno needed, and that
+  upgrade failed with *"Node already exists"*. Now the answer is -1:
+  *"Yuno id '<id>' is of another yuno, of realm '<realm>', role '<role>' and
+  name '<name>': an id is unique on the node"*. A new release of the same
+  yuno (the same id, realm, role and name, as `find-new-yunos create=1`
+  makes it) is accepted as before. Test: `test_c_agent_sandbox`, step 14.
+
 ## v7.34.38 (2026-12-18)
 
 A lite release: only the control center and its test change in C. The

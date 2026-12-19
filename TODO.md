@@ -907,9 +907,10 @@ whoever asks: `install-package` and `install-stored-package` on a node that
 builds from source, and `build-package`, `list-built-packages` and
 `read-built-package` on a package node or on a development machine.
 
-- Order: the deploy center stops reading the two fields first (asked on
-  2026-12-19). Then the SDK removes them from the block of `c_agent22.c`
-  that writes `extra_info`.
+- Order: the deploy center stops reading the two fields first. Done: the
+  deploy center 0.78.0 (installed 2026-12-19) reads neither of them, and its
+  mark is the one source of the kind of a node. So the SDK can remove them
+  from the block of `c_agent22.c` that writes `extra_info`.
 - The change removes two fields of an answer, so it is a change of behavior
   of the agents: its own CHANGELOG heading, and staging (`wattyzer`) first.
 - Also to change: the test `tests/c/c_agent22_write_tty` (its
@@ -965,11 +966,21 @@ Proposal:
      `help`, `authzs`, `ping`, `node-uuid`, `top`, `snaps` and
      `snap-content`.
 
+The answers of Yuneta Deploy (2026-12-19):
+
+- The deploy center logs in at the control centers as
+  `deploycenter@artgins.com` (its service account). It is the one user of
+  `agent-deploy`, and its SDK steps reach agent22 with the same account.
+- The scenarios run as `scenarios@artgins.com`, never for a deploy. Through
+  `command-agent` they send `list-yunos`, `stats-yuno` (with
+  `stats=__reset__` too), `run-yuno`, `kill-yuno`, `play-yuno`,
+  `pause-yuno`, `enable-yuno`, `disable-yuno`, `crash-yuno`, and
+  `command-yuno` to a service of a yuno (`delete-store`, `set-params`).
+  So that account needs `agent-operate` (with `crash-yuno` in it) and
+  `command-yuno`.
+
 Open points:
 
-- Which user does the deploy center log in as at the control center? That
-  user is the `sub` that a leaf sees, and the only one linked to
-  `agent-deploy` (question to Yuneta Deploy).
 - `command-yuno` sends any command to any yuno, and most yunos have no
   `C_AUTHZ`. A role can grant `command=command-yuno`, but its scope does not
   say which inner command. The user decides who can run it on a leaf.
@@ -1020,9 +1031,11 @@ Proposal:
 
 Parts 1 and 2 are the agent only (a lite release). Part 3 changes the kernel
 (`entry_point.c`, `c_yuno.c`), which every yuno links, so it goes in a full
-release. Question to Yuneta Deploy: does the deploy center compare the hash
-on disk with the hash of the bytes that it sent (it knows them), or with the
-recorded one?
+release. The answer of Yuneta Deploy (2026-12-19): the deploy center compares
+the hash on disk with the sha256 of the bytes that it sent, which it keeps
+per architecture. So it needs only the hash on disk of part 2. The recorded
+hash of part 1 serves the open world: with it, `yunetas sync-binaries` can
+tell a `REBUILD` by its bytes.
 
 #### E. One check that a deploy went well
 
@@ -1055,10 +1068,19 @@ Proposal:
 4. `yunetas upgrade-yunos` gets an option to wait and call it. With an older
    agent, it says that the check is not available.
 
-Release: the agent (lite) and the CLI. Question to Yuneta Deploy: which
-fields does the deploy center need, and is the verdict per yuno enough?
+Release: the agent (lite) and the CLI. The answer of Yuneta Deploy
+(2026-12-19): per yuno, `id`, `realm_id`, `yuno_role`, `yuno_name`, the
+expected release and the release that runs, `yuno_running`, `yuno_playing`,
+`must_play`, `yuno_disabled`, the pid, the start date (epoch) and the
+verdict. Two parameters: `realm_id=`, to check only the realm of a deploy,
+and `since=<epoch>`, to count the launches after the start of a deploy. A
+summary for the node: the count of each verdict and one boolean, all
+`ok`.
 
 #### G. `create-yuno` refuses an id of another yuno
+
+Done, in `## Unreleased` of the CHANGELOG (user, 2026-12-19: *"adelante"*).
+The test showed the defect first. This item goes away with the release.
 
 The key of a yuno is its `id`, for the whole node (REALMS.md §7.6). The
 duplicate check of `create-yuno` compares the realm, the role, the name and

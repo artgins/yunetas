@@ -292,10 +292,12 @@ The keys of the `yunos` topic and of the `configurations` topic do not
 contain the realm. So each key is unique on the node, for all of its realms.
 
 - The key of a yuno is its `id`. Two realms on one node cannot use the same
-  `id`. The duplicate check of `create-yuno` compares the realm, the role,
-  the name and the release, and it does not look for the `id` in the other
-  realms. So the tool that plans the yunos of a node must keep each `id`
-  unique on the node.
+  `id`. `create-yuno` refuses an `id` that a yuno of another realm, role or
+  name holds, and its answer names that yuno. Up to 7.34.38 it took such an
+  `id` when the release was another one, as a new release of that yuno. A
+  new release of the same yuno (the same `id`, realm, role and name) is
+  accepted. A tool that plans the yunos of a node keeps each `id` unique on
+  the node, so that its plan does not meet this refusal.
 - The key of a configuration is `<role>.<name>`, and its version is the
   second key. A yuno runs the configuration of its own role and `yuno_name`
   ([Yuno lifecycle §2.3](#yuno-lifecycle-one-configuration)). If two realms on

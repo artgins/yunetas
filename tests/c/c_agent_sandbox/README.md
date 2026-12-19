@@ -147,6 +147,17 @@ has no `websockets`.
     Up to 7.32.13 each `write-attr` took a new snapshot, and the two
     changes above were `no-change`, never reloaded.
 
+14. The id of a yuno is a key of the whole node. A logcenter `g` of the realm
+    `w.prod.test` holds the id `sandbox_g`. A `create-yuno` of that id with
+    another realm and name (`v.prod.test`, `h`), and one with another name
+    only, are refused (-1), and the answer names the realm, role and name of
+    the yuno that holds the id. A new release of `g` (its configuration at
+    version 2) is created, and the id then has two releases, both of
+    `w.prod.test` and `g`. Up to 7.34.38 the first create was taken as a
+    release of the id (`7.34.38-2`, of `v.prod.test` and `h`, the highest
+    one), and the real new release of `g` failed with *"Node already
+    exists"*.
+
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with
 0). Until then a `run-yuno` is refused (*"alive but not connected to the

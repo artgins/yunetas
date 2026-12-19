@@ -6036,6 +6036,58 @@ PRIVATE json_t *cmd_create_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
 
     /*---------------------------------------------*
+     *      The id is a key of the whole node
+     *---------------------------------------------*/
+    /*
+     *  The key of the yunos topic holds no realm (REALMS.md 7.6). Up to
+     *  7.34.38 an id of a yuno of another realm, role or name was taken
+     *  when the release was another one: a release of THAT id, which a
+     *  deactivate-snap promoted over it. A new release of the same yuno
+     *  (find-new-yunos create=1) passes.
+     */
+    const char *yuno_id = kw_get_str(gobj, kw, "id", "", 0);
+    if(!empty_string(yuno_id)) {
+        json_t *iter_id = gobj_list_nodes(
+            priv->resource,
+            resource,
+            json_pack("{s:s}", "id", yuno_id), // filter
+            json_pack("{s:b, s:b}", "include-instances", 1, "only_id", 1),
+            gobj
+        );
+        json_t *comment = NULL;
+        int idx; json_t *row;
+        json_array_foreach(iter_id, idx, row) {
+            const char *row_realm_id = kw_get_str(gobj, row, "realm_id`0", "", 0);
+            const char *row_role = kw_get_str(gobj, row, "yuno_role", "", 0);
+            const char *row_name = kw_get_str(gobj, row, "yuno_name", "", 0);
+            if(strcmp(row_realm_id, realm_id)!=0 ||
+                    strcmp(row_role, yuno_role)!=0 ||
+                    strcmp(row_name, yuno_name)!=0) {
+                comment = json_sprintf(
+                    "%s: Yuno id '%s' is of another yuno, of realm '%s', role '%s' and name '%s': "
+                    "an id is unique on the node",
+                    gobj_yuno_role_plus_name(),
+                    yuno_id, row_realm_id, row_role, row_name
+                );
+                break;
+            }
+        }
+        JSON_DECREF(iter_id)
+        if(comment) {
+            json_decref(hs_realm);
+            json_decref(hs_binary);
+            json_decref(hs_configuration);
+            return msg_iev_build_response(gobj,
+                -1,
+                comment,
+                0,
+                0,
+                kw  // owned
+            );
+        }
+    }
+
+    /*---------------------------------------------*
      *      Check multiple yuno
      *---------------------------------------------*/
     BOOL multiple = kw_get_bool(gobj, kw, "yuno_multiple", 0, 0);
