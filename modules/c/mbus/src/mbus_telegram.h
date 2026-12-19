@@ -182,9 +182,13 @@ PUBLIC int mbus_build_secondary_address(
  *  ("storage_interval" in s, "storage_interval_months" in month). The one
  *  exception is "custom", a plain text VIF, whose unit is the meter's text.
  *
+ *  A date that repeats every year (year 127) has no year, "--01-01",
+ *  and one that repeats every month (month 15 and year 127) has no
+ *  month either, "---01": the set days of a meter.
+ *
  *  A value that is not one has "value": null: a NaN or +-Inf real, a BCD
  *  with a digit in error, a date marked invalid or out of range (an hour
- *  25, a year 127), a record with a record-error VIFE.
+ *  25, a year 100), a record with a record-error VIFE.
  *
  *  Return the json (yours to decref), or NULL with the reason in `why`.
  */

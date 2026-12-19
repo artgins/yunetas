@@ -26,11 +26,18 @@ of the 909 records are equal. The other 16 differ on purpose:
 - A "date of" VIFE (`6F`, the date of a maximum) is a date here, where libmbus
   reads a temperature of 41 million °C.
 - A date that was never set is `null`.
-- A date with a field out of its range (an hour 31, a year 127) is `null`.
-  This one came after the comparison: since then, storage 510 of the
-  Landis+Gyr T230 (a type F date with every year bit set, a slot never
-  written) is `null` here and `2027-01-01T00:00` in libmbus.
 - The fixed data structure (`CI 73`) is not decoded.
+
+Two rules came after the comparison:
+
+- A date with a field out of its range (an hour 31, a year 100) is `null`.
+- A date that repeats every year (year 127) has no year. Storage 510 of
+  the Landis+Gyr T230 is its yearly set day (the manufacturer's interface
+  description, TKB3462, page 16). The record `84 8F 0F 6D 00 00 E1 F1` is
+  1 January at 00:00, every year: `--01-01T00:00` here, and
+  `2027-01-01T00:00` in libmbus. From 7.29.2 to 7.34.41 it was `null` here,
+  and this page called it a slot never written. Nothing in the record says
+  that: its IV bit (invalid) is 0.
 
 The module's test (`tests/c/mbus_telegram`) keeps six of those telegrams.
 
@@ -307,12 +314,28 @@ The one quantity with no fixed unit is `custom`, a plain text VIF: its unit is
 the text the meter sends.
 
 Dates come as text: `"2026-10-23"` (type G), `"2026-10-23T14:05"` (type F),
-`"2026-10-23T14:05:30"` (type I) or `"14:05:30"` (type J). Identity numbers
-come as text too (`fabrication_number`). These have `"value": null`: a real
-that is NaN or `+-Inf` (json has no number for them, but the other records of the
-telegram are decoded), a BCD with a digit in error, a date marked invalid,
-never set, or with a field out of its range (year 0-99, month 1-12, day 1-31,
-hour 0-23, minute and second 0-59), and a record that carries a record-error
+`"2026-10-23T14:05:30"` (type I) or `"14:05:30"` (type J). A date that
+repeats has no field for the part that repeats. That is the truncated form of ISO
+8601:2000, which XML Schema keeps as `gMonthDay` and `gDay`. A meter writes
+such dates for its set days (the day on which it stores the values of the
+year or of the month):
+
+| Coded | Meaning | Value |
+|---|---|---|
+| year 127 | every year | `"--01-01T00:00"`: 1 January at 00:00 |
+| month 15 and year 127 | every month | `"---15T00:00"`: day 15 of each month at 00:00 |
+
+```text
+84 8F 0F 6D 00 00 E1 F1    storage 510, type F, day 1, month 1, year 127
+"datetime@s510": {"value": "--01-01T00:00"}
+```
+
+Identity numbers come as text too (`fabrication_number`). These have
+`"value": null`: a real that is NaN or `+-Inf` (json has no number for them,
+but the other records of the telegram are decoded), a BCD with a digit in
+error, a date marked invalid, never set, or with a field out of its range
+(year 0-99 or 127, month 1-12, or 15 with year 127, day 1-31, hour 0-23,
+minute and second 0-59), and a record that carries a record-error
 VIFE (it also has `"error": "no data available"`, or whatever the code says). Manufacturer data
 (after `DIF 0F`) comes as `mfr_data` in hex.
 

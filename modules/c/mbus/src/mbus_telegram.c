@@ -992,14 +992,55 @@ PRIVATE int decode_bcd(const uint8_t *p, size_t len, int64_t *value)
 }
 
 /***************************************************************************
+ *  The date of a time point (type G, F or I) into bf: "2026-10-23", or a
+ *  date that repeats: "--01-01" every year (year 127), "---01" every
+ *  month (month 15 and year 127), the truncated forms of ISO 8601:2000
+ *  (gMonthDay and gDay of XML Schema). A meter writes them for its set
+ *  days: the Landis+Gyr T230 (TKB3462) keeps its yearly set day in
+ *  storage 510 as "1 Jan, year 127 = annually". -1 when a field is out of
+ *  its range: day 1-31, month 1-12, year 0-99.
+ ***************************************************************************/
+PRIVATE int date_of_time_point(
+    char *bf,
+    size_t bf_size,
+    int day,
+    int month,
+    int year,
+    int first_year
+) {
+    if(day == 0) {
+        return -1;  // a date never set, or not a date
+    }
+    if(year == 127 && month == 15) {
+        snprintf(bf, bf_size, "---%02d", day);
+        return 0;
+    }
+    if(month == 0 || month > 12) {
+        return -1;
+    }
+    if(year == 127) {
+        snprintf(bf, bf_size, "--%02d-%02d", month, day);
+        return 0;
+    }
+    if(year > 99) {
+        return -1;
+    }
+    snprintf(bf, bf_size, "%04d-%02d-%02d", first_year + year, month, day);
+    return 0;
+}
+
+/***************************************************************************
  *  A time point: type G (2 bytes, date), J (3, time), F (4, date and
- *  time) or I (6, date and time with seconds). NULL when the meter marks
- *  it invalid, a field is out of its range (year 0-99, month 1-12, day
- *  1-31, hour 0-23, minute and second 0-59: the bits hold more), or the
- *  length is none of those.
+ *  time) or I (6, date and time with seconds). A date can come back every
+ *  year or every month (see date_of_time_point()). NULL when the meter
+ *  marks it invalid, a field is out of its range (year 0-99 or 127, month
+ *  1-12 or 15 with year 127, day 1-31, hour 0-23, minute and second 0-59:
+ *  the bits hold more), or the length is none of those.
  ***************************************************************************/
 PRIVATE json_t *decode_time_point(const uint8_t *p, size_t len)
 {
+    char date[16];
+
     switch(len) {
         case 2: // type G
             {
@@ -1009,10 +1050,10 @@ PRIVATE json_t *decode_time_point(const uint8_t *p, size_t len)
                 int day = p[0] & 0x1F;
                 int month = p[1] & 0x0F;
                 int year = ((p[0] & 0xE0) >> 5) | ((p[1] & 0xF0) >> 1);
-                if(day == 0 || month == 0 || month > 12 || year > 99) {
-                    return NULL;  // a date never set, or not a date
+                if(date_of_time_point(date, sizeof(date), day, month, year, 2000) < 0) {
+                    return NULL;
                 }
-                return json_sprintf("%04d-%02d-%02d", 2000 + year, month, day);
+                return json_string(date);
             }
         case 3: // type J
             {
@@ -1034,16 +1075,18 @@ PRIVATE json_t *decode_time_point(const uint8_t *p, size_t len)
                 int day = p[2] & 0x1F;
                 int month = p[3] & 0x0F;
                 int year = ((p[2] & 0xE0) >> 5) | ((p[3] & 0xF0) >> 1);
-                if(day == 0 || month == 0 || month > 12 || year > 99 || hour > 23 || minute > 59) {
+                if(hour > 23 || minute > 59) {
                     return NULL;
                 }
                 int century = (p[1] & 0x60) >> 5;
                 if(century == 0 && year <= 80) {
                     century = 1;  // old meters count the year in two digits
                 }
-                return json_sprintf("%04d-%02d-%02dT%02d:%02d",
-                    1900 + 100*century + year, month, day, hour, minute
-                );
+                if(date_of_time_point(date, sizeof(date), day, month, year,
+                        1900 + 100*century) < 0) {
+                    return NULL;
+                }
+                return json_sprintf("%sT%02d:%02d", date, hour, minute);
             }
         case 6: // type I
             {
@@ -1056,13 +1099,13 @@ PRIVATE json_t *decode_time_point(const uint8_t *p, size_t len)
                 int day = p[3] & 0x1F;
                 int month = p[4] & 0x0F;
                 int year = ((p[3] & 0xE0) >> 5) | ((p[4] & 0xF0) >> 1);
-                if(day == 0 || month == 0 || month > 12 || year > 99 ||
-                        hour > 23 || minute > 59 || second > 59) {
+                if(hour > 23 || minute > 59 || second > 59) {
                     return NULL;
                 }
-                return json_sprintf("%04d-%02d-%02dT%02d:%02d:%02d",
-                    2000 + year, month, day, hour, minute, second
-                );
+                if(date_of_time_point(date, sizeof(date), day, month, year, 2000) < 0) {
+                    return NULL;
+                }
+                return json_sprintf("%sT%02d:%02d:%02d", date, hour, minute, second);
             }
         default:
             return NULL;

@@ -15,8 +15,10 @@ without a yuno: frames in, frames or json out.
   quantity is given in, DIFEs (storage, tariff, subunit), the functions, the
   VIFEs interpreted (record error, positive and negative accumulation,
   correction factor, "date of") and the ones kept in the id, dates of type G,
-  F, I and J (invalid, never set, and a field out of its range: an hour 31, a
-  year 127), a real `+-Inf` (null, the rest decoded), a duration in months or
+  F, I and J (invalid, never set, a field out of its range: an hour 31, a
+  year 100, and a date that repeats every year or every month: year 127,
+  month 15, as the interface description of the Landis+Gyr T230 codes its set
+  days), a real `+-Inf` (null, the rest decoded), a duration in months or
   years (`<quantity>_months`), repeated ids, fillers, manufacturer data and
   `DIF 1F`.
 - **Headers and refusals**: `CI 7A`, `CI 72` with an encryption mode (refused)
@@ -26,8 +28,8 @@ without a yuno: frames in, frames or json out.
   Itron water and gas, Engelmann, Landis+Gyr, Sontex), whose decoding was
   checked record by record against libmbus's (`real_telegrams.inc`, with the license
   in `LICENSE-libmbus-frames.txt`). One record differs on purpose since the
-  date ranges are checked: storage 510 of the Landis+Gyr is a type F date with
-  year 127 (all its bits set, a slot never written), `null` here and
+  date rules came: storage 510 of the Landis+Gyr is its yearly set day, a
+  type F date with year 127 (every year), `--01-01T00:00` here and
   `2027-01-01T00:00` in libmbus.
 
 The memory is checked free at the end.

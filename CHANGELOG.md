@@ -1,5 +1,31 @@
 # **Changelog**
 
+## v7.34.42 (2026-12-19)
+
+Only the M-Bus telegram decoder (`modules/c/mbus`) and its test change. No
+yuno of the SDK links the M-Bus module, so there is nothing to deploy. The
+whole suite ran on the development machine (`yunetas test`, 549 of 549).
+No measured figure runs the decoder, so there is no study.
+
+### Fixed
+
+- **A date of M-Bus that repeats every year or every month is a date, not
+  `null`.** The decoder took a year of 127 or a month of 15 as a field out
+  of its range, and gave `null` from 7.29.2. These values code the set days
+  of a meter (the day on which it stores the values of the year or of the
+  month). The interface description of the Landis+Gyr T230 (TKB3462) gives
+  year 127 as "annually" and month 15 as "every month". So storage 510 of
+  the T230 in the test collection of libmbus, `84 8F 0F 6D 00 00 E1 F1`, is
+  its yearly set day, 1 January at 00:00. Now such a date has no field for
+  the part that repeats, the truncated form of ISO 8601:2000: `--01-01T00:00`
+  every year, `---01T00:00` every month. Types G, F and I are decoded so. A
+  month of 15 with a real year, a month of 13, a day 0 and the other fields
+  out of range stay `null`. The page of the decoder called that record a slot
+  never written. Nothing in the record says that: its IV bit (invalid) is 0.
+  A researcher who read the page found the error. Docs: *M-Bus telegrams*.
+  Test: `mbus_telegram`, eight new cases, one changed, and the T230
+  telegram.
+
 ## v7.34.41 (2026-12-19)
 
 A lite release: only agent22 changes in C. It fixes how `set-leaf` writes a

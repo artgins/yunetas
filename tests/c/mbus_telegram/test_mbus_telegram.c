@@ -482,9 +482,37 @@ PRIVATE void test_records(void)
         "02 6C 00 00", FALSE,
         "{\"records\":{\"date\":{\"value\":null}}}"
     );
-    check_records("type G with year 127 (0-99): no value",
+    check_records("type G with year 127: every year, no year",
         "02 6C E1 F1", FALSE,
+        "{\"records\":{\"date\":{\"value\":\"--01-01\"}}}"
+    );
+    check_records("type G with month 15 and year 127: every month, no month",
+        "02 6C EF FF", FALSE,
+        "{\"records\":{\"date\":{\"value\":\"---15\"}}}"
+    );
+    check_records("type G all bits set: no value",
+        "02 6C FF FF", FALSE,
         "{\"records\":{\"date\":{\"value\":null}}}"
+    );
+    check_records("type F with year 127: the yearly set day of a T230 (TKB3462)",
+        "84 8F 0F 6D 3B 17 E1 F1", FALSE,
+        "{\"records\":{\"datetime@s510\":{\"value\":\"--01-01T23:59\"}}}"
+    );
+    check_records("type F with month 15 and year 127: the monthly set day of a T230",
+        "84 8F 0F 6D 00 00 E1 FF", FALSE,
+        "{\"records\":{\"datetime@s510\":{\"value\":\"---01T00:00\"}}}"
+    );
+    check_records("type F with month 15 and a year: no value",
+        "04 6D 00 00 81 1F", FALSE,
+        "{\"records\":{\"datetime\":{\"value\":null}}}"
+    );
+    check_records("type F with month 13 and year 127: no value",
+        "04 6D 00 00 E1 FD", FALSE,
+        "{\"records\":{\"datetime\":{\"value\":null}}}"
+    );
+    check_records("type F with day 0 and year 127: no value",
+        "04 6D 00 00 E0 F1", FALSE,
+        "{\"records\":{\"datetime\":{\"value\":null}}}"
     );
     check_records("type F with hour 31 and minute 63: no value",
         "04 6D 3F 1F 21 01", FALSE,
@@ -501,6 +529,10 @@ PRIVATE void test_records(void)
     check_records("type I date and time with seconds",
         "06 6D 1E 05 0E 57 3A 00", FALSE,
         "{\"records\":{\"datetime\":{\"value\":\"2026-10-23T14:05:30\"}}}"
+    );
+    check_records("type I with year 127: every year, no year",
+        "06 6D 1E 05 0E E1 F1 00", FALSE,
+        "{\"records\":{\"datetime\":{\"value\":\"--01-01T14:05:30\"}}}"
     );
     check_records("type I with second 60: no value",
         "06 6D 3C 05 0E 57 3A 00", FALSE,
