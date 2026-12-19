@@ -134,6 +134,7 @@ yuno when it starts (only its own death leaves one), so a yuno that is not
 launched again keeps none: up to 7.25.21 only its next launch did. A file it cannot narrow is logged, and the yuno still
 runs: that file is not part of its configuration.
 
+(yuno-lifecycle-one-configuration)=
 ### 2.3 The `yunos` topic
 
 Defined in [`treedb_schema_yuneta_agent.c`](https://github.com/artgins/yunetas/blob/7.34.38/yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c). Per-yuno record. Important
@@ -147,7 +148,7 @@ columns:
 | `role_version`    | which version of that binary                                       |
 | `yuno_name`       | which configuration (joins to `configurations.id = role.name`)     |
 | `name_version`    | which version of that configuration                                |
-| `yuno_release`    | additional identity                                                |
+| `yuno_release`    | pkey2, `<role_version>-<name_version>`: one row per release        |
 | `yuno_disabled`   | bool — disabled yunos are skipped at boot                          |
 | `yuno_running`    | bool — true while the agent holds an open channel to the yuno      |
 | `yuno_playing`    | bool — true after a successful `EV_PLAY_YUNO_ACK`                  |
@@ -156,7 +157,18 @@ columns:
 | `start_priority`  | int 0..9 (default 5) — node-local launch order. See §4.8.          |
 | `sched_priority`  | int (default 20) — injected as the yuno's `sched_priority` attr. See §4.8.|
 | `cpu_core`        | int (default 0) — injected as the yuno's `cpu_core` attr. See §4.8. |
-| `configurations`  | hook — N:M against `configurations` for multi-file config sets     |
+| `configurations`  | hook to the configuration that `create-yuno` links (one, see below) |
+
+A yuno runs one configuration. At each launch the agent writes the files of
+`--config-file`: the environment and the variables of the yuno, the client of
+the agent, the configuration `<role>.<name>` at the `name_version` of the yuno
+([`get_yuno_config()`](https://github.com/artgins/yunetas/blob/7.34.38/yunos/c/yuno_agent/src/c_agent.c#L12179)),
+and the clients of its required services. Only the configuration is a
+versioned row, so `yuno_release` names the two versions that a release
+changes: the binary and the configuration. The agent makes the other files
+from the realm, from its own configuration and from the public services of
+other yunos, and a change in them makes no new release. The launch signature of §6.5 holds the realm, so a
+change of the realm restarts the yuno at the next restart of the node.
 
 A yuno record without a matching `binaries` row or `configurations` row fails at
 create time, not at start time:

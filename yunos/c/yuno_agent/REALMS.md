@@ -285,6 +285,33 @@ are agent-level attributes: one audit directory per host, not per realm.
 `audit_keep_days` (default `7`) is its retention. See
 [the agent's audit files](#agent-audit-files).
 
+(realms-node-wide-keys)=
+### 7.6 Yuno ids and configurations
+
+The keys of the `yunos` topic and of the `configurations` topic do not
+contain the realm. So each key is unique on the node, for all of its realms.
+
+- The key of a yuno is its `id`. Two realms on one node cannot use the same
+  `id`. The duplicate check of `create-yuno` compares the realm, the role,
+  the name and the release, and it does not look for the `id` in the other
+  realms. So the tool that plans the yunos of a node must keep each `id`
+  unique on the node.
+- The key of a configuration is `<role>.<name>`, and its version is the
+  second key. A yuno runs the configuration of its own role and `yuno_name`
+  ([Yuno lifecycle §2.3](#yuno-lifecycle-one-configuration)). If two realms on
+  one node run the same role with the same `yuno_name`, they use the same
+  configuration rows. To give them different configurations, give them
+  different names.
+
+Example: two tenants of `mqtt_broker` on one node, each in its own realm.
+Each one has its own `id` and its own `yuno_name`, so each one has its own
+configuration (`mqtt_broker.tenant_a` and `mqtt_broker.tenant_b`):
+
+```bash
+ycommand -c 'create-yuno id=broker_a realm_id=<realm A> yuno_role=mqtt_broker yuno_name=tenant_a'
+ycommand -c 'create-yuno id=broker_b realm_id=<realm B> yuno_role=mqtt_broker yuno_name=tenant_b'
+```
+
 ---
 
 ## 8. `bind_ip` — the realm's listen address
