@@ -53,7 +53,8 @@ namespaces, or there is no `openssl`, `ip`, `flock`, `/usr/bin/sudo` or
    `"yuno": {"enable_command_authz": true}` and the user given added to the
    users of its `Authz.initial_load` (a user that was there stays), the rest
    of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
-   the old file, and the restart is queued. A json with a comment of the
+   the old file, and the restart is queued. A user linked to `root` is
+   refused, `bad-seeds`. A json with a comment of the
    loader (`#^^`) is refused, `bad-json`, and one that writes
    `authz.initial_load` in another case, `initial-load-case`.
 

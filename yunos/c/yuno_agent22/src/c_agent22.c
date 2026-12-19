@@ -214,6 +214,7 @@ PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles);
 PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1610,6 +1611,84 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
 
 /***************************************************************************
+ *  What set-leaf can seed, and nothing more: a user is linked only to the
+ *  roles of a leaf (agent-deploy, agent-operate, agent-read, agent-test) or
+ *  to a role given in the same call, and a role given only grants
+ *  command-yuno of the agent, scoped, with no parent. So set-leaf closes a
+ *  node and links its operators, and cannot make anybody root. NULL when
+ *  the seeds can go, else why not.
+ ***************************************************************************/
+PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
+{
+    static const char *leaf_roles[] = {
+        "agent-deploy", "agent-operate", "agent-read", "agent-test", NULL
+    };
+    if(!json_absent(jn_roles)) {
+        if(!json_is_array(jn_roles)) {
+            return "roles is not a list";
+        }
+        size_t i; json_t *role;
+        json_array_foreach(jn_roles, i, role) {
+            const char *id = json_string_value(json_object_get(role, "id"));
+            const char *service = json_string_value(json_object_get(role, "service"));
+            const char *permission = json_string_value(json_object_get(role, "permission"));
+            const char *parent = json_string_value(json_object_get(role, "parent_role_id"));
+            json_t *parameters = json_object_get(role, "parameters");
+            if(empty_string(id) || !service || strcmp(service, "agent")!=0 ||
+                    !permission || strcmp(permission, "command-yuno")!=0 ||
+                    json_object_get(role, "permissions") ||
+                    !empty_string(parent) ||
+                    !json_is_object(parameters) || json_object_size(parameters)==0) {
+                return "a role given can only grant command-yuno of the service agent, "
+                    "with parameters (its scope) and no parent";
+            }
+        }
+    }
+    if(!json_absent(jn_users)) {
+        if(!json_is_array(jn_users)) {
+            return "users is not a list";
+        }
+        size_t i; json_t *user;
+        json_array_foreach(jn_users, i, user) {
+            json_t *jn_refs = json_object_get(user, "roles");
+            if(!json_is_array(jn_refs)) {
+                return "a user given has no list of roles";
+            }
+            size_t j; json_t *jn_ref;
+            json_array_foreach(jn_refs, j, jn_ref) {
+                const char *ref = json_string_value(jn_ref);
+                char role_id[NAME_MAX];
+                if(!ref || strncmp(ref, "roles^", 6)!=0 ||
+                        strlen(ref) < 6 + sizeof("^users") ||
+                        strcmp(ref + strlen(ref) - 6, "^users")!=0 ||
+                        strlen(ref) - 12 >= sizeof(role_id)) {
+                    return "a role of a user given is not written roles^<role>^users";
+                }
+                snprintf(role_id, sizeof(role_id), "%.*s", (int)(strlen(ref) - 12), ref + 6);
+                BOOL allowed = FALSE;
+                for(int k=0; leaf_roles[k]; k++) {
+                    if(strcmp(role_id, leaf_roles[k])==0) {
+                        allowed = TRUE;
+                    }
+                }
+                size_t r; json_t *role;
+                json_array_foreach(jn_roles, r, role) {
+                    const char *id = json_string_value(json_object_get(role, "id"));
+                    if(id && strcmp(role_id, id)==0) {
+                        allowed = TRUE;
+                    }
+                }
+                if(!allowed) {
+                    return "a user given can only be linked to agent-deploy, agent-operate, "
+                        "agent-read, agent-test or a role given in the same call";
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  Merge the seeds `given` into the list `list` of Authz.initial_load, by
  *  id: a seed given replaces the one of the same id, a new one is appended.
  *  -1 when a seed given is not a dict with a string id (nothing merged).
@@ -1681,6 +1760,21 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     BOOL command_authz = json_is_true(jn_authz);
     json_t *jn_users = json_object_get(kw, "users");
     json_t *jn_roles = json_object_get(kw, "roles");
+    const char *why = refuse_leaf_seeds(jn_users, jn_roles);
+    if(why) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "set-leaf: users or roles out of what a leaf takes, refused",
+            "why",          "%s", why,
+            "username",     "%s", kw_get_str(gobj, kw, "__username__", "", 0),
+            NULL
+        );
+        return refuse_command(gobj, "bad-seeds",
+            json_sprintf("%s: %s: nothing changed", gobj_yuno_role_plus_name(), why),
+            kw  // owned
+        );
+    }
 
     /*----------------------------------------*
      *  The main agent can be restarted
@@ -1799,23 +1893,32 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
      *  One write: the copy, the temporary
      *  file, and its rename over the json
      *----------------------------------------*/
-    int ret = copyfile(path, backup_path, (int)(st.st_mode & 0777), TRUE);   // Error already logged
-    if(ret == 0) {
-        unlink(tmp_path);
-        ret = json_dump_file(root, tmp_path, JSON_INDENT(4));
-        if(ret < 0) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "set-leaf: cannot write the temporary json",
-                "path",         "%s", tmp_path,
-                NULL
-            );
-        }
+    /*
+     *  The copy is a hard link to the old file (it keeps the old bytes when
+     *  the new file is renamed over the name), and the temporary file is
+     *  created new (O_EXCL|O_NOFOLLOW): neither follows a link left there
+     */
+    int ret = 0;
+    if((unlink(backup_path) < 0 && errno != ENOENT) || link(path, backup_path) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "set-leaf: cannot keep the copy of the old json",
+            "path",         "%s", backup_path,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        ret = -1;
     }
+    int fd = -1;
     if(ret == 0) {
-        int fd = open(tmp_path, O_RDONLY|O_CLOEXEC);
-        if(fd < 0 || fsync(fd) < 0 || chmod(tmp_path, st.st_mode & 0777) < 0 ||
+        if(unlink(tmp_path) < 0 && errno != ENOENT) {
+            ret = -1;
+        } else {
+            fd = open(tmp_path, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, st.st_mode & 0777);
+        }
+        if(fd < 0 || fchmod(fd, st.st_mode & 0777) < 0 ||
+                json_dumpfd(root, fd, JSON_INDENT(4)) < 0 || fsync(fd) < 0 ||
                 rename(tmp_path, path) < 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,

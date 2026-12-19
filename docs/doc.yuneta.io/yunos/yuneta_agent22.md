@@ -402,9 +402,10 @@ What it does, in this order:
    the `users` and the `roles` given to the `Authz.initial_load` of
    `"global"`. A user or a role given replaces the one of the same id, and
    the others stay.
-3. It writes the file in one step: a copy of the old file in
-   `yuneta_agent.json.pre-set-leaf`, then a temporary file renamed over the
-   json. The links and the gate go in the same write, so the users given can
+3. It writes the file in one step: the old file stays as
+   `yuneta_agent.json.pre-set-leaf` (a hard link to it), and a new temporary
+   file is renamed over the json. Neither follows a symbolic link left at its
+   name. The links and the gate go in the same write, so the users given can
    command the node when the gate takes effect.
 4. It restarts the main agent as `restart-agent` does. The yunos go on, and
    the main agent takes the file at its start.
@@ -412,9 +413,19 @@ What it does, in this order:
 `set-leaf command_authz=false` opens the node again. A seed link stays: the
 store does not let anyone cut it while the json declares it.
 
-It refuses, and changes nothing, when:
+A role that the store of the agent has already is not written again at a
+restart: the seeds create what is missing and never rewrite a record. To
+change the scope of a role, give it a new id, and link the users to the new
+one.
+
+It links users to the roles of a leaf and nothing more, so it cannot make
+anybody root. It refuses, and changes nothing, when:
 
 - The operator has no permission `set-leaf` (`no-permission`).
+- A user given is linked to another role than `agent-deploy`,
+  `agent-operate`, `agent-read`, `agent-test` or a role given in the same
+  call, or a role given grants more than `command-yuno` of the service
+  `agent`, with a scope and no parent (`bad-seeds`).
 - The json is not plain json (`bad-json`): a configuration with comments of
   the loader (`#^^`) must lose them by hand first, because a rewrite loses
   them.
