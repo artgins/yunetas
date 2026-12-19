@@ -1243,14 +1243,17 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-`, `stats-` and `check-` commands, `snaps`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 `command-yuno` passes the gate with `agent-operate`. On a leaf the agent then
 asks the permission `command-yuno`, with two keys that it builds itself: the
 `service` and the name of the inner `command` (the first word of its line).
 So a role gives `command-yuno` only for the inner commands that it lists.
-The agent asks it only while the gate is on:
+The inner command must start with a plain name (`[a-z0-9-]`, then a blank or
+the end): a capital, a quote or a blank before it is refused, because the
+parser of the yuno reads it in another way. The agent asks it only while
+the gate is on:
 
 ```json
 {
@@ -1273,9 +1276,9 @@ What else to know:
 - A command that the control center sends with no operator assertion is of
   the user `controlcenter` (its `service_principal`), which has no role
   unless the json file links one.
-- `command-agent` passes the gate with `agent-read`, and the command that it
-  sends on (to the service `authz`, for example) passes the gate again, with
-  its own name.
+- `command-agent` and `stats-agent` are in no role: on a closed leaf only
+  root runs them. With `service=controlcenter` they send on the link of the
+  agent to its control center, with the identity of the agent.
 - The card of the agent says `command_authz`, `true` or `false`, so a deploy
   center sees which leaves are closed.
 - A refusal is answered with `-403` and logged as an ERROR (*"No permission

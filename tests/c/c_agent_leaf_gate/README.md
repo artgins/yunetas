@@ -25,9 +25,9 @@ loopback, root) and as each user with a password.
 2. `reader` runs the reads (`help`, `list-yunos`, `list-binaries`,
    `check-yunos`, `snaps`, and `get-global-trace` of `__yuno__`). It gets
    -403 for `install-binary`, `read-file` (a read of configurations),
-   `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`, and `users` of
-   the service `authz` through `command-agent` (the command that
-   `command-agent` sends on passes the gate again).
+   `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`,
+   `command-agent` and `stats-agent` (they can send on the link of the agent
+   to its control center, so on a leaf they are for root only).
 3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
    -403), shoots a snap and removes it (the child role `agent-deploy-store`
    gives `create` and `delete` in the treedb of the agent), and gets -403 for
@@ -35,13 +35,15 @@ loopback, root) and as each user with a password.
 4. `operator` runs `run-yuno` (it passes the gate) and `command-yuno` of
    `get-global-trace` (it passes the permission `command-yuno`: no yuno
    runs). It gets -403 for `command-yuno` of `set-global-trace`, with the
-   inner command named in the answer, and for `install-binary`.
+   inner command named in the answer, for `command-yuno` of
+   `GET-global-trace` (not a plain name), and for `install-binary`.
 5. `nobody` cannot open a session: *"User has not authz in service"*.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, nine ERRORs *"No
-permission to execute command"* (the refusals of the gate) and one *"No
-permission to command-yuno of the command"*.
+*"BAD gbuf_decref()"*, no *"system memory not free"*, ten ERRORs *"No
+permission to execute command"* (the refusals of the gate), one *"No
+permission to command-yuno of the command"* and one *"... of a command that
+is not a plain name"*.
 
 Skipped (77) without the agent binary, `ip`, python `websockets` or
 unprivileged namespaces.

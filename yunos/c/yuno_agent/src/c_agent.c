@@ -8032,9 +8032,33 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      */
     const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
     if(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username)) {
+        /*
+         *  The name the role lists must be the name the yuno's parser runs:
+         *  only a plain name is taken (a quote, a capital or a blank before
+         *  it would be read otherwise by the parser), the rest is refused
+         */
         char inner_command[NAME_MAX];
         const char *line = json_string_value(jn_command);
-        size_t len = strcspn(line, " \t");
+        size_t len = strspn(line, "abcdefghijklmnopqrstuvwxyz0123456789-");
+        if(len == 0 || len >= sizeof(inner_command) || (line[len] != 0 && line[len] != ' ')) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "No permission to command-yuno of a command that is not a plain name",
+                "username",     "%s", username,
+                NULL
+            );
+            JSON_DECREF(jn_command);
+            return msg_iev_build_response(gobj,
+                -403,
+                json_sprintf("%s: with the gate on, command-yuno takes a command that starts with a plain name ([a-z0-9-], then a blank)",
+                    gobj_yuno_role_plus_name()
+                ),
+                0,
+                0,
+                kw  // owned
+            );
+        }
         snprintf(inner_command, sizeof(inner_command), "%.*s", (int)len, line);
         const char *permission = "command-yuno";
         json_t *kw_authz = json_pack("{s:s, s:s, s:s}",

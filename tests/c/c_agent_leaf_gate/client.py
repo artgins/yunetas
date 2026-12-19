@@ -150,7 +150,8 @@ async def main():
                       ("read-file filename=/yuneta/agent/yuneta_agent.json", "agent"),
                       ("run-yuno id=nosuch", "agent"),
                       ("set-global-trace level=machine set=1", "__yuno__"),
-                      ("command-agent service=authz command=users", "agent")):
+                      ("command-agent service=authz command=users", "agent"),
+                      ("stats-agent", "agent")):
         r = await ask(ws, line, dst)
         check("reader: %s refused: %s" % (line, r.get("comment")), refused(r))
 
@@ -189,6 +190,9 @@ async def main():
     r = await ask(ws, "command-yuno service=__root__ command=set-global-trace")
     check("operator: command-yuno of set-global-trace refused, naming it: %s" % r.get("comment"),
         refused(r) and "set-global-trace" in (r.get("comment") or ""))
+    r = await ask(ws, "command-yuno service=__root__ command=GET-global-trace")
+    check("operator: command-yuno of a name that is not plain (a capital) refused: %s" % r.get("comment"),
+        refused(r) and "plain name" in (r.get("comment") or ""))
     r = await ask(ws, "install-binary id=x content64=aGk=")
     check("operator: install-binary refused: %s" % r.get("comment"), refused(r))
 

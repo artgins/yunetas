@@ -4,9 +4,10 @@
 #   closed leaf of a deploy center), and drive it from its 1991 as users
 #   with one role each: client.py checks what each one can run. Then the
 #   agent is stopped in order, and its log must have no "BAD gbuf_decref()"
-#   and no "system memory not free", nine ERRORs "No permission to execute
+#   and no "system memory not free", ten ERRORs "No permission to execute
 #   command" (the refusals of the gate) and one "No permission to
-#   command-yuno of the command" (the refusal of command-yuno).
+#   command-yuno of the command" and one "... of a command that is not a
+#   plain name" (the refusals of command-yuno).
 #
 #   Usage: run_test.sh <yuneta_agent binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -90,13 +91,18 @@ if grep -aq "system memory not free" "$WORK/agent.log"; then
     failed=1
 fi
 n=$(grep -ac "No permission to execute command" "$WORK/agent.log")
-if [ "$n" != "9" ]; then
-    echo "TEST FAILED: $n x \"No permission to execute command\", expected 9 (the refusals of the gate)"
+if [ "$n" != "10" ]; then
+    echo "TEST FAILED: $n x \"No permission to execute command\", expected 10 (the refusals of the gate)"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of the command" "$WORK/agent.log")
 if [ "$n" != "1" ]; then
     echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 1"
+    failed=1
+fi
+n=$(grep -ac "No permission to command-yuno of a command that is not a plain name" "$WORK/agent.log")
+if [ "$n" != "1" ]; then
+    echo "TEST FAILED: $n x \"... a command that is not a plain name\", expected 1"
     failed=1
 fi
 if [ $failed -ne 0 ]; then

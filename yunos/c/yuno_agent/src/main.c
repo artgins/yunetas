@@ -351,8 +351,6 @@ PRIVATE char variable_config[]= "\
                         'command': [                                \n\
                             'help',                                 \n\
                             'authzs',                               \n\
-                            'command-agent',                        \n\
-                            'stats-agent',                          \n\
                             'ping',                                 \n\
                             'node-uuid',                            \n\
                             'check-json',                           \n\
