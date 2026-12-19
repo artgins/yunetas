@@ -319,6 +319,15 @@ registers them (`find-new-yunos create=1`), then runs `deactivate-snap` — whic
 triggers the agent's `restart_nodes()` (SIGKILL + treedb reload), promoting the
 newest release of every yuno.
 
+With `--check-after N` (CLI 1.7.3, SDK 7.34.40), it then waits `N` seconds and
+asks the agent whether the deploy went well (see
+[Checking that a deploy went well](#yuneta-agent-check-yunos)). Each yuno that
+is not ok is printed with its verdict, and the exit code is 1:
+
+```bash
+yunetas upgrade-yunos -y --check-after 30
+```
+
 ### Resuming a half-applied upgrade
 
 The deploy is **idempotent**: re-running `sync` then `upgrade-yunos` after a run

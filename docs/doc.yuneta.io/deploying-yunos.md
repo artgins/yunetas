@@ -344,6 +344,8 @@ ycommand -c 'check-yunos since=1797684145'
 Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
 or `restarted` (its watcher launched it again: it crashed). See
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
+`yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
+check, and exits with 1 when a yuno is not ok.
 
 The preview has one line for each yuno that has a newer binary or
 configuration. A line is the `create-yuno` command that registers the yuno at
