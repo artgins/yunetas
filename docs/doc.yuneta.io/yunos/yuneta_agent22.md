@@ -391,9 +391,23 @@ command it, with no hand edit and no SSH (see
 [A closed leaf](#yuneta-agent-closed-leaf)):
 
 ```bash
-ycommand --url=wss://<control center>:1997 <login options> -c \
-    'command-agent id=<node> command="set-leaf command_authz=true users=[{\"id\":\"deployer@example.com\",\"roles\":[\"roles^agent-deploy^users\",\"roles^agent-read^users\"]}]"'
+ycommand --url=wss://<control center>:1997 <login options> -w 20 -c \
+    "command-agent agent_id=<node> cmd2agent='set-leaf command_authz=true users=[{\"id\":\"deployer@example.com\",\"roles\":[\"roles^agent-deploy^users\",\"roles^agent-read^users\"]}]'"
 ```
+
+The control center gets this line:
+
+```text
+command-agent agent_id=<node> cmd2agent='set-leaf command_authz=true users=[{"id":"deployer@example.com","roles":["roles^agent-deploy^users","roles^agent-read^users"]}]'
+```
+
+The command parser reads a value in quotes up to the next quote of the
+same kind, and it has no escapes. So put the value of `cmd2agent` in single
+quotes, and write the json in it with no single quote and no blank. In the
+shell line above, `\"` is the escape of the shell: it gives the control
+center a plain `"`. `-w 20` waits for the answer of agent22. Without it,
+`ycommand` ends after the control center sends the command, and the answer
+is lost.
 
 What it does, in this order:
 
