@@ -213,6 +213,7 @@ PRIVATE json_t *cmd_open_console(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_close_console(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_upgrade_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -255,6 +256,13 @@ PRIVATE sdata_desc_t pm_write_tty[] = {
 PRIVATE sdata_desc_t pm_upgrade_agent[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "content64",    0,              0,          "The new yuneta_agent binary in base64. Use content64=$$(/yuneta/agent/yuneta_agent)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_set_leaf[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_BOOLEAN,   "command_authz",0,              0,          "true: close the node (the gate of the commands of the main agent on); false: open it. Required"),
+SDATAPM (DTP_LIST,      "users",        0,              0,          "Users to link in Authz.initial_load of the main agent: [{\"id\": \"...\", \"roles\": [\"roles^<role>^users\"]}]. A user given replaces the one of the same id"),
+SDATAPM (DTP_LIST,      "roles",        0,              0,          "Roles to seed in Authz.initial_load of the main agent, a role scoped for command-yuno for example. A role given replaces the one of the same id"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_install_package[] = {
@@ -331,6 +339,7 @@ SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nUpgrading this node\n-------------------"),
 SDATACM2 (DTP_SCHEMA,    "upgrade-agent",   0,                  0,                  pm_upgrade_agent,cmd_upgrade_agent,"Replace the binary of the main agent (yuneta_agent) and restart it in its systemd unit. Only on a node that builds from source: on a package node the agent comes in the package"),
 SDATACM2 (DTP_SCHEMA,    "restart-agent",   0,                  0,                  0,              cmd_restart_agent,"Restart the main agent in its systemd unit (yuneta_agent.service) with the binary on disk (/yuneta/agent/yuneta_agent), or start it when it does not run. Nothing is uploaded: for a node whose main agent on disk is already the one it must run. Refused while a build-package job runs, when the binary on disk is not a main agent, and when the main agent runs outside its unit. It answers before the main agent is back"),
+SDATACM2 (DTP_SCHEMA,    "set-leaf",        0,                  0,                  pm_set_leaf,    cmd_set_leaf,   "Close or open the node for a deploy center: set the gate of the commands of the main agent (yuno.enable_command_authz of /yuneta/agent/yuneta_agent.json) and link users and roles in its Authz.initial_load, in one write (a temporary file renamed over the json, a copy of the old one kept), then restart the main agent as restart-agent does (its yunos go on). A json that is not plain json, or that writes authz.initial_load in another case, is refused. Permission set-leaf"),
 SDATACM2 (DTP_SCHEMA,    "install-package", 0,                  0,                  pm_install_package,cmd_install_package,"Download a yuneta-agent package (.deb or .rpm) from an https url, check its sha256 and its name and install it, as root in a transient systemd unit started by " PACKAGE_PROGRAM " (in the package): its postinst restarts the main agent and then this one. Only on a node that runs from a package. The answer comes at once: install-package-status says how it went"),
 SDATACM2 (DTP_SCHEMA,    "install-package-status",0,            0,                  pm_install_package_status,cmd_install_package_status,"How the last install-package or install-stored-package went: its result, its units, the end of its journal, and the version of yuneta-agent installed"),
 
@@ -397,6 +406,7 @@ SDATAAUTHZ (DTP_SCHEMA, "install-package",  0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "upload-packages",  0,      0,      0,      "Permission to upload yuneta-agent packages into the store of this node and to list it (upload-package, list-stored-packages). It writes packages in the store and removes the old ones, and nothing else: installing one is install-package"),
 SDATAAUTHZ (DTP_SCHEMA, "upgrade-agent",    0,      0,      0,      "Permission to replace the binary of the main agent and restart it. Equivalent to root where yuneta has sudo (the default of the package): the main agent runs the binary given, as yuneta"),
 SDATAAUTHZ (DTP_SCHEMA, "restart-agent",    0,      0,      0,      "Permission to restart the main agent in its systemd unit, with the binary that is on disk (restart-agent)"),
+SDATAAUTHZ (DTP_SCHEMA, "set-leaf",         0,      0,      0,      "Permission to close or open the node (set-leaf): the gate of the commands of the main agent and the users and roles of its Authz.initial_load. Equivalent to root over the main agent: it says who commands it"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
 SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
 SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
@@ -1598,6 +1608,269 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
 
 
+
+/***************************************************************************
+ *  Merge the seeds `given` into the list `list` of Authz.initial_load, by
+ *  id: a seed given replaces the one of the same id, a new one is appended.
+ *  -1 when a seed given is not a dict with a string id (nothing merged).
+ ***************************************************************************/
+PRIVATE int merge_seeds_by_id(json_t *list, json_t *given)
+{
+    size_t i; json_t *seed;
+    json_array_foreach(given, i, seed) {
+        if(!json_is_object(seed) || !json_is_string(json_object_get(seed, "id"))) {
+            return -1;
+        }
+    }
+    json_array_foreach(given, i, seed) {
+        const char *id = json_string_value(json_object_get(seed, "id"));
+        BOOL replaced = FALSE;
+        size_t j; json_t *old;
+        json_array_foreach(list, j, old) {
+            const char *old_id = json_string_value(json_object_get(old, "id"));
+            if(old_id && strcmp(old_id, id)==0) {
+                json_array_set(list, j, seed);
+                replaced = TRUE;
+                break;
+            }
+        }
+        if(!replaced) {
+            json_array_append(list, seed);
+        }
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Close or open the node for a deploy center: the gate of the commands of
+ *  the main agent (`"yuno": {"enable_command_authz": ...}` of its json file)
+ *  and the users and roles of its `Authz.initial_load`, in one write: a
+ *  temporary file renamed over the json, with a copy of the old one kept.
+ *  The links and the gate go in the same write, so whoever closes the node
+ *  is linked when the gate takes effect. Then the main agent restarts as
+ *  restart-agent does (its yunos go on). The json is read as plain json: one
+ *  with comments (the `#^^` of the loader) is refused, because a rewrite
+ *  would lose them. So is one that writes `authz.initial_load` in another
+ *  case: that key replaces the seeds of the agent instead of adding to them,
+ *  and a closed node would lose the roles of a leaf.
+ ***************************************************************************/
+PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "set-leaf";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  Parameters
+     *----------------------------------------*/
+    json_t *jn_authz = json_object_get(kw, "command_authz");
+    if(!json_is_boolean(jn_authz)) {
+        return refuse_command(gobj, "bad-parameter",
+            json_sprintf("%s: command_authz=true|false is required", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    BOOL command_authz = json_is_true(jn_authz);
+    json_t *jn_users = json_object_get(kw, "users");
+    json_t *jn_roles = json_object_get(kw, "roles");
+
+    /*----------------------------------------*
+     *  The main agent can be restarted
+     *----------------------------------------*/
+    int held = build_package_lock_held(gobj);
+    if(held != 0) {
+        return refuse_command(gobj, held > 0? "busy" : "build-lock-error",
+            json_sprintf(held > 0?
+                "%s: a build-package job runs, and it replaces the agents on disk: ask again when it ends" :
+                "%s: cannot read the lock of build-package: see the log",
+                gobj_yuno_role_plus_name()),
+            kw  // owned
+        );
+    }
+    if(main_agent_unit_pid() <= 0 && main_agent_runs()) {
+        return refuse_command(gobj, "outside-unit",
+            json_sprintf(
+                "%s: the main agent runs outside its systemd unit (%s): nothing changed, "
+                "stop it and start the unit by hand",
+                gobj_yuno_role_plus_name(), MAIN_AGENT_UNIT),
+            kw  // owned
+        );
+    }
+
+    /*----------------------------------------*
+     *  The json file of the main agent
+     *----------------------------------------*/
+    char path[PATH_MAX];
+    char tmp_path[PATH_MAX];
+    char backup_path[PATH_MAX];
+    if(!build_path(path, sizeof(path), AGENT_DIR, MAIN_AGENT ".json", NULL) ||
+            !build_path(tmp_path, sizeof(tmp_path), AGENT_DIR, "." MAIN_AGENT ".json.set-leaf", NULL) ||
+            !build_path(backup_path, sizeof(backup_path), AGENT_DIR, MAIN_AGENT ".json.pre-set-leaf", NULL)) {
+        return refuse_command(gobj, "bad-path",
+            json_sprintf("%s: cannot build the path of the json of the main agent", gobj_yuno_role_plus_name()),
+            kw  // owned
+        );  // Error already logged
+    }
+    struct stat st;
+    if(stat(path, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "set-leaf: the json of the main agent cannot be read",
+            "path",         "%s", path,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return refuse_command(gobj, "no-json",
+            json_sprintf("%s: cannot read %s: %s", gobj_yuno_role_plus_name(), path, strerror(errno)),
+            kw  // owned
+        );
+    }
+    json_error_t error;
+    json_t *root = json_load_file(path, 0, &error);
+    if(!json_is_object(root)) {
+        json_t *comment = json_sprintf(
+            "%s: %s is not plain json (line %d: %s): nothing changed. "
+            "A config with comments (#^^) must lose them by hand first",
+            gobj_yuno_role_plus_name(), path, error.line, error.text
+        );
+        JSON_DECREF(root)
+        return refuse_command(gobj, "bad-json", comment, kw);
+    }
+
+    json_t *jn_global = json_object_get(root, "global");
+    if(!jn_global) {
+        jn_global = json_object();
+        json_object_set_new(root, "global", jn_global);
+    }
+    const char *key; json_t *value;
+    json_object_foreach(jn_global, key, value) {
+        if(strcasecmp(key, "Authz.initial_load")==0 && strcmp(key, "Authz.initial_load")!=0) {
+            json_t *comment = json_sprintf(
+                "%s: %s writes '%s': it replaces the seeds of the main agent, the roles of a "
+                "leaf among them. Write it Authz.initial_load first: nothing changed",
+                gobj_yuno_role_plus_name(), path, key
+            );
+            JSON_DECREF(root)
+            return refuse_command(gobj, "initial-load-case", comment, kw);
+        }
+    }
+    json_t *jn_initial_load = json_object_get(jn_global, "Authz.initial_load"); // a key: it holds dots
+    if(!jn_initial_load) {
+        jn_initial_load = json_object();
+        json_object_set_new(jn_global, "Authz.initial_load", jn_initial_load);
+    }
+    const char *sections[] = {"users", "roles"};
+    json_t *givens[] = {jn_users, jn_roles};
+    for(int k=0; k<2; k++) {
+        if(json_absent(givens[k])) {
+            continue;
+        }
+        json_t *list = json_object_get(jn_initial_load, sections[k]);
+        if(!list) {
+            list = json_array();
+            json_object_set_new(jn_initial_load, sections[k], list);
+        }
+        if(!json_is_array(list) || !json_is_array(givens[k]) || merge_seeds_by_id(list, givens[k])<0) {
+            json_t *comment = json_sprintf(
+                "%s: the %s given, or the ones of %s, are not a list of dicts with an id: nothing changed",
+                gobj_yuno_role_plus_name(), sections[k], path
+            );
+            JSON_DECREF(root)
+            return refuse_command(gobj, "bad-seeds", comment, kw);
+        }
+    }
+    json_t *jn_yuno = json_object_get(root, "yuno");
+    if(!jn_yuno) {
+        jn_yuno = json_object();
+        json_object_set_new(root, "yuno", jn_yuno);
+    }
+    json_object_set_new(jn_yuno, "enable_command_authz", json_boolean(command_authz));
+
+    /*----------------------------------------*
+     *  One write: the copy, the temporary
+     *  file, and its rename over the json
+     *----------------------------------------*/
+    int ret = copyfile(path, backup_path, (int)(st.st_mode & 0777), TRUE);   // Error already logged
+    if(ret == 0) {
+        unlink(tmp_path);
+        ret = json_dump_file(root, tmp_path, JSON_INDENT(4));
+        if(ret < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "set-leaf: cannot write the temporary json",
+                "path",         "%s", tmp_path,
+                NULL
+            );
+        }
+    }
+    if(ret == 0) {
+        int fd = open(tmp_path, O_RDONLY|O_CLOEXEC);
+        if(fd < 0 || fsync(fd) < 0 || chmod(tmp_path, st.st_mode & 0777) < 0 ||
+                rename(tmp_path, path) < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "set-leaf: cannot put the new json in place",
+                "path",         "%s", path,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            ret = -1;
+        }
+        if(fd >= 0) {
+            close(fd);
+        }
+    }
+    JSON_DECREF(root)
+    if(ret < 0) {
+        unlink(tmp_path);
+        return refuse_command(gobj, "write-failed",
+            json_sprintf("%s: cannot write %s (see the log): nothing changed", gobj_yuno_role_plus_name(), path),
+            kw  // owned
+        );
+    }
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_OPERATIONAL,
+        "msg",          "%s", command_authz? "set-leaf: node closed (gate on)" : "set-leaf: node opened (gate off)",
+        "path",         "%s", path,
+        "backup",       "%s", backup_path,
+        "username",     "%s", kw_get_str(gobj, kw, "__username__", "", 0),
+        NULL
+    );
+
+    /*----------------------------------------*
+     *  The main agent takes it at its start
+     *----------------------------------------*/
+    int restarted = queue_main_agent_restart(gobj);    // Error already logged
+    return msg_iev_build_response(
+        gobj,
+        restarted < 0? -1 : 0,
+        json_sprintf(restarted < 0?
+            "%s: %s written, but the restart of the main agent failed (see the log)" :
+            "%s: %s written: restart of the main agent queued",
+            gobj_yuno_role_plus_name(), path
+        ),
+        0,
+        json_pack("{s:b, s:s, s:s}",
+            "command_authz", command_authz,
+            "file", path,
+            "backup", backup_path
+        ),
+        kw  // owned
+    );
+}
 
 /***************************************************************************
  *  Install a yuneta-agent package from an https url: the way a package

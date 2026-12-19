@@ -382,6 +382,49 @@ A refusal has the result -1 and a `reason` in its data:
 The command refuses no kind of node: a package node and a source node take
 it alike. The test `test_c_agent22_restart_agent` pins each case.
 
+(agent22-set-leaf)=
+## Closing a leaf (`set-leaf`)
+
+A deploy center closes a leaf with `set-leaf` (7.34.40+). The command turns
+on the gate of the commands of the main agent and links the users that
+command it, with no hand edit and no SSH (see
+[A closed leaf](#yuneta-agent-closed-leaf)):
+
+```bash
+ycommand --url=wss://<control center>:1997 <login options> -c \
+    'command-agent id=<node> command="set-leaf command_authz=true users=[{\"id\":\"deployer@example.com\",\"roles\":[\"roles^agent-deploy^users\",\"roles^agent-read^users\"]}]"'
+```
+
+What it does, in this order:
+
+1. It reads `/yuneta/agent/yuneta_agent.json` as plain json.
+2. It sets `"yuno": {"enable_command_authz": true}` (or `false`), and adds
+   the `users` and the `roles` given to the `Authz.initial_load` of
+   `"global"`. A user or a role given replaces the one of the same id, and
+   the others stay.
+3. It writes the file in one step: a copy of the old file in
+   `yuneta_agent.json.pre-set-leaf`, then a temporary file renamed over the
+   json. The links and the gate go in the same write, so the users given can
+   command the node when the gate takes effect.
+4. It restarts the main agent as `restart-agent` does. The yunos go on, and
+   the main agent takes the file at its start.
+
+`set-leaf command_authz=false` opens the node again. A seed link stays: the
+store does not let anyone cut it while the json declares it.
+
+It refuses, and changes nothing, when:
+
+- The operator has no permission `set-leaf` (`no-permission`).
+- The json is not plain json (`bad-json`): a configuration with comments of
+  the loader (`#^^`) must lose them by hand first, because a rewrite loses
+  them.
+- The json writes `authz.initial_load` in another case
+  (`initial-load-case`). That key replaces the seeds of the main agent
+  instead of adding to them, and then a closed node loses the roles of a
+  leaf.
+- A `build-package` job runs (`busy`), or the main agent runs outside its
+  unit (`outside-unit`).
+
 (agent22-install-package)=
 ## Installing a package
 
@@ -1222,12 +1265,13 @@ of `agent22` goes in the configuration of the main agent: its json file
 | `upload-package`, `list-stored-packages` | `upload-packages` |
 | `upgrade-agent` | `upgrade-agent` |
 | `restart-agent` | `restart-agent` |
+| `set-leaf` | `set-leaf` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
 | `build-package`, `build-package-status` | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
-The `main.c` of the main agent seeds six roles. Each role grants one
+The `main.c` of the main agent seeds seven roles. Each role grants one
 permission of `agent22` and nothing else. They are for the account that
 deploys the nodes:
 
@@ -1239,6 +1283,7 @@ deploys the nodes:
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
 | `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
 | `agent22-restart-agent` | `restart-agent` | 7.34.21 |
+| `agent22-set-leaf` | `set-leaf`. It says who commands the main agent, so it grants as much as root over it. | 7.34.40 |
 
 A role grants nothing until a user is linked to it. The user belongs to the
 node, so the json file of the main agent names it:

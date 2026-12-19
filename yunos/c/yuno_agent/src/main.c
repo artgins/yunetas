@@ -108,7 +108,7 @@ PRIVATE char fixed_config[]= "\
  *  The users and roles of this agent are agent22's too: agent22 opens this
  *  store as a read-only replica (`Authz.master` false, `authz_service`
  *  agent) and seeds nothing of its own. So a role for a service of
- *  agent22 is seeded HERE. Six are, each granting one permission of
+ *  agent22 is seeded HERE. Seven are, each granting one permission of
  *  agent22 and nothing else, for the account that deploys the nodes:
  *  `agent22-install-package` (install-package, install-stored-package and
  *  install-package-status) and `agent22-upgrade-agent` (7.32.5+),
@@ -123,7 +123,10 @@ PRIVATE char fixed_config[]= "\
  *  next restart, its agents and its web server, so it is as much as
  *  upgrade-agent, and agent22 refuses a tag older than itself), and
  *  `agent22-restart-agent` (restart-agent, 7.34.21+: this agent restarts
- *  with the binary on disk, for a node that is up to date). A seventh
+ *  with the binary on disk, for a node that is up to date), and
+ *  `agent22-set-leaf` (set-leaf, 7.34.40+: it closes or opens the node for
+ *  a deploy center, the gate of this agent and its users, so it is as much
+ *  as root over this agent). An eighth
  *  role is for a command of THIS agent: `agent-restart-agent22`
  *  (restart-agent22, 7.34.19+: on a node that builds from source the build
  *  puts the new agent22 on disk, agent22's upgrade-agent restarts this
@@ -158,6 +161,15 @@ PRIVATE char fixed_config[]= "\
  *  can be linked on every node. Link a user only once the agent that
  *  runs has these roles: a seed that names a role the store has not is an
  *  ERROR at every start.
+ *
+ *  The roles of a closed leaf of a deploy center (7.34.40+), for this
+ *  agent with its gate of the commands on (`"yuno": {"enable_command_authz":
+ *  true}` in the json file): `agent-deploy`, `agent-operate`, `agent-read`
+ *  and `agent-test` name their commands in the scope of
+ *  `__execute_command__`, for this agent and its `__yuno__` service, and
+ *  `agent-deploy-store` and `agent-read-store`, their child roles, give the
+ *  permissions of the treedb of this agent that the snaps ask. With the gate
+ *  off they grant what they name and change nothing else.
  *
  *  The file must write the key as here, `Authz.initial_load`. A service
  *  name matches a key in any case, so `authz.initial_load` reaches the same

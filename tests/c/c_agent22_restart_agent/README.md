@@ -47,7 +47,17 @@ namespaces, or there is no `openssl`, `ip`, `flock`, `/usr/bin/sudo` or
    `no-permission`. One whose role is `agent22-restart-agent`: the restart
    is queued.
 
-Six restarts reach `systemctl`, and nothing else does. Then agent22 is
+9. `set-leaf` (7.34.40+). An operator whose role is
+   `agent22-install-package`: refused, `no-permission`. One whose role is
+   `agent22-set-leaf` closes the node: the json of the main agent then has
+   `"yuno": {"enable_command_authz": true}` and the user given added to the
+   users of its `Authz.initial_load` (a user that was there stays), the rest
+   of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
+   the old file, and the restart is queued. A json with a comment of the
+   loader (`#^^`) is refused, `bad-json`, and one that writes
+   `authz.initial_load` in another case, `initial-load-case`.
+
+Seven restarts reach `systemctl`, and nothing else does. Then agent22 is
 stopped in order. Its log must have no *"system memory not free"*, three
 *"main agent: restart queued"*, two *"main agent: start queued"* and one
 *"sudo -n systemctl restart FAILED"*.

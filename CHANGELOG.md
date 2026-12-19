@@ -4,6 +4,15 @@
 
 ### Added
 
+- **`set-leaf` of agent22 closes or opens a leaf (proposal A of the closed
+  system).** It writes `"yuno": {"enable_command_authz": true|false}` and
+  the users and roles given in the `Authz.initial_load` of the json of the
+  main agent, in one write (a copy of the old file kept, a temporary file
+  renamed over it), and restarts the main agent as `restart-agent` does. A
+  json that is not plain json, or that writes `authz.initial_load` in
+  another case, is refused. Its permission is `set-leaf`, and the main agent
+  seeds the role `agent22-set-leaf`. Docs: the agent22 page, *Closing a
+  leaf*. Test: `test_c_agent22_restart_agent`, case 9.
 - **The agent can close a leaf of a deploy center (proposal A of the closed
   system).** Every command of the agent carries `SDF_AUTHZ_X`. With the gate
   of the framework off (`enable_command_authz`, the default), that changes

@@ -907,11 +907,14 @@ the approval of the user, and A has two open points for the user.
 
 #### A. Only the deploy center changes a leaf
 
-The agent part (design items 1 to 4 and 6) is done, in `## Unreleased` of the
-CHANGELOG (user, 2026-12-19: *"adelante"*). The roles of `agent-deploy` and
-`agent-read` have child roles for the treedb of the agent, which the snaps
-ask (`agent-deploy-store`, `agent-read-store`). Item 5, `set-leaf` of
-agent22, remains.
+Done, in `## Unreleased` of the CHANGELOG (user, 2026-12-19: *"adelante"*),
+with `set-leaf` of agent22. The roles of `agent-deploy` and `agent-read` have
+child roles for the treedb of the agent, which the snaps ask
+(`agent-deploy-store`, `agent-read-store`). A security review of the first
+commit took `command-agent` and `stats-agent` out of `agent-read`: with
+`service=controlcenter` they send on the link of the agent to its control
+center, so on a closed leaf they are for root only. The two open points for
+the user stay.
 
 The commands of the agent that change what a node has (realms, binaries,
 configurations, yunos, public services, snaps) ask no permission. Every

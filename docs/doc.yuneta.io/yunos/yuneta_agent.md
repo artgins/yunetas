@@ -1217,8 +1217,10 @@ agent asks the permission `__execute_command__`, with the name of the command
 as its scope. A user runs only the commands that its roles name.
 
 Turn the gate on in the json file of the agent, and link each user to its
-roles. Write the key with a capital `A`, `Authz.initial_load`: then its lists
-are added to the ones of the agent. A restart of the agent applies both:
+roles. On a node, `set-leaf` of agent22 writes both and restarts the agent
+(see [Closing a leaf](#agent22-set-leaf)). By hand, write the key with a
+capital `A`, `Authz.initial_load`: then its lists are added to the ones of
+the agent. A restart of the agent applies both:
 
 ```json
 {

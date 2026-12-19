@@ -187,6 +187,15 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                     "parent_role_id": "",
                     "service": "agent22",
                     "permission": "restart-agent"
+                },
+                {
+                    "id": "agent22-set-leaf",
+                    "disabled": false,
+                    "description": "set-leaf of agent22, nothing else",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent22",
+                    "permission": "set-leaf"
                 }
             ],
             "users": [
@@ -207,6 +216,12 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
                     "roles": [
                         "roles^agent22-restart-agent^users"
                     ]
+                },
+                {
+                    "id": "leafer@sandbox.test",
+                    "roles": [
+                        "roles^agent22-set-leaf^users"
+                    ]
                 }
             ]
         }
@@ -217,6 +232,29 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
 }
 EOF
 sed -i -e "s|__AS_X__|$AS_X|" -e "s|__AS_Y__|$AS_Y|" "$WORK/yuneta_agent22.json"
+
+#
+#   The json files of the main agent that set-leaf meets: plain json with a
+#   user linked, json with a comment of the loader, and one that writes
+#   authz.initial_load in another case
+#
+cat > "$WORK/leaf-main.json" <<'LEAF_EOF'
+{
+    "global": {
+        "authz.master": true,
+        "Authz.initial_load": {
+            "users": [
+                {"id": "viewer@sandbox.test", "roles": ["roles^agent-read^users"]}
+            ]
+        }
+    },
+    "environment": {
+        "node_owner": "none"
+    }
+}
+LEAF_EOF
+printf '{\n    "global": { #^^ a comment of the loader\n    }\n}\n' > "$WORK/leaf-bad.json"
+printf '{"global": {"authz.initial_load": {"users": []}}}\n' > "$WORK/leaf-lower.json"
 
 #
 #   The lines of the control center: each command is named by a number
@@ -266,6 +304,14 @@ timeout 140 unshare -rmn --pid --fork --mount-proc bash -c "
         'ASSERTION_KEY $WORK/as.key' \
         'DATA AS deployer@sandbox.test restart-agent #10' \
         'DATA AS restarter@sandbox.test restart-agent #11' \
+        'DATA AS deployer@sandbox.test set-leaf command_authz=true' \
+        'SH cp $WORK/leaf-main.json /yuneta/agent/yuneta_agent.json' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"deployer@sandbox.test\",\"roles\":[\"roles^agent-deploy^users\"]}]' \
+        'SH cp /yuneta/agent/yuneta_agent.json $WORK/leaf-after.json; cp /yuneta/agent/yuneta_agent.json.pre-set-leaf $WORK/leaf-backup.json' \
+        'SH cp $WORK/leaf-bad.json /yuneta/agent/yuneta_agent.json' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=false' \
+        'SH cp $WORK/leaf-lower.json /yuneta/agent/yuneta_agent.json' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=0' \
         'SH cp $S/calls $WORK/calls' \
         'help' > '$WORK/cc.out' 2>&1 &
     CC=\$!
@@ -339,9 +385,28 @@ refused "restart-agent #9" "restart-failed"
 #   8. the permission
 refused "AS deployer@sandbox.test restart-agent #10" "no-permission"
 queued "AS restarter@sandbox.test restart-agent #11" true
-#   The restarts that reached systemctl: #1, #2, #3, #6, #9 (failed), #11
+#   9. set-leaf (7.34.40+): the permission, then the gate and the user
+#      written in the json of the main agent with a copy of the old one,
+#      and the restart queued. A json with a comment, and one that writes
+#      authz.initial_load in another case, are refused and not touched.
+refused "AS deployer@sandbox.test set-leaf command_authz=true" "no-permission"
+LEAF='AS leafer@sandbox.test set-leaf command_authz=true users=[{"id":"deployer@sandbox.test","roles":["roles^agent-deploy^users"]}]'
+[ "$(result_of "$LEAF")" = "0" ] || fail "set-leaf command_authz=true was not done: $(comment_of "$LEAF")"
+python3 -I - "$WORK/leaf-after.json" "$WORK/leaf-backup.json" "$WORK/leaf-main.json" <<'PY' || fail "set-leaf did not write the gate and the users, or kept no copy"
+import json, sys
+after = json.load(open(sys.argv[1]))
+assert after["yuno"]["enable_command_authz"] is True, after
+users = after["global"]["Authz.initial_load"]["users"]
+assert [u["id"] for u in users] == ["viewer@sandbox.test", "deployer@sandbox.test"], users
+assert after["global"]["authz.master"] is True and after["environment"]["node_owner"] == "none", after
+assert json.load(open(sys.argv[2])) == json.load(open(sys.argv[3]))
+PY
+refused "AS leafer@sandbox.test set-leaf command_authz=false" "bad-json"
+refused "AS leafer@sandbox.test set-leaf command_authz=0" "initial-load-case"
+#   The restarts that reached systemctl: #1, #2, #3, #6, #9 (failed), #11,
+#   and the one of set-leaf
 n=$(grep -cxF "restart --no-block yuneta_agent.service" "$WORK/calls" 2>/dev/null)
-[ "$n" = "6" ] || fail "$n restarts of yuneta_agent.service reached systemctl, expected 6"
+[ "$n" = "7" ] || fail "$n restarts of yuneta_agent.service reached systemctl, expected 7"
 grep -v -xF "restart --no-block yuneta_agent.service" "$WORK/calls" 2>/dev/null | grep -q . &&
     fail "systemctl got something else: $(grep -v -xF "restart --no-block yuneta_agent.service" "$WORK/calls")"
 #   9. the end, and the log
