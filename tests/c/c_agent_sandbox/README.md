@@ -164,6 +164,15 @@ has no `websockets`.
     one), and the real new release of `g` failed with *"Node already
     exists"*.
 
+15. The sha256 of a binary (7.34.40+). Before any job, `check-binaries-status`
+    is refused. `install-binary` of the `logcenter` recorded the sha256 of
+    the bytes sent. `check-binaries id=logcenter` hashes the file again in a
+    job, more than one turn of 4 MB, and ends `done` and `all_equal`, with
+    the hash of the bytes sent. The file is then replaced on disk with other
+    bytes (a rename, so the running yuno keeps its own), and a second job
+    says `differ`, with the hash of the new bytes. The file is put back. A
+    `check-binaries` of a role that is not installed is refused.
+
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with
 0). Until then a `run-yuno` is refused (*"alive but not connected to the

@@ -346,6 +346,7 @@ PRIVATE int publication_answer(hgobj gobj, json_t *jn_publish_md, json_t *kw);
 PRIVATE int publication_ask(hgobj gobj, json_t *yuno, const char *yuno_id, const char *service, json_int_t pid, BOOL stop);
 GOBJ_DECLARE_EVENT(EV_WATCH_READING);
 GOBJ_DECLARE_EVENT(EV_CLOSE_CONSOLE);
+GOBJ_DECLARE_EVENT(EV_HASH_BINARY);
 PRIVATE int watch_answer(hgobj gobj, json_t *jn_watch_md, json_t *kw);
 PRIVATE int delete_watch_of_channel(hgobj gobj, hgobj channel_gobj);
 PRIVATE int get_last_public_port(hgobj gobj);
@@ -492,6 +493,9 @@ PRIVATE json_t *cmd_remove_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_realms_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_yunos_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_binaries_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_binaries(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_binaries_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE void end_check_binaries(hgobj gobj, const char *state);
 PRIVATE json_t *cmd_configs_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_public_services_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -513,6 +517,12 @@ SDATAPM (DTP_INTEGER,   "level",        0,              0,          "command sea
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_check_binaries[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Check only the binaries of this role"),
+SDATAPM (DTP_STRING,    "version",      0,              0,          "Check only the binaries of this version"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_list_binaries[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
@@ -1117,6 +1127,8 @@ SDATACM2 (DTP_SCHEMA,   "delete-realm",     0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nBinaries\n--------"),
 SDATACM2 (DTP_SCHEMA,   "list-binaries",    0,                  a_list_binaries,    pm_list_binaries,    cmd_list_binaries,"List binaries"),
 SDATACM2 (DTP_SCHEMA,   "list-binaries-instances",0,            a_binaries_instances,pm_list_binaries,   cmd_binaries_instances,"List binaries instances"),
+SDATACM2 (DTP_SCHEMA,   "check-binaries",   0,                  0,                  pm_check_binaries, cmd_check_binaries, "Hash the installed binaries again and compare each with the sha256 recorded at its install, in a job of the agent. It answers at once: check-binaries-status gives the progress and the results"),
+SDATACM2 (DTP_SCHEMA,   "check-binaries-status",0,              0,                  0,              cmd_check_binaries_status, "The state of the last job of check-binaries, and its results"),
 SDATACM2 (DTP_SCHEMA,   "install-binary",   0,                  0,                  pm_install_binary,cmd_install_binary, "Install yuno binary. Use 'content64=$$(role)' for YunetaS (has preference) and Yuneta"),
 SDATACM2 (DTP_SCHEMA,   "update-binary",    0,                  0,                  pm_update_binary,cmd_update_binary, "Update yuno binary. WARNING: Don't use in production!"),
 SDATACM2 (DTP_SCHEMA,   "delete-binary",    0,                  0,                  pm_delete_binary,cmd_delete_binary, "Delete binary"),
@@ -1315,6 +1327,17 @@ typedef struct _PRIVATE_DATA {
      *  them. After a restart of the agent they start again.
      */
     json_t *yuno_opens;
+
+    /*
+     *  The job of check-binaries, one at a time: the binaries to hash, the
+     *  file being hashed (its fd and its sha256 context, CHECK_BINARIES_CHUNK
+     *  bytes per turn of the loop) and the results. The last job stays for
+     *  check-binaries-status.
+     */
+    json_t *check_binaries_job;
+    int check_binaries_fd;
+    sha256_ctx_t check_binaries_ctx;
+    char *check_binaries_buf;
 
     hgobj resource;
     hgobj timer;
@@ -1568,6 +1591,7 @@ PRIVATE void mt_create(hgobj gobj)
      *-----------------------------*/
     priv->launching_yunos = json_object();
     priv->yuno_opens = json_object();
+    priv->check_binaries_fd = -1;
 
     /*
      *  SERVICE subscription model
@@ -1626,6 +1650,12 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->no_play_launches);
     JSON_DECREF(priv->launching_yunos);
     JSON_DECREF(priv->yuno_opens);
+    if(priv->check_binaries_fd >= 0) {
+        close(priv->check_binaries_fd);
+        priv->check_binaries_fd = -1;
+    }
+    GBMEM_FREE(priv->check_binaries_buf);
+    JSON_DECREF(priv->check_binaries_job);
     JSON_DECREF(priv->cert_sync_state);
 
     if(priv->audit_file) {
@@ -3830,6 +3860,18 @@ PRIVATE json_t *cmd_install_binary(hgobj gobj, const char *cmd, json_t *kw, hgob
             kw  // owned
         );
     }
+    /*
+     *  The sha256 of the bytes received, for the record: a tool compares it
+     *  with the bytes it sent, and check-binaries with the file on disk
+     */
+    char content_sha256[SHA256_HEX_LEN + 1] = "";
+    if(sha256_hex(
+            gbuffer_cur_rd_pointer(gbuf_content),
+            gbuffer_leftbytes(gbuf_content),
+            content_sha256,
+            sizeof(content_sha256))<0) {
+        content_sha256[0] = 0;  // Error already logged
+    }
     gbuf2file(
         gobj,
         gbuf_content, // owned
@@ -4009,6 +4051,11 @@ PRIVATE json_t *cmd_install_binary(hgobj gobj, const char *cmd, json_t *kw, hgob
         "binary",
         json_string(destination)
     );
+    json_object_set_new(
+        jn_basic_info,
+        "sha256",
+        json_string(content_sha256)
+    );
     if(id) {
         json_object_set_new(
             jn_basic_info,
@@ -4152,6 +4199,18 @@ PRIVATE json_t *cmd_update_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
             0,
             kw  // owned
         );
+    }
+    /*
+     *  The sha256 of the bytes received, for the record: a tool compares it
+     *  with the bytes it sent, and check-binaries with the file on disk
+     */
+    char content_sha256[SHA256_HEX_LEN + 1] = "";
+    if(sha256_hex(
+            gbuffer_cur_rd_pointer(gbuf_content),
+            gbuffer_leftbytes(gbuf_content),
+            content_sha256,
+            sizeof(content_sha256))<0) {
+        content_sha256[0] = 0;  // Error already logged
     }
     gbuf2file(
         gobj,
@@ -4299,6 +4358,11 @@ PRIVATE json_t *cmd_update_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
         jn_basic_info,
         "binary",
         json_string(destination)
+    );
+    json_object_set_new(
+        jn_basic_info,
+        "sha256",
+        json_string(content_sha256)
     );
     //"tags"
     json_object_update(node, jn_basic_info);
@@ -9532,6 +9596,248 @@ PRIVATE json_t *cmd_yunos_instances(hgobj gobj, const char *cmd, json_t *kw, hgo
         jn_data, // owned
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  Hash the installed binaries again, in a job: one file at a time,
+ *  CHECK_BINARIES_CHUNK bytes per turn of the loop (EV_HASH_BINARY posted to
+ *  itself), so that the agent goes on answering. It answers at once; the
+ *  state and the results are in check-binaries-status.
+ ***************************************************************************/
+#define CHECK_BINARIES_CHUNK    (4*1024*1024)
+PRIVATE json_t *cmd_check_binaries(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    const char *version = kw_get_str(gobj, kw, "version", "", 0);
+
+    if(priv->check_binaries_job &&
+            strcmp(kw_get_str(gobj, priv->check_binaries_job, "state", "", 0), "running")==0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: a check of the binaries runs already: check-binaries-status says how it goes",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_t *filter = json_object();
+    if(!empty_string(id)) {
+        json_object_set_new(filter, "id", json_string(id));
+    }
+    if(!empty_string(version)) {
+        json_object_set_new(filter, "version", json_string(version));
+    }
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "binaries",
+        filter, // owned
+        json_pack("{s:b, s:b}", "include-instances", 1, "only_id", 1),
+        gobj
+    );
+    if(json_array_size(iter)==0) {
+        JSON_DECREF(iter)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: no installed binary matches id '%s' version '%s'",
+                gobj_yuno_role_plus_name(), id, version
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_t *jn_todo = json_array();
+    int idx; json_t *node;
+    json_array_foreach(iter, idx, node) {
+        json_array_append_new(jn_todo, json_pack("{s:s, s:s, s:s, s:s}",
+            "id", kw_get_str(gobj, node, "id", "", 0),
+            "version", kw_get_str(gobj, node, "version", "", 0),
+            "binary", kw_get_str(gobj, node, "binary", "", 0),
+            "recorded_sha256", kw_get_str(gobj, node, "sha256", "", 0)
+        ));
+    }
+    JSON_DECREF(iter)
+    json_int_t total = (json_int_t)json_array_size(jn_todo);
+
+    if(!priv->check_binaries_buf) {
+        priv->check_binaries_buf = gbmem_malloc(CHECK_BINARIES_CHUNK);
+        if(!priv->check_binaries_buf) {
+            JSON_DECREF(jn_todo)
+            return msg_iev_build_response(
+                gobj,
+                -1,
+                json_sprintf("%s: no memory for a check of the binaries", gobj_yuno_role_plus_name()),
+                0,
+                0,
+                kw  // owned
+            );
+        }
+    }
+
+    char started_at[90];
+    current_timestamp(started_at, sizeof(started_at));
+    JSON_DECREF(priv->check_binaries_job)
+    priv->check_binaries_job = json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:o, s:o}",
+        "state", "running",
+        "started_at", started_at,
+        "ended_at", "",
+        "total", total,
+        "done", (json_int_t)0,
+        "bytes", (json_int_t)0,
+        "todo", jn_todo,
+        "results", json_array()
+    );
+    priv->check_binaries_fd = -1;
+    gobj_post_event(gobj, EV_HASH_BINARY, json_object(), gobj);
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: a check of %d binaries started: check-binaries-status says how it goes",
+            gobj_yuno_role_plus_name(), (int)total
+        ),
+        0,
+        json_pack("{s:s, s:I}", "state", "running", "total", total),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The last job of check-binaries: its state, its progress and the result of
+ *  each binary hashed, with the counts of a summary
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_binaries_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *job = priv->check_binaries_job;
+    if(!job) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: no check of the binaries since the agent started", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_int_t n_equal = 0;
+    json_int_t n_differ = 0;
+    json_int_t n_not_recorded = 0;
+    json_int_t n_errors = 0;
+    json_t *jn_results = json_object_get(job, "results");
+    int idx; json_t *jn_result;
+    json_array_foreach(jn_results, idx, jn_result) {
+        const char *note = json_string_value(json_object_get(jn_result, "note"));
+        if(json_is_true(json_object_get(jn_result, "equal"))) {
+            n_equal++;
+        } else if(note && strcmp(note, "not recorded")==0) {
+            n_not_recorded++;
+        } else if(!empty_string(note)) {
+            n_errors++;
+        } else {
+            n_differ++;
+        }
+    }
+    const char *state = kw_get_str(gobj, job, "state", "", 0);
+    json_int_t total = kw_get_int(gobj, job, "total", 0, 0);
+    BOOL all_equal = strcmp(state, "done")==0 && n_equal == total;
+
+    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:I, s:I, s:I, s:b, s:{s:I, s:I, s:I, s:I}, s:O}",
+        "state", state,
+        "started_at", kw_get_str(gobj, job, "started_at", "", 0),
+        "ended_at", kw_get_str(gobj, job, "ended_at", "", 0),
+        "total", total,
+        "done", (json_int_t)json_array_size(jn_results),
+        "bytes", kw_get_int(gobj, job, "bytes", 0, 0),
+        "all_equal", all_equal,
+        "counts",
+            "equal", n_equal,
+            "differ", n_differ,
+            "not recorded", n_not_recorded,
+            "errors", n_errors,
+        "results", jn_results
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: check of the binaries %s: %d of %d hashed, %s",
+            gobj_yuno_role_plus_name(),
+            state,
+            (int)json_array_size(jn_results),
+            (int)total,
+            all_equal? "all equal" : (strcmp(state, "done")==0? "NOT all equal" : "not ended")
+        ),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The result of the binary being hashed, and the next one
+ ***************************************************************************/
+PRIVATE void add_check_binaries_result(
+    hgobj gobj,
+    json_t *item,
+    const char *disk_sha256,
+    const char *error
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *recorded = kw_get_str(gobj, item, "recorded_sha256", "", 0);
+    BOOL equal = FALSE;
+    const char *note = "";
+    if(!empty_string(error)) {
+        note = error;
+    } else if(empty_string(recorded)) {
+        note = "not recorded";
+    } else {
+        equal = strcmp(recorded, disk_sha256)==0;
+    }
+    json_array_append_new(
+        json_object_get(priv->check_binaries_job, "results"),
+        json_pack("{s:s, s:s, s:s, s:s, s:s, s:b, s:s}",
+            "id", kw_get_str(gobj, item, "id", "", 0),
+            "version", kw_get_str(gobj, item, "version", "", 0),
+            "binary", kw_get_str(gobj, item, "binary", "", 0),
+            "recorded_sha256", recorded,
+            "disk_sha256", disk_sha256?disk_sha256:"",
+            "equal", equal,
+            "note", note
+        )
+    );
+}
+
+/***************************************************************************
+ *  The job ends: done, or stopped
+ ***************************************************************************/
+PRIVATE void end_check_binaries(hgobj gobj, const char *state)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->check_binaries_fd >= 0) {
+        close(priv->check_binaries_fd);
+        priv->check_binaries_fd = -1;
+    }
+    GBMEM_FREE(priv->check_binaries_buf);
+    if(priv->check_binaries_job) {
+        char ended_at[90];
+        current_timestamp(ended_at, sizeof(ended_at));
+        json_object_set_new(priv->check_binaries_job, "state", json_string(state));
+        json_object_set_new(priv->check_binaries_job, "ended_at", json_string(ended_at));
+    }
 }
 
 /***************************************************************************
@@ -18403,6 +18709,97 @@ PRIVATE int ac_console_transport_gone(hgobj gobj, gobj_event_t event, json_t *kw
 }
 
 /***************************************************************************
+ *  One turn of the job of check-binaries: open the next binary, or hash
+ *  CHECK_BINARIES_CHUNK bytes of the one open, or close it with its result.
+ *  Then the next turn, posted to itself, until every binary is hashed.
+ ***************************************************************************/
+PRIVATE int ac_hash_binary(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *job = priv->check_binaries_job;
+    if(!job || strcmp(kw_get_str(gobj, job, "state", "", 0), "running")!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "EV_HASH_BINARY with no check of the binaries running",
+            NULL
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
+
+    json_t *jn_todo = json_object_get(job, "todo");
+    json_t *jn_results = json_object_get(job, "results");
+    size_t done = json_array_size(jn_results);
+    json_t *item = json_array_get(jn_todo, done);
+    if(!item) {
+        end_check_binaries(gobj, "done");
+        KW_DECREF(kw)
+        return 0;
+    }
+    const char *path = kw_get_str(gobj, item, "binary", "", 0);
+
+    if(priv->check_binaries_fd < 0) {
+        priv->check_binaries_fd = open(path, O_RDONLY|O_CLOEXEC);
+        if(priv->check_binaries_fd < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "check-binaries: cannot open an installed binary",
+                "path",         "%s", path,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+            char error[NAME_MAX];
+            snprintf(error, sizeof(error), "cannot open: %s", strerror(errno));
+            add_check_binaries_result(gobj, item, "", error);
+        } else {
+            sha256_init(&priv->check_binaries_ctx);
+        }
+    } else {
+        ssize_t n = read(priv->check_binaries_fd, priv->check_binaries_buf, CHECK_BINARIES_CHUNK);
+        if(n > 0) {
+            sha256_update(&priv->check_binaries_ctx, priv->check_binaries_buf, (size_t)n);
+            json_object_set_new(job, "bytes",
+                json_integer(json_integer_value(json_object_get(job, "bytes")) + n)
+            );
+        } else {
+            char disk_sha256[SHA256_HEX_LEN + 1] = "";
+            char error[NAME_MAX] = "";
+            if(n < 0) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_SYSTEM,
+                    "msg",          "%s", "check-binaries: cannot read an installed binary",
+                    "path",         "%s", path,
+                    "errno",        "%d", errno,
+                    "serrno",       "%s", strerror(errno),
+                    NULL
+                );
+                snprintf(error, sizeof(error), "cannot read: %s", strerror(errno));
+            } else if(sha256_final_hex(&priv->check_binaries_ctx, disk_sha256, sizeof(disk_sha256))<0) {
+                snprintf(error, sizeof(error), "cannot write its sha256");    // Error already logged
+            }
+            close(priv->check_binaries_fd);
+            priv->check_binaries_fd = -1;
+            add_check_binaries_result(gobj, item, disk_sha256, error);
+        }
+    }
+
+    json_object_set_new(job, "done", json_integer((json_int_t)json_array_size(jn_results)));
+    if(json_array_size(jn_results) >= json_array_size(jn_todo)) {
+        end_check_binaries(gobj, "done");
+    } else {
+        gobj_post_event(gobj, EV_HASH_BINARY, json_object(), gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The route that opened a console was taken off it (ac_tty_data()): the
  *  console is closed, telling the routes still on it. Posted, never done in
  *  ac_tty_data(), which runs inside the publication of the PTY: a stop
@@ -18631,6 +19028,7 @@ GOBJ_DEFINE_EVENT(EV_READ_RUNNING_KEYS);
 GOBJ_DEFINE_EVENT(EV_READ_RUNNING_BIN);
 GOBJ_DEFINE_EVENT(EV_WATCH_READING);
 GOBJ_DEFINE_EVENT(EV_CLOSE_CONSOLE);
+GOBJ_DEFINE_EVENT(EV_HASH_BINARY);
 
 /***************************************************************************
  *  Authz service notifications.  In mt_start the agent subscribes to ALL of
@@ -18696,6 +19094,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT_PERIODIC,     ac_timeout_periodic,    0},
         {EV_WATCH_READING,        ac_watch_reading,       0},
         {EV_CLOSE_CONSOLE,        ac_close_console,       0},
+        {EV_HASH_BINARY,          ac_hash_binary,         0},
         {EV_TX_READY,             ac_console_tx_ready,    0},
         {EV_DISCONNECTED,         ac_console_transport_gone, 0},
         {EV_STOPPED,              0,                      0},
@@ -18738,6 +19137,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT_PERIODIC,     0},
         {EV_WATCH_READING,        0},
         {EV_CLOSE_CONSOLE,        0},
+        {EV_HASH_BINARY,          0},
         {EV_TX_READY,             0},
         {EV_DISCONNECTED,         0},
         {EV_STOPPED,              0},

@@ -1205,6 +1205,61 @@ WARNING). A watch without
 `node=1` gets none of these readings, so a client that does not know the
 kinds `node` and `proc` sees no change.
 
+(yuneta-agent-check-binaries)=
+## The bytes of a binary (`sha256`, `check-binaries`)
+
+`install-binary` and `update-binary` record the sha256 of the bytes they got,
+in the column `sha256` of the binary (7.34.40+). A binary installed before
+has an empty `sha256`. A tool that sent the bytes compares the record with
+the sha256 it knows, with no hashing on the node:
+
+```bash
+ycommand -c 'list-binaries-instances id=logcenter'
+```
+
+`check-binaries` reads the files of the installed binaries again and compares
+each one with its record. It hashes in a job of the agent, 4 MB at a time, so
+the agent goes on answering, and it answers at once. Its filters `id` and
+`version` are optional. `check-binaries-status` gives the progress, and the
+results when the job ends:
+
+```bash
+ycommand -c 'check-binaries id=logcenter'
+ycommand -c 'check-binaries-status'
+```
+
+```json
+{
+    "state": "done",
+    "started_at": "2026-12-19T13:59:02.120384617+0100",
+    "ended_at": "2026-12-19T13:59:02.191207739+0100",
+    "total": 1,
+    "done": 1,
+    "bytes": 31457280,
+    "all_equal": false,
+    "counts": {"equal": 0, "differ": 1, "not recorded": 0, "errors": 0},
+    "results": [
+        {
+            "id": "logcenter",
+            "version": "7.34.40",
+            "binary": "/yuneta/repos/yuneta/utils/logcenter/7.34.40/logcenter",
+            "recorded_sha256": "def31b3c1d9e4c63e5c0a8b60e416417e7afe6ffdae72d1e43266170a59e9706",
+            "disk_sha256": "0c4e9a37a3e0b4f4b1a2b2f0b6e8e1c9d2a5f7e3c1b0a9d8e7f6a5b4c3d2e1f0",
+            "equal": false,
+            "note": ""
+        }
+    ]
+}
+```
+
+A binary is `equal` when its file has the sha256 of its record. Otherwise the
+`note` says why it is not equal: `not recorded` (a binary installed before
+7.34.40), or `cannot open` and `cannot read` with the cause (also logged as an
+ERROR). An empty note and `equal` false is a file that changed after its
+install. One job runs at a time: a `check-binaries` while one runs is
+refused. The agent keeps the last job until the next one, and loses it when
+it restarts.
+
 (yuneta-agent-check-yunos)=
 ## Checking that a deploy went well (`check-yunos`)
 

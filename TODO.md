@@ -1018,6 +1018,9 @@ Staging: `wattyzer`, a leaf, first. This replaces, for the agent, the item
 
 #### B. The identity of the bytes of a binary
 
+Parts 1 and 2 are done, in `## Unreleased` of the CHANGELOG (user,
+2026-12-19: *"adelante"*). Part 3 goes in the next full release.
+
 A binary of the agent is an id and a version, with a size and a date. Two
 builds of one version (a debug branch, a relink) differ only in the size or
 the date, and `yunetas sync-binaries` reads "same version, other size or

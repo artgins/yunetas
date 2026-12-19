@@ -4,6 +4,19 @@
 
 ### Added
 
+- **The agent records the sha256 of each binary, and `check-binaries` hashes
+  the files again.** `install-binary` and `update-binary` write the sha256 of
+  the bytes they got in a new column `sha256` of `binaries` (its
+  `topic_version` goes to 4, and the `schema_version` of the treedb of the
+  agent to 28: a binary installed before has an empty `sha256`).
+  `check-binaries` (filters `id=`, `version=`) hashes the installed files in
+  a job of the agent, 4 MB per turn of its loop, and answers at once.
+  `check-binaries-status` gives the progress, and per binary the recorded
+  sha256, the one on disk and whether they are equal, with the counts of
+  equal, differ, not recorded and errors. A deploy center proves with them
+  that the bytes on a node are the bytes it sent (proposal B of the closed
+  system, parts 1 and 2). Docs: the agent page, *The bytes of a binary*.
+  Test: `test_c_agent_sandbox`, step 15.
 - **`check-yunos` of the agent says whether a deploy went well.** A deploy
   center and `yunetas upgrade-yunos` both need the check, so the agent gives
   it once (proposal E of the closed system of the deploy center, `TODO.md`

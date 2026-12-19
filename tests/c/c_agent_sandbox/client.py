@@ -103,6 +103,7 @@
 #
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import signal
@@ -408,6 +409,8 @@ async def refused_card(role, pid, **kw):
 async def main():
     ws, ack = await session()
     check("a session of ycommand on 1991", ack.get("result") == 0)
+    r = await ask(ws, "check-binaries-status", {})
+    check("check-binaries-status before any job: refused: %s" % r.get("comment"), r.get("result") == -1)
     booted = time.monotonic() + 6
 
     #   1. write-tty of a console that is not there
@@ -940,6 +943,59 @@ async def main():
         len(rows) == 2 and all(held_by_g(x) for x in rows))
     r = await ask(ws, "delete-yuno", {"id": gid, "whole": True})
     check("delete-yuno %s whole=1: %s" % (gid, r.get("comment")), r.get("result") == 0)
+
+    #   15. The sha256 of a binary: install-binary records the one of the
+    #       bytes it got, and check-binaries hashes the files again, in a
+    #       job, and compares. A binary changed on disk is told apart.
+    async def check_binaries(kw_cmd):
+        r = await ask(ws, "check-binaries", kw_cmd)
+        if r.get("result") != 0:
+            return r, {}
+        for i in range(300):    # up to 30 s
+            st = await ask(ws, "check-binaries-status", {})
+            data = st.get("data") or {}
+            if data.get("state") == "done":
+                return r, data
+            await asyncio.sleep(0.1)
+        return r, {}
+
+    with open(YUNO_BINARY, "rb") as f:
+        sent_sha256 = hashlib.sha256(f.read()).hexdigest()
+    r = await ask(ws, "list-binaries", {"id": "logcenter"})
+    rows = r.get("data") or []
+    check("15. install-binary recorded the sha256 of the bytes sent: %s" % [x.get("sha256") for x in rows],
+        len(rows) == 1 and rows[0].get("sha256") == sent_sha256)
+    installed = rows[0].get("binary") if rows else ""
+
+    r, data = await check_binaries({"id": "logcenter"})
+    results = data.get("results") or []
+    check("check-binaries id=logcenter: done, all equal, the hash on disk is the one sent: %s %s" % (
+        r.get("comment"), {k: data.get(k) for k in ("state", "total", "counts", "all_equal")}),
+        r.get("result") == 0 and data.get("all_equal") is True and len(results) == 1
+        and results[0].get("disk_sha256") == sent_sha256 and data.get("bytes", 0) > 4*1024*1024)
+
+    if installed:
+        with open(installed, "rb") as f:
+            original = f.read()
+        tmp = installed + ".sandbox"
+        with open(tmp, "wb") as f:
+            f.write(original + b"changed")
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, installed)  # a new file: the running yuno keeps its own
+        r, data = await check_binaries({"id": "logcenter", "version": rows[0].get("version")})
+        results = data.get("results") or []
+        check("check-binaries of a binary changed on disk: it differs: %s" % {
+            k: data.get(k) for k in ("state", "counts", "all_equal")},
+            data.get("all_equal") is False and (data.get("counts") or {}).get("differ") == 1
+            and len(results) == 1 and results[0].get("equal") is False
+            and results[0].get("disk_sha256") == hashlib.sha256(original + b"changed").hexdigest())
+        with open(tmp, "wb") as f:
+            f.write(original)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, installed)
+
+    r = await ask(ws, "check-binaries", {"id": "no_such_role"})
+    check("check-binaries of a role not installed: refused: %s" % r.get("comment"), r.get("result") == -1)
 
     await ws.close()
 

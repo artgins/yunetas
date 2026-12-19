@@ -3,7 +3,7 @@
     This file holds this comment and the literal, nothing else: replace
     it whole with an export of the schema editor.
 
-    treedb_yuneta_agent  (schema_version 27)
+    treedb_yuneta_agent  (schema_version 28)
 
     {}  dict hook   (N unique children)
     []  list hook   (n not-unique children)
@@ -80,6 +80,7 @@
             │  public_services          │   │   │
             │  service_descriptor       │   │   │
             │* binary                   │   │   │
+            │  sha256                   │   │   │
             │                 yunos [↖] │ ──┘   │
             │  _geometry                │       │
             └───────────────────────────┘       │
@@ -117,7 +118,7 @@
 static char treedb_schema_yuneta_agent[]= "\
 {                                                                   \n\
     'id': 'treedb_yuneta_agent',                                    \n\
-    'schema_version': '27',                                         \n\
+    'schema_version': '28',                                         \n\
     'topics': [                                                     \n\
         {                                                           \n\
             'id': 'realms',                                         \n\
@@ -497,7 +498,7 @@ static char treedb_schema_yuneta_agent[]= "\
             'id': 'binaries',                                       \n\
             'pkey': 'id',                                           \n\
             'system_flag': 'sf_string_key',                         \n\
-            'topic_version': '3',                                   \n\
+            'topic_version': '4',                                   \n\
             'tkey': '',                                             \n\
             'pkey2s': 'version',                                    \n\
             'cols': {                                               \n\
@@ -583,6 +584,14 @@ static char treedb_schema_yuneta_agent[]= "\
                     'flag': [                                       \n\
                         'persistent',                               \n\
                         'required'                                  \n\
+                    ]                                               \n\
+                },                                                  \n\
+                'sha256': {                                         \n\
+                    'header': 'sha256',                             \n\
+                    'fillspace': 22,                                \n\
+                    'type': 'string',                               \n\
+                    'flag': [                                       \n\
+                        'persistent'                                \n\
                     ]                                               \n\
                 },                                                  \n\
                 'yunos': {                                          \n\
