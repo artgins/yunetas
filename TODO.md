@@ -882,6 +882,204 @@ here.
   `command-agent`, its relay of `EV_YUNO_STATS`, and `watch-yuno-stats` of
   the agent. The deploy-center uses them.
 
+### The closed system of the deploy center (decision 41, user 2026-12-19)
+
+Decision 41 of the deploy center (`projects/yunetadeploy/TODO.md`, §5.1)
+makes a closed system. A root node has the code, and it makes the packages,
+the binaries and the first configurations of its branch. A leaf node takes
+everything from its root through the deploy center, and nobody else installs
+anything on it. A development node is outside the deploy center. The deploy
+center keeps the kind of each node (root, leaf, dev) in its own treedb.
+
+The review of 2026-12-19 found four parts that belong to the SDK (A, B, E and
+G below, with the letters of the review). The user asked to prepare
+them. Each one waits for the approval of the user before any code, and each
+one is coordinated with the session Yuneta Deploy.
+
+#### Decided: the card of agent22 loses `runtime_from` and `development_machine`
+
+The user, 2026-12-19: *"runtime_from (source o package) y
+development_machine deberían desaparecer del agent22"*. The scope that the
+user chose: only the card, the `extra_info` that the control centers and the
+deploy center read. The mark of the deploy center is the one source of the
+kind of a node. agent22 keeps its own refusals, which look at the disk
+whoever asks: `install-package` and `install-stored-package` on a node that
+builds from source, and `build-package`, `list-built-packages` and
+`read-built-package` on a package node or on a development machine.
+
+- Order: the deploy center stops reading the two fields first (asked on
+  2026-12-19). Then the SDK removes them from the block of `c_agent22.c`
+  that writes `extra_info`.
+- The change removes two fields of an answer, so it is a change of behavior
+  of the agents: its own CHANGELOG heading, and staging (`wattyzer`) first.
+- Also to change: the test `tests/c/c_agent22_write_tty` (its
+  `control_center.py` reads the card), `installation.md`
+  (`agent22-runtime-from`) and the node-marks table of `yunetas-cli.md`
+  ("says so in its card").
+
+#### A. Only the deploy center changes a leaf
+
+The commands of the agent that change what a node has (realms, binaries,
+configurations, yunos, public services, snaps) ask no permission. Every
+operator who reaches the agent runs them, on the port of the agent or
+through a control center. On a leaf, only the deploy center can run them.
+
+What exists:
+
+- The agent knows the real operator, also through a control center (7.30.9+).
+  The control center signs an assertion for the node with each command, and
+  the agent takes its `sub` as the `__username__` (`verify_operator` of
+  `C_IEVENT_CLI`, on in the agent). A command without an assertion is of the
+  `service_principal`, `controlcenter`.
+- The gate of the framework: `enable_command_authz` of `C_YUNO`, off by
+  default (YUNO_AUTH.md §4.5). When it is on, each command with the flag
+  `SDF_AUTHZ_X` asks the permission `__execute_command__` with the scope
+  `command=<name>`. Only an external command (with a `__username__`) is
+  gated.
+- agent22 is closed already: each one of its commands asks a permission of
+  its own (`authz_table` of `c_agent22.c`).
+- The main agent flags only `cert-sync-now` and `cert-sync-status`, and asks
+  a permission of its own in seven handlers (the consoles,
+  `restart-agent22`, `check-store`, `delete-store`, `crash-yuno`).
+
+Proposal:
+
+1. Flag every command of the agent with `SDF_AUTHZ_X`. While the gate is off
+   (every node today), the flag changes nothing, so it is an addition.
+2. A leaf turns the gate on in the json file of its agent:
+   `"yuno": {"enable_command_authz": true}`.
+3. The agent seeds three roles, as it seeds the `agent22-*` roles. A role
+   grants nothing until the json file of the node links a user to it:
+   - `agent-deploy`, for the user of the deploy center only:
+     `create-realm`, `update-realm`, `delete-realm`, `install-binary`,
+     `update-binary`, `delete-binary`, `create-config`, `edit-config`,
+     `update-config`, `delete-config`, `find-new-yunos`, `create-yuno`,
+     `delete-yuno`, `set-tag`, `set-multiple`, `edit-yuno-config`,
+     `update-public-service`, `delete-public-service`, `shoot-snap`,
+     `activate-snap`, `deactivate-snap`, `remove-snap`, `replicate-node`,
+     `upgrade-node` and `replicate-binaries`.
+   - `agent-operate`: `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`,
+     `enable-yuno`, `disable-yuno`, `trace-on-yuno`, `trace-off-yuno`,
+     `set-graceful-kill` and `set-quick-kill`.
+   - `agent-read`: the `list-`, `view-`, `stats-` and `dir-` commands,
+     `help`, `authzs`, `ping`, `node-uuid`, `top`, `snaps` and
+     `snap-content`.
+
+Open points:
+
+- Which user does the deploy center log in as at the control center? That
+  user is the `sub` that a leaf sees, and the only one linked to
+  `agent-deploy` (question to Yuneta Deploy).
+- `command-yuno` sends any command to any yuno, and most yunos have no
+  `C_AUTHZ`. A role can grant `command=command-yuno`, but its scope does not
+  say which inner command. The user decides who can run it on a leaf.
+- `read-file`, `read-binary-file`, `view-config` and `view-yuno-config` show
+  configurations, and a configuration holds secrets. Maybe they go in
+  `agent-operate` and not in `agent-read`.
+- The commands of the `__yuno__` service of the agent (`C_YUNO`, flagged by
+  the kernel already) need their place in the three roles.
+- The local user `yuneta` (a peer of `127.0.0.*`) keeps root. The seal of the
+  node (`NODE_SEALING.md`) closes that door, not this gate.
+
+Release: the agent only, so a lite release. Test: an agent with the gate on,
+where a user of `agent-read` gets -403 for `install-binary`, and a user of
+`agent-deploy` runs it, also with an operator assertion through
+`C_IEVENT_CLI` (as `tests/c/c_agent_controlcenter_link` signs them). Staging:
+`wattyzer`, a leaf, first. This replaces, for the agent, the item
+*Per-command authz gate, production enablement* of §6.
+
+#### B. The identity of the bytes of a binary
+
+A binary of the agent is an id and a version, with a size and a date. Two
+builds of one version (a debug branch, a relink) differ only in the size or
+the date, and `yunetas sync-binaries` reads "same version, other size or
+newer date" as a `REBUILD`. On a leaf, the deploy center must prove that the
+bytes on the node are the bytes it installed: anything else is an intrusion
+(its third lock).
+
+Proposal:
+
+1. `install-binary` and `update-binary` write the sha256 of the bytes in a
+   new column `sha256` of `binaries`, with `sha256_hex()` of gobj-c. The
+   `topic_version` of `binaries` goes from 3 to 4, and the `schema_version`
+   of the treedb of the agent goes up. A binary installed before has an
+   empty `sha256`.
+2. A read-only command `check-binaries`: it reads each binary of
+   `/yuneta/repos` again and answers, per binary, the recorded sha256, the
+   sha256 on disk, and whether they are equal ("not recorded" when the
+   record is empty). It runs on demand only, never on a timer. A node holds
+   some hundreds of MB of binaries, so it hashes one file per turn of the
+   loop (an event posted to itself), not all of them in one action.
+3. `--print-role`, and the `print-role` command of `C_YUNO`, give a `build`
+   object: the compiler, the build type, static or not, the TLS backends,
+   the debug options (`CONFIG_DEBUG_*`) and the glibc. `yuneta_config.h`
+   gives all of them but the glibc, which the macros of the C library give
+   at build time (`__GLIBC__`, `__GLIBC_MINOR__`). `install-binary` stores it in a new column `build`.
+   With it, a tool tells a debug build from a release build of one version
+   before the hash says that they differ.
+
+Parts 1 and 2 are the agent only (a lite release). Part 3 changes the kernel
+(`entry_point.c`, `c_yuno.c`), which every yuno links, so it goes in a full
+release. Question to Yuneta Deploy: does the deploy center compare the hash
+on disk with the hash of the bytes that it sent (it knows them), or with the
+recorded one?
+
+#### E. One check that a deploy went well
+
+After `deactivate-snap`, the deploy center and `yunetas upgrade-yunos` must
+both know that the deploy went well: each yuno at its expected release,
+running, playing when `must_play` says so, and not restarted by its watcher
+since. `upgrade-yunos` checks nothing after `deactivate-snap` today, and the
+deploy center was going to write its own check in C. A check in Python and a
+check in C are two copies of one rule.
+
+What the agent knows: the primary row of each yuno (its release,
+`must_play`, `yuno_disabled`), `yuno_running` and `yuno_playing`, and the
+identity card that each yuno sends when it opens (`yuno_release`, `pid`,
+`yuno_startdate`). A restart by the watcher is a close and a new open, with a
+new pid (YUNO_LIFECYCLE.md §4.6). The agent counts nothing of that.
+
+Proposal:
+
+1. The agent counts, in memory, the opens of each yuno since its last launch
+   by the agent (`run_yuno()` puts the count to zero). One open is the
+   launch. More than one is a restart by the watcher.
+2. A read-only command `check-yunos`. Per yuno that is not disabled, it
+   answers the expected release, `yuno_running`, `yuno_playing`,
+   `must_play`, the pid, the start date, the count of opens, and a verdict:
+   `ok`, `not running`, `not playing` or `restarted`. A summary says whether
+   every yuno is `ok`.
+3. The caller decides the time to wait ("for a while"): it calls
+   `check-yunos` when its window ends, a timer for a real time. The errors in
+   the logs are not a fact of the agent: the caller asks the logcenter.
+4. `yunetas upgrade-yunos` gets an option to wait and call it. With an older
+   agent, it says that the check is not available.
+
+Release: the agent (lite) and the CLI. Question to Yuneta Deploy: which
+fields does the deploy center need, and is the verdict per yuno enough?
+
+#### G. `create-yuno` refuses an id of another yuno
+
+The key of a yuno is its `id`, for the whole node (REALMS.md §7.6). The
+duplicate check of `create-yuno` compares the realm, the role, the name and
+the release, but not the id against the other realms (`cmd_create_yuno()`).
+So a `create-yuno` with an id that a yuno of another realm holds is not
+refused. What the treedb holds after it (a new release of that id, with
+another realm) is not tested.
+
+Proposal:
+
+1. A test shows first what happens today, so that the CHANGELOG can say it.
+2. `create-yuno` refuses an id that a yuno of another realm, role or name
+   holds (in any release), with an error that names that yuno. A new release
+   of the same yuno (same id, realm, role and name: the path of
+   `find-new-yunos create=1`) is accepted as today.
+
+It refuses a create that corrupts the store, so it is a bug fix and not a
+change of behavior. Release: the agent (lite). Test: two realms, a second
+`create-yuno` with the same id is refused, and a new release of the first
+yuno is accepted.
+
 ### gui_treedb
 
 - **Backend features with no UI** (the SPA uses 15 of ~45 C_NODE / C_TRANGER
@@ -1027,7 +1225,9 @@ be weighed again, not as settled.
   The test is `packages/tests/test-copy-certs.sh`, extended to the program and
   the unit.
 - **Per-command authz gate — production enablement.** **FUTURE** (user,
-  2026-10-03: not now; do not raise it as pending until asked). NOT by
+  2026-10-03: not now; do not raise it as pending until asked). For the
+  agent of a leaf of the deploy center it is now a proposal: see *A. Only
+  the deploy center changes a leaf* in §5 (2026-12-19). NOT by
   flipping the default: a yuno with no C_AUTHZ (gates, db_history,
   logcenter...) would refuse every external command, the agent's forwarded
   ones included (`authz_checker()` answers FALSE with no C_AUTHZ). Only in
