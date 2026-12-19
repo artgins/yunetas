@@ -1,5 +1,22 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **gobj-ui 7.34.6: the zoom of a chart.** A chart of `C_YUI_UPLOT` whose X
+  has a `range` that returns its own window zooms now. uPlot passes the span
+  of a drag through that `range`, and the charts of the scenarios of the deploy
+  center never zoomed. A zoom stays when new data comes, so a live chart keeps
+  it. On a touch screen two fingers zoom and pan, and a double tap shows all
+  the data again. The new `src/yui_uplot_zoom.js` gives the same to a uPlot of
+  an application. The page of `C_YUI_UPLOT` gives the examples, and the links
+  of the JS API pages are repinned to gobj-ui 7.34.6. gui_agent 1.8.2 and
+  gui_treedb 1.5.15 take it, and so does the `gui/` of the project templates.
+- **maplibre-gl 6.23.0** in the lockfile of gobj-ui, and in gui_treedb 1.5.14.
+  It lets the browser free a map that the app removed, and frees the GPU memory
+  of a style or a layer when it is removed. No change of code.
+
 ## v7.34.42 (2026-12-19)
 
 Only the M-Bus telegram decoder (`modules/c/mbus`) and its test change. No
