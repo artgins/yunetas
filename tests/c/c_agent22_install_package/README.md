@@ -34,9 +34,9 @@ and to read the files.
    `/var/lib/yuneta/install-package`. When that file is not there, it reads
    the `result` that an older `agent22` left in
    `/yuneta/agent/install-package`.
-5. The sandbox has no sources in `/yuneta/development/yunetas`. The
-   identity card must say `runtime_from` `"package"`. Up to 7.32.5 the card
-   did not say it.
+5. The sandbox has no sources in `/yuneta/development/yunetas`, and the
+   identity card must not say `runtime_from` (7.34.39+). From 7.32.6 to
+   7.34.38 it said `"package"`.
 
 Up to 7.31.29, `agent22` wrote a script into `/yuneta/agent/install-package`,
 a directory of `yuneta`, and root ran it. Root also downloaded the package and

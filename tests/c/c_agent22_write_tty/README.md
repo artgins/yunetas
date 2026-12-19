@@ -80,11 +80,11 @@ pauses the console on `console_pause_tx_bytes`). Before the fix both grew
 `agent22` some 250 MB and every frame carried the padding. Another `help`
 after them is answered.
 
-The sandbox holds `kernel/` and `.git` in `/yuneta/development/yunetas`, so
-the node builds from source. The identity card must say `runtime_from`
-`"source"` (the control center prints `CARD runtime_from source`).
-[`c_agent22_install_package`](../c_agent22_install_package/README.md) pins
-`"package"`. Up to 7.32.5 the card did not say it.
+The identity card must not say `runtime_from` or `development_machine`
+(7.34.39+): the control center prints `CARD runtime_from None` and `CARD
+development_machine null`. The kind of a node is the mark of the deploy
+center. From 7.32.6 to 7.34.38 the card said both, here `"source"`, because
+the sandbox holds `kernel/` and `.git` in `/yuneta/development/yunetas`.
 
 Up to 7.30.26 a write-tty for a console that is not there (a key typed right
 after the console closed) and one without `content64` logged an ERROR and

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Changed behavior of the agents
+
+- **The identity card of `agent22` does not say `runtime_from` or
+  `development_machine` any more.** The deploy center keeps the kind of each
+  node (root, leaf or development machine) in its own treedb, and that mark
+  is the one source of the kind (the user, 2026-12-19). The deploy center
+  0.78.0 reads neither key. `agent22` still refuses by itself what does not
+  fit the disk of its node: `install-package` and `install-stored-package`
+  on a node that builds from source, and `upgrade-agent`,
+  `list-built-packages`, `read-built-package`, `build-package` and
+  `build-package-status` on a package node or on a development machine. A
+  tool that reads the two keys from `list-agents expand=1` must stop
+  reading them. Update the staging node (`wattyzer`) first. Tests: the five
+  tests of `agent22` that read the card check that it does not have the
+  keys.
+
 ### Fixed
 
 - **`create-yuno` of the agent refuses an id that another yuno of the node

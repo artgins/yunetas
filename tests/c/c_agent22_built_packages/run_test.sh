@@ -299,7 +299,6 @@ refused() {     # line, a part of the comment
 }
 
 grep -q "^control center exit code 0$" "$WORK/cc.out" || fail "the link to the control center did not live through the lines"
-grep -q "^CARD runtime_from source$" "$WORK/cc.out" || fail "the node of the sandbox does not build from source"
 #   1. the list
 [ "$(result_of list-built-packages)" = "0" ] || fail "list-built-packages did not answer 0"
 comment_of list-built-packages | grep -qF "3 package(s) of testos-1.0 made by \`yunetas package\`, other yuneta-agent files not listed" ||

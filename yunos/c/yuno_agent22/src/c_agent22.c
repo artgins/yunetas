@@ -363,7 +363,7 @@ SDATA (DTP_INTEGER,     "console_pause_tx_queue",SDF_WR,        "256",          
 SDATA (DTP_INTEGER,     "console_max_tx_queue",SDF_WR,          "8192",         "Most messages the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed, with a warning. A message carries up to 1 KB of console output. 0: no bound"),
 SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      "Flow control of a console, in bytes: when the link has this many bytes or more waiting to be sent (its transport's cur_tx_bytes), the console pauses as with console_pause_tx_queue. A message of a console is about 2 KB, so 256 of them (console_pause_tx_queue) come first. 0: none"),
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
-SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, upgrade-agent keeps no copy of the old main agent, and the card of the node says so. Set it in the json file of agent22"),
+SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and upgrade-agent keeps no copy of the old main agent. Set it in the json file of agent22"),
 SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
 SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
@@ -602,11 +602,11 @@ PRIVATE int mt_start(hgobj gobj)
         hgobj gobj_controlcenter = gobj_find_service("controlcenter", TRUE);
         /*
          *  The card the control center sees says the os of this node
-         *  (list-agents, list-nodes), where its runtime comes from:
-         *  "source" (it builds from source, the test of the packages'
-         *  preinst) or "package", and whether it is a development machine
-         *  (development_machine: it gives no packages). Read when agent22
-         *  starts.
+         *  (list-agents, list-nodes). Up to 7.34.38 it also said where the
+         *  runtime of the node comes from (runtime_from) and whether it is
+         *  a development machine: the kind of a node is the mark of the
+         *  deploy center (root, leaf, dev). agent22 still refuses by itself
+         *  what does not fit the disk of its node, whoever asks.
          */
         json_t *jn_extra_info = json_deep_copy(gobj_read_json_attr(gobj_controlcenter, "extra_info"));
         if(!json_is_object(jn_extra_info)) {
@@ -614,12 +614,6 @@ PRIVATE int mt_start(hgobj gobj)
             jn_extra_info = json_object();
         }
         json_object_set_new(jn_extra_info, "os", get_os_info());
-        json_object_set_new(jn_extra_info, "runtime_from",
-            json_string(node_builds_from_source()? "source" : "package")
-        );
-        json_object_set_new(jn_extra_info, "development_machine",
-            json_boolean(gobj_read_bool_attr(gobj, "development_machine"))
-        );
         gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
         gobj_start_tree(gobj_controlcenter);
     }

@@ -36,9 +36,11 @@ package of the version installed, and removes the others. The page
 [`yuneta_agent22`](https://doc.yuneta.io/yuneta-agent22) describes them in
 *The store of packages*.
 
-The identity card of `agent22` says which of the two the node is, in the key
-`runtime_from` (7.32.6+): `"source"` or `"package"`. The control center shows
-it with `list-agents expand=1`.
+`agent22` tells which of the two the node is by its disk: a node that builds
+from source holds `kernel/` and `.git` in `/yuneta/development/yunetas`. Its
+identity card does not say it (7.34.39+). From 7.32.6 to 7.34.38 the card said
+it in the key `runtime_from`, `"source"` or `"package"`. The deploy center
+keeps the kind of each node.
 
 On a node that builds from source, `list-built-packages` and
 `read-built-package file=<name> offset=<n>` (7.32.9+) give a deploy center the

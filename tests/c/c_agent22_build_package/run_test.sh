@@ -54,8 +54,9 @@
 #        agents: 7.0.1 -> 7.0.2 keeps 7.0.1; another binary of 7.0.2 leaves
 #        that copy as it is (it holds the release before); 7.0.2 -> 7.0.3
 #        replaces it with 7.0.2.
-#     6. A development machine (Agent22.development_machine true) says so
-#        in its card, and refuses list-built-packages, read-built-package,
+#     6. A development machine (Agent22.development_machine true) does not
+#        say so in its card (7.34.39+; it did from 7.32.10 to 7.34.38), and
+#        refuses list-built-packages, read-built-package,
 #        build-package and build-package-status (development-machine). Its
 #        upgrade-agent keeps no copy of the old main agent.
 #
@@ -415,8 +416,8 @@ ended() {       # line of the status, state, reason, step
 
 #   Phase 1
 grep -q "^control center exit code 0$" "$OUT" || fail "the link to the control center did not live through the lines"
-grep -q "^CARD runtime_from source$" "$OUT" || fail "the node of the sandbox does not build from source"
-grep -q "^CARD development_machine false$" "$OUT" || fail "the card does not say development_machine false"
+grep -q "^CARD runtime_from None$" "$OUT" || fail "the card still says runtime_from"
+grep -q "^CARD development_machine null$" "$OUT" || fail "the card still says development_machine"
 #   1. idle, the refusals of the parameters
 data_has "build-package-status lines=10" "d == {'state': 'idle'}"
 refused "build-package" bad-tag
@@ -507,7 +508,7 @@ grep -q "^agent exit code 0$" "$OUT" || fail "the agent did not end in order (it
 #   Phase 2
 OUT="$WORK/cc-development.out"
 grep -q "^control center exit code 0$" "$OUT" || fail "phase 2: the link to the control center did not live through the lines"
-grep -q "^CARD development_machine true$" "$OUT" || fail "the card of a development machine does not say so"
+grep -q "^CARD development_machine null$" "$OUT" || fail "the card of a development machine still says development_machine"
 refused "list-built-packages" development-machine
 refused "read-built-package file=x.deb" development-machine
 refused "build-package tag=$TAG_NEXT" development-machine

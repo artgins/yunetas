@@ -616,7 +616,7 @@ yunetas node-marks reset development-machine -n          # say what changes, cha
 | Mark | Where it lives | What it changes |
 |------|----------------|-----------------|
 | `allow-package-over-source` | `/etc/yuneta/allow-package-over-source`, a file of root. The CLI writes it and removes it with `sudo -n`. | The package installs on a node that builds from source: its preinst and `install-stored-package` refuse it without the mark. Then rebuild everything, the external libraries first ([installation guide](installation.md)). |
-| `development-machine` | `"Agent22.development_machine": true` in the `"global"` of `/yuneta/agent/yuneta_agent22.json`, the key in any case. | `agent22` gives no packages and says so in its card, `upgrade-agent` and `restart-agents` keep no copy of an old agent, and `yunetas package` copies nothing into the store. `agent22` reads it when it starts: run `yunetas restart-agents` after a change. |
+| `development-machine` | `"Agent22.development_machine": true` in the `"global"` of `/yuneta/agent/yuneta_agent22.json`, the key in any case. | `agent22` gives no packages, `upgrade-agent` and `restart-agents` keep no copy of an old agent, and `yunetas package` copies nothing into the store. `agent22` reads it when it starts: run `yunetas restart-agents` after a change. |
 
 Without `sudo`, `set allow-package-over-source` says the command to run as
 root. A mark that is already in the state asked changes nothing.

@@ -41,10 +41,11 @@
 #   install-package-status does not. Up to 7.32.4 write-tty asked no
 #   permission, and the keys of such an operator reached the console.
 #
-#   And the identity card says where the runtime of the node comes from:
-#   the sandbox holds kernel/ and .git in /yuneta/development/yunetas, so
-#   its runtime_from is "source" (c_agent22_install_package pins "package").
-#   Up to 7.32.5 the card did not say it.
+#   And the identity card does not say where the runtime of the node comes
+#   from, nor whether it is a development machine (7.34.39+): the kind of a
+#   node is the mark of the deploy center. From 7.32.6 to 7.34.38 the card
+#   said runtime_from (here "source": the sandbox holds kernel/ and .git in
+#   /yuneta/development/yunetas) and development_machine.
 #
 #   Usage: run_test.sh <yuneta_agent22 binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -227,8 +228,9 @@ timeout 200 unshare -rmn --pid --fork --mount-proc bash -c "
 #
 cat "$WORK/cc.out" 2>/dev/null
 failed=0
-if ! grep -q "^CARD runtime_from source$" "$WORK/cc.out"; then
-    echo "TEST FAILED: the identity card of a node with sources does not say runtime_from source"
+if ! grep -q "^CARD runtime_from None$" "$WORK/cc.out" ||
+        ! grep -q "^CARD development_machine null$" "$WORK/cc.out"; then
+    echo "TEST FAILED: the identity card still says runtime_from or development_machine"
     failed=1
 fi
 if ! grep -q "^control center exit code 0$" "$WORK/cc.out" 2>/dev/null; then

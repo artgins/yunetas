@@ -483,8 +483,8 @@ here is a candidate for promotion to Tier 1:
 - **Turning a node that builds from source into a package node**
   (2026-11-28). On a package node, `install-package` of `agent22` (7.31.27+)
   installs and upgrades the `.deb`/`.rpm` through the control center, so
-  that is Tier 1. A node that builds from source refuses it, and its card
-  says `runtime_from: "source"` (7.32.6+). To turn it into a package node, an
+  that is Tier 1. A node that builds from source refuses it (`agent22` looks
+  at its disk). To turn it into a package node, an
   operator moves its source tree aside and installs the package, over SSH
   (installation guide, "Turn a source node into a package node"). On
   2026-11-28 the user decided that no agent command does it: two nodes need

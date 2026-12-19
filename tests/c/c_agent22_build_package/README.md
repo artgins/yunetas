@@ -110,7 +110,8 @@ node is a development machine (`"Agent22.development_machine": true`).
 5. After `rm -rf kernel/`, the node runs from a package.
    `build-package`, `build-package-status` and `upgrade-agent` are refused
    with `package-node`.
-6. On a development machine, the card says `development_machine true`.
+6. On a development machine, the card does not say it (7.34.39+). From
+   7.32.10 to 7.34.38 it said `development_machine true`.
    `list-built-packages`, `read-built-package`, `build-package` and
    `build-package-status` are refused with `development-machine`.
 

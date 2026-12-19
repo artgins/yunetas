@@ -4,7 +4,7 @@
 #   frames (a 4-byte length in network order, the header included) holding
 #   ievents. It prints the runtime_from and the development_machine of the
 #   identity card ("CARD runtime_from <value>", "CARD development_machine
-#   <json>"), acks the card, sends each line of argv as a command
+#   <json>": None and null since 7.34.39, which sends neither), acks the card, sends each line of argv as a command
 #   to agent22, and prints what came back for each, and whether the link
 #   stayed up. The line FLOOD is a console that floods (`yes`) while the
 #   control center does not read its link for 8 s (flood()): "FLOOD OK"

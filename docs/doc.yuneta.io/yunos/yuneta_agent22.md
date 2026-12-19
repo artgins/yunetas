@@ -28,26 +28,38 @@ It trusts only the control center's own certificate, as the primary agent does
 (agent22-runtime-from)=
 ### The origin of the runtime of the node
 
-The identity card of `agent22` says the origin of the runtime of the node
-(7.32.6+). The runtime is the libraries, the agents and the yunos that the node
-runs. The key `runtime_from` has one of two values:
+`agent22` looks at the disk of the node to know the origin of its runtime.
+The runtime is the libraries, the agents and the yunos that the node runs.
+The node is of one of two kinds:
 
-| Value | The node | What upgrades its agent |
+| The node | The test | What upgrades its agent |
 |---|---|---|
-| `"source"` | builds from source: `/yuneta/development/yunetas` holds `kernel/` and `.git`. This is the test of the preinst of the package. | [`upgrade-agent`](#agent22-upgrade-agent) |
-| `"package"` | runs what its package installed. | [`install-package`](#agent22-install-package) |
+| builds from source | `/yuneta/development/yunetas` holds `kernel/` and `.git`. This is the test of the preinst of the package. | [`upgrade-agent`](#agent22-upgrade-agent) |
+| runs what its package installed | the same directory has no `kernel/` or no `.git`. | [`install-package`](#agent22-install-package) |
+
+`agent22` does the test at each command that depends on it, whoever sends
+the command. So `install-package` and `install-stored-package` refuse a node
+that builds from source, and `upgrade-agent`, `list-built-packages`,
+`read-built-package`, `build-package` and `build-package-status` refuse a
+package node (see
+[Reasons of a refusal](#agent22-refusal-reasons)).
 
 The package database does not show the difference. Each node that runs the
 agents has the package installed, and a node that builds from source has it
 too (see [A source node keeps its package](#source-node-keeps-package)).
 
-The control center shows the whole card with `list-agents expand=1`:
+The identity card of `agent22` does not say the kind of the node (7.34.39+).
+The deploy center keeps the kind of each node in its own treedb: root (it
+builds from source), leaf (it runs packages) or development machine. From
+7.32.6 to 7.34.38 the card said it too, in the keys `runtime_from` and
+`development_machine`. The control center shows the card with
+`list-agents expand=1`:
 
 ```bash
 ycommand --url=wss://<control center>:1997 <login options> -c 'list-agents expand=1'
 ```
 
-This is a part of the card of a package node:
+This is a part of the card of a node:
 
 ```json
 {
@@ -57,16 +69,9 @@ This is a part of the card of a package node:
         "id": "debian",
         "version_id": "13",
         "pretty_name": "Debian GNU/Linux 13 (trixie)"
-    },
-    "runtime_from": "package",
-    "development_machine": false
+    }
 }
 ```
-
-`agent22` reads the value when it starts. After a node changes, the card shows
-the new value when `agent22` starts again. A package install starts it again
-(the postinst does it). After a build from source,
-[`yunetas restart-agents`](#cli-restart-agents) does it. An agent22 before 7.32.6 has no `runtime_from` in its card.
 
 (agent22-development-machine)=
 ### A development machine
@@ -91,9 +96,10 @@ yunetas node-marks set development-machine     # then: yunetas restart-agents
 yunetas node-marks reset development-machine
 ```
 
-The card of every node of 7.32.10+ has the key `development_machine`, true
-or false. A deploy center reads it and leaves such a node out of its
-sources of packages. On a development machine, `list-built-packages`,
+The card of the node does not say it (7.34.39+). From 7.32.10 to 7.34.38 it
+had the key `development_machine`. The deploy center marks a development
+machine in its own treedb and leaves it out of its sources of packages. On a
+development machine, `list-built-packages`,
 `read-built-package`, `build-package` and `build-package-status` refuse,
 with the reason `development-machine` (see
 [Reasons of a refusal](#agent22-refusal-reasons)). The default is false.

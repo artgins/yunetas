@@ -397,7 +397,6 @@ denied() {      # line, the permission
 }
 
 grep -q "^control center exit code 0$" "$WORK/cc.out" || fail "the link to the control center did not live through the lines"
-grep -q "^CARD runtime_from package$" "$WORK/cc.out" || fail "the node of the sandbox is not a node of packages"
 
 #   1. an upload, then the same again
 [ "$(data_of "DATA list-stored-packages")" = "[]" ] || fail "the store is not empty at first"

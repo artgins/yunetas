@@ -898,6 +898,9 @@ one is coordinated with the session Yuneta Deploy.
 
 #### Decided: the card of agent22 loses `runtime_from` and `development_machine`
 
+Done, in `## Unreleased` of the CHANGELOG. This item goes away with the
+release.
+
 The user, 2026-12-19: *"runtime_from (source o package) y
 development_machine deberían desaparecer del agent22"*. The scope that the
 user chose: only the card, the `extra_info` that the control centers and the

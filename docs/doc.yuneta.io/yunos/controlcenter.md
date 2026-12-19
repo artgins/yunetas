@@ -748,9 +748,10 @@ compiled them.
 
 The version and the os of a card are read cut to their first 64 bytes, at a
 UTF-8 boundary, for the filters and for the rows of `list-agents`.
-`expand=1` shows the card whole. The card of an `agent22` of 7.32.6 or later
-also says the origin of the runtime of the node, `"source"` or `"package"`
-(see [`runtime_from`](#agent22-runtime-from)).
+`expand=1` shows the card whole. From 7.32.6 to 7.34.38 the card of an
+`agent22` also said the origin of the runtime of the node, `"source"` or
+`"package"`. Since 7.34.39 it does not: the deploy center keeps the kind of
+each node (see [The origin of the runtime of the node](#agent22-runtime-from)).
 
 ```bash
 ycommand -c 'list-agents hostname=^box-'                # the nodes whose hostname starts with box-

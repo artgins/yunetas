@@ -261,8 +261,8 @@ install:
 So each node that runs the agents has the package installed, and a node that
 builds from source has it too. On such a node, `dpkg -V yuneta-agent` lists
 many changed files. This is the correct state. The package database cannot
-tell the two types of node apart. The identity card of `agent22` tells them
-apart (see [`runtime_from`](#agent22-runtime-from)).
+tell the two types of node apart. `agent22` tells them apart by the disk of
+the node (see [The origin of the runtime of the node](#agent22-runtime-from)).
 
 (package-to-source)=
 ### Turn a package node into a source node
@@ -325,8 +325,8 @@ were built on the build machine, so an SDK build alone links against them (see
 [Not on a node that builds from source](#install-on-a-build-node)).
 
 After step 4 the node builds from source. The installer refuses a package over
-it, `dpkg -V yuneta-agent` lists the files that the build changed, and the
-card of `agent22` says `runtime_from` `"source"`.
+it, `dpkg -V yuneta-agent` lists the files that the build changed, and
+`agent22` refuses `install-package` there (the node builds from source).
 
 This recipe was tested on 2026-11-28 in a Debian 13 container: the package
 7.32.4 installed with `install.sh`, then steps 1 to 3. The container had no
@@ -394,8 +394,8 @@ for f in /yuneta/bin/*; do [ -f "$f" ] && ! dpkg -S "$f" >/dev/null 2>&1 && echo
 The projects of `yunetas list-projects` build against the sparse SDK of the
 package after this, and only on the glibc of the package. Keep the moved
 source tree until you know that the node works with the package. Then delete
-it. The card of `agent22` says `runtime_from` `"package"` when the postinst
-starts it again.
+it. After the postinst starts `agent22` again, it refuses `upgrade-agent`
+there (the node runs its package).
 
 This recipe was tested on 2026-11-28 in a Debian 13 container: a node that
 builds 7.32.4 from source (the recipe above), with openresty chosen and a
