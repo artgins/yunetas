@@ -40,9 +40,11 @@ No measured figure runs the agents, so there is no study.
   the service and the name of the inner command, which must be a plain name
   (`[a-z0-9-]`). `command-agent` and `stats-agent` are in no role: with
   `service=controlcenter` they send on the link of the agent to its control
-  center, so on a closed leaf they are for root only. A user with no role in
-  the agent cannot open a session. The card of the agent says
-  `command_authz`. Docs: the agent page, *A closed leaf*. Tests:
+  center, so on a closed leaf they are for root only. With the gate on, a
+  command of an operator with no role (through a control center, with its
+  assertion) is answered with -403. The login to the ports of the agent is as
+  before: a user with no role cannot log in, with the gate on or off. The card
+  of the agent says `command_authz`. Docs: the agent page, *A closed leaf*. Tests:
   `test_c_agent_leaf_gate` (new) and `test_c_agent_controlcenter_link` (the
   card).
 - **The agent records the sha256 of each binary, and `check-binaries` hashes

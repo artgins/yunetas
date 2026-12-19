@@ -1271,8 +1271,12 @@ the gate is on:
 
 What else to know:
 
-- A user with no role in the agent cannot open a session (*"User has not
-  authz in service"*).
+- A user with no role in the agent cannot log in to the ports of the agent
+  (*"User has not authz in service"*). That is the login of a session, with
+  the gate on or off, as before 7.34.40. An operator of a control center
+  opens no session on the agent: each command comes on the link of the
+  agent with the operator's assertion. With the gate on, a command of an
+  operator with no role is answered with -403.
 - Root (`roles^root^users`) runs everything. The local user `yuneta`, a peer
   of `127.0.0.*`, is root. The seal of the node closes that door, not the
   gate.
