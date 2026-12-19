@@ -28,6 +28,10 @@
  *          an update with its links, an autolink and a replace of links
  *          (7.27.0).
  *
+ *          And which instance is the primary of a key: a create or a save
+ *          of an instance does not move it at run time, and a reload makes
+ *          the newest record of the key the primary, whatever its version.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -692,6 +696,101 @@ PRIVATE int test_dict_hook_keeps_the_primary_instance(
 }
 
 /***************************************************************************
+ *  Which instance is the primary of a key with pkey2s.
+ *
+ *  At run time a create of a new instance does not move the primary, and
+ *  a save of an instance does not either. A reload makes the newest
+ *  RECORD of the key the primary, whatever its version: here the update
+ *  of the oldest version. A create of a key loaded from disk does not
+ *  move it either. It is the design (the pre-v7 treedb did the same):
+ *  the agent's install-binary and find-new-yunos create=1 leave the
+ *  primary where it is until deactivate-snap reloads.
+ ***************************************************************************/
+PRIVATE const char *version_of_the_primary(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *id
+)
+{
+    json_t *primary = treedb_get_node(tranger, treedb_name, TOPIC_NAME, id);
+    return primary? kw_get_str(0, primary, PKEY2_NAME, "", 0) : "";
+}
+
+PRIVATE int test_which_instance_is_the_primary(
+    json_t *tranger,
+    const char *treedb_name
+)
+{
+    int result = 0;
+    const char *test = "which instance is the primary of a key with pkey2s";
+    time_measure_t time_measure;
+    set_expected_results(test, NULL, NULL, NULL, 1);
+    MT_START_TIME(time_measure)
+
+    const char *versions[] = {"7.34.3", "7.34.0", "7.34.5"};
+    for(size_t i = 0; i < sizeof(versions)/sizeof(versions[0]); i++) {
+        if(!treedb_create_node(
+                tranger, treedb_name, TOPIC_NAME,
+                json_pack("{s:s, s:s}", "id", "item-p", "version", versions[i]))) {
+            printf("%s  FAIL: cannot create the instance %s%s\n",
+                On_Red BWhite, versions[i], Color_Off);
+            result += -1;
+        }
+    }
+    const char *v = version_of_the_primary(tranger, treedb_name, "item-p");
+    if(strcmp(v, "7.34.3") != 0) {
+        printf("%s  FAIL: after the creates the primary is '%s', expected the first one, 7.34.3%s\n",
+            On_Red BWhite, v, Color_Off);
+        result += -1;
+    }
+
+    json_t *oldest = treedb_get_instance(
+        tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "item-p", "7.34.0"
+    );
+    if(!oldest || !treedb_update_node(
+            tranger, oldest, json_pack("{s:s}", "payload", "saved last"), TRUE)) {
+        printf("%s  FAIL: cannot update the instance 7.34.0%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    v = version_of_the_primary(tranger, treedb_name, "item-p");
+    if(strcmp(v, "7.34.3") != 0) {
+        printf("%s  FAIL: after the update the primary is '%s', expected 7.34.3%s\n",
+            On_Red BWhite, v, Color_Off);
+        result += -1;
+    }
+
+    treedb_close_db(tranger, treedb_name);
+    json_t *jn_schema = legalstring2json(schema_sample, TRUE);
+    if(!treedb_open_db(tranger, treedb_name, jn_schema, 0)) {
+        result += -1;
+    }
+    v = version_of_the_primary(tranger, treedb_name, "item-p");
+    if(strcmp(v, "7.34.0") != 0) {
+        printf("%s  FAIL: after the reload the primary is '%s', expected 7.34.0 (its record is the newest)%s\n",
+            On_Red BWhite, v, Color_Off);
+        result += -1;
+    }
+
+    if(!treedb_create_node(
+            tranger, treedb_name, TOPIC_NAME,
+            json_pack("{s:s, s:s}", "id", "item-p", "version", "7.34.6"))) {
+        printf("%s  FAIL: cannot create the instance 7.34.6%s\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    v = version_of_the_primary(tranger, treedb_name, "item-p");
+    if(strcmp(v, "7.34.0") != 0) {
+        printf("%s  FAIL: a create moved the primary of a key loaded from disk to '%s'%s\n",
+            On_Red BWhite, v, Color_Off);
+        result += -1;
+    }
+
+    MT_INCREMENT_COUNT(time_measure, 1)
+    MT_PRINT_TIME(time_measure, test)
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -806,6 +905,7 @@ PRIVATE int do_test(void)
     result += test_link_from_a_new_instance_writes_nothing(tranger, treedb_name);
     result += test_unlink_from_one_instance_frees_every_instance(tranger, treedb_name);
     result += test_dict_hook_keeps_the_primary_instance(tranger, treedb_name);
+    result += test_which_instance_is_the_primary(tranger, treedb_name);
     result += test_nul_in_a_name_of_the_node(tranger, treedb_name);
     result += test_nul_in_an_fkey_ref(tranger, treedb_name);
 

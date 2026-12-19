@@ -883,6 +883,12 @@ freshly-built binary from `$YUNETAS_YUNOS` = `outputs/yunos/<role>`, so a plain
 > every installed `(role, version)` from the moment it lands, use
 > `list-binaries-instances` ([`gobj_list_instances`](#gobj_list_instances), the pkey2 iterator refreshed
 > at runtime by dbf532ec9).
+> The reload takes the newest RECORD of each role, not the highest version.
+> After an `update-binary` of an older version, that version is what
+> `list-binaries` shows after the next reload. The binary that a yuno runs is
+> the version in its own row (`role_version`), not the primary, and
+> `find-new-yunos` reads every instance, so neither depends on it
+> ([which instance is the primary](#treedb_get_node)).
 
 ### 5.2 Stale `yuno_running=true` after a hard crash
 

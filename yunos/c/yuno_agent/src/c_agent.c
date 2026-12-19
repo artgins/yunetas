@@ -3685,12 +3685,14 @@ PRIVATE json_t *cmd_list_binaries(hgobj gobj, const char *cmd, json_t *kw, hgobj
     char *resource = "binaries";
 
     /*
-     *  list-binaries shows the binaries IN USE: ONE node per id (role), the
-     *  in-memory primary. Every installed (role, version) is surfaced by the
-     *  sibling `list-binaries-instances` (gobj_list_instances) instead. The
-     *  old "primary is stale after install-binary until deactivate-snap"
-     *  reason for walking instances here was the pkey2 staleness bug, fixed
-     *  in tr_treedb's runtime save_node pkey2 refresh.
+     *  list-binaries shows ONE node per id (role): the in-memory primary.
+     *  Every installed (role, version) is surfaced by the sibling
+     *  `list-binaries-instances` (gobj_list_instances) instead. The pkey2
+     *  refresh of tr_treedb's runtime save_node made an update-binary of
+     *  the primary's version show at once. It does not move the primary:
+     *  after an install-binary of a new version the primary is still the
+     *  old one until deactivate-snap reloads the treedb, and the reload
+     *  takes the newest record of the role, not the highest version.
      */
     json_t *jn_data = gobj_list_nodes(
         priv->resource,

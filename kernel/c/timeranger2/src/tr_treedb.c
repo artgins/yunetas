@@ -8520,6 +8520,12 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
      *  que viven por su identificación secundaria.
      *  En repetición de claves secundarias,
      *  la última es que prevalece y existe.
+     *
+     *  "The last to arrive" is the rule of a LOAD: the newest record of
+     *  the key, whatever its pkey2 value. At run time a create of a new
+     *  instance does not move the primary (save_id is set only for a key
+     *  that has none), and a save of an instance does not either, so the
+     *  next reload can choose another one (test_tr_treedb_update_instance).
      *---------------------------------------------------*/
 
     /*-------------------------------*

@@ -1030,6 +1030,10 @@ Returns a JSON object representing the newly created node. WARNING: The returned
 
 This function creates a 'pure node' without loading hook links. The primary key (`pkey`) of all topics must be 'id', and it must be a string.
 
+A create of a new instance of a key that has a primary (a new pkey2 value)
+does not make the new instance the primary. Only a reload does that. See
+[which instance is the primary](<#treedb_get_node>).
+
 `id` is mandatory, but the topic can hand it out. A given `id` is a string
 (a `null` is none): another type is refused, *"Field 'id' must be a string"*
 -- an ERROR, a WARNING inside the window of a peer's data. Up to 7.26.9 an
@@ -2148,6 +2152,47 @@ A reference to the requested node as a `json_t *`. The returned node must not be
 **Notes**
 
 The returned node is not owned by the caller and must not be modified or freed. Use [`treedb_update_node()`](<#treedb_update_node>) to modify the node safely.
+
+**Which instance is the primary of a key with `pkey2s`.** A key with a
+secondary key (`pkey2s`) has one node per pkey2 value, its instances. This
+function returns one of them, the primary. Only a reload of the treedb
+changes which instance it is:
+
+- At the open, the primary of each key is its newest record (the highest
+  `rowid`), whatever its pkey2 value. With a snap active, it is the newest
+  record that the snap tagged.
+- At run time, a create of a new instance does not change the primary. A key
+  loaded from disk keeps the instance of the open. A key created in this
+  session keeps its first instance.
+- A save of an instance ([`treedb_update_node()`](<#treedb_update_node>) with
+  `save`) does not change the primary either. But its record is now the
+  newest of the key, so after the next open that instance is the primary,
+  also when its version is older.
+
+So the primary is not the highest version. When the order of the versions
+matters, read every instance with
+[`treedb_list_instances()`](<#treedb_list_instances>) and compare them. The
+agent does this: `find-new-yunos` takes the highest version of each binary
+and configuration from their instances, and `deactivate-snap` writes the
+highest release of each yuno again just before its reload, so that the
+reload makes it the primary. The pre-v7 treedb had the same rule.
+
+```C
+/*  topic "binaries": pkey "id", pkey2s "version"  */
+treedb_create_node(tranger, "db", "binaries", json_pack("{s:s, s:s}", "id", "logcenter", "version", "7.34.3"));
+treedb_create_node(tranger, "db", "binaries", json_pack("{s:s, s:s}", "id", "logcenter", "version", "7.34.0"));
+treedb_create_node(tranger, "db", "binaries", json_pack("{s:s, s:s}", "id", "logcenter", "version", "7.34.5"));
+treedb_get_node(tranger, "db", "binaries", "logcenter");    // 7.34.3, the first one created
+
+json_t *old = treedb_get_instance(tranger, "db", "binaries", "version", "logcenter", "7.34.0");
+treedb_update_node(tranger, old, json_pack("{s:s}", "description", "x"), TRUE);
+treedb_get_node(tranger, "db", "binaries", "logcenter");    // still 7.34.3
+
+/*  treedb_close_db() and treedb_open_db()  */
+treedb_get_node(tranger, "db", "binaries", "logcenter");    // 7.34.0: its record is the newest
+```
+
+The test `tests/c/tr_treedb_update_instance` checks these four answers.
 
 ---
 

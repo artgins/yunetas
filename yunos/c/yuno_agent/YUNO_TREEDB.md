@@ -538,7 +538,11 @@ Six things to notice:
 2. **`pkey2s`** — optional secondary key (composite). Allows multiple
    records per primary key, for example several versions of a binary.
    [`treedb_get_instance()`](#treedb_get_instance), [`treedb_list_instances()`](#treedb_list_instances) and the agent's
-   `instances` command query them. **Invariant:** the slot of the
+   `instances` command query them. **Which instance is the primary:** at
+   the open, the newest record of the key, whatever its version. At run
+   time a create of a new instance, or a save of an instance, does not
+   change it, so the next reload can choose another one (see
+   [`treedb_get_node()`](#treedb_get_node)). **Invariant:** the slot of the
    primary's pkey2 value holds the SAME node object as the primary index,
    so a pkey2 lookup of that value answers the primary (C_NODE's delete of
    a node relies on it). [`treedb_save_node()`](#treedb_save_node) points
