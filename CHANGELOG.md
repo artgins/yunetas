@@ -4,6 +4,20 @@
 
 ### Added
 
+- **The agent can close a leaf of a deploy center (proposal A of the closed
+  system).** Every command of the agent carries `SDF_AUTHZ_X`. With the gate
+  of the framework off (`enable_command_authz`, the default), that changes
+  nothing. A leaf turns it on in the json file of its agent, and then a user
+  runs only the commands that its roles name. The agent seeds four roles:
+  `agent-deploy` (what changes the node, and the reads of configurations),
+  `agent-operate`, `agent-read` and `agent-test`. Two child roles give the
+  permissions of the treedb of the agent that the snaps ask
+  (`agent-deploy-store`, `agent-read-store`). With the gate on,
+  `command-yuno` also asks a permission of its own, `command-yuno`, scoped by
+  the service and the name of the inner command. The card of the agent says
+  `command_authz`. Docs: the agent page, *A closed leaf*. Tests:
+  `test_c_agent_leaf_gate` (new) and `test_c_agent_controlcenter_link` (the
+  card).
 - **The agent records the sha256 of each binary, and `check-binaries` hashes
   the files again.** `install-binary` and `update-binary` write the sha256 of
   the bytes they got in a new column `sha256` of `binaries` (its

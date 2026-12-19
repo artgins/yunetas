@@ -1,0 +1,33 @@
+{
+    "global": {
+        "Authz.initial_load": {
+            "roles": [
+                {
+                    "id": "test-command-yuno",
+                    "disabled": false,
+                    "description": "command-yuno with the inner command get-global-trace only",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permission": "command-yuno",
+                    "parameters": {
+                        "command": ["get-global-trace"]
+                    }
+                }
+            ],
+            "users": [
+                {"id": "reader", "roles": ["roles^agent-read^users"]},
+                {"id": "deployer", "roles": ["roles^agent-deploy^users"]},
+                {"id": "operator", "roles": ["roles^agent-operate^users", "roles^test-command-yuno^users"]},
+                {"id": "nobody", "roles": []}
+            ]
+        },
+        "agent.timerStBoot": 100
+    },
+    "yuno": {
+        "enable_command_authz": true
+    },
+    "environment": {
+        "node_owner": "none"
+    }
+}

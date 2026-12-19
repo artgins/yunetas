@@ -721,6 +721,12 @@ SDATAPM (DTP_STRING,    "yuno_release", 0,              0,          "Yuno Releas
 SDATAPM (DTP_STRING,    "yuno_tag",     0,              0,          "Yuno Tag"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_authz_command_yuno[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "service",      0,              0,          "Service of the yuno that gets the command"),
+SDATAPM (DTP_STRING,    "command",      0,              0,          "Name of the inner command (the first word of its line)"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_command_yuno[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id of yuno"),
@@ -1076,18 +1082,18 @@ PRIVATE const char *a_uuid[] = {"uuid", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD2--type-----------name----------------flag----------------alias---------------items-----------json_fn---------description---------- */
-SDATACM2 (DTP_SCHEMA,   "help",             0,                  a_help,             pm_help,        cmd_help,       "Command's help"),
-SDATACM2 (DTP_SCHEMA,   "authzs",           SDF_WILD_CMD,       0,                  pm_authzs,      cmd_authzs,     "Authorization's help"),
+SDATACM2 (DTP_SCHEMA,   "help",             SDF_AUTHZ_X,        a_help,             pm_help,        cmd_help,       "Command's help"),
+SDATACM2 (DTP_SCHEMA,   "authzs",           SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_authzs,      cmd_authzs,     "Authorization's help"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nAgent\n-----"),
-SDATACM2 (DTP_SCHEMA,   "command-agent",    SDF_WILD_CMD,       0,                  pm_command_agent,cmd_command_agent,"Command to agent. WARNING: parameter's keys are not checked"),
-SDATACM2 (DTP_SCHEMA,   "stats-agent",      SDF_WILD_CMD,       0,                  pm_stats_agent, cmd_stats_agent, "Get statistics of agent"),
-SDATACM2 (DTP_SCHEMA,   "set-graceful-kill",0,                  0,                  0,              cmd_set_graceful_kill, "Set kill mode = graceful (SIGQUIT, yuno shuts down itself)"),
-SDATACM2 (DTP_SCHEMA,   "set-quick-kill",   0,                  0,                  0,              cmd_set_qkill,  "Kill yunos with SIGKILL, quick kill"),
-SDATACM2 (DTP_SCHEMA,   "ping",             0,                  0,                  0,   cmd_ping,       "Ping command"),
-SDATACM2 (DTP_SCHEMA,   "node-uuid",        0,                  a_uuid,             0,   cmd_uuid,       "Get uuid of node"),
-SDATACM2 (DTP_SCHEMA,   "check-json",       0,                  0,                  pm_check_json,  cmd_check_json, "Check json refcounts"),
-SDATACM2 (DTP_SCHEMA,   "restart-agent22",  0,                  0,                  0,              cmd_restart_agent22, "Restart agent22 in its systemd unit (yuneta_agent22.service) with the binary on disk (/yuneta/agent/yuneta_agent22), or start it when it does not run. Nothing is uploaded: on a node that builds from source the build puts the new agent22 there. Refused while a build-package job runs, when the binary on disk is not an agent22, and when agent22 runs outside its unit. It answers before agent22 is back"),
+SDATACM2 (DTP_SCHEMA,   "command-agent",    SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_command_agent,cmd_command_agent,"Command to agent. WARNING: parameter's keys are not checked"),
+SDATACM2 (DTP_SCHEMA,   "stats-agent",      SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_stats_agent, cmd_stats_agent, "Get statistics of agent"),
+SDATACM2 (DTP_SCHEMA,   "set-graceful-kill",SDF_AUTHZ_X,        0,                  0,              cmd_set_graceful_kill, "Set kill mode = graceful (SIGQUIT, yuno shuts down itself)"),
+SDATACM2 (DTP_SCHEMA,   "set-quick-kill",   SDF_AUTHZ_X,        0,                  0,              cmd_set_qkill,  "Kill yunos with SIGKILL, quick kill"),
+SDATACM2 (DTP_SCHEMA,   "ping",             SDF_AUTHZ_X,        0,                  0,   cmd_ping,       "Ping command"),
+SDATACM2 (DTP_SCHEMA,   "node-uuid",        SDF_AUTHZ_X,        a_uuid,             0,   cmd_uuid,       "Get uuid of node"),
+SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,        0,                  pm_check_json,  cmd_check_json, "Check json refcounts"),
+SDATACM2 (DTP_SCHEMA,   "restart-agent22",  SDF_AUTHZ_X,        0,                  0,              cmd_restart_agent22, "Restart agent22 in its systemd unit (yuneta_agent22.service) with the binary on disk (/yuneta/agent/yuneta_agent22), or start it when it does not run. Nothing is uploaded: on a node that builds from source the build puts the new agent22 there. Refused while a build-package job runs, when the binary on disk is not an agent22, and when agent22 runs outside its unit. It answers before agent22 is back"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nCertificates\n------------"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-now",    SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_now,"Run cert auto-sync immediately (copy letsencrypt + reload every yuno)"),
@@ -1095,101 +1101,101 @@ SDATACM2 (DTP_SCHEMA,   "cert-sync-status", SDF_AUTHZ_X,        0,              
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
-SDATACM2 (DTP_SCHEMA,    "list-consoles",   0,                  0,                  0,              cmd_list_consoles, "List consoles"),
-SDATACM2 (DTP_SCHEMA,    "open-console",    0,                  0,                  pm_open_console,cmd_open_console, "Open console"),
-SDATACM2 (DTP_SCHEMA,    "close-console",   0,                  0,                  pm_close_console,cmd_close_console,"Close console"),
-SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,        pm_write_tty,   0,              "Write data to tty (permission open-console)"),
+SDATACM2 (DTP_SCHEMA,    "list-consoles",   SDF_AUTHZ_X,        0,                  0,              cmd_list_consoles, "List consoles"),
+SDATACM2 (DTP_SCHEMA,    "open-console",    SDF_AUTHZ_X,        0,                  pm_open_console,cmd_open_console, "Open console"),
+SDATACM2 (DTP_SCHEMA,    "close-console",   SDF_AUTHZ_X,        0,                  pm_close_console,cmd_close_console,"Close console"),
+SDATACM2 (DTP_SCHEMA,   "write-tty",        SDF_AUTHZ_X,        a_write_tty,        pm_write_tty,   0,              "Write data to tty (permission open-console)"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nFiles of the node\n-----------------"),
-SDATACM2 (DTP_SCHEMA,   "dir-yuneta",       0,                  0,                  pm_dir,         cmd_dir_yuneta, "List /yuneta directory"),
-SDATACM2 (DTP_SCHEMA,   "dir-realms",       0,                  0,                  pm_dir,         cmd_dir_realms, "List /yuneta/realms directory"),
-SDATACM2 (DTP_SCHEMA,   "dir-repos",        0,                  0,                  pm_dir,         cmd_dir_repos,  "List /yuneta/repos directory"),
-SDATACM2 (DTP_SCHEMA,   "dir-store",        0,                  0,                  pm_dir,         cmd_dir_store,  "List /yuneta/store directory"),
-SDATACM2 (DTP_SCHEMA,   "dir-logs",         0,                  0,                  pm_logs,        cmd_dir_logs,   "List log filenames of yuno"),
-SDATACM2 (DTP_SCHEMA,   "dir-local-data",   0,                  0,                  pm_local_data,  cmd_dir_local_data, "List local data filenames of yuno"),
-SDATACM2 (DTP_SCHEMA,   "read-json",        0,                  a_read_json,        pm_read_json,   0,              "Read json file"),
-SDATACM2 (DTP_SCHEMA,   "read-file",        0,                  a_read_file,        pm_read_file,   0,              "Read a text file"),
-SDATACM2 (DTP_SCHEMA,   "read-binary-file", 0,                  a_read_binary_file, pm_read_binary_file, 0,         "Read a binary file (encoded in base64)"),
+SDATACM2 (DTP_SCHEMA,   "dir-yuneta",       SDF_AUTHZ_X,        0,                  pm_dir,         cmd_dir_yuneta, "List /yuneta directory"),
+SDATACM2 (DTP_SCHEMA,   "dir-realms",       SDF_AUTHZ_X,        0,                  pm_dir,         cmd_dir_realms, "List /yuneta/realms directory"),
+SDATACM2 (DTP_SCHEMA,   "dir-repos",        SDF_AUTHZ_X,        0,                  pm_dir,         cmd_dir_repos,  "List /yuneta/repos directory"),
+SDATACM2 (DTP_SCHEMA,   "dir-store",        SDF_AUTHZ_X,        0,                  pm_dir,         cmd_dir_store,  "List /yuneta/store directory"),
+SDATACM2 (DTP_SCHEMA,   "dir-logs",         SDF_AUTHZ_X,        0,                  pm_logs,        cmd_dir_logs,   "List log filenames of yuno"),
+SDATACM2 (DTP_SCHEMA,   "dir-local-data",   SDF_AUTHZ_X,        0,                  pm_local_data,  cmd_dir_local_data, "List local data filenames of yuno"),
+SDATACM2 (DTP_SCHEMA,   "read-json",        SDF_AUTHZ_X,        a_read_json,        pm_read_json,   0,              "Read json file"),
+SDATACM2 (DTP_SCHEMA,   "read-file",        SDF_AUTHZ_X,        a_read_file,        pm_read_file,   0,              "Read a text file"),
+SDATACM2 (DTP_SCHEMA,   "read-binary-file", SDF_AUTHZ_X,        a_read_binary_file, pm_read_binary_file, 0,         "Read a binary file (encoded in base64)"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nStores\n------"),
-SDATACM2 (DTP_SCHEMA,   "check-store",      0,                  0,                  pm_check_store, cmd_check_store, "Check a timeranger2 topic of /yuneta/store with tr2check, in a job of its own (permission check-store): records, keys, duplicates, gaps, rate, latency. It answers at once: check-store-status gives the result"),
-SDATACM2 (DTP_SCHEMA,   "check-store-status",0,                 0,                  pm_check_store_status, cmd_check_store_status, "The state of a job of check-store, and its result when it ended (permission check-store)"),
-SDATACM2 (DTP_SCHEMA,   "delete-store",     0,                  0,                  pm_delete_store, cmd_delete_store, "Delete a directory of /yuneta/store of yunos of this agent, none of them running and no file of it open (permission delete-store). The space is freed in the background"),
+SDATACM2 (DTP_SCHEMA,   "check-store",      SDF_AUTHZ_X,        0,                  pm_check_store, cmd_check_store, "Check a timeranger2 topic of /yuneta/store with tr2check, in a job of its own (permission check-store): records, keys, duplicates, gaps, rate, latency. It answers at once: check-store-status gives the result"),
+SDATACM2 (DTP_SCHEMA,   "check-store-status",SDF_AUTHZ_X,       0,                  pm_check_store_status, cmd_check_store_status, "The state of a job of check-store, and its result when it ended (permission check-store)"),
+SDATACM2 (DTP_SCHEMA,   "delete-store",     SDF_AUTHZ_X,        0,                  pm_delete_store, cmd_delete_store, "Delete a directory of /yuneta/store of yunos of this agent, none of them running and no file of it open (permission delete-store). The space is freed in the background"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRealms\n------"),
-SDATACM2 (DTP_SCHEMA,   "list-realms",      0,                  a_list_realms,      pm_list_realms,      cmd_list_realms,"List realms"),
-SDATACM2 (DTP_SCHEMA,   "list-realms-instances",0,              a_realms_instances, pm_list_realms,      cmd_realms_instances,"List realms instances"),
-SDATACM2 (DTP_SCHEMA,   "check-realm",      0,                  0,                  pm_check_realm,  cmd_check_realm,"Check if a realm exists"),
-SDATACM2 (DTP_SCHEMA,   "create-realm",     0,                  0,                  pm_create_realm,  cmd_create_realm,"Create a new realm"),
-SDATACM2 (DTP_SCHEMA,   "update-realm",     0,                  0,                  pm_update_realm,cmd_update_realm,"Update a realm"),
-SDATACM2 (DTP_SCHEMA,   "delete-realm",     0,                  0,                  pm_del_realm,   cmd_delete_realm,"Remove a realm"),
+SDATACM2 (DTP_SCHEMA,   "list-realms",      SDF_AUTHZ_X,        a_list_realms,      pm_list_realms,      cmd_list_realms,"List realms"),
+SDATACM2 (DTP_SCHEMA,   "list-realms-instances",SDF_AUTHZ_X,    a_realms_instances, pm_list_realms,      cmd_realms_instances,"List realms instances"),
+SDATACM2 (DTP_SCHEMA,   "check-realm",      SDF_AUTHZ_X,        0,                  pm_check_realm,  cmd_check_realm,"Check if a realm exists"),
+SDATACM2 (DTP_SCHEMA,   "create-realm",     SDF_AUTHZ_X,        0,                  pm_create_realm,  cmd_create_realm,"Create a new realm"),
+SDATACM2 (DTP_SCHEMA,   "update-realm",     SDF_AUTHZ_X,        0,                  pm_update_realm,cmd_update_realm,"Update a realm"),
+SDATACM2 (DTP_SCHEMA,   "delete-realm",     SDF_AUTHZ_X,        0,                  pm_del_realm,   cmd_delete_realm,"Remove a realm"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nBinaries\n--------"),
-SDATACM2 (DTP_SCHEMA,   "list-binaries",    0,                  a_list_binaries,    pm_list_binaries,    cmd_list_binaries,"List binaries"),
-SDATACM2 (DTP_SCHEMA,   "list-binaries-instances",0,            a_binaries_instances,pm_list_binaries,   cmd_binaries_instances,"List binaries instances"),
-SDATACM2 (DTP_SCHEMA,   "check-binaries",   0,                  0,                  pm_check_binaries, cmd_check_binaries, "Hash the installed binaries again and compare each with the sha256 recorded at its install, in a job of the agent. It answers at once: check-binaries-status gives the progress and the results"),
-SDATACM2 (DTP_SCHEMA,   "check-binaries-status",0,              0,                  0,              cmd_check_binaries_status, "The state of the last job of check-binaries, and its results"),
-SDATACM2 (DTP_SCHEMA,   "install-binary",   0,                  0,                  pm_install_binary,cmd_install_binary, "Install yuno binary. Use 'content64=$$(role)' for YunetaS (has preference) and Yuneta"),
-SDATACM2 (DTP_SCHEMA,   "update-binary",    0,                  0,                  pm_update_binary,cmd_update_binary, "Update yuno binary. WARNING: Don't use in production!"),
-SDATACM2 (DTP_SCHEMA,   "delete-binary",    0,                  0,                  pm_delete_binary,cmd_delete_binary, "Delete binary"),
+SDATACM2 (DTP_SCHEMA,   "list-binaries",    SDF_AUTHZ_X,        a_list_binaries,    pm_list_binaries,    cmd_list_binaries,"List binaries"),
+SDATACM2 (DTP_SCHEMA,   "list-binaries-instances",SDF_AUTHZ_X,  a_binaries_instances,pm_list_binaries,   cmd_binaries_instances,"List binaries instances"),
+SDATACM2 (DTP_SCHEMA,   "check-binaries",   SDF_AUTHZ_X,        0,                  pm_check_binaries, cmd_check_binaries, "Hash the installed binaries again and compare each with the sha256 recorded at its install, in a job of the agent. It answers at once: check-binaries-status gives the progress and the results"),
+SDATACM2 (DTP_SCHEMA,   "check-binaries-status",SDF_AUTHZ_X,    0,                  0,              cmd_check_binaries_status, "The state of the last job of check-binaries, and its results"),
+SDATACM2 (DTP_SCHEMA,   "install-binary",   SDF_AUTHZ_X,        0,                  pm_install_binary,cmd_install_binary, "Install yuno binary. Use 'content64=$$(role)' for YunetaS (has preference) and Yuneta"),
+SDATACM2 (DTP_SCHEMA,   "update-binary",    SDF_AUTHZ_X,        0,                  pm_update_binary,cmd_update_binary, "Update yuno binary. WARNING: Don't use in production!"),
+SDATACM2 (DTP_SCHEMA,   "delete-binary",    SDF_AUTHZ_X,        0,                  pm_delete_binary,cmd_delete_binary, "Delete binary"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConfigurations\n--------------"),
-SDATACM2 (DTP_SCHEMA,   "list-configs",     0,                  a_list_configs,     pm_list_configs,     cmd_list_configs,"List configurations"),
-SDATACM2 (DTP_SCHEMA,   "list-configs-instances",0,             a_configs_instances,pm_list_configs,     cmd_configs_instances,"List configurations instances"),
-SDATACM2 (DTP_SCHEMA,   "create-config",    0,                  a_create_config,    pm_create_config,cmd_create_config, "Create configuration (alias install-config, by analogy with install-binary)"),
-SDATACM2 (DTP_SCHEMA,   "edit-config",      0,                  a_edit_config,      pm_edit_config, 0,              "Edit configuration"),
-SDATACM2 (DTP_SCHEMA,   "view-config",      0,                  a_view_config,      pm_view_config, 0,              "View configuration"),
-SDATACM2 (DTP_SCHEMA,   "update-config",    0,                  0,                  pm_update_config,cmd_update_config, "Update configuration"),
-SDATACM2 (DTP_SCHEMA,   "delete-config",    0,                  0,                  pm_delete_config,cmd_delete_config, "Delete configuration"),
+SDATACM2 (DTP_SCHEMA,   "list-configs",     SDF_AUTHZ_X,        a_list_configs,     pm_list_configs,     cmd_list_configs,"List configurations"),
+SDATACM2 (DTP_SCHEMA,   "list-configs-instances",SDF_AUTHZ_X,   a_configs_instances,pm_list_configs,     cmd_configs_instances,"List configurations instances"),
+SDATACM2 (DTP_SCHEMA,   "create-config",    SDF_AUTHZ_X,        a_create_config,    pm_create_config,cmd_create_config, "Create configuration (alias install-config, by analogy with install-binary)"),
+SDATACM2 (DTP_SCHEMA,   "edit-config",      SDF_AUTHZ_X,        a_edit_config,      pm_edit_config, 0,              "Edit configuration"),
+SDATACM2 (DTP_SCHEMA,   "view-config",      SDF_AUTHZ_X,        a_view_config,      pm_view_config, 0,              "View configuration"),
+SDATACM2 (DTP_SCHEMA,   "update-config",    SDF_AUTHZ_X,        0,                  pm_update_config,cmd_update_config, "Update configuration"),
+SDATACM2 (DTP_SCHEMA,   "delete-config",    SDF_AUTHZ_X,        0,                  pm_delete_config,cmd_delete_config, "Delete configuration"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nYunos\n-----"),
-SDATACM2 (DTP_SCHEMA,   "top",              0,                  a_top_yunos,        pm_list_yunos,       cmd_top_yunos,  "List only enabled yunos"),
-SDATACM2 (DTP_SCHEMA,   "list-yunos",       0,                  a_list_yunos,       pm_list_yunos,       cmd_list_yunos, "List all yunos"),
-SDATACM2 (DTP_SCHEMA,   "list-yunos-instances",0,               a_yunos_instances,  pm_list_yunos,       cmd_yunos_instances, "List yunos instances"),
-SDATACM2 (DTP_SCHEMA,   "find-new-yunos",   0,                  0,                  pm_find_new_yunos,cmd_find_new_yunos, "List the create-yuno rows for binaries/configs newer than the primary"),
-SDATACM2 (DTP_SCHEMA,   "create-yuno",      0,                  0,                  pm_create_yuno, cmd_create_yuno, "Create a yuno; with role_version/name_version, a new release of one existing"),
-SDATACM2 (DTP_SCHEMA,   "delete-yuno",      0,                  0,                  pm_delete_yuno, cmd_delete_yuno, "Delete a release (yuno_release=...) or the whole yuno (whole=1), one of them"),
-SDATACM2 (DTP_SCHEMA,   "set-tag",          0,                  0,                  pm_set_tag,   cmd_set_tag,  "Set yuno tag"),
-SDATACM2 (DTP_SCHEMA,   "set-multiple",     0,                  0,                  pm_set_multiple,cmd_set_multiple,"Set yuno multiple"),
-SDATACM2 (DTP_SCHEMA,   "edit-yuno-config", 0,                  a_edit_yuno_config, pm_list_yunos,  0,              "Edit yuno configuration"),
-SDATACM2 (DTP_SCHEMA,   "view-yuno-config", 0,                  a_view_yuno_config, pm_list_yunos,  0,              "View yuno configuration"),
+SDATACM2 (DTP_SCHEMA,   "top",              SDF_AUTHZ_X,        a_top_yunos,        pm_list_yunos,       cmd_top_yunos,  "List only enabled yunos"),
+SDATACM2 (DTP_SCHEMA,   "list-yunos",       SDF_AUTHZ_X,        a_list_yunos,       pm_list_yunos,       cmd_list_yunos, "List all yunos"),
+SDATACM2 (DTP_SCHEMA,   "list-yunos-instances",SDF_AUTHZ_X,     a_yunos_instances,  pm_list_yunos,       cmd_yunos_instances, "List yunos instances"),
+SDATACM2 (DTP_SCHEMA,   "find-new-yunos",   SDF_AUTHZ_X,        0,                  pm_find_new_yunos,cmd_find_new_yunos, "List the create-yuno rows for binaries/configs newer than the primary"),
+SDATACM2 (DTP_SCHEMA,   "create-yuno",      SDF_AUTHZ_X,        0,                  pm_create_yuno, cmd_create_yuno, "Create a yuno; with role_version/name_version, a new release of one existing"),
+SDATACM2 (DTP_SCHEMA,   "delete-yuno",      SDF_AUTHZ_X,        0,                  pm_delete_yuno, cmd_delete_yuno, "Delete a release (yuno_release=...) or the whole yuno (whole=1), one of them"),
+SDATACM2 (DTP_SCHEMA,   "set-tag",          SDF_AUTHZ_X,        0,                  pm_set_tag,   cmd_set_tag,  "Set yuno tag"),
+SDATACM2 (DTP_SCHEMA,   "set-multiple",     SDF_AUTHZ_X,        0,                  pm_set_multiple,cmd_set_multiple,"Set yuno multiple"),
+SDATACM2 (DTP_SCHEMA,   "edit-yuno-config", SDF_AUTHZ_X,        a_edit_yuno_config, pm_list_yunos,  0,              "Edit yuno configuration"),
+SDATACM2 (DTP_SCHEMA,   "view-yuno-config", SDF_AUTHZ_X,        a_view_yuno_config, pm_list_yunos,  0,              "View yuno configuration"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRunning yunos\n-------------"),
-SDATACM2 (DTP_SCHEMA,   "check-yunos",      0,                  0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary"),
-SDATACM2 (DTP_SCHEMA,   "run-yuno",         0,                  0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
-SDATACM2 (DTP_SCHEMA,   "kill-yuno",        0,                  0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
-SDATACM2 (DTP_SCHEMA,   "crash-yuno",       0,                  0,                  pm_crash_yuno,  cmd_crash_yuno, "Crash a running yuno on purpose, for a test of faults: a signal to its process (SEGV by default, KILL, ABRT), and its watcher launches it again (permission crash-yuno)"),
-SDATACM2 (DTP_SCHEMA,   "play-yuno",        0,                  0,                  pm_play_yuno,   cmd_play_yuno,  "Play yuno"),
-SDATACM2 (DTP_SCHEMA,   "pause-yuno",       0,                  0,                  pm_pause_yuno,  cmd_pause_yuno, "Pause yuno"),
-SDATACM2 (DTP_SCHEMA,   "enable-yuno",      0,                  0,                  pm_enable_yuno, cmd_enable_yuno,"Enable yuno"),
-SDATACM2 (DTP_SCHEMA,   "disable-yuno",     0,                  0,                  pm_disable_yuno,cmd_disable_yuno,"Disable yuno"),
-SDATACM2 (DTP_SCHEMA,   "running-keys",    0,                   a_read_running_keys,pm_running_keys,0,              "Read yuno running parameters"),
-SDATACM2 (DTP_SCHEMA,   "running-bin",      0,                  a_read_running_bin, pm_running_keys,0,              "Read yuno running bin path"),
-SDATACM2 (DTP_SCHEMA,   "command-yuno",     SDF_WILD_CMD,       0,                  pm_command_yuno,cmd_command_yuno,"Command to yuno. WARNING: parameter's keys are not checked"),
-SDATACM2 (DTP_SCHEMA,   "stats-yuno",       SDF_WILD_CMD,       0,                  pm_stats_yuno,  cmd_stats_yuno, "Get statistics of yuno"),
-SDATACM2 (DTP_SCHEMA,   "watch-yuno-stats", 0,                  0,                  pm_watch_yuno_stats, cmd_watch_yuno_stats, "Send the stats of yunos to the requester every period (EV_YUNO_STATS), until stop=1 or its channel closes"),
-SDATACM2 (DTP_SCHEMA,   "authzs-yuno",      SDF_WILD_CMD,       0,                  pm_authzs_yuno,  cmd_authzs_yuno, "Get permissions of yuno"),
-SDATACM2 (DTP_SCHEMA,   "trace-on-yuno",    SDF_WILD_CMD,       0,                  pm_trace_on_yuno,cmd_trace_on_yuno,"Set global trace levels in the yuno"),
-SDATACM2 (DTP_SCHEMA,   "trace-off-yuno",   SDF_WILD_CMD,       0,                  pm_trace_off_yuno,cmd_trace_off_yuno,"Reset every global trace level of the yuno"),
+SDATACM2 (DTP_SCHEMA,   "check-yunos",      SDF_AUTHZ_X,        0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary"),
+SDATACM2 (DTP_SCHEMA,   "run-yuno",         SDF_AUTHZ_X,        0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
+SDATACM2 (DTP_SCHEMA,   "kill-yuno",        SDF_AUTHZ_X,        0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
+SDATACM2 (DTP_SCHEMA,   "crash-yuno",       SDF_AUTHZ_X,        0,                  pm_crash_yuno,  cmd_crash_yuno, "Crash a running yuno on purpose, for a test of faults: a signal to its process (SEGV by default, KILL, ABRT), and its watcher launches it again (permission crash-yuno)"),
+SDATACM2 (DTP_SCHEMA,   "play-yuno",        SDF_AUTHZ_X,        0,                  pm_play_yuno,   cmd_play_yuno,  "Play yuno"),
+SDATACM2 (DTP_SCHEMA,   "pause-yuno",       SDF_AUTHZ_X,        0,                  pm_pause_yuno,  cmd_pause_yuno, "Pause yuno"),
+SDATACM2 (DTP_SCHEMA,   "enable-yuno",      SDF_AUTHZ_X,        0,                  pm_enable_yuno, cmd_enable_yuno,"Enable yuno"),
+SDATACM2 (DTP_SCHEMA,   "disable-yuno",     SDF_AUTHZ_X,        0,                  pm_disable_yuno,cmd_disable_yuno,"Disable yuno"),
+SDATACM2 (DTP_SCHEMA,   "running-keys",    SDF_AUTHZ_X,         a_read_running_keys,pm_running_keys,0,              "Read yuno running parameters"),
+SDATACM2 (DTP_SCHEMA,   "running-bin",      SDF_AUTHZ_X,        a_read_running_bin, pm_running_keys,0,              "Read yuno running bin path"),
+SDATACM2 (DTP_SCHEMA,   "command-yuno",     SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_command_yuno,cmd_command_yuno,"Command to yuno. WARNING: parameter's keys are not checked"),
+SDATACM2 (DTP_SCHEMA,   "stats-yuno",       SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_stats_yuno,  cmd_stats_yuno, "Get statistics of yuno"),
+SDATACM2 (DTP_SCHEMA,   "watch-yuno-stats", SDF_AUTHZ_X,        0,                  pm_watch_yuno_stats, cmd_watch_yuno_stats, "Send the stats of yunos to the requester every period (EV_YUNO_STATS), until stop=1 or its channel closes"),
+SDATACM2 (DTP_SCHEMA,   "authzs-yuno",      SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_authzs_yuno,  cmd_authzs_yuno, "Get permissions of yuno"),
+SDATACM2 (DTP_SCHEMA,   "trace-on-yuno",    SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_trace_on_yuno,cmd_trace_on_yuno,"Set global trace levels in the yuno"),
+SDATACM2 (DTP_SCHEMA,   "trace-off-yuno",   SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_trace_off_yuno,cmd_trace_off_yuno,"Reset every global trace level of the yuno"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nPublic services\n---------------"),
-SDATACM2 (DTP_SCHEMA,   "list-public-services", 0,              a_list_public_services,pm_public_services, cmd_list_public_services,"List public services"),
-SDATACM2 (DTP_SCHEMA,   "list-public-services-instances",0,     a_public_services_instances,pm_public_services, cmd_public_services_instances,"List public services instances"),
-SDATACM2 (DTP_SCHEMA,   "update-public-service", 0,             0,                  pm_update_service, cmd_update_public_service, "Update a public service"),
-SDATACM2 (DTP_SCHEMA,   "delete-public-service", 0,             0,                  pm_del_service, cmd_delete_public_service, "Remove a public service"),
+SDATACM2 (DTP_SCHEMA,   "list-public-services", SDF_AUTHZ_X,    a_list_public_services,pm_public_services, cmd_list_public_services,"List public services"),
+SDATACM2 (DTP_SCHEMA,   "list-public-services-instances",SDF_AUTHZ_X,     a_public_services_instances,pm_public_services, cmd_public_services_instances,"List public services instances"),
+SDATACM2 (DTP_SCHEMA,   "update-public-service", SDF_AUTHZ_X,   0,                  pm_update_service, cmd_update_public_service, "Update a public service"),
+SDATACM2 (DTP_SCHEMA,   "delete-public-service", SDF_AUTHZ_X,   0,                  pm_del_service, cmd_delete_public_service, "Remove a public service"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nSnaps\n-----"),
-SDATACM2 (DTP_SCHEMA,   "snaps",            0,                  0,                  0,              cmd_list_snaps, "List snaps"),
-SDATACM2 (DTP_SCHEMA,   "snap-content",     0,                  0,                  pm_snap_content,cmd_snap_content, "Show snap content"),
-SDATACM2 (DTP_SCHEMA,   "shoot-snap",       0,                  0,                  pm_shoot_snap,  cmd_shoot_snap, "Shoot snap"),
-SDATACM2 (DTP_SCHEMA,   "activate-snap",    0,                  0,                  pm_activate_snap,cmd_activate_snap,"Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
-SDATACM2 (DTP_SCHEMA,   "deactivate-snap",  0,                  0,                  pm_deactivate_snap,cmd_deactivate_snap,"De-Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
-SDATACM2 (DTP_SCHEMA,   "remove-snap",      0,                  0,                  pm_remove_snap, cmd_remove_snap,"Remove a snap: what it held can be deleted, its records stay on disk"),
+SDATACM2 (DTP_SCHEMA,   "snaps",            SDF_AUTHZ_X,        0,                  0,              cmd_list_snaps, "List snaps"),
+SDATACM2 (DTP_SCHEMA,   "snap-content",     SDF_AUTHZ_X,        0,                  pm_snap_content,cmd_snap_content, "Show snap content"),
+SDATACM2 (DTP_SCHEMA,   "shoot-snap",       SDF_AUTHZ_X,        0,                  pm_shoot_snap,  cmd_shoot_snap, "Shoot snap"),
+SDATACM2 (DTP_SCHEMA,   "activate-snap",    SDF_AUTHZ_X,        0,                  pm_activate_snap,cmd_activate_snap,"Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
+SDATACM2 (DTP_SCHEMA,   "deactivate-snap",  SDF_AUTHZ_X,        0,                  pm_deactivate_snap,cmd_deactivate_snap,"De-Activate snap; restarts the yunos whose launch changes (all=1: every yuno)"),
+SDATACM2 (DTP_SCHEMA,   "remove-snap",      SDF_AUTHZ_X,        0,                  pm_remove_snap, cmd_remove_snap,"Remove a snap: what it held can be deleted, its records stay on disk"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nReplication\n-----------"),
-SDATACM2 (DTP_SCHEMA,   "replicate-node",   0,                  0,                  pm_replicate_node, cmd_replicate_node, "Replicate realms' yunos in other node or in file"),
-SDATACM2 (DTP_SCHEMA,   "upgrade-node",     0,                  0,                  pm_replicate_node, cmd_replicate_node, "Upgrade realms' yunos in other node or in file"),
-SDATACM2 (DTP_SCHEMA,   "replicate-binaries", 0,                0,                  pm_replicate_binaries, cmd_replicate_binaries, "Replicate binaries in other node or in file"),
+SDATACM2 (DTP_SCHEMA,   "replicate-node",   SDF_AUTHZ_X,        0,                  pm_replicate_node, cmd_replicate_node, "Replicate realms' yunos in other node or in file"),
+SDATACM2 (DTP_SCHEMA,   "upgrade-node",     SDF_AUTHZ_X,        0,                  pm_replicate_node, cmd_replicate_node, "Upgrade realms' yunos in other node or in file"),
+SDATACM2 (DTP_SCHEMA,   "replicate-binaries", SDF_AUTHZ_X,      0,                  pm_replicate_binaries, cmd_replicate_binaries, "Replicate binaries in other node or in file"),
 
 SDATA_END()
 };
@@ -1272,6 +1278,7 @@ SDATAAUTHZ (DTP_SCHEMA, "restart-agent22",  0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "check-store",      0,      0,      0,      "Permission to check a topic of /yuneta/store with tr2check (check-store, check-store-status)"),
 SDATAAUTHZ (DTP_SCHEMA, "delete-store",     0,      0,      0,      "Permission to delete a directory of /yuneta/store (delete-store)"),
 SDATAAUTHZ (DTP_SCHEMA, "crash-yuno",       0,      0,      0,      "Permission to crash a running yuno on purpose (crash-yuno)"),
+SDATAAUTHZ (DTP_SCHEMA, "command-yuno",     0,      0,      pm_authz_command_yuno, "Permission to send a command to a yuno with command-yuno, asked only while the gate is on (enable_command_authz of the yuno, a leaf): a role scopes it by the service and by the name of the inner command"),
 SDATA_END()
 };
 
@@ -1703,6 +1710,13 @@ PRIVATE int mt_start(hgobj gobj)
             jn_extra_info = json_object();
         }
         json_object_set_new(jn_extra_info, "os", get_os_info());
+        /*
+         *  Whether the gate of the commands is on (a closed leaf): a deploy
+         *  center sees which leaves are closed, and one opened behind it
+         */
+        json_object_set_new(jn_extra_info, "command_authz",
+            json_boolean(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz"))
+        );
         gobj_write_new_json_attr(gobj_controlcenter, "extra_info", jn_extra_info);
         gobj_start_tree(gobj_controlcenter);
     }
@@ -8005,6 +8019,49 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             0,
             kw  // owned
         );
+    }
+
+    /*------------------------------------------------*
+     *      Check AUTHZS, while the gate is on
+     *------------------------------------------------*/
+    /*
+     *  The gate lets command-yuno through (__execute_command__), and most
+     *  yunos have no C_AUTHZ to refuse what it forwards: on a leaf the agent
+     *  decides, by the service and the NAME of the inner command. Asked only
+     *  while the gate is on, so a node with the gate off is as before.
+     */
+    const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
+    if(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username)) {
+        char inner_command[NAME_MAX];
+        const char *line = json_string_value(jn_command);
+        size_t len = strcspn(line, " \t");
+        snprintf(inner_command, sizeof(inner_command), "%.*s", (int)len, line);
+        const char *permission = "command-yuno";
+        json_t *kw_authz = json_pack("{s:s, s:s, s:s}",
+            "__username__", username,
+            "service", kw_get_str(gobj, kw, "service", "", 0),
+            "command", inner_command
+        );
+        if(!gobj_user_has_authz(gobj, permission, kw_authz, src)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "No permission to command-yuno of the command",
+                "command",      "%s", inner_command,
+                "username",     "%s", username,
+                NULL
+            );
+            JSON_DECREF(jn_command);
+            return msg_iev_build_response(gobj,
+                -403,
+                json_sprintf("%s: No permission to '%s' of the command '%s'",
+                    gobj_yuno_role_plus_name(), permission, inner_command
+                ),
+                0,
+                0,
+                kw  // owned
+            );
+        }
     }
 
     /*------------------------------------------------*

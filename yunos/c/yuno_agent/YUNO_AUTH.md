@@ -1076,6 +1076,7 @@ The framework treats `pm_run_yuno` as a parameter schema for input
 validation (which **is** enforced). The authz-flag handling on commands
 is gated behind a yuno attr (next section).
 
+(yuno-auth-command-authz-check)=
 ### 4.5 The command authz check — re-armed, gated opt-in
 
 The `SDF_AUTHZ_X` check at the command-dispatch boundary in
@@ -1148,6 +1149,13 @@ roles.
 > [`tests/c/command_authz/test_command_authz.c`](https://github.com/artgins/yunetas/blob/7.34.39/tests/c/command_authz/test_command_authz.c). It covers six cases:
 > gate-off runs, external+deny → -403, internal-command bypass, self-bypass,
 > external+granted runs, and global authz resolves.
+
+**The agent of a leaf (7.34.40+).** Every command of the agent carries
+`SDF_AUTHZ_X`, and the agent seeds the roles of a closed leaf of a deploy
+center (`agent-deploy`, `agent-operate`, `agent-read`, `agent-test`). A leaf
+turns the gate on in the json file of its agent. With the gate off, the
+flags change nothing. See
+[A closed leaf](#yuneta-agent-closed-leaf).
 
 ### 4.6 `EVF_AUTHZ_SUBSCRIBE` — the subscription check, gated opt-in
 

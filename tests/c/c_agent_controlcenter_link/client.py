@@ -89,6 +89,7 @@ HELD_ANSWER = "the answer of the session that left"
 FORGED = "forged by a session"
 failures = []
 requests = []           # (event, src_service, agent_requester) the control center got
+cards = []              # the identity cards of the agent's link
 answers_up = []         # answers that reached the control center from the agent
 held = []               # the routing of a request whose answer waits
 cc_writer = []
@@ -151,6 +152,7 @@ async def control_center(r, w, in_session):
                 (iev["kw"].get("data") or {}).get("content64") or "") * 3 // 4
             continue
         if event == "EV_IDENTITY_CARD":
+            cards.append(iev.get("kw", {}))
             w.write(tcp4h({"event": "EV_IDENTITY_CARD_ACK",
                 "kw": {"result": 0, "comment": "", "data": {}, "__md_iev__": reverse(md)}}))
             in_session.set()
@@ -712,6 +714,11 @@ async def main():
     check("the agent's link to the control center in session", in_session.is_set())
     if not in_session.is_set():
         return
+    #   The card says whether the gate of the commands is on (7.34.40+): off
+    #   here, so a deploy center sees an open node
+    check("the card of the link says command_authz false, and the os: %s" % (
+        [{k: c.get(k) for k in ("command_authz", "os")} for c in cards[:1]]),
+        bool(cards) and cards[0].get("command_authz") is False and bool(cards[0].get("os")))
     await asyncio.sleep(0.5)    # the agent took the ack
 
     #   1. Answered with what the control center said

@@ -244,6 +244,240 @@ PRIVATE char variable_config[]= "\
                     'permission': '*'                               \n\
                 },                                                  \n\
                 {                                                   \n\
+                    'id': 'agent-deploy',                           \n\
+                    'disabled': false,                              \n\
+                    'description': 'with the gate on (a leaf): the commands that change the node, and the reads that show configurations', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': '*',                                 \n\
+                    'permission': '__execute_command__',            \n\
+                    'parameters': {                                 \n\
+                        'command': [                                \n\
+                            'create-realm',                         \n\
+                            'update-realm',                         \n\
+                            'delete-realm',                         \n\
+                            'install-binary',                       \n\
+                            'update-binary',                        \n\
+                            'delete-binary',                        \n\
+                            'create-config',                        \n\
+                            'edit-config',                          \n\
+                            'update-config',                        \n\
+                            'delete-config',                        \n\
+                            'find-new-yunos',                       \n\
+                            'create-yuno',                          \n\
+                            'delete-yuno',                          \n\
+                            'set-tag',                              \n\
+                            'set-multiple',                         \n\
+                            'edit-yuno-config',                     \n\
+                            'update-public-service',                \n\
+                            'delete-public-service',                \n\
+                            'shoot-snap',                           \n\
+                            'activate-snap',                        \n\
+                            'deactivate-snap',                      \n\
+                            'remove-snap',                          \n\
+                            'replicate-node',                       \n\
+                            'upgrade-node',                         \n\
+                            'replicate-binaries',                   \n\
+                            'read-file',                            \n\
+                            'read-binary-file',                     \n\
+                            'read-json',                            \n\
+                            'view-config',                          \n\
+                            'view-yuno-config',                     \n\
+                            'running-keys',                         \n\
+                            'running-bin',                          \n\
+                            'restart-agent22',                      \n\
+                            'shutdown',                             \n\
+                            'reload-certs',                         \n\
+                            'add-allowed-ip',                       \n\
+                            'remove-allowed-ip',                    \n\
+                            'add-denied-ip',                        \n\
+                            'remove-denied-ip',                     \n\
+                            'add-log-handler',                      \n\
+                            'delete-log-handler',                   \n\
+                            'write-attr',                           \n\
+                            'enable-gobj',                          \n\
+                            'disable-gobj',                         \n\
+                            'remove-persistent-attrs'               \n\
+                        ]                                           \n\
+                    }                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-operate',                          \n\
+                    'disabled': false,                              \n\
+                    'description': 'with the gate on (a leaf): run, kill, play, pause, enable, disable and trace the yunos, and command-yuno (with a role of the permission command-yuno too)', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': '*',                                 \n\
+                    'permission': '__execute_command__',            \n\
+                    'parameters': {                                 \n\
+                        'command': [                                \n\
+                            'run-yuno',                             \n\
+                            'kill-yuno',                            \n\
+                            'play-yuno',                            \n\
+                            'pause-yuno',                           \n\
+                            'enable-yuno',                          \n\
+                            'disable-yuno',                         \n\
+                            'trace-on-yuno',                        \n\
+                            'trace-off-yuno',                       \n\
+                            'set-graceful-kill',                    \n\
+                            'set-quick-kill',                       \n\
+                            'cert-sync-now',                        \n\
+                            'command-yuno',                         \n\
+                            'set-global-trace',                     \n\
+                            'set-global-no-trace',                  \n\
+                            'set-gclass-trace',                     \n\
+                            'set-gclass-no-trace',                  \n\
+                            'set-gobj-trace',                       \n\
+                            'set-gobj-no-trace',                    \n\
+                            'set-trace-filter',                     \n\
+                            'reset-all-traces',                     \n\
+                            'set-deep-trace',                       \n\
+                            'set-machine-format',                   \n\
+                            'publish-stats',                        \n\
+                            'reset-log-counters',                   \n\
+                            'truncate-log-file'                     \n\
+                        ]                                           \n\
+                    }                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-read',                             \n\
+                    'disabled': false,                              \n\
+                    'description': 'with the gate on (a leaf): the commands that read the node, not its configurations', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': '*',                                 \n\
+                    'permission': '__execute_command__',            \n\
+                    'parameters': {                                 \n\
+                        'command': [                                \n\
+                            'help',                                 \n\
+                            'authzs',                               \n\
+                            'command-agent',                        \n\
+                            'stats-agent',                          \n\
+                            'ping',                                 \n\
+                            'node-uuid',                            \n\
+                            'check-json',                           \n\
+                            'cert-sync-status',                     \n\
+                            'dir-yuneta',                           \n\
+                            'dir-realms',                           \n\
+                            'dir-repos',                            \n\
+                            'dir-store',                            \n\
+                            'dir-logs',                             \n\
+                            'dir-local-data',                       \n\
+                            'list-realms',                          \n\
+                            'list-realms-instances',                \n\
+                            'check-realm',                          \n\
+                            'list-binaries',                        \n\
+                            'list-binaries-instances',              \n\
+                            'check-binaries',                       \n\
+                            'check-binaries-status',                \n\
+                            'list-configs',                         \n\
+                            'list-configs-instances',               \n\
+                            'top',                                  \n\
+                            'list-yunos',                           \n\
+                            'list-yunos-instances',                 \n\
+                            'check-yunos',                          \n\
+                            'stats-yuno',                           \n\
+                            'watch-yuno-stats',                     \n\
+                            'authzs-yuno',                          \n\
+                            'list-public-services',                 \n\
+                            'list-public-services-instances',       \n\
+                            'snaps',                                \n\
+                            'snap-content',                         \n\
+                            'info-cpus',                            \n\
+                            'info-ifs',                             \n\
+                            'info-os',                              \n\
+                            'info-machine',                         \n\
+                            'info-uptime',                          \n\
+                            'info-inotify',                         \n\
+                            'info-mem',                             \n\
+                            'cert-expiry-status',                   \n\
+                            'list-allowed-ips',                     \n\
+                            'list-denied-ips',                      \n\
+                            'system-schema',                        \n\
+                            'global-variables',                     \n\
+                            'view-log-counters',                    \n\
+                            'list-log-handlers',                    \n\
+                            'view-gclass-register',                 \n\
+                            'services',                             \n\
+                            'top-services',                         \n\
+                            'view-attrs',                           \n\
+                            'view-attrs-schema',                    \n\
+                            'view-gclass',                          \n\
+                            'view-gobj',                            \n\
+                            'view-gobj-tree',                       \n\
+                            'list-persistent-attrs',                \n\
+                            'list-subscriptions',                   \n\
+                            'list-subscribings',                    \n\
+                            'list-gclass-commands',                 \n\
+                            'list-gobj-commands',                   \n\
+                            'info-global-trace',                    \n\
+                            'info-gclass-trace',                    \n\
+                            'get-global-trace',                     \n\
+                            'get-global-no-trace',                  \n\
+                            'get-gclass-trace',                     \n\
+                            'get-gclass-no-trace',                  \n\
+                            'get-gobj-trace',                       \n\
+                            'get-gobj-no-trace',                    \n\
+                            'get-trace-filter'                      \n\
+                        ]                                           \n\
+                    }                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-deploy-store',                     \n\
+                    'disabled': false,                              \n\
+                    'description': 'child of agent-deploy: create, update and delete in the treedb of the agent (shoot-snap, activate-snap, deactivate-snap, remove-snap)', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-deploy^roles',   \n\
+                    'service': 'treedb_yuneta_agent',               \n\
+                    'permissions': [                                \n\
+                        {'permission': 'create'},                   \n\
+                        {'permission': 'update'},                   \n\
+                        {'permission': 'delete'}                    \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-read-store',                       \n\
+                    'disabled': false,                              \n\
+                    'description': 'child of agent-read: read the treedb of the agent (snaps, snap-content)', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-read^roles',     \n\
+                    'service': 'treedb_yuneta_agent',               \n\
+                    'permission': 'read'                            \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-test',                             \n\
+                    'disabled': false,                              \n\
+                    'description': 'with the gate on (a leaf): crash-yuno and the stores, for the tests, and their own permissions', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': '*',                                 \n\
+                    'permissions': [                                \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {                         \n\
+                                'command': [                        \n\
+                                    'crash-yuno',                   \n\
+                                    'check-store',                  \n\
+                                    'check-store-status',           \n\
+                                    'delete-store'                  \n\
+                                ]                                   \n\
+                            }                                       \n\
+                        },                                          \n\
+                        {'permission': 'crash-yuno'},               \n\
+                        {'permission': 'check-store'},              \n\
+                        {'permission': 'delete-store'}              \n\
+                    ]                                               \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent22-set-leaf',                       \n\
+                    'disabled': false,                              \n\
+                    'description': 'set-leaf of agent22, nothing else: it closes or opens the gate of the main agent and links users, as root over the main agent', \n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': '',                           \n\
+                    'service': 'agent22',                           \n\
+                    'permission': 'set-leaf'                        \n\
+                },                                                  \n\
+                {                                                   \n\
                     'id': 'agent22-install-package',                \n\
                     'disabled': false,                              \n\
                     'description': 'install-package of agent22, nothing else', \n\

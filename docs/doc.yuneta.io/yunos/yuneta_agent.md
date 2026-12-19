@@ -1205,6 +1205,83 @@ WARNING). A watch without
 `node=1` gets none of these readings, so a client that does not know the
 kinds `node` and `proc` sees no change.
 
+(yuneta-agent-closed-leaf)=
+## A closed leaf: the gate of the commands (`enable_command_authz`)
+
+On a leaf of a deploy center, only the deploy center can change the node
+(7.34.40+). The agent closes the node with the gate of the commands of the
+framework, `enable_command_authz` (see
+[The command authz check](#yuno-auth-command-authz-check)). The gate is off by
+default, and then nothing changes. With the gate on, each command of the
+agent asks the permission `__execute_command__`, with the name of the command
+as its scope. A user runs only the commands that its roles name.
+
+Turn the gate on in the json file of the agent, and link each user to its
+roles. Write the key with a capital `A`, `Authz.initial_load`: then its lists
+are added to the ones of the agent. A restart of the agent applies both:
+
+```json
+{
+    "global": {
+        "Authz.initial_load": {
+            "users": [
+                {"id": "deployer@example.com", "roles": ["roles^agent-deploy^users", "roles^agent-read^users"]},
+                {"id": "viewer@example.com", "roles": ["roles^agent-read^users"]}
+            ]
+        }
+    },
+    "yuno": {
+        "enable_command_authz": true
+    }
+}
+```
+
+The agent seeds four roles for a leaf. Each one names its commands in the
+scope of `__execute_command__`, for the agent and for its `__yuno__` service:
+
+| Role | The commands |
+|---|---|
+| `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
+| `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, and `command-yuno` (see below). No command that destroys data. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-`, `stats-` and `check-` commands, `snaps`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
+
+`command-yuno` passes the gate with `agent-operate`. On a leaf the agent then
+asks the permission `command-yuno`, with two keys that it builds itself: the
+`service` and the name of the inner `command` (the first word of its line).
+So a role gives `command-yuno` only for the inner commands that it lists.
+The agent asks it only while the gate is on:
+
+```json
+{
+    "id": "operate-scenarios-yunos",
+    "service": "agent",
+    "permission": "command-yuno",
+    "parameters": {
+        "command": ["pause-generation", "set-params"]
+    }
+}
+```
+
+What else to know:
+
+- A user with no role in the agent cannot open a session (*"User has not
+  authz in service"*).
+- Root (`roles^root^users`) runs everything. The local user `yuneta`, a peer
+  of `127.0.0.*`, is root. The seal of the node closes that door, not the
+  gate.
+- A command that the control center sends with no operator assertion is of
+  the user `controlcenter` (its `service_principal`), which has no role
+  unless the json file links one.
+- `command-agent` passes the gate with `agent-read`, and the command that it
+  sends on (to the service `authz`, for example) passes the gate again, with
+  its own name.
+- The card of the agent says `command_authz`, `true` or `false`, so a deploy
+  center sees which leaves are closed.
+- A refusal is answered with `-403` and logged as an ERROR (*"No permission
+  to execute command"*, or *"No permission to command-yuno of the
+  command"*).
+
 (yuneta-agent-check-binaries)=
 ## The bytes of a binary (`sha256`, `check-binaries`)
 

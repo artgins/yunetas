@@ -1,0 +1,53 @@
+# c_agent_leaf_gate test
+
+Runs the real agent (`yunos/c/yuno_agent/build/yuneta_agent`) in the sandbox
+of `c_agent_sandbox` (namespaces of its own: a tmpfs on `/yuneta`, a
+`/etc/passwd` where uid 0 is `yuneta`, a loopback nobody else sees), with
+the gate of the commands on: a closed leaf of a deploy center (7.34.40+). Its
+`agent.json` turns the gate on (`"yuno": {"enable_command_authz": true}`) and
+seeds four users in `Authz.initial_load`, with a capital `A`, so that its
+lists are added to the roles that the agent seeds:
+
+| User | Roles |
+|---|---|
+| `reader` | `agent-read` |
+| `deployer` | `agent-deploy` |
+| `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
+| `nobody` | none |
+
+`client.py` speaks to the agent's `1991`, as `yuneta` (a peer of the
+loopback, root) and as each user with a password.
+
+## What it pins
+
+1. Root runs everything with the gate on, and sets the passwords of the
+   users (`set-user-pwd` of the service `authz` through `command-agent`).
+2. `reader` runs the reads (`help`, `list-yunos`, `list-binaries`,
+   `check-yunos`, `snaps`, and `get-global-trace` of `__yuno__`). It gets
+   -403 for `install-binary`, `read-file` (a read of configurations),
+   `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`, and `users` of
+   the service `authz` through `command-agent` (the command that
+   `command-agent` sends on passes the gate again).
+3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
+   -403), shoots a snap and removes it (the child role `agent-deploy-store`
+   gives `create` and `delete` in the treedb of the agent), and gets -403 for
+   `list-yunos` (no `agent-read`) and `command-yuno`.
+4. `operator` runs `run-yuno` (it passes the gate) and `command-yuno` of
+   `get-global-trace` (it passes the permission `command-yuno`: no yuno
+   runs). It gets -403 for `command-yuno` of `set-global-trace`, with the
+   inner command named in the answer, and for `install-binary`.
+5. `nobody` cannot open a session: *"User has not authz in service"*.
+
+At the end the agent is stopped in order (SIGINT), and its log must have no
+*"BAD gbuf_decref()"*, no *"system memory not free"*, nine ERRORs *"No
+permission to execute command"* (the refusals of the gate) and one *"No
+permission to command-yuno of the command"*.
+
+Skipped (77) without the agent binary, `ip`, python `websockets` or
+unprivileged namespaces.
+
+## Run
+
+```bash
+ctest -R test_c_agent_leaf_gate --output-on-failure --test-dir build
+```
