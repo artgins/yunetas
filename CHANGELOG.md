@@ -10,9 +10,13 @@
   center never zoomed. A zoom stays when new data comes, so a live chart keeps
   it. On a touch screen two fingers zoom and pan, and a double tap shows all
   the data again. The new `src/yui_uplot_zoom.js` gives the same to a uPlot of
-  an application. The page of `C_YUI_UPLOT` gives the examples, and the links
-  of the JS API pages are repinned to gobj-ui 7.34.6. gui_agent 1.8.2 and
-  gui_treedb 1.5.15 take it, and so does the `gui/` of the project templates.
+  an application. The page of `C_YUI_UPLOT` gives the examples.
+- **gobj-ui 7.34.7: a tap on a chart shows the values of the point.** On a
+  touch screen the browser sends a `mouseleave` right after a tap, and uPlot
+  hid the values at once. They now stay until the next tap: on the chart they
+  move to the new point, and off it they go. The links of the JS API pages are
+  repinned to gobj-ui 7.34.7. gui_agent 1.8.3 and gui_treedb 1.5.16 take it,
+  and so does the `gui/` of the project templates.
 - **maplibre-gl 6.23.0** in the lockfile of gobj-ui, and in gui_treedb 1.5.14.
   It lets the browser free a map that the app removed, and frees the GPU memory
   of a style or a layer when it is removed. No change of code.
