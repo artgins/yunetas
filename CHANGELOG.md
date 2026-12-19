@@ -1,6 +1,18 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.40 (2026-12-19)
+
+A lite release: only the agent and agent22 change in C. It brings the SDK
+side of the closed system of the deploy center (its decision 41), agreed
+with the session Yuneta Deploy and approved by the user: the gate of a
+closed leaf (A), the sha256 of the binaries (B, parts 1 and 2) and the
+check that a deploy went well (E). Every change is an addition: with the
+gate off, the default, a node behaves as before. Three automated security
+reviews of the first commits were fixed before the tag (see the entries
+of A). The CLI 1.7.3, published the same day, brings `upgrade-yunos
+--check-after`. The tests of the agents ran on the development machine
+(the `c_agent*`, `c_agent22*`, `controlcenter` and `command_authz` tests).
+No measured figure runs the agents, so there is no study.
 
 ### Added
 
@@ -25,7 +37,11 @@
   permissions of the treedb of the agent that the snaps ask
   (`agent-deploy-store`, `agent-read-store`). With the gate on,
   `command-yuno` also asks a permission of its own, `command-yuno`, scoped by
-  the service and the name of the inner command. The card of the agent says
+  the service and the name of the inner command, which must be a plain name
+  (`[a-z0-9-]`). `command-agent` and `stats-agent` are in no role: with
+  `service=controlcenter` they send on the link of the agent to its control
+  center, so on a closed leaf they are for root only. A user with no role in
+  the agent cannot open a session. The card of the agent says
   `command_authz`. Docs: the agent page, *A closed leaf*. Tests:
   `test_c_agent_leaf_gate` (new) and `test_c_agent_controlcenter_link` (the
   card).
