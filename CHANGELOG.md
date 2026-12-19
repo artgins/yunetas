@@ -1,6 +1,13 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.39 (2026-12-19)
+
+A lite release: only the agent and agent22 change in C. It is the start of
+the SDK side of the closed system of the deploy center (its decision 41):
+the proposals A, B and E wait in `TODO.md` §5. The tests of the agents ran
+on the development machine (the twenty `c_agent*`, `c_agent22*`,
+`controlcenter` and `command_authz` tests). No measured figure runs the
+agents, so there is no study.
 
 ### Changed behavior of the agents
 
