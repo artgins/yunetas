@@ -14,19 +14,24 @@ figure runs the agents, so there is no study. Install it on staging
 - **`set-leaf` of agent22 adds the roles of a user given, and keeps the
   other links of that user.** A user given that the `Authz.initial_load`
   of the json of the main agent has already keeps its entry: the roles
-  given are added to its roles, each one once, and any other key given
-  replaces the key of the entry. A new user is appended, and a role given
-  still replaces the role of the same id. Up to 7.34.40, a user given
-  replaced the whole entry, so a close took away from the json the other
-  links of the user: the `root` of an administrator, or the roles of
-  agent22 of the deploy center. `set-leaf` cannot give those back, because
-  it links only the roles of a leaf. The links stayed in the store, so
-  nobody lost access, but they were not seeds any more: a command was able
-  to cut them, and a new store did not have them. Nobody had run
-  `set-leaf` on a node yet. Docs: the agent22 page, *Closing a leaf*, which
-  also says to copy the json of the node into the repository from which
-  you deploy the json of the agents. Test: `test_c_agent22_restart_agent`,
-  case 9.
+  given are added to its roles, each one once, and its other keys stay. A
+  new user is appended, and a role given still replaces the role of the
+  same id. Up to 7.34.40, a user given replaced the whole entry, so a close
+  took away from the json the other links of the user: the `root` of an
+  administrator, or the roles of agent22 of the deploy center. `set-leaf`
+  cannot give those back, because it links only the roles of a leaf. The
+  links stayed in the store, so nobody lost access, but they were not seeds
+  any more: a command was able to cut them, and a new store did not have
+  them. Nobody had run `set-leaf` on a node yet. Docs: the agent22 page,
+  *Closing a leaf*, which also says to copy the json of the node into the
+  repository from which you deploy the json of the agents. Test:
+  `test_c_agent22_restart_agent`, case 9.
+- **`set-leaf` refuses a user given with a key other than `id` and
+  `roles`** (`bad-seeds`). Up to 7.34.40 it wrote any key of a user given
+  into the json of the main agent, `credentials` among them, also for a
+  user that the json has. A seed does not rewrite a user that the store
+  has, so such a key took effect only in a new store. An automated security
+  review found it before the tag. Docs and test: the same.
 
 ## v7.34.40 (2026-12-19)
 

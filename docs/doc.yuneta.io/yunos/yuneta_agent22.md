@@ -446,6 +446,8 @@ It links users to the roles of a leaf and nothing more, so it cannot make
 anybody root. It refuses, and changes nothing, when:
 
 - The operator has no permission `set-leaf` (`no-permission`).
+- A user given has a key other than `id` and `roles` (7.34.41+), so
+  `set-leaf` writes no credentials (`bad-seeds`).
 - A user given is linked to another role than `agent-deploy`,
   `agent-operate`, `agent-read`, `agent-test` or a role given in the same
   call, or a role given grants more than `command-yuno` of the service

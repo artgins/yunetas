@@ -1618,7 +1618,9 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
  *  its users to the root of the store, which a seed never rewrites) and
  *  only grants command-yuno of the agent, scoped, with no parent. So
  *  set-leaf closes a node and links its operators, and cannot make anybody
- *  root. NULL when the seeds can go, else why not.
+ *  root. A user given has only an id and roles (7.34.41+), so set-leaf
+ *  writes no credentials and no other key of a user, a new one or one that
+ *  the json has. NULL when the seeds can go, else why not.
  ***************************************************************************/
 PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
 {
@@ -1656,6 +1658,12 @@ PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
             json_t *jn_refs = json_object_get(user, "roles");
             if(!json_is_array(jn_refs)) {
                 return "a user given has no list of roles";
+            }
+            const char *ukey; json_t *uvalue;
+            json_object_foreach(user, ukey, uvalue) {
+                if(strcmp(ukey, "id")!=0 && strcmp(ukey, "roles")!=0) {
+                    return "a user given can only have an id and roles";
+                }
             }
             size_t j; json_t *jn_ref;
             json_array_foreach(jn_refs, j, jn_ref) {
@@ -1744,12 +1752,13 @@ PRIVATE json_t *find_user_seed(json_t *list, const char *id)
 /***************************************************************************
  *  Merge the users `given` into the list `list` of Authz.initial_load, by
  *  id (7.34.41+). A user that the list has already keeps its entry: the
- *  roles given are added to its roles, each one once, and any other key
- *  given replaces the one of the entry. So set-leaf never takes away a
- *  link that the json declares, the root of an administrator or the roles
- *  of agent22 of a deployer, which nobody could give back through it (it
- *  links only the roles of a leaf). Up to 7.34.40 the user given replaced
- *  the whole entry. A new user is appended as it is given.
+ *  roles given are added to its roles, each one once, and its other keys
+ *  stay (a user given has only an id and roles, see refuse_leaf_seeds()).
+ *  So set-leaf never takes away a link that the json declares, the root of
+ *  an administrator or the roles of agent22 of a deployer, which nobody
+ *  could give back through it (it links only the roles of a leaf). Up to
+ *  7.34.40 the user given replaced the whole entry. A new user is appended
+ *  as it is given.
  *  -1 when a user given is not a dict with a string id and a list of
  *  roles, or the entry of the same id has roles that are not a list or a
  *  string (nothing merged).
@@ -1797,12 +1806,6 @@ PRIVATE int merge_users_by_id(json_t *list, json_t *given)
             }
             if(!present) {
                 json_array_append(roles, ref);
-            }
-        }
-        const char *key; json_t *value;
-        json_object_foreach(user, key, value) {
-            if(strcmp(key, "roles")!=0) {
-                json_object_set(old, key, value);
             }
         }
         json_object_set_new(old, "roles", roles);

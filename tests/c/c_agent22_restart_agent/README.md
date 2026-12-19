@@ -56,7 +56,8 @@ namespaces, or there is no `openssl`, `ip`, `flock`, `/usr/bin/sudo` or
    roles given that it did not have (7.34.41+). A new user is appended. The
    rest of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
    the old file, and the restart is queued. A user linked to `root` is
-   refused, `bad-seeds`, and so is a role given with the id `root`. A role
+   refused, `bad-seeds`, and so are a user given with a key other than
+   `id` and `roles` (7.34.41+) and a role given with the id `root`. A role
    `leaf-test` (`command-yuno`, scoped) with a user linked to it is done. A json with a comment of the
    loader (`#^^`) is refused, `bad-json`, and one that writes
    `authz.initial_load` in another case, `initial-load-case`.
