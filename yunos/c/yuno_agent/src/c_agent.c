@@ -147,6 +147,15 @@ PRIVATE int run_yuno(
     hgobj src
 );
 PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id);
+PRIVATE void note_yuno_open(
+    hgobj gobj,
+    const char *yuno_id,
+    pid_t pid,
+    json_int_t launch_id,
+    BOOL launched_by_agent,
+    const char *yuno_release,
+    const char *yuno_startdate
+);
 PRIVATE json_t *find_living_yuno_pids(hgobj gobj, json_t *yuno);
 PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno);
 PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid);
@@ -451,6 +460,7 @@ PRIVATE json_t *cmd_update_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_top_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_find_new_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_create_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -632,6 +642,12 @@ SDATAPM (DTP_BOOLEAN,   "traced",       0,              0,          "True if yun
 SDATAPM (DTP_BOOLEAN,   "yuno_multiple",0,              0,          "True if yuno can have multiple instances with same name"),
 SDATAPM (DTP_BOOLEAN,   "global",       0,              0,          "Yuno with public service (False: bind to 127.0.0.1, True: bind to realm ip)"),
 SDATAPM (DTP_BOOLEAN,   "webix",        0,              0,          "List in webix format [{id,value}]"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_check_yunos[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Check only the yunos of this realm"),
+SDATAPM (DTP_INTEGER,   "since",        0,              "0",        "Count the opens and the restarts after this time (epoch). 0: since the last launch by the agent"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_play_yuno[] = {
@@ -1127,6 +1143,7 @@ SDATACM2 (DTP_SCHEMA,   "edit-yuno-config", 0,                  a_edit_yuno_conf
 SDATACM2 (DTP_SCHEMA,   "view-yuno-config", 0,                  a_view_yuno_config, pm_list_yunos,  0,              "View yuno configuration"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nRunning yunos\n-------------"),
+SDATACM2 (DTP_SCHEMA,   "check-yunos",      0,                  0,                  pm_check_yunos, cmd_check_yunos,"Check that a deploy went well: per yuno, the expected release against the running one, running and playing against must_play, and the restarts by its watcher; a verdict per yuno and a summary"),
 SDATACM2 (DTP_SCHEMA,   "run-yuno",         0,                  0,                  pm_run_yuno,    cmd_run_yuno,   "Run yuno"),
 SDATACM2 (DTP_SCHEMA,   "kill-yuno",        0,                  0,                  pm_kill_yuno,   cmd_kill_yuno,  "Kill yuno"),
 SDATACM2 (DTP_SCHEMA,   "crash-yuno",       0,                  0,                  pm_crash_yuno,  cmd_crash_yuno, "Crash a running yuno on purpose, for a test of faults: a signal to its process (SEGV by default, KILL, ABRT), and its watcher launches it again (permission crash-yuno)"),
@@ -1289,6 +1306,15 @@ typedef struct _PRIVATE_DATA {
      *  run_enabled_yunos() while its first instance is still coming up.
      */
     json_t *launching_yunos;
+
+    /*
+     *  The last opens of each yuno, by its id (memory only): the time, the
+     *  pid, the launch_id of its card, whether the open came from a launch
+     *  or was a restart by its watcher (a new pid of the same launch), and
+     *  the release and the start date of its last card. check-yunos reads
+     *  them. After a restart of the agent they start again.
+     */
+    json_t *yuno_opens;
 
     hgobj resource;
     hgobj timer;
@@ -1541,6 +1567,7 @@ PRIVATE void mt_create(hgobj gobj)
      *      Launched, not open yet
      *-----------------------------*/
     priv->launching_yunos = json_object();
+    priv->yuno_opens = json_object();
 
     /*
      *  SERVICE subscription model
@@ -1598,6 +1625,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->restart_held);
     JSON_DECREF(priv->no_play_launches);
     JSON_DECREF(priv->launching_yunos);
+    JSON_DECREF(priv->yuno_opens);
     JSON_DECREF(priv->cert_sync_state);
 
     if(priv->audit_file) {
@@ -5750,6 +5778,152 @@ PRIVATE json_t *cmd_top_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         0,
         0,
         schema,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Whether a deploy went well. Per yuno that is not disabled: the expected
+ *  release (of its primary row) against the release of its last open,
+ *  running, playing against must_play, and the restarts by its watcher
+ *  after `since` (epoch), or after its last launch when `since` is 0. A
+ *  verdict per yuno and a summary. The opens are in memory (note_yuno_open):
+ *  after a restart of the agent they start again.
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *realm_id = kw_get_str(gobj, kw, "realm_id", "", 0);
+    json_int_t since = kw_get_int(gobj, kw, "since", 0, 0);
+
+    json_t *filter = json_pack("{s:b}", "yuno_disabled", 0);
+    if(!empty_string(realm_id)) {
+        json_object_set_new(filter, "realm_id", json_string(realm_id));
+    }
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        filter, // owned
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+
+    json_t *jn_counts = json_pack("{s:i, s:i, s:i, s:i, s:i}",
+        "ok", 0,
+        "not running", 0,
+        "wrong release", 0,
+        "not playing", 0,
+        "restarted", 0
+    );
+    json_t *jn_yunos = json_array();
+    int idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        const char *yuno_id = kw_get_str(gobj, yuno, "id", "", KW_REQUIRED);
+        const char *expected_release = kw_get_str(gobj, yuno, "yuno_release", "", KW_REQUIRED);
+        BOOL running = kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED);
+        BOOL playing = kw_get_bool(gobj, yuno, "yuno_playing", 0, KW_REQUIRED);
+        BOOL must_play = kw_get_bool(gobj, yuno, "must_play", 0, KW_REQUIRED);
+
+        const char *running_release = "";
+        const char *yuno_startdate = "";
+        json_int_t opens = 0;
+        json_int_t restarts = 0;
+        json_t *jn_noted = json_object_get(priv->yuno_opens, yuno_id); // a key: the id is data
+        if(jn_noted) {
+            json_t *jn_opens = json_object_get(jn_noted, "opens");
+            size_t first = 0;
+            if(since <= 0) {
+                size_t i; json_t *jn_open;
+                json_array_foreach(jn_opens, i, jn_open) {
+                    if(json_is_true(json_object_get(jn_open, "launch"))) {
+                        first = i;
+                    }
+                }
+            }
+            size_t i; json_t *jn_open;
+            json_array_foreach(jn_opens, i, jn_open) {
+                if(i < first) {
+                    continue;
+                }
+                if(since > 0 && json_integer_value(json_object_get(jn_open, "t")) < since) {
+                    continue;
+                }
+                opens++;
+                if(json_is_true(json_object_get(jn_open, "restart"))) {
+                    restarts++;
+                }
+            }
+            if(running) {
+                running_release = json_string_value(json_object_get(jn_noted, "yuno_release"));
+                yuno_startdate = json_string_value(json_object_get(jn_noted, "yuno_startdate"));
+            }
+        }
+        timestamp_t started_at = 0;
+        int offset = 0;
+        if(!empty_string(yuno_startdate) &&
+                parse_date_basic(yuno_startdate, &started_at, &offset) < 0) {
+            started_at = 0;
+        }
+
+        const char *verdict;
+        if(!running) {
+            verdict = "not running";
+        } else if(strcmp(running_release?running_release:"", expected_release)!=0) {
+            verdict = "wrong release";
+        } else if(must_play && !playing) {
+            verdict = "not playing";
+        } else if(restarts > 0) {
+            verdict = "restarted";
+        } else {
+            verdict = "ok";
+        }
+        json_object_set_new(
+            jn_counts,
+            verdict,
+            json_integer(json_integer_value(json_object_get(jn_counts, verdict)) + 1)
+        );
+
+        json_array_append_new(jn_yunos, json_pack(
+            "{s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:b, s:b, s:b, s:I, s:s, s:I, s:I, s:I, s:s}",
+            "id", yuno_id,
+            "realm_id", kw_get_str(gobj, yuno, "realm_id`0", "", 0),
+            "yuno_role", kw_get_str(gobj, yuno, "yuno_role", "", 0),
+            "yuno_name", kw_get_str(gobj, yuno, "yuno_name", "", 0),
+            "expected_release", expected_release,
+            "running_release", running_release?running_release:"",
+            "yuno_running", running,
+            "yuno_playing", playing,
+            "must_play", must_play,
+            "yuno_disabled", 0,
+            "pid", (json_int_t)kw_get_int(gobj, yuno, "yuno_pid", 0, 0),
+            "yuno_startdate", yuno_startdate?yuno_startdate:"",
+            "started_at", (json_int_t)started_at,
+            "opens", opens,
+            "restarts", restarts,
+            "verdict", verdict
+        ));
+    }
+    JSON_DECREF(iter)
+
+    size_t checked = json_array_size(jn_yunos);
+    json_int_t n_ok = json_integer_value(json_object_get(jn_counts, "ok"));
+    BOOL all_ok = (size_t)n_ok == checked;
+    json_t *jn_data = json_pack("{s:b, s:I, s:o, s:o}",
+        "all_ok", all_ok,
+        "checked", (json_int_t)checked,
+        "counts", jn_counts,
+        "yunos", jn_yunos
+    );
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d yunos checked, %s",
+            gobj_yuno_role_plus_name(), (int)checked, all_ok? "all ok" : "NOT all ok"
+        ),
+        0,
         jn_data, // owned
         kw  // owned
     );
@@ -12953,6 +13127,65 @@ PRIVATE BOOL is_launching(hgobj gobj, const char *yuno_id)
 }
 
 /***************************************************************************
+ *  Note an open of a yuno, for check-yunos. An open is one of three:
+ *  - a launch: the first open this agent sees of the yuno, a new launch_id
+ *    of its card (run_yuno() gives one to each launch), or, from a yuno
+ *    whose card has no launch_id, an open that the launch mark announced;
+ *  - a restart by its watcher: the same launch with a new pid (the watcher
+ *    launches the binary again with the launch_id it had);
+ *  - its own process again, on a link that opened again: the same pid.
+ *  The last YUNO_OPENS_KEPT opens of each yuno are kept, in memory only.
+ ***************************************************************************/
+#define YUNO_OPENS_KEPT 16
+PRIVATE void note_yuno_open(
+    hgobj gobj,
+    const char *yuno_id,
+    pid_t pid,
+    json_int_t launch_id,
+    BOOL launched_by_agent,
+    const char *yuno_release,
+    const char *yuno_startdate
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_noted = json_object_get(priv->yuno_opens, yuno_id); // a key: the id is data
+    if(!jn_noted) {
+        jn_noted = json_object();
+        json_object_set_new(jn_noted, "opens", json_array());
+        json_object_set_new(priv->yuno_opens, yuno_id, jn_noted);
+    }
+    json_t *jn_opens = json_object_get(jn_noted, "opens");
+
+    BOOL launch = FALSE;
+    BOOL restart = FALSE;
+    size_t n = json_array_size(jn_opens);
+    json_t *jn_last = n? json_array_get(jn_opens, n-1) : NULL;
+    if(!jn_last) {
+        launch = TRUE;
+    } else if(launch_id && launch_id != json_integer_value(json_object_get(jn_last, "launch_id"))) {
+        launch = TRUE;
+    } else if(!launch_id && launched_by_agent) {
+        launch = TRUE;
+    } else if((json_int_t)pid != json_integer_value(json_object_get(jn_last, "pid"))) {
+        restart = TRUE;
+    }
+
+    json_array_append_new(jn_opens, json_pack("{s:I, s:I, s:I, s:b, s:b}",
+        "t", (json_int_t)time_in_seconds(),
+        "pid", (json_int_t)pid,
+        "launch_id", launch_id,
+        "launch", launch,
+        "restart", restart
+    ));
+    while(json_array_size(jn_opens) > YUNO_OPENS_KEPT) {
+        json_array_remove(jn_opens, 0);
+    }
+    json_object_set_new(jn_noted, "yuno_release", json_string(yuno_release?yuno_release:""));
+    json_object_set_new(jn_noted, "yuno_startdate", json_string(yuno_startdate?yuno_startdate:""));
+}
+
+/***************************************************************************
  *  The pids of the processes that run this yuno, whether the agent knows
  *  them or not (its watcher and its child both): argv[0] is its role and
  *  its configuration files are in its bin dir. A json list of pids, owned;
@@ -17513,6 +17746,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*
      *  It's open: yuno_running below is now the authoritative mark.
      */
+    BOOL launched_by_agent = json_object_get(priv->launching_yunos, yuno_id)? TRUE : FALSE;
     json_object_del(priv->launching_yunos, yuno_id);
 
     json_object_set_new(yuno, "yuno_startdate", json_string(yuno_startdate));
@@ -17577,6 +17811,16 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             json_pack("{s:b}", "volatil", 1),
             src
         )
+    );
+
+    note_yuno_open(
+        gobj,
+        yuno_id,
+        pid,
+        kw_get_int(gobj, kw, "identity_card`launch_id", 0, 0),
+        launched_by_agent,
+        yuno_release,
+        yuno_startdate
     );
 
     gobj_log_debug(gobj, 0,

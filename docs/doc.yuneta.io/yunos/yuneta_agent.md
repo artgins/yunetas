@@ -1205,6 +1205,78 @@ WARNING). A watch without
 `node=1` gets none of these readings, so a client that does not know the
 kinds `node` and `proc` sees no change.
 
+(yuneta-agent-check-yunos)=
+## Checking that a deploy went well (`check-yunos`)
+
+After a deploy (`deactivate-snap`, or `yunetas upgrade-yunos`), wait for a
+time of your choice, then ask the agent whether every yuno came up well
+(7.34.40+):
+
+```bash
+ycommand -c 'check-yunos realm_id=utilities.example.com since=1797684145'
+```
+
+The command reads only. Its two parameters are optional:
+
+- `realm_id`: check only the yunos of that realm.
+- `since`: a time (epoch, in seconds). The command counts the opens and the
+  restarts of each yuno after that time. Give the time when your deploy
+  started. With `0` or no `since`, it counts them after the last launch of
+  each yuno by the agent.
+
+The agent checks each yuno that is not disabled, and gives it one verdict.
+The first rule that applies gives the verdict:
+
+| Verdict | The yuno |
+|---|---|
+| `not running` | is not connected to the agent. |
+| `wrong release` | runs another release than its primary row: a promotion that did not take, with an old process that still runs. |
+| `not playing` | must play (`must_play`), and it does not play. |
+| `restarted` | was launched again by its watcher in the window (a new pid of the same launch: it crashed). |
+| `ok` | none of the above. |
+
+The answer gives a summary and a row for each yuno:
+
+```json
+{
+    "all_ok": false,
+    "checked": 2,
+    "counts": {"ok": 1, "not running": 0, "wrong release": 0, "not playing": 0, "restarted": 1},
+    "yunos": [
+        {
+            "id": "2",
+            "realm_id": "utilities.example.com",
+            "yuno_role": "logcenter",
+            "yuno_name": "example",
+            "expected_release": "7.34.40-1",
+            "running_release": "7.34.40-1",
+            "yuno_running": true,
+            "yuno_playing": true,
+            "must_play": true,
+            "yuno_disabled": false,
+            "pid": 21,
+            "yuno_startdate": "2026-12-19T13:42:30.988933637+0100",
+            "started_at": 1797684150,
+            "opens": 2,
+            "restarts": 1,
+            "verdict": "restarted"
+        }
+    ]
+}
+```
+
+How the agent counts. It notes each open of a yuno in memory: the time, the
+pid and the `launch_id` of its identity card. Each launch by the agent has a
+new `launch_id`, and the watcher of a yuno launches it again with the same
+one. So an open is a launch (a new `launch_id`), a restart by the watcher (the
+same `launch_id` and a new pid), or the same process on a link that opened
+again (the same pid). Only the restarts make the verdict `restarted`. The
+agent keeps the last 16 opens of each yuno. After a restart of the agent, it
+counts again from that restart, because the notes are in memory.
+
+The wait and the logs are not facts of the agent. The caller waits as long as
+its deploy needs, and asks the logcenter for the errors of that time.
+
 (yuneta-agent-crash-yuno)=
 ## Crashing a yuno on purpose (`crash-yuno`)
 

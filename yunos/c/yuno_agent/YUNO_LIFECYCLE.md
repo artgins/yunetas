@@ -293,6 +293,7 @@ ycommand -c 'delete-public-service'                # refused: no id
 | `pause-yuno`       | Send `EV_PAUSE_YUNO` event over the yuno's channel. Flip `must_play=false`. |
 | `command-yuno`     | Wildcard: forward an arbitrary command to a running yuno's service.       |
 | `list-yunos`       | All `yunos` rows with current pid + state.                                |
+| `check-yunos`      | Whether a deploy went well (7.34.40+): per yuno that is not disabled, the expected release against the running one, running and playing against `must_play`, and the restarts by its watcher after `since`. A verdict per yuno and a summary. See [Checking that a deploy went well](#yuneta-agent-check-yunos). |
 | `view-yuno-config` | The stored configs attached to a yuno (still not the effective merged one). |
 | `stats-yuno`       | Forward a stats request to the running yuno.                              |
 | `watch-yuno-stats` | Send the stats of some yunos to the requester every period (`EV_YUNO_STATS`), until `stop=1` or its connection closes. |

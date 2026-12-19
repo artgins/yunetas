@@ -1,5 +1,24 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **`check-yunos` of the agent says whether a deploy went well.** A deploy
+  center and `yunetas upgrade-yunos` both need the check, so the agent gives
+  it once (proposal E of the closed system of the deploy center, `TODO.md`
+  §5). Per yuno that is not disabled, it gives the expected release (of the
+  primary row) and the release of its last open, `yuno_running`,
+  `yuno_playing`, `must_play`, the pid, the start date, the opens and the
+  restarts by its watcher, and a verdict: `ok`, `not running`, `wrong
+  release`, `not playing` or `restarted`. A summary gives the count of each
+  verdict and `all_ok`. `realm_id=` checks one realm, and `since=<epoch>`
+  counts after that time (by default, after the last launch by the agent).
+  The agent notes the opens of each yuno in memory: a restart by the
+  watcher is a new pid of the same `launch_id`, and the same pid is a link
+  that opened again. Docs: the agent page, *Checking that a deploy went
+  well*. Test: `test_c_agent_sandbox`, step 7.
+
 ## v7.34.39 (2026-12-19)
 
 A lite release: only the agent and agent22 change in C. It is the start of

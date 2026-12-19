@@ -1058,6 +1058,10 @@ full release.
 
 #### E. One check that a deploy went well
 
+The agent part (items 1 to 3) is done, in `## Unreleased` of the CHANGELOG
+(user, 2026-12-19: *"adelante"*). Item 5, the option of `yunetas
+upgrade-yunos`, remains.
+
 After `deactivate-snap`, the deploy center and `yunetas upgrade-yunos` must
 both know that the deploy went well: each yuno at its expected release,
 running, playing when `must_play` says so, and not restarted by its watcher

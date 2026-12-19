@@ -78,6 +78,12 @@ has no `websockets`.
    of it live. It is the order of events of a relaunch by the watcher that
    meets a launch by the agent. The agent log has no *"yuno ALREADY
    living"* for it (two in all, from the cards of 4).
+
+   `check-yunos` (7.34.40+) gives the relaunched one the verdict
+   `restarted`, with one restart (a new pid of the same launch), its release
+   running and its start date read. With `since=` after the restart it is
+   `ok`, with no open. A SIGKILL from outside makes the same watcher launch
+   it again, and then it has two restarts.
 8. `trace-on-yuno` and `trace-off-yuno` of a yuno not connected: the
    `logcenter` is run again and traced (`machine,ev_kw`), then killed.
    `trace-off-yuno` answers -1, *"…: yuno 1 not connected to the agent

@@ -389,6 +389,14 @@ async def play_answer_not_to_another_session(ws, yid):
     await b.close()
 
 
+async def check_yunos(ws, yid, kw_cmd):
+    """The row of the yuno `yid` in the answer of check-yunos, and its data"""
+    r = await ask(ws, "check-yunos", kw_cmd)
+    data = r.get("data") or {}
+    rows = [x for x in data.get("yunos") or [] if x.get("id") == yid]
+    return (rows[0] if rows and r.get("result") == 0 else {}), data
+
+
 async def refused_card(role, pid, **kw):
     ws = await connect()
     await ws.send(card(role, pid, **kw))
@@ -554,6 +562,21 @@ async def main():
                 sorted(processes_named("logcenter")) ==
                     sorted([relaunched["watcher_pid"], relaunched["yuno_pid"]]))
 
+            #   check-yunos: the relaunch by the watcher is a restart (a new
+            #   pid of the same launch). With since= after it, the yuno is ok.
+            row, data = await check_yunos(ws, yid, {"realm_id": "w.prod.test"})
+            check("check-yunos after a crash: restarted, 1 restart, its release runs: %s" % row,
+                row.get("verdict") == "restarted" and row.get("restarts") == 1
+                and row.get("running_release") == row.get("expected_release") != ""
+                and row.get("started_at", 0) > 0 and row.get("pid") == relaunched["yuno_pid"])
+            check("check-yunos: the counts add up to the yunos checked, not all ok: %s" % {
+                k: data.get(k) for k in ("all_ok", "checked", "counts")},
+                sum((data.get("counts") or {}).values()) == data.get("checked") and data.get("all_ok") is False)
+            await asyncio.sleep(1.1)
+            row, data = await check_yunos(ws, yid, {"realm_id": "w.prod.test", "since": int(time.time())})
+            check("check-yunos since= after the restart: ok, no open: %s" % row,
+                row.get("verdict") == "ok" and row.get("opens") == 0 and row.get("restarts") == 0)
+
             #   A SIGKILL from outside the agent, the signal of the OOM
             #   killer: the same watcher relaunches it. Up to 7.34.21 the
             #   watcher took it for a kill on purpose and the yuno stayed down
@@ -570,6 +593,10 @@ async def main():
                 await asyncio.sleep(0.1)
             check("a SIGKILL from outside: relaunched by the same watcher",
                 relaunched is not None and relaunched.get("watcher_pid") == killed.get("watcher_pid"))
+            if relaunched:
+                row, data = await check_yunos(ws, yid, {})
+                check("check-yunos after a second restart of the same launch: 2 restarts: %s" % row,
+                    row.get("verdict") == "restarted" and row.get("restarts") == 2)
 
         if relaunched:
             #   kill-yuno force=1: the agent sends the watcher a SIGQUIT

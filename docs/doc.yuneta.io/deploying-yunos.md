@@ -333,6 +333,18 @@ that moves the node to the new release.
 5. **Promote and restart**: `deactivate-snap` starts the agent's
    `restart_nodes()`.
 
+After the promotion, wait as long as your yunos need to come up, and then
+make sure that the deploy went well (7.34.40+). Give `since` the time when
+the deploy started (epoch, in seconds):
+
+```bash
+ycommand -c 'check-yunos since=1797684145'
+```
+
+Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
+or `restarted` (its watcher launched it again: it crashed). See
+[Checking that a deploy went well](#yuneta-agent-check-yunos).
+
 The preview has one line for each yuno that has a newer binary or
 configuration. A line is the `create-yuno` command that registers the yuno at
 the new release. When an earlier run already registered that release and
