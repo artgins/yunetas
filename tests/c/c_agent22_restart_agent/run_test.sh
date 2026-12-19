@@ -244,7 +244,12 @@ cat > "$WORK/leaf-main.json" <<'LEAF_EOF'
         "authz.master": true,
         "Authz.initial_load": {
             "users": [
-                {"id": "viewer@sandbox.test", "roles": ["roles^agent-read^users"]}
+                {"id": "viewer@sandbox.test", "roles": ["roles^agent-read^users"]},
+                {
+                    "id": "deployer@sandbox.test",
+                    "description": "kept",
+                    "roles": ["roles^agent22-set-leaf^users", "roles^agent-deploy^users"]
+                }
             ]
         }
     },
@@ -306,7 +311,7 @@ timeout 140 unshare -rmn --pid --fork --mount-proc bash -c "
         'DATA AS restarter@sandbox.test restart-agent #11' \
         'DATA AS deployer@sandbox.test set-leaf command_authz=true' \
         'SH cp $WORK/leaf-main.json /yuneta/agent/yuneta_agent.json' \
-        'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"deployer@sandbox.test\",\"roles\":[\"roles^agent-deploy^users\"]}]' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"deployer@sandbox.test\",\"roles\":[\"roles^agent-deploy^users\",\"roles^agent-read^users\"]},{\"id\":\"new@sandbox.test\",\"roles\":[\"roles^agent-read^users\"]}]' \
         'SH cp /yuneta/agent/yuneta_agent.json $WORK/leaf-after.json; cp /yuneta/agent/yuneta_agent.json.pre-set-leaf $WORK/leaf-backup.json' \
         'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"x@sandbox.test\",\"roles\":[\"roles^root^users\"]}]' \
         'DATA AS leafer@sandbox.test set-leaf command_authz=true roles=[{\"id\":\"root\",\"service\":\"agent\",\"permission\":\"command-yuno\",\"parameters\":{\"command\":[\"help\"]}}] users=[{\"id\":\"y@sandbox.test\",\"roles\":[\"roles^root^users\"]}]' \
@@ -388,19 +393,27 @@ refused "restart-agent #9" "restart-failed"
 #   8. the permission
 refused "AS deployer@sandbox.test restart-agent #10" "no-permission"
 queued "AS restarter@sandbox.test restart-agent #11" true
-#   9. set-leaf (7.34.40+): the permission, then the gate and the user
-#      written in the json of the main agent with a copy of the old one,
+#   9. set-leaf (7.34.40+): the permission, then the gate and the users
+#      written in the json of the main agent with a copy of the old one
+#      (7.34.41+: the roles of a user that the json has are added to its own),
 #      and the restart queued. A json with a comment, and one that writes
 #      authz.initial_load in another case, are refused and not touched.
 refused "AS deployer@sandbox.test set-leaf command_authz=true" "no-permission"
-LEAF='AS leafer@sandbox.test set-leaf command_authz=true users=[{"id":"deployer@sandbox.test","roles":["roles^agent-deploy^users"]}]'
+LEAF='AS leafer@sandbox.test set-leaf command_authz=true users=[{"id":"deployer@sandbox.test","roles":["roles^agent-deploy^users","roles^agent-read^users"]},{"id":"new@sandbox.test","roles":["roles^agent-read^users"]}]'
 [ "$(result_of "$LEAF")" = "0" ] || fail "set-leaf command_authz=true was not done: $(comment_of "$LEAF")"
 python3 -I - "$WORK/leaf-after.json" "$WORK/leaf-backup.json" "$WORK/leaf-main.json" <<'PY' || fail "set-leaf did not write the gate and the users, or kept no copy"
 import json, sys
 after = json.load(open(sys.argv[1]))
 assert after["yuno"]["enable_command_authz"] is True, after
 users = after["global"]["Authz.initial_load"]["users"]
-assert [u["id"] for u in users] == ["viewer@sandbox.test", "deployer@sandbox.test"], users
+assert [u["id"] for u in users] == ["viewer@sandbox.test", "deployer@sandbox.test", "new@sandbox.test"], users
+#   7.34.41+: a user that the json has keeps its links and its keys, and gets
+#   the roles given that it has not
+assert users[1]["roles"] == [
+    "roles^agent22-set-leaf^users", "roles^agent-deploy^users", "roles^agent-read^users"
+], users[1]
+assert users[1]["description"] == "kept", users[1]
+assert users[2]["roles"] == ["roles^agent-read^users"], users[2]
 assert after["global"]["authz.master"] is True and after["environment"]["node_owner"] == "none", after
 assert json.load(open(sys.argv[2])) == json.load(open(sys.argv[3]))
 PY

@@ -400,8 +400,10 @@ What it does, in this order:
 1. It reads `/yuneta/agent/yuneta_agent.json` as plain json.
 2. It sets `"yuno": {"enable_command_authz": true}` (or `false`), and adds
    the `users` and the `roles` given to the `Authz.initial_load` of
-   `"global"`. A user or a role given replaces the one of the same id, and
-   the others stay.
+   `"global"`. The users and roles that are not given stay. A user given
+   that the json has already keeps its entry: the roles given are added to
+   its roles, and its other links stay (7.34.41+). A role given replaces
+   the role of the same id.
 3. It writes the file in one step: the old file stays as
    `yuneta_agent.json.pre-set-leaf` (a hard link to it), and a new temporary
    file is renamed over the json. Neither follows a symbolic link left at its
@@ -410,8 +412,30 @@ What it does, in this order:
 4. It restarts the main agent as `restart-agent` does. The yunos go on, and
    the main agent takes the file at its start.
 
+For example, the json declares a deployer with a role of `agent22`:
+
+```json
+{"id": "deployer@example.com", "roles": ["roles^agent22-set-leaf^users"]}
+```
+
+After `set-leaf` gives it `roles^agent-deploy^users`, the json declares:
+
+```json
+{"id": "deployer@example.com", "roles": ["roles^agent22-set-leaf^users", "roles^agent-deploy^users"]}
+```
+
+Up to 7.34.40, a user given replaced the whole entry. The json then lost
+the other links of that user, for example the `root` of an administrator,
+and `set-leaf` cannot give them back, because it links only the roles of a
+leaf. The links stayed in the store, but they were not seeds any more. So a
+command was able to cut them, and a new store did not have them.
+
 `set-leaf command_authz=false` opens the node again. A seed link stays: the
 store does not let anyone cut it while the json declares it.
+
+If you deploy the json of the agents from a repository, copy the json of
+the node into the repository after `set-leaf`. If you do not, the next
+deploy writes the old json over it, and the gate opens again with no error.
 
 A role that the store of the agent has already is not written again at a
 restart: the seeds create what is missing and never rewrite a record. To

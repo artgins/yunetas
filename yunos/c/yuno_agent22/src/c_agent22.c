@@ -262,7 +262,7 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_set_leaf[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_BOOLEAN,   "command_authz",0,              0,          "true: close the node (the gate of the commands of the main agent on); false: open it. Required"),
-SDATAPM (DTP_LIST,      "users",        0,              0,          "Users to link in Authz.initial_load of the main agent: [{\"id\": \"...\", \"roles\": [\"roles^<role>^users\"]}]. A user given replaces the one of the same id"),
+SDATAPM (DTP_LIST,      "users",        0,              0,          "Users to link in Authz.initial_load of the main agent: [{\"id\": \"...\", \"roles\": [\"roles^<role>^users\"]}]. The roles of a user given are added to the ones of the user of the same id, whose other links stay (7.34.41+)"),
 SDATAPM (DTP_LIST,      "roles",        0,              0,          "Roles to seed in Authz.initial_load of the main agent, a role scoped for command-yuno for example. A role given replaces the one of the same id"),
 SDATA_END()
 };
@@ -1692,11 +1692,13 @@ PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
 }
 
 /***************************************************************************
- *  Merge the seeds `given` into the list `list` of Authz.initial_load, by
- *  id: a seed given replaces the one of the same id, a new one is appended.
- *  -1 when a seed given is not a dict with a string id (nothing merged).
+ *  Merge the roles `given` into the list `list` of Authz.initial_load, by
+ *  id: a role given replaces the one of the same id, a new one is appended.
+ *  The roles given are the leaf- roles of the deploy center (see
+ *  refuse_leaf_seeds()), so a new scope of one replaces the old one.
+ *  -1 when a role given is not a dict with a string id (nothing merged).
  ***************************************************************************/
-PRIVATE int merge_seeds_by_id(json_t *list, json_t *given)
+PRIVATE int merge_roles_by_id(json_t *list, json_t *given)
 {
     size_t i; json_t *seed;
     json_array_foreach(given, i, seed) {
@@ -1719,6 +1721,91 @@ PRIVATE int merge_seeds_by_id(json_t *list, json_t *given)
         if(!replaced) {
             json_array_append(list, seed);
         }
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The entry of the user `id` in the list `list` of Authz.initial_load,
+ *  or NULL.
+ ***************************************************************************/
+PRIVATE json_t *find_user_seed(json_t *list, const char *id)
+{
+    size_t j; json_t *old;
+    json_array_foreach(list, j, old) {
+        const char *old_id = json_string_value(json_object_get(old, "id"));
+        if(old_id && strcmp(old_id, id)==0) {
+            return old;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  Merge the users `given` into the list `list` of Authz.initial_load, by
+ *  id (7.34.41+). A user that the list has already keeps its entry: the
+ *  roles given are added to its roles, each one once, and any other key
+ *  given replaces the one of the entry. So set-leaf never takes away a
+ *  link that the json declares, the root of an administrator or the roles
+ *  of agent22 of a deployer, which nobody could give back through it (it
+ *  links only the roles of a leaf). Up to 7.34.40 the user given replaced
+ *  the whole entry. A new user is appended as it is given.
+ *  -1 when a user given is not a dict with a string id and a list of
+ *  roles, or the entry of the same id has roles that are not a list or a
+ *  string (nothing merged).
+ ***************************************************************************/
+PRIVATE int merge_users_by_id(json_t *list, json_t *given)
+{
+    size_t i; json_t *user;
+    json_array_foreach(given, i, user) {
+        if(!json_is_object(user) || !json_is_string(json_object_get(user, "id")) ||
+                !json_is_array(json_object_get(user, "roles"))) {
+            return -1;
+        }
+        json_t *old = find_user_seed(list, json_string_value(json_object_get(user, "id")));
+        if(old) {
+            json_t *old_roles = json_object_get(old, "roles");
+            if(!json_absent(old_roles) && !json_is_array(old_roles) && !json_is_string(old_roles)) {
+                return -1;
+            }
+        }
+    }
+    json_array_foreach(given, i, user) {
+        json_t *old = find_user_seed(list, json_string_value(json_object_get(user, "id")));
+        if(!old) {
+            if(json_array_append_new(list, json_deep_copy(user))<0) {
+                return -1;
+            }
+            continue;
+        }
+        json_t *old_roles = json_object_get(old, "roles");
+        json_t *roles = json_array();
+        if(json_is_array(old_roles)) {
+            json_array_extend(roles, old_roles);
+        } else if(json_is_string(old_roles)) {
+            json_array_append(roles, old_roles);
+        }
+        size_t j; json_t *ref;
+        json_array_foreach(json_object_get(user, "roles"), j, ref) {
+            BOOL present = FALSE;
+            size_t k; json_t *have;
+            json_array_foreach(roles, k, have) {
+                if(json_equal(have, ref)) {
+                    present = TRUE;
+                    break;
+                }
+            }
+            if(!present) {
+                json_array_append(roles, ref);
+            }
+        }
+        const char *key; json_t *value;
+        json_object_foreach(user, key, value) {
+            if(strcmp(key, "roles")!=0) {
+                json_object_set(old, key, value);
+            }
+        }
+        json_object_set_new(old, "roles", roles);
     }
     return 0;
 }
@@ -1876,7 +1963,8 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             list = json_array();
             json_object_set_new(jn_initial_load, sections[k], list);
         }
-        if(!json_is_array(list) || !json_is_array(givens[k]) || merge_seeds_by_id(list, givens[k])<0) {
+        if(!json_is_array(list) || !json_is_array(givens[k]) ||
+                (k==0? merge_users_by_id(list, givens[k]) : merge_roles_by_id(list, givens[k]))<0) {
             json_t *comment = json_sprintf(
                 "%s: the %s given, or the ones of %s, are not a list of dicts with an id: nothing changed",
                 gobj_yuno_role_plus_name(), sections[k], path

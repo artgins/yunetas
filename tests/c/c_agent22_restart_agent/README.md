@@ -50,9 +50,11 @@ namespaces, or there is no `openssl`, `ip`, `flock`, `/usr/bin/sudo` or
 9. `set-leaf` (7.34.40+). An operator whose role is
    `agent22-install-package`: refused, `no-permission`. One whose role is
    `agent22-set-leaf` closes the node: the json of the main agent then has
-   `"yuno": {"enable_command_authz": true}` and the user given added to the
-   users of its `Authz.initial_load` (a user that was there stays), the rest
-   of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
+   `"yuno": {"enable_command_authz": true}` and the users given in the
+   users of its `Authz.initial_load`. A user that was there stays. A user
+   given that was there keeps its links and its other keys, and gets the
+   roles given that it did not have (7.34.41+). A new user is appended. The
+   rest of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
    the old file, and the restart is queued. A user linked to `root` is
    refused, `bad-seeds`, and so is a role given with the id `root`. A role
    `leaf-test` (`command-yuno`, scoped) with a user linked to it is done. A json with a comment of the
