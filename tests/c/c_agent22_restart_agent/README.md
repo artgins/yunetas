@@ -54,11 +54,12 @@ namespaces, or there is no `openssl`, `ip`, `flock`, `/usr/bin/sudo` or
    users of its `Authz.initial_load` (a user that was there stays), the rest
    of the file is as it was, the copy `yuneta_agent.json.pre-set-leaf` holds
    the old file, and the restart is queued. A user linked to `root` is
-   refused, `bad-seeds`. A json with a comment of the
+   refused, `bad-seeds`, and so is a role given with the id `root`. A role
+   `leaf-test` (`command-yuno`, scoped) with a user linked to it is done. A json with a comment of the
    loader (`#^^`) is refused, `bad-json`, and one that writes
    `authz.initial_load` in another case, `initial-load-case`.
 
-Seven restarts reach `systemctl`, and nothing else does. Then agent22 is
+Eight restarts reach `systemctl`, and nothing else does. Then agent22 is
 stopped in order. Its log must have no *"system memory not free"*, three
 *"main agent: restart queued"*, two *"main agent: start queued"* and one
 *"sudo -n systemctl restart FAILED"*.

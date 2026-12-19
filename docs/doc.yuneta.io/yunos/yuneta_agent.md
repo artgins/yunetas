@@ -1252,6 +1252,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 asks the permission `command-yuno`, with two keys that it builds itself: the
 `service` and the name of the inner `command` (the first word of its line).
 So a role gives `command-yuno` only for the inner commands that it lists.
+`set-leaf` of agent22 seeds such a role when its id starts with `leaf-`.
 The inner command must start with a plain name (`[a-z0-9-]`, then a blank or
 the end): a capital, a quote or a blank before it is refused, because the
 parser of the yuno reads it in another way. The agent asks it only while
@@ -1259,7 +1260,7 @@ the gate is on:
 
 ```json
 {
-    "id": "operate-scenarios-yunos",
+    "id": "leaf-scenarios-yunos",
     "service": "agent",
     "permission": "command-yuno",
     "parameters": {

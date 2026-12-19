@@ -425,7 +425,10 @@ anybody root. It refuses, and changes nothing, when:
 - A user given is linked to another role than `agent-deploy`,
   `agent-operate`, `agent-read`, `agent-test` or a role given in the same
   call, or a role given grants more than `command-yuno` of the service
-  `agent`, with a scope and no parent (`bad-seeds`).
+  `agent`, with a scope and no parent, or its id does not start with
+  `leaf-` (`bad-seeds`). No seeded role starts with `leaf-`. A seed never
+  rewrites a role of the store, so a role given with the id of a seeded
+  role, `root` for example, links its users to the seeded one.
 - The json is not plain json (`bad-json`): a configuration with comments of
   the loader (`#^^`) must lose them by hand first, because a rewrite loses
   them.

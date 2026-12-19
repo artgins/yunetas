@@ -1613,10 +1613,12 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
 /***************************************************************************
  *  What set-leaf can seed, and nothing more: a user is linked only to the
  *  roles of a leaf (agent-deploy, agent-operate, agent-read, agent-test) or
- *  to a role given in the same call, and a role given only grants
- *  command-yuno of the agent, scoped, with no parent. So set-leaf closes a
- *  node and links its operators, and cannot make anybody root. NULL when
- *  the seeds can go, else why not.
+ *  to a role given in the same call, and a role given has an id that starts
+ *  with "leaf-" (no seeded role does: a role given named "root" would link
+ *  its users to the root of the store, which a seed never rewrites) and
+ *  only grants command-yuno of the agent, scoped, with no parent. So
+ *  set-leaf closes a node and links its operators, and cannot make anybody
+ *  root. NULL when the seeds can go, else why not.
  ***************************************************************************/
 PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
 {
@@ -1634,13 +1636,14 @@ PRIVATE const char *refuse_leaf_seeds(json_t *jn_users, json_t *jn_roles)
             const char *permission = json_string_value(json_object_get(role, "permission"));
             const char *parent = json_string_value(json_object_get(role, "parent_role_id"));
             json_t *parameters = json_object_get(role, "parameters");
-            if(empty_string(id) || !service || strcmp(service, "agent")!=0 ||
+            if(empty_string(id) || strncmp(id, "leaf-", 5)!=0 || strlen(id) == 5 ||
+                    !service || strcmp(service, "agent")!=0 ||
                     !permission || strcmp(permission, "command-yuno")!=0 ||
                     json_object_get(role, "permissions") ||
                     !empty_string(parent) ||
                     !json_is_object(parameters) || json_object_size(parameters)==0) {
-                return "a role given can only grant command-yuno of the service agent, "
-                    "with parameters (its scope) and no parent";
+                return "a role given must have an id that starts with leaf- and can only grant "
+                    "command-yuno of the service agent, with parameters (its scope) and no parent";
             }
         }
     }

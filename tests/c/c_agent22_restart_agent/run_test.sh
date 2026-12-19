@@ -309,6 +309,8 @@ timeout 140 unshare -rmn --pid --fork --mount-proc bash -c "
         'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"deployer@sandbox.test\",\"roles\":[\"roles^agent-deploy^users\"]}]' \
         'SH cp /yuneta/agent/yuneta_agent.json $WORK/leaf-after.json; cp /yuneta/agent/yuneta_agent.json.pre-set-leaf $WORK/leaf-backup.json' \
         'DATA AS leafer@sandbox.test set-leaf command_authz=true users=[{\"id\":\"x@sandbox.test\",\"roles\":[\"roles^root^users\"]}]' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=true roles=[{\"id\":\"root\",\"service\":\"agent\",\"permission\":\"command-yuno\",\"parameters\":{\"command\":[\"help\"]}}] users=[{\"id\":\"y@sandbox.test\",\"roles\":[\"roles^root^users\"]}]' \
+        'DATA AS leafer@sandbox.test set-leaf command_authz=true roles=[{\"id\":\"leaf-test\",\"service\":\"agent\",\"permission\":\"command-yuno\",\"parameters\":{\"command\":[\"help\"]}}] users=[{\"id\":\"z@sandbox.test\",\"roles\":[\"roles^leaf-test^users\"]}]' \
         'SH cp $WORK/leaf-bad.json /yuneta/agent/yuneta_agent.json' \
         'DATA AS leafer@sandbox.test set-leaf command_authz=false' \
         'SH cp $WORK/leaf-lower.json /yuneta/agent/yuneta_agent.json' \
@@ -403,12 +405,14 @@ assert after["global"]["authz.master"] is True and after["environment"]["node_ow
 assert json.load(open(sys.argv[2])) == json.load(open(sys.argv[3]))
 PY
 refused 'AS leafer@sandbox.test set-leaf command_authz=true users=[{"id":"x@sandbox.test","roles":["roles^root^users"]}]' "bad-seeds"
+refused 'AS leafer@sandbox.test set-leaf command_authz=true roles=[{"id":"root","service":"agent","permission":"command-yuno","parameters":{"command":["help"]}}] users=[{"id":"y@sandbox.test","roles":["roles^root^users"]}]' "bad-seeds"
+[ "$(result_of 'AS leafer@sandbox.test set-leaf command_authz=true roles=[{"id":"leaf-test","service":"agent","permission":"command-yuno","parameters":{"command":["help"]}}] users=[{"id":"z@sandbox.test","roles":["roles^leaf-test^users"]}]')" = "0" ] || fail "set-leaf with a leaf- role and a user linked to it was not done"
 refused "AS leafer@sandbox.test set-leaf command_authz=false" "bad-json"
 refused "AS leafer@sandbox.test set-leaf command_authz=0" "initial-load-case"
 #   The restarts that reached systemctl: #1, #2, #3, #6, #9 (failed), #11,
-#   and the one of set-leaf
+#   and the two of set-leaf
 n=$(grep -cxF "restart --no-block yuneta_agent.service" "$WORK/calls" 2>/dev/null)
-[ "$n" = "7" ] || fail "$n restarts of yuneta_agent.service reached systemctl, expected 7"
+[ "$n" = "8" ] || fail "$n restarts of yuneta_agent.service reached systemctl, expected 8"
 grep -v -xF "restart --no-block yuneta_agent.service" "$WORK/calls" 2>/dev/null | grep -q . &&
     fail "systemctl got something else: $(grep -v -xF "restart --no-block yuneta_agent.service" "$WORK/calls")"
 #   9. the end, and the log
