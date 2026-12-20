@@ -95,6 +95,13 @@ typedef enum {
  ***************************************************************************/
 PRIVATE const char *sequence_name(hgobj gobj);
 PRIVATE const char *last_failure_cause(void);
+PRIVATE int delete_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,
+    json_t *jn_options,
+    hgobj src
+);
 PRIVATE void add_failed_yuno_to_list(gbuffer_t *gbuf, int n_failed, const char *id, const char *cause);
 PRIVATE void close_failed_yunos_list(gbuffer_t *gbuf, int n_failed);
 PRIVATE int is_yuneta_agent(pid_t pid);
@@ -3192,8 +3199,8 @@ PRIVATE json_t *cmd_delete_public_service(hgobj gobj, const char *cmd, json_t *k
     json_array_foreach(iter, idx, node) {
         const char *id = kw_get_str(gobj, node, "id", "", 0);
         gobj_log_set_last_message("%s", "");    // the cause answered is this delete's
-        if(gobj_delete_node(
-                priv->resource, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
+        if(delete_node_of_a_command(
+                gobj, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
             /*
              *  Said with the ones deleted before it (in `data`): up to
              *  7.29.3 the answer was the cause alone, and `data` named the
@@ -3602,8 +3609,8 @@ PRIVATE json_t *cmd_delete_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     json_array_foreach(iter, idx, node) {
         const char *id = kw_get_str(gobj, node, "id", "", 0);
         gobj_log_set_last_message("%s", "");    // the cause answered is this delete's
-        if(gobj_delete_node(
-                priv->resource, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
+        if(delete_node_of_a_command(
+                gobj, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
             /*
              *  Said with the ones deleted before it (in `data`): up to
              *  7.29.3 the answer was the cause alone, and `data` named the
@@ -4696,7 +4703,6 @@ PRIVATE BOOL snap_exists(hgobj gobj, json_int_t snap_id, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_delete_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char *resource = "binaries";
 
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
@@ -4884,8 +4890,8 @@ PRIVATE json_t *cmd_delete_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
         json_t *taken = kw_get_list(gobj, unit, "taken", 0, KW_REQUIRED);
 
         gobj_log_set_last_message("%s", "");    // the cause answered is this delete's
-        if(gobj_delete_node(
-                priv->resource, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
+        if(delete_node_of_a_command(
+                gobj, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
             snprintf(failed_cause, sizeof(failed_cause), "%s", last_failure_cause());
             failed_node = node;
             not_tried = (int)json_array_size(jn_units) - idx - 1;
@@ -5583,7 +5589,6 @@ PRIVATE json_t *cmd_update_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
  ***************************************************************************/
 PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char *resource = "configurations";
 
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
@@ -5687,8 +5692,8 @@ PRIVATE json_t *cmd_delete_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
         const char *version = kw_get_str(gobj, node, "version", "", KW_REQUIRED);
 
         gobj_log_set_last_message("%s", "");    // the cause answered is this delete's
-        if(gobj_delete_node(
-                priv->resource, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
+        if(delete_node_of_a_command(
+                gobj, resource, json_incref(node), json_pack("{s:b, s:b}", "force", force, "ignore_snaps", force), src)<0) {
             char after[64] = "";
             int not_tried = (int)json_array_size(iter) - idx - 1;
             if(not_tried > 0) {
@@ -6800,8 +6805,8 @@ PRIVATE json_t *cmd_delete_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             json_object_set_new(kw_delete, "yuno_release",
                 json_string(SDATA_GET_STR(node, "yuno_release")));
         }
-        if(gobj_delete_node(
-            priv->resource,
+        if(delete_node_of_a_command(
+            gobj,
             resource,
             kw_delete,
             json_pack("{s:b, s:b}", "force", 1, "ignore_snaps", force),
@@ -10608,6 +10613,30 @@ PRIVATE const char *last_failure_cause(void)
 {
     const char *m = gobj_log_last_message();
     return empty_string(m)? "(see the log)" : m;
+}
+
+/***************************************************************************
+ *  The delete of a node that a command asked for: the node, and what can
+ *  stop its delete, are the peer's to know. Inside the treedb's window of a
+ *  peer's data, the refusal the operator can expect (a snapshot still holds
+ *  it) is a WARNING, and its cause is the last message the command answers.
+ *  Up to 7.34.43 it was an ERROR with a stack: a cleanup of old releases on
+ *  a node logged one for each release that a snap kept.
+ ***************************************************************************/
+PRIVATE int delete_node_of_a_command(
+    hgobj gobj,
+    const char *topic_name,
+    json_t *kw,         // owned
+    json_t *jn_options, // owned
+    hgobj src
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL peer_data = treedb_set_peer_data(TRUE);
+    int ret = gobj_delete_node(priv->resource, topic_name, kw, jn_options, src);
+    treedb_set_peer_data(peer_data);
+    return ret;
 }
 
 /*****************************************************************

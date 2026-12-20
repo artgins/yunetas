@@ -1015,6 +1015,18 @@ async def main():
     check("after the reload the primary of logcenter.k is version 2: %s" % [x.get("version") for x in rows],
         len(rows) == 1 and rows[0].get("version") == "2")
 
+    #   17. A delete that a snap stops is refused with its cause, and the
+    #       agent logs it as a WARNING, not as an ERROR with a stack
+    #       (run_test.sh counts it). Up to 7.34.43 it was an ERROR, and the
+    #       cause came into the answer only because of it.
+    r = await ask(ws, "shoot-snap", {"name": "sandbox17"}, secs=30)
+    check("17. shoot-snap sandbox17: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "delete-config", {"id": "logcenter.k"})
+    comment = r.get("comment") or ""
+    check("delete-config of logcenter.k, held by the snap: refused with the cause: %s" % comment,
+        r.get("result") == -1 and
+        "Cannot delete 'logcenter.k' of topic 'configurations': a snapshot still holds it" in comment)
+
     await ws.close()
 
 

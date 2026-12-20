@@ -1657,6 +1657,23 @@ the record). `ignore_snaps` overrides this guard, and `force` does not
 (since after 7.24.1. Before, it did). It is the twin of the one
 [`treedb_delete_node()`](<#treedb_delete_node>) has for a whole key.
 
+For a C caller the refusal is an ERROR with a stack. Inside the window of a
+peer's data ([`treedb_set_peer_data()`](<#treedb_set_peer_data>)), which the
+commands of C_NODE and the `delete-*` commands of the agent open, it is a
+WARNING: the caller asked for what a snapshot keeps. Both write the cause in
+the last message, which the agent's commands answer:
+
+```C
+BOOL peer = treedb_set_peer_data(TRUE);
+treedb_delete_instance(tranger, node, "version", NULL);   // -1, a WARNING
+treedb_set_peer_data(peer);
+gobj_log_last_message();
+// "Cannot delete 'item-9' version 'v9' of topic 'items': a snapshot still holds it"
+```
+
+Up to 7.34.43 the WARNING left the last message empty, so a caller inside the
+window answered no cause.
+
 ---
 
 (treedb_delete_node)=
@@ -1823,7 +1840,11 @@ treedb_delete_node(tranger, finance, json_pack("{s:b}", "force", 1));    // -1
 ```
 
 A node that a snapshot holds a record of is refused (*"cannot delete node, a
-snapshot still holds it"*) unless `ignore_snaps` is given. **`force` does not
+snapshot still holds it"*) unless `ignore_snaps` is given. The refusal is a
+WARNING inside the window of a peer's data, and an ERROR for a C caller. The
+last message gets the cause in both cases: *"Cannot delete 'gate.main' of topic
+'configurations': a snapshot still holds it"* (see
+[`treedb_delete_instance()`](<#treedb_delete_instance>)). **`force` does not
 override that** (since 7.25.0): `force` means "unlink the
 children" and nothing else. It used to mean both, and the two callers that
 force every delete to get the first -- the agent's `delete-yuno` and the

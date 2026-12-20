@@ -155,6 +155,16 @@ if [ "$n" != "0" ]; then
     echo "TEST FAILED: $n x \"cannot read the store of certificates\", expected 0"
     failed=1
 fi
+n=$(grep -a "a snapshot still holds it" "$WORK/agent.log" | grep -ac "ERROR")
+if [ "$n" != "0" ]; then
+    echo "TEST FAILED: $n ERRORs \"a snapshot still holds it\", expected 0 (17: a refusal the operator can expect is a WARNING)"
+    failed=1
+fi
+n=$(grep -a "a snapshot still holds it" "$WORK/agent.log" | grep -ac "WARNING")
+if [ "$n" != "1" ]; then
+    echo "TEST FAILED: $n WARNINGs \"a snapshot still holds it\", expected 1 (17: the delete-config that the snap stops)"
+    failed=1
+fi
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40

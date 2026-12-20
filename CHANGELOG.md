@@ -1,5 +1,25 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **A delete that a snap stops is a WARNING when a command asked for it, and
+  the answer gives its cause.** The `delete-*` commands of the agent left the
+  snapshot guard to the treedb, which logged the refusal as an ERROR with a
+  stack: it was the window of a peer's data that makes it a WARNING, and the
+  agent did not open it. A cleanup of old releases on a node logged one ERROR
+  for each release that a snap kept. Now the agent opens the window around
+  each delete of `delete-yuno`, `delete-binary`, `delete-config`,
+  `delete-realm` and `delete-public-service`. The treedb writes the cause in
+  the last message itself, because a WARNING does not, and the command
+  answers it: *"Cannot delete 'gate.main' of topic 'configurations': a
+  snapshot still holds it"*. A C caller still gets the ERROR with a stack.
+  The commands of C_NODE already opened the window. Docs: the `delete-*` commands of the agent, `treedb_delete_instance()`
+  and `treedb_delete_node()`. Tests: `tr_treedb_delete_instance` (a WARNING,
+  no ERROR, and the cause), step 17 of `c_agent_sandbox` (the real agent and
+  a snap).
+
 ## v7.34.43 (2026-12-20)
 
 A lite release: only the agent changes in C. The tests of the agents ran on

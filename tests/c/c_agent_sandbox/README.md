@@ -178,6 +178,11 @@ has no `websockets`.
     *"Version 2 written again"*. After the reload of `deactivate-snap`,
     `list-configs id=logcenter.k` gives version 2. Up to 7.34.42 it gave 1,
     the version written last.
+17. A delete that a snap stops (after 7.34.43). After `shoot-snap
+    sandbox17`, `delete-config id=logcenter.k` is refused with the cause
+    *"Cannot delete 'logcenter.k' of topic 'configurations': a snapshot still
+    holds it"*. `run_test.sh` counts the line in the log of the agent: one
+    WARNING and no ERROR. Up to 7.34.43 it was an ERROR with a stack.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

@@ -11646,6 +11646,13 @@ PRIVATE int delete_node(
                 "id",           "%s", id,
                 NULL
             );
+            /*
+             *  Inside a peer's window the refusal is a WARNING, which does
+             *  not write the last message: the caller answers this cause.
+             */
+            gobj_log_set_last_message(
+                "Cannot delete '%s' of topic '%s': a snapshot still holds it", id, topic_name
+            );
             JSON_DECREF(jn_options)
             return -1;
         }
@@ -12468,6 +12475,14 @@ PUBLIC int treedb_delete_instance(
                 "id",           "%s", id,
                 "pkey2_name",   "%s", pkey2_name,
                 NULL
+            );
+            /*
+             *  Inside a peer's window the refusal is a WARNING, which does
+             *  not write the last message: the caller answers this cause.
+             */
+            gobj_log_set_last_message(
+                "Cannot delete '%s' %s '%s' of topic '%s': a snapshot still holds it",
+                id, pkey2_name, get_key2_value(tranger, topic_name, pkey2_name, node), topic_name
             );
             JSON_DECREF(jn_options)
             return -1;

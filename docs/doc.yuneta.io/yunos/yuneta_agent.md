@@ -421,6 +421,23 @@ ycommand -c 'delete-yuno id=7601 whole=1'                 # the yuno and every r
 ycommand -c 'delete-yuno id=7601 yuno_release=1.1.0-2 whole=1'   # refused: one or the other
 ```
 
+A record that a snap holds is not deleted without `force=1`, because its
+delete breaks the rollback to that snap. The command answers `-1` with the cause, and
+the agent logs a WARNING without a stack. Up to 7.34.43 the treedb logged it
+as an ERROR with a stack. A cleanup of old releases on a node logged one ERROR
+for each release that a snap kept:
+
+```bash
+ycommand -c 'delete-config id=gate.main'
+# -> "…: configuration 'gate.main' version '2' NOT deleted: Cannot delete 'gate.main'
+#     of topic 'configurations': a snapshot still holds it; before it, 0 configurations deleted"
+ycommand -c 'delete-config id=gate.main force=1'          # deleted: the snap loses it
+```
+
+`delete-binary` first checks the tag of each version in memory, and answers
+*"referenced by snap N (rollback)"*. A version saved after the shot carries no
+tag in memory, so the treedb refuses it, as above.
+
 A delete that takes the whole yuno also removes the attributes the yuno saved
 of its own. That is `delete-yuno whole=1`, and `delete-yuno yuno_release=`
 with the yuno's only release (since 7.30.24, and up to 7.30.23 only `whole=1`

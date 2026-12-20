@@ -581,8 +581,9 @@ PRIVATE int test_instance_held_by_a_snap(
     time_measure_t time_measure;
     set_expected_results(
         test,
-        json_pack("[{s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
             "msg", "cannot delete instance, a snapshot still holds it",
+            "msg", "cannot delete instance, a snapshot still holds it", // the peer's: a WARNING
             "msg", "cannot delete instance, a snapshot still holds it"
         ),
         NULL, NULL, 1
@@ -621,6 +622,36 @@ PRIVATE int test_instance_held_by_a_snap(
             On_Red BWhite, Color_Off);
         result += -1;
     }
+
+    /*
+     *  The delete a peer asked for (inside the window of a peer's data, as
+     *  C_NODE's and the agent's commands do): the refusal is a WARNING, not
+     *  an ERROR, and its cause is the last message, which the caller
+     *  answers (up to 7.34.43 a WARNING left the last message empty).
+     */
+    json_t *logs_before = gobj_get_log_data();
+    gobj_log_set_last_message("%s", "");
+    node = treedb_get_instance(
+        tranger, treedb_name, TOPIC_NAME, PKEY2_NAME, "item-9", "v9"
+    );
+    BOOL peer_data = treedb_set_peer_data(TRUE);
+    int peer_ret = treedb_delete_instance(tranger, node, PKEY2_NAME, NULL);
+    treedb_set_peer_data(peer_data);
+    json_t *logs_after = gobj_get_log_data();
+    const char *cause = "Cannot delete 'item-9' version 'v9' of topic 'items': a snapshot still holds it";
+    if(peer_ret == 0 || strcmp(gobj_log_last_message(), cause) != 0) {
+        printf("%s  FAIL: the peer's delete: answered %d, last message '%s', expected -1 and '%s'%s\n",
+            On_Red BWhite, peer_ret, gobj_log_last_message(), cause, Color_Off);
+        result += -1;
+    }
+    if(kw_get_int(0, logs_after, "warning", 0, 0) != kw_get_int(0, logs_before, "warning", 0, 0) + 1 ||
+            kw_get_int(0, logs_after, "error", 0, 0) != kw_get_int(0, logs_before, "error", 0, 0)) {
+        printf("%s  FAIL: the peer's refusal must be one WARNING and no ERROR%s\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(logs_before)
+    JSON_DECREF(logs_after)
 
     /*  Another instance of the same key, shot by NO snap, still goes  */
     treedb_create_node(
