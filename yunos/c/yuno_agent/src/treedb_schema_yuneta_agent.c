@@ -124,7 +124,7 @@ static char treedb_schema_yuneta_agent[]= "\
             'id': 'realms',                                         \n\
             'pkey': 'id',                                           \n\
             'system_flag': 'sf_string_key',                         \n\
-            'topic_version': '8',                                   \n\
+            'topic_version': '9',                                   \n\
             'pkey2s': '',                                           \n\
             'main_topic': true,                                     \n\
             'cols': {                                               \n\
@@ -201,9 +201,10 @@ static char treedb_schema_yuneta_agent[]= "\
                 },                                                  \n\
                 'range_ports': {                                    \n\
                     'header': 'range_ports',                        \n\
-                    'fillspace': 0,                                 \n\
+                    'fillspace': 16,                                \n\
                     'type': 'blob',                                 \n\
                     'flag': [                                       \n\
+                        'persistent'                                \n\
                     ]                                               \n\
                 },                                                  \n\
                 'bind_ip': {                                        \n\

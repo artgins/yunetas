@@ -1,5 +1,51 @@
 # **Changelog**
 
+## v7.34.45 (2026-12-20)
+
+A lite release: only the agent changes in C. The tests of the agents ran on
+the development machine (`ctest -R c_agent`, 20 of 20), with a new test
+of the ports of the node (`c_agent_node_ports`). No measured figure runs
+these commands, so there is no study. Two behaviors of the agent change
+(below), so install it on staging (`wattyzer`) first.
+
+These changes let two realms share a node with their own ports and their own
+links. The facts are in *Realms* §7.7, "Ports, and two realms on one node".
+
+### Changed behavior of the agents
+
+- **A new public service takes the first free port of its range.** The port
+  that `create-yuno` gives to a new public service is the first port of the
+  range of its realm (the agent's `range_ports` when the realm has none) that
+  no public service of the node has, of any realm, and that no process of
+  the node listens on. Up to 7.34.44 it was the port after the highest port
+  of the topic, in the agent's range. A port given by hand outside the range
+  (`update-public-service`) made that fail with *"integer not in list"*, and
+  the new row got port 0. A range with no free port now refuses the
+  `create-yuno` with the realm and the range, and no row gets port 0. The
+  ports that the rows have keep them.
+- **A required service is searched in the client's realm first.** The agent
+  writes the connector of each `required_services` of a yuno at its launch.
+  It takes the public service of the client's own realm first, and one of
+  any realm of the node only when its realm has none. Up to 7.34.44 it was
+  the first one of the node, of whatever realm, so of two realms on one node
+  with the same service and `yuno_name`, one got the service of the other.
+
+### Added
+
+- **A range of ports per realm.** `create-realm` and `update-realm` take
+  `range_ports`, as the agent's: `[[12100,12199]]`, or a list of ports and
+  `[first, last]` pairs. `update-realm range_ports=[]` gives the realm the
+  agent's range again. A bad range is refused with the reason. The column is
+  persistent now (`topic_version` of `realms` 9), and `list-realms` gives it.
+  Up to 7.34.44 the column was in memory only.
+- **`list-listening-ports`**, a command of the role `agent-read`. One row for
+  each socket that a running yuno listens on, read from `/proc`: its yuno,
+  its pid, the protocol, the address, the port, and the public service whose
+  port it is. With `all=1`, also the listening sockets of the node that no
+  yuno holds (the agent's own, nginx's), with pid 0 when their owner is
+  another user. A tool that plans the ports of a node compares its plan with
+  it.
+
 ## v7.34.44 (2026-12-20)
 
 Only the treedb (the refusal of a delete that a snap stops) and the agent

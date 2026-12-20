@@ -391,6 +391,7 @@ PRIVATE char variable_config[]= "\
                             'authzs-yuno',                          \n\
                             'list-public-services',                 \n\
                             'list-public-services-instances',       \n\
+                            'list-listening-ports',                 \n\
                             'snaps',                                \n\
                             'snap-content',                         \n\
                             'info-cpus',                            \n\

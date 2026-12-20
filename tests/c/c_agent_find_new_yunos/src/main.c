@@ -116,7 +116,7 @@ static int register_yuno_and_more(void)
          *  of yuno_a and yuno_m1 link children whose fkey already names
          *  them, and that is not one (it warned up to 7.25.4). ONE "yuno
          *  release name too long": the name a byte past NAME_MAX, refused. */
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Starting yuno",
             "msg", "Creating __timeranger2__.json",
             "msg", "Creating TreeDB schema file",
@@ -136,6 +136,7 @@ static int register_yuno_and_more(void)
             "msg", "new release found",
             "msg", "new release found",
             "msg", "new release found",
+            "msg", "No free port for a public service",
             "msg", "All find-new-yunos tests PASSED",
             "msg", "Exit to die",
             "msg", "Exit to die",

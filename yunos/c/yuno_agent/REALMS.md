@@ -147,11 +147,13 @@ treedb).
 Handler at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.44/yunos/c/yuno_agent/src/c_agent.c). Schema `pm_create_realm`.
 
 Required: `realm_owner`, `realm_role`, `realm_name`, `realm_env`.
-Optional: `bind_ip` (default `127.0.0.1`).
+Optional: `bind_ip` (default `127.0.0.1`), and `range_ports`, the ports
+that the agent gives to the public services of the realm (7.34.45+, §7.7).
 
 Flow:
 
-1. Validate that none of the four required fields is empty.
+1. Validate that none of the four required fields is empty, and that a
+   `range_ports` given is a range of ports.
 2. Compose the `id` (`<name>.<role>.<env>`).
 3. Check if a row with that `id` already exists. If
    yes, return *"Realm already exists"*.
@@ -164,8 +166,9 @@ No on-disk directory is created. No bootstrap of a "default" realm exists
 
 Handler at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.44/yunos/c/yuno_agent/src/c_agent.c). Schema `pm_update_realm`.
 
-**The only mutable field is `bind_ip`.** The four pkey components are
-not in the param schema, so you cannot mutate them. To "rename" a realm,
+**The mutable fields are `bind_ip` and `range_ports`** (7.34.45+, §7.7;
+`range_ports=[]` gives the realm the agent's range again). The four pkey
+components are not in the param schema, so you cannot mutate them. To "rename" a realm,
 you must delete it and create it again. That is difficult, because the
 yunos refer to it by `realm_id`, the immutable composed URL.
 
@@ -176,6 +179,7 @@ as for the other [commands that are bulk when unfiltered](#agent-bulk-commands).
 ```bash
 ycommand -c 'update-realm id=stress.example.com bind_ip=10.0.0.5'   # one realm
 ycommand -c 'update-realm bind_ip=10.0.0.5'                                   # EVERY realm
+ycommand -c 'update-realm id=stress.example.com range_ports=[[12100,12199]]'
 ```
 
 ### 5.3 `delete-realm`
@@ -320,9 +324,11 @@ ycommand -c 'create-yuno id=broker_b realm_id=<realm B> yuno_role=mqtt_broker yu
 Two realms can run on one node when their yunos have no `id`, no
 `<role>.<name>` and no port in common. The agent refuses an `id` of another
 yuno (§7.6). Two yunos with the same role and name share their configuration
-rows (§7.6), and nothing says it. Nothing checks the ports: a yuno whose port
-is in use does not listen, and tries again. So a tool that plans the yunos of
-a node checks all three.
+rows (§7.6), and nothing says it. The agent keeps the ports that it gives
+unique on the node (below), but a port written by hand in a configuration is
+not checked: a yuno whose port is in use does not listen, and tries again. So
+a tool that plans the yunos of a node checks all three, and
+`list-listening-ports` (below) shows what the node really listens on.
 
 **The `id` of a yuno is not its port.** An `id` that is the main port of the
 yuno (an `auth_bff` with the id `1804`) is a convention of the projects. The
@@ -337,7 +343,7 @@ number of the topic (`1`, `2`, ...).
 | `1991/tcp` on `127.0.0.1` | `yuneta_agent` | the local control plane (`ycommand` with no `-u`) |
 | `1993/tcp` on `0.0.0.0` | `yuneta_agent` | the secure control plane (TLS and OAuth2) |
 | `1992/udp` on `127.0.0.1` | `logcenter` | the logs of every yuno (the `to_udp` log handler) |
-| `11100` to `11199/tcp` | the agent | the ports that the agent gives to public services (below): its attribute `range_ports` |
+| `11100` to `11199/tcp` | the agent | the ports that the agent gives to public services of a realm with no range of its own (below): its attribute `range_ports` |
 
 `yuneta_agent22` listens on no port. Both agents connect out to a control
 center: the main agent to port 1988, agent22 to port 1989.
@@ -346,16 +352,30 @@ center: the main agent to port 1988, agent22 to port 1989.
 public services, and how a client connects to each one (`public_services` and
 `service_descriptor` in its `main.c`, shown by `--print-role`). For each one,
 `create-yuno` makes a row of the topic `public_services`. The port of a new
-row is the next port of `range_ports` after the highest port of the topic.
-The `ip` is `127.0.0.1`, or the `bind_ip` of the realm when the yuno is
-created with `global=1`. The url is `<schema>://<ip>:<port>`. A new release
-of the yuno keeps the port of its row:
+row is the first port of the range of the realm that no public service of the
+node has, of any realm, and that no process of the node listens on. A realm
+with no range uses the agent's `range_ports`. The `ip` is `127.0.0.1`, or the
+`bind_ip` of the realm when the yuno is created with `global=1`. The url is
+`<schema>://<ip>:<port>`. A new release of the yuno keeps the port of its
+row. A range with no free port refuses the `create-yuno` (*"no free port for
+a public service in the range [[12100,12199]] of realm 'a.prod.example'"*),
+and no row gets port 0:
 
 ```bash
+ycommand -c 'create-realm id=a.prod.example realm_owner=a realm_role=prod realm_name=a realm_env=example range_ports=[[12100,12199]]'
+ycommand -c 'update-realm id=a.prod.example range_ports=[]'      # the agent's range again
+ycommand -c 'list-realms id=a.prod.example'                      # its range_ports
 ycommand -c 'list-public-services'
 # id  service      realm_id               yuno_role    yuno_name  ip         port   url
 # 1   emailsender  utilities.example.com  emailsender  main       127.0.0.1  11100  ws://127.0.0.1:11100
 ```
+
+A range is a list of ports and of `[first, last]` pairs, from 1 to 65535:
+`[[12100,12199]]`, `[12100, [12200,12210]]`. `create-realm` and
+`update-realm` refuse another one, with the reason. Two realms can have
+ranges that overlap: the ports stay unique on the node. Up to 7.34.44 the
+agent took the port after the highest port of the topic, in its own range,
+and the range of a realm was not kept.
 
 The yuno that offers the service reads its url from variables. At the
 launch, the agent writes into the `global` of the yuno one entry for each of
@@ -383,22 +403,43 @@ the url of the service:
 }
 ```
 
-The search for a required service is not limited to the realm of the client.
-It takes the first public service of the node with that name, or with that
-name and that `yuno_name`. With two realms on one node, give the `yuno_name`
-too. A service that is not found is an ERROR (*"required service NOT
-FOUND"*), and the yuno starts without its connector.
+The search for a required service takes the public service of the client's
+own realm first, with that name, or with that name and that `yuno_name`.
+When the client's realm has none, it takes one of any realm of the node, so
+a link to another realm still works. So two realms on one node with the same
+service and `yuno_name` each get their own. Up to 7.34.44 it was the first
+one of the node, of whatever realm. A service that is not found is an ERROR
+(*"required service NOT FOUND"*), and the yuno starts without its connector.
 
 To give a public service a port by hand, change its row. Give the port and
 the url together: the url is computed again only by the next `create-yuno` of
-the yuno, from the port of the row. Keep the port inside `range_ports`. The
-next new row takes the port after the highest port of the topic, and when
-that port is not in the range, the allocation fails with an ERROR
-(*"integer not in list"*) and the new row gets port 0:
+the yuno, from the port of the row. A new row never takes that port. Up to
+7.34.44 a port outside the range made the next allocation fail (*"integer
+not in list"*), and the new row got port 0:
 
 ```bash
 ycommand -c 'update-public-service id=1 port=11150 url=ws://127.0.0.1:11150'
 ```
+
+**What the node really listens on.** `list-listening-ports` gives one row
+for each socket that a running yuno listens on, read from `/proc`: a tcp
+socket in LISTEN, or a udp socket bound to a port below the ephemeral range
+(`ip_local_port_range`), so the ephemeral ports of the clients are left out.
+`service` names the public service whose port it is, or is empty (a port
+written by hand). With `all=1`, it also gives the listening sockets of the
+node that no yuno holds, such as the agent's own and nginx's, with `pid` 0
+when their owner is another user. The filters `id`, `realm_id`, `yuno_role`
+and `yuno_name` are optional. It is a command of the role `agent-read`:
+
+```bash
+ycommand -c 'list-listening-ports'
+# yuno_id  realm_id               yuno_role    yuno_name  pid      process      proto  ip         port   service
+# 1        utilities.example.com  emailsender  main       1228631  emailsender  tcp    127.0.0.1  11100  emailsender
+# 2        utilities.example.com  logcenter    main       1228634  logcenter    udp    127.0.0.1  1992
+ycommand -c 'list-listening-ports all=1'           # also the agent's 1991, nginx's 80 and 443, ...
+```
+
+A yuno that runs but does not play has not opened its listeners yet.
 
 **Variables in a configuration.** A string of a configuration can hold a
 variable, `(^^name^^)`. Three rules decide whether it is replaced:

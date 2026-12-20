@@ -31,6 +31,7 @@
 #include "dir_listing.h"
 #include "file_content.h"
 #include "find_new_yunos.h"
+#include "node_ports.h"
 #include "node_sample.h"
 #include "restart_plan.h"
 #include "store_path.h"
@@ -505,6 +506,7 @@ PRIVATE json_t *cmd_check_binaries_status(hgobj gobj, const char *cmd, json_t *k
 PRIVATE void end_check_binaries(hgobj gobj, const char *state);
 PRIVATE json_t *cmd_configs_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_public_services_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_listening_ports(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_ping(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -566,12 +568,14 @@ SDATAPM (DTP_STRING,    "realm_role",   0,              0,          "Realm Role"
 SDATAPM (DTP_STRING,    "realm_name",   0,              0,          "Realm Name"),
 SDATAPM (DTP_STRING,    "realm_env",    0,              0,          "Environment"),
 SDATAPM (DTP_STRING,    "bind_ip",      0,              0,          "Ip to be bind by the Realm services"),
+SDATAPM (DTP_JSON,      "range_ports",  0,              0,          "Ports of the public services of the realm: [[first, last], port, ...]. Without it, the agent's range_ports"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_update_realm[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
 SDATAPM (DTP_STRING,    "bind_ip",      0,              0,          "Ip to be bind by the Realm"),
+SDATAPM (DTP_JSON,      "range_ports",  0,              0,          "Ports of the public services of the realm: [[first, last], port, ...]; [] to use the agent's range_ports"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_del_realm[] = {
@@ -586,6 +590,16 @@ PRIVATE sdata_desc_t pm_public_services[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
 SDATAPM (DTP_STRING,    "service",      0,              0,          "Service"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_list_listening_ports[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Yuno id"),
+SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Realm id"),
+SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno role"),
+SDATAPM (DTP_STRING,    "yuno_name",    0,              0,          "Yuno name"),
+SDATAPM (DTP_BOOLEAN,   "all",          0,              0,          "Also the listening sockets of the node that no yuno holds"),
 SDATA_END()
 };
 
@@ -1188,6 +1202,7 @@ SDATACM2 (DTP_SCHEMA,   "trace-off-yuno",   SDF_WILD_CMD|SDF_AUTHZ_X,       0,  
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nPublic services\n---------------"),
 SDATACM2 (DTP_SCHEMA,   "list-public-services", SDF_AUTHZ_X,    a_list_public_services,pm_public_services, cmd_list_public_services,"List public services"),
 SDATACM2 (DTP_SCHEMA,   "list-public-services-instances",SDF_AUTHZ_X,     a_public_services_instances,pm_public_services, cmd_public_services_instances,"List public services instances"),
+SDATACM2 (DTP_SCHEMA,   "list-listening-ports", SDF_AUTHZ_X,    0,                  pm_list_listening_ports, cmd_list_listening_ports, "List the sockets the running yunos listen on (all=1: every listening socket of the node)"),
 SDATACM2 (DTP_SCHEMA,   "update-public-service", SDF_AUTHZ_X,   0,                  pm_update_service, cmd_update_public_service, "Update a public service"),
 SDATACM2 (DTP_SCHEMA,   "delete-public-service", SDF_AUTHZ_X,   0,                  pm_del_service, cmd_delete_public_service, "Remove a public service"),
 
@@ -3315,6 +3330,30 @@ PRIVATE json_t *cmd_check_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 }
 
 /***************************************************************************
+ *  The answer that refuses the `range_ports` of a create-realm or an
+ *  update-realm, or NULL when it is absent or a range of ports.
+ ***************************************************************************/
+PRIVATE json_t *refuse_bad_range_ports(hgobj gobj, json_t *kw)
+{
+    json_t *jn_range = json_object_get(kw, "range_ports");
+    if(json_absent(jn_range)) {
+        return NULL;
+    }
+    char why[160];
+    if(check_range_ports(jn_range, why, sizeof(why)) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_create_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -3366,6 +3405,10 @@ PRIVATE json_t *cmd_create_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             0,
             kw  // owned
         );
+    }
+    json_t *refused = refuse_bad_range_ports(gobj, kw);
+    if(refused) {
+        return refused;
     }
 
     /*------------------------------------------------*
@@ -3450,6 +3493,11 @@ PRIVATE json_t *cmd_update_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char *resource = "realms";
+
+    json_t *refused = refuse_bad_range_ports(gobj, kw);
+    if(refused) {
+        return refused;
+    }
 
     /*
      *  Get a iter of matched resources.
@@ -10121,6 +10169,246 @@ PRIVATE json_t *cmd_public_services_instances(hgobj gobj, const char *cmd, json_
 }
 
 /***************************************************************************
+ *  The rows of list-listening-ports
+ ***************************************************************************/
+static const json_desc_t listening_ports_desc[] = {
+// Name             Type        Defaults    Fillspace
+{"yuno_id",         "string",   "",         "10"},
+{"realm_id",        "string",   "",         "28"},
+{"yuno_role",       "string",   "",         "16"},
+{"yuno_name",       "string",   "",         "14"},
+{"pid",             "integer",  "0",        "8"},
+{"process",         "string",   "",         "16"},
+{"proto",           "string",   "",         "6"},
+{"ip",              "string",   "",         "16"},
+{"port",            "integer",  "0",        "6"},
+{"service",         "string",   "",         "16"},
+{0}
+};
+
+/***************************************************************************
+ *  The name of the process `pid` (its comm), or "" when it is gone.
+ ***************************************************************************/
+PRIVATE void process_name_of_pid(pid_t pid, char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    char spid[32];
+    snprintf(spid, sizeof(spid), "%d", (int)pid);
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), "/proc", spid, "comm", NULL)) {
+        return; // Error already logged
+    }
+    FILE *file = fopen(path, "r");
+    if(!file) {
+        return; // gone meanwhile
+    }
+    if(fgets(bf, (int)bfsize, file)) {
+        bf[strcspn(bf, "\n")] = 0;
+    }
+    fclose(file);
+}
+
+/***************************************************************************
+ *  A row of list-listening-ports
+ ***************************************************************************/
+PRIVATE json_t *listening_port_row(
+    json_t *jn_socket,          // not owned, {proto, ip, port}
+    json_t *yuno,               // not owned, NULL: no yuno holds it
+    pid_t pid,                  // 0: the owner cannot be read
+    json_t *jn_services_by_port // not owned, port -> service
+)
+{
+    char process[64] = "";
+    if(pid > 0) {
+        process_name_of_pid(pid, process, sizeof(process));
+    }
+    json_int_t port = json_integer_value(json_object_get(jn_socket, "port"));
+    char key[16];
+    snprintf(key, sizeof(key), "%d", (int)port);
+    const char *service = json_string_value(json_object_get(jn_services_by_port, key));
+
+    return json_pack("{s:s, s:s, s:s, s:s, s:I, s:s, s:O, s:O, s:I, s:s}",
+        "yuno_id", yuno? kw_get_str(0, yuno, "id", "", 0) : "",
+        "realm_id", yuno? kw_get_str(0, yuno, "realm_id`0", "", 0) : "",
+        "yuno_role", yuno? kw_get_str(0, yuno, "yuno_role", "", 0) : "",
+        "yuno_name", yuno? kw_get_str(0, yuno, "yuno_name", "", 0) : "",
+        "pid", (json_int_t)pid,
+        "process", process,
+        "proto", json_object_get(jn_socket, "proto"),
+        "ip", json_object_get(jn_socket, "ip"),
+        "port", port,
+        "service", service? service : ""
+    );
+}
+
+/***************************************************************************
+ *  The sockets that the running yunos listen on, read from /proc: one row
+ *  for each, with the public service whose port it is. With all=1, also
+ *  the listening sockets of the node that no yuno holds, with pid 0 when
+ *  their owner cannot be read (another user). For a tool that plans the
+ *  ports of a node and compares its plan with the node.
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_listening_ports(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *realm_id = kw_get_str(gobj, kw, "realm_id", "", 0);
+    const char *yuno_role = kw_get_str(gobj, kw, "yuno_role", "", 0);
+    const char *yuno_name = kw_get_str(gobj, kw, "yuno_name", "", 0);
+    BOOL all = kw_get_bool(gobj, kw, "all", 0, 0);
+
+    json_t *jn_sockets = node_listening_sockets(gobj);
+    if(!jn_sockets) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot read the listening sockets of the node (see the log)",
+                gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The public services, by port
+     */
+    json_t *jn_services_by_port = json_object();
+    json_t *jn_services = gobj_list_instances(
+        priv->resource,
+        "public_services",
+        "",
+        json_object(),  // filter: every service of the node
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    int idx; json_t *jn_service;
+    json_array_foreach(jn_services, idx, jn_service) {
+        char key[16];
+        snprintf(key, sizeof(key), "%d", (int)kw_get_int(gobj, jn_service, "port", 0, 0));
+        json_object_set_new(jn_services_by_port, key,
+            json_string(kw_get_str(gobj, jn_service, "service", "", 0))
+        );
+    }
+    JSON_DECREF(jn_services)
+
+    /*
+     *  The yunos: the id as the filter of the treedb, the rest here
+     */
+    json_t *jn_filter = json_object();
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    if(!empty_string(id)) {
+        json_object_set_new(jn_filter, "id", json_string(id));
+    }
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        jn_filter,
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+
+    json_t *jn_data = json_array();
+    json_t *jn_taken = json_object();   // the inodes said, so a socket is one row
+    json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        if(!empty_string(realm_id) &&
+                strcmp(kw_get_str(gobj, yuno, "realm_id`0", "", 0), realm_id)!=0) {
+            continue;
+        }
+        if(!empty_string(yuno_role) && strcmp(kw_get_str(gobj, yuno, "yuno_role", "", 0), yuno_role)!=0) {
+            continue;
+        }
+        if(!empty_string(yuno_name) && strcmp(kw_get_str(gobj, yuno, "yuno_name", "", 0), yuno_name)!=0) {
+            continue;
+        }
+        json_t *jn_pids = find_living_yuno_pids(gobj, yuno);  // NULL is logged
+        int ip_; json_t *jn_pid;
+        json_array_foreach(jn_pids, ip_, jn_pid) {
+            pid_t pid = (pid_t)json_integer_value(jn_pid);
+            json_t *jn_inodes = socket_inodes_of_pid(pid);
+            int ii; json_t *jn_inode;
+            json_array_foreach(jn_inodes, ii, jn_inode) {
+                const char *inode = json_string_value(jn_inode);
+                json_t *jn_socket = json_object_get(jn_sockets, inode);
+                if(!jn_socket || json_object_get(jn_taken, inode)) {
+                    continue;
+                }
+                json_object_set_new(jn_taken, inode, json_true());
+                json_array_append_new(jn_data,
+                    listening_port_row(jn_socket, yuno, pid, jn_services_by_port)
+                );
+            }
+            JSON_DECREF(jn_inodes)
+        }
+        JSON_DECREF(jn_pids)
+    }
+    JSON_DECREF(iter)
+
+    /*
+     *  all=1: the other listening sockets of the node, with their owner
+     *  when its fds can be read
+     */
+    if(all) {
+        json_t *jn_owner = json_object();   // inode -> pid
+        DIR *dir = opendir("/proc");
+        if(dir) {
+            struct dirent *de;
+            while((de = readdir(dir)) != NULL) {
+                if(!all_numbers(de->d_name)) {
+                    continue;
+                }
+                pid_t pid = (pid_t)atoi(de->d_name);
+                json_t *jn_inodes = socket_inodes_of_pid(pid);
+                int ii; json_t *jn_inode;
+                json_array_foreach(jn_inodes, ii, jn_inode) {
+                    const char *inode = json_string_value(jn_inode);
+                    if(json_object_get(jn_sockets, inode) && !json_object_get(jn_owner, inode)) {
+                        json_object_set_new(jn_owner, inode, json_integer(pid));
+                    }
+                }
+                JSON_DECREF(jn_inodes)
+            }
+            closedir(dir);
+        } else {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot read /proc: the owners of the sockets are not said",
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+
+        const char *inode; json_t *jn_socket;
+        json_object_foreach(jn_sockets, inode, jn_socket) {
+            if(json_object_get(jn_taken, inode)) {
+                continue;
+            }
+            pid_t pid = (pid_t)json_integer_value(json_object_get(jn_owner, inode));
+            json_array_append_new(jn_data,
+                listening_port_row(jn_socket, NULL, pid, jn_services_by_port)
+            );
+        }
+        JSON_DECREF(jn_owner)
+    }
+
+    JSON_DECREF(jn_taken)
+    JSON_DECREF(jn_services_by_port)
+    JSON_DECREF(jn_sockets)
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d listening sockets", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data)),
+        json_desc_to_schema(listening_ports_desc),
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_list_consoles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -13017,46 +13305,6 @@ PRIVATE json_t *find_public_service(
     return hs;
 }
 
-/***************************************************************************
- *  Find a service for client
- ***************************************************************************/
-PRIVATE json_t *find_service_for_client(
-    hgobj gobj,
-    const char *service_
-)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    char *resource = "public_services";
-
-    char *service = gbmem_strdup(service_);
-    char *service_yuno_name = strchr(service, '.'); // `service` or `service.yuno_name`
-    if(service_yuno_name) {
-        *service_yuno_name = 0;
-        service_yuno_name++; // yuno_name of service required
-    }
-
-    json_t *kw_find = json_pack("{s:s}",
-        "service", service
-    );
-    if(service_yuno_name) {
-        json_object_set_new(kw_find, "yuno_name", json_string(service_yuno_name));
-    }
-
-    json_t *iter_find = gobj_list_nodes(
-        priv->resource,
-        resource,
-        kw_find, // filter
-        json_pack("{s:b}", "only-id", 1),
-        gobj
-    );
-
-    json_t *hs = json_array_get(iter_find, 0);
-    json_incref(hs);
-    json_decref(iter_find);
-    gbmem_free(service);
-
-    return hs;
-}
 
 /***************************************************************************
  *
@@ -13068,6 +13316,8 @@ PRIVATE int write_service_client_connectors(
     json_t *jn_required_services
 )
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     const char *realm_id_ = kw_get_str(gobj, yuno, "realm_id`0", "", KW_REQUIRED);
     const char *yuno_role_ = kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED);
     const char *yuno_name_ = kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED);
@@ -13085,7 +13335,7 @@ PRIVATE int write_service_client_connectors(
         if(empty_string(yuno_service)) {
             continue;
         }
-        json_t *hs_service = find_service_for_client(gobj, yuno_service);
+        json_t *hs_service = find_required_service(gobj, priv->resource, yuno_service, realm_id_);
         if(!hs_service) {
             gobj_log_error(gobj, 0,
                 "function",         "%s", __FUNCTION__,
@@ -15275,47 +15525,31 @@ PRIVATE int get_last_public_port(hgobj gobj)
 }
 
 /***************************************************************************
- *
+ *  A port for a new public service of a yuno of `hs_realm`, from its range
+ *  or the agent's (choose_service_port()). 0, with the reason in `why`
+ *  (logged), when the range has no free port.
  ***************************************************************************/
-PRIVATE unsigned get_new_service_port(hgobj gobj)
+PRIVATE unsigned get_new_service_port(
+    hgobj gobj,
+    json_t *hs_realm,   // not owned
+    char *why,
+    size_t why_size
+)
 {
-    json_t *jn_range_ports = gobj_read_json_attr(gobj, "range_ports");
-    json_t *jn_port_list = json_listsrange2set(jn_range_ports);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    unsigned new_port = 0;
-    unsigned last_port = get_last_public_port(gobj);
-    if(!last_port) {
-        new_port = json_list_int(jn_port_list, 0);
-    } else {
-        int idx = json_list_int_index(jn_port_list, last_port);
-        if(idx < 0) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "integer not in list",
-                NULL
-            );
-            JSON_DECREF(jn_port_list);
-            return 0;
-        }
-        idx ++;
-        if(idx >= json_array_size(jn_port_list)) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SERVICE,
-                "msg",          "%s", "Range of ports are exhausted",
-                NULL
-            );
-            JSON_DECREF(jn_port_list);
-            return 0;
-        }
-        new_port = json_list_int(jn_port_list, idx);
+    unsigned port = choose_service_port(
+        gobj,
+        priv->resource,
+        hs_realm,
+        gobj_read_json_attr(gobj, "range_ports"),
+        why,
+        why_size
+    );
+    if(port) {
+        gobj_write_integer_attr(gobj, "last_port", port);
     }
-
-    gobj_write_integer_attr(gobj, "last_port", new_port);
-
-    JSON_DECREF(jn_port_list);
-    return new_port;
+    return port;
 }
 
 /***************************************************************************
@@ -15374,6 +15608,17 @@ PRIVATE int register_public_services(
                 port = SDATA_GET_INT(hs_service, "port");
 
             } else {
+                /*
+                 *  The port first: a range with no free port creates no row
+                 */
+                char why[256] = "";
+                port = get_new_service_port(gobj, hs_realm, why, sizeof(why));
+                if(!port) {
+                    gobj_log_set_last_message("%s", why);   // Error already logged
+                    ret += -1;
+                    continue;
+                }
+
                 json_t *kw_write_service = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s}",
                     "realm_id", realm_id,
                     "service", service,
@@ -15408,7 +15653,6 @@ PRIVATE int register_public_services(
                     ret += -1;
                     continue;
                 }
-                port = get_new_service_port(gobj);
             }
 
             /*

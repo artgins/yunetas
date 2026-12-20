@@ -47,6 +47,10 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
 #include "find_new_yunos.h"
 #include "restart_plan.h"
@@ -805,6 +809,153 @@ PRIVATE int write_version(
 }
 
 /***************************************************************************
+ *  A public service row, as register_public_services() writes it.
+ ***************************************************************************/
+PRIVATE int seed_public_service(
+    hgobj gobj,
+    const char *service,
+    const char *realm_id,
+    const char *yuno_name,
+    int port
+)
+{
+    char url[64];
+    snprintf(url, sizeof(url), "ws://127.0.0.1:%d", port);
+    json_t *node = seed_node(gobj, "public_services", json_pack("{s:s, s:s, s:s, s:s, s:s, s:i, s:s, s:s}",
+        "service", service,
+        "realm_id", realm_id,
+        "yuno_role", "role_s",
+        "yuno_name", yuno_name,
+        "ip", "127.0.0.1",
+        "port", port,
+        "schema", "ws",
+        "url", url
+    ));
+    if(!node) {
+        return -1;  // Error already logged
+    }
+    JSON_DECREF(node)
+    return 0;
+}
+
+/***************************************************************************
+ *  The port of the public service that find_required_service() gives,
+ *  or 0 when it gives none.
+ ***************************************************************************/
+PRIVATE int required_service_port(
+    hgobj gobj,
+    hgobj gobj_node,
+    const char *service,
+    const char *realm_id
+)
+{
+    json_t *hs = find_required_service(gobj, gobj_node, service, realm_id);
+    int port = hs? (int)kw_get_int(gobj, hs, "port", 0, 0) : 0;
+    JSON_DECREF(hs)
+    return port;
+}
+
+/***************************************************************************
+ *  The public services of two realms on one node (7.34.45+):
+ *  find_required_service() takes the one of the client's realm first, then
+ *  one of the node; choose_service_port() takes the first port of the
+ *  realm's range (the agent's when the realm has none) that no public
+ *  service of the node has and that no process listens on, and 0 when the
+ *  range has none. Returns 0 or -1 (logged).
+ ***************************************************************************/
+PRIVATE int check_ports_of_two_realms(hgobj gobj, hgobj gobj_node)
+{
+    int result = 0;
+
+    json_t *realm_a = seed_node(gobj, "realms", json_pack("{s:s, s:s, s:s, s:s, s:s, s:[[i,i]]}",
+        "id", "ra.realm", "realm_owner", "ra", "realm_role", "ra", "realm_name", "realm", "realm_env", "test",
+        "range_ports", 12100, 12102
+    ));
+    json_t *realm_b = seed_node(gobj, "realms", json_pack("{s:s, s:s, s:s, s:s, s:s}",
+        "id", "rb.realm", "realm_owner", "rb", "realm_role", "rb", "realm_name", "realm", "realm_env", "test"
+    ));
+    if(!realm_a || !realm_b) {
+        JSON_DECREF(realm_a)
+        JSON_DECREF(realm_b)
+        return -1;  // Error already logged
+    }
+
+    result += seed_public_service(gobj, "svc", "ra.realm", "n", 12100);
+    result += seed_public_service(gobj, "svc", "rb.realm", "n", 11100);
+    result += seed_public_service(gobj, "only_b", "rb.realm", "n", 11101);
+
+    /*  The client's realm first, then the node  */
+    struct {
+        const char *service; const char *realm_id; int expected;
+    } cases[] = {
+        {"svc",     "ra.realm", 12100},
+        {"svc",     "rb.realm", 11100},
+        {"svc.n",   "ra.realm", 12100},
+        {"svc.n",   "rb.realm", 11100},
+        {"only_b",  "ra.realm", 11101},     // not in ra: the one of the node
+        {"nothing", "ra.realm", 0},
+    };
+    for(size_t i=0; i<ARRAY_SIZE(cases); i++) {
+        int port = required_service_port(gobj, gobj_node, cases[i].service, cases[i].realm_id);
+        if(port != cases[i].expected) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: the required service of a realm",
+                "service",      "%s", cases[i].service,
+                "realm_id",     "%s", cases[i].realm_id,
+                "expected",     "%d", cases[i].expected,
+                "port",         "%d", port,
+                NULL
+            );
+            result += -1;
+        }
+    }
+
+    /*  A process listens on 12101: the realm's range gives 12102  */
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sin = {0};
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(12101);
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    if(fd < 0 || bind(fd, (struct sockaddr *)&sin, sizeof(sin)) < 0 || listen(fd, 1) < 0) {
+        result += fail_check(gobj, "cannot listen on 127.0.0.1:12101", strerror(errno));
+    }
+
+    json_t *jn_agent_range = json_pack("[[i,i]]", 11100, 11199);
+    char why[256];
+    unsigned port = choose_service_port(gobj, gobj_node, realm_a, jn_agent_range, why, sizeof(why));
+    if(port != 12102) {
+        char got[16];
+        snprintf(got, sizeof(got), "%u", port);
+        result += fail_check(gobj, "realm ra: 12100 is a service, 12101 listens: 12102", got);
+    }
+    port = choose_service_port(gobj, gobj_node, realm_b, jn_agent_range, why, sizeof(why));
+    if(port != 11102) {
+        char got[16];
+        snprintf(got, sizeof(got), "%u", port);
+        result += fail_check(gobj, "realm rb, no range: the agent's, after 11100 and 11101", got);
+    }
+
+    /*  The range full: 0, with the reason (the ERROR is in the expected logs)  */
+    result += seed_public_service(gobj, "svc2", "ra.realm", "n", 12102);
+    port = choose_service_port(gobj, gobj_node, realm_a, jn_agent_range, why, sizeof(why));
+    if(port != 0 || !strstr(why, "no free port for a public service in the range [[12100,12102]] of realm 'ra.realm'")) {
+        result += fail_check(gobj, "realm ra, its range full: 0 and the reason", why);
+    }
+
+    if(fd >= 0) {
+        close(fd);
+    }
+    JSON_DECREF(jn_agent_range)
+    JSON_DECREF(realm_a)
+    JSON_DECREF(realm_b)
+    return result;
+}
+
+/***************************************************************************
  *  The highest version stays the newest record of its key
  *  (save_highest_version_last(), called by install-binary, update-binary,
  *  create-config and update-config): after a reload it is the primary,
@@ -1423,6 +1574,7 @@ PRIVATE int run_tests(hgobj gobj)
     result += check_restart_plan(gobj, priv->gobj_node);
     JSON_DECREF(rows)
 
+    result += check_ports_of_two_realms(gobj, priv->gobj_node);
     result += check_highest_version_saved_last(gobj, priv->gobj_node);  // last: it reloads
 
     if(result == 0) {

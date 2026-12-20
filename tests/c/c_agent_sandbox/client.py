@@ -1027,6 +1027,52 @@ async def main():
         r.get("result") == -1 and
         "Cannot delete 'logcenter.k' of topic 'configurations': a snapshot still holds it" in comment)
 
+    #   18. The ports of a realm (7.34.45+): create-realm refuses a bad
+    #       range_ports and keeps a good one (list-realms gives it); a public
+    #       service of a yuno of that realm takes the first port of its range;
+    #       update-realm range_ports=[] clears it. list-listening-ports all=1
+    #       gives the 1991 of the agent, which no yuno holds. (No yuno of the
+    #       sandbox listens: the logcenter does not play, and the emailsender
+    #       does not start without its SMTP fields.)
+    r = await ask(ws, "create-realm", {"id": "x.prod.test", "realm_owner": "t", "realm_role": "prod",
+        "realm_name": "x", "realm_env": "test", "range_ports": [[12201, 12200]]})
+    check("18. create-realm with a range whose first port is above its last: refused: %s" % r.get("comment"),
+        r.get("result") == -1 and "has its first port above its last" in (r.get("comment") or ""))
+    r = await ask(ws, "create-realm", {"id": "x.prod.test", "realm_owner": "t", "realm_role": "prod",
+        "realm_name": "x", "realm_env": "test", "range_ports": [[12200, 12201]]})
+    check("create-realm x.prod.test with range_ports [[12200, 12201]]: %s" % r.get("comment"),
+        r.get("result") == 0)
+    r = await ask(ws, "list-realms", {"id": "x.prod.test"})
+    rows = r.get("data") or []
+    check("list-realms gives its range_ports: %s" % [x.get("range_ports") for x in rows],
+        len(rows) == 1 and rows[0].get("range_ports") == [[12200, 12201]])
+    if OTHER_BINARY:
+        for cmd, kw in (
+            ("create-config", {"id": "emailsender.e", "content64": config64}),
+            ("create-yuno", {"id": "sandbox_e", "realm_id": "x.prod.test", "yuno_role": "emailsender",
+                "yuno_name": "e"}),
+        ):
+            r = await ask(ws, cmd, kw, secs=30)
+            check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+        r = await ask(ws, "list-public-services", {})
+        rows = [x for x in (r.get("data") or []) if x.get("yuno_name") == "e"]
+        check("the public service of sandbox_e has the first port of the realm's range: %s" % [
+            (x.get("service"), x.get("port"), x.get("url")) for x in rows],
+            len(rows) == 1 and rows[0].get("port") == 12200 and rows[0].get("url") == "ws://127.0.0.1:12200")
+    r = await ask(ws, "update-realm", {"id": "x.prod.test", "range_ports": []})
+    check("update-realm range_ports=[]: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "list-realms", {"id": "x.prod.test"})
+    rows = r.get("data") or []
+    check("list-realms gives the empty range: %s" % [x.get("range_ports") for x in rows],
+        len(rows) == 1 and rows[0].get("range_ports") == [])
+    r = await ask(ws, "list-listening-ports", {"all": True})
+    rows = r.get("data") or []
+    check("list-listening-ports all=1: the 1991 of the agent, held by no yuno: %s" % [
+        (x.get("yuno_id"), x.get("proto"), x.get("port"), x.get("process")) for x in rows],
+        r.get("result") == 0 and any(
+            x.get("proto") == "tcp" and x.get("port") == 1991 and x.get("yuno_id") == ""
+            and x.get("process") == "yuneta_agent" for x in rows))
+
     await ws.close()
 
 

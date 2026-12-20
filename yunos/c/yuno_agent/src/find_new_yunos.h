@@ -118,6 +118,35 @@ PUBLIC json_t *find_configuration_version(
 );
 
 /*
+ *  The public service that a client of the realm `realm_id` requires:
+ *  `service`, or `service.yuno_name`. One of the client's realm first,
+ *  then one of any realm of the node. A new reference, or NULL when the
+ *  node has none.
+ */
+PUBLIC json_t *find_required_service(
+    hgobj gobj,
+    hgobj gobj_resource,
+    const char *service,
+    const char *realm_id
+);
+
+/*
+ *  A port for a new public service of a yuno of `hs_realm`: the first port
+ *  of the realm's range_ports (`jn_agent_range` when the realm has none)
+ *  that no public service of the node has, of any realm, and that no
+ *  process of the node listens on now. 0, with the reason in `why`
+ *  (logged), when the range has no free port.
+ */
+PUBLIC unsigned choose_service_port(
+    hgobj gobj,
+    hgobj gobj_resource,
+    json_t *hs_realm,       // not owned
+    json_t *jn_agent_range, // not owned
+    char *why,
+    size_t why_size
+);
+
+/*
  *  Saves again the record of the highest version of `id` in `topic_name`
  *  ("binaries" or "configurations") when `version_written`, the version the
  *  caller has just written, is lower. An open of the treedb (a reload by

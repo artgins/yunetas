@@ -21,6 +21,7 @@
 #include <limits.h>
 
 #include "find_new_yunos.h"
+#include "node_ports.h"
 
 /***************************************************************************
  *              Constants
@@ -602,4 +603,124 @@ PUBLIC int save_highest_version_last(
     JSON_DECREF(node)
     JSON_DECREF(instances)
     return 1;
+}
+
+/***************************************************************************
+ *  See find_new_yunos.h. Two realms on one node with the same service and
+ *  yuno_name each get their own, and a client still reaches a service of
+ *  another realm when its own realm has none. Up to 7.34.44 it was the
+ *  first one of the node, of whatever realm.
+ ***************************************************************************/
+PUBLIC json_t *find_required_service(
+    hgobj gobj,
+    hgobj gobj_resource,
+    const char *service_,
+    const char *realm_id
+)
+{
+    char *service = gbmem_strdup(service_);
+    char *service_yuno_name = strchr(service, '.'); // `service` or `service.yuno_name`
+    if(service_yuno_name) {
+        *service_yuno_name = 0;
+        service_yuno_name++; // yuno_name of service required
+    }
+
+    json_t *kw_find = json_pack("{s:s}",
+        "service", service
+    );
+    if(service_yuno_name) {
+        json_object_set_new(kw_find, "yuno_name", json_string(service_yuno_name));
+    }
+
+    json_t *hs = NULL;
+    for(int round = 0; round < 2 && !hs; round++) {
+        if(round == 0 && empty_string(realm_id)) {
+            continue;
+        }
+        json_t *kw_round = kw_duplicate(gobj, kw_find);
+        if(round == 0) {
+            json_object_set_new(kw_round, "realm_id", json_string(realm_id));
+        }
+        json_t *iter_find = gobj_list_nodes(
+            gobj_resource,
+            "public_services",
+            kw_round, // filter
+            json_pack("{s:b}", "only_id", 1),
+            gobj
+        );
+        hs = json_incref(json_array_get(iter_find, 0));
+        json_decref(iter_find);
+    }
+    JSON_DECREF(kw_find)
+    gbmem_free(service);
+
+    return hs;
+}
+
+/***************************************************************************
+ *  See find_new_yunos.h. Ports stay unique on the node, whatever the
+ *  ranges. Up to 7.34.44 it was the port after the highest port of the
+ *  topic, in the agent's range: a port given by hand outside the range
+ *  made that fail ("integer not in list"), and the new row got port 0.
+ ***************************************************************************/
+PUBLIC unsigned choose_service_port(
+    hgobj gobj,
+    hgobj gobj_resource,
+    json_t *hs_realm,
+    json_t *jn_agent_range,
+    char *why,
+    size_t why_size
+)
+{
+    json_t *jn_range = kw_get_dict_value(gobj, hs_realm, "range_ports", 0, 0);
+    if(json_array_size(jn_range) == 0) {
+        jn_range = jn_agent_range;
+    }
+
+    json_t *jn_used = json_object();
+    json_t *jn_services = gobj_list_instances(
+        gobj_resource,
+        "public_services",
+        "",
+        json_object(),  // filter: every service of the node
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    int idx; json_t *jn_service;
+    json_array_foreach(jn_services, idx, jn_service) {
+        char key[16];
+        snprintf(key, sizeof(key), "%d", (int)kw_get_int(gobj, jn_service, "port", 0, 0));
+        json_object_set_new(jn_used, key, json_true());
+    }
+    JSON_DECREF(jn_services)
+
+    json_t *jn_sockets = node_listening_sockets(gobj);  // NULL is logged: the services alone then
+    const char *inode; json_t *jn_socket;
+    json_object_foreach(jn_sockets, inode, jn_socket) {
+        char key[16];
+        snprintf(key, sizeof(key), "%d", (int)kw_get_int(gobj, jn_socket, "port", 0, 0));
+        json_object_set_new(jn_used, key, json_true());
+    }
+    JSON_DECREF(jn_sockets)
+
+    unsigned port = first_free_port(jn_range, jn_used);
+    JSON_DECREF(jn_used)
+    if(!port) {
+        char *range = json2uglystr(jn_range);
+        snprintf(why, why_size, "no free port for a public service in the range %s of realm '%s'",
+            range? range : "?",
+            kw_get_str(gobj, hs_realm, "id", "", 0)
+        );
+        GBMEM_FREE(range)
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SERVICE,
+            "msg",          "%s", "No free port for a public service",
+            "realm_id",     "%s", kw_get_str(gobj, hs_realm, "id", "", 0),
+            "why",          "%s", why,
+            NULL
+        );
+        return 0;
+    }
+    return port;
 }
