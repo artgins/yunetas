@@ -1,6 +1,13 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.44 (2026-12-20)
+
+Only the treedb (the refusal of a delete that a snap stops) and the agent
+change in C. The treedb is linked by every yuno, so this is a full release.
+The whole suite ran on the development machine (`yunetas test`, 549 of 549).
+No measured figure runs a refused delete, so there is no study. The external
+libraries are as in 7.34.43 (PCRE2 10.50 is out, with no security fix: it
+comes in a later release). Install it on staging (`wattyzer`) first.
 
 ### Fixed
 
