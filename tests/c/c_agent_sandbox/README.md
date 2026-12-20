@@ -172,6 +172,12 @@ has no `websockets`.
     bytes (a rename, so the running yuno keeps its own), and a second job
     says `differ`, with the hash of the new bytes. The file is put back. A
     `check-binaries` of a role that is not installed is refused.
+16. The highest version stays the newest record of its id (7.34.43+). A
+    `create-config` of `logcenter.k` at version 2 writes nothing more. One
+    at the lower version 1 writes version 2 again, and its answer says
+    *"Version 2 written again"*. After the reload of `deactivate-snap`,
+    `list-configs id=logcenter.k` gives version 2. Up to 7.34.42 it gave 1,
+    the version written last.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with

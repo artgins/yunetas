@@ -1,6 +1,38 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.43 (2026-12-20)
+
+A lite release: only the agent changes in C. The tests of the agents ran on
+the development machine (`ctest -R c_agent`, 19 of 19). No measured figure
+runs these commands, so there is no study. Install it on staging
+(`wattyzer`) first.
+
+### Fixed
+
+- **The highest version of a binary or of a configuration stays the primary
+  after a reload.** A reload of the treedb of the agent (`deactivate-snap`, a
+  restart of the agent) makes the newest record of each id its primary,
+  whatever its version. So an `update-binary` or `update-config` of an older
+  version, or an `install-binary` or `create-config` of a lower one, made
+  that version the primary. `list-binaries` and `list-configs` then showed it
+  as the version in use. A snap shot after it kept that version, and under
+  that snap the agent did not start a yuno that runs the highest version
+  (*"primary binary not found"*). Now these four commands write the record
+  of the highest version again after a lower one, and the answer says it:
+  *"version: 1. Version 2 written again, so that a reload keeps it as the
+  primary"*. Nothing is refused. A version that does not compare in order is
+  not compared. Docs: *The highest version stays on top* in the page of the
+  agent. Tests: `c_agent_find_new_yunos` (a reload of the treedb, with a
+  control) and step 16 of `c_agent_sandbox` (the real agent and
+  `deactivate-snap`).
+- **Which instance of a key is the primary is written down.** The treedb
+  chooses the primary of a key with `pkey2s` only when it opens: the newest
+  record of the key, whatever its version. At run time a create or a save of
+  an instance does not move it. The pre-v7 treedb did the same. The comment
+  of `list-binaries` in the agent said that a fix of 7.4.4 had made the primary
+  follow an `install-binary`. That fix was for the content of an
+  `update-binary`, and the comment is corrected. Docs: `treedb_get_node()`.
+  Test: `tr_treedb_update_instance`.
 
 ### Added
 

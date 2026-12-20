@@ -229,6 +229,11 @@ Registered in the agent's command table. Yuno + binary + config commands only
 | `list-binaries-instances` | `gobj_list_instances("binaries", "", filter)`, returns one row per installed `(role, version)` so every version is visible. |
 | `check-binaries`  | Hash the installed binaries again (filters `id=` and `version=`) and compare each with its `sha256`, in a job (7.34.40+). It answers at once: `check-binaries-status` gives the progress and the results. See [The bytes of a binary](#yuneta-agent-check-binaries). |
 
+After an `install-binary` of a version lower than the highest of the role,
+or an `update-binary` of a version that is not the highest, the agent writes
+the record of the highest version again, so that a reload keeps it as the
+primary (7.34.43+, [The highest version stays on top](#yuneta-agent-highest-version-on-top)).
+
 Clean up a binary record with a name that is not a safe name. Such a record
 cannot be updated, and `delete-binary` without `record_only=1` refuses it:
 
@@ -256,6 +261,11 @@ refuses: add `force=1` too (the yuno then has no binary to run).
 | `list-configs`  | `gobj_list_nodes("configurations", filter)`, one node per `id` (the primary version). |
 | `list-configs-instances` | `gobj_list_instances(...)`, one row per `(id, version)` so every version is visible. |
 | `view-config`   | A ycommand console helper, not an agent command. It reads the **stored** zcontent for a given `(id, version)`. Does not return the merged effective config that the running yuno sees. For that, ask the yuno itself with `command-yuno service=__yuno__ command=view-config`. |
+
+After a `create-config` of a version lower than the highest of the id, or an
+`update-config` of a version that is not the highest, the agent writes the
+record of the highest version again, as for a binary
+([The highest version stays on top](#yuneta-agent-highest-version-on-top)).
 
 Prune a configuration version that no yuno uses any more, then the primary of
 an id that nothing references:
@@ -883,11 +893,13 @@ freshly-built binary from `$YUNETAS_YUNOS` = `outputs/yunos/<role>`, so a plain
 > every installed `(role, version)` from the moment it lands, use
 > `list-binaries-instances` ([`gobj_list_instances`](#gobj_list_instances), the pkey2 iterator refreshed
 > at runtime by dbf532ec9).
-> The reload takes the newest RECORD of each role, not the highest version.
-> After an `update-binary` of an older version, that version is what
-> `list-binaries` shows after the next reload. The binary that a yuno runs is
-> the version in its own row (`role_version`), not the primary, and
-> `find-new-yunos` reads every instance, so neither depends on it
+> The reload takes the newest RECORD of each role. Since 7.34.43 the agent
+> keeps the highest version as the newest record, also after an
+> `update-binary` of an older version
+> ([The highest version stays on top](#yuneta-agent-highest-version-on-top)),
+> so after the reload `list-binaries` shows the highest version. The binary
+> that a yuno runs is the version in its own row (`role_version`), not the
+> primary, and `find-new-yunos` reads every instance
 > ([which instance is the primary](#treedb_get_node)).
 
 ### 5.2 Stale `yuno_running=true` after a hard crash

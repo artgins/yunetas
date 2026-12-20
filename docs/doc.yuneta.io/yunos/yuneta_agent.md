@@ -1347,6 +1347,48 @@ install. One job runs at a time: a `check-binaries` while one runs is
 refused. The agent keeps the last job until the next one, and loses it when
 it restarts.
 
+(yuneta-agent-highest-version-on-top)=
+## The highest version stays on top (`install-binary`, `update-binary`, `create-config`, `update-config`)
+
+The treedb of the agent keeps every version of a binary and of a
+configuration. One version of each id is its primary: `list-binaries` and
+`list-configs` show it, and a snap keeps it. A reload of the treedb
+(`deactivate-snap`, a restart of the agent) makes the newest record of each
+id its primary, whatever its version
+([which instance is the primary](#treedb_get_node)).
+
+So these four commands keep the highest version of the id as its newest
+record (7.34.43+). When they write a version that is lower than the highest
+one, they write the record of the highest version again, after their own
+write. The answer says it:
+
+```bash
+ycommand -c 'create-config id=gate.main content64=$$(/path/to/gate.main.v2.json)'   # __version__ "2"
+ycommand -c 'create-config id=gate.main content64=$$(/path/to/gate.main.v1.json)'   # __version__ "1"
+# -> "yuneta_agent^node1: version: 1. Version 2 written again, so that a reload keeps it as the primary"
+ycommand -c 'deactivate-snap'
+ycommand -c 'list-configs id=gate.main'                                    # version 2
+```
+
+The highest version is written again after an `install-binary` or a
+`create-config` of a version lower than the highest of its id. It is also
+written again after an `update-binary` or an `update-config` of a version
+that is not the highest.
+
+Nothing is refused, and the version given is written as before. If the
+second write fails, the answer is still `0`: its comment says *"could NOT be
+written again"* and an ERROR is logged, because the next reload can make the
+version given the primary. A version that does not compare in order is not
+compared, and nothing is written again. For a binary, that is a version that
+`install-binary` warns of. For a configuration, it is a `__version__` that is
+not numbers separated by `.` or `-`.
+
+Up to 7.34.42 the version written last was the primary after a reload.
+`list-binaries` and `list-configs` then showed an older version as the one in
+use. A snap shot after the reload kept that older version, and under that
+snap the agent did not start a yuno that runs the highest version
+(*"primary binary not found"*, *"primary configuration not found"*).
+
 (yuneta-agent-check-yunos)=
 ## Checking that a deploy went well (`check-yunos`)
 

@@ -505,3 +505,101 @@ PUBLIC json_t *find_configuration_version(
 
     return found;
 }
+
+/***************************************************************************
+ *  Does `version` compare in order with the other versions of its topic?
+ ***************************************************************************/
+PRIVATE BOOL version_compares_in_order(const char *topic_name, const char *version)
+{
+    if(strcmp(topic_name, "binaries")==0) {
+        return yuno_version_has_a_comparable_shape(version);
+    }
+    if(empty_string(version)) {
+        return FALSE;
+    }
+    BOOL in_number = FALSE;
+    for(const char *p = version; *p; p++) {
+        if(*p >= '0' && *p <= '9') {
+            in_number = TRUE;
+        } else if((*p == '.' || *p == '-') && in_number) {
+            in_number = FALSE;
+        } else {
+            return FALSE;
+        }
+    }
+    return in_number;
+}
+
+/***************************************************************************
+ *  See find_new_yunos.h. Up to 7.34.42 the version written last was the
+ *  primary after a reload: `list-binaries` and `list-configs` showed it as
+ *  the one in use, and a snap shot then kept it, not the version the yunos
+ *  run (the yuno that runs another version does not start under that snap:
+ *  "primary binary not found").
+ ***************************************************************************/
+PUBLIC int save_highest_version_last(
+    hgobj gobj,
+    hgobj gobj_resource,
+    const char *topic_name,
+    const char *id,
+    const char *version_written,
+    char *bf,
+    size_t bfsize
+)
+{
+    bf[0] = 0;
+    if(!version_compares_in_order(topic_name, version_written)) {
+        return 0;
+    }
+
+    json_t *instances = gobj_list_instances(
+        gobj_resource,
+        topic_name,
+        "",
+        json_pack("{s:s}", "id", id), // filter
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+
+    const char *highest = NULL;
+    int idx; json_t *instance;
+    json_array_foreach(instances, idx, instance) {
+        const char *version = kw_get_str(gobj, instance, "version", "", 0);
+        if(!version_compares_in_order(topic_name, version)) {
+            continue;
+        }
+        if(version_cmp(version, highest? highest : version_written) > 0) {
+            highest = version;
+        }
+    }
+    if(!highest) {
+        JSON_DECREF(instances)
+        return 0;
+    }
+    snprintf(bf, bfsize, "%s", highest);
+
+    json_t *node = gobj_update_node(
+        gobj_resource,
+        topic_name,
+        json_pack("{s:s, s:s}", "id", id, "version", highest),
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    if(!node) {
+        gobj_log_error(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_TREEDB,
+            "msg",              "%s", "cannot save the highest version again: the next reload can make an older version the primary",
+            "topic_name",       "%s", topic_name,
+            "id",               "%s", id,
+            "version",          "%s", highest,
+            "version_written",  "%s", version_written,
+            NULL
+        );
+        JSON_DECREF(instances)
+        return -1;
+    }
+    JSON_DECREF(node)
+    JSON_DECREF(instances)
+    return 1;
+}

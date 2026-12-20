@@ -77,6 +77,19 @@ Each row now says whether its instance at the new release exists.
     first never compared equal and the second was cut and was not readable
     again, so those yunos were restarted at every restart of the node.
 
+13. The highest version stays the newest record of its key
+    (`save_highest_version_last()`, which `install-binary`, `update-binary`,
+    `create-config` and `update-config` call after their write, 7.34.43+).
+    For `role_h`: an install of the lower `4.9.0` and an update of the
+    older `5.0.0` write `5.1.0` again, and an update of `5.1.0` writes
+    nothing. For `role_h.name_h`: an update of `9` writes `10` again (the
+    numbers compare as numbers). After a reload of the treedb (a stop and a
+    start of the C_NODE, as `restart_nodes()` does) the primaries are
+    `5.1.0` and `10`. The control `role_k`, the same writes with no call,
+    gets `1.0.0`, the version written last. A version that does not compare
+    in order (`1.0.9.8`, `x1`) is not compared: written last, it stays the
+    primary of the reload. The case runs last, because it reloads.
+
 ## Run
 
 ```bash

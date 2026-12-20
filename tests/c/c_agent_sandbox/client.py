@@ -997,6 +997,24 @@ async def main():
     r = await ask(ws, "check-binaries", {"id": "no_such_role"})
     check("check-binaries of a role not installed: refused: %s" % r.get("comment"), r.get("result") == -1)
 
+    #   16. The highest version stays the newest record of its id: a
+    #       create-config of a version lower than the highest writes the
+    #       highest again, and says it, so the reload of deactivate-snap
+    #       keeps it as the primary. Up to 7.34.42 the version written last
+    #       was the primary after a reload, here "1".
+    r = await ask(ws, "create-config", {"id": "logcenter.k", "content64": config_of("2")})
+    check("16. create-config of logcenter.k at version 2: nothing written again: %s" % r.get("comment"),
+        r.get("result") == 0 and "written again" not in (r.get("comment") or ""))
+    r = await ask(ws, "create-config", {"id": "logcenter.k", "content64": config_of("1")})
+    check("create-config of logcenter.k at the lower version 1: version 2 written again: %s" % r.get("comment"),
+        r.get("result") == 0 and "Version 2 written again" in (r.get("comment") or ""))
+    r = await ask(ws, "deactivate-snap", {}, secs=60)
+    check("deactivate-snap, a reload of the treedb: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "list-configs", {"id": "logcenter.k"})
+    rows = r.get("data") or []
+    check("after the reload the primary of logcenter.k is version 2: %s" % [x.get("version") for x in rows],
+        len(rows) == 1 and rows[0].get("version") == "2")
+
     await ws.close()
 
 

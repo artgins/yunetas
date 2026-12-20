@@ -729,6 +729,175 @@ PRIVATE int fail_check(hgobj gobj, const char *what, const char *got)
 }
 
 /***************************************************************************
+ *  The version of the primary of `id` in `topic_name`, in `bf`.
+ ***************************************************************************/
+PRIVATE const char *primary_version(
+    hgobj gobj,
+    hgobj gobj_node,
+    const char *topic_name,
+    const char *id,
+    char *bf,
+    size_t bfsize
+)
+{
+    json_t *primary = gobj_get_node(
+        gobj_node,
+        topic_name,
+        json_pack("{s:s}", "id", id),
+        json_pack("{s:b}", "only_id", 1),
+        gobj
+    );
+    snprintf(bf, bfsize, "%s", kw_get_str(gobj, primary, "version", "(none)", 0));
+    JSON_DECREF(primary)
+    return bf;
+}
+
+/***************************************************************************
+ *  A write of a version, as the four commands do it, then what they call
+ *  after it (save_highest_version_last()). Returns 0 or -1 (logged).
+ ***************************************************************************/
+PRIVATE int write_version(
+    hgobj gobj,
+    hgobj gobj_node,
+    const char *topic_name,
+    const char *id,
+    const char *version,
+    BOOL create,
+    int expected,           // what save_highest_version_last() must answer
+    const char *expected_bf // the version it must save again
+)
+{
+    json_t *kw = json_pack("{s:s, s:s, s:s}",
+        "id", id, "version", version, "date", create? "2026/12/20 00:00:00" : "2026/12/20 00:00:01"
+    );
+    if(strcmp(topic_name, "binaries")==0) {
+        json_object_set_new(kw, "binary", json_string("/bin/true"));
+    } else {
+        json_object_set_new(kw, "zcontent", json_string("{}"));
+    }
+    json_t *node = create?
+        gobj_create_node(gobj_node, topic_name, kw, json_pack("{s:b}", "only_id", 1), gobj) :
+        gobj_update_node(gobj_node, topic_name, kw, json_pack("{s:b}", "only_id", 1), gobj);
+    if(!node) {
+        return fail_check(gobj, "cannot write the version", version);
+    }
+    JSON_DECREF(node)
+
+    char bf[NAME_MAX];
+    int ret = save_highest_version_last(gobj, gobj_node, topic_name, id, version, bf, sizeof(bf));
+    if(ret != expected || strcmp(bf, expected_bf)!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST FAIL: save_highest_version_last()",
+            "topic_name",   "%s", topic_name,
+            "id",           "%s", id,
+            "version",      "%s", version,
+            "expected",     "%d", expected,
+            "answered",     "%d", ret,
+            "expected_bf",  "%s", expected_bf,
+            "bf",           "%s", bf,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The highest version stays the newest record of its key
+ *  (save_highest_version_last(), called by install-binary, update-binary,
+ *  create-config and update-config): after a reload it is the primary,
+ *  also when an older version was updated or a lower one installed last.
+ *  role_k is the control: the same writes with no call, and the reload
+ *  makes the version written last the primary.
+ *
+ *  It reloads the treedb (stop and start of the C_NODE, as restart_nodes()
+ *  does), so it runs last. Returns 0 or -1 (logged).
+ ***************************************************************************/
+PRIVATE int check_highest_version_saved_last(hgobj gobj, hgobj gobj_node)
+{
+    int result = 0;
+    char bf[NAME_MAX];
+
+    /*  Binaries: the highest, a lower install, an update of an older one  */
+    result += write_version(gobj, gobj_node, "binaries", "role_h", "5.0.0", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "binaries", "role_h", "5.1.0", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "binaries", "role_h", "4.9.0", TRUE, 1, "5.1.0");
+    result += write_version(gobj, gobj_node, "binaries", "role_h", "5.0.0", FALSE, 1, "5.1.0");
+    result += write_version(gobj, gobj_node, "binaries", "role_h", "5.1.0", FALSE, 0, "");
+
+    /*  Configurations: numbers, 10 is higher than 9  */
+    result += write_version(gobj, gobj_node, "configurations", "role_h.name_h", "9", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "configurations", "role_h.name_h", "10", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "configurations", "role_h.name_h", "9", FALSE, 1, "10");
+
+    /*
+     *  A version that does not compare in order is not compared: written
+     *  last, it is still the primary of the reload (the limit, pinned).
+     */
+    result += write_version(gobj, gobj_node, "binaries", "role_n", "1.0.0", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "binaries", "role_n", "1.0.9.8", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "configurations", "role_n.name_n", "1", TRUE, 0, "");
+    result += write_version(gobj, gobj_node, "configurations", "role_n.name_n", "x1", TRUE, 0, "");
+
+    /*  The control: the same writes, no call  */
+    json_t *k[3] = {
+        gobj_create_node(gobj_node, "binaries",
+            json_pack("{s:s, s:s, s:s, s:s}", "id", "role_k", "version", "1.0.0",
+                "date", "2026/12/20 00:00:00", "binary", "/bin/true"),
+            json_pack("{s:b}", "only_id", 1), gobj),
+        gobj_create_node(gobj_node, "binaries",
+            json_pack("{s:s, s:s, s:s, s:s}", "id", "role_k", "version", "2.0.0",
+                "date", "2026/12/20 00:00:00", "binary", "/bin/true"),
+            json_pack("{s:b}", "only_id", 1), gobj),
+        gobj_update_node(gobj_node, "binaries",
+            json_pack("{s:s, s:s, s:s}", "id", "role_k", "version", "1.0.0",
+                "date", "2026/12/20 00:00:01"),
+            json_pack("{s:b}", "only_id", 1), gobj)
+    };
+    for(size_t i=0; i<ARRAY_SIZE(k); i++) {
+        if(!k[i]) {
+            result += fail_check(gobj, "cannot write the control role_k", "");
+        }
+        JSON_DECREF(k[i])
+    }
+
+    /*  At run time nothing moved: the first one created is the primary  */
+    primary_version(gobj, gobj_node, "binaries", "role_h", bf, sizeof(bf));
+    if(strcmp(bf, "5.0.0")!=0) {
+        result += fail_check(gobj, "role_h at run time must stay 5.0.0", bf);
+    }
+
+    /*  The reload  */
+    gobj_stop(gobj_node);
+    gobj_start(gobj_node);
+
+    primary_version(gobj, gobj_node, "binaries", "role_h", bf, sizeof(bf));
+    if(strcmp(bf, "5.1.0")!=0) {
+        result += fail_check(gobj, "role_h after the reload must be 5.1.0", bf);
+    }
+    primary_version(gobj, gobj_node, "configurations", "role_h.name_h", bf, sizeof(bf));
+    if(strcmp(bf, "10")!=0) {
+        result += fail_check(gobj, "role_h.name_h after the reload must be 10", bf);
+    }
+    primary_version(gobj, gobj_node, "binaries", "role_k", bf, sizeof(bf));
+    if(strcmp(bf, "1.0.0")!=0) {
+        result += fail_check(gobj, "the control role_k after the reload must be 1.0.0", bf);
+    }
+    primary_version(gobj, gobj_node, "binaries", "role_n", bf, sizeof(bf));
+    if(strcmp(bf, "1.0.9.8")!=0) {
+        result += fail_check(gobj, "role_n after the reload must be 1.0.9.8, written last", bf);
+    }
+    primary_version(gobj, gobj_node, "configurations", "role_n.name_n", bf, sizeof(bf));
+    if(strcmp(bf, "x1")!=0) {
+        result += fail_check(gobj, "role_n.name_n after the reload must be x1, written last", bf);
+    }
+
+    return result;
+}
+
+/***************************************************************************
  *  The yuno_b row as restart_nodes() reads it, and its launch signature
  *  now. NULL (logged) when it is not found.
  ***************************************************************************/
@@ -1253,6 +1422,8 @@ PRIVATE int run_tests(hgobj gobj)
     result += check_find_versions(gobj, priv->gobj_node);
     result += check_restart_plan(gobj, priv->gobj_node);
     JSON_DECREF(rows)
+
+    result += check_highest_version_saved_last(gobj, priv->gobj_node);  // last: it reloads
 
     if(result == 0) {
         gobj_log_info(gobj, 0,

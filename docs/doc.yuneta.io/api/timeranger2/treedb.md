@@ -2175,7 +2175,10 @@ matters, read every instance with
 agent does this: `find-new-yunos` takes the highest version of each binary
 and configuration from their instances, and `deactivate-snap` writes the
 highest release of each yuno again just before its reload, so that the
-reload makes it the primary. The pre-v7 treedb had the same rule.
+reload makes it the primary. Since 7.34.43 the commands that write a binary
+or a configuration also write its highest version again after a lower one
+([The highest version stays on top](#yuneta-agent-highest-version-on-top)).
+The pre-v7 treedb had the same rule.
 
 ```C
 /*  topic "binaries": pkey "id", pkey2s "version"  */

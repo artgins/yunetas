@@ -3,7 +3,9 @@
  *
  *          The rows of the agent's find-new-yunos command: which yunos have
  *          a newer binary or configuration than the release they run, and
- *          the create-yuno command that registers each one.
+ *          the create-yuno command that registers each one. And the versions
+ *          of a binary or a configuration: the instance at a version, and
+ *          the highest version kept as the newest record of its key.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -113,6 +115,32 @@ PUBLIC json_t *find_configuration_version(
     const char *role,
     const char *name,
     const char *version
+);
+
+/*
+ *  Saves again the record of the highest version of `id` in `topic_name`
+ *  ("binaries" or "configurations") when `version_written`, the version the
+ *  caller has just written, is lower. An open of the treedb (a reload by
+ *  deactivate-snap, a restart of the agent) makes the newest record of a
+ *  key its primary, whatever its version, and a snap keeps the primary of
+ *  each key. So an update of an older version, or an install of a lower
+ *  one, made that version the primary of the next reload. A version that
+ *  does not compare in order is not compared: for a binary see
+ *  yuno_version_has_a_comparable_shape(), a configuration has numbers
+ *  separated by '.' or '-'.
+ *
+ *  Returns 1 when it saved the highest version again, 0 when there was
+ *  nothing to save, -1 when the save failed (logged). With 1 and -1 the
+ *  highest version is in `bf`.
+ */
+PUBLIC int save_highest_version_last(
+    hgobj gobj,
+    hgobj gobj_resource,
+    const char *topic_name,
+    const char *id,
+    const char *version_written,
+    char *bf,
+    size_t bfsize
 );
 
 #ifdef __cplusplus

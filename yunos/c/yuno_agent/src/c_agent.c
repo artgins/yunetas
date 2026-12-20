@@ -3812,6 +3812,33 @@ PRIVATE json_t *yuno_basic_information(hgobj gobj, const char *cmd)
 }
 
 /***************************************************************************
+ *  The comment of an install-binary, update-binary, create-config or
+ *  update-config: the version written, and whether the highest version of
+ *  the key was saved again after it (save_highest_version_last()).
+ ***************************************************************************/
+PRIVATE json_t *build_version_written_comment(
+    const char *version,
+    int saved_again,    // what save_highest_version_last() answered
+    const char *highest
+)
+{
+    if(saved_again > 0) {
+        return json_sprintf(
+            "%s: version: %s. Version %s written again, so that a reload keeps it as the primary",
+            gobj_yuno_role_plus_name(), version, highest
+        );
+    }
+    if(saved_again < 0) {
+        return json_sprintf(
+            "%s: version: %s. Version %s could NOT be written again: "
+            "a reload can make %s the primary (see the log)",
+            gobj_yuno_role_plus_name(), version, highest, version
+        );
+    }
+    return json_sprintf("%s: version: %s", gobj_yuno_role_plus_name(), version);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_install_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -4104,6 +4131,23 @@ PRIVATE json_t *cmd_install_binary(hgobj gobj, const char *cmd, json_t *kw, hgob
     }
 
     /*
+     *  A version lower than the highest installed is the newest record of
+     *  the role now: the highest goes on top again, for the next reload.
+     */
+    char highest[NAME_MAX];
+    const char *version = kw_get_str(gobj, node, "version", "", KW_REQUIRED);
+    int saved_again = save_highest_version_last(
+        gobj,
+        priv->resource,
+        resource,
+        kw_get_str(gobj, node, "id", "", KW_REQUIRED),
+        version,
+        highest,
+        sizeof(highest)
+    );
+    json_t *comment = build_version_written_comment(version, saved_again, highest);
+
+    /*
      *  Convert result in json
      */
     json_t *jn_data = json_array();
@@ -4115,8 +4159,7 @@ PRIVATE json_t *cmd_install_binary(hgobj gobj, const char *cmd, json_t *kw, hgob
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: version: %s",
-            gobj_yuno_role_plus_name(), kw_get_str(gobj, node, "version", "", KW_REQUIRED)),
+        comment,
         tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
         jn_data, // owned
         kw  // owned
@@ -4409,6 +4452,23 @@ PRIVATE json_t *cmd_update_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     /*
+     *  An older version than the highest installed is the newest record of
+     *  the role now: the highest goes on top again, for the next reload.
+     */
+    char highest[NAME_MAX];
+    const char *version = kw_get_str(gobj, node, "version", "", KW_REQUIRED);
+    int saved_again = save_highest_version_last(
+        gobj,
+        priv->resource,
+        resource,
+        kw_get_str(gobj, node, "id", "", KW_REQUIRED),
+        version,
+        highest,
+        sizeof(highest)
+    );
+    json_t *comment = build_version_written_comment(version, saved_again, highest);
+
+    /*
      *  Convert result in json
      */
     json_t *jn_data = json_array();
@@ -4420,8 +4480,7 @@ PRIVATE json_t *cmd_update_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
     json_t *webix = msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: version: %s",
-            gobj_yuno_role_plus_name(), kw_get_str(gobj, node, "version", "", KW_REQUIRED)),
+        comment,
         tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
         jn_data, // owned
         kw  // owned
@@ -5311,6 +5370,23 @@ PRIVATE json_t *cmd_create_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     /*
+     *  A version lower than the highest of the id is the newest record of
+     *  the id now: the highest goes on top again, for the next reload.
+     */
+    char highest[NAME_MAX];
+    const char *node_version = kw_get_str(gobj, node, "version", "", KW_REQUIRED);
+    int saved_again = save_highest_version_last(
+        gobj,
+        priv->resource,
+        resource,
+        kw_get_str(gobj, node, "id", "", KW_REQUIRED),
+        node_version,
+        highest,
+        sizeof(highest)
+    );
+    json_t *comment = build_version_written_comment(node_version, saved_again, highest);
+
+    /*
      *  Inform
      */
     json_t *jn_data = json_array();
@@ -5319,8 +5395,7 @@ PRIVATE json_t *cmd_create_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: version: %s",
-            gobj_yuno_role_plus_name(), kw_get_str(gobj, node, "version", "", KW_REQUIRED)),
+        comment,
         tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
         jn_data, // owned
         kw  // owned
@@ -5469,6 +5544,23 @@ PRIVATE json_t *cmd_update_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
     }
 
     /*
+     *  An older version than the highest of the id is the newest record of
+     *  the id now: the highest goes on top again, for the next reload.
+     */
+    char highest[NAME_MAX];
+    const char *node_version = kw_get_str(gobj, node, "version", "", KW_REQUIRED);
+    int saved_again = save_highest_version_last(
+        gobj,
+        priv->resource,
+        resource,
+        kw_get_str(gobj, node, "id", "", KW_REQUIRED),
+        node_version,
+        highest,
+        sizeof(highest)
+    );
+    json_t *comment = build_version_written_comment(node_version, saved_again, highest);
+
+    /*
      *  Inform
      */
     json_t *jn_data = json_array();
@@ -5477,8 +5569,7 @@ PRIVATE json_t *cmd_update_config(hgobj gobj, const char *cmd, json_t *kw, hgobj
     json_t *webix = msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: version: %s",
-            gobj_yuno_role_plus_name(), kw_get_str(gobj, node, "version", "", KW_REQUIRED)),
+        comment,
         tranger2_list_topic_desc_cols(gobj_read_pointer_attr(priv->resource, "tranger"), resource),
         jn_data, // owned
         kw  // owned
