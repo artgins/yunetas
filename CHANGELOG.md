@@ -1,5 +1,19 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **gobj-ui 7.34.8: `C_YUI_CHART`, one gclass for the charts of a
+  dashboard.** Its attribute `kind` selects one of 24 kinds, for example a
+  gauge, a donut, a heatmap, a grid of states or a sankey. The data comes by
+  event. An application adds a kind of its own with `yui_chart_register_kind()`.
+  The chart draws a small scene as SVG and a large one on a canvas. A line of
+  more rows than pixels is cut to the lowest and the highest value of each pixel
+  column. The page of the gclasses of gobj-ui documents the three new functions,
+  and the links of the JS API pages are repinned to gobj-ui 7.34.8. No
+  application mounts the chart yet, so no SPA changes.
+
 ## v7.34.46 (2026-12-20)
 
 A lite release: only the agent changes in C. It fixes two mistakes of
