@@ -137,6 +137,7 @@ sourced yuneta shell.
 
 - `check_doc_line_refs.py`: audits and links the source references in the docs.
 - `verify_api_coverage.py`: checks that the `api/` reference covers the public API.
+- `check_schema_versions.py`: checks before a tag that a treedb schema whose literal changed has a higher `schema_version` (see *TreeDB* §3.11).
 - `migratev6tov7.py`: migrates data/config from Yuneta v6 to v7.
 
 ---

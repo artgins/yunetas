@@ -16,6 +16,10 @@
 #   lock free again, two "cert-sync copy command FAILED" (busy is not a
 #   failure), three "cert-sync timer armed" and one "timer stopped" (the
 #   start and the write-attr of case 13).
+#   Then the agent starts again on the same store and client.py runs with
+#   --after-restart (case 19): one INFO of the grant of agent-read written
+#   from the binary, none at the first start, and the same checks of an
+#   orderly end.
 #
 #   Usage: run_test.sh <yuneta_agent binary> <logcenter binary> <emailsender binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -80,6 +84,22 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     fi
     wait \$APID
     echo \"agent exit code \$?\" >> '$WORK/client.rc'
+
+    ./yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json > '$WORK/agent2.log' 2>&1 &
+    APID=\$!
+    python3 -I '$WORK/client.py' --after-restart
+    echo \"second client exit code \$?\" >> '$WORK/client.rc'
+    kill -INT \$APID 2>/dev/null
+    for i in \$(seq 1 150); do
+        kill -0 \$APID 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 \$APID 2>/dev/null; then
+        echo 'the second agent did not end in 15 s' >> '$WORK/client.rc'
+        kill -9 \$APID
+    fi
+    wait \$APID
+    echo \"second agent exit code \$?\" >> '$WORK/client.rc'
 "
 
 #
@@ -165,9 +185,48 @@ if [ "$n" != "1" ]; then
     echo "TEST FAILED: $n WARNINGs \"a snapshot still holds it\", expected 1 (17: the delete-config that the snap stops)"
     failed=1
 fi
+n=$(grep -ac "The grant of a role of a leaf written from the binary" "$WORK/agent.log")
+if [ "$n" != "0" ]; then
+    echo "TEST FAILED: $n x \"The grant of a role of a leaf written from the binary\" at the first start, expected 0 (a new store)"
+    failed=1
+fi
+
+#
+#   The second start, on the same store (19)
+#
+if ! grep -q "^second client exit code 0$" "$WORK/client.rc" 2>/dev/null; then
+    echo "TEST FAILED: the peer after the restart did not end well"
+    failed=1
+fi
+if ! grep -q "^second agent exit code 0$" "$WORK/client.rc" 2>/dev/null; then
+    echo "TEST FAILED: the restarted agent did not end in order"
+    failed=1
+fi
+n=$(grep -a "The grant of a role of a leaf written from the binary" "$WORK/agent2.log" | grep -c '"role_id": "agent-read"')
+m=$(grep -ac "The grant of a role of a leaf written from the binary" "$WORK/agent2.log")
+if [ "$n" != "1" ] || [ "$m" != "1" ]; then
+    echo "TEST FAILED: $m x \"The grant of a role of a leaf written from the binary\" after the restart, $n of agent-read, expected 1 of agent-read"
+    failed=1
+fi
+n=$(grep -ac "role of a leaf is seeded but\|Cannot write the grant of a role of a leaf" "$WORK/agent2.log")
+if [ "$n" != "0" ]; then
+    echo "TEST FAILED: $n ERRORs of the refresh of the roles of a leaf"
+    failed=1
+fi
+if grep -aq "system memory not free" "$WORK/agent2.log"; then
+    echo "TEST FAILED: the restarted agent ended with memory not free"
+    failed=1
+fi
+n=$(grep -ac "BAD gbuf_decref" "$WORK/agent2.log")
+if [ "$n" != "0" ]; then
+    echo "TEST FAILED: $n x \"BAD gbuf_decref()\" in the restarted agent"
+    failed=1
+fi
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40
+    echo "---- restarted agent log (errors and warnings) ----"
+    grep -aE "ERROR|WARNING" "$WORK/agent2.log" 2>/dev/null | cut -c1-600 | tail -20
     exit 1
 fi
 echo "TEST PASSED: the agent signalled only processes of its own yunos, and released every gbuffer of the peer once"

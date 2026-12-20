@@ -182,6 +182,14 @@ ycommand -c 'update-realm bind_ip=10.0.0.5'                                   # 
 ycommand -c 'update-realm id=stress.example.com range_ports=[[12100,12199]]'
 ```
 
+In 7.34.45, on a node whose store existed before 7.34.45, `range_ports` is
+kept in memory only. That release did not raise the `schema_version` of the
+agent's treedb, so the store kept its old schema, where the column is not
+`persistent` (the agent logged the WARNING *"Schema from C has the
+schema_version of the dynamic schema in use but another content"*). After
+the next reload or restart, the realm had no range again. With 7.34.46 the
+store takes the new schema. Give the range again to a realm that lost it.
+
 ### 5.3 `delete-realm`
 
 Handler at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.45/yunos/c/yuno_agent/src/c_agent.c).
@@ -429,7 +437,11 @@ socket in LISTEN, or a udp socket bound to a port below the ephemeral range
 written by hand). With `all=1`, it also gives the listening sockets of the
 node that no yuno holds, such as the agent's own and nginx's, with `pid` 0
 when their owner is another user. The filters `id`, `realm_id`, `yuno_role`
-and `yuno_name` are optional. It is a command of the role `agent-read`:
+and `yuno_name` are optional. It is a command of the role `agent-read`. In
+7.34.45 a closed leaf refuses it when its store had that role from an
+earlier release, because the stored role does not have the new command.
+From 7.34.46 the agent writes the grant of its leaf roles from its binary at
+each start:
 
 ```bash
 ycommand -c 'list-listening-ports'

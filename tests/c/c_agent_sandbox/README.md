@@ -183,6 +183,24 @@ has no `websockets`.
     *"Cannot delete 'logcenter.k' of topic 'configurations': a snapshot still
     holds it"*. `run_test.sh` counts the line in the log of the agent: one
     WARNING and no ERROR. Up to 7.34.43 it was an ERROR with a stack.
+18. The ports of a realm (7.34.45+). `create-realm` refuses a `range_ports`
+    whose first port is above its last, and keeps a good one, which
+    `list-realms` gives. The public service of an `emailsender` of that
+    realm takes the first port of the range. `update-realm range_ports=[]`
+    clears it. `list-listening-ports all=1` gives the 1991 of the agent,
+    which no yuno holds.
+19. The grant of a role of a leaf follows the binary (7.34.46+). The
+    sandbox seeds the roles of the binary (`Authz.initial_load` in
+    `agent.json`). The test cuts the stored `agent-read` down to `help` with
+    `command-agent service=treedb_authzs command=update-node`, and gives
+    the realm of 18 the range `[[12300, 12301]]`. `run_test.sh` then
+    restarts the agent on the same store and runs `client.py
+    --after-restart`. `agent-read` grants the commands of the binary
+    again, `list-listening-ports` included, and `list-realms` gives the
+    range that the agent kept on disk. The restarted agent logs one INFO
+    *"The grant of a role of a leaf written from the binary"* for
+    `agent-read`, and the first start logs none. Up to 7.34.45 the role
+    kept `help` only.
 
 Two waits are the design's, not a clock: `kill-yuno` answers once the yuno
 left the agent, and its watcher ends right after it (its child ended with
@@ -209,7 +227,8 @@ lock of the copy command is free again"*, two WARNINGs *"cert-sync copy
 command FAILED"* (the exits 1 only: a busy run is not a failure), three
 INFOs *"cert-sync timer armed"* (the start and two `write-attr`), one INFO
 *"cert-sync disabled: timer stopped"*, and no *"cannot read the store of
-certificates"*.
+certificates"*. The restarted agent of 19 also ends in order, with no
+*"BAD gbuf_decref()"* and no *"system memory not free"*.
 
 ## Run
 

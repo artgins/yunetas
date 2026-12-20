@@ -1,5 +1,48 @@
 # **Changelog**
 
+## v7.34.46 (2026-12-20)
+
+A lite release: only the agent changes in C. It fixes two mistakes of
+7.34.45. The tests of the agents ran on the development machine (`ctest -R
+c_agent`, 20 of 20, with a new case 19 in `c_agent_sandbox`). No measured figure runs this code, so there is no
+study. One behavior of the agent changes (below), so install it on staging
+(`wattyzer`) first.
+
+### Changed behavior of the agents
+
+- **What the four roles of a leaf grant follows the binary.** At each start
+  the agent compares the fields `permission`, `permissions` and
+  `parameters` of `agent-deploy`, `agent-operate`, `agent-read` and
+  `agent-test` in its store of users with the seeds of its binary. When
+  they differ, it writes the fields of the binary over them and logs the
+  INFO *"The grant of a role of a leaf written from the binary"*. Nothing
+  else of the role changes: not its description, not `disabled` and not its
+  links. The seeds of `Authz.initial_load` never rewrite a role that the
+  store has, so up to 7.34.45 a command added to one of these roles did not
+  reach a node that had the role. A closed leaf refused
+  `list-listening-ports` of 7.34.45 with *"No permission to execute
+  command"*. A change made by hand to the grant of these four roles is now
+  written over at the next start.
+
+### Fixed
+
+- **`range_ports` of a realm is kept on disk on every node.** 7.34.45 made
+  the column `persistent` but did not raise the `schema_version` of the
+  agent's treedb. A node whose store existed before kept its old schema,
+  where the column is not persistent, and the agent logged the WARNING
+  *"Schema from C has the schema_version of the dynamic schema in use but
+  another content"* at each start. So a range given to a realm was lost at
+  the next reload or restart of the agent. The `schema_version` is 29 now.
+  Give the range again to a realm that lost it.
+
+### Added
+
+- **`scripts/check_schema_versions.py`**, a check before a tag. It compares
+  each `treedb_schema_*.c` with the last tag, and exits 1 when a literal
+  changed and its `schema_version` did not go up. A new store takes the
+  literal, so the test suite does not show this mistake. `--allow=<file>`
+  holds a change back on purpose.
+
 ## v7.34.45 (2026-12-20)
 
 A lite release: only the agent changes in C. The tests of the agents ran on
@@ -37,7 +80,8 @@ links. The facts are in *Realms* §7.7, "Ports, and two realms on one node".
   `[first, last]` pairs. `update-realm range_ports=[]` gives the realm the
   agent's range again. A bad range is refused with the reason. The column is
   persistent now (`topic_version` of `realms` 9), and `list-realms` gives it.
-  Up to 7.34.44 the column was in memory only.
+  Up to 7.34.44 the column was in memory only. (Only in a new store: see
+  7.34.46.)
 - **`list-listening-ports`**, a command of the role `agent-read`. One row for
   each socket that a running yuno listens on, read from `/proc`: its yuno,
   its pid, the protocol, the address, the port, and the public service whose

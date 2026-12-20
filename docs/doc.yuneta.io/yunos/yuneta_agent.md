@@ -1265,6 +1265,28 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
+What these four roles grant follows the binary (7.34.46+). The seeds of
+`Authz.initial_load` create a role that is missing and never rewrite a role
+that the store has. So at each start the agent compares the fields of the
+grant of each of the four roles (`permission`, `permissions` and
+`parameters`, the ones that its seed names) with the stored role. If they
+differ, the agent writes the fields of its binary over them, and logs an
+INFO. It changes nothing else of the role: not its description, not
+`disabled` and not its links. Up to 7.34.45 a command added to one of these
+roles did not reach a node whose store had the role. `list-listening-ports`
+of `agent-read` was refused on a closed leaf for that reason.
+
+The INFO, and the read of the stored role (as root, the local user
+`yuneta`):
+
+```text
+INFO: {..., "function": "refresh_leaf_roles", "msg": "The grant of a role of a leaf written from the binary", "role_id": "agent-read", "fields": ["parameters"]}
+```
+
+```bash
+ycommand -c "command-agent service=treedb_authzs command=get-node topic_name=roles node_id=agent-read"
+```
+
 `command-yuno` passes the gate with `agent-operate`. On a leaf the agent then
 asks the permission `command-yuno`, with two keys that it builds itself: the
 `service` and the name of the inner `command` (the first word of its line).

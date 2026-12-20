@@ -147,6 +147,7 @@ PRIVATE int build_role_plus_name(hgobj gobj, char *bf, int bf_len, json_t *yuno)
 PRIVATE int build_role_plus_id(hgobj gobj, char *bf, int bf_len, json_t *yuno);
 PRIVATE char * build_yuno_bin_path(hgobj gobj, json_t *yuno, char *bf, int bfsize, BOOL create_dir);
 PRIVATE int remove_temp_config_files_of_yunos(hgobj gobj);
+PRIVATE int refresh_leaf_roles(hgobj gobj);
 PRIVATE char * build_yuno_log_path(hgobj gobj, json_t *yuno, char *bf, int bfsize, BOOL create_dir);
 PRIVATE void sort_yunos_by_start_priority(hgobj gobj, json_t *iter, BOOL ascending);
 PRIVATE int run_yuno(
@@ -1898,6 +1899,7 @@ PRIVATE int mt_play(hgobj gobj)
     priv->resource = gobj_find_service(priv->treedb_agentdb_name, TRUE);
 
     remove_temp_config_files_of_yunos(gobj);
+    refresh_leaf_roles(gobj);
 
     // Get timeranger of treedb_agentdb, will be used for alarms too
     // priv->tranger_treedb_agentdb = gobj_read_pointer_attr(priv->gobj_treedb_agentdb, "tranger");
@@ -13035,6 +13037,147 @@ PRIVATE int remove_temp_config_files_of_yunos(hgobj gobj)
         }
     }
     JSON_DECREF(iter)
+
+    return ret;
+}
+
+/***************************************************************************
+ *  The roles of a closed leaf name commands of this binary, so what they
+ *  grant follows the binary. The seeds of Authz.initial_load create a
+ *  record that is missing and never rewrite one that is present, so a
+ *  command added to one of them in a release did not reach a store that
+ *  had the role already (list-listening-ports of agent-read in 7.34.45:
+ *  refused on a closed leaf). At every play, the grant of each of these
+ *  roles -- the fields `permission`, `permissions` and `parameters` that
+ *  its seed names -- is written over the stored one when they differ.
+ *  Nothing else of the role is touched (its description, `disabled`, its
+ *  links), and no other role.
+ ***************************************************************************/
+PRIVATE int refresh_leaf_roles(hgobj gobj)
+{
+    static const char *leaf_roles[] = {     // seeded in main.c
+        "agent-deploy",
+        "agent-operate",
+        "agent-read",
+        "agent-test",
+        0
+    };
+    static const char *grant_fields[] = {
+        "permission",
+        "permissions",
+        "parameters",
+        0
+    };
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj gobj_authzs_db = gobj_find_service("treedb_authzs", FALSE);
+    if(!gobj_authzs_db || !gobj_is_running(gobj_authzs_db)) {
+        /*
+         *  The agent goes on without its store of users (C_AUTHZ said why
+         *  when it did not open): nothing to refresh.
+         */
+        return 0;
+    }
+
+    json_t *seeds = kw_get_list(
+        gobj,
+        gobj_read_json_attr(priv->gobj_authz, "initial_load"),
+        "roles",
+        0,
+        0
+    );
+
+    int ret = 0;
+    for(int i = 0; leaf_roles[i]; i++) {
+        const char *role_id = leaf_roles[i];
+
+        json_t *seed = NULL;
+        size_t idx; json_t *item;
+        json_array_foreach(seeds, idx, item) {
+            const char *id = json_string_value(json_object_get(item, "id"));
+            if(id && strcmp(id, role_id)==0) {
+                seed = item;
+                break;
+            }
+        }
+        if(!seed) {
+            /*
+             *  Not seeded: the json file wrote another case of the key, and
+             *  its seeds replace these (see main.c). C_NODE does not create
+             *  the role either.
+             */
+            continue;
+        }
+
+        json_t *node = gobj_get_node( // Return is YOURS
+            gobj_authzs_db,
+            "roles",
+            json_pack("{s:s}", "id", role_id),
+            json_pack("{s:b}", "only_id", 1),
+            gobj
+        );
+        if(!node) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "A role of a leaf is seeded but it is not in the store of users",
+                "role_id",      "%s", role_id,
+                NULL
+            );
+            ret = -1;
+            continue;
+        }
+
+        json_t *kw_update = json_pack("{s:s}", "id", role_id);
+        json_t *changed = json_array();
+        for(int f = 0; grant_fields[f]; f++) {
+            json_t *seed_value = json_object_get(seed, grant_fields[f]);
+            if(!seed_value) {
+                continue;
+            }
+            if(!json_equal(seed_value, json_object_get(node, grant_fields[f]))) {
+                json_object_set_new(kw_update, grant_fields[f], json_deep_copy(seed_value));
+                json_array_append_new(changed, json_string(grant_fields[f]));
+            }
+        }
+        JSON_DECREF(node)
+
+        if(json_array_size(changed) == 0) {
+            JSON_DECREF(kw_update)
+            JSON_DECREF(changed)
+            continue;
+        }
+
+        json_t *updated = gobj_update_node( // Return is YOURS
+            gobj_authzs_db,
+            "roles",
+            kw_update,  // owned
+            0,          // a plain update: no links move
+            gobj
+        );
+        if(!updated) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "Cannot write the grant of a role of a leaf from the binary (see the previous log)",
+                "role_id",      "%s", role_id,
+                "fields",       "%j", changed,
+                NULL
+            );
+            ret = -1;
+        } else {
+            gobj_log_info(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_AUTH,
+                "msg",          "%s", "The grant of a role of a leaf written from the binary",
+                "role_id",      "%s", role_id,
+                "fields",       "%j", changed,
+                NULL
+            );
+            JSON_DECREF(updated)
+        }
+        JSON_DECREF(changed)
+    }
 
     return ret;
 }

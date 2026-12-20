@@ -2110,6 +2110,11 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
      and `scripts/check_test_databases.py` (both need a built `build/`), and
      `scripts/check_test_links.py` (an archive linked by a bare name is never
      relinked when it changes).
+  7. `scripts/check_schema_versions.py` passes: a `treedb_schema_*.c` whose
+     literal changed since the last tag has a higher `schema_version`. With
+     the same number, every node that has a store keeps its old schema and
+     logs a WARNING at each start (7.34.45 did it to the agent). A new
+     store takes the literal, so the test suite does not show it.
   Surface gaps as a punch list before committing/tagging.
 - **Performance variations are studied, not assumed** (rule of 2026-09-23).
   Every round of changes that touches a hot path (timeranger2 append/read/open,
@@ -2238,7 +2243,7 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
 
 | File | Purpose |
 |------|---------|
-| `YUNETA_VERSION` | Current version (7.34.45) — used to generate `yuneta_version.h` |
+| `YUNETA_VERSION` | Current version (7.34.46) — used to generate `yuneta_version.h` |
 | `Kconfig` | Root Kconfig definition |
 | `TODO.md` | API renames/removals/additions between versions |
 | `CHANGELOG.md` | Release history |

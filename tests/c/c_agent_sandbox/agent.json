@@ -2,7 +2,7 @@
     "global": {
         "authz.master": true,
         "authz.authz_service": "agent",
-        "authz.initial_load": {
+        "Authz.initial_load": {
             "roles": [
                 {
                     "id": "root",

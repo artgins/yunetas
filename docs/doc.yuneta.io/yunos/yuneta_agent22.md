@@ -454,7 +454,9 @@ deploy writes the old json over it, and the gate opens again with no error.
 A role that the store of the agent has already is not written again at a
 restart: the seeds create what is missing and never rewrite a record. To
 change the scope of a role, give it a new id, and link the users to the new
-one.
+one. The exception is what the four roles of a leaf grant (7.34.46+): the
+main agent writes it from its binary at each start (see
+[A closed leaf](#yuneta-agent-closed-leaf)).
 
 It links users to the roles of a leaf and nothing more, so it cannot make
 anybody root. It refuses, and changes nothing, when:

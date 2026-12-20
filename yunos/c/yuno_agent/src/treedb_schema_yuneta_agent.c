@@ -3,7 +3,7 @@
     This file holds this comment and the literal, nothing else: replace
     it whole with an export of the schema editor.
 
-    treedb_yuneta_agent  (schema_version 28)
+    treedb_yuneta_agent  (schema_version 29)
 
     {}  dict hook   (N unique children)
     []  list hook   (n not-unique children)
@@ -118,7 +118,7 @@
 static char treedb_schema_yuneta_agent[]= "\
 {                                                                   \n\
     'id': 'treedb_yuneta_agent',                                    \n\
-    'schema_version': '28',                                         \n\
+    'schema_version': '29',                                         \n\
     'topics': [                                                     \n\
         {                                                           \n\
             'id': 'realms',                                         \n\

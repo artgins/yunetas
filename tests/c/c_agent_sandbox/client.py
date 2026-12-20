@@ -92,6 +92,13 @@
 #      busy run used to exit 0 (`no-change`), and a write-attr of either
 #      attribute did nothing until the agent restarted.
 #
+#  14-18. See the comment of each one in main().
+#  19. The grant of a role of a leaf follows the binary: the stored
+#      agent-read is cut down to `help` and a realm is given a range; with
+#      --after-restart (run_test.sh restarts the agent on the same store)
+#      agent-read grants the commands of the binary again, and the range
+#      was kept on disk. Up to 7.34.45 neither one came back.
+#
 #   kill-yuno answers when the yuno left the agent, and its watcher ends
 #   right after: until then a run-yuno is refused ("alive but not
 #   connected"), so a kill waits for both. trace-on-yuno answers once it
@@ -116,6 +123,7 @@ import websockets
 URL = "ws://127.0.0.1:1991"
 YUNO_BINARY = sys.argv[1]
 OTHER_BINARY = sys.argv[2] if len(sys.argv) > 2 else ""  # a yuno whose domain_dir the agent gives
+AFTER_RESTART = sys.argv[1:2] == ["--after-restart"]  # the second pass, see 19
 failures = []
 
 
@@ -184,6 +192,14 @@ async def ask(ws, cmd, kw_cmd, secs=10):
     await ws.send(command(cmd, kw_cmd))
     got = await answers(ws, secs, lambda g: g[-1].get("event") == "EV_MT_COMMAND_ANSWER")
     return got[-1]["kw"] if got and got[-1].get("event") == "EV_MT_COMMAND_ANSWER" else {}
+
+
+async def agent_read_commands(ws):
+    """The commands that the stored role agent-read grants (19)"""
+    r = await ask(ws, "command-agent service=treedb_authzs command=get-node topic_name=roles"
+        " node_id=agent-read", {})
+    data = r.get("data") or {}
+    return (data.get("parameters") or {}).get("command") or []
 
 
 async def connect():
@@ -1073,10 +1089,45 @@ async def main():
             x.get("proto") == "tcp" and x.get("port") == 1991 and x.get("yuno_id") == ""
             and x.get("process") == "yuneta_agent" for x in rows))
 
+    #   19. What a role of a leaf grants follows the binary (7.34.46+). The
+    #       seeds create a role that is missing and never rewrite one that
+    #       is present, so the stored agent-read is cut down here to `help`
+    #       and a range is given to a realm. run_test.sh restarts the agent
+    #       on the same store and runs this peer again (--after-restart).
+    commands = await agent_read_commands(ws)
+    check("19. agent-read, seeded in a new store, has list-listening-ports: %d commands" % len(commands),
+        "list-listening-ports" in commands)
+    r = await ask(ws, "command-agent service=treedb_authzs command=update-node topic_name=roles",
+        {"record": {"id": "agent-read", "parameters": {"command": ["help"]}}})
+    check("update-node of the stored agent-read, its commands cut down to help: %s" % r.get("comment"),
+        r.get("result") == 0)
+    commands = await agent_read_commands(ws)
+    check("the stored agent-read grants only help: %s" % commands, commands == ["help"])
+    r = await ask(ws, "update-realm", {"id": "x.prod.test", "range_ports": [[12300, 12301]]})
+    check("update-realm x.prod.test range_ports=[[12300, 12301]]: %s" % r.get("comment"),
+        r.get("result") == 0)
+
     await ws.close()
 
 
-asyncio.run(main())
+async def after_restart():
+    """19, after the restart of the agent on the same store: agent-read
+    grants the commands of the binary again, and the range of the realm was
+    kept on disk (range_ports persistent: schema_version 29 of the agent)"""
+    ws, ack = await session()
+    check("after the restart: a session of ycommand on 1991", ack.get("result") == 0)
+    commands = await agent_read_commands(ws)
+    check("19. after the restart agent-read grants the commands of the binary again: %d commands" % len(
+        commands), "list-listening-ports" in commands and "help" in commands and len(commands) > 1)
+    r = await ask(ws, "list-realms", {"id": "x.prod.test"})
+    rows = r.get("data") or []
+    check("after the restart list-realms gives the range kept on disk: %s" % [
+        x.get("range_ports") for x in rows],
+        len(rows) == 1 and rows[0].get("range_ports") == [[12300, 12301]])
+    await ws.close()
+
+
+asyncio.run(after_restart() if AFTER_RESTART else main())
 if failures:
     print("%d check(s) failed" % len(failures))
     sys.exit(1)

@@ -1824,6 +1824,25 @@ invents one.** There are two ways to change a schema:
 - **From the C literal.** Change a topic and raise the `topic_version` of
   that topic. When the runtime must use the change (maybe not yet), raise
   the `schema_version` of the treedb too.
+
+  Before a tag, `scripts/check_schema_versions.py` compares each
+  `treedb_schema_*.c` with the last tag (7.34.46+). It exits 1 when a
+  literal changed and its `schema_version` did not go up, because a node
+  that already has a store then keeps the old schema. A new store takes the
+  literal, so a test that starts from an empty store does not show the
+  mistake. In 7.34.45 the agent made `range_ports` of its realms
+  `persistent` with the same `schema_version`, and on the existing nodes
+  the column stayed in memory only. To hold a change back on purpose, name
+  its file with `--allow`. Every node then logs the WARNING *"Schema from C
+  has the schema_version of the dynamic schema in use but another content"*
+  at each start, until the `schema_version` goes up:
+
+  ```bash
+  python3 scripts/check_schema_versions.py                    # against the last tag
+  python3 scripts/check_schema_versions.py --since=7.34.44 --at=7.34.45
+  # FAIL  yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c: the literal changed since 7.34.44 and its schema_version is 28 (28 at 7.34.44): ...
+  python3 scripts/check_schema_versions.py --allow=yunos/c/yuno_agent/src/treedb_schema_yuneta_agent.c
+  ```
 - **Dynamically**, from an editor (gui_agent, ytreedb). The editor raises
   both versions on save, the change reaches the disk, and the yuno works
   with it.

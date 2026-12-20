@@ -169,7 +169,12 @@ PRIVATE char fixed_config[]= "\
  *  `__execute_command__`, for this agent and its `__yuno__` service, and
  *  `agent-deploy-store` and `agent-read-store`, their child roles, give the
  *  permissions of the treedb of this agent that the snaps ask. With the gate
- *  off they grant what they name and change nothing else.
+ *  off they grant what they name and change nothing else. What the four
+ *  grant (`permission`, `permissions`, `parameters`) follows this binary
+ *  (7.34.46+): the seeds never rewrite a role that the store has, so the
+ *  agent writes these fields over the stored ones at each start when they
+ *  differ (refresh_leaf_roles() of c_agent.c). A command added to one of
+ *  them reaches every node with its next agent.
  *
  *  The file must write the key as here, `Authz.initial_load`. A service
  *  name matches a key in any case, so `authz.initial_load` reaches the same
