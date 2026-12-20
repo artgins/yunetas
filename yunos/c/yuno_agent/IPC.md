@@ -868,9 +868,11 @@ In each yuno's config ([`c_yuno.c`](https://github.com/artgins/yunetas/blob/7.34
   outside clients. Anything listed here is reachable via `gobj_find_service`
   on incoming ievents and is what `C_IEVENT_SRV`'s identity-card
   validation accepts as a `dst_service`.
-- **`required_services`**: array of service names this yuno **depends on**.
-  Used by the agent during startup ordering — yunos with unmet
-  requirements wait.
+- **`required_services`**: array of service names this yuno **depends on**
+  (`<service>` or `<service>.<yuno_name>`). At the launch, the agent
+  writes a client connector for each one, with the url of that public
+  service ([REALMS.md §7.7](#realms-ports-two-realms-one-node)). It does not
+  order the start of the yunos: `start_priority` does that.
 
 A service not in `public_services` is invisible to remote callers, even
 if it exists locally. This is the simplest enforcement against accidental

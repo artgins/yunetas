@@ -314,6 +314,134 @@ ycommand -c 'create-yuno id=broker_a realm_id=<realm A> yuno_role=mqtt_broker yu
 ycommand -c 'create-yuno id=broker_b realm_id=<realm B> yuno_role=mqtt_broker yuno_name=tenant_b'
 ```
 
+(realms-ports-two-realms-one-node)=
+### 7.7 Ports, and two realms on one node
+
+Two realms can run on one node when their yunos have no `id`, no
+`<role>.<name>` and no port in common. The agent refuses an `id` of another
+yuno (§7.6). Two yunos with the same role and name share their configuration
+rows (§7.6), and nothing says it. Nothing checks the ports: a yuno whose port
+is in use does not listen, and tries again. So a tool that plans the yunos of
+a node checks all three.
+
+**The `id` of a yuno is not its port.** An `id` that is the main port of the
+yuno (an `auth_bff` with the id `1804`) is a convention of the projects. The
+agent does not read a port from it. The agent asks one thing of an `id`: that
+it is unique on the node. Without an `id`, `create-yuno` gives the next
+number of the topic (`1`, `2`, ...).
+
+**The ports that the SDK uses on every node:**
+
+| Port | Who | Use |
+|---|---|---|
+| `1991/tcp` on `127.0.0.1` | `yuneta_agent` | the local control plane (`ycommand` with no `-u`) |
+| `1993/tcp` on `0.0.0.0` | `yuneta_agent` | the secure control plane (TLS and OAuth2) |
+| `1992/udp` on `127.0.0.1` | `logcenter` | the logs of every yuno (the `to_udp` log handler) |
+| `11100` to `11199/tcp` | the agent | the ports that the agent gives to public services (below): its attribute `range_ports` |
+
+`yuneta_agent22` listens on no port. Both agents connect out to a control
+center: the main agent to port 1988, agent22 to port 1989.
+
+**The agent gives the ports of the public services.** A binary declares its
+public services, and how a client connects to each one (`public_services` and
+`service_descriptor` in its `main.c`, shown by `--print-role`). For each one,
+`create-yuno` makes a row of the topic `public_services`. The port of a new
+row is the next port of `range_ports` after the highest port of the topic.
+The `ip` is `127.0.0.1`, or the `bind_ip` of the realm when the yuno is
+created with `global=1`. The url is `<schema>://<ip>:<port>`. A new release
+of the yuno keeps the port of its row:
+
+```bash
+ycommand -c 'list-public-services'
+# id  service      realm_id               yuno_role    yuno_name  ip         port   url
+# 1   emailsender  utilities.example.com  emailsender  main       127.0.0.1  11100  ws://127.0.0.1:11100
+```
+
+The yuno that offers the service reads its url from variables. At the
+launch, the agent writes into the `global` of the yuno one entry for each of
+its public services, `<service>.__json_config_variables__`, with `__url__`,
+`__port__`, `__ip__`, `__realm_id__`, `__yuno_role__`, `__yuno_name__` and
+`__yuno_service__`. So `emailsender` listens on its port, and no port is
+written in its configuration:
+
+```json
+{"name": "emailsender", "gclass": "C_TCP_S", "kw": {"url": "(^^__url__^^)"}}
+```
+
+**A client names the service, not its port.** A yuno lists the services it
+uses in `required_services`: in its binary, or in its configuration as
+`yuno.required_services`. A name is `<service>`, or `<service>.<yuno_name>`
+when more than one yuno offers that service. At the launch, the agent writes
+one more configuration file for the client: the `connector` of each service
+that it requires, with the same variables replaced. So the client connects to
+the url of the service:
+
+```json
+{
+    "__version__": "4",
+    "yuno": {"required_services": ["__top_side__.2046"]}
+}
+```
+
+The search for a required service is not limited to the realm of the client.
+It takes the first public service of the node with that name, or with that
+name and that `yuno_name`. With two realms on one node, give the `yuno_name`
+too. A service that is not found is an ERROR (*"required service NOT
+FOUND"*), and the yuno starts without its connector.
+
+To give a public service a port by hand, change its row. Give the port and
+the url together: the url is computed again only by the next `create-yuno` of
+the yuno, from the port of the row. Keep the port inside `range_ports`. The
+next new row takes the port after the highest port of the topic, and when
+that port is not in the range, the allocation fails with an ERROR
+(*"integer not in list"*) and the new row gets port 0:
+
+```bash
+ycommand -c 'update-public-service id=1 port=11150 url=ws://127.0.0.1:11150'
+```
+
+**Variables in a configuration.** A string of a configuration can hold a
+variable, `(^^name^^)`. Three rules decide whether it is replaced:
+
+1. Where the variable is defined. A `__json_config_variables__` at the top
+   level of a json text is replaced in that text alone, when the text is
+   loaded, before the texts are merged. A
+   `<service>.__json_config_variables__` in `global` is replaced after the
+   merge, when that service is created, in the whole tree of the service.
+   The variables of `gobj_global_variables()` go with it (`__yuno_id__`,
+   `__realm_name__`, `__bind_ip__`, `__hostname__`, and the others that the
+   command `global-variables` of a yuno shows).
+2. The value must be a string. A variable whose value is a number is not
+   replaced: `{"port": 5000}` leaves `(^^port^^)` in the text. Write
+   `{"port": "5000"}`.
+3. A variable with no value stays as it is, and nothing is logged. A url that
+   still holds a `(^^...^^)` does not open.
+
+The texts of a yuno are merged in this order, and a later one wins: the
+`fixed_config` and the `variable_config` of its `main.c`, then the files
+that the agent writes at the launch:
+
+1. `global`, `environment` and `yuno`: the variables of the public services
+   of the yuno, and the `node_variables` of the agent (an attribute of the
+   agent's json, the same for every yuno of the node),
+2. the link of the yuno to its agent,
+3. the configuration of the yuno: ONE row, `<role>.<name>` at its
+   `name_version` (no configuration of a realm is added to it),
+4. the connectors of its `required_services`.
+
+So a value for every yuno of a realm goes into the configuration of each
+yuno, or into the public services. The agents use rule 1 for their link to
+the control center: a node gives its agent another control center with this
+in the agent's json file:
+
+```json
+"global": {
+    "controlcenter.__json_config_variables__": {
+        "__output_url__": "yunetacontrol.com:1988"
+    }
+}
+```
+
 ---
 
 ## 8. `bind_ip` — the realm's listen address
@@ -323,9 +451,10 @@ The one truly per-realm operational knob. Default `127.0.0.1`
 to the public IP or the internal IP where the realm must listen.
 
 `bind_ip` is the IP **for the yunos in this realm to bind their
-listening sockets to**, not a routing rule. Each yuno reads it from its
-realm record at start and uses it where its config refers to `bind_ip`
-(typically by templating a `tcp://${bind_ip}:${port}` URL).
+listening sockets to**, not a routing rule. The agent writes it into the
+`yuno` section of the yuno at the launch, and a configuration reads it with
+the variable `__bind_ip__` (§7.7): `"url": "tcp://(^^__bind_ip__^^):5000"`.
+It is also the `ip` of a public service of a yuno created with `global=1`.
 
 Set at create time, mutable via `update-realm`:
 
