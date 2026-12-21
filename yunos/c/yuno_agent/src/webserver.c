@@ -821,3 +821,28 @@ PUBLIC int write_file_atomically(
     }
     return 0;
 }
+
+/***************************************************************************
+ *  The name of a directory of a SPA
+ ***************************************************************************/
+PUBLIC BOOL gui_fqdn_ok(const char *fqdn, char *why, size_t why_size)
+{
+    size_t len = fqdn? strlen(fqdn) : 0;
+    if(len == 0 || len > 200) {
+        // 200: the names made from it (.upload-<fqdn>.tar.gz, .<fqdn>.prev-<time>) fit in NAME_MAX
+        snprintf(why, why_size, "%s", "a fqdn of 1 to 200 bytes");
+        return FALSE;
+    }
+    if(fqdn[0] == '.' || fqdn[0] == '-' || fqdn[len-1] == '.' || strstr(fqdn, "..")) {
+        snprintf(why, why_size, "'%.*s': a dot or a dash first, a dot last, or '..'",
+            utf8_prefix_len(fqdn, 80), fqdn);
+        return FALSE;
+    }
+    for(const char *p = fqdn; *p; p++) {
+        if(!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '.' || *p == '-')) {
+            snprintf(why, why_size, "'%.*s': a fqdn of [a-z0-9.-] only", utf8_prefix_len(fqdn, 80), fqdn);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}

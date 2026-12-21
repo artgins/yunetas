@@ -131,6 +131,14 @@ PUBLIC int write_file_atomically(
     size_t why_size
 );
 
+/*
+ *  Is `fqdn` the name of a directory of a SPA (/yuneta/gui/<fqdn>): a host
+ *  name of [a-z0-9.-], 200 bytes at most (so the names made from it fit
+ *  in NAME_MAX), no dot or dash first, no dot last, no '..'?
+ *  FALSE with the reason in `why`.
+ */
+PUBLIC BOOL gui_fqdn_ok(const char *fqdn, char *why, size_t why_size);
+
 #ifdef __cplusplus
 }
 #endif

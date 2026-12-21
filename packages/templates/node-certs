@@ -1,0 +1,476 @@
+#!/bin/sh
+#
+#   node-certs -- the root half of the certificate commands of the agent:
+#   issue-cert, renew-certs, delete-cert, list-certbot-certs,
+#   set-certbot-account, set-certbot-credentials (NODE_SEALING.md 5.6, D)
+#
+#   certbot runs as root and writes /etc/letsencrypt. The agent runs as the
+#   user of the agents (yuneta) and never runs certbot: it writes the data
+#   of a request, and this program, root's, in the package, checks every
+#   value again and does the work. /usr/libexec/yuneta/node-certs.
+#
+#   The data, and who writes what:
+#
+#     /yuneta/agent/node-certs/request
+#                 written by the agent: one `key=value` a line, the keys
+#                 action (issue, renew, delete), cert_name, domains (blank
+#                 separated), challenge (dns, webroot), webroot, staging
+#                 (0/1), dry_run (0/1). This program only READS it, in
+#                 `start`: it refuses a link or what is not a regular file,
+#                 checks each value, and copies the values it took to
+#                 /var/lib/yuneta/node-certs/request.
+#     /var/lib/yuneta/node-certs/   (root:root, 0755)
+#         request       the checked values (0644)
+#         result        the end of the last job, one line (0644)
+#     /etc/yuneta/node-certs.conf   (root:root, 0644)
+#         email=<the account of certbot>
+#         dns_plugin=<the plugin of the dns challenge, dns-ovh>
+#     /etc/yuneta/certbot/<plugin>.ini   (root:root, 0600)
+#         the credentials of the dns plugin. Written from stdin by
+#         set-credentials, never shown. No path of credentials is a
+#         parameter: root does not read a file that the operator chose.
+#
+#   Usage (as root, `sudo -n` from the agent):
+#
+#       node-certs start        check the request and run it in the transient
+#                               unit yuneta-node-certs-<UTC time>. Prints
+#                               "started <unit>", or "refused: <reason>"
+#                               and exits 2
+#       node-certs run          the body of the unit
+#       node-certs journal [n]  the end of the journal of the units
+#       node-certs list         one line a lineage of certbot: name, TAB,
+#                               authenticator, TAB, its cert.pem in base64
+#       node-certs status       the account, the plugin, whether the
+#                               credentials are there, certbot and its version
+#       node-certs set-email <email>
+#       node-certs set-credentials <plugin>     the credentials on stdin.
+#                               The lineages that read the credentials of
+#                               that plugin from another file are pointed
+#                               here, and an identical copy in the store
+#                               goes (it was a file of yuneta).
+#
+#   After an issue (not a dry run), the name goes into
+#   /yuneta/store/certs/certs.list when that file is there, and the certbot
+#   hook of the package runs: the copy to the store, the reload of nginx and
+#   of the yunos. After a delete, the copies of the store and the name in
+#   certs.list go too, as the user of the agents.
+#
+#           Copyright (c) 2026, ArtGins.
+#           All Rights Reserved.
+#
+set -u
+set -f      # no pathname expansion: a domain is *.example.com, not a file
+
+PROGRAM="/usr/libexec/yuneta/node-certs"
+REQUEST="/yuneta/agent/node-certs/request"
+STATE_DIR="/var/lib/yuneta/node-certs"
+CONF="/etc/yuneta/node-certs.conf"
+CRED_DIR="/etc/yuneta/certbot"
+LIVE="/etc/letsencrypt/live"
+RENEWAL="/etc/letsencrypt/renewal"
+HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
+STORE="/yuneta/store/certs"
+UNIT_PREFIX="yuneta-node-certs-"
+PLUGINS="dns-ovh dns-cloudflare dns-route53 dns-digitalocean dns-google dns-rfc2136"
+MAX_CRED_BYTES=16384
+TAG="node-certs"
+
+OWNER="$(stat -c %U /yuneta/agent 2>/dev/null || true)"
+if [ -z "$OWNER" ] || [ "$OWNER" = "root" ] || [ "$OWNER" = "UNKNOWN" ]; then
+    OWNER="yuneta"
+fi
+
+say() {
+    echo "${TAG}: $*" >&2
+}
+
+refuse() {
+    echo "refused: $*"
+    exit 2
+}
+
+as_owner() {
+    setsid -w setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups --reset-env -- "$@"
+}
+
+find_certbot() {
+    for c in /usr/bin/certbot /snap/bin/certbot /usr/local/bin/certbot; do
+        if [ -x "$c" ]; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+conf_get() {    # key
+    if [ -f "$CONF" ]; then
+        sed -n "s/^$1=//p" "$CONF" | tail -n 1
+    fi
+}
+
+conf_set() {    # key value
+    mkdir -p "$(dirname "$CONF")"
+    tmp="$(mktemp "${CONF}.XXXXXX")" || return 1
+    if [ -f "$CONF" ]; then
+        grep -v "^$1=" "$CONF" > "$tmp" || true
+    fi
+    printf '%s=%s\n' "$1" "$2" >> "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$CONF"
+}
+
+#
+#   The checks of a value
+#
+valid_name() {      # a cert name: [A-Za-z0-9._-], no dot first, no '..'
+    case "$1" in
+        ''|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+    return 0
+}
+
+valid_domain() {    # a domain or *.domain, [a-z0-9.-] and one '*.' first
+    d="$1"
+    case "$d" in
+        '*.'*) d="${d#\*.}" ;;
+    esac
+    case "$d" in
+        ''|.*|*.|*..*|*[!A-Za-z0-9.-]*) return 1 ;;
+    esac
+    case "$d" in
+        *.*) return 0 ;;
+    esac
+    return 1
+}
+
+valid_email() {
+    case "$1" in
+        *[!A-Za-z0-9._%+@-]*|*@*@*|@*|*@) return 1 ;;
+        *@*.*) return 0 ;;
+    esac
+    return 1
+}
+
+valid_plugin() {
+    for p in $PLUGINS; do
+        if [ "$p" = "$1" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+prepare_state_dir() {
+    mkdir -p "$STATE_DIR"
+    chown root:root "$STATE_DIR"
+    chmod 0755 "$STATE_DIR"
+}
+
+write_state_file() {    # name content
+    tmp="$(mktemp "${STATE_DIR}/.${1}.XXXXXX")" || return 1
+    printf '%s\n' "$2" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "${STATE_DIR}/$1"
+}
+
+result() {
+    say "result: $1"
+    write_state_file result "$1" || say "cannot write ${STATE_DIR}/result"
+}
+
+has_lineage() {     # name
+    [ -f "${RENEWAL}/$1.conf" ]
+}
+
+#
+#   start: check the request, copy it, start the unit
+#
+do_start() {
+    if [ -L "$REQUEST" ] || [ ! -f "$REQUEST" ]; then
+        refuse "no request (or not a regular file): $REQUEST"
+    fi
+    if systemctl list-units "${UNIT_PREFIX}*" --state=active,activating --no-legend --plain 2>/dev/null | grep -q .; then
+        refuse "another job of certificates runs (certs-job-status)"
+    fi
+    certbot="$(find_certbot)" || refuse "certbot is not installed"
+
+    action="$(sed -n 's/^action=//p' "$REQUEST" | head -n 1)"
+    name="$(sed -n 's/^cert_name=//p' "$REQUEST" | head -n 1)"
+    domains="$(sed -n 's/^domains=//p' "$REQUEST" | head -n 1)"
+    challenge="$(sed -n 's/^challenge=//p' "$REQUEST" | head -n 1)"
+    webroot="$(sed -n 's/^webroot=//p' "$REQUEST" | head -n 1)"
+    staging="$(sed -n 's/^staging=//p' "$REQUEST" | head -n 1)"
+    dry_run="$(sed -n 's/^dry_run=//p' "$REQUEST" | head -n 1)"
+    [ "$staging" = "1" ] || staging=0
+    [ "$dry_run" = "1" ] || dry_run=0
+
+    case "$action" in
+        issue)
+            valid_name "$name" || refuse "a cert_name of [A-Za-z0-9._-]"
+            [ -n "$domains" ] || refuse "what domains?"
+            n=0
+            for d in $domains; do
+                valid_domain "$d" || refuse "not a domain: $(printf '%.80s' "$d")"
+                n=$((n + 1))
+            done
+            [ "$n" -le 100 ] || refuse "100 domains at most"
+            email="$(conf_get email)"
+            [ -n "$email" ] || refuse "no account: set-certbot-account email=<email>"
+            case "$challenge" in
+                dns)
+                    plugin="$(conf_get dns_plugin)"
+                    [ -n "$plugin" ] || refuse "no dns plugin: set-certbot-credentials plugin=<plugin>"
+                    [ -f "${CRED_DIR}/${plugin}.ini" ] || refuse "no credentials of ${plugin}: set-certbot-credentials"
+                    webroot=""
+                    ;;
+                webroot)
+                    case "$webroot" in
+                        /yuneta/gui/*) ;;
+                        *) refuse "a webroot under /yuneta/gui/" ;;
+                    esac
+                    case "$webroot" in
+                        *..*|*[!A-Za-z0-9._/-]*) refuse "a webroot of [A-Za-z0-9._/-], no '..'" ;;
+                    esac
+                    [ -d "$webroot" ] || refuse "the webroot is not a directory: $webroot"
+                    ;;
+                *)
+                    refuse "a challenge dns or webroot"
+                    ;;
+            esac
+            ;;
+        renew)
+            if [ -n "$name" ]; then
+                valid_name "$name" || refuse "a cert_name of [A-Za-z0-9._-]"
+                has_lineage "$name" || refuse "certbot has no certificate $name"
+            fi
+            domains=""
+            challenge=""
+            webroot=""
+            ;;
+        delete)
+            valid_name "$name" || refuse "a cert_name of [A-Za-z0-9._-]"
+            has_lineage "$name" || refuse "certbot has no certificate $name"
+            domains=""
+            challenge=""
+            webroot=""
+            ;;
+        *)
+            refuse "an action issue, renew or delete"
+            ;;
+    esac
+
+    prepare_state_dir
+    rm -f "${STATE_DIR}/result"
+    write_state_file request "action=${action}
+cert_name=${name}
+domains=${domains}
+challenge=${challenge}
+webroot=${webroot}
+staging=${staging}
+dry_run=${dry_run}" || refuse "cannot write ${STATE_DIR}/request"
+
+    unit="${UNIT_PREFIX}$(date -u +%Y%m%d%H%M%S)"
+    if ! out="$(systemd-run --unit="$unit" \
+            --description="certificates of the node: ${action}" \
+            "$PROGRAM" run 2>&1)"; then
+        refuse "systemd-run of the unit $unit FAILED: $(printf '%s' "$out" | tail -n 1)"
+    fi
+    result "running ${action} ${name} (${unit})"
+    echo "started $unit"
+    exit 0
+}
+
+#
+#   run: the body of the unit, from the checked values only
+#
+do_run() {
+    req="${STATE_DIR}/request"
+    action="$(sed -n 's/^action=//p' "$req")"
+    name="$(sed -n 's/^cert_name=//p' "$req")"
+    domains="$(sed -n 's/^domains=//p' "$req")"
+    challenge="$(sed -n 's/^challenge=//p' "$req")"
+    webroot="$(sed -n 's/^webroot=//p' "$req")"
+    staging="$(sed -n 's/^staging=//p' "$req")"
+    dry_run="$(sed -n 's/^dry_run=//p' "$req")"
+    certbot="$(find_certbot)" || { result "failed ${action} ${name}: no certbot"; exit 1; }
+
+    set --
+    if [ "$staging" = "1" ]; then
+        set -- "$@" --staging
+    fi
+    if [ "$dry_run" = "1" ]; then
+        set -- "$@" --dry-run
+    fi
+
+    rc=0
+    case "$action" in
+        issue)
+            email="$(conf_get email)"
+            set -- "$@" certonly --non-interactive --agree-tos --email "$email" --cert-name "$name"
+            if [ "$challenge" = "dns" ]; then
+                plugin="$(conf_get dns_plugin)"
+                set -- "$@" "--authenticator" "$plugin" "--${plugin}-credentials" "${CRED_DIR}/${plugin}.ini"
+            else
+                set -- "$@" --webroot -w "$webroot"
+            fi
+            for d in $domains; do
+                set -- "$@" -d "$d"
+            done
+            "$certbot" "$@" || rc=$?
+            if [ "$rc" -eq 0 ] && [ "$dry_run" != "1" ]; then
+                if [ -f "${STORE}/certs.list" ] && ! grep -qwF -- "$name" "${STORE}/certs.list"; then
+                    as_owner sh -c 'printf "%s\n" "$1" >> "$2"' sh "$name" "${STORE}/certs.list" \
+                        || say "cannot add $name to ${STORE}/certs.list"
+                fi
+                if [ -x "$HOOK" ]; then
+                    "$HOOK" || say "the hook $HOOK failed"
+                fi
+            fi
+            ;;
+        renew)
+            set -- "$@" renew --non-interactive
+            if [ -n "$name" ]; then
+                set -- "$@" --cert-name "$name"
+            fi
+            "$certbot" "$@" || rc=$?
+            ;;
+        delete)
+            "$certbot" delete --non-interactive --cert-name "$name" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                as_owner rm -f "${STORE}/${name}.crt" "${STORE}/${name}.chain" "${STORE}/private/${name}.key" \
+                    || say "cannot remove the copies of $name in ${STORE}"
+                if [ -f "${STORE}/certs.list" ]; then
+                    as_owner sh -c 'tmp="$2.tmp.$$" && grep -vwF -- "$1" "$2" > "$tmp"; mv -f "$tmp" "$2"' \
+                        sh "$name" "${STORE}/certs.list" || say "cannot remove $name from certs.list"
+                fi
+            fi
+            ;;
+    esac
+
+    #
+    #   What certbot said of each certificate is only in its log, root's: to
+    #   the journal of the unit, which certs-job-status shows
+    #
+    if [ -f /var/log/letsencrypt/letsencrypt.log ]; then
+        grep -hE '\((success|failure)\)|[Ee]rror|Congratulations|Successfully' \
+            /var/log/letsencrypt/letsencrypt.log 2>/dev/null | tail -n 60 | sed 's/^/certbot: /' >&2
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        result "ok ${action} ${name} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    else
+        result "failed ${action} ${name}: certbot exit ${rc} $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
+    exit "$rc"
+}
+
+do_list() {
+    [ -d "$RENEWAL" ] || exit 0
+    for conf in "$RENEWAL"/*.conf; do
+        [ -f "$conf" ] || continue
+        name="$(basename "$conf" .conf)"
+        valid_name "$name" || continue
+        auth="$(sed -n 's/^authenticator *= *//p' "$conf" | head -n 1)"
+        cert="${LIVE}/${name}/cert.pem"
+        b64=""
+        if [ -f "$cert" ]; then
+            b64="$(base64 -w 0 "$cert" 2>/dev/null || true)"
+        fi
+        printf '%s\t%s\t%s\n' "$name" "$auth" "$b64"
+    done
+}
+
+do_status() {
+    certbot="$(find_certbot || true)"
+    version=""
+    if [ -n "$certbot" ]; then
+        version="$("$certbot" --version 2>&1 | head -n 1)"
+    fi
+    plugin="$(conf_get dns_plugin)"
+    cred="no"
+    if [ -n "$plugin" ] && [ -f "${CRED_DIR}/${plugin}.ini" ]; then
+        cred="yes"
+    fi
+    printf 'email=%s\ndns_plugin=%s\ncredentials=%s\ncertbot=%s\nversion=%s\n' \
+        "$(conf_get email)" "$plugin" "$cred" "$certbot" "$version"
+}
+
+case "${1:-}" in
+    start)
+        do_start
+        ;;
+    run)
+        do_run
+        ;;
+    journal)
+        n="${2:-40}"
+        case "$n" in
+            ''|*[!0-9]*) n=40 ;;
+        esac
+        [ "$n" -ge 1 ] && [ "$n" -le 1000 ] || n=40
+        journalctl -u "${UNIT_PREFIX}*" -n "$n" --no-pager -o short-iso 2>&1
+        ;;
+    list)
+        do_list
+        ;;
+    status)
+        do_status
+        ;;
+    set-email)
+        valid_email "${2:-}" || refuse "not an email"
+        conf_set email "$2" || refuse "cannot write $CONF"
+        echo "ok"
+        ;;
+    set-credentials)
+        plugin="${2:-}"
+        valid_plugin "$plugin" || refuse "a plugin of: $PLUGINS"
+        mkdir -p "$CRED_DIR"
+        chown root:root "$CRED_DIR"
+        chmod 0700 "$CRED_DIR"
+        tmp="$(mktemp "${CRED_DIR}/.${plugin}.XXXXXX")" || refuse "cannot write in $CRED_DIR"
+        chmod 0600 "$tmp"
+        head -c "$((MAX_CRED_BYTES + 1))" > "$tmp"
+        size="$(stat -c %s "$tmp")"
+        if [ "$size" -eq 0 ] || [ "$size" -gt "$MAX_CRED_BYTES" ]; then
+            rm -f "$tmp"
+            refuse "credentials of 1 to $MAX_CRED_BYTES bytes"
+        fi
+        mv -f "$tmp" "${CRED_DIR}/${plugin}.ini"
+        conf_set dns_plugin "$plugin" || refuse "cannot write $CONF"
+        #
+        #   The lineages that read the credentials of this plugin from
+        #   another file read them from here (a copy of each conf is kept,
+        #   <name>.conf.bak-<time>, which certbot does not read)
+        #
+        key="$(printf '%s' "$plugin" | tr '-' '_')_credentials"
+        stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+        if [ -d "$RENEWAL" ]; then
+            for conf in "$RENEWAL"/*.conf; do
+                [ -f "$conf" ] || continue
+                old="$(sed -n "s/^${key} *= *//p" "$conf" | head -n 1)"
+                if [ -n "$old" ] && [ "$old" != "${CRED_DIR}/${plugin}.ini" ]; then
+                    cp -p "$conf" "${conf}.bak-${stamp}"
+                    sed -i "s#^${key} *= *.*#${key} = ${CRED_DIR}/${plugin}.ini#" "$conf"
+                    echo "repointed: $(basename "$conf" .conf) (was $old)"
+                fi
+            done
+        fi
+        #
+        #   A copy of the same credentials in the store of yuneta goes: any
+        #   process of yuneta read it
+        #
+        for f in "$STORE"/*.ini; do
+            if [ -f "$f" ] && [ ! -L "$f" ] && cmp -s "$f" "${CRED_DIR}/${plugin}.ini"; then
+                as_owner rm -f "$f" && echo "removed the copy in the store: $(basename "$f")"
+            fi
+        done
+        echo "ok"
+        ;;
+    *)
+        echo "Usage: $0 {start|run|journal [n]|list|status|set-email <email>|set-credentials <plugin>}" >&2
+        exit 2
+        ;;
+esac
+
+exit 0

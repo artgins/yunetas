@@ -306,6 +306,26 @@ PRIVATE void test_write_helpers(void)
     }
     ok_or_fail(ok, "6 the names of the files that the agent writes: nginx.conf and conf.d/<[A-Za-z0-9._-]>.conf");
 
+    char long_fqdn[256];
+    memset(long_fqdn, 'a', 201);
+    long_fqdn[201] = 0;
+    const char *fqdns_ok[] = {"app.example.com", "a-b.example.io", "x", 0};
+    const char *fqdns_bad[] = {"", "../etc", ".hidden", "-a.com", "a.com.", "A.com", "a/b", "a b", "a..b", long_fqdn, 0};
+    ok = TRUE;
+    for(int i = 0; fqdns_ok[i]; i++) {
+        if(!gui_fqdn_ok(fqdns_ok[i], why, sizeof(why))) {
+            printf("     refused: %s (%s)\n", fqdns_ok[i], why);
+            ok = FALSE;
+        }
+    }
+    for(int i = 0; fqdns_bad[i]; i++) {
+        if(gui_fqdn_ok(fqdns_bad[i], why, sizeof(why))) {
+            printf("     taken: %.40s\n", fqdns_bad[i]);
+            ok = FALSE;
+        }
+    }
+    ok_or_fail(ok, "6 the fqdn of a SPA: [a-z0-9.-], 200 bytes at most, no dot or dash first, no dot last, no '..'");
+
     char bf[NAME_MAX + 1];
     webserver_backup_name("conf.d/app.conf", "20261221T101500.123Z", bf, sizeof(bf));
     ok_or_fail(strcmp(bf, "conf.d+app.conf@20261221T101500.123Z") == 0, "7 the name of a backup");

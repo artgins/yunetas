@@ -519,6 +519,7 @@ PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgo
 PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *build_certs_inventory(hgobj gobj, json_int_t warn_days, json_t *jn_unread);
 PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_test_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -529,6 +530,18 @@ PRIVATE json_t *cmd_delete_webserver_conf(hgobj gobj, const char *cmd, json_t *k
 PRIVATE json_t *cmd_restore_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_confirm_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_webserver_backups(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_certbot_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_certbot_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_issue_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_renew_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_certs_job_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_set_certbot_account(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_set_certbot_credentials(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_rollback_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int webserver_revert_pending(hgobj gobj, const char *why);
 
 PRIVATE int cert_sync_tick(hgobj gobj);
@@ -637,6 +650,69 @@ SDATAPM (DTP_STRING,    "name",         0,              0,          "nginx.conf 
 SDATAPM (DTP_STRING,    "backup",       0,              0,          "The backup to put back (list-webserver-backups)"),
 SDATAPM (DTP_STRING,    "sha256",       0,              0,          "The sha256 of the file as it is now, empty when it is not there"),
 SDATAPM (DTP_INTEGER,   "confirm_within",0,             "0",        "Seconds to confirm the change (confirm-webserver-conf), or it is put back. 0: no confirmation"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_issue_cert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "cert_name",    0,              0,          "The name of the certificate in certbot and in the store"),
+SDATAPM (DTP_STRING,    "domains",      0,              0,          "Its domains, separated by blanks or commas (*.example.com for a wildcard, dns only)"),
+SDATAPM (DTP_STRING,    "challenge",    0,              "dns",      "dns (the plugin of set-certbot-credentials) or webroot"),
+SDATAPM (DTP_STRING,    "webroot",      0,              0,          "With challenge=webroot: the root of the vhost, under /yuneta/gui/"),
+SDATAPM (DTP_BOOLEAN,   "staging",      0,              0,          "The staging server of Let's Encrypt (a certificate no browser trusts)"),
+SDATAPM (DTP_BOOLEAN,   "dry_run",      0,              0,          "A test: nothing is saved"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_renew_certs[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "cert_name",    0,              0,          "One certificate, or empty for all that are due"),
+SDATAPM (DTP_BOOLEAN,   "dry_run",      0,              0,          "A test of every renewal: nothing is saved"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_cert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "The name of the certificate (info-certs, store node)"),
+SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Delete it although something uses it (used_by of info-certs)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_install_cert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "The name in the store: <name>.crt, private/<name>.key, <name>.chain"),
+SDATAPM (DTP_STRING,    "crt64",        0,              0,          "The certificate (PEM, the fullchain) in base64"),
+SDATAPM (DTP_STRING,    "key64",        SDF_SECRET,     0,          "Its private key (PEM) in base64"),
+SDATAPM (DTP_STRING,    "chain64",      0,              0,          "Its chain (PEM) in base64, optional"),
+SDATAPM (DTP_BOOLEAN,   "replace",      0,              0,          "Replace a certificate of that name"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_certs_job_status[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "lines",        0,              "40",       "Lines of the journal of the jobs (1-1000)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_set_certbot_account[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "email",        0,              0,          "The email of the account of certbot"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_set_certbot_credentials[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "plugin",       0,              0,          "The dns plugin of certbot: dns-ovh, dns-cloudflare, dns-route53, dns-digitalocean, dns-google, dns-rfc2136"),
+SDATAPM (DTP_STRING,    "content64",    SDF_SECRET,     0,          "Its credentials file (the .ini of the plugin) in base64"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_upload_gui[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "fqdn",         0,              0,          "The vhost: the bundle goes to <gui_dir>/<fqdn>"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "The sha256 of the whole tar.gz"),
+SDATAPM (DTP_INTEGER,   "size",         0,              0,          "The size of the whole tar.gz"),
+SDATAPM (DTP_INTEGER,   "offset",       0,              "0",        "Where this part goes: 0 for the first, the size sent so far for the next"),
+SDATAPM (DTP_STRING,    "content64",    0,              0,          "This part of the tar.gz, in base64 (the whole file for a single part)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_gui_fqdn[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "fqdn",         0,              0,          "The vhost (<gui_dir>/<fqdn>)"),
 SDATA_END()
 };
 
@@ -1172,6 +1248,15 @@ SDATACM2 (DTP_SCHEMA,   "restart-agent22",  SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nCertificates\n------------"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-now",    SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_now,"Run cert auto-sync immediately (copy letsencrypt + reload every yuno)"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-status", SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_status,"Show cert auto-sync state (last check, last action, failures)"),
+SDATACM2 (DTP_SCHEMA,   "list-certbot-certs",SDF_AUTHZ_X,       0,                  0,              cmd_list_certbot_certs,"The certificates of certbot on this node (read by /usr/libexec/yuneta/node-certs): name, challenge, dates, and whether the store has the same copy"),
+SDATACM2 (DTP_SCHEMA,   "certbot-status",   SDF_AUTHZ_X,        0,                  0,              cmd_certbot_status,"certbot on this node: its version, the account, the dns plugin, whether its credentials are there"),
+SDATACM2 (DTP_SCHEMA,   "issue-cert",       SDF_AUTHZ_X,        0,                  pm_issue_cert,  cmd_issue_cert, "A new certificate of Let's Encrypt, by certbot as root in a transient unit (node-certs); then copied to the store. The answer comes at once: certs-job-status says how it went"),
+SDATACM2 (DTP_SCHEMA,   "renew-certs",      SDF_AUTHZ_X,        0,                  pm_renew_certs, cmd_renew_certs,"certbot renew (one or all), as root in a transient unit. dry_run=1 tests every renewal. certs-job-status says how it went"),
+SDATACM2 (DTP_SCHEMA,   "delete-cert",      SDF_AUTHZ_X,        0,                  pm_delete_cert, cmd_delete_cert,"Delete a certificate of the store, and its lineage of certbot when it has one. Refused while something uses it (used_by), unless force=1"),
+SDATACM2 (DTP_SCHEMA,   "install-cert",     SDF_AUTHZ_X,        0,                  pm_install_cert,cmd_install_cert,"Put in the store a certificate of another CA (not of certbot) with its key, checked to be its pair, and reload what uses the store"),
+SDATACM2 (DTP_SCHEMA,   "certs-job-status", SDF_AUTHZ_X,        0,                  pm_certs_job_status,cmd_certs_job_status,"How the last job of issue-cert, renew-certs or delete-cert went: its result and the journal of its unit"),
+SDATACM2 (DTP_SCHEMA,   "set-certbot-account",SDF_AUTHZ_X,      0,                  pm_set_certbot_account,cmd_set_certbot_account,"The email of the account of certbot for issue-cert"),
+SDATACM2 (DTP_SCHEMA,   "set-certbot-credentials",SDF_AUTHZ_X,  0,                  pm_set_certbot_credentials,cmd_set_certbot_credentials,"The credentials of the dns plugin, kept by root (/etc/yuneta/certbot/<plugin>.ini, 0600). The lineages that read them from another file are pointed there, and an identical copy in the store goes"),
 SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,                  pm_info_certs,  cmd_info_certs, "The certificates of the node (cert_sync_store_dir and agent_certs_dir): dates, status, key, chain, and the yunos whose configuration names them"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
@@ -1185,6 +1270,10 @@ SDATACM2 (DTP_SCHEMA,   "delete-webserver-conf",SDF_AUTHZ_X,    0,              
 SDATACM2 (DTP_SCHEMA,   "restore-webserver-conf",SDF_AUTHZ_X,   0,                  pm_restore_webserver_conf,cmd_restore_webserver_conf,"Put back a backup of a configuration file of the web server: tested in a copy, the current one kept, then reloaded"),
 SDATACM2 (DTP_SCHEMA,   "confirm-webserver-conf",SDF_AUTHZ_X,   0,                  0,              cmd_confirm_webserver_conf,"Confirm the change of the web server that waits for it (confirm_within): it stays"),
 SDATACM2 (DTP_SCHEMA,   "list-webserver-backups",SDF_AUTHZ_X,   0,                  pm_webserver_conf_name,cmd_list_webserver_backups,"The backups of the configuration files of the web server (conf-backups/), newest first, of one file (name) or of all"),
+
+SDATACM2 (DTP_SCHEMA,   "list-guis",        SDF_AUTHZ_X,        0,                  0,              cmd_list_guis,  "The SPAs of the node (<gui_dir>/<fqdn>): their mtime, their previous versions, an upload in progress"),
+SDATACM2 (DTP_SCHEMA,   "upload-gui",       SDF_AUTHZ_X,        0,                  pm_upload_gui,  cmd_upload_gui, "Publish the bundle of a SPA: a tar.gz of its dist/, in parts. When the last part arrives: its sha256 checked, unpacked beside the vhost and exchanged with it in one step; the old one kept (3)"),
+SDATACM2 (DTP_SCHEMA,   "rollback-gui",     SDF_AUTHZ_X,        0,                  pm_gui_fqdn,    cmd_rollback_gui,"Put back the previous version of a SPA, exchanged in one step"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
@@ -1333,6 +1422,7 @@ SDATA (DTP_INTEGER,     "audit_keep_days",  SDF_WR,             "7",            
 SDATA (DTP_BOOLEAN,     "cert_sync_enabled",     SDF_WR|SDF_PERSIST, "1",           "Enable periodic TLS certificate auto-sync + hot-reload"),
 SDATA (DTP_INTEGER,     "cert_sync_interval_sec",SDF_WR|SDF_PERSIST, "900",         "Seconds between cert-sync checks (default 15 min)"),
 SDATA (DTP_STRING,      "cert_sync_store_dir",   SDF_RD,             "/yuneta/store/certs", "Directory watched for cert file changes (owned by yuneta). Config only"),
+SDATA (DTP_STRING,      "gui_dir",               SDF_RD,             "/yuneta/gui",      "Directory of the SPAs of the node, one <fqdn> each (upload-gui). Config only"),
 SDATA (DTP_STRING,      "webserver_dir",         SDF_RD,             "/yuneta/bin/nginx", "Directory of the web server of the node (nginx): sbin/nginx, conf/, logs/. Config only"),
 SDATA (DTP_STRING,      "agent_certs_dir",       SDF_RD,             "/yuneta/agent/certs", "Directory of the agents' own certificates (their pair, the control center's), read by info-certs. Config only"),
 SDATA (DTP_STRING,      "cert_sync_copy_cmd",    SDF_RD,             "/usr/bin/sudo -n /yuneta/store/certs/copy-certs.sh", "Command to copy fresh letsencrypt certs into cert_sync_store_dir (runs root, with sh -c). Config only: up to 7.25.21 write-attr could set it, and persist it. Its exit 75 is reserved: busy (another run of copy-certs.sh holds its lock), not a failure"),
@@ -10964,44 +11054,20 @@ static const json_desc_t info_certs_desc[] = {
 };
 
 /***************************************************************************
- *  Command: info-certs
- *  The certificates of the node: those of the store that the yunos read
- *  (cert_sync_store_dir, their keys in private/) and the agents' own
- *  (agent_certs_dir, their keys beside them). /etc/letsencrypt is root's
- *  and is not read: the store holds its copies. used_by names this agent
- *  and the enabled yunos whose configuration names the certificate, its
- *  key or its chain; agent22, built with the same pair, is not seen.
+ *  The certificates of the node with their users: the rows of info-certs.
+ *  The directories not read go to `jn_unread` (said by the caller). NULL
+ *  when a path is too long (logged).
  ***************************************************************************/
-PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+PRIVATE json_t *build_certs_inventory(hgobj gobj, json_int_t warn_days, json_t *jn_unread)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    json_int_t warn_days = kw_get_int(gobj, kw, "warn_days", 21, 0);
-    if(warn_days < 0) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf("%s: warn_days must be 0 or more", gobj_yuno_role_plus_name()),
-            0,
-            0,
-            kw  // owned
-        );
-    }
     time_t now = time(NULL);
 
     const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
     const char *agent_dir = gobj_read_str_attr(gobj, "agent_certs_dir");
     char store_key_dir[PATH_MAX];
     if(!build_path(store_key_dir, sizeof(store_key_dir), store_dir, "private", NULL)) {
-        return msg_iev_build_response(
-            gobj,
-            -1,
-            json_sprintf("%s: the path of the keys of %s is too long",
-                gobj_yuno_role_plus_name(), store_dir),
-            0,
-            0,
-            kw  // owned
-        );
+        return NULL;    // Error already logged
     }
 
     struct {
@@ -11014,7 +11080,6 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     };
 
     json_t *jn_data = json_array();
-    json_t *jn_unread = json_array();   // the directories not read, said in the comment
     for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
         char why[256] = "";
         json_t *jn_rows = certs_of_dir(
@@ -11058,7 +11123,7 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "yunos",
         json_object(),  // filter: every yuno
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
-        src
+        gobj
     );
     size_t idx;
     json_t *yuno;
@@ -11099,6 +11164,45 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         }
         // a node with no web server: nobody named by it
     }
+
+    return jn_data;
+}
+
+/***************************************************************************
+ *  Command: info-certs
+ *  The certificates of the node: those of the store that the yunos read
+ *  (cert_sync_store_dir, their keys in private/) and the agents' own
+ *  (agent_certs_dir, their keys beside them). /etc/letsencrypt is root's
+ *  and is not read: the store holds its copies. used_by names this agent,
+ *  the enabled yunos and the web server; agent22 is not seen.
+ ***************************************************************************/
+PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    json_int_t warn_days = kw_get_int(gobj, kw, "warn_days", 21, 0);
+    if(warn_days < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: warn_days must be 0 or more", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    json_t *jn_unread = json_array();   // the directories not read, said in the comment
+    json_t *jn_data = build_certs_inventory(gobj, warn_days, jn_unread);
+    if(!jn_data) {
+        JSON_DECREF(jn_unread)
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: a path of the certificates is too long", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    size_t idx;
 
     /*
      *  The comment: what needs a look
@@ -11335,7 +11439,7 @@ PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw
  ***************************************************************************/
 PRIVATE int run_shell_rc(const char *command, char *out, size_t out_size)
 {
-    char line[PATH_MAX*3 + 128];
+    char line[PATH_MAX*6 + 128];
     if(snprintf(line, sizeof(line), "%s 2>&1; echo \"__rc=$?\"", command) >= (int)sizeof(line)) {
         snprintf(out, out_size, "%s", "the command is too long");
         return -1;
@@ -12003,6 +12107,1020 @@ PRIVATE json_t *cmd_list_webserver_backups(hgobj gobj, const char *cmd, json_t *
     return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: %d backups in %s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_backups), backups_dir),
         0, jn_backups, kw);
+}
+
+#define NODE_CERTS_PROGRAM      "/usr/libexec/yuneta/node-certs"
+#define NODE_CERTS_DIR          "/yuneta/agent/node-certs"
+#define NODE_CERTS_RESULT       "/var/lib/yuneta/node-certs/result"
+
+/***************************************************************************
+ *  Is node-certs there? FALSE with the reason in `why`
+ ***************************************************************************/
+PRIVATE BOOL node_certs_program_ok(char *why, size_t why_size)
+{
+    if(access(NODE_CERTS_PROGRAM, X_OK) != 0) {
+        snprintf(why, why_size, "%s is not there: it comes with the package of 7.34.48 or later",
+            NODE_CERTS_PROGRAM);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A value for a line `key=value` of a request: no newline, no '='
+ *  needed, [A-Za-z0-9._*@/ -] only
+ ***************************************************************************/
+PRIVATE BOOL request_value_ok(const char *v)
+{
+    for(const char *p = v; *p; p++) {
+        if(!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+                strchr("._*@/ -", *p))) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Write the request of a job of node-certs and start it. Returns the
+ *  answer of the command
+ ***************************************************************************/
+PRIVATE json_t *start_certs_job(hgobj gobj, json_t *kw, const char *cmd, const char *request)
+{
+    char why[512];
+    if(!node_certs_program_ok(why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
+    }
+    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+    if(write_file_atomically(NODE_CERTS_DIR "/request", request, strlen(request), why, sizeof(why)) < 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: cannot write the request: %s", gobj_yuno_role_plus_name(), cmd, why),
+            0, 0, kw);
+    }
+    char out[1024];
+    int rc = run_shell_rc("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " start", out, sizeof(out));
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A job of certificates asked",
+        "command",      "%s", cmd,
+        "rc",           "%d", rc,
+        "answer",       "%s", out,
+        NULL
+    );
+    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+        json_sprintf("%s: %s: %s%s", gobj_yuno_role_plus_name(), cmd, out,
+            rc == 0? ". certs-job-status says how it goes" : ""),
+        0, 0, kw);
+}
+
+/***************************************************************************
+ *  The lineages of certbot: a dict name -> {name, authenticator, row of
+ *  the certificate}. NULL when node-certs is not there or fails (`why`)
+ ***************************************************************************/
+PRIVATE json_t *certbot_lineages(hgobj gobj, json_int_t warn_days, char *why, size_t why_size)
+{
+    if(!node_certs_program_ok(why, why_size)) {
+        return NULL;
+    }
+    gbuffer_t *gbuf = run_command("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " list 2>/dev/null");
+    if(!gbuf) {
+        snprintf(why, why_size, "%s", "node-certs list did not run (see the log)");
+        return NULL;    // Error already logged
+    }
+    size_t len = gbuffer_leftbytes(gbuf);
+    char *text = gbmem_malloc(len + 1);
+    if(!text) {
+        GBUFFER_DECREF(gbuf)
+        snprintf(why, why_size, "%s", "no memory");
+        return NULL;    // Error already logged
+    }
+    memcpy(text, gbuffer_cur_rd_pointer(gbuf), len);
+    text[len] = 0;
+    GBUFFER_DECREF(gbuf)
+
+    json_t *jn_lineages = json_object();
+    time_t now = time(NULL);
+    char *save = NULL;
+    for(char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *tab1 = strchr(line, '\t');
+        char *tab2 = tab1? strchr(tab1 + 1, '\t') : NULL;
+        if(!tab1 || !tab2) {
+            continue;
+        }
+        *tab1 = 0;
+        *tab2 = 0;
+        const char *name = line;
+        const char *auth = tab1 + 1;
+        const char *b64 = tab2 + 1;
+        json_t *row = json_pack("{s:s, s:s, s:s, s:I, s:s, s:I, s:s, s:o}",
+            "name",             name,
+            "authenticator",    auth,
+            "cn",               "",
+            "days_remaining",   (json_int_t)0,
+            "expires",          "",
+            "not_after",        (json_int_t)0,
+            "spki_sha256",      "",
+            "dns_names",        json_array()
+        );
+        if(!row) {
+            continue;   // not utf8
+        }
+        gbuffer_t *gbuf_pem = *b64? gbuffer_base64_to_binary_from_peer(gobj, b64, strlen(b64)) : NULL;
+        char tmp[PATH_MAX];
+        snprintf(tmp, sizeof(tmp), NODE_CERTS_DIR "/.lineage-%d.pem", (int)getpid());
+        char error[256];
+        if(gbuf_pem && write_file_atomically(tmp, gbuffer_cur_rd_pointer(gbuf_pem),
+                gbuffer_leftbytes(gbuf_pem), error, sizeof(error)) == 0) {
+            json_t *jn_cert = ytls_read_cert_file(gobj, tmp, NULL);
+            unlink(tmp);
+            if(jn_cert) {
+                json_int_t not_after = kw_get_int(gobj, jn_cert, "not_after", 0, 0);
+                time_t t = (time_t)not_after;
+                struct tm tm;
+                char expires[32] = "";
+                if(gmtime_r(&t, &tm)) {
+                    strftime(expires, sizeof(expires), "%Y-%m-%d", &tm);
+                }
+                json_t *jn_cn = json_object_get(jn_cert, "cn");
+                json_object_set_new(row, "cn", jn_cn? json_incref(jn_cn) : json_string(""));
+                json_object_set(row, "dns_names", json_object_get(jn_cert, "dns_names"));
+                json_object_set(row, "spki_sha256", json_object_get(jn_cert, "spki_sha256"));
+                json_object_set_new(row, "not_after", json_integer(not_after));
+                json_object_set_new(row, "days_remaining", json_integer((not_after - (json_int_t)now) / 86400));
+                json_object_set_new(row, "expires", json_string(expires));
+                json_decref(jn_cert);
+            }
+        }
+        GBUFFER_DECREF(gbuf_pem)
+        json_object_set_new(jn_lineages, name, row);
+    }
+    gbmem_free(text);
+    return jn_lineages;
+}
+
+/***************************************************************************
+ *  The columns of list-certbot-certs shown in a table
+ ***************************************************************************/
+static const json_desc_t certbot_certs_desc[] = {
+// Name             Type        Defaults    Fillspace
+{"name",            "string",   "",         "30"},
+{"authenticator",   "string",   "",         "10"},
+{"days_remaining",  "integer",  "0",        "5"},
+{"expires",         "string",   "",         "12"},
+{"store_copy",      "string",   "",         "10"},
+{"dns_names",       "json",     "",         "30"},
+{0}
+};
+
+/***************************************************************************
+ *  Command: list-certbot-certs
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_certbot_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char why[512] = "";
+    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
+    if(!jn_lineages) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
+    json_t *jn_data = json_array();
+    const char *name;
+    json_t *row;
+    json_object_foreach(jn_lineages, name, row) {
+        char path[PATH_MAX];
+        char crt_name[NAME_MAX + 1];
+        snprintf(crt_name, sizeof(crt_name), "%s.crt", name);
+        const char *copy = "none";
+        if(build_path(path, sizeof(path), store_dir, crt_name, NULL) && access(path, F_OK) == 0) {
+            json_t *jn_copy = ytls_read_cert_file(gobj, path, NULL);
+            copy = (jn_copy && strcmp(kw_get_str(gobj, jn_copy, "spki_sha256", "?", 0),
+                kw_get_str(gobj, row, "spki_sha256", "", 0)) == 0 &&
+                kw_get_int(gobj, jn_copy, "not_after", 0, 0) == kw_get_int(gobj, row, "not_after", -1, 0))?
+                "same" : "differs";
+            JSON_DECREF(jn_copy)
+        }
+        json_object_set_new(row, "store_copy", json_string(copy));
+        json_array_append(jn_data, row);
+    }
+    JSON_DECREF(jn_lineages)
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %d certificates of certbot", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data)),
+        json_desc_to_schema(certbot_certs_desc), jn_data, kw);
+}
+
+/***************************************************************************
+ *  Command: certbot-status
+ ***************************************************************************/
+PRIVATE json_t *cmd_certbot_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char why[512];
+    if(!node_certs_program_ok(why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    char out[2048];
+    int rc = run_shell_rc("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " status", out, sizeof(out));
+    json_t *jn_data = json_object();
+    char *save = NULL;
+    for(char *line = strtok_r(out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *eq = strchr(line, '=');
+        if(eq) {
+            *eq = 0;
+            json_t *jn_v = json_string(eq + 1);
+            if(jn_v) {
+                json_object_set_new(jn_data, line, jn_v);
+            }
+        }
+    }
+    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+        json_sprintf("%s: certbot %s, account '%s', dns plugin '%s', credentials %s", gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "version", "?", 0), kw_get_str(gobj, jn_data, "email", "", 0),
+            kw_get_str(gobj, jn_data, "dns_plugin", "", 0), kw_get_str(gobj, jn_data, "credentials", "no", 0)),
+        0, jn_data, kw);
+}
+
+/***************************************************************************
+ *  Command: issue-cert
+ ***************************************************************************/
+PRIVATE json_t *cmd_issue_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *cert_name = kw_get_str(gobj, kw, "cert_name", "", 0);
+    const char *challenge = kw_get_str(gobj, kw, "challenge", "dns", 0);
+    const char *webroot = kw_get_str(gobj, kw, "webroot", "", 0);
+    char domains[2048];
+    snprintf(domains, sizeof(domains), "%s", kw_get_str(gobj, kw, "domains", "", 0));
+    for(char *p = domains; *p; p++) {
+        if(*p == ',') {
+            *p = ' ';
+        }
+    }
+    if(empty_string(cert_name) || empty_string(domains) ||
+            !request_value_ok(cert_name) || !request_value_ok(domains) ||
+            !request_value_ok(challenge) || !request_value_ok(webroot) || strchr(cert_name, ' ')) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: issue-cert cert_name=<name> domains=<d1,d2> [challenge=dns|webroot webroot=<dir>]: "
+                "values of [A-Za-z0-9._*@/-]", gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    char request[4096];
+    snprintf(request, sizeof(request),
+        "action=issue\ncert_name=%s\ndomains=%s\nchallenge=%s\nwebroot=%s\nstaging=%d\ndry_run=%d\n",
+        cert_name, domains, challenge, webroot,
+        kw_get_bool(gobj, kw, "staging", 0, 0)? 1 : 0,
+        kw_get_bool(gobj, kw, "dry_run", 0, 0)? 1 : 0
+    );
+    return start_certs_job(gobj, kw, "issue-cert", request);
+}
+
+/***************************************************************************
+ *  Command: renew-certs
+ ***************************************************************************/
+PRIVATE json_t *cmd_renew_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *cert_name = kw_get_str(gobj, kw, "cert_name", "", 0);
+    if(!request_value_ok(cert_name) || strchr(cert_name, ' ')) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a cert_name of [A-Za-z0-9._-]", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    char request[1024];
+    snprintf(request, sizeof(request), "action=renew\ncert_name=%s\ndry_run=%d\n",
+        cert_name, kw_get_bool(gobj, kw, "dry_run", 0, 0)? 1 : 0);
+    return start_certs_job(gobj, kw, "renew-certs", request);
+}
+
+/***************************************************************************
+ *  Command: certs-job-status
+ ***************************************************************************/
+PRIVATE json_t *cmd_certs_job_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char why[512];
+    if(!node_certs_program_ok(why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    int lines = (int)kw_get_int(gobj, kw, "lines", 40, 0);
+    if(lines < 1 || lines > 1000) {
+        lines = 40;
+    }
+    char result[512] = "";
+    FILE *f = fopen(NODE_CERTS_RESULT, "r");
+    if(f) {
+        if(fgets(result, sizeof(result), f)) {
+            result[strcspn(result, "\n")] = 0;
+        }
+        fclose(f);
+    }
+    char command[128];
+    snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " journal %d", lines);
+    char out[WEBSERVER_OUTPUT_MAX * 4];
+    run_shell_rc(command, out, sizeof(out));
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %s", gobj_yuno_role_plus_name(), empty_string(result)? "no job ran" : result),
+        0,
+        json_pack("{s:s, s:s}", "result", result, "journal", out),
+        kw);
+}
+
+/***************************************************************************
+ *  Command: set-certbot-account
+ ***************************************************************************/
+PRIVATE json_t *cmd_set_certbot_account(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *email = kw_get_str(gobj, kw, "email", "", 0);
+    char why[512];
+    if(!node_certs_program_ok(why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    if(empty_string(email) || !request_value_ok(email) || strchr(email, ' ') || strchr(email, '/') ||
+            !strchr(email, '@')) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: not an email", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    char command[512];
+    snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " set-email '%s'", email);
+    char out[512];
+    int rc = run_shell_rc(command, out, sizeof(out));
+    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+        json_sprintf("%s: set-certbot-account: %s", gobj_yuno_role_plus_name(), out), 0, 0, kw);
+}
+
+/***************************************************************************
+ *  Command: set-certbot-credentials
+ ***************************************************************************/
+PRIVATE json_t *cmd_set_certbot_credentials(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *plugin = kw_get_str(gobj, kw, "plugin", "", 0);
+    const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
+    char why[512];
+    if(!node_certs_program_ok(why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    for(const char *p = plugin; *p; p++) {
+        if(!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-')) {
+            plugin = "";
+            break;
+        }
+    }
+    if(empty_string(plugin) || empty_string(content64)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: set-certbot-credentials plugin=<dns-ovh...> content64=<the .ini in base64>",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, content64, strlen(content64));
+    if(!gbuf) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: content64 is not base64", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), NODE_CERTS_DIR "/.credentials-%d", (int)getpid());
+    int ret = write_file_atomically(tmp, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), why, sizeof(why));
+    GBUFFER_DECREF(gbuf)
+    if(ret == 0) {
+        chmod(tmp, 0600);
+    }
+    if(ret < 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot pass the credentials: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " set-credentials '%s' < '%s'",
+        plugin, tmp);
+    char out[2048];
+    int rc = run_shell_rc(command, out, sizeof(out));
+    unlink(tmp);
+    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+        json_sprintf("%s: set-certbot-credentials %s: %s", gobj_yuno_role_plus_name(), plugin, out), 0, 0, kw);
+}
+
+/***************************************************************************
+ *  Command: delete-cert
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    BOOL force = kw_get_bool(gobj, kw, "force", 0, 0);
+    if(empty_string(name) || !request_value_ok(name) || strchr(name, ' ') || strchr(name, '/') ||
+            name[0] == '.' || strstr(name, "..")) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a name of [A-Za-z0-9._-]", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+
+    /*
+     *  Who uses it
+     */
+    json_t *jn_unread = json_array();
+    json_t *jn_rows = build_certs_inventory(gobj, 21, jn_unread);
+    JSON_DECREF(jn_unread)
+    json_t *found = NULL;
+    size_t idx;
+    json_t *row;
+    json_array_foreach(jn_rows, idx, row) {
+        if(strcmp(kw_get_str(gobj, row, "name", "", 0), name) == 0 &&
+                strcmp(kw_get_str(gobj, row, "store", "", 0), "node") == 0 &&
+                strcmp(kw_get_str(gobj, row, "status", "", 0), "missing") != 0) {
+            found = row;
+            break;
+        }
+    }
+    json_t *jn_used_by = found? json_object_get(found, "used_by") : NULL;
+    if(json_array_size(jn_used_by) > 0 && !force) {
+        char *users = json2uglystr(jn_used_by);
+        json_t *resp = msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s is used by %s: change them first, or force=1", gobj_yuno_role_plus_name(),
+                name, users? users : "?"),
+            0, 0, kw);
+        GBMEM_FREE(users);
+        JSON_DECREF(jn_rows)
+        return resp;
+    }
+    JSON_DECREF(jn_rows)
+
+    /*
+     *  A lineage of certbot: root deletes it, and its copies
+     */
+    char why[512] = "";
+    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
+    if(jn_lineages && json_object_get(jn_lineages, name)) {
+        JSON_DECREF(jn_lineages)
+        char request[512];
+        snprintf(request, sizeof(request), "action=delete\ncert_name=%s\n", name);
+        return start_certs_job(gobj, kw, "delete-cert", request);
+    }
+    JSON_DECREF(jn_lineages)
+
+    if(!found) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: no certificate %s in the store (info-certs)", gobj_yuno_role_plus_name(), name),
+            0, 0, kw);
+    }
+
+    /*
+     *  Only in the store: kept in .deleted/<name>@<time>/, out of the way
+     */
+    const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
+    char stamp[40];
+    utc_stamp(stamp, sizeof(stamp));
+    char keep_name[NAME_MAX + 1];
+    snprintf(keep_name, sizeof(keep_name), "%s@%s", name, stamp);
+    char deleted_dir[PATH_MAX];
+    char keep_dir[PATH_MAX];
+    if(!build_path(deleted_dir, sizeof(deleted_dir), store_dir, ".deleted", NULL) ||
+            !build_path(keep_dir, sizeof(keep_dir), deleted_dir, keep_name, NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    mkdir(deleted_dir, 0700);
+    if(mkdir(keep_dir, 0700) != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot make %s: %s", gobj_yuno_role_plus_name(), keep_dir, strerror(errno)),
+            0, 0, kw);
+    }
+    const char *files[][2] = {{"", ".crt"}, {"", ".chain"}, {"private", ".key"}};
+    int moved = 0;
+    for(size_t i = 0; i < ARRAY_SIZE(files); i++) {
+        char file_name[NAME_MAX + 1];
+        snprintf(file_name, sizeof(file_name), "%s%s", name, files[i][1]);
+        char from[PATH_MAX];
+        char to[PATH_MAX];
+        if(!build_path(from, sizeof(from), store_dir, files[i][0], file_name, NULL) ||
+                !build_path(to, sizeof(to), keep_dir, file_name, NULL)) {
+            continue;   // Error already logged
+        }
+        if(rename(from, to) == 0) {
+            moved++;
+        }
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A certificate of the store deleted",
+        "name",         "%s", name,
+        "kept_in",      "%s", keep_dir,
+        "files",        "%d", moved,
+        NULL
+    );
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %s deleted from the store (%d files kept in %s)", gobj_yuno_role_plus_name(),
+            name, moved, keep_dir),
+        0, 0, kw);
+}
+
+/***************************************************************************
+ *  A file given in base64 by a command, written in `path`. -1 with `why`
+ ***************************************************************************/
+PRIVATE int write_base64_file(hgobj gobj, const char *b64, const char *path, char *why, size_t why_size)
+{
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, b64, strlen(b64));
+    if(!gbuf) {
+        snprintf(why, why_size, "%s", "not base64");
+        return -1;
+    }
+    int ret = write_file_atomically(path, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), why, why_size);
+    GBUFFER_DECREF(gbuf)
+    return ret;
+}
+
+/***************************************************************************
+ *  Command: install-cert
+ ***************************************************************************/
+PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    const char *crt64 = kw_get_str(gobj, kw, "crt64", "", 0);
+    const char *key64 = kw_get_str(gobj, kw, "key64", "", 0);
+    const char *chain64 = kw_get_str(gobj, kw, "chain64", "", 0);
+    BOOL replace = kw_get_bool(gobj, kw, "replace", 0, 0);
+    if(empty_string(name) || !request_value_ok(name) || strchr(name, ' ') || strchr(name, '/') ||
+            strchr(name, '*') || strchr(name, '@') || name[0] == '.' || strstr(name, "..")) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a name of [A-Za-z0-9._-]", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    if(empty_string(crt64) || empty_string(key64)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: install-cert name=<name> crt64=<the certificate> key64=<its key> [chain64=]",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+
+    char why[512] = "";
+    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
+    BOOL of_certbot = jn_lineages && json_object_get(jn_lineages, name);
+    JSON_DECREF(jn_lineages)
+    if(of_certbot) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: certbot has a certificate %s: the next sync writes over it. Use another name",
+                gobj_yuno_role_plus_name(), name),
+            0, 0, kw);
+    }
+
+    const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
+    char crt_name[NAME_MAX + 1];
+    char key_name[NAME_MAX + 1];
+    char chain_name[NAME_MAX + 1];
+    snprintf(crt_name, sizeof(crt_name), "%s.crt", name);
+    snprintf(key_name, sizeof(key_name), "%s.key", name);
+    snprintf(chain_name, sizeof(chain_name), "%s.chain", name);
+    char crt_path[PATH_MAX], key_path[PATH_MAX], chain_path[PATH_MAX], key_dir[PATH_MAX];
+    char tmp_crt[PATH_MAX], tmp_key[PATH_MAX], tmp_chain[PATH_MAX];
+    if(!build_path(crt_path, sizeof(crt_path), store_dir, crt_name, NULL) ||
+            !build_path(key_dir, sizeof(key_dir), store_dir, "private", NULL) ||
+            !build_path(key_path, sizeof(key_path), key_dir, key_name, NULL) ||
+            !build_path(chain_path, sizeof(chain_path), store_dir, chain_name, NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    if(access(crt_path, F_OK) == 0 && !replace) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: the store has %s: replace=1 to replace it", gobj_yuno_role_plus_name(), name),
+            0, 0, kw);
+    }
+    snprintf(tmp_crt, sizeof(tmp_crt), NODE_CERTS_DIR "/.install-%d.crt", (int)getpid());
+    snprintf(tmp_key, sizeof(tmp_key), NODE_CERTS_DIR "/.install-%d.key", (int)getpid());
+    snprintf(tmp_chain, sizeof(tmp_chain), NODE_CERTS_DIR "/.install-%d.chain", (int)getpid());
+    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+
+    /*
+     *  Checked before anything moves: the certificate, its key, the pair,
+     *  the chain
+     */
+    json_t *jn_cert = NULL;
+    json_t *jn_key = NULL;
+    json_t *jn_chain = NULL;
+    const char *refusal = NULL;
+    if(write_base64_file(gobj, crt64, tmp_crt, why, sizeof(why)) < 0 ||
+            !(jn_cert = ytls_read_cert_file(gobj, tmp_crt, NULL))) {
+        refusal = "crt64 is not a certificate";
+    } else if(write_base64_file(gobj, key64, tmp_key, why, sizeof(why)) < 0 ||
+            (chmod(tmp_key, 0600), !(jn_key = ytls_read_key_file(gobj, tmp_key, NULL)))) {
+        refusal = "key64 is not a key that can be read (an encrypted one is not)";
+    } else if(strcmp(kw_get_str(gobj, jn_cert, "spki_sha256", "?", 0), kw_get_str(gobj, jn_key, "spki_sha256", "", 0)) != 0) {
+        refusal = "the key is not the key of the certificate";
+    } else if(!empty_string(chain64) && (write_base64_file(gobj, chain64, tmp_chain, why, sizeof(why)) < 0 ||
+            !(jn_chain = ytls_read_cert_file(gobj, tmp_chain, NULL)))) {
+        refusal = "chain64 is not a certificate";
+    }
+    json_t *jn_data = jn_cert? json_pack("{s:s, s:O, s:O, s:O}",
+        "name", name,
+        "cn", json_object_get(jn_cert, "cn")? json_object_get(jn_cert, "cn") : json_null(),
+        "dns_names", json_object_get(jn_cert, "dns_names"),
+        "not_after", json_object_get(jn_cert, "not_after")) : NULL;
+    JSON_DECREF(jn_cert)
+    JSON_DECREF(jn_key)
+    JSON_DECREF(jn_chain)
+    if(refusal) {
+        unlink(tmp_crt);
+        unlink(tmp_key);
+        unlink(tmp_chain);
+        JSON_DECREF(jn_data)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: install-cert %s: %s", gobj_yuno_role_plus_name(), name, refusal), 0, 0, kw);
+    }
+
+    /*
+     *  In place: the key first, the .crt (what the sync watches) last
+     */
+    mkdir(key_dir, 0700);   // there already, mostly
+    int ret = rename(tmp_key, key_path);
+    if(ret == 0 && !empty_string(chain64)) {
+        ret = rename(tmp_chain, chain_path);
+    }
+    if(ret == 0) {
+        ret = rename(tmp_crt, crt_path);
+    }
+    int errno_ = errno;
+    unlink(tmp_crt);
+    unlink(tmp_key);
+    unlink(tmp_chain);
+    if(ret != 0) {
+        JSON_DECREF(jn_data)
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot put a certificate in the store",
+            "name",         "%s", name,
+            "errno",        "%d", errno_,
+            "serrno",       "%s", strerror(errno_),
+            NULL
+        );
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: install-cert %s: cannot move it in place: %s (see the log)",
+                gobj_yuno_role_plus_name(), name, strerror(errno_)),
+            0, 0, kw);
+    }
+
+    cert_sync_broadcast_reload(gobj);
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A certificate put in the store",
+        "name",         "%s", name,
+        NULL
+    );
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %s in the store, its key is its pair; the yunos and the web server reloaded",
+            gobj_yuno_role_plus_name(), name),
+        0, jn_data, kw);
+}
+
+#define GUI_PREVIOUS_KEEP   3
+#define GUI_MAX_BYTES       ((json_int_t)512*1024*1024)
+
+/***************************************************************************
+ *  The previous versions of a SPA, newest first: names .<fqdn>.prev-<stamp>
+ ***************************************************************************/
+PRIVATE json_t *gui_previous_versions(const char *gui_dir, const char *fqdn)
+{
+    char prefix[NAME_MAX + 64];
+    snprintf(prefix, sizeof(prefix), ".%s.prev-", fqdn);
+    json_t *jn_names = json_array();
+    DIR *d = opendir(gui_dir);
+    if(d) {
+        struct dirent *de;
+        while((de = readdir(d)) != NULL) {
+            if(strncmp(de->d_name, prefix, strlen(prefix)) == 0) {
+                size_t idx;
+                for(idx = 0; idx < json_array_size(jn_names); idx++) {
+                    if(strcmp(de->d_name, json_string_value(json_array_get(jn_names, idx))) > 0) {
+                        break;
+                    }
+                }
+                json_array_insert_new(jn_names, idx, json_string(de->d_name));
+            }
+        }
+        closedir(d);
+    }
+    return jn_names;
+}
+
+/***************************************************************************
+ *  Exchange two directories in one step, or move `from` to `to` when `to`
+ *  is not there. The old content of `to` is then in `from`.
+ ***************************************************************************/
+PRIVATE int exchange_dirs(const char *from, const char *to, BOOL *exchanged, char *why, size_t why_size)
+{
+    *exchanged = FALSE;
+    if(access(to, F_OK) == 0) {
+        if(renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_EXCHANGE) != 0) {
+            snprintf(why, why_size, "renameat2(RENAME_EXCHANGE) failed: %s", strerror(errno));
+            return -1;
+        }
+        *exchanged = TRUE;
+        return 0;
+    }
+    if(rename(from, to) != 0) {
+        snprintf(why, why_size, "rename failed: %s", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Keep the newest GUI_PREVIOUS_KEEP previous versions of a SPA
+ ***************************************************************************/
+PRIVATE void gui_prune_previous(const char *gui_dir, const char *fqdn)
+{
+    json_t *jn_prev = gui_previous_versions(gui_dir, fqdn);
+    for(size_t i = GUI_PREVIOUS_KEEP; i < json_array_size(jn_prev); i++) {
+        char path[PATH_MAX];
+        if(build_path(path, sizeof(path), gui_dir, json_string_value(json_array_get(jn_prev, i)), NULL) &&
+                quotable_path(path)) {
+            char command[PATH_MAX + 32];
+            char ignore[256];
+            snprintf(command, sizeof(command), "rm -rf '%s'", path);
+            run_shell_rc(command, ignore, sizeof(ignore));
+        }
+    }
+    JSON_DECREF(jn_prev)
+}
+
+/***************************************************************************
+ *  Command: upload-gui
+ ***************************************************************************/
+PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *fqdn = kw_get_str(gobj, kw, "fqdn", "", 0);
+    const char *sha = kw_get_str(gobj, kw, "sha256", "", 0);
+    json_int_t size = kw_get_int(gobj, kw, "size", 0, 0);
+    json_int_t offset = kw_get_int(gobj, kw, "offset", 0, 0);
+    const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
+    const char *gui_dir = gobj_read_str_attr(gobj, "gui_dir");
+    char why[512] = "";
+
+    if(!gui_fqdn_ok(fqdn, why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    if(strlen(sha) != SHA256_HEX_LEN || size <= 0 || size > GUI_MAX_BYTES || offset < 0 || offset >= size ||
+            empty_string(content64)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui fqdn=<fqdn> sha256=<of the tar.gz> size=<bytes, 512 MB at most> "
+                "offset=<0, or what was sent> content64=<this part>", gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    char upload_name[NAME_MAX + 64];  // fqdn of 200 at most: it fits in NAME_MAX
+    snprintf(upload_name, sizeof(upload_name), ".upload-%s.tar.gz", fqdn);
+    char upload[PATH_MAX];
+    char target[PATH_MAX];
+    if(!build_path(upload, sizeof(upload), gui_dir, upload_name, NULL) ||
+            !build_path(target, sizeof(target), gui_dir, fqdn, NULL) ||
+            !quotable_path(upload) || !quotable_path(target)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+
+    /*
+     *  This part, at its offset
+     */
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, content64, strlen(content64));
+    if(!gbuf) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: content64 is not base64", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    size_t part = gbuffer_leftbytes(gbuf);
+    struct stat st;
+    json_int_t have = (lstat(upload, &st) == 0 && S_ISREG(st.st_mode))? (json_int_t)st.st_size : 0;
+    if(offset != 0 && offset != have) {
+        GBUFFER_DECREF(gbuf)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: offset %lld, but %lld bytes are here: send from %lld, or from 0",
+                gobj_yuno_role_plus_name(), (long long)offset, (long long)have, (long long)have),
+            0, 0, kw);
+    }
+    if(offset + (json_int_t)part > size) {
+        GBUFFER_DECREF(gbuf)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: this part goes past size", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    int fd = open(upload, O_WRONLY|O_CREAT|O_CLOEXEC|O_NOFOLLOW|(offset == 0? O_TRUNC : O_APPEND), 0600);
+    BOOL written = FALSE;
+    if(fd >= 0) {
+        size_t done = 0;
+        const char *p = gbuffer_cur_rd_pointer(gbuf);
+        while(done < part) {
+            ssize_t w = write(fd, p + done, part - done);
+            if(w < 0) {
+                if(errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            done += (size_t)w;
+        }
+        written = done == part;
+        close(fd);
+    }
+    GBUFFER_DECREF(gbuf)
+    if(!written) {
+        unlink(upload);
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: cannot write %s: %s", gobj_yuno_role_plus_name(), upload, strerror(errno)),
+            0, 0, kw);
+    }
+    if(offset + (json_int_t)part < size) {
+        return msg_iev_build_response(gobj, 0,
+            json_sprintf("%s: upload-gui %s: %lld of %lld bytes", gobj_yuno_role_plus_name(), fqdn,
+                (long long)(offset + (json_int_t)part), (long long)size),
+            0, json_pack("{s:I, s:I}", "received", offset + (json_int_t)part, "size", size), kw);
+    }
+
+    /*
+     *  The last part: the whole file checked, unpacked, exchanged
+     */
+    size_t len = 0;
+    char *whole = read_file_content(gobj, upload, &len, why, sizeof(why));
+    char hex[SHA256_HEX_LEN + 1] = "";
+    if(whole) {
+        sha256_hex(whole, len, hex, sizeof(hex));
+        gbmem_free(whole);
+    }
+    if(strcmp(hex, sha) != 0) {
+        unlink(upload);
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui %s: the sha256 of what arrived is '%s', not the one given: send it again",
+                gobj_yuno_role_plus_name(), fqdn, hex),
+            0, 0, kw);
+    }
+
+    char stamp[40];
+    utc_stamp(stamp, sizeof(stamp));
+    char new_name[NAME_MAX + 64];
+    snprintf(new_name, sizeof(new_name), ".%s.new-%s", fqdn, stamp);
+    char new_dir[PATH_MAX];
+    if(!build_path(new_dir, sizeof(new_dir), gui_dir, new_name, NULL) || !quotable_path(new_dir)) {
+        unlink(upload);
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    char command[PATH_MAX*5 + 256];
+    char out[WEBSERVER_OUTPUT_MAX];
+    int rc = -1;
+    if(snprintf(command, sizeof(command),
+            "mkdir -m 0755 '%s' && tar -xzf '%s' -C '%s' --no-same-owner --no-same-permissions "
+            "&& chmod -R u+rwX,go+rX,go-w '%s' && test -z \"$(find '%s' -type l -print -quit)\" "
+            "|| { echo 'a symbolic link in the bundle, or tar failed'; false; }",
+            new_dir, upload, new_dir, new_dir, new_dir) >= (int)sizeof(command)) {
+        snprintf(out, sizeof(out), "%s", "a path too long");
+    } else {
+        rc = run_shell_rc(command, out, sizeof(out));
+    }
+    unlink(upload);
+    if(rc != 0) {
+        snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
+        char ignore[256];
+        run_shell_rc(command, ignore, sizeof(ignore));
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui %s: the bundle is not taken, nothing changed: %s",
+                gobj_yuno_role_plus_name(), fqdn, out),
+            0, 0, kw);
+    }
+
+    BOOL exchanged;
+    if(exchange_dirs(new_dir, target, &exchanged, why, sizeof(why)) < 0) {
+        snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
+        char ignore[256];
+        run_shell_rc(command, ignore, sizeof(ignore));
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot put the new bundle of a SPA in place",
+            "fqdn",         "%s", fqdn,
+            "why",          "%s", why,
+            NULL
+        );
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui %s: %s", gobj_yuno_role_plus_name(), fqdn, why), 0, 0, kw);
+    }
+    char prev[PATH_MAX] = "";
+    if(exchanged) {
+        char prev_name[NAME_MAX + 64];
+        snprintf(prev_name, sizeof(prev_name), ".%s.prev-%s", fqdn, stamp);
+        if(build_path(prev, sizeof(prev), gui_dir, prev_name, NULL)) {
+            rename(new_dir, prev);  // the old version, kept
+        }
+        gui_prune_previous(gui_dir, fqdn);
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A new bundle of a SPA in place",
+        "fqdn",         "%s", fqdn,
+        "sha256",       "%s", sha,
+        "previous",     "%s", prev,
+        NULL
+    );
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: upload-gui %s: in place%s", gobj_yuno_role_plus_name(), fqdn,
+            exchanged? ", the old one kept (rollback-gui)" : ""),
+        0, json_pack("{s:s, s:s, s:s}", "fqdn", fqdn, "sha256", sha, "previous", prev), kw);
+}
+
+/***************************************************************************
+ *  Command: rollback-gui
+ ***************************************************************************/
+PRIVATE json_t *cmd_rollback_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *fqdn = kw_get_str(gobj, kw, "fqdn", "", 0);
+    const char *gui_dir = gobj_read_str_attr(gobj, "gui_dir");
+    char why[512] = "";
+    if(!gui_fqdn_ok(fqdn, why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: rollback-gui: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    json_t *jn_prev = gui_previous_versions(gui_dir, fqdn);
+    if(json_array_size(jn_prev) == 0) {
+        JSON_DECREF(jn_prev)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: rollback-gui: %s has no previous version", gobj_yuno_role_plus_name(), fqdn),
+            0, 0, kw);
+    }
+    char prev[PATH_MAX];
+    char target[PATH_MAX];
+    BOOL ok = build_path(prev, sizeof(prev), gui_dir, json_string_value(json_array_get(jn_prev, 0)), NULL) &&
+        build_path(target, sizeof(target), gui_dir, fqdn, NULL);
+    JSON_DECREF(jn_prev)
+    BOOL exchanged;
+    if(!ok || exchange_dirs(prev, target, &exchanged, why, sizeof(why)) < 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: rollback-gui %s: %s", gobj_yuno_role_plus_name(), fqdn, why), 0, 0, kw);
+    }
+    if(exchanged) {
+        // what was in place becomes the newest previous: a second rollback goes forward
+        char stamp[40];
+        utc_stamp(stamp, sizeof(stamp));
+        char newest_name[NAME_MAX + 64];
+        char newest[PATH_MAX];
+        snprintf(newest_name, sizeof(newest_name), ".%s.prev-%s", fqdn, stamp);
+        if(build_path(newest, sizeof(newest), gui_dir, newest_name, NULL)) {
+            rename(prev, newest);
+        }
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "The previous bundle of a SPA put back",
+        "fqdn",         "%s", fqdn,
+        NULL
+    );
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: rollback-gui %s: the previous version in place", gobj_yuno_role_plus_name(), fqdn),
+        0, 0, kw);
+}
+
+/***************************************************************************
+ *  Command: list-guis
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *gui_dir = gobj_read_str_attr(gobj, "gui_dir");
+    json_t *jn_data = json_array();
+    DIR *d = opendir(gui_dir);
+    if(!d) {
+        JSON_DECREF(jn_data)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot read %s: %s", gobj_yuno_role_plus_name(), gui_dir, strerror(errno)),
+            0, 0, kw);
+    }
+    struct dirent *de;
+    while((de = readdir(d)) != NULL) {
+        char why[256];
+        if(de->d_name[0] == '.' || !gui_fqdn_ok(de->d_name, why, sizeof(why))) {
+            continue;
+        }
+        char path[PATH_MAX];
+        struct stat st;
+        if(!build_path(path, sizeof(path), gui_dir, de->d_name, NULL) || lstat(path, &st) != 0 ||
+                !S_ISDIR(st.st_mode)) {
+            continue;
+        }
+        json_t *jn_prev = gui_previous_versions(gui_dir, de->d_name);
+        char upload_name[NAME_MAX + 64];  // fqdn of 200 at most: it fits in NAME_MAX
+        char upload[PATH_MAX];
+        struct stat su;
+        snprintf(upload_name, sizeof(upload_name), ".upload-%s.tar.gz", de->d_name);
+        json_int_t uploading = (build_path(upload, sizeof(upload), gui_dir, upload_name, NULL) &&
+            stat(upload, &su) == 0)? (json_int_t)su.st_size : 0;
+        json_t *row = json_pack("{s:s, s:I, s:I, s:o, s:I}",
+            "fqdn",         de->d_name,
+            "mtime",        (json_int_t)st.st_mtime,
+            "previous",     (json_int_t)json_array_size(jn_prev),
+            "previous_versions", jn_prev,
+            "uploading",    uploading
+        );
+        if(row) {
+            json_array_append_new(jn_data, row);
+        }
+    }
+    closedir(d);
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %d SPAs in %s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data), gui_dir),
+        0, jn_data, kw);
 }
 
 

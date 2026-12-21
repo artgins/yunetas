@@ -284,7 +284,15 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
 - Certs: `cert-sync-now`, `cert-sync-status`, and `info-certs` (7.34.47),
   the certificates of the node with their dates, their keys and the yunos
   that name them. Before it, an operator read them with `openssl x509` over
-  SSH.
+  SSH. Since 7.34.48 also `issue-cert`, `renew-certs`, `delete-cert`,
+  `install-cert`, `list-certbot-certs` and the account and credentials of
+  certbot (§5.6, phase D).
+- The web server (7.34.48, §5.6): `webserver-status`,
+  `list-webserver-confs`, the read, write, delete, restore and confirmation
+  of its configuration, its test and its reload. A write needs nginx to run
+  as `yuneta`.
+- The bundles of the SPAs (7.34.48, §5.6): `upload-gui`, `rollback-gui`,
+  `list-guis`, in place of `rsync` over SSH.
 - **Reading any file of the node** (7.34.4). `agent22`'s `list-directory`
   and `read-file-chunk` (permission `read-files`) list any directory and
   read any regular file that the user of the agents can read, in chunks of
@@ -706,7 +714,10 @@ one more inbound port the seal has to keep open.
 
 A sealed node has no SSH, so the agent must manage its web server and its
 certificates. The user chose this design on 2026-12-21. The commands are in
-the main agent, in five phases. Each phase is its own release.
+the main agent, in five phases. All five are in 7.34.48. A node moves to
+nginx as `yuneta` when its vhosts read the store (phase B): wattyzer since
+2026-12-21, the other nodes when the deploy center moves their vhosts.
+Their commands are in `yunos/yuneta_agent.md`.
 
 | Phase | Commands of the agent, or change | Role of a leaf |
 |---|---|---|

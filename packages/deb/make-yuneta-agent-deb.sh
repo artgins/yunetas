@@ -637,6 +637,11 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/install-package" \
 # file of /yuneta to start it. Its header has the rule.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
     "${WORKDIR}/usr/libexec/yuneta/yuneta-webserver"
+# The root half of the certificate commands of the agent (7.34.48+): certbot
+# runs as root, the agent writes only the data of a request. Its header has
+# the layout and the checks.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/node-certs" \
+    "${WORKDIR}/usr/libexec/yuneta/node-certs"
 
 # --- The wrapper the unit calls ---
 #

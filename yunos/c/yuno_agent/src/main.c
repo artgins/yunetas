@@ -276,6 +276,14 @@ PRIVATE char variable_config[]= "\
                             'delete-webserver-conf',                \n\
                             'restore-webserver-conf',               \n\
                             'confirm-webserver-conf',               \n\
+                            'issue-cert',                           \n\
+                            'renew-certs',                          \n\
+                            'delete-cert',                          \n\
+                            'install-cert',                         \n\
+                            'set-certbot-account',                  \n\
+                            'set-certbot-credentials',              \n\
+                            'upload-gui',                           \n\
+                            'rollback-gui',                         \n\
                             'update-realm',                         \n\
                             'delete-realm',                         \n\
                             'install-binary',                       \n\
@@ -383,6 +391,10 @@ PRIVATE char variable_config[]= "\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\
                             'list-webserver-backups',               \n\
+                            'list-certbot-certs',                   \n\
+                            'certbot-status',                       \n\
+                            'certs-job-status',                     \n\
+                            'list-guis',                            \n\
                             'dir-yuneta',                           \n\
                             'dir-realms',                           \n\
                             'dir-repos',                            \n\

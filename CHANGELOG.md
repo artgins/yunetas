@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v7.34.48 (2026-12-21)
+
+The agent manages the web server and the certificates of a node with no
+SSH: NODE_SEALING.md §5.6, its phases A to E. In C only the agent changes.
+The package adds two programs of root, `/usr/libexec/yuneta/yuneta-webserver`
+and `/usr/libexec/yuneta/node-certs`, and the unit of the web server runs
+the first. The tests that the change touches ran on the development
+machine: `ctest -R 'c_agent|authz|ytls|c_controlcenter$'`, 59 of 59. No
+measured figure runs this code, so there is no study. The agents change by
+adding only: commands and attributes. One behavior of the package changes:
+the web server runs as `yuneta` on a node whose vhosts read the store of
+certificates (wattyzer), and stays root on a node whose vhosts read
+`/etc/letsencrypt`. Install it on staging (`wattyzer`) first.
+
 ### Added
 
 - **The agent reads the web server of the node: `webserver-status` and
@@ -42,6 +56,41 @@
   stays, a broken one and an old `sha256` refused with nothing changed, a
   restore and a delete.
 
+- **The agent makes, renews, installs and deletes certificates.**
+  `issue-cert` (DNS or webroot challenge), `renew-certs`, `delete-cert`,
+  `install-cert`, `set-certbot-account`, `set-certbot-credentials`,
+  `list-certbot-certs`, `certbot-status` and `certs-job-status`. certbot
+  runs as root through `/usr/libexec/yuneta/node-certs`, a new program of
+  root in the package, as `install-package` of agent22 does: the agent
+  writes the data of a request, the program checks each value and runs
+  certbot in a transient unit. After a new certificate the program runs the
+  certbot hook, so the store has its copy at once. `delete-cert` refuses a
+  certificate that `info-certs` shows in use, unless `force=1`.
+  `install-cert` puts a certificate of another CA in the store, after it
+  checks that the key is the key of the certificate. The credentials of the
+  DNS challenge move to root (`/etc/yuneta/certbot/<plugin>.ini`, 0600): up
+  to 7.34.47 they were a file of `yuneta` in `/yuneta/store/certs/`, which
+  `read-file` read. `set-certbot-credentials` points every lineage that read
+  them elsewhere to the new file, and removes the identical copy of the
+  store. Phase D of NODE_SEALING.md §5.6. On wattyzer: the 14 lineages
+  pointed to the new credentials, and a renewal of all 14 in a dry run, as
+  a job, 14 successes. On the development machine: an install with a key that is not the
+  pair refused, an install, a delete refused while a vhost used the
+  certificate, and a delete.
+
+- **The agent publishes the bundle of a SPA: `upload-gui`, `rollback-gui`
+  and `list-guis`.** A `tar.gz` of `dist/`, in parts or in one. When the
+  last part arrives, the agent checks its `sha256`, unpacks it beside the
+  vhost (a bundle with a symbolic link is refused), and exchanges the two
+  directories in one step (`renameat2(RENAME_EXCHANGE)`), so nginx never
+  serves half a bundle. The old version stays as
+  `/yuneta/gui/.<fqdn>.prev-<time>/` (the last 3), and `rollback-gui`
+  exchanges back. Up to now every release of a SPA went with `rsync` over
+  SSH, the most frequent use of SSH in the ledger of NODE_SEALING.md. Phase
+  E of §5.6. Checked on the development machine: two versions, two
+  rollbacks, a wrong `sha256` and a symbolic link refused, and an upload in
+  two parts with a wrong `offset` refused.
+
 ### Changed
 
 - **nginx runs as `yuneta` when its configuration allows it.** The unit
@@ -67,6 +116,13 @@
   `nginx -s reload` of the certbot hook) and six sites. This is phase B of
   NODE_SEALING.md §5.6. Page: files-outside-yuneta.md, "The user of the web
   server".
+- **Two findings of a security review of the program of the web server,
+  fixed before the release.** It gives to the user of the agents only the
+  files of `logs/` with one name (`-links 1`): a hard link planted there can
+  be a file of root elsewhere. And nginx, its master and its workers,
+  runs as the user of the agents, which has `sudo`: a user of its own for
+  nginx, with no `sudo`, is in `TODO.md`. Before 7.34.48 the workers ran as
+  `yuneta` too.
 - **The cert sync of the agent reloads nginx when nginx runs as `yuneta`.**
   After a sync that changed a copy of the store, the agent sends `SIGHUP` to
   the master of nginx when it runs as the user of the agent, and logs an

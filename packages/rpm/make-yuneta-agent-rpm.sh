@@ -1239,6 +1239,11 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/install-package" \
 # file of /yuneta to start it. Its header has the rule.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
     "${STAGE}/usr/libexec/yuneta/yuneta-webserver"
+# The root half of the certificate commands of the agent (7.34.48+): certbot
+# runs as root, the agent writes only the data of a request. Its header has
+# the layout and the checks.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/node-certs" \
+    "${STAGE}/usr/libexec/yuneta/node-certs"
 
 # --- The node's web server, as its own unit ---
 #
@@ -1957,6 +1962,7 @@ cp -a %{_staging}/. %{buildroot}/
 %attr(0755,root,root) /usr/libexec/yuneta/yuneta-label-print
 %attr(0755,root,root) /usr/libexec/yuneta/install-package
 %attr(0755,root,root) /usr/libexec/yuneta/yuneta-webserver
+%attr(0755,root,root) /usr/libexec/yuneta/node-certs
 # The agent's own pair, made on the node (yuneta-agent-cert): owned, never
 # shipped, so that an upgrade from a package that shipped it does not erase
 # the pair %post has just made (rpm erases the old package's files AFTER it)

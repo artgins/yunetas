@@ -1262,7 +1262,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -1399,6 +1399,99 @@ Two limits:
 The control center's `info-certs agent_id=<uuid or hostname>` sends
 `info-certs` to the agent of that node, with the permission `list-agents`,
 as its `info-machine` does. It passes `warn_days`.
+
+(yuneta-agent-certbot)=
+## Making and deleting certificates (`issue-cert`, `delete-cert`, `install-cert`)
+
+On a sealed node, the agent asks certbot for certificates, and deletes them
+(7.34.48+). certbot runs as root, and the agent never runs it. The agent
+writes the data of a request in `/yuneta/agent/node-certs/request`. Then
+`sudo -n /usr/libexec/yuneta/node-certs start`, a program of root in the
+package, checks each value again and runs certbot in a transient unit,
+`yuneta-node-certs-<time>`. The answer comes at once, and
+`certs-job-status` says how the job went:
+
+```bash
+# Once on each node: the account, and the credentials of the DNS challenge
+ycommand -c 'set-certbot-account email=sysop@example.com'
+ycommand -c "set-certbot-credentials plugin=dns-ovh content64=\$\$(ovh.ini)"
+ycommand -c 'certbot-status'
+
+# A certificate, by DNS (wildcards too) or by the webroot of a vhost
+ycommand -c 'issue-cert cert_name=example.com domains=example.com,*.example.com'
+ycommand -c 'issue-cert cert_name=app.example.com domains=app.example.com challenge=webroot webroot=/yuneta/gui/app.example.com'
+ycommand -c 'certs-job-status'
+
+ycommand -c 'list-certbot-certs'
+ycommand -c 'renew-certs dry_run=1'
+ycommand -c 'delete-cert name=old.example.com'
+
+# A certificate of another CA, with its key
+ycommand -c "install-cert name=internal crt64=\$\$(internal.crt) key64=\$\$(internal.key) chain64=\$\$(ca.pem)"
+```
+
+Run `issue-cert dry_run=1` (or `staging=1`) before a real certificate.
+Let's Encrypt limits the certificates of a domain in a week.
+
+What each command does:
+
+| Command | What it does | Role of a leaf |
+|---|---|---|
+| `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with a directory under `/yuneta/gui/`. After a real certificate, `node-certs` adds the name to `certs.list` when that file is there, and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
+| `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. | `agent-deploy` |
+| `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list`. For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
+| `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). A name that the store has needs `replace=1`. | `agent-deploy` |
+| `set-certbot-account` | The email of the account of certbot, in `/etc/yuneta/node-certs.conf`. | `agent-deploy` |
+| `set-certbot-credentials` | The credentials of the DNS plugin, in `/etc/yuneta/certbot/<plugin>.ini` (root, 0600). Each lineage that reads the credentials of that plugin from another file reads them from there afterwards, and `node-certs` keeps a copy of each changed conf (`<name>.conf.bak-<time>`). A copy of the same credentials in `/yuneta/store/certs/` goes. | `agent-deploy` |
+| `list-certbot-certs` | The lineages of certbot: name, challenge, days left, domains, and `store_copy` (`same`, `differs` or `none`). | `agent-read` |
+| `certbot-status`, `certs-job-status` | certbot and its configuration. The result and the journal of the last job. | `agent-read` |
+
+Only one job runs at a time. The plugins of the DNS challenge are
+`dns-ovh`, `dns-cloudflare`, `dns-route53`, `dns-digitalocean`,
+`dns-google` and `dns-rfc2136`, when certbot has the plugin installed. The
+credentials are never a path that the operator gives, because root does not
+read a file that the operator chose. Up to 7.34.47 the credentials of the
+nodes of artgins were in `/yuneta/store/certs/ovh.artgins.ini`, a file of
+`yuneta`. So `read-file` of the agent read them, and with them anybody can
+change the DNS of every domain of the account. `set-certbot-credentials`
+moves them to root.
+
+(yuneta-agent-gui)=
+## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)
+
+The bundle of a SPA goes to `/yuneta/gui/<fqdn>/` through the agent, with
+no `rsync` and no SSH (7.34.48+):
+
+```bash
+cd dist && tar -czf ../bundle.tgz . && cd ..
+ycommand -c "upload-gui fqdn=app.example.com sha256=$(sha256sum bundle.tgz | cut -d' ' -f1) size=$(stat -c %s bundle.tgz) offset=0 content64=\$\$(bundle.tgz)"
+ycommand -c 'rollback-gui fqdn=app.example.com'
+ycommand -c 'list-guis'
+```
+
+A large bundle goes in parts: each part gives the `offset` where it goes,
+`0` for the first and the bytes sent so far for the next. The agent appends
+each part to `/yuneta/gui/.upload-<fqdn>.tar.gz`, and refuses a part whose
+`offset` is not the size it has. A part at `offset=0` starts over. When the
+last part arrives, the agent does these steps:
+
+1. It checks the `sha256` of the whole file. Another `sha256` removes the
+   file, and nothing changes.
+2. It unpacks the file into `/yuneta/gui/.<fqdn>.new-<time>/` (`tar`, with
+   no owner and no mode of the archive). A bundle with a symbolic link is
+   refused, and nothing changes.
+3. It exchanges that directory with `/yuneta/gui/<fqdn>/` in one step
+   (`renameat2(RENAME_EXCHANGE)`). So nginx never serves half a bundle.
+4. It keeps the old version as `/yuneta/gui/.<fqdn>.prev-<time>/`, the
+   last 3.
+
+`rollback-gui` exchanges the SPA with its newest previous version. What was
+in place becomes the newest previous version, so a second `rollback-gui`
+goes forward again. `list-guis` gives each SPA with its previous versions
+and an upload in progress. A `fqdn` is `[a-z0-9.-]`, 200 bytes at most. The
+attribute `gui_dir` (`/yuneta/gui`, configuration only) names the
+directory. `upload-gui` and `rollback-gui` are in the role `agent-deploy`,
+and `list-guis` in `agent-read`.
 
 (yuneta-agent-webserver)=
 ## The web server of the node (`webserver-status`, `list-webserver-confs`)
