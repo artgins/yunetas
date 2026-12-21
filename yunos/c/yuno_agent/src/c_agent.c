@@ -657,8 +657,7 @@ PRIVATE sdata_desc_t pm_issue_cert[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "cert_name",    0,              0,          "The name of the certificate in certbot and in the store"),
 SDATAPM (DTP_STRING,    "domains",      0,              0,          "Its domains, separated by blanks or commas (*.example.com for a wildcard, dns only)"),
-SDATAPM (DTP_STRING,    "challenge",    0,              "dns",      "dns (the plugin of set-certbot-credentials) or webroot"),
-SDATAPM (DTP_STRING,    "webroot",      0,              0,          "With challenge=webroot: the root of the vhost, under /yuneta/gui/"),
+SDATAPM (DTP_STRING,    "challenge",    0,              "dns",      "dns (the plugin of set-certbot-credentials) or webroot (/var/lib/yuneta/acme-webroot, root's, served by each vhost at /.well-known/acme-challenge/)"),
 SDATAPM (DTP_BOOLEAN,   "staging",      0,              0,          "The staging server of Let's Encrypt (a certificate no browser trusts)"),
 SDATAPM (DTP_BOOLEAN,   "dry_run",      0,              0,          "A test: nothing is saved"),
 SDATA_END()
@@ -12349,7 +12348,6 @@ PRIVATE json_t *cmd_issue_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 {
     const char *cert_name = kw_get_str(gobj, kw, "cert_name", "", 0);
     const char *challenge = kw_get_str(gobj, kw, "challenge", "dns", 0);
-    const char *webroot = kw_get_str(gobj, kw, "webroot", "", 0);
     char domains[2048];
     snprintf(domains, sizeof(domains), "%s", kw_get_str(gobj, kw, "domains", "", 0));
     for(char *p = domains; *p; p++) {
@@ -12359,16 +12357,16 @@ PRIVATE json_t *cmd_issue_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
     if(empty_string(cert_name) || empty_string(domains) ||
             !request_value_ok(cert_name) || !request_value_ok(domains) ||
-            !request_value_ok(challenge) || !request_value_ok(webroot) || strchr(cert_name, ' ')) {
+            !request_value_ok(challenge) || strchr(cert_name, ' ')) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: issue-cert cert_name=<name> domains=<d1,d2> [challenge=dns|webroot webroot=<dir>]: "
+            json_sprintf("%s: issue-cert cert_name=<name> domains=<d1,d2> [challenge=dns|webroot]: "
                 "values of [A-Za-z0-9._*@/-]", gobj_yuno_role_plus_name()),
             0, 0, kw);
     }
     char request[4096];
     snprintf(request, sizeof(request),
-        "action=issue\ncert_name=%s\ndomains=%s\nchallenge=%s\nwebroot=%s\nstaging=%d\ndry_run=%d\n",
-        cert_name, domains, challenge, webroot,
+        "action=issue\ncert_name=%s\ndomains=%s\nchallenge=%s\nstaging=%d\ndry_run=%d\n",
+        cert_name, domains, challenge,
         kw_get_bool(gobj, kw, "staging", 0, 0)? 1 : 0,
         kw_get_bool(gobj, kw, "dry_run", 0, 0)? 1 : 0
     );

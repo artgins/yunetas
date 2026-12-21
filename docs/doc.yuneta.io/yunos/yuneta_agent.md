@@ -1419,7 +1419,7 @@ ycommand -c 'certbot-status'
 
 # A certificate, by DNS (wildcards too) or by the webroot of a vhost
 ycommand -c 'issue-cert cert_name=example.com domains=example.com,*.example.com'
-ycommand -c 'issue-cert cert_name=app.example.com domains=app.example.com challenge=webroot webroot=/yuneta/gui/app.example.com'
+ycommand -c 'issue-cert cert_name=app.example.com domains=app.example.com challenge=webroot'
 ycommand -c 'certs-job-status'
 
 ycommand -c 'list-certbot-certs'
@@ -1437,7 +1437,7 @@ What each command does:
 
 | Command | What it does | Role of a leaf |
 |---|---|---|
-| `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with a directory under `/yuneta/gui/`. After a real certificate, `node-certs` adds the name to `certs.list` when that file is there, and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
+| `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with `/var/lib/yuneta/acme-webroot` (below). After a real certificate, `node-certs` adds the name to `certs.list` when that file is there, and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
 | `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. | `agent-deploy` |
 | `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list`. For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
 | `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). A name that the store has needs `replace=1`. | `agent-deploy` |
@@ -1445,6 +1445,17 @@ What each command does:
 | `set-certbot-credentials` | The credentials of the DNS plugin, in `/etc/yuneta/certbot/<plugin>.ini` (root, 0600). Each lineage that reads the credentials of that plugin from another file reads them from there afterwards, and `node-certs` keeps a copy of each changed conf (`<name>.conf.bak-<time>`). A copy of the same credentials in `/yuneta/store/certs/` goes. | `agent-deploy` |
 | `list-certbot-certs` | The lineages of certbot: name, challenge, days left, domains, and `store_copy` (`same`, `differs` or `none`). | `agent-read` |
 | `certbot-status`, `certs-job-status` | certbot and its configuration. The result and the journal of the last job. | `agent-read` |
+
+The webroot challenge always uses `/var/lib/yuneta/acme-webroot`, a
+directory of root. certbot writes the challenge there as root, so never in a
+directory of `yuneta`, where a link can lead it anywhere. Each vhost that
+takes a certificate by webroot serves that directory:
+
+```nginx
+location ^~ /.well-known/acme-challenge/ {
+    root /var/lib/yuneta/acme-webroot;
+}
+```
 
 Only one job runs at a time. The plugins of the DNS challenge are
 `dns-ovh`, `dns-cloudflare`, `dns-route53`, `dns-digitalocean`,

@@ -14,8 +14,10 @@
 #     /yuneta/agent/node-certs/request
 #                 written by the agent: one `key=value` a line, the keys
 #                 action (issue, renew, delete), cert_name, domains (blank
-#                 separated), challenge (dns, webroot), webroot, staging
-#                 (0/1), dry_run (0/1). This program only READS it, in
+#                 separated), challenge (dns, webroot), staging (0/1),
+#                 dry_run (0/1). The webroot challenge always uses
+#                 /var/lib/yuneta/acme-webroot, root's: certbot writes there
+#                 as root, so never in a directory of yuneta. This program only READS it, in
 #                 `start`: it refuses a link or what is not a regular file,
 #                 checks each value, and copies the values it took to
 #                 /var/lib/yuneta/node-certs/request.
@@ -59,7 +61,8 @@
 #           All Rights Reserved.
 #
 set -u
-set -f      # no pathname expansion: a domain is *.example.com, not a file
+set -f      # no pathname expansion: a domain is *.example.com, not a file.
+            # The loops over files turn it on for themselves (set +f).
 
 PROGRAM="/usr/libexec/yuneta/node-certs"
 REQUEST="/yuneta/agent/node-certs/request"
@@ -68,6 +71,7 @@ CONF="/etc/yuneta/node-certs.conf"
 CRED_DIR="/etc/yuneta/certbot"
 LIVE="/etc/letsencrypt/live"
 RENEWAL="/etc/letsencrypt/renewal"
+ACME_WEBROOT="/var/lib/yuneta/acme-webroot"     # root's: the webroot challenge
 HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
 STORE="/yuneta/store/certs"
 UNIT_PREFIX="yuneta-node-certs-"
@@ -225,14 +229,13 @@ do_start() {
                     webroot=""
                     ;;
                 webroot)
-                    case "$webroot" in
-                        /yuneta/gui/*) ;;
-                        *) refuse "a webroot under /yuneta/gui/" ;;
-                    esac
-                    case "$webroot" in
-                        *..*|*[!A-Za-z0-9._/-]*) refuse "a webroot of [A-Za-z0-9._/-], no '..'" ;;
-                    esac
-                    [ -d "$webroot" ] || refuse "the webroot is not a directory: $webroot"
+                    #
+                    #   Never a directory of yuneta: certbot writes the
+                    #   challenge as root, and yuneta could put a link in
+                    #   its way at any time. A directory of root, that each
+                    #   vhost serves (location ^~ /.well-known/acme-challenge/)
+                    #
+                    webroot="$ACME_WEBROOT"
                     ;;
                 *)
                     refuse "a challenge dns or webroot"
@@ -312,7 +315,10 @@ do_run() {
                 plugin="$(conf_get dns_plugin)"
                 set -- "$@" "--authenticator" "$plugin" "--${plugin}-credentials" "${CRED_DIR}/${plugin}.ini"
             else
-                set -- "$@" --webroot -w "$webroot"
+                mkdir -p "${ACME_WEBROOT}/.well-known/acme-challenge"
+                chown -R root:root "$ACME_WEBROOT"
+                chmod -R u=rwX,go=rX "$ACME_WEBROOT"
+                set -- "$@" --webroot -w "$ACME_WEBROOT"
             fi
             for d in $domains; do
                 set -- "$@" -d "$d"
@@ -367,6 +373,7 @@ do_run() {
 
 do_list() {
     [ -d "$RENEWAL" ] || exit 0
+    set +f
     for conf in "$RENEWAL"/*.conf; do
         [ -f "$conf" ] || continue
         name="$(basename "$conf" .conf)"
@@ -379,6 +386,7 @@ do_list() {
         fi
         printf '%s\t%s\t%s\n' "$name" "$auth" "$b64"
     done
+    set -f
 }
 
 do_status() {
@@ -445,6 +453,7 @@ case "${1:-}" in
         #
         key="$(printf '%s' "$plugin" | tr '-' '_')_credentials"
         stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+        set +f
         if [ -d "$RENEWAL" ]; then
             for conf in "$RENEWAL"/*.conf; do
                 [ -f "$conf" ] || continue
@@ -465,6 +474,7 @@ case "${1:-}" in
                 as_owner rm -f "$f" && echo "removed the copy in the store: $(basename "$f")"
             fi
         done
+        set -f
         echo "ok"
         ;;
     *)

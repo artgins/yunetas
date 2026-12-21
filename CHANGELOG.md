@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## v7.34.49 (2026-12-21)
+
+A lite release that fixes two findings of a security review of
+`/usr/libexec/yuneta/node-certs` of 7.34.48. Install 7.34.49, not 7.34.48.
+Only the agent changes in C (`issue-cert` loses its parameter `webroot`).
+The tests that the change touches ran on the development machine, and the
+program ran by hand on wattyzer. No measured figure runs this code, so there
+is no study.
+
+### Fixed
+
+- **`node-certs list` gave nothing, and `set-credentials` pointed no
+  lineage (7.34.48).** The program stops the expansion of file names
+  (`set -f`), so that a domain `*.example.com` stays a domain. That also
+  stopped its loops over `/etc/letsencrypt/renewal/*.conf` and
+  `/yuneta/store/certs/*.ini`. Those loops now allow the expansion for
+  themselves. On wattyzer the credentials had moved with the program before
+  `set -f`, and `list` gives the 14 lineages again.
+- **The webroot challenge writes only in a directory of root.** In 7.34.48
+  `issue-cert challenge=webroot` took a `webroot` under `/yuneta/gui/`, a
+  tree of `yuneta`. certbot writes the challenge there as root, and
+  `yuneta` can put a link in its way at any time, so a check before the
+  write does not help. The challenge now always uses
+  `/var/lib/yuneta/acme-webroot` (root's, made by the program), and
+  `issue-cert` has no `webroot` parameter. A vhost serves that directory
+  with `location ^~ /.well-known/acme-challenge/ { root
+  /var/lib/yuneta/acme-webroot; }`. On wattyzer, a request with
+  `webroot=/etc` went to that directory, and `/etc` was not touched.
+
 ## v7.34.48 (2026-12-21)
 
 The agent manages the web server and the certificates of a node with no
