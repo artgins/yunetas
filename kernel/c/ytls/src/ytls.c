@@ -63,20 +63,12 @@ PUBLIC const char *ytls_get_system_ca_bundle(void)
 }
 
 /***************************************************************************
-    Startup tls
+    The backend of a library name, "openssl" or "mbedtls". NULL, logged,
+    for one that is not compiled in.
  ***************************************************************************/
-PUBLIC hytls ytls_init(
-    hgobj gobj,
-    json_t *jn_config,  // not owned
-    BOOL server
-)
+PRIVATE api_tls_t *api_tls_of_library(hgobj gobj, const char *tls_library)
 {
-    /*--------------------------------*
-     *      Load tls library
-     *--------------------------------*/
     api_tls_t *api_tls = 0;
-
-    const char *tls_library = kw_get_str(gobj, jn_config, "library", TLS_LIBRARY_NAME, 0);
     SWITCHS(tls_library) {
 #ifdef CONFIG_HAVE_OPENSSL
         ICASES("openssl")
@@ -101,6 +93,25 @@ PUBLIC hytls ytls_init(
         break;
     } SWITCHS_END;
 
+    return api_tls;
+}
+
+/***************************************************************************
+    Startup tls
+ ***************************************************************************/
+PUBLIC hytls ytls_init(
+    hgobj gobj,
+    json_t *jn_config,  // not owned
+    BOOL server
+)
+{
+    /*--------------------------------*
+     *      Load tls library
+     *--------------------------------*/
+    api_tls_t *api_tls = api_tls_of_library(
+        gobj,
+        kw_get_str(gobj, jn_config, "library", TLS_LIBRARY_NAME, 0)
+    );
     if(!api_tls) {
         /*
          *  No context, never fatal: a client's connection fails, a server's
@@ -113,6 +124,62 @@ PUBLIC hytls ytls_init(
      *      Init tls
      *--------------------------------*/
     return api_tls->init(gobj, jn_config, server);
+}
+
+/***************************************************************************
+    The certificates of a file on disk, with no TLS context
+ ***************************************************************************/
+PUBLIC json_t *ytls_read_cert_file(
+    hgobj gobj,
+    const char *path,
+    const char *library
+)
+{
+    if(empty_string(path)) {
+        gobj_log_error(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_PARAMETER,
+            "msg",              "%s", "path of the certificate empty",
+            NULL
+        );
+        return NULL;
+    }
+    api_tls_t *api_tls = api_tls_of_library(
+        gobj,
+        empty_string(library)? TLS_LIBRARY_NAME : library
+    );
+    if(!api_tls) {
+        return NULL;    // Error already logged
+    }
+    return api_tls->read_cert_file(gobj, path);
+}
+
+/***************************************************************************
+    The public half of a private key file on disk
+ ***************************************************************************/
+PUBLIC json_t *ytls_read_key_file(
+    hgobj gobj,
+    const char *path,
+    const char *library
+)
+{
+    if(empty_string(path)) {
+        gobj_log_error(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_PARAMETER,
+            "msg",              "%s", "path of the key empty",
+            NULL
+        );
+        return NULL;
+    }
+    api_tls_t *api_tls = api_tls_of_library(
+        gobj,
+        empty_string(library)? TLS_LIBRARY_NAME : library
+    );
+    if(!api_tls) {
+        return NULL;    // Error already logged
+    }
+    return api_tls->read_key_file(gobj, path);
 }
 
 /***************************************************************************

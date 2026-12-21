@@ -200,6 +200,17 @@ ycommand -c 'cert-sync-status'
 stale or missing timestamp is a direct hint that the deploy hook is
 not firing.
 
+`info-certs` (7.34.47+) lists every certificate of the store and of the
+agents' own directory: its status, the days that are left, whether its key
+is its key, and the yunos whose configuration names it. Run it after a
+sync, to see what the yunos now serve:
+
+```bash
+ycommand -c 'info-certs'
+```
+
+See [`info-certs`](#yuneta-agent-info-certs) for the columns.
+
 ### Configurable attrs
 
 | Attr | Default | Set by | Purpose |

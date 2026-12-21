@@ -1262,7 +1262,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -1330,6 +1330,77 @@ What else to know:
 - A refusal is answered with `-403` and logged as an ERROR (*"No permission
   to execute command"*, or *"No permission to command-yuno of the
   command"*).
+
+(yuneta-agent-info-certs)=
+## The certificates of the node (`info-certs`)
+
+`info-certs` lists the certificates of the node, one row each (7.34.47+).
+It is a command of the role `agent-read`:
+
+```bash
+ycommand -c 'info-certs'
+ycommand -c 'info-certs warn_days=30'
+# From the control center, for a node:
+ycommand -w 10 -c 'info-certs agent_id=box-b'
+```
+
+```text
+store   name            status    days_remaining expires    cn              key   chain certs_in_file used_by
+"node"  "example.com"   "valid"   62             2027-02-21 "example.com"   match true  2             ["auth_bff^1801"]
+"node"  "old.example"   "expired" -90            2026-09-22 "old.example"   match true  2             []
+"agent" "controlcenter" "valid"   36534          2126-12-31 "controlcenter" none  false 1             ["agent"]
+"agent" "yuneta_agent"  "valid"   36534          2126-12-31 "yuneta_agent…" match false 1             ["agent"]
+```
+
+The comment of the answer counts what needs a look:
+`43 certificates: 2 expired, 1 expiring (fewer than 21 days), 0 to look at`.
+
+The agent reads two directories:
+
+| `store` | Directory | Key of `<name>.crt` | What is there |
+|---|---|---|---|
+| `node` | `cert_sync_store_dir`, `/yuneta/store/certs` | `private/<name>.key` | The copies of the Let's Encrypt certificates that the yunos serve. `copy-certs.sh` writes them. |
+| `agent` | `agent_certs_dir`, `/yuneta/agent/certs` | `<name>.key` | The pair that the agents serve on port 1993, and `controlcenter.crt`, the certificate of the control center that the agents trust. |
+
+Each `*.crt` file of the directory is a row. The agent skips the
+subdirectories, the hidden files, and the backups such as
+`yuneta_agent.crt.replaced-<date>`. The agent does not read
+`/etc/letsencrypt`, because that directory is of root with mode 0700. Its
+certificates are in the store as copies (see
+[cert management](#cert_management)).
+
+The columns of a row:
+
+| Column | Meaning |
+|---|---|
+| `status` | `valid`, `expiring` (fewer days left than `warn_days`, 21 by default), `expired`, `not-yet-valid`, `unreadable` (the agent cannot read the file) or `invalid` (the file holds no certificate). |
+| `days_remaining`, `expires` | The whole days to `not_after` (negative when it is expired), and `not_after` as a UTC date. |
+| `key` | `match` (the key is the key of the certificate), `mismatch`, `none` (no key file) or `unreadable` (no permission, or an encrypted key). Empty when the certificate is not read. |
+| `chain` | The store has `<name>.chain`. |
+| `certs_in_file` | The certificates in the file. A fullchain of Let's Encrypt has 2 or more. |
+| `used_by` | `agent` when the configuration of this agent names the certificate, its key or its chain. `<role>^<name>` for each enabled yuno whose configuration names one of the three, also as the value of a variable of `__json_config_variables__`. |
+
+The row has more keys than the table shows: `path`, `key_path`,
+`chain_path`, `dns_names`, `subject`, `issuer`, `self_signed`,
+`not_before`, `not_after`, `serial`, `spki_sha256`, `mtime` and `error`
+(why the certificate or its key is not read). The agent reads the files
+with [`ytls_read_cert_file()`](#ytls_read_cert_file) and
+[`ytls_read_key_file()`](#ytls_read_key_file), which log a WARNING for a
+file that holds no certificate and for a key that they cannot read.
+
+Three limits:
+
+- `used_by` does not name `agent22`. It uses the pair of the agent too, but
+  its configuration is not in the main agent.
+- `used_by` does not name nginx. A vhost names its certificates in
+  `/yuneta/bin/nginx/conf`, which is not a configuration of a yuno.
+- `expiring` on a copy of Let's Encrypt means that the renewal of certbot,
+  or the copy to the store, failed. certbot renews 30 days before the end.
+  Read `cert-sync-status` next.
+
+The control center's `info-certs agent_id=<uuid or hostname>` sends
+`info-certs` to the agent of that node, with the permission `list-agents`,
+as its `info-machine` does. It passes `warn_days`.
 
 (yuneta-agent-check-binaries)=
 ## The bytes of a binary (`sha256`, `check-binaries`)

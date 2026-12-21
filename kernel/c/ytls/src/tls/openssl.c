@@ -31,6 +31,8 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <errno.h>
 #include <time.h>
 
 #include <kwid.h>
@@ -137,6 +139,8 @@ PRIVATE void say_suppressed_handshakes(ytls_t *ytls, BOOL at_end);
 PRIVATE int reload_certificates(hytls ytls, json_t *jn_config);
 PRIVATE json_t *get_cert_info(hytls ytls);
 PRIVATE json_t *get_peer_cert_info(hsskt sskt);
+PRIVATE json_t *read_cert_file(hgobj gobj, const char *path);
+PRIVATE json_t *read_key_file(hgobj gobj, const char *path);
 PRIVATE const char *version(hytls ytls);
 PRIVATE hsskt new_secure_filter(
     hytls ytls,
@@ -173,7 +177,9 @@ PRIVATE api_tls_t api_tls = {
     flush,
     shutdown_sskt,
     set_peer_name,
-    get_peer_cert_info
+    get_peer_cert_info,
+    read_cert_file,
+    read_key_file
 };
 
 /***************************************************************************
@@ -1054,6 +1060,161 @@ PRIVATE json_t *get_peer_cert_info(hsskt sskt_)
     BOOL verified = (SSL_get_verify_mode(sskt->ssl) & SSL_VERIFY_PEER) &&
         SSL_get_verify_result(sskt->ssl) == X509_V_OK;
     json_object_set_new(info, "verified", json_boolean(verified));
+    return info;
+}
+
+/***************************************************************************
+ *  A key file is never read with a password: no prompt on a terminal
+ ***************************************************************************/
+PRIVATE int no_password_cb(char *buf, int size, int rwflag, void *u)
+{
+    (void)buf; (void)size; (void)rwflag; (void)u;
+    return -1;
+}
+
+/***************************************************************************
+ *  The text of the first error that OpenSSL queued, and the queue emptied
+ ***************************************************************************/
+PRIVATE const char *take_openssl_error(char *bf, size_t bfsize)
+{
+    unsigned long err = ERR_peek_error();
+    if(err) {
+        ERR_error_string_n(err, bf, bfsize);
+    } else {
+        snprintf(bf, bfsize, "%s", "no certificate or key found");
+    }
+    ERR_clear_error();
+    return bf;
+}
+
+/***************************************************************************
+ *  The certificates of a file: the fields of cert_info() for the first one,
+ *  and how many were read. PEM (the blocks that are not a certificate are
+ *  skipped, as mbedtls does) or else DER.
+ ***************************************************************************/
+PRIVATE json_t *read_cert_file(hgobj gobj, const char *path)
+{
+    ERR_clear_error();
+    BIO *bio = BIO_new_file(path, "rb");
+    if(!bio) {
+        int errno_ = errno;
+        ERR_clear_error();
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPENSSL,
+            "msg",          "%s", "Cannot open the certificate file",
+            "path",         "%s", path,
+            "errno",        "%d", errno_,
+            "serrno",       "%s", strerror(errno_),
+            NULL
+        );
+        return NULL;
+    }
+
+    json_t *info = NULL;
+    json_int_t count = 0;
+    X509 *cert;
+    while((cert = PEM_read_bio_X509(bio, NULL, no_password_cb, NULL)) != NULL) {
+        if(!info) {
+            info = cert_info(cert);
+        }
+        count++;
+        X509_free(cert);
+    }
+    ERR_clear_error();  // the end of the file is queued as an error
+
+    if(!info && BIO_reset(bio) == 0) {
+        cert = d2i_X509_bio(bio, NULL);
+        if(cert) {
+            info = cert_info(cert);
+            count = 1;
+            X509_free(cert);
+        }
+    }
+    BIO_free(bio);
+
+    if(!info) {
+        char error[256];
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPENSSL,
+            "msg",          "%s", "No certificate in the file",
+            "path",         "%s", path,
+            "error",        "%s", take_openssl_error(error, sizeof(error)),
+            NULL
+        );
+        return NULL;
+    }
+
+    json_object_set_new(info, "certs_in_file", json_integer(count));
+    return info;
+}
+
+/***************************************************************************
+ *  The sha256 of the public half (SPKI, DER) of a private key file, PEM or
+ *  else DER. An encrypted key is not read.
+ ***************************************************************************/
+PRIVATE json_t *read_key_file(hgobj gobj, const char *path)
+{
+    ERR_clear_error();
+    BIO *bio = BIO_new_file(path, "rb");
+    if(!bio) {
+        int errno_ = errno;
+        ERR_clear_error();
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPENSSL,
+            "msg",          "%s", "Cannot open the key file",
+            "path",         "%s", path,
+            "errno",        "%d", errno_,
+            "serrno",       "%s", strerror(errno_),
+            NULL
+        );
+        return NULL;
+    }
+
+    EVP_PKEY *pkey = PEM_read_bio_PrivateKey(bio, NULL, no_password_cb, NULL);
+    if(!pkey && BIO_reset(bio) == 0) {
+        ERR_clear_error();
+        pkey = d2i_PrivateKey_bio(bio, NULL);
+    }
+    BIO_free(bio);
+
+    if(!pkey) {
+        char error[256];
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPENSSL,
+            "msg",          "%s", "No key that can be read in the file",
+            "path",         "%s", path,
+            "error",        "%s", take_openssl_error(error, sizeof(error)),
+            NULL
+        );
+        return NULL;
+    }
+
+    json_t *info = NULL;
+    unsigned char *spki = NULL;
+    int spki_len = i2d_PUBKEY(pkey, &spki);
+    char hex[SHA256_HEX_LEN + 1];
+    if(spki_len > 0 && spki && sha256_hex(spki, (size_t)spki_len, hex, sizeof(hex)) == 0) {
+        info = json_pack("{s:s}", "spki_sha256", hex);
+    }
+    OPENSSL_free(spki);
+    EVP_PKEY_free(pkey);
+
+    if(!info) {
+        char error[256];
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPENSSL,
+            "msg",          "%s", "Cannot write the public half of the key",
+            "path",         "%s", path,
+            "error",        "%s", take_openssl_error(error, sizeof(error)),
+            NULL
+        );
+        return NULL;
+    }
     return info;
 }
 

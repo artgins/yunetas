@@ -442,6 +442,7 @@ PRIVATE json_t *cmd_my_permissions(hgobj gobj, const char *cmd, json_t *kw, hgob
 
 PRIVATE json_t *forward_to_agent(hgobj gobj, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_info_machine(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int ac_authz_store_changed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 GOBJ_DECLARE_EVENT(EV_PERMISSIONS_CHANGED);     // defined with the gclass, below
 PRIVATE BOOL user_may(hgobj gobj, const char *permission, json_t *kw, hgobj src);
@@ -545,6 +546,12 @@ PRIVATE sdata_desc_t pm_info_machine[] = {
 SDATAPM (DTP_STRING,    "agent_id",     0,              0,          "agent id (UUID or HOSTNAME)"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_info_certs[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "agent_id",     0,              0,          "agent id (UUID or HOSTNAME)"),
+SDATAPM (DTP_INTEGER,   "warn_days",    0,              0,          "A certificate with fewer days left is said expiring (the agent's default: 21)"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_command_agent[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "agent_id",     0,              0,          "agent id (UUID or HOSTNAME)"),
@@ -624,6 +631,7 @@ SDATACM (DTP_SCHEMA,    "list-agents",      0,                  pm_list_agents, 
 SDATACM2 (DTP_SCHEMA,   "command-agent",    SDF_WILD_CMD,       0,              pm_command_agent,cmd_command_agent,"Command to agent (agent id = UUID or HOSTNAME)"),
 SDATACM2 (DTP_SCHEMA,   "stats-agent",      SDF_WILD_CMD,       0,              pm_stats_agent, cmd_stats_agent, "Get statistics of agent"),
 SDATACM2 (DTP_SCHEMA,   "info-machine",     0,                  0,              pm_info_machine,cmd_info_machine,"The machine of a node (os, cpu, memory, disks, network interfaces, uptime): info-machine of its agent's yuno"),
+SDATACM2 (DTP_SCHEMA,   "info-certs",       0,                  0,              pm_info_certs,  cmd_info_certs, "The certificates of a node (dates, status, key, chain, the yunos that use them): info-certs of its agent (agents 7.34.47+)"),
 SDATACM2 (DTP_SCHEMA,   "drop-agent",       SDF_WILD_CMD,       0,              pm_drop_agent,cmd_drop_agent,"Drop connection to agent (agent id = UUID or HOSTNAME)"),
 SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,    pm_write_tty,   0,              "Write data to tty (internal use)"),
 
@@ -1611,6 +1619,49 @@ PRIVATE json_t *cmd_info_machine(hgobj gobj, const char *cmd, json_t *kw_, hgobj
 
     json_object_set_new(kw, "agent_service", json_string("__yuno__"));
     json_object_set_new(kw, "cmd2agent", json_string("info-machine"));
+    priv->rxMsgs++;
+    return forward_to_agent(gobj, kw, src);
+}
+
+/***************************************************************************
+ *  The certificates of a node, as its agent answers them (info-certs of
+ *  C_AGENT, agents 7.34.47+): a command-agent with cmd2agent=info-certs to
+ *  the agent's own service, under the read-only permission of
+ *  list-agents, as info-machine. Answers at once with the dispatch; the
+ *  node's answer comes after.
+ ***************************************************************************/
+PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw_, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *kw = kw_duplicate(gobj, kw_);  // a kw copy: its gbuffer goes with a reference
+    KW_DECREF(kw_);
+
+    const char *permission = "list-agents";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("No permission to '%s' in service '%s'", permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(empty_string(kw_get_str(gobj, kw, "agent_id", "", 0))) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: what agent_id? (a node uuid or hostname: list-agents)",
+                gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    json_object_del(kw, "agent_service");   // the agent's own service, not one the client names
+    json_object_set_new(kw, "cmd2agent", json_string("info-certs"));
     priv->rxMsgs++;
     return forward_to_agent(gobj, kw, src);
 }

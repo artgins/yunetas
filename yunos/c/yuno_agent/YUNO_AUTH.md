@@ -1982,6 +1982,12 @@ row that found the lock of `copy-certs.sh` taken), plus a
 `cert-sync-now` gives the result of its tick, for example
 `cert-sync tick done: busy`.
 
+`info-certs` (7.34.47+) lists the certificates of `cert_sync_store_dir`
+and of `agent_certs_dir` (`/yuneta/agent/certs`), one row each: status,
+`days_remaining`, whether the key is the key of the certificate, its
+chain, and `used_by`, the yunos whose configuration names it. Its page is
+`yunos/yuneta_agent.md` ("The certificates of the node").
+
 ### 6.6 How a yuno reads its cert paths
 
 Direct from disk via its config. Example from

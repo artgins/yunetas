@@ -13,6 +13,28 @@
   column. The page of the gclasses of gobj-ui documents the three new functions,
   and the links of the JS API pages are repinned to gobj-ui 7.34.8. No
   application mounts the chart yet, so no SPA changes.
+- **The agent's `info-certs`: the certificates of the node.** It gives one
+  row for each `*.crt` of `/yuneta/store/certs` (the copies of Let's Encrypt
+  that the yunos serve, keys in `private/`) and of `/yuneta/agent/certs`
+  (the pair of the agents and `controlcenter.crt`, keys beside them). A row
+  has the status (`valid`, `expiring`, `expired`, `not-yet-valid`,
+  `unreadable` or `invalid`), the days left, the expiry date, whether the
+  key is the key of the certificate, the chain, and `used_by`: the agent and
+  each enabled yuno whose configuration names the certificate, its key or
+  its chain. `warn_days` (21 by default) sets when a certificate is
+  `expiring`. The comment counts what needs a look. It is in the role
+  `agent-read`. The new attribute `agent_certs_dir` names the second
+  directory. Before it, an operator read the certificates with `openssl
+  x509` over SSH, so this closes one more dependency of a sealed node.
+    - The control center's `info-certs agent_id=<node>` asks it, with the
+      permission `list-agents`, as `info-machine` does.
+    - ytls has two new functions for it: `ytls_read_cert_file()` reads a
+      certificate from a file (PEM or DER) with no TLS context, and
+      `ytls_read_key_file()` gives the `spki_sha256` of a private key. They
+      work in both backends, and they never ask for a password.
+    - Tests: `ytls/test_cert_file` (both backends, checked against the
+      `openssl` command), `c_agent_node_certs` (the rows), and a new case
+      in `c_controlcenter`.
 
 ## v7.34.46 (2026-12-20)
 

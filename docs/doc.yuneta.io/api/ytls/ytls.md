@@ -553,6 +553,113 @@ JSON_DECREF(peer)
 
 ---
 
+(ytls_read_cert_file)=
+## [`ytls_read_cert_file()`](https://github.com/artgins/yunetas/blob/7.34.46/kernel/c/ytls/src/ytls.c#L132)
+
+Reads a certificate file from disk, with no TLS context (7.34.47+). Use it
+for a certificate that no server has loaded: the agent's `info-certs` reads
+the certificates of a node with it.
+
+```C
+json_t *ytls_read_cert_file(
+    hgobj       gobj,
+    const char  *path,
+    const char  *library
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj that logs a failure. Can be `NULL`. |
+| `path` | `const char *` | The file. PEM with one or more certificates, or DER with one. The function skips the PEM blocks that are not a certificate, such as a key. |
+| `library` | `const char *` | The backend that reads the file: `"openssl"` or `"mbedtls"`. `NULL` or `""` selects `TLS_LIBRARY_NAME`. |
+
+**Returns**
+
+A new `json_t` object owned by the caller. It has the keys of
+[`ytls_get_cert_info()`](#ytls_get_cert_info) for the FIRST certificate of
+the file (the leaf of a fullchain), and one more key:
+
+| Key | Type | Description |
+|---|---|---|
+| `certs_in_file` | `integer` | The number of certificates that the function read from the file. A fullchain of Let's Encrypt gives 2 or more. |
+
+The function returns `NULL` and logs a WARNING when it cannot open the
+file, or when the file holds no certificate. It returns `NULL` and logs an
+ERROR when `path` is empty, or when `library` is not compiled in.
+
+The two backends give the same keys and values, with one exception: each
+library writes the text of a DN in its own form. OpenSSL writes
+`/C=US/O=Org/CN=x`, and mbed-TLS writes `C=US, O=Org, CN=x`. The same
+difference applies to `ytls_get_cert_info()`.
+
+**Example**
+
+```C
+json_t *cert = ytls_read_cert_file(gobj, "/yuneta/store/certs/example.com.crt", NULL);
+if(cert) {
+    json_int_t not_after = json_integer_value(json_object_get(cert, "not_after"));
+    json_int_t days = (not_after - (json_int_t)time(NULL)) / 86400;
+    json_int_t n = json_integer_value(json_object_get(cert, "certs_in_file"));  /* 2: leaf + intermediate */
+    JSON_DECREF(cert)
+}
+```
+
+---
+
+(ytls_read_key_file)=
+## [`ytls_read_key_file()`](https://github.com/artgins/yunetas/blob/7.34.46/kernel/c/ytls/src/ytls.c#L160)
+
+Reads the public half of a private key file (7.34.47+). Use it to find out
+if a key is the key of a certificate. The answer contains nothing of the
+private half.
+
+```C
+json_t *ytls_read_key_file(
+    hgobj       gobj,
+    const char  *path,
+    const char  *library
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj that logs a failure. Can be `NULL`. |
+| `path` | `const char *` | The key file: PEM or DER, in PKCS#1, PKCS#8 or SEC1 form. The function does not read an encrypted key, and it never asks for a password. |
+| `library` | `const char *` | As in [`ytls_read_cert_file()`](#ytls_read_cert_file). |
+
+**Returns**
+
+A new `json_t` object owned by the caller, with one key:
+
+| Key | Type | Description |
+|---|---|---|
+| `spki_sha256` | `string` | The sha256 of the public key (SPKI, DER), lowercase hex. The key is the key of a certificate when this value is equal to the `spki_sha256` of the certificate. |
+
+The function returns `NULL` and logs a WARNING when it cannot open the
+file, or when the file holds no key that it can read without a password.
+It returns `NULL` and logs an ERROR when `path` is empty, or when `library`
+is not compiled in.
+
+**Example**
+
+```C
+json_t *cert = ytls_read_cert_file(gobj, "/yuneta/store/certs/example.com.crt", NULL);
+json_t *key = ytls_read_key_file(gobj, "/yuneta/store/certs/private/example.com.key", NULL);
+BOOL pair = cert && key && strcmp(
+    json_string_value(json_object_get(cert, "spki_sha256")),
+    json_string_value(json_object_get(key, "spki_sha256"))
+) == 0;
+JSON_DECREF(cert)
+JSON_DECREF(key)
+```
+
+---
+
 (ytls_get_last_error)=
 ## [`ytls_get_last_error()`](https://github.com/artgins/yunetas/blob/7.34.46/kernel/c/ytls/src/ytls.c#L267)
 

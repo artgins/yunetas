@@ -114,6 +114,8 @@ typedef struct api_tls_s {
     void (*shutdown)(hsskt sskt);
     void (*set_peer_name)(hsskt sskt, const char *peername, const char *sockname);
     json_t *(*get_peer_cert_info)(hsskt sskt);
+    json_t *(*read_cert_file)(hgobj gobj, const char *path);
+    json_t *(*read_key_file)(hgobj gobj, const char *path);
 } api_tls_t;
 
 typedef struct { // Common to all ytls_t types
@@ -214,6 +216,54 @@ PUBLIC json_t *ytls_get_cert_info(hytls ytls);
     presented no certificate.
 **rst**/
 PUBLIC json_t *ytls_get_peer_cert_info(hytls ytls, hsskt sskt);
+
+/**rst**
+    Read the certificates of a file, with no TLS context: a certificate that
+    is on disk, used by a server or not (an inventory of the certificates of
+    a node). The file is PEM (one or more certificates, other PEM blocks
+    such as a key are skipped) or DER (one certificate).
+
+    "library" is the backend that reads it: "openssl" or "mbedtls", NULL or
+    "" for TLS_LIBRARY_NAME. Both give the same fields and values, but the
+    text of "subject" and "issuer": each library writes a DN its own way
+    ("/C=US/O=Org/CN=x" and "C=US, O=Org, CN=x"), as in
+    ytls_get_cert_info().
+
+    Returns a new json object owned by the caller: the fields of
+    ytls_get_cert_info() for the FIRST certificate of the file (the leaf of
+    a fullchain), and
+      - "certs_in_file" (integer) how many certificates were read from it
+
+    Returns NULL, with a WARNING, when the file cannot be read or holds no
+    certificate.
+**rst**/
+PUBLIC json_t *ytls_read_cert_file(
+    hgobj gobj,
+    const char *path,
+    const char *library
+);
+
+/**rst**
+    Read the public half of a private key file (PEM or DER, PKCS#1, PKCS#8
+    or SEC1; never an encrypted one: no password is asked), to tell whether
+    it is the key of a certificate. Nothing of the private half is answered.
+
+    "library" as in ytls_read_cert_file().
+
+    Returns a new json object owned by the caller:
+      - "spki_sha256" (string) sha256 of its public key (SPKI, DER),
+                               lowercase hex: the key is the one of a
+                               certificate when it equals that certificate's
+                               "spki_sha256"
+
+    Returns NULL, with a WARNING, when the file cannot be read or holds no
+    key that can be read without a password.
+**rst**/
+PUBLIC json_t *ytls_read_key_file(
+    hgobj gobj,
+    const char *path,
+    const char *library
+);
 
 /**rst**
     Version tls

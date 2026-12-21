@@ -783,6 +783,20 @@ ycommand -w 10 -c 'info-machine agent_id=box-b'
 ycommand -w 10 -c 'command-agent agent_id=box-b agent_service=__yuno__ cmd2agent=info-machine'
 ```
 
+The certificates of a node (their status, the days that are left, their
+keys, and the yunos that name them) come from the agent's `info-certs`
+(agents 7.34.47+). The control center's `info-certs` (7.34.47+, permission
+`list-agents`) asks it in the same way. It sends the command to the
+agent's own service and passes `warn_days`:
+
+```bash
+ycommand -w 10 -c 'info-certs agent_id=box-b warn_days=30'
+# the same, by hand:
+ycommand -w 10 -c 'command-agent agent_id=box-b cmd2agent=info-certs warn_days=30'
+```
+
+An agent older than 7.34.47 answers that the command is not available.
+
 **3 — forward a command to one node** with `command-agent` (a `SDF_WILD_CMD`):
 
 ```bash
@@ -803,7 +817,7 @@ later, as a second answer along the same route.
 Since 7.33.0 the `data` of that first answer tells where the command went.
 It has three keys: `agent_id` is the `agent_id` as the client gave it, `id`
 is the node uuid, and `host` is the hostname of the session that got the
-command. `stats-agent` and `info-machine` answer the same.
+command. `stats-agent`, `info-machine` and `info-certs` answer the same.
 A command to a hostname answers as follows:
 
 ```text
@@ -1566,6 +1580,7 @@ never armed: all six read 0.
 | `command-agent` | Forward a command to one node (`agent_id`, `agent_service`, `cmd2agent`) |
 | `stats-agent` | Fetch stats from a node |
 | `info-machine` | The machine of a node (`agent_id`: uuid or hostname): os, cpu, memory, disks, network interfaces, uptime, as its agent's yuno answers `info-machine` (permission `list-agents`, 7.31.23+) |
+| `info-certs` | The certificates of a node (`agent_id`: uuid or hostname, and `warn_days`, optional), as its agent answers `info-certs` (permission `list-agents`, 7.34.47+) |
 | `drop-agent` | Drop every session of a node (`agent_id`: its uuid, or a hostname that one node has, or empty: every agent) |
 | `list-nodes` | The nodes and the keys of their agents, each with `connected`, `version` and `os` (of its agent in session, empty while it is away) and `key`: the accepted one, else the one presented (`state`: `pending`, `accepted`, `accepted_without_key`, `refused`, `knocking` or `other-key`, or empty: all. An `other-key` row is the key that the agent of an accepted node presents instead of its own, and the comment says what to do with it). `uuid`, `version`, `hostname`, `os`: regular expressions the node must match, all of them, as in `list-agents` (`list-nodes state=accepted hostname=^box-`). ycli shows a table: node uuid, hostname, state, connected, version, os, address, last seen, and the start of the key. The keys whole (64 characters) are in its form view: `*list-nodes state=knocking` |
 | `accept-node` | Pin a node's uuid to its key (`node_id`, and `spki_sha256`: the key the node gives, or `presented`: the start of it, at least 16 hex, to pin the key the node presented if it starts so. Permission `manage-nodes`). With `without_key=1` and no key, it accepts a node whose agent presents no key as it is, state `accepted_without_key`, and refuses a node whose record holds a key (7.34.8+): `accept-node node_id=<uuid> without_key=1` |

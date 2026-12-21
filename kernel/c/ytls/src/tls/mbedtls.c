@@ -46,6 +46,8 @@ Here's how the schema translates to mbedTLS:
 #ifdef CONFIG_HAVE_MBEDTLS
 
 #include <time.h>
+#include <errno.h>
+#include <unistd.h>
 
 #include <mbedtls/ssl.h>
 #include <mbedtls/error.h>
@@ -180,6 +182,8 @@ PRIVATE void say_suppressed_handshakes(ytls_t *ytls, BOOL at_end);
 PRIVATE int reload_certificates(hytls ytls, json_t *jn_config);
 PRIVATE json_t *get_cert_info(hytls ytls);
 PRIVATE json_t *get_peer_cert_info(hsskt sskt);
+PRIVATE json_t *read_cert_file(hgobj gobj, const char *path);
+PRIVATE json_t *read_key_file(hgobj gobj, const char *path);
 PRIVATE const char *version(hytls ytls);
 PRIVATE hsskt new_secure_filter(
     hytls ytls,
@@ -216,7 +220,9 @@ PRIVATE api_tls_t api_tls = {
     flush,
     shutdown_sskt,
     set_peer_name,
-    get_peer_cert_info
+    get_peer_cert_info,
+    read_cert_file,
+    read_key_file
 };
 
 /***************************************************************
@@ -994,6 +1000,154 @@ PRIVATE json_t *get_peer_cert_info(hsskt sskt_)
         !sskt->state_ref->request_only &&
         mbedtls_ssl_get_verify_result(&sskt->ssl) == 0;
     json_object_set_new(info, "verified", json_boolean(verified));
+    return info;
+}
+
+/***************************************************************************
+ *  PSA ready for a reading with no context (init() does it for one)
+ ***************************************************************************/
+PRIVATE BOOL psa_ready(hgobj gobj)
+{
+    psa_status_t psa_ret = psa_crypto_init();
+    if(psa_ret != PSA_SUCCESS) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MBEDTLS,
+            "msg",          "%s", "psa_crypto_init() FAILED",
+            "error_code",   "%d", (int)psa_ret,
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A file that can be read, or FALSE with a WARNING: mbedtls says only
+ *  "file io error", by a code that mbedtls_strerror() does not name
+ ***************************************************************************/
+PRIVATE BOOL file_readable(hgobj gobj, const char *path, const char *what)
+{
+    if(access(path, R_OK) != 0) {
+        int errno_ = errno;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MBEDTLS,
+            "msg",          "%s", what,
+            "path",         "%s", path,
+            "errno",        "%d", errno_,
+            "serrno",       "%s", strerror(errno_),
+            NULL
+        );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The certificates of a file: the fields of cert_info() for the first one,
+ *  and how many were read. PEM (only its certificate blocks are read) or
+ *  else DER.
+ ***************************************************************************/
+PRIVATE json_t *read_cert_file(hgobj gobj, const char *path)
+{
+    if(!psa_ready(gobj)) {
+        return NULL;    // Error already logged
+    }
+    if(!file_readable(gobj, path, "Cannot open the certificate file")) {
+        return NULL;    // Error already logged
+    }
+
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt_init(&chain);
+    /*
+     *  > 0: that many certificates of the file did not parse, and the
+     *  others are in the chain
+     */
+    int ret = mbedtls_x509_crt_parse_file(&chain, path);
+    if(ret < 0 || !chain.raw.p) {
+        char error_buf[256] = "no certificate found";
+        if(ret < 0) {
+            mbedtls_strerror(ret, error_buf, sizeof(error_buf));
+        }
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MBEDTLS,
+            "msg",          "%s", "No certificate in the file",
+            "path",         "%s", path,
+            "error",        "%s", error_buf,
+            NULL
+        );
+        mbedtls_x509_crt_free(&chain);
+        return NULL;
+    }
+
+    json_t *info = cert_info(&chain);
+    json_int_t count = 0;
+    for(const mbedtls_x509_crt *crt = &chain; crt && crt->raw.p; crt = crt->next) {
+        count++;
+    }
+    json_object_set_new(info, "certs_in_file", json_integer(count));
+    mbedtls_x509_crt_free(&chain);
+    return info;
+}
+
+/***************************************************************************
+ *  The sha256 of the public half (SPKI, DER) of a private key file, PEM or
+ *  DER. An encrypted key is not read (no password given).
+ ***************************************************************************/
+PRIVATE json_t *read_key_file(hgobj gobj, const char *path)
+{
+    if(!psa_ready(gobj)) {
+        return NULL;    // Error already logged
+    }
+    if(!file_readable(gobj, path, "Cannot open the key file")) {
+        return NULL;    // Error already logged
+    }
+
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    int ret = mbedtls_pk_parse_keyfile(&pk, path, NULL);
+    if(ret != 0) {
+        char error_buf[256];
+        mbedtls_strerror(ret, error_buf, sizeof(error_buf));
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MBEDTLS,
+            "msg",          "%s", "No key that can be read in the file",
+            "path",         "%s", path,
+            "error",        "%s", error_buf,
+            NULL
+        );
+        mbedtls_pk_free(&pk);
+        return NULL;
+    }
+
+    json_t *info = NULL;
+    unsigned char der[MBEDTLS_PK_MAX_PUBKEY_RAW_LEN + 64];   // + the algorithm and the headers
+    int len = mbedtls_pk_write_pubkey_der(&pk, der, sizeof(der));
+    char hex[SHA256_HEX_LEN + 1];
+    // written at the END of the buffer
+    if(len > 0 && sha256_hex(der + sizeof(der) - len, (size_t)len, hex, sizeof(hex)) == 0) {
+        info = json_pack("{s:s}", "spki_sha256", hex);
+    }
+    mbedtls_pk_free(&pk);
+
+    if(!info) {
+        char error_buf[256] = "";
+        if(len < 0) {
+            mbedtls_strerror(len, error_buf, sizeof(error_buf));
+        }
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MBEDTLS,
+            "msg",          "%s", "Cannot write the public half of the key",
+            "path",         "%s", path,
+            "error",        "%s", error_buf,
+            NULL
+        );
+        return NULL;
+    }
     return info;
 }
 

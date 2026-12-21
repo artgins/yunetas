@@ -31,6 +31,7 @@
 #include "dir_listing.h"
 #include "file_content.h"
 #include "find_new_yunos.h"
+#include "node_certs.h"
 #include "node_ports.h"
 #include "node_sample.h"
 #include "restart_plan.h"
@@ -166,6 +167,7 @@ PRIVATE void note_yuno_open(
     const char *yuno_startdate
 );
 PRIVATE json_t *find_living_yuno_pids(hgobj gobj, json_t *yuno);
+PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet);
 PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno);
 PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid);
 PRIVATE void send_stop_before_kill(json_t *jn_pids);
@@ -515,6 +517,7 @@ PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgo
 
 PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE int cert_sync_tick(hgobj gobj);
 PRIVATE int cert_sync_arm_timer(hgobj gobj);
@@ -591,6 +594,12 @@ PRIVATE sdata_desc_t pm_public_services[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
 SDATAPM (DTP_STRING,    "service",      0,              0,          "Service"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_info_certs[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_INTEGER,   "warn_days",    0,              "21",       "A certificate with fewer days left is said expiring (certbot renews at 30)"),
 SDATA_END()
 };
 
@@ -1120,6 +1129,7 @@ SDATACM2 (DTP_SCHEMA,   "restart-agent22",  SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nCertificates\n------------"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-now",    SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_now,"Run cert auto-sync immediately (copy letsencrypt + reload every yuno)"),
 SDATACM2 (DTP_SCHEMA,   "cert-sync-status", SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_status,"Show cert auto-sync state (last check, last action, failures)"),
+SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,                  pm_info_certs,  cmd_info_certs, "The certificates of the node (cert_sync_store_dir and agent_certs_dir): dates, status, key, chain, and the yunos whose configuration names them"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
@@ -1268,6 +1278,7 @@ SDATA (DTP_INTEGER,     "audit_keep_days",  SDF_WR,             "7",            
 SDATA (DTP_BOOLEAN,     "cert_sync_enabled",     SDF_WR|SDF_PERSIST, "1",           "Enable periodic TLS certificate auto-sync + hot-reload"),
 SDATA (DTP_INTEGER,     "cert_sync_interval_sec",SDF_WR|SDF_PERSIST, "900",         "Seconds between cert-sync checks (default 15 min)"),
 SDATA (DTP_STRING,      "cert_sync_store_dir",   SDF_RD,             "/yuneta/store/certs", "Directory watched for cert file changes (owned by yuneta). Config only"),
+SDATA (DTP_STRING,      "agent_certs_dir",       SDF_RD,             "/yuneta/agent/certs", "Directory of the agents' own certificates (their pair, the control center's), read by info-certs. Config only"),
 SDATA (DTP_STRING,      "cert_sync_copy_cmd",    SDF_RD,             "/usr/bin/sudo -n /yuneta/store/certs/copy-certs.sh", "Command to copy fresh letsencrypt certs into cert_sync_store_dir (runs root, with sh -c). Config only: up to 7.25.21 write-attr could set it, and persist it. Its exit 75 is reserved: busy (another run of copy-certs.sh holds its lock), not a failure"),
 SDATA (DTP_INTEGER,     "cert_sync_last_check",  SDF_RSTATS,         "0",           "Unix ts of last cert-sync check"),
 SDATA (DTP_INTEGER,     "cert_sync_last_action", SDF_RSTATS,         "0",           "Unix ts of last time a cert change was applied"),
@@ -10869,6 +10880,188 @@ PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hg
     return resp;
 }
 
+/***************************************************************************
+ *  The columns of info-certs shown in a table. The rows carry more (see
+ *  node_certs.h): path, dns_names, subject, not_before, not_after, serial,
+ *  spki_sha256, self_signed, key_path, chain_path, mtime, error.
+ ***************************************************************************/
+static const json_desc_t info_certs_desc[] = {
+// Name             Type        Defaults    Fillspace
+{"store",           "string",   "",         "7"},
+{"name",            "string",   "",         "30"},
+{"status",          "string",   "",         "15"},
+{"days_remaining",  "integer",  "0",        "5"},
+{"expires",         "string",   "",         "12"},
+{"cn",              "string",   "",         "24"},
+{"issuer",          "string",   "",         "24"},
+{"key",             "string",   "",         "10"},
+{"chain",           "boolean",  "0",        "5"},
+{"certs_in_file",   "integer",  "0",        "4"},
+{"used_by",         "json",     "",         "24"},
+{0}
+};
+
+/***************************************************************************
+ *  Command: info-certs
+ *  The certificates of the node: those of the store that the yunos read
+ *  (cert_sync_store_dir, their keys in private/) and the agents' own
+ *  (agent_certs_dir, their keys beside them). /etc/letsencrypt is root's
+ *  and is not read: the store holds its copies. used_by names this agent
+ *  and the enabled yunos whose configuration names the certificate, its
+ *  key or its chain; agent22, built with the same pair, is not seen.
+ ***************************************************************************/
+PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t warn_days = kw_get_int(gobj, kw, "warn_days", 21, 0);
+    if(warn_days < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: warn_days must be 0 or more", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    time_t now = time(NULL);
+
+    const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
+    const char *agent_dir = gobj_read_str_attr(gobj, "agent_certs_dir");
+    char store_key_dir[PATH_MAX];
+    if(!build_path(store_key_dir, sizeof(store_key_dir), store_dir, "private", NULL)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the path of the keys of %s is too long",
+                gobj_yuno_role_plus_name(), store_dir),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    struct {
+        const char *store;
+        const char *dir;
+        const char *key_dir;
+    } stores[] = {
+        {"node",    store_dir,  store_key_dir},
+        {"agent",   agent_dir,  agent_dir},
+    };
+
+    json_t *jn_data = json_array();
+    json_t *jn_unread = json_array();   // the directories not read, said in the comment
+    for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
+        char why[256] = "";
+        json_t *jn_rows = certs_of_dir(
+            gobj,
+            stores[i].store,
+            stores[i].dir,
+            stores[i].key_dir,
+            now,
+            warn_days,
+            why,
+            sizeof(why)
+        );
+        if(!jn_rows) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "info-certs: cannot read a directory of certificates",
+                "dir",          "%s", stores[i].dir,
+                "error",        "%s", why,
+                NULL
+            );
+            json_array_append_new(jn_unread, json_sprintf("%s (%s)", stores[i].dir, why));
+            continue;
+        }
+        json_array_extend(jn_data, jn_rows);
+        json_decref(jn_rows);
+    }
+
+    /*
+     *  Who names each one: this agent, and the enabled yunos
+     */
+    add_cert_users(jn_data, yuneta_json_config(), "agent");
+
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        json_object(),  // filter: every yuno
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+    size_t idx;
+    json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        if(kw_get_bool(gobj, yuno, "yuno_disabled", 0, 0)) {
+            continue;
+        }
+        json_t *hs_config = get_yuno_config(gobj, yuno, TRUE);
+        if(!hs_config) {
+            continue;   // a yuno with no configuration names no certificate
+        }
+        char user[NAME_MAX];
+        snprintf(user, sizeof(user), "%s^%s",
+            kw_get_str(gobj, yuno, "yuno_role", "", 0),
+            kw_get_str(gobj, yuno, "yuno_name", "", 0)
+        );
+        add_cert_users(jn_data, SDATA_GET_JSON(hs_config, "zcontent"), user);
+        json_decref(hs_config);
+    }
+    JSON_DECREF(iter)
+
+    /*
+     *  The comment: what needs a look
+     */
+    int n_expired = 0;
+    int n_expiring = 0;
+    int n_other = 0;    // not-yet-valid, unreadable, invalid, or a key that is not the one
+    json_t *row;
+    json_array_foreach(jn_data, idx, row) {
+        const char *status = kw_get_str(gobj, row, "status", "", 0);
+        const char *key = kw_get_str(gobj, row, "key", "", 0);
+        if(strcmp(status, "expired") == 0) {
+            n_expired++;
+        } else if(strcmp(status, "expiring") == 0) {
+            n_expiring++;
+        } else if(strcmp(status, "valid") != 0) {
+            n_other++;
+        } else if(strcmp(key, "mismatch") == 0 || strcmp(key, "unreadable") == 0) {
+            n_other++;
+        }
+    }
+
+    json_t *jn_comment = json_sprintf(
+        "%s: %d certificates: %d expired, %d expiring (fewer than %d days), %d to look at",
+        gobj_yuno_role_plus_name(),
+        (int)json_array_size(jn_data),
+        n_expired,
+        n_expiring,
+        (int)warn_days,
+        n_other
+    );
+    if(json_array_size(jn_unread) > 0) {
+        char *unread = json2uglystr(jn_unread);
+        json_t *jn_full = json_sprintf("%s. Not read: %s", json_string_value(jn_comment), unread);
+        GBMEM_FREE(unread);
+        JSON_DECREF(jn_comment)
+        jn_comment = jn_full;
+    }
+    JSON_DECREF(jn_unread)
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        json_desc_to_schema(info_certs_desc),
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
 
 
 
@@ -13342,7 +13535,7 @@ PRIVATE json_t *get_yuno_binary(hgobj gobj, json_t *yuno)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno)
+PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -13374,12 +13567,14 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno)
 
     if(json_array_size(configurations)==0) {
         if(is_snap_activated) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "primary configuration not found",
-                NULL
-            );
+            if(!quiet) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "primary configuration not found",
+                    NULL
+                );
+            }
             JSON_DECREF(kw_find);
             JSON_DECREF(configurations);
             return 0;
@@ -13395,12 +13590,14 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno)
             gobj
         );
         if(json_array_size(configurations)==0) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "secondary configuration not found",
-                NULL
-            );
+            if(!quiet) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "secondary configuration not found",
+                    NULL
+                );
+            }
             JSON_DECREF(kw_find);
             JSON_DECREF(configurations);
             return 0;
@@ -13839,7 +14036,7 @@ PRIVATE gbuffer_t *build_yuno_running_script(
          *      Put yuno configuration
          *--------------------------------------*/
         json_t *jn_config_required_services = 0;
-        json_t *hs_config = get_yuno_config(gobj, yuno);
+        json_t *hs_config = get_yuno_config(gobj, yuno, FALSE);
         if(hs_config) {
             snprintf(config_file_name, sizeof(config_file_name), "%d-%s",
                 n_config+1,

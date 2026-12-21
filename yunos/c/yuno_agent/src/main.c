@@ -372,6 +372,7 @@ PRIVATE char variable_config[]= "\
                             'node-uuid',                            \n\
                             'check-json',                           \n\
                             'cert-sync-status',                     \n\
+                            'info-certs',                           \n\
                             'dir-yuneta',                           \n\
                             'dir-realms',                           \n\
                             'dir-repos',                            \n\

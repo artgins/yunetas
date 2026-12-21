@@ -281,7 +281,10 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   in v7** (their v6 code is commented out): each answers `-1` *"…: <command>
   is not implemented"*. They replicated **realms' yunos**, they were *not* an
   OS package upgrade.
-- Certs: `cert-sync-now`, `cert-sync-status`.
+- Certs: `cert-sync-now`, `cert-sync-status`, and `info-certs` (7.34.47),
+  the certificates of the node with their dates, their keys and the yunos
+  that name them. Before it, an operator read them with `openssl x509` over
+  SSH.
 - **Reading any file of the node** (7.34.4). `agent22`'s `list-directory`
   and `read-file-chunk` (permission `read-files`) list any directory and
   read any regular file that the user of the agents can read, in chunks of

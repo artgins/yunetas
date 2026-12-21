@@ -220,6 +220,7 @@ The commands are in the `command_table` of `src/c_controlcenter.c`:
 | `command-agent`  | Forward any command to one node (`SDF_WILD_CMD`). `agent_id` is a UUID, or a hostname that one node has. |
 | `stats-agent`    | Get stats from a specific node.                                               |
 | `info-machine`   | Show the machine of a node: os, cpu, memory, disks, network interfaces, uptime (`info-machine agent_id=<uuid or hostname>`, permission `list-agents`). Give `ycommand` a `-w`. |
+| `info-certs`     | Show the certificates of a node: status, days left, key, chain, the yunos that use them (`info-certs agent_id=<uuid or hostname> [warn_days=N]`, permission `list-agents`, agents 7.34.47+). Give `ycommand` a `-w`. |
 | `drop-agent`     | Drop every session of a node (`agent_id` as for `command-agent`, empty for every agent). |
 | `write-tty`      | Write bytes to the PTY console of one node (the `yuno_agent22` backdoor). `agent_id` is required. The agent asks the operator for `open-console` (7.32.5+). |
 | `my-permissions` | The permissions of the user who asks: `true` or `false` for each one. |

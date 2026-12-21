@@ -42,6 +42,7 @@ endif()
 set(SRCS
     test_cert_reload
     test_cert_info
+    test_cert_file
     test_cert_reload_mem
     test_handshake_reject_openssl
     test_handshake_reject_mbedtls

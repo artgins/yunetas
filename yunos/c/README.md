@@ -212,6 +212,7 @@ Commands:
 | `drop-agent` | Drop agent connection |
 | `write-tty` | Write data to tty |
 | `info-machine` | The machine of a node |
+| `info-certs` | The certificates of a node |
 | `my-permissions` | The permissions of the user who asks |
 | `list-nodes` | The nodes and the keys of their agents |
 | `accept-node`, `refuse-node`, `delete-node` | Decide about the key of a node |

@@ -33,7 +33,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | Directory | Target |
 |---|---|
 | `yev_loop` (`yev_events`, `yev_events_tls`, `static_resolv`) | io_uring event loop: listen, connect, TCP and UDP traffic, timers, TLS, the static resolver. A full or failing submission queue, stops, the end of a loop, a closed fd with other events' submissions on it, a stop in a wrapped ring |
-| `ytls` | TLS layer: certificate info and reload, handshakes refused, the TLS floor, peer verification |
+| `ytls` | TLS layer: certificate info and reload, a certificate or a key read from a file, handshakes refused, the TLS floor, peer verification |
 | `timeranger2` | timeranger2 append / read / iterator tests |
 | `tr_msg` | msg2db wrapper (`tr_msg.c`) |
 | `tr_msg2db` | msg2db (`tr_msg2db.c`): an empty `pkey2`, a key whose history did not load whole |
@@ -121,6 +121,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_node_snaps` | `__snaps__` is written by the snap commands of `C_NODE` only |
 | `c_tranger_hidden` | `C_TRANGER` answers no column flagged `hidden`: lists, pages, feeds and `print-tranger` of the tranger of a treedb |
 | `c_agent_find_new_yunos` | The rows of the agent's `find-new-yunos` against a real `C_NODE` with the agent's schema: a yuno already registered at the new release is marked, not listed as new |
+| `c_agent_node_certs` | The rows of the agent's `info-certs` (`node_certs.c`): the status, the key and the chain of each certificate of a directory, and the yunos whose configuration names it |
 | `c_controlcenter` | The control center on its own source, between a fake web side and a real `C_IEVENT_SRV` of an agent, with freed memory poisoned, so a read after the free shows (up to 7.34.37 `c_controlcenter_scenarios`, which tested its scenarios too). What an agent sends back (answers, the PTY mirror) reaches a channel only while it is the connection that asked, and only from `__input_side__` (a client injecting them reaches nobody). An agent's close drops the client of each console mirrored through it. `EV_PERMISSIONS_CHANGED` only for an event of the users store whose source is the store |
 | `c_logcenter_summary_bound` | `C_LOGCENTER` with records that are well formed: with `max_summary_keys` the summary takes that many entries and counts the rest under `(others)` (one WARNING), and takes entries again after `reset-counters`. A record of the msgset `Queue` restarts the node only with a `queue_size` |
 | `c_logcenter_search_tail` | What the commands `search` and `tail` of `C_LOGCENTER` answer from its log file: the records with the text in a string value of their first level (not in a key, not nested), in order, up to `maxcount`. The last `lines` records. A record written with escapes is found, a record cut in the file is never answered. With the log file removed both answer `result` -1 and a comment that starts with the yuno and names the file (up to 7.33.0: `result` 0 and an empty list). One datagram with two records and a half checks the frames of `C_GSS_UDP_S` |
@@ -155,7 +156,7 @@ binaries carry a prefix: `c_mqtt/acl` runs `test_mqtt_acl`, `c_tcp/test5` runs
 | `yev_loop/yev_events` | `test_yevent_listen1` - `4`, `test_yevent_connect1`, `2`, `test_yevent_traffic1` - `6`, `test_yevent_udp_traffic1`, `test_yevent_udp_zerocopy`, `test_yevent_udp_ipv6`, `test_yevent_udp_other_user`, `test_yevent_stop_in_flight`, `test_yevent_loop_end_drain`, `test_yevent_connect_src_url`, `test_yevent_timer_once1`, `2`, `test_yevent_timer_periodic1`, `test_yevent_sq_full`, `test_yevent_sq_retry`, `test_yevent_sq_nomem`, `test_yevent_stop_nomem`, `test_yevent_kept_after_post`, `test_yevent_close_fd_kept`, `test_yevent_stop_stale_sqe` (ctest names `yev_events/...`) |
 | `yev_loop/yev_events_tls` | `test_yevent_traffic_secure1`, `test_yevent_reload_live`, `test_yevent_reload_stress` |
 | `yev_loop/static_resolv` | `test_static_resolv_spoof`, `test_static_resolv_numeric` (ctest name `static_resolv/...`) |
-| `ytls` | `test_cert_reload`, `test_cert_info`, `test_cert_reload_mem`, `test_handshake_reject_openssl`, `test_handshake_reject_mbedtls`, `test_tls_floor_openssl`, `test_tls_verify_openssl`, `test_verifying_server_resume`, `test_tls_payloads` |
+| `ytls` | `test_cert_reload`, `test_cert_info`, `test_cert_reload_mem`, `test_handshake_reject_openssl`, `test_handshake_reject_mbedtls`, `test_tls_floor_openssl`, `test_tls_verify_openssl`, `test_verifying_server_resume`, `test_tls_payloads`, `test_cert_file` |
 | `timeranger2` | 42 binaries, each one described in `tests/c/timeranger2/README.md` |
 | `tr_msg` | `test_tr_msg1`, `test_tr_msg2` |
 | `tr_msg2db` | `test_pkey2_empty`, `test_msg2db_load_failed` |

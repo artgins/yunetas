@@ -59,6 +59,7 @@ SET (YUNO_SRCS
     src/file_content.c
     src/find_new_yunos.c
     src/node_sample.c
+    src/node_certs.c
     src/node_ports.c
     src/restart_plan.c
     src/store_path.c
@@ -72,6 +73,7 @@ SET (YUNO_HDRS
     src/dir_listing.h
     src/file_content.h
     src/find_new_yunos.h
+    src/node_certs.h
     src/node_ports.h
     src/node_sample.h
     src/restart_plan.h
