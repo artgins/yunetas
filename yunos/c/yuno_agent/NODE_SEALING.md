@@ -388,7 +388,8 @@ here is a candidate for promotion to Tier 1:
 - Writing an **arbitrary file** to the node. There is `read-file` but **no
   `write-file`**. Only binaries and configs have structured write commands. So
   certs, `/etc/security/limits.d/*.conf`, `resolv.conf`, nginx vhosts, secret
-  overlays all fall here.
+  overlays all fall here. The nginx vhosts, the reload of nginx, the certificates of
+  certbot and the bundles of the SPAs have their plan in §5.6.
 - **Replacing a file a yuno seeds once** (2026-10-20). A yuno that copies a
   built-in file into `/yuneta/store/resources/` when it is missing, and never
   overwrites it after (the copy is the operator's from then on), only picks up
@@ -699,6 +700,107 @@ decision disguised as an application one: every service published that way is
 one more inbound port the seal has to keep open.
 
 ---
+
+
+### 5.6 The web server and the certificates of a sealed node (design of 2026-12-21)
+
+A sealed node has no SSH, so the agent must manage its web server and its
+certificates. The user chose this design on 2026-12-21. The commands are in
+the main agent, in five phases. Each phase is its own release.
+
+| Phase | Commands of the agent, or change | Role of a leaf |
+|---|---|---|
+| A | `webserver-status`, `list-webserver-confs`. `info-certs` names `webserver` in `used_by`, and gives a `missing` row for a certificate that a configuration names and that is not on disk. | `agent-read` |
+| B | The package runs nginx as `yuneta` when its configuration allows it (below). | none |
+| C | `read-webserver-conf`, `write-webserver-conf`, `delete-webserver-conf`, `restore-webserver-conf`, `confirm-webserver-conf`, `list-webserver-backups`, `test-webserver`, `reload-webserver`. | `agent-deploy`, and `agent-operate` for the test and the reload |
+| D | `install-cert`, `delete-cert`, `issue-cert`, `renew-certs`, `certs-job-status`, `list-certbot-certs`, `set-certbot-account`, `set-certbot-credentials`. | `agent-deploy`, and `agent-read` for the lists |
+| E | `upload-gui`, `rollback-gui`, `list-guis`: the bundle of a SPA into `/yuneta/gui/<fqdn>/`, with no `rsync`. | `agent-deploy`, and `agent-read` for the list |
+
+**Why the main agent and not agent22.** agent22 is the way into a node and
+the way to fix the main agent. Neither agent goes through nginx, so nginx is
+not part of that way. The main agent has the roles of a leaf, the cert-sync
+and `info-certs`. agent22 keeps `read-file-chunk`, which already reads every
+configuration and log of nginx.
+
+**Why phase B comes before phase C.** Today the master process of nginx
+runs as root, and its configuration is a file of `yuneta`. So whoever writes
+the configuration is root: `load_module` loads a library into the master,
+`error_log` makes root create a file at any path, and `nginx -t` prints a
+line of a file of root in its error. A command that writes the
+configuration gives root to every operator with that permission. With
+the master as `yuneta`, the configuration gives no more than `yuneta`
+already has.
+
+Phase B changes three things:
+
+- The unit runs `/usr/libexec/yuneta/yuneta-webserver run`, a program of
+  root in the package (not a file of `/yuneta`).
+- That program tests the configuration as `yuneta`. When the test passes,
+  it starts nginx as `yuneta`, with only the capability
+  `CAP_NET_BIND_SERVICE` for the ports 80 and 443. When the test fails (a
+  vhost reads a file of root, such as `/etc/letsencrypt/live/...`), it
+  starts nginx as root, as before, and writes the reason to the journal.
+  `webserver-status` shows `runs_as`.
+- A vhost reads its certificate from the store:
+  `/yuneta/store/certs/<name>.crt` (the fullchain) and
+  `/yuneta/store/certs/private/<name>.key`. `copy-certs.sh` keeps them
+  current, and the sync reloads them.
+
+So a node changes to `yuneta` when its last vhost reads the store, at the
+next restart of the web server.
+
+**Rules of a write (phase C).**
+
+1. The agent refuses a write while the master runs as root.
+2. The agent copies the whole configuration directory, puts the new file in
+   the copy, and runs `nginx -t` as `yuneta` on the copy. A failed test
+   changes nothing, and the answer has the output of nginx.
+3. The file has a name of `nginx.conf` or `conf.d/<name>.conf`. A link is
+   refused.
+4. The caller gives the `sha256` of the file that it read (empty for a new
+   file). When the file changed since then, the write is refused.
+5. The agent keeps the old file in `conf.backups/`, the last 10 of each
+   file. Then it moves the new file into place and reloads the master
+   (`SIGHUP`).
+6. With `confirm_within=<seconds>`, the agent puts the old file back and
+   reloads, unless `confirm-webserver-conf` comes in time. Use it when nginx
+   is on the way to the operator: on the node of the identity provider,
+   Keycloak is behind nginx. A bad reload there stops the login of both
+   planes of the control center, and the operator has no way back but the
+   console of the provider. Only one change waits for its confirmation at a
+   time. A restart of the agent in that window forgets the change.
+
+**The certificates (phase D).** certbot runs as root and writes
+`/etc/letsencrypt`. The agent never runs certbot itself:
+
+- A program of root in the package, `/usr/libexec/yuneta/node-certs`, does
+  it, as `install-package` of agent22 does. The agent writes only the data
+  of the request. The program checks every value again (names, domains, a
+  challenge of a fixed list), and runs certbot in a transient unit.
+  `certs-job-status` gives the result and the journal of the unit.
+- After an `issue-cert`, the program runs `copy-certs.sh --wait`, so the
+  store has the copy at once.
+- `delete-cert` refuses a certificate that `info-certs` shows in use, unless
+  `force=1`. It deletes the lineage of certbot, the copies of the store,
+  and the name in `certs.list`. A certificate that certbot does not have is
+  deleted by the agent itself.
+- `install-cert` puts a certificate of another CA in the store (a CA of
+  the client, or a certificate that was bought), with no root. The agent
+  checks that the key is the key of the certificate. A name that certbot
+  also has is refused, because the next sync writes over it.
+- The credentials of the DNS challenge move to root:
+  `/etc/yuneta/certbot/<plugin>.ini`, mode 0600, written by
+  `set-certbot-credentials`. Today they are in `/yuneta/store/certs/`
+  (`ovh.artgins.ini` on the nodes of artgins), a file of `yuneta`. So
+  `read-file` of the agent and `read-file-chunk` of agent22 read them, and
+  with them the DNS of every domain of the account can change. A
+  credentials path is never a parameter: root does not read a file that the
+  operator chose.
+
+**The bundle of a SPA (phase E).** The agent receives a `tar.gz` in parts,
+checks its `sha256`, unpacks it next to the vhost, and exchanges the two
+directories in one step (`renameat2(RENAME_EXCHANGE)`). The old one stays as
+`/yuneta/gui/.<fqdn>.prev-<time>`, the last 3. `rollback-gui` exchanges back.
 
 ---
 
