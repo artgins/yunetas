@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## v7.34.47 (2026-12-21)
+
+A lite release: in C only the agent, the control center and ytls change,
+and ytls only adds two functions that the agent calls. The agent gets
+`info-certs`, the certificates of the node. The tests that the change
+touches ran on the development machine: `ytls/test_cert_file`,
+`c_agent_node_certs` and `c_controlcenter`, and the 43 tests of the agents
+and of authz (`ctest -R 'c_agent|authz'`). No measured figure runs this
+code, so there is no study. The agents change by adding only: a new command
+and a new attribute. Install the agent and the control center. PCRE2 10.50
+is out, but it fixes nothing in the library that the SDK links (its fixes
+are in `pcre2test` and in the JIT of other architectures), so it waits for
+the next full release.
+
 ### Added
 
 - **gobj-ui 7.34.8: `C_YUI_CHART`, one gclass for the charts of a
