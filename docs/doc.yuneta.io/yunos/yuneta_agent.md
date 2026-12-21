@@ -1262,7 +1262,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -1373,12 +1373,12 @@ The columns of a row:
 
 | Column | Meaning |
 |---|---|
-| `status` | `valid`, `expiring` (fewer days left than `warn_days`, 21 by default), `expired`, `not-yet-valid`, `unreadable` (the agent cannot read the file) or `invalid` (the file holds no certificate). |
+| `status` | `valid`, `expiring` (fewer days left than `warn_days`, 21 by default), `expired`, `not-yet-valid`, `unreadable` (the agent cannot read the file), `invalid` (the file holds no certificate) or `missing` (a configuration names the file, and it is not on disk, 7.34.48+). |
 | `days_remaining`, `expires` | The whole days to `not_after` (negative when it is expired), and `not_after` as a UTC date. |
 | `key` | `match` (the key is the key of the certificate), `mismatch`, `none` (no key file) or `unreadable` (no permission, or an encrypted key). Empty when the certificate is not read. |
 | `chain` | The store has `<name>.chain`. |
 | `certs_in_file` | The certificates in the file. A fullchain of Let's Encrypt has 2 or more. |
-| `used_by` | `agent` when the configuration of this agent names the certificate, its key or its chain. `<role>^<name>` for each enabled yuno whose configuration names one of the three, also as the value of a variable of `__json_config_variables__`. |
+| `used_by` | `agent` when the configuration of this agent names the certificate, its key or its chain. `<role>^<name>` for each enabled yuno whose configuration names one of the three, also as the value of a variable of `__json_config_variables__`. `webserver` when a vhost of nginx names one of the three, or names `/etc/letsencrypt/live/<name>/`, whose copy is `<name>` in the store (7.34.48+). |
 
 The row has more keys than the table shows: `path`, `key_path`,
 `chain_path`, `dns_names`, `subject`, `issuer`, `self_signed`,
@@ -1388,12 +1388,10 @@ with [`ytls_read_cert_file()`](#ytls_read_cert_file) and
 [`ytls_read_key_file()`](#ytls_read_key_file), which log a WARNING for a
 file that holds no certificate and for a key that they cannot read.
 
-Three limits:
+Two limits:
 
 - `used_by` does not name `agent22`. It uses the pair of the agent too, but
   its configuration is not in the main agent.
-- `used_by` does not name nginx. A vhost names its certificates in
-  `/yuneta/bin/nginx/conf`, which is not a configuration of a yuno.
 - `expiring` on a copy of Let's Encrypt means that the renewal of certbot,
   or the copy to the store, failed. certbot renews 30 days before the end.
   Read `cert-sync-status` next.
@@ -1401,6 +1399,38 @@ Three limits:
 The control center's `info-certs agent_id=<uuid or hostname>` sends
 `info-certs` to the agent of that node, with the permission `list-agents`,
 as its `info-machine` does. It passes `warn_days`.
+
+(yuneta-agent-webserver)=
+## The web server of the node (`webserver-status`, `list-webserver-confs`)
+
+Two commands read the web server of the node, nginx, with no SSH
+(7.34.48+). Both are in the role `agent-read`, and neither changes
+anything:
+
+```bash
+ycommand -c 'webserver-status'
+# -> nginx 1.31.11 runs as root (pid 2448, 8 workers), unit active
+ycommand -c 'list-webserver-confs'
+```
+
+`webserver-status` gives the version of nginx, the state of the unit
+`yuneta-webserver`, the pid file, and the master process: its `pid`, the
+`user` it runs as (`runs_as`), its start time and the number of workers. The
+agent reads the master from its pid file and from `/proc`. The pid file is
+the `pid` of `nginx.conf`, or `logs/nginx.pid`. When no nginx process has
+that pid, `pid` is 0 and the comment says that the web server does not run.
+
+`list-webserver-confs` gives one row for `nginx.conf` and one for each
+`conf.d/<name>.conf`. A row has the `size`, the `mtime` and the `sha256` of
+the file, and what an operator looks for in it: `server_names`, `listens`,
+`ssl_certificates`, `ssl_certificate_keys`, `ssl_trusted_certificates`,
+`roots` (with `alias`), `includes` and `pid`. The agent reads the syntax of
+nginx (words, quoted strings, comments and blocks). It does not run nginx. A
+file that it cannot read, a link, or a file that is not well formed has the
+reason in `error`, for example `line 3: the block 'server' is not closed`.
+
+The attribute `webserver_dir` (`/yuneta/bin/nginx`, configuration only)
+names the directory of nginx: `sbin/nginx`, `conf/` and `logs/`.
 
 (yuneta-agent-check-binaries)=
 ## The bytes of a binary (`sha256`, `check-binaries`)

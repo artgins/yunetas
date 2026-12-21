@@ -27,6 +27,10 @@ uses it for the command `info-certs` (7.34.47+).
    or of its chain.
 5. A directory that is not there gives `NULL` and its reason, and nothing is
    logged: the caller says it.
+6. `add_missing_certs()` adds one row with status `missing` for a `*.crt` of
+   the top of the store that a configuration names and that is not there.
+   Each user is in its `used_by` once. A key, a file of a subdirectory, a
+   file of another directory and a certificate that is there get no row.
 
 ## Run
 

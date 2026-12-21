@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Added
+
+- **The agent reads the web server of the node: `webserver-status` and
+  `list-webserver-confs`.** The first gives the version of nginx, the state
+  of its unit, and its master process (pid, the user it runs as, its start,
+  its workers), read from the pid file and `/proc`. The second gives
+  `nginx.conf` and each `conf.d/<name>.conf`, with the size, the `sha256`,
+  and the server names, listens, certificates and roots of each file. The
+  agent reads the syntax of nginx and runs nothing. A file that is not well
+  formed has its reason and its line. Both are in the role `agent-read`.
+  The new attribute `webserver_dir` names the directory of nginx. This is
+  phase A of the plan of NODE_SEALING.md §5.6: with SSH gone, the agent
+  manages the web server.
+- **`info-certs` names the web server, and the certificates that are not
+  there.** `used_by` has `webserver` when a vhost names the certificate,
+  its key or its chain, or names `/etc/letsencrypt/live/<name>/`, whose
+  copy in the store is `<name>`. A certificate that the configuration of
+  the agent, of a yuno or of the web server names and that is not on disk
+  gets a row with status `missing`. On the development machine it showed a
+  certificate that the configuration of the agent names for port 1993 and
+  that the machine does not have.
+    - Tests: `c_agent_webserver` (the reading of nginx), and
+      `c_agent_node_certs` for the `missing` rows.
+
 ## v7.34.47 (2026-12-21)
 
 A lite release: in C only the agent, the control center and ytls change,

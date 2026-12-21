@@ -1,0 +1,94 @@
+/****************************************************************************
+ *          webserver.h
+ *
+ *          The web server of the node (nginx), as the agent sees it: the
+ *          directives of its configuration files, a summary of each file,
+ *          and its master process read from /proc. For the commands
+ *          webserver-status and list-webserver-confs, and for the users
+ *          that info-certs names. Nothing here runs as root or changes a
+ *          file.
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#pragma once
+
+#include <sys/types.h>
+#include <yunetas.h>
+
+#ifdef __cplusplus
+extern "C"{
+#endif
+
+/***************************************************************
+ *              Prototypes
+ ***************************************************************/
+/*
+ *  The directives of a text in the syntax of nginx, in order, a list of
+ *  {"name", "args": [...], "line", "context": [...]}: `context` names the
+ *  blocks that hold the directive ("http", "server", "location"), outer
+ *  first. A block directive (`server {`) is listed too, with its args.
+ *  Words, quoted strings ('...' and "...", with \\ escapes), comments
+ *  (# to the end of the line), `;`, `{` and `}` are read as nginx reads
+ *  them. A variable `${name}` stays in its word.
+ *
+ *  NULL when the text is not well formed (a quote or a block not closed, a
+ *  `}` with no block, a directive with no `;` at the end), with the reason
+ *  and the line in `why`. Nothing is logged: the text is the operator's.
+ */
+PUBLIC json_t *nginx_conf_directives(const char *text, char *why, size_t why_size);
+
+/*
+ *  A summary of the directives of one file: lists of the args of the
+ *  directives that an operator looks for, each value once, in order:
+ *      server_names    server_name
+ *      listens         the first arg of listen
+ *      ssl_certificates, ssl_certificate_keys, ssl_trusted_certificates
+ *                      ssl_certificate, ssl_certificate_key, and
+ *                      ssl_trusted_certificate with ssl_client_certificate
+ *      roots           root and alias
+ *      includes        include
+ *      pid             the arg of pid, or ""
+ */
+PUBLIC json_t *nginx_conf_summary(json_t *jn_directives);
+
+/*
+ *  The configuration files of the web server whose configuration directory
+ *  is `conf_dir`: `nginx.conf` and each `conf.d/<name>.conf`, sorted by name.
+ *  A row: {"name" (relative to conf_dir), "path", "size", "mtime",
+ *  "sha256", the keys of nginx_conf_summary(), "error"}. A file that is not
+ *  read, or not well formed, has its reason in `error`.
+ *
+ *  NULL when `conf_dir` cannot be read, with the reason in `why`.
+ */
+PUBLIC json_t *webserver_confs(
+    hgobj gobj,
+    const char *conf_dir,
+    char *why,
+    size_t why_size
+);
+
+/*
+ *  The paths of certificates that the rows of webserver_confs() name
+ *  (ssl_certificate, ssl_certificate_key, ssl_trusted_certificate), a list
+ *  of strings, for add_cert_users(). A path of `/etc/letsencrypt/live/<name>/`
+ *  brings also `<store_dir>/<name>.crt`: the copy of that certificate in
+ *  the store, renewed with it. A relative path is taken from `conf_dir`.
+ */
+PUBLIC json_t *webserver_cert_paths(
+    json_t *jn_confs,       // not owned
+    const char *conf_dir,
+    const char *store_dir
+);
+
+/*
+ *  The master process of the web server, from its pid file: {"pid",
+ *  "uid", "user", "started" (unix time), "workers"}. "pid" is 0 when the
+ *  pid file is not there, does not hold a pid, or its process is gone or is
+ *  not nginx: then the web server does not run.
+ */
+PUBLIC json_t *webserver_master(const char *pid_file);
+
+#ifdef __cplusplus
+}
+#endif

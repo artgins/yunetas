@@ -33,6 +33,7 @@
 #include "find_new_yunos.h"
 #include "node_certs.h"
 #include "node_ports.h"
+#include "webserver.h"
 #include "node_sample.h"
 #include "restart_plan.h"
 #include "store_path.h"
@@ -518,6 +519,8 @@ PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgo
 PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE int cert_sync_tick(hgobj gobj);
 PRIVATE int cert_sync_arm_timer(hgobj gobj);
@@ -1131,6 +1134,10 @@ SDATACM2 (DTP_SCHEMA,   "cert-sync-now",    SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "cert-sync-status", SDF_AUTHZ_X,        0,                  0,              cmd_cert_sync_status,"Show cert auto-sync state (last check, last action, failures)"),
 SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,                  pm_info_certs,  cmd_info_certs, "The certificates of the node (cert_sync_store_dir and agent_certs_dir): dates, status, key, chain, and the yunos whose configuration names them"),
 
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
+SDATACM2 (DTP_SCHEMA,   "webserver-status", SDF_AUTHZ_X,        0,                  0,              cmd_webserver_status,"The web server of the node (nginx of webserver_dir): its version, its unit, and its master process: pid, the user it runs as, its start, its workers"),
+SDATACM2 (DTP_SCHEMA,   "list-webserver-confs",SDF_AUTHZ_X,     0,                  0,              cmd_list_webserver_confs,"The configuration files of the web server (nginx.conf and conf.d/*.conf): size, mtime, sha256, and their server names, listens, certificates and roots"),
+
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
 SDATACM2 (DTP_SCHEMA,    "list-consoles",   SDF_AUTHZ_X,        0,                  0,              cmd_list_consoles, "List consoles"),
@@ -1278,6 +1285,7 @@ SDATA (DTP_INTEGER,     "audit_keep_days",  SDF_WR,             "7",            
 SDATA (DTP_BOOLEAN,     "cert_sync_enabled",     SDF_WR|SDF_PERSIST, "1",           "Enable periodic TLS certificate auto-sync + hot-reload"),
 SDATA (DTP_INTEGER,     "cert_sync_interval_sec",SDF_WR|SDF_PERSIST, "900",         "Seconds between cert-sync checks (default 15 min)"),
 SDATA (DTP_STRING,      "cert_sync_store_dir",   SDF_RD,             "/yuneta/store/certs", "Directory watched for cert file changes (owned by yuneta). Config only"),
+SDATA (DTP_STRING,      "webserver_dir",         SDF_RD,             "/yuneta/bin/nginx", "Directory of the web server of the node (nginx): sbin/nginx, conf/, logs/. Config only"),
 SDATA (DTP_STRING,      "agent_certs_dir",       SDF_RD,             "/yuneta/agent/certs", "Directory of the agents' own certificates (their pair, the control center's), read by info-certs. Config only"),
 SDATA (DTP_STRING,      "cert_sync_copy_cmd",    SDF_RD,             "/usr/bin/sudo -n /yuneta/store/certs/copy-certs.sh", "Command to copy fresh letsencrypt certs into cert_sync_store_dir (runs root, with sh -c). Config only: up to 7.25.21 write-attr could set it, and persist it. Its exit 75 is reserved: busy (another run of copy-certs.sh holds its lock), not a failure"),
 SDATA (DTP_INTEGER,     "cert_sync_last_check",  SDF_RSTATS,         "0",           "Unix ts of last cert-sync check"),
@@ -10982,9 +10990,14 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
 
     /*
-     *  Who names each one: this agent, and the enabled yunos
+     *  Who names each one: this agent, the enabled yunos and the web
+     *  server. A certificate that one of them names and that is not on
+     *  disk gets a row `missing`.
      */
     add_cert_users(jn_data, yuneta_json_config(), "agent");
+    for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
+        add_missing_certs(jn_data, yuneta_json_config(), "agent", stores[i].store, stores[i].dir);
+    }
 
     json_t *iter = gobj_list_nodes(
         priv->resource,
@@ -11009,9 +11022,29 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             kw_get_str(gobj, yuno, "yuno_name", "", 0)
         );
         add_cert_users(jn_data, SDATA_GET_JSON(hs_config, "zcontent"), user);
+        for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
+            add_missing_certs(jn_data, SDATA_GET_JSON(hs_config, "zcontent"), user,
+                stores[i].store, stores[i].dir);
+        }
         json_decref(hs_config);
     }
     JSON_DECREF(iter)
+
+    char conf_dir[PATH_MAX];
+    if(build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL)) {
+        char why[256] = "";
+        json_t *jn_confs = webserver_confs(gobj, conf_dir, why, sizeof(why));
+        if(jn_confs) {
+            json_t *jn_paths = webserver_cert_paths(jn_confs, conf_dir, store_dir);
+            add_cert_users(jn_data, jn_paths, "webserver");
+            for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
+                add_missing_certs(jn_data, jn_paths, "webserver", stores[i].store, stores[i].dir);
+            }
+            JSON_DECREF(jn_paths)
+            JSON_DECREF(jn_confs)
+        }
+        // a node with no web server: nobody named by it
+    }
 
     /*
      *  The comment: what needs a look
@@ -11028,7 +11061,7 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         } else if(strcmp(status, "expiring") == 0) {
             n_expiring++;
         } else if(strcmp(status, "valid") != 0) {
-            n_other++;
+            n_other++;  // not-yet-valid, unreadable, invalid, missing
         } else if(strcmp(key, "mismatch") == 0 || strcmp(key, "unreadable") == 0) {
             n_other++;
         }
@@ -11058,6 +11091,182 @@ PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         jn_comment,
         json_desc_to_schema(info_certs_desc),
         jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The directories of the web server: its configuration and its pid file
+ *  (the `pid` of nginx.conf, from the prefix, or logs/nginx.pid)
+ ***************************************************************************/
+PRIVATE int webserver_paths(
+    hgobj gobj,
+    char *conf_dir, size_t conf_dir_size,
+    char *pid_file, size_t pid_file_size
+)
+{
+    const char *dir = gobj_read_str_attr(gobj, "webserver_dir");
+    if(!build_path(conf_dir, conf_dir_size, dir, "conf", NULL)) {
+        return -1;  // Error already logged
+    }
+    char why[256];
+    json_t *jn_confs = webserver_confs(gobj, conf_dir, why, sizeof(why));
+    const char *pid = json_string_value(json_object_get(json_array_get(jn_confs, 0), "pid"));
+    if(!empty_string(pid) && pid[0] == '/') {
+        snprintf(pid_file, pid_file_size, "%s", pid);
+    } else if(!build_path(pid_file, pid_file_size, dir, empty_string(pid)? "logs/nginx.pid" : pid, NULL)) {
+        JSON_DECREF(jn_confs)
+        return -1;  // Error already logged
+    }
+    JSON_DECREF(jn_confs)
+    return 0;
+}
+
+/***************************************************************************
+ *  The first line of the output of a command, trimmed
+ ***************************************************************************/
+PRIVATE void first_line_of(const char *command, char *bf, size_t bfsize)
+{
+    bf[0] = 0;
+    gbuffer_t *gbuf = run_command(command);
+    if(!gbuf) {
+        return; // Error already logged
+    }
+    const char *p = gbuffer_cur_rd_pointer(gbuf);
+    size_t len = gbuffer_leftbytes(gbuf);
+    size_t n = 0;
+    while(n < len && p[n] != '\n' && n < bfsize - 1) {
+        bf[n] = p[n];
+        n++;
+    }
+    bf[n] = 0;
+    GBUFFER_DECREF(gbuf)
+}
+
+/***************************************************************************
+ *  Command: webserver-status
+ ***************************************************************************/
+PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char conf_dir[PATH_MAX];
+    char pid_file[PATH_MAX];
+    if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the paths of the web server are too long", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    char binary[PATH_MAX];
+    if(!build_path(binary, sizeof(binary), gobj_read_str_attr(gobj, "webserver_dir"), "sbin", "nginx", NULL)) {
+        binary[0] = 0;  // Error already logged
+    }
+
+    char version[128] = "";
+    if(access(binary, X_OK) == 0) {
+        char command[PATH_MAX + 32];
+        snprintf(command, sizeof(command), "'%s' -v 2>&1", binary);
+        first_line_of(command, version, sizeof(version));
+        const char *slash = strchr(version, '/');
+        if(strncmp(version, "nginx version:", 14) == 0 && slash) {
+            memmove(version, slash + 1, strlen(slash + 1) + 1);
+        }
+    }
+    char unit[64] = "";
+    first_line_of("systemctl is-active yuneta-webserver 2>/dev/null", unit, sizeof(unit));
+
+    json_t *jn_master = webserver_master(pid_file);
+    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
+        "dir",          gobj_read_str_attr(gobj, "webserver_dir"),
+        "binary",       binary,
+        "conf_dir",     conf_dir,
+        "pid_file",     pid_file,
+        "version",      version,
+        "unit",         unit,
+        "runs_as",      kw_get_str(gobj, jn_master, "user", "", 0)
+    );
+    json_object_set_new(jn_data, "master", jn_master);
+
+    json_int_t pid = kw_get_int(gobj, jn_master, "pid", 0, 0);
+    return msg_iev_build_response(
+        gobj,
+        0,
+        pid?
+            json_sprintf("%s: nginx %s runs as %s (pid %d, %d workers), unit %s",
+                gobj_yuno_role_plus_name(), version,
+                kw_get_str(gobj, jn_master, "user", "?", 0), (int)pid,
+                (int)kw_get_int(gobj, jn_master, "workers", 0, 0),
+                empty_string(unit)? "unknown" : unit) :
+            json_sprintf("%s: the web server does not run (no master in %s), unit %s",
+                gobj_yuno_role_plus_name(), pid_file, empty_string(unit)? "unknown" : unit),
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  The columns of list-webserver-confs shown in a table
+ ***************************************************************************/
+static const json_desc_t webserver_confs_desc[] = {
+// Name                 Type        Defaults    Fillspace
+{"name",                "string",   "",         "36"},
+{"size",                "integer",  "0",        "7"},
+{"server_names",        "json",     "",         "30"},
+{"listens",             "json",     "",         "14"},
+{"ssl_certificates",    "json",     "",         "30"},
+{"roots",               "json",     "",         "24"},
+{"error",               "string",   "",         "20"},
+{0}
+};
+
+/***************************************************************************
+ *  Command: list-webserver-confs
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char conf_dir[PATH_MAX];
+    if(!build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the path of the configuration is too long", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    char why[256] = "";
+    json_t *jn_confs = webserver_confs(gobj, conf_dir, why, sizeof(why));
+    if(!jn_confs) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot read %s: %s", gobj_yuno_role_plus_name(), conf_dir, why),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    int n_errors = 0;
+    size_t idx;
+    json_t *row;
+    json_array_foreach(jn_confs, idx, row) {
+        if(!empty_string(kw_get_str(gobj, row, "error", "", 0))) {
+            n_errors++;
+        }
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d configuration files in %s, %d not read",
+            gobj_yuno_role_plus_name(), (int)json_array_size(jn_confs), conf_dir, n_errors),
+        json_desc_to_schema(webserver_confs_desc),
+        jn_confs, // owned
         kw  // owned
     );
 }

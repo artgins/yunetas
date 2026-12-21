@@ -373,6 +373,8 @@ PRIVATE char variable_config[]= "\
                             'check-json',                           \n\
                             'cert-sync-status',                     \n\
                             'info-certs',                           \n\
+                            'webserver-status',                     \n\
+                            'list-webserver-confs',                 \n\
                             'dir-yuneta',                           \n\
                             'dir-realms',                           \n\
                             'dir-repos',                            \n\

@@ -30,7 +30,8 @@ extern "C"{
  *      path            the path of the certificate
  *      status          valid, expiring (fewer than `warn_days` days left),
  *                      expired, not-yet-valid, unreadable (the file cannot
- *                      be read) or invalid (it holds no certificate)
+ *                      be read) or invalid (it holds no certificate);
+ *                      missing in a row of add_missing_certs()
  *      days_remaining  whole days to not_after, negative once expired
  *      expires         not_after as a UTC date, YYYY-MM-DD
  *      cn, dns_names, subject, issuer, not_before, not_after, serial,
@@ -70,6 +71,20 @@ PUBLIC void add_cert_users(
     json_t *jn_rows,        // not owned
     json_t *jn_config,      // not owned
     const char *user
+);
+
+/*
+ *  A row with status `missing` for each certificate that `jn_config` names
+ *  in a string and that is not on disk: a path `<dir>/<name>.crt` of the
+ *  top of `dir` (the store `store`). `user` is in its used_by, once. The
+ *  row of a file that is there is not touched.
+ */
+PUBLIC void add_missing_certs(
+    json_t *jn_rows,        // not owned
+    json_t *jn_config,      // not owned
+    const char *user,
+    const char *store,
+    const char *dir
 );
 
 #ifdef __cplusplus

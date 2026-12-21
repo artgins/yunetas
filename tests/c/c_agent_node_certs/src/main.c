@@ -3,8 +3,8 @@
  *
  *          Main of test_c_agent_node_certs
  *          Tests the certificates of the node (node_certs.c), what the
- *          agent's info-certs answers: the rows of a directory and the
- *          users of each certificate.
+ *          agent's info-certs answers: the rows of a directory, the users
+ *          of each certificate, and the certificates named and not there.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -428,6 +428,36 @@ PRIVATE void test_agent_dir_and_users(void)
     JSON_DECREF(config_c);
     JSON_DECREF(config_d);
     JSON_DECREF(config_agent);
+    JSON_DECREF(jn_rows);
+
+    /*
+     *  6: the certificates named and not there
+     */
+    jn_rows = certs_of_dir(0, "node", NODE_DIR, NODE_KEYS, now, 21, why, sizeof(why));
+    size_t before = json_array_size(jn_rows);
+    json_t *config_e = json_pack("{s:s, s:s, s:s, s:s, s:s}",
+        "ssl_certificate", NODE_DIR "/gone.crt",
+        "ssl_trusted_certificate", NODE_DIR "/valid.crt",
+        "deeper", NODE_DIR "/private/other.crt",
+        "a_key", NODE_DIR "/gone.key",
+        "elsewhere", "/etc/ssl/certs/gone.crt"
+    );
+    json_t *config_f = json_pack("{s:[s]}", "list", NODE_DIR "/gone.crt");
+    add_missing_certs(jn_rows, config_e, "web^1", "node", NODE_DIR);
+    add_missing_certs(jn_rows, config_f, "web^2", "node", NODE_DIR);
+    add_missing_certs(jn_rows, config_f, "web^2", "node", NODE_DIR);
+    ok_or_fail(json_array_size(jn_rows) == before + 1 &&
+        strcmp(str_of(jn_rows, "gone", "status"), "missing") == 0 &&
+        strcmp(str_of(jn_rows, "gone", "path"), NODE_DIR "/gone.crt") == 0 &&
+        strcmp(str_of(jn_rows, "gone", "store"), "node") == 0,
+        "6 one row missing: a *.crt of the top of the store named and not there");
+    ok_or_fail(strcmp(users_of(jn_rows, "gone", users, sizeof(users)), "web^1,web^2") == 0,
+        "6 its users, each once");
+    ok_or_fail(strcmp(str_of(jn_rows, "valid", "status"), "valid") == 0 &&
+        strcmp(users_of(jn_rows, "valid", users, sizeof(users)), "") == 0,
+        "6 a certificate that is there is not touched");
+    JSON_DECREF(config_e);
+    JSON_DECREF(config_f);
     JSON_DECREF(jn_rows);
 
     /*

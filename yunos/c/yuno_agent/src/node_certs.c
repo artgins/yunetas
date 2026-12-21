@@ -115,6 +115,41 @@ PRIVATE void set_key_of_row(hgobj gobj, json_t *row, const char *key_path)
 }
 
 /***************************************************************************
+ *  A row with its defaults: nothing read yet. NULL for a name or a path
+ *  that is not utf8.
+ ***************************************************************************/
+PRIVATE json_t *new_cert_row(const char *store, const char *name, const char *path)
+{
+    return json_pack(
+        "{s:s, s:s, s:s, s:s, s:I, s:s, s:s, s:[], s:s, s:s, s:I, s:I, s:s, s:s, s:I,"
+        " s:b, s:s, s:s, s:b, s:s, s:[], s:I, s:s}",
+        "store",            store,
+        "name",             name,
+        "path",             path,
+        "status",           "",
+        "days_remaining",   (json_int_t)0,
+        "expires",          "",
+        "cn",               "",
+        "dns_names",
+        "subject",          "",
+        "issuer",           "",
+        "not_before",       (json_int_t)0,
+        "not_after",        (json_int_t)0,
+        "serial",           "",
+        "spki_sha256",      "",
+        "certs_in_file",    (json_int_t)0,
+        "self_signed",      0,
+        "key",              "",
+        "key_path",         "",
+        "chain",            0,
+        "chain_path",       "",
+        "used_by",
+        "mtime",            (json_int_t)0,
+        "error",            ""
+    );
+}
+
+/***************************************************************************
  *  The row of the certificate file `name` of `dir`
  ***************************************************************************/
 PRIVATE json_t *cert_row(
@@ -146,33 +181,7 @@ PRIVATE json_t *cert_row(
         return NULL;    // Error already logged
     }
 
-    json_t *row = json_pack(
-        "{s:s, s:s, s:s, s:s, s:I, s:s, s:s, s:[], s:s, s:s, s:I, s:I, s:s, s:s, s:I,"
-        " s:b, s:s, s:s, s:b, s:s, s:[], s:I, s:s}",
-        "store",            store,
-        "name",             stem,
-        "path",             path,
-        "status",           "",
-        "days_remaining",   (json_int_t)0,
-        "expires",          "",
-        "cn",               "",
-        "dns_names",
-        "subject",          "",
-        "issuer",           "",
-        "not_before",       (json_int_t)0,
-        "not_after",        (json_int_t)0,
-        "serial",           "",
-        "spki_sha256",      "",
-        "certs_in_file",    (json_int_t)0,
-        "self_signed",      0,
-        "key",              "",
-        "key_path",         "",
-        "chain",            0,
-        "chain_path",       "",
-        "used_by",
-        "mtime",            (json_int_t)0,
-        "error",            ""
-    );
+    json_t *row = new_cert_row(store, stem, path);
     if(!row) {
         // a name that is not utf8
         gobj_log_warning(gobj, 0,
@@ -356,6 +365,88 @@ PUBLIC void add_cert_users(
         if(!already) {
             json_array_append_new(jn_used_by, json_string(user));
         }
+    }
+
+    json_decref(jn_set);
+}
+
+/***************************************************************************
+ *  `user` once in the used_by of `row`
+ ***************************************************************************/
+PRIVATE void add_user_once(json_t *row, const char *user)
+{
+    json_t *jn_used_by = json_object_get(row, "used_by");
+    size_t iu;
+    json_t *jn_user;
+    json_array_foreach(jn_used_by, iu, jn_user) {
+        if(strcmp(json_string_value(jn_user), user) == 0) {
+            return;
+        }
+    }
+    json_array_append_new(jn_used_by, json_string(user));
+}
+
+/***************************************************************************
+ *  The certificates that a configuration names and that are not there
+ ***************************************************************************/
+PUBLIC void add_missing_certs(
+    json_t *jn_rows,        // not owned
+    json_t *jn_config,      // not owned
+    const char *user,
+    const char *store,
+    const char *dir
+)
+{
+    json_t *jn_set = json_object();
+    collect_strings(jn_config, jn_set);
+
+    size_t dir_len = strlen(dir);
+    while(dir_len > 1 && dir[dir_len-1] == '/') {
+        dir_len--;
+    }
+
+    const char *str;
+    json_t *jn_value;
+    json_object_foreach(jn_set, str, jn_value) {
+        if(strncmp(str, dir, dir_len) != 0 || str[dir_len] != '/') {
+            continue;
+        }
+        const char *name = str + dir_len + 1;
+        if(!*name || strchr(name, '/') || name[0] == '.' || !has_suffix(name, CERT_SUFFIX)) {
+            continue;   // a file of the top of the directory, *.crt
+        }
+
+        json_t *found = NULL;
+        size_t idx;
+        json_t *row;
+        json_array_foreach(jn_rows, idx, row) {
+            if(strcmp(json_string_value(json_object_get(row, "path")), str) == 0) {
+                found = row;
+                break;
+            }
+        }
+        if(found) {
+            if(strcmp(json_string_value(json_object_get(found, "status")), "missing") == 0) {
+                add_user_once(found, user);
+            }
+            continue;   // a file of the directory: its row has its users
+        }
+
+        struct stat st;
+        if(stat(str, &st) == 0 || errno != ENOENT) {
+            continue;   // there (or not readable): certs_of_dir() said it
+        }
+
+        char stem[NAME_MAX + 1];
+        snprintf(stem, sizeof(stem), "%.*s", (int)(strlen(name) - strlen(CERT_SUFFIX)), name);
+        json_t *new_row = new_cert_row(store, stem, str);
+        if(!new_row) {
+            continue;   // not utf8: no row of a file that is not there
+        }
+        json_object_set_new(new_row, "status", json_string("missing"));
+        json_object_set_new(new_row, "error", json_string("named by a configuration, not on disk"));
+        add_user_once(new_row, user);
+        json_array_append_new(jn_rows, new_row);
     }
 
     json_decref(jn_set);

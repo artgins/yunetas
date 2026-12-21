@@ -61,6 +61,7 @@ SET (YUNO_SRCS
     src/node_sample.c
     src/node_certs.c
     src/node_ports.c
+    src/webserver.c
     src/restart_plan.c
     src/store_path.c
     src/watch_request.c
@@ -75,6 +76,7 @@ SET (YUNO_HDRS
     src/find_new_yunos.h
     src/node_certs.h
     src/node_ports.h
+    src/webserver.h
     src/node_sample.h
     src/restart_plan.h
     src/store_path.h
