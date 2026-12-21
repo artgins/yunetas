@@ -90,4 +90,4 @@ its target gets (`run.link -> run_+yunorole+.sh_tmpl` becomes
 ## See also
 
 - [Scaffolding new yunos](../../../yunos/c/yuno_agent/SCAFFOLDING.md).
-- [`utils/c/yuno-skeleton/README.md`](https://github.com/artgins/yunetas/blob/7.34.48/utils/c/yuno-skeleton/README.md).
+- [`utils/c/yuno-skeleton/README.md`](https://github.com/artgins/yunetas/blob/7.34.49/utils/c/yuno-skeleton/README.md).
