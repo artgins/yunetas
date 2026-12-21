@@ -541,6 +541,7 @@ PRIVATE json_t *cmd_set_certbot_account(hgobj gobj, const char *cmd, json_t *kw,
 PRIVATE json_t *cmd_set_certbot_credentials(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_rollback_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int webserver_revert_pending(hgobj gobj, const char *why);
 
@@ -712,6 +713,12 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_gui_fqdn[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "fqdn",         0,              0,          "The vhost (<gui_dir>/<fqdn>)"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_gui[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "fqdn",         0,              0,          "The vhost (<gui_dir>/<fqdn>)"),
+SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "Delete it although a vhost of the web server serves it (root or alias)"),
 SDATA_END()
 };
 
@@ -1270,9 +1277,10 @@ SDATACM2 (DTP_SCHEMA,   "restore-webserver-conf",SDF_AUTHZ_X,   0,              
 SDATACM2 (DTP_SCHEMA,   "confirm-webserver-conf",SDF_AUTHZ_X,   0,                  0,              cmd_confirm_webserver_conf,"Confirm the change of the web server that waits for it (confirm_within): it stays"),
 SDATACM2 (DTP_SCHEMA,   "list-webserver-backups",SDF_AUTHZ_X,   0,                  pm_webserver_conf_name,cmd_list_webserver_backups,"The backups of the configuration files of the web server (conf-backups/), newest first, of one file (name) or of all"),
 
-SDATACM2 (DTP_SCHEMA,   "list-guis",        SDF_AUTHZ_X,        0,                  0,              cmd_list_guis,  "The SPAs of the node (<gui_dir>/<fqdn>): their mtime, their previous versions, an upload in progress"),
+SDATACM2 (DTP_SCHEMA,   "list-guis",        SDF_AUTHZ_X,        0,                  0,              cmd_list_guis,  "The SPAs of the node (<gui_dir>/<fqdn>): their mtime, their previous versions, an upload in progress, the vhosts of the web server that serve them"),
 SDATACM2 (DTP_SCHEMA,   "upload-gui",       SDF_AUTHZ_X,        0,                  pm_upload_gui,  cmd_upload_gui, "Publish the bundle of a SPA: a tar.gz of its dist/, in parts. When the last part arrives: its sha256 checked, unpacked beside the vhost and exchanged with it in one step; the old one kept (3)"),
 SDATACM2 (DTP_SCHEMA,   "rollback-gui",     SDF_AUTHZ_X,        0,                  pm_gui_fqdn,    cmd_rollback_gui,"Put back the previous version of a SPA, exchanged in one step"),
+SDATACM2 (DTP_SCHEMA,   "delete-gui",       SDF_AUTHZ_X,        0,                  pm_delete_gui,  cmd_delete_gui, "Delete a SPA: its directory, its previous versions and an upload in progress. Refused while a vhost of the web server serves it (root or alias), unless force=1"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
@@ -12775,14 +12783,13 @@ PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj 
  ***************************************************************************/
 PRIVATE json_t *gui_previous_versions(const char *gui_dir, const char *fqdn)
 {
-    char prefix[NAME_MAX + 64];
-    snprintf(prefix, sizeof(prefix), ".%s.prev-", fqdn);
     json_t *jn_names = json_array();
     DIR *d = opendir(gui_dir);
     if(d) {
         struct dirent *de;
         while((de = readdir(d)) != NULL) {
-            if(strncmp(de->d_name, prefix, strlen(prefix)) == 0) {
+            const char *kind = gui_entry_kind(de->d_name, fqdn);
+            if(kind && strcmp(kind, "previous") == 0) {
                 size_t idx;
                 for(idx = 0; idx < json_array_size(jn_names); idx++) {
                     if(strcmp(de->d_name, json_string_value(json_array_get(jn_names, idx))) > 0) {
@@ -13072,6 +13079,246 @@ PRIVATE json_t *cmd_rollback_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 }
 
 /***************************************************************************
+ *  The configuration files of the web server (webserver_confs()), for
+ *  webserver_confs_serving(). What cannot be read goes to `jn_unread`. A
+ *  node with no configuration of a web server: an empty list.
+ ***************************************************************************/
+PRIVATE json_t *read_webserver_confs(hgobj gobj, json_t *jn_unread)
+{
+    char conf_dir[PATH_MAX];
+    if(!build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL)) {
+        json_array_append_new(jn_unread, json_string("conf (a path too long)"));
+        return json_array();    // Error already logged
+    }
+    if(!is_directory(conf_dir)) {
+        return json_array();    // a node with no web server
+    }
+    char why[256] = "";
+    json_t *jn_confs = webserver_confs(gobj, conf_dir, why, sizeof(why));
+    if(!jn_confs) {
+        json_array_append_new(jn_unread, json_sprintf("%s (%s)", conf_dir, why));
+        return json_array();
+    }
+    return jn_confs;
+}
+
+/***************************************************************************
+ *  Command: delete-gui
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *fqdn = kw_get_str(gobj, kw, "fqdn", "", 0);
+    BOOL force = kw_get_bool(gobj, kw, "force", 0, 0);
+    const char *gui_dir = gobj_read_str_attr(gobj, "gui_dir");
+    char why[512] = "";
+    if(!gui_fqdn_ok(fqdn, why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: delete-gui: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    char target[PATH_MAX];
+    if(!build_path(target, sizeof(target), gui_dir, fqdn, NULL) || !quotable_path(target)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: delete-gui: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+
+    /*
+     *  What of it is here
+     */
+    DIR *d = opendir(gui_dir);
+    if(!d) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: delete-gui: cannot read %s: %s", gobj_yuno_role_plus_name(), gui_dir,
+                strerror(errno)),
+            0, 0, kw);
+    }
+    json_t *jn_entries = json_array();
+    BOOL live = FALSE;
+    int previous = 0;
+    BOOL upload = FALSE;
+    int leftovers = 0;
+    struct dirent *de;
+    while((de = readdir(d)) != NULL) {
+        const char *kind = gui_entry_kind(de->d_name, fqdn);
+        if(!kind) {
+            continue;
+        }
+        json_array_append_new(jn_entries, json_string(de->d_name));
+        if(strcmp(kind, "live") == 0) {
+            live = TRUE;
+        } else if(strcmp(kind, "previous") == 0) {
+            previous++;
+        } else if(strcmp(kind, "upload") == 0) {
+            upload = TRUE;
+        } else {
+            leftovers++;
+        }
+    }
+    closedir(d);
+    if(json_array_size(jn_entries) == 0) {
+        JSON_DECREF(jn_entries)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: delete-gui: no SPA %s in %s (list-guis)", gobj_yuno_role_plus_name(), fqdn, gui_dir),
+            0, 0, kw);
+    }
+
+    /*
+     *  Who serves it
+     */
+    json_t *jn_unread = json_array();
+    json_t *jn_confs = read_webserver_confs(gobj, jn_unread);
+    json_t *jn_served_by = webserver_confs_serving(jn_confs,
+        gobj_read_str_attr(gobj, "webserver_dir"), target, jn_unread);
+    JSON_DECREF(jn_confs)
+    if(!force && (json_array_size(jn_served_by) > 0 || json_array_size(jn_unread) > 0)) {
+        json_t *resp;
+        if(json_array_size(jn_served_by) > 0) {
+            char *users = json2uglystr(jn_served_by);
+            resp = msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: delete-gui %s: the web server serves it: %s. "
+                    "Delete its vhost first (delete-webserver-conf), or force=1",
+                    gobj_yuno_role_plus_name(), fqdn, users? users : "?"),
+                0, 0, kw);
+            GBMEM_FREE(users);
+        } else {
+            char *unread = json2uglystr(jn_unread);
+            resp = msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: delete-gui %s: files of the web server not read, so what they serve "
+                    "is not known: %s. force=1 to delete it anyway",
+                    gobj_yuno_role_plus_name(), fqdn, unread? unread : "?"),
+                0, 0, kw);
+            GBMEM_FREE(unread);
+        }
+        JSON_DECREF(jn_entries)
+        JSON_DECREF(jn_unread)
+        JSON_DECREF(jn_served_by)
+        return resp;
+    }
+    JSON_DECREF(jn_unread)
+
+    /*
+     *  Out of the way of the web server in one step, then removed: a
+     *  delete that does not end leaves a .deleting-, which the next one
+     *  removes
+     */
+    if(live) {
+        char stamp[40];
+        utc_stamp(stamp, sizeof(stamp));
+        char deleting_name[NAME_MAX + 64];
+        char deleting[PATH_MAX];
+        snprintf(deleting_name, sizeof(deleting_name), ".%s.deleting-%s", fqdn, stamp);
+        if(!build_path(deleting, sizeof(deleting), gui_dir, deleting_name, NULL) ||
+                rename(target, deleting) != 0) {
+            int errno_ = errno;
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot take a SPA out of the way of the web server",
+                "fqdn",         "%s", fqdn,
+                "errno",        "%d", errno_,
+                "serrno",       "%s", strerror(errno_),
+                NULL
+            );
+            JSON_DECREF(jn_entries)
+            JSON_DECREF(jn_served_by)
+            return msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: delete-gui %s: cannot move it: %s, nothing changed",
+                    gobj_yuno_role_plus_name(), fqdn, strerror(errno_)),
+                0, 0, kw);
+        }
+        size_t idx;
+        json_t *jn_entry;
+        json_array_foreach(jn_entries, idx, jn_entry) {
+            if(strcmp(json_string_value(jn_entry), fqdn) == 0) {
+                json_array_set_new(jn_entries, idx, json_string(deleting_name));
+                break;
+            }
+        }
+    }
+
+    json_t *jn_removed = json_array();
+    json_t *jn_failed = json_array();
+    size_t idx;
+    json_t *jn_entry;
+    json_array_foreach(jn_entries, idx, jn_entry) {
+        const char *name = json_string_value(jn_entry);
+        char path[PATH_MAX];
+        char command[PATH_MAX + 32];
+        char out[512];
+        int rc = -1;
+        if(!build_path(path, sizeof(path), gui_dir, name, NULL) || !quotable_path(path)) {
+            snprintf(out, sizeof(out), "%s", "a path too long");
+        } else {
+            snprintf(command, sizeof(command), "rm -rf '%s'", path);
+            rc = run_shell_rc(command, out, sizeof(out));
+        }
+        if(rc == 0) {
+            json_array_append(jn_removed, jn_entry);
+        } else {
+            json_array_append_new(jn_failed, json_pack("{s:s, s:s}", "name", name, "why", out));
+        }
+    }
+    JSON_DECREF(jn_entries)
+
+    json_t *jn_data = json_pack("{s:s, s:o, s:o, s:o}",
+        "fqdn",         fqdn,
+        "removed",      jn_removed,
+        "not_removed",  jn_failed,
+        "served_by",    jn_served_by
+    );
+    if(json_array_size(jn_failed) > 0) {
+        char *failed = json2uglystr(jn_failed);
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove all of a SPA",
+            "fqdn",         "%s", fqdn,
+            "not_removed",  "%s", failed? failed : "?",
+            NULL
+        );
+        json_t *resp = msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: delete-gui %s: not all removed: %s. It is out of the web server; "
+                "delete-gui again removes the rest",
+                gobj_yuno_role_plus_name(), fqdn, failed? failed : "?"),
+            0, jn_data, kw);
+        GBMEM_FREE(failed);
+        return resp;
+    }
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A SPA deleted",
+        "fqdn",         "%s", fqdn,
+        "previous",     "%d", previous,
+        "forced",       "%d", (json_array_size(json_object_get(jn_data, "served_by")) > 0)? 1 : 0,
+        NULL
+    );
+    char what[256] = "";
+    if(live) {
+        snprintf(what + strlen(what), sizeof(what) - strlen(what), "%s", ", the SPA");
+    }
+    if(previous) {
+        snprintf(what + strlen(what), sizeof(what) - strlen(what), ", %d previous version%s",
+            previous, previous == 1? "" : "s");
+    }
+    if(upload) {
+        snprintf(what + strlen(what), sizeof(what) - strlen(what), "%s", ", an upload in progress");
+    }
+    if(leftovers) {
+        snprintf(what + strlen(what), sizeof(what) - strlen(what), ", %d leftover%s of an unpack or a delete",
+            leftovers, leftovers == 1? "" : "s");
+    }
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: delete-gui %s: %sremoved%s%s",
+            gobj_yuno_role_plus_name(), fqdn,
+            live? "" : "the SPA was not in place; ",
+            what + 1,   // past the first ','
+            json_array_size(json_object_get(jn_data, "served_by")) > 0?
+                ". Its vhost serves nothing now (force)" : ""),
+        0, jn_data, kw);
+}
+
+/***************************************************************************
  *  Command: list-guis
  ***************************************************************************/
 PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -13085,6 +13332,9 @@ PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src
             json_sprintf("%s: cannot read %s: %s", gobj_yuno_role_plus_name(), gui_dir, strerror(errno)),
             0, 0, kw);
     }
+    json_t *jn_unread = json_array();
+    json_t *jn_confs = read_webserver_confs(gobj, jn_unread);
+    const char *webserver_dir = gobj_read_str_attr(gobj, "webserver_dir");
     struct dirent *de;
     while((de = readdir(d)) != NULL) {
         char why[256];
@@ -13104,20 +13354,30 @@ PRIVATE json_t *cmd_list_guis(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         snprintf(upload_name, sizeof(upload_name), ".upload-%s.tar.gz", de->d_name);
         json_int_t uploading = (build_path(upload, sizeof(upload), gui_dir, upload_name, NULL) &&
             stat(upload, &su) == 0)? (json_int_t)su.st_size : 0;
-        json_t *row = json_pack("{s:s, s:I, s:I, s:o, s:I}",
+        json_t *row = json_pack("{s:s, s:I, s:I, s:o, s:I, s:o}",
             "fqdn",         de->d_name,
             "mtime",        (json_int_t)st.st_mtime,
             "previous",     (json_int_t)json_array_size(jn_prev),
             "previous_versions", jn_prev,
-            "uploading",    uploading
+            "uploading",    uploading,
+            "served_by",    webserver_confs_serving(jn_confs, webserver_dir, path, NULL)
         );
         if(row) {
             json_array_append_new(jn_data, row);
         }
     }
     closedir(d);
+    JSON_DECREF(jn_confs)
+    char unread[512] = "";
+    if(json_array_size(jn_unread) > 0) {
+        char *text = json2uglystr(jn_unread);
+        snprintf(unread, sizeof(unread), ". Files of the web server not read: %s", text? text : "?");
+        GBMEM_FREE(text);
+    }
+    JSON_DECREF(jn_unread)
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: %d SPAs in %s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data), gui_dir),
+        json_sprintf("%s: %d SPAs in %s%s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data), gui_dir,
+            unread),
         0, jn_data, kw);
 }
 

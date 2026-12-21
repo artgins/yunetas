@@ -153,6 +153,24 @@ runs them as root:
   installation guide asked for one before the CLI carried it (CLI 1.3.0), and
   its scripts in `~/.local/bin` make every `pipx upgrade yunetas` warn.
 
+(files-outside-yuneta-source-node)=
+## A node that builds from source
+
+A node that builds from source keeps the package of its setup, and does not
+install the package of each release. Three scripts of `packages/` install by
+hand, as root, the files that a newer package brings. Each one writes only
+what differs, and `-n` tells what it changes without a change:
+
+| Script | Files that it writes |
+|---|---|
+| `install-yuneta-node-uuid.sh` | `/usr/libexec/yuneta/yuneta-node-uuid`, and the drop-in `/etc/systemd/system/<unit>.service.d/yuneta-node-uuid.conf` of both agents. |
+| `install-yuneta-agent-cert.sh` | `/usr/libexec/yuneta/yuneta-agent-cert`, and the drop-in `/etc/systemd/system/<unit>.service.d/zz-yuneta-agent-cert.conf` of both agents. |
+| `install-yuneta-webserver.sh` (7.34.50) | `/usr/libexec/yuneta/yuneta-webserver` and `/usr/libexec/yuneta/node-certs`, and the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`. The drop-in makes the unit run the first program, with `OOMPolicy=continue`. |
+
+A script writes no drop-in when the unit of the package already does the
+same. The build of the agent warns when one of these files is not the one of
+the checkout.
+
 (files-outside-yuneta-sudo)=
 ## What needs root at run time
 

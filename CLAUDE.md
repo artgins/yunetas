@@ -770,7 +770,8 @@ yunetas list-stored-packages              # the store of packages of THIS node (
 yunetas install-stored-package <name|path> [-n|-y]  # install one of the store as root (the program of the package)
 yunetas node-marks show|set|reset [<mark>]  # the marks of THIS node: allow-package-over-source, development-machine (CLI 1.7.1+)
 yunetas publish-gui <dist> --fqdn <vhost> [--node N]  # a SPA to /yuneta/gui/<vhost> through upload-gui of the agent (CLI 1.7.4+, SDK 7.34.48+)
-yunetas rollback-gui --fqdn <vhost> / list-guis       # the previous version back / the SPAs of the node
+yunetas rollback-gui --fqdn <vhost> / list-guis       # the previous version back / the SPAs of the node and their vhosts
+yunetas delete-gui --fqdn <vhost> [--force]           # a SPA and its previous versions (CLI 1.7.5+, SDK 7.34.50+)
 ```
 
 ### Building a single module
@@ -2245,7 +2246,7 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
 
 | File | Purpose |
 |------|---------|
-| `YUNETA_VERSION` | Current version (7.34.49) — used to generate `yuneta_version.h` |
+| `YUNETA_VERSION` | Current version (7.34.50) — used to generate `yuneta_version.h` |
 | `Kconfig` | Root Kconfig definition |
 | `TODO.md` | API renames/removals/additions between versions |
 | `CHANGELOG.md` | Release history |

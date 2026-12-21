@@ -29,6 +29,15 @@ agent uses it for `webserver-status`, `list-webserver-confs` and the
    file or of all, not the other files) and `webserver_prune_backups()`.
 8. `write_file_atomically()` writes over a file in one step, with mode
    0644, and says why it fails.
+9. `gui_entry_kind()` names the directory of a SPA, its previous
+   versions, an unpack or a delete that did not end, and an upload in
+   progress. A previous version of the SPA `a.com.prev-x` is not one of
+   `a.com`.
+10. `webserver_confs_serving()` gives the root and the alias of the vhost
+    that serves the directory of a SPA, and the files not read. A root with
+    a variable counts when it can lead to the directory, a relative one is
+    taken from the directory of nginx, and the directory above does not
+    count.
 
 ## Run
 

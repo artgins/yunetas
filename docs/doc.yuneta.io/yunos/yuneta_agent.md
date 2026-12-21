@@ -1475,22 +1475,24 @@ no `rsync` and no SSH (7.34.48+). The `yunetas` CLI (1.7.4+) does it in one
 command, on the local agent or on a registered node:
 
 ```bash
-yunetas publish-gui dist --fqdn app.example.com --node prod
+yunetas publish-gui dist --fqdn app.example.com --exclude '*.map' --node prod
 yunetas list-guis --node prod
 yunetas rollback-gui --fqdn app.example.com --node prod
+yunetas delete-gui --fqdn old.example.com --node prod
 ```
 
 `publish-gui` refuses a symbolic link or a special file in `dist/`, and a
-bundle over 512 MiB, before it sends anything. It makes the tar.gz and its
-sha256, asks for confirmation (`-y` asks nothing, `-n` sends nothing), and
-sends the bundle in parts of 8 MiB (`--part-size`). The same commands with
-`ycommand`:
+bundle over 512 MiB, before it sends anything. It leaves out what
+`--exclude` matches (CLI 1.7.5), makes the tar.gz and its sha256, asks for
+confirmation (`-y` asks nothing, `-n` sends nothing), and sends the bundle
+in parts of 8 MiB (`--part-size`). The same commands with `ycommand`:
 
 ```bash
 cd dist && tar -czf ../bundle.tgz . && cd ..
 ycommand -c "upload-gui fqdn=app.example.com sha256=$(sha256sum bundle.tgz | cut -d' ' -f1) size=$(stat -c %s bundle.tgz) offset=0 content64=\$\$(bundle.tgz)"
 ycommand -c 'rollback-gui fqdn=app.example.com'
 ycommand -c 'list-guis'
+ycommand -c 'delete-gui fqdn=old.example.com'
 ```
 
 A large bundle goes in parts: each part gives the `offset` where it goes,
@@ -1512,10 +1514,42 @@ last part arrives, the agent does these steps:
 `rollback-gui` exchanges the SPA with its newest previous version. What was
 in place becomes the newest previous version, so a second `rollback-gui`
 goes forward again. `list-guis` gives each SPA with its previous versions
-and an upload in progress. A `fqdn` is `[a-z0-9.-]`, 200 bytes at most. The
-attribute `gui_dir` (`/yuneta/gui`, configuration only) names the
-directory. `upload-gui` and `rollback-gui` are in the role `agent-deploy`,
-and `list-guis` in `agent-read`.
+and an upload in progress. Since 7.34.50 a row also has `served_by`: the
+files of the web server whose `root` or `alias` is the directory or is in
+it, each as `{"name", "root"}`. An empty `served_by` is a directory that no
+vhost serves:
+
+```json
+{"fqdn": "app.example.com", "mtime": 1797866300, "previous": 1,
+ "previous_versions": [".app.example.com.prev-20261221T151820.061Z"], "uploading": 0,
+ "served_by": [{"name": "conf.d/app.conf", "root": "/yuneta/gui/app.example.com"}]}
+```
+
+`delete-gui` (7.34.50+) deletes a SPA: `/yuneta/gui/<fqdn>/`, its previous
+versions, an upload in progress, and what an unpack or a delete that did
+not end left. There is no way back: to have the SPA again, publish it again.
+The agent refuses while a file of the web server serves the directory, with
+the files in the answer:
+
+```text
+delete-gui app.example.com: the web server serves it: [{"name":"conf.d/app.conf","root":"/yuneta/gui/app.example.com"}].
+Delete its vhost first (delete-webserver-conf), or force=1
+```
+
+The agent reads the files as `list-webserver-confs` does. A relative root is
+taken from the directory of nginx, and a root with a variable counts when it
+can lead to the directory (`root /yuneta/gui/$host;`). A file that the agent
+cannot read also stops the delete, because what it serves is not known.
+`force=1` deletes it anyway, and the vhost then serves nothing. The agent
+first renames the directory to `/yuneta/gui/.<fqdn>.deleting-<time>/`, so
+nginx stops serving it in one step, then removes each entry. When an entry
+is not removed, the answer names it, and a second `delete-gui` removes the
+rest.
+
+A `fqdn` is `[a-z0-9.-]`, 200 bytes at most. The attribute `gui_dir`
+(`/yuneta/gui`, configuration only) names the directory. `upload-gui`,
+`rollback-gui` and `delete-gui` are in the role `agent-deploy`, and
+`list-guis` in `agent-read`.
 
 (yuneta-agent-webserver)=
 ## The web server of the node (`webserver-status`, `list-webserver-confs`)

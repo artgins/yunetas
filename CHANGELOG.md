@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+## v7.34.50 (2026-12-21)
+
+A lite release. The agent deletes a SPA (`delete-gui`), and a node that
+builds from source gets the programs of root of 7.34.48 with a new script.
+Only the agent changes in C. The tests that the change touches ran on the
+development machine: `ctest -R 'c_agent|authz|ytls|c_controlcenter$'`. No
+measured figure runs this code, so there is no study. The agents change by
+adding only: a command and a field of an answer.
+
+### Added
+
+- **`delete-gui fqdn=<vhost>` deletes a SPA of the node:**
+  `/yuneta/gui/<fqdn>/`, its previous versions, an upload in progress, and
+  what an unpack or a delete that did not end left. The agent refuses while
+  a file of the web server serves the directory (a `root` or an `alias` in
+  it, or a root with a variable that can lead to it), and names the files.
+  Delete the vhost first (`delete-webserver-conf`), or give `force=1`. A file
+  of the web server that the agent cannot read also stops it. The agent
+  first renames the directory to `.<fqdn>.deleting-<time>`, so nginx stops
+  serving it in one step. When an entry is not removed, the answer names it,
+  and a second `delete-gui` removes the rest. The command is in the role
+  `agent-deploy`. Up to now no command removed a SPA, so a node that a
+  service left kept its vhost directory (NODE_SEALING.md §5.4).
+    - Tests: `c_agent_webserver`, cases 9 (the names of a SPA) and 10 (the
+      vhosts that serve a directory). By hand on the development machine:
+      a delete refused while a vhost served the SPA, then with `force=1`, a
+      delete that stopped halfway and its second run, and a SPA with only
+      previous versions.
+- **`list-guis` names the vhosts of each SPA:** a field `served_by`, a list
+  of `{"name", "root"}`, one for each file of the web server whose root
+  serves the directory. An empty list is a directory that no vhost serves,
+  such as an old directory of backups in `/yuneta/gui/`.
+- **`packages/install-yuneta-webserver.sh`: the programs of root of 7.34.48
+  on a node that builds from source.** A package of 7.34.48 or later
+  installs `/usr/libexec/yuneta/yuneta-webserver` and
+  `/usr/libexec/yuneta/node-certs`. A node that builds from source keeps the
+  package of its setup, so it had neither program, and its unit ran nginx
+  as root: the agent refused to change the web server, and it did not run
+  certbot. The script installs both programs, and a drop-in that makes the
+  unit run the first one. It does not restart the web server, and it says
+  the command. The build of the agent warns when the programs are not the
+  ones of the checkout, or when the unit does not run the first one. On
+  the development machine: nginx restarted by its unit, as the user of the
+  agents.
 - **The `yunetas` CLI 1.7.4 publishes a SPA through the agent:**
   `yunetas publish-gui <dist> --fqdn <vhost> [--node N]`. It makes a tar.gz
   of the `dist/` directory with its sha256, and sends it in parts to
@@ -9,7 +53,22 @@
   the vhost, so a sealed node takes a SPA too. Before it sends anything, it
   refuses a bad fqdn, a symbolic link or a special file, and a bundle over
   512 MiB. `yunetas rollback-gui` and `yunetas list-guis` are the other two
-  commands. The submodule `utils/python/tui_yunetas` moves to 1.7.4.
+  commands.
+- **The `yunetas` CLI 1.7.5:** `yunetas delete-gui --fqdn <vhost> [--force]`
+  shows the SPA as `list-guis` sees it, asks, and deletes it.
+  `yunetas publish-gui --exclude <pattern>` leaves out what the pattern
+  matches (`--exclude '*.map'`), and `yunetas list-guis` names the vhosts of
+  each SPA. The submodule `utils/python/tui_yunetas` moves to 1.7.5.
+
+### Fixed
+
+- **`rollback-gui` and `list-guis` took the previous versions of another
+  SPA (7.34.48).** A previous version of the SPA `a.com.prev-x` is
+  `.a.com.prev-x.prev-<time>`, and it starts with `.a.com.prev-`. So
+  `rollback-gui fqdn=a.com` put back a version of the other SPA when its
+  name sorted first, and an upload of `a.com`, which keeps the last 3,
+  removed them when they were older. The agent now takes only a name that
+  ends with its own time stamp.
 
 ## v7.34.49 (2026-12-21)
 

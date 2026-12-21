@@ -284,6 +284,7 @@ PRIVATE char variable_config[]= "\
                             'set-certbot-credentials',              \n\
                             'upload-gui',                           \n\
                             'rollback-gui',                         \n\
+                            'delete-gui',                           \n\
                             'update-realm',                         \n\
                             'delete-realm',                         \n\
                             'install-binary',                       \n\

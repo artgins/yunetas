@@ -120,6 +120,7 @@ packages/
 ├── templates/      <- shared files: agent config samples, agent units, yuneta-node-uuid, yuneta-node-label, yuneta-agent-cert
 ├── install-yuneta-node-uuid.sh <- the node uuid by hand, on a node without the package
 ├── install-yuneta-agent-cert.sh <- the agent's own certificate by hand, on a node without the package
+├── install-yuneta-webserver.sh <- the programs of root of the web server and the certificates by hand, on a node without the package of 7.34.48+
 ├── tests/          <- tests of the shared scripts (run them from anywhere)
 ├── deb/            <- Debian packaging (AMD64/ARM32/ARMhf/RISCV64 wrappers)
 └── rpm/            <- RPM packaging (x86_64/aarch64/riscv64 wrappers)
@@ -228,6 +229,18 @@ it, after `yuneta-node-uuid`.
 `install-yuneta-agent-cert.sh` installs it by hand on a node without the
 package, after `install-yuneta-node-uuid.sh` ran. The packages carry no agent
 pair. They carry only `certs/controlcenter.crt`.
+
+`install-yuneta-webserver.sh` (7.34.50) installs `templates/yuneta-webserver`
+and `templates/node-certs` in `/usr/libexec/yuneta`, by hand, on a node that
+builds from source. It adds a drop-in to `yuneta-webserver.service` so that
+the unit runs the first one, unless the unit of the package already does. It
+does not restart the web server. It says which user nginx will run as after
+the restart, and the command:
+
+```bash
+sudo packages/install-yuneta-webserver.sh -n    # what it would do
+sudo packages/install-yuneta-webserver.sh       # install
+```
 
 `tests/test-yuneta-agent-cert.sh` tests the script in a private directory: a
 cloned disk against a fake `/sys`, with `yuneta-node-uuid`. The test also

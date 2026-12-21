@@ -1249,6 +1249,64 @@ outside its unit (see above). After a restart of a unit, its journal says
 launched: they are meant to survive the agent, and that is the line saying
 so.
 
+(installation-source-node-webserver)=
+### The web server of a node that builds from source
+
+A package of 7.34.48 or later installs two programs of root. The unit
+`yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver`, and
+the certificate commands of the agent run `/usr/libexec/yuneta/node-certs`.
+A node that builds from source keeps the package of its setup, so it has
+neither program, and its unit runs `/yuneta/bin/yuneta-webserver`. Then
+nginx runs as root, the agent refuses to change the configuration of the web
+server, and the agent cannot run certbot. Install the two programs from the
+checkout, as root:
+
+```bash
+cd /yuneta/development/yunetas
+sudo packages/install-yuneta-webserver.sh -n        # what it would do
+sudo packages/install-yuneta-webserver.sh           # install
+sudo systemctl restart yuneta-webserver.service     # when the script says so
+```
+
+The script installs the two programs, root's, with mode `0755`. It adds the
+drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`,
+so that the unit runs the first program. It does not restart the web server,
+because a restart cuts the sites for a moment. It says which user nginx runs
+as now, and which user it will run as after the restart:
+
+```
+[+] install /usr/libexec/yuneta/yuneta-webserver (root:root 0755)
+[+] install /usr/libexec/yuneta/node-certs (root:root 0755)
+[+] write /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf
+[i] systemctl daemon-reload
+[i] yuneta-webserver.service runs: /usr/libexec/yuneta/yuneta-webserver run
+[i] nginx runs now as: root
+[i] nginx would run as: yuneta
+[!] The web server runs as before until it restarts. The restart cuts
+    the sites for a moment:
+      sudo systemctl restart yuneta-webserver.service
+```
+
+nginx runs as `yuneta` only when its configuration allows it: every vhost
+reads its certificate from the store (`/yuneta/store/certs/`), and none from
+`/etc/letsencrypt/live/`. Otherwise "would run as" gives `root:` and the
+reason, and nginx stays root after the restart. See
+[The web server of the node](#yuneta-agent-webserver).
+
+A `git pull` does not update the installed programs. The build of the agent
+warns when they are not the ones of the checkout, or when the unit does not
+run the first one:
+
+```
+CMake Warning: /usr/libexec/yuneta/node-certs is not this tree's.  The agent
+  cannot change the web server nor run certbot.  From this checkout, as
+  root: packages/install-yuneta-webserver.sh (-n: what it would do)
+```
+
+Run the script again then. A second run changes nothing and says so. When
+the package of the node is 7.34.48 or later, its unit already runs the
+program, and the script removes its own drop-in.
+
 ### Logs and banning
 
 The package also configures the logs of the web server. nginx does not rotate

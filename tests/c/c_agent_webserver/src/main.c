@@ -256,6 +256,35 @@ PRIVATE void test_confs(void)
     ok_or_fail(list_is(jn_paths, paths),
         "4 the paths named, and the store copy of a letsencrypt certificate, each once");
     JSON_DECREF(jn_paths);
+
+    /*
+     *  10: the vhosts that serve the directory of a SPA
+     */
+    json_t *jn_unread = json_array();
+    json_t *jn_users = webserver_confs_serving(jn, "/yuneta/bin/nginx", "/yuneta/gui/app.example.com", jn_unread);
+    const char *roots[] = {"/yuneta/gui/app.example.com", "/yuneta/gui/app.example.com/img/", 0};
+    json_t *jn_roots = json_array();
+    BOOL one_file = TRUE;
+    json_array_foreach(jn_users, idx, row) {
+        json_array_append(jn_roots, json_object_get(row, "root"));
+        if(strcmp(json_string_value(json_object_get(row, "name")), "conf.d/b.example.com.conf") != 0) {
+            one_file = FALSE;
+        }
+    }
+    ok_or_fail(one_file && list_is(jn_roots, roots), "10 the root and the alias of the vhost that serves the SPA");
+    const char *unread[] = {
+        "conf.d/a.broken.conf (line 2: the block 'server' is not closed)",
+        "conf.d/link.conf (a symbolic link: not read)",
+        0
+    };
+    ok_or_fail(list_is(jn_unread, unread), "10 the files not read, with their reason");
+    JSON_DECREF(jn_roots);
+    JSON_DECREF(jn_users);
+    JSON_DECREF(jn_unread);
+
+    jn_users = webserver_confs_serving(jn, "/yuneta/bin/nginx", "/yuneta/gui/app.example", NULL);
+    ok_or_fail(json_array_size(jn_users) == 0, "10 a name that is the start of another is not served by it");
+    JSON_DECREF(jn_users);
     JSON_DECREF(jn);
 
     jn = webserver_confs(0, TMP_DIR "/missing", why, sizeof(why));
@@ -389,6 +418,84 @@ PRIVATE void test_write_helpers(void)
 }
 
 /***************************************************************************
+ *  9-10: the names of a SPA, and the roots that serve its directory
+ ***************************************************************************/
+PRIVATE void test_spa_helpers(void)
+{
+    struct {
+        const char *entry;
+        const char *fqdn;
+        const char *kind;
+    } names[] = {
+        {"a.com",                                       "a.com",            "live"},
+        {".a.com.prev-20261221T101500.123Z",            "a.com",            "previous"},
+        {".a.com.new-20261221T101500.123Z",             "a.com",            "new"},
+        {".a.com.deleting-20261221T101500.123Z",        "a.com",            "deleting"},
+        {".upload-a.com.tar.gz",                        "a.com",            "upload"},
+        {".a.com.prev-x.prev-20261221T101500.123Z",     "a.com",            NULL},
+        {".a.com.prev-x.prev-20261221T101500.123Z",     "a.com.prev-x",     "previous"},
+        {".a.com.prev-2026",                            "a.com",            NULL},
+        {".a.com.prev-20261221T101500.123",             "a.com",            NULL},
+        {".a.com.old-20261221T101500.123Z",             "a.com",            NULL},
+        {"a.com.old",                                   "a.com",            NULL},
+        {"b.a.com",                                     "a.com",            NULL},
+        {".ba.com.prev-20261221T101500.123Z",           "a.com",            NULL},
+        {".upload-a.com.old.tar.gz",                    "a.com",            NULL},
+        {".upload-a.com.tar.gz.part",                   "a.com",            NULL},
+        {"",                                            "a.com",            NULL},
+    };
+    BOOL ok = TRUE;
+    for(size_t i = 0; i < ARRAY_SIZE(names); i++) {
+        const char *kind = gui_entry_kind(names[i].entry, names[i].fqdn);
+        if((kind == NULL) != (names[i].kind == NULL) || (kind && strcmp(kind, names[i].kind) != 0)) {
+            printf("     %s of %s: %s, not %s\n", names[i].entry, names[i].fqdn,
+                kind? kind : "NULL", names[i].kind? names[i].kind : "NULL");
+            ok = FALSE;
+        }
+    }
+    ok_or_fail(ok, "9 the names of a SPA: live, previous, new, deleting, upload; not those of another SPA");
+
+    json_t *jn_confs = json_pack("[{s:s, s:s, s:[s, s, s, s, s, s, s]}]",
+        "name", "conf.d/x.conf",
+        "error", "",
+        "roots",
+            "/yuneta/gui/$host",
+            "html",
+            "/yuneta/gui//c.com/",
+            "/yuneta/gui",
+            "/yuneta/gui/c.com.old",
+            "/yuneta/gui/c.com/$lang",
+            "/yuneta/gui/c.comx$y"
+    );
+    struct {
+        const char *dir;
+        const char *roots[5];
+        const char *what;
+    } cases[] = {
+        {"/yuneta/gui/c.com",
+            {"/yuneta/gui/$host", "/yuneta/gui//c.com/", "/yuneta/gui/c.com/$lang", 0},
+            "10 a variable that can lead to it, its path with '//' and a '/' at the end, a variable inside it; "
+            "not the directory above, not a longer name"},
+        {"/yuneta/bin/nginx/html",
+            {"html", 0},
+            "10 a relative root is taken from the directory of nginx"},
+    };
+    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+        json_t *jn_users = webserver_confs_serving(jn_confs, "/yuneta/bin/nginx", cases[i].dir, NULL);
+        json_t *jn_roots = json_array();
+        size_t idx;
+        json_t *row;
+        json_array_foreach(jn_users, idx, row) {
+            json_array_append(jn_roots, json_object_get(row, "root"));
+        }
+        ok_or_fail(list_is(jn_roots, cases[i].roots), cases[i].what);
+        JSON_DECREF(jn_roots);
+        JSON_DECREF(jn_users);
+    }
+    JSON_DECREF(jn_confs);
+}
+
+/***************************************************************************
  *  With arguments: read each file and say its summary or its error
  ***************************************************************************/
 PRIVATE int check_files(int argc, char *argv[])
@@ -449,6 +556,7 @@ int main(int argc, char *argv[])
     if(is_directory(TMP_DIR)) {
         rmrdir(TMP_DIR);
     }
+    test_spa_helpers();
 
     gobj_end();
     if(get_cur_system_memory() != 0) {

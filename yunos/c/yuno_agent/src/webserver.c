@@ -846,3 +846,163 @@ PUBLIC BOOL gui_fqdn_ok(const char *fqdn, char *why, size_t why_size)
     }
     return TRUE;
 }
+
+/***************************************************************************
+ *  Is `s` a stamp of the agent: YYYYmmddTHHMMSS.mmmZ?
+ ***************************************************************************/
+PRIVATE BOOL agent_stamp_ok(const char *s)
+{
+    const char *shape = "dddddddd" "T" "dddddd" "." "ddd" "Z";
+    if(strlen(s) != strlen(shape)) {
+        return FALSE;
+    }
+    for(size_t i = 0; shape[i]; i++) {
+        if(shape[i] == 'd') {
+            if(s[i] < '0' || s[i] > '9') {
+                return FALSE;
+            }
+        } else if(s[i] != shape[i]) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  What a name of the directory of the SPAs is for the SPA `fqdn`
+ ***************************************************************************/
+PUBLIC const char *gui_entry_kind(const char *entry, const char *fqdn)
+{
+    if(empty_string(entry) || empty_string(fqdn)) {
+        return NULL;
+    }
+    if(strcmp(entry, fqdn) == 0) {
+        return "live";
+    }
+    size_t flen = strlen(fqdn);
+    if(entry[0] == '.' && strncmp(entry + 1, fqdn, flen) == 0) {
+        static const struct {
+            const char *infix;
+            const char *kind;
+        } stamped[] = {
+            {".prev-",      "previous"},
+            {".new-",       "new"},
+            {".deleting-",  "deleting"},
+        };
+        const char *rest = entry + 1 + flen;
+        for(size_t i = 0; i < ARRAY_SIZE(stamped); i++) {
+            size_t ilen = strlen(stamped[i].infix);
+            if(strncmp(rest, stamped[i].infix, ilen) == 0 && agent_stamp_ok(rest + ilen)) {
+                return stamped[i].kind;
+            }
+        }
+    }
+    const char *upload = ".upload-";
+    size_t ulen = strlen(upload);
+    if(strncmp(entry, upload, ulen) == 0 && strncmp(entry + ulen, fqdn, flen) == 0 &&
+            strcmp(entry + ulen + flen, ".tar.gz") == 0) {
+        return "upload";
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  `path` with no repeated '/' and no '/' at the end (but "/" stays).
+ *  FALSE when it does not fit in `bf`.
+ ***************************************************************************/
+PRIVATE BOOL normal_path(const char *path, char *bf, size_t bfsize)
+{
+    if(strlen(path) >= bfsize) {
+        return FALSE;
+    }
+    size_t n = 0;
+    for(const char *p = path; *p; p++) {
+        if(*p == '/' && n > 0 && bf[n-1] == '/') {
+            continue;
+        }
+        bf[n++] = *p;
+    }
+    while(n > 1 && bf[n-1] == '/') {
+        n--;
+    }
+    bf[n] = 0;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Does the root `root` (normal) serve the directory `dir` (normal)?
+ ***************************************************************************/
+PRIVATE BOOL root_serves_dir(const char *root, const char *dir)
+{
+    size_t dlen = strlen(dir);
+    const char *var = strchr(root, '$');
+    if(var) {
+        size_t n = (size_t)(var - root);
+        if(n <= dlen) {
+            return strncmp(root, dir, n) == 0;
+        }
+        return strncmp(root, dir, dlen) == 0 && root[dlen] == '/';
+    }
+    return strncmp(root, dir, dlen) == 0 && (root[dlen] == 0 || root[dlen] == '/');
+}
+
+/***************************************************************************
+ *  The vhosts that serve a directory
+ ***************************************************************************/
+PUBLIC json_t *webserver_confs_serving(
+    json_t *jn_confs,
+    const char *prefix_dir,
+    const char *dir,
+    json_t *jn_unread
+)
+{
+    json_t *jn_users = json_array();
+    char ndir[PATH_MAX];
+    if(empty_string(dir) || !normal_path(dir, ndir, sizeof(ndir))) {
+        return jn_users;
+    }
+
+    size_t idx;
+    json_t *row;
+    json_array_foreach(jn_confs, idx, row) {
+        const char *name = json_string_value(json_object_get(row, "name"));
+        const char *error = json_string_value(json_object_get(row, "error"));
+        if(!empty_string(error)) {
+            if(jn_unread) {
+                json_array_append_new(jn_unread, json_sprintf("%s (%s)", name? name : "?", error));
+            }
+            continue;
+        }
+        size_t ir;
+        json_t *jn_root;
+        json_array_foreach(json_object_get(row, "roots"), ir, jn_root) {
+            const char *root = json_string_value(jn_root);
+            if(empty_string(root)) {
+                continue;
+            }
+            char full[PATH_MAX];
+            char nroot[PATH_MAX];
+            const char *path = root;
+            if(root[0] != '/' && root[0] != '$') {
+                if(!build_path(full, sizeof(full), prefix_dir, root, NULL)) {
+                    path = NULL;    // Error already logged
+                } else {
+                    path = full;
+                }
+            }
+            if(!path || !normal_path(path, nroot, sizeof(nroot))) {
+                if(jn_unread) {
+                    json_array_append_new(jn_unread, json_sprintf("%s (a root too long)", name? name : "?"));
+                }
+                continue;
+            }
+            if(root_serves_dir(nroot, ndir)) {
+                json_array_append_new(jn_users, json_pack("{s:s, s:s}",
+                    "name", name? name : "?",
+                    "root", root
+                ));
+            }
+        }
+    }
+    return jn_users;
+}

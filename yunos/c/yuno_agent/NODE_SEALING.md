@@ -292,9 +292,10 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   of its configuration, its test and its reload. A write needs nginx to run
   as `yuneta`.
 - The bundles of the SPAs (7.34.48, §5.6): `upload-gui`, `rollback-gui`,
-  `list-guis`, in place of `rsync` over SSH. The `yunetas` CLI 1.7.4 drives
-  them with `--node`: `yunetas publish-gui <dist> --fqdn <vhost>` makes the
-  bundle and sends it in parts.
+  `list-guis`, in place of `rsync` over SSH, and `delete-gui` (7.34.50). The
+  `yunetas` CLI 1.7.4 drives them with `--node`: `yunetas publish-gui <dist>
+  --fqdn <vhost>` makes the bundle and sends it in parts. The deploy center
+  publishes its own SPA that way since 2026-12-21.
 - **Reading any file of the node** (7.34.4). `agent22`'s `list-directory`
   and `read-file-chunk` (permission `read-files`) list any directory and
   read any regular file that the user of the agents can read, in chunks of
@@ -409,8 +410,9 @@ here is a candidate for promotion to Tier 1:
   re-seeds its copy, is the Tier-1 answer.
 - **Publishing a SPA bundle** into a vhost (`rsync dist/ → /yuneta/gui/<fqdn>/`).
   Tier 1 since 7.34.48 (`upload-gui`, above), and `yunetas publish-gui`
-  (CLI 1.7.4) sends a `dist/` that way. What is left is to move the deploy
-  scripts of the SPAs from `rsync` to it. The history of the gap: same gap as above and today's most frequent one: every front-end release
+  (CLI 1.7.4) sends a `dist/` that way. The SPA of the deploy center moved
+  to it on 2026-12-21. What is left is to move the deploy scripts of the
+  other SPAs from `rsync` to it. The history of the gap: same gap as above and today's most frequent one: every front-end release
   goes this way. It is also the one that bites first when a node is
   reimaged — on 2026-08-27 a reimaged node's SSH host key had changed and the
   deploy hung at the verification prompt, while
@@ -433,9 +435,12 @@ here is a candidate for promotion to Tier 1:
   another node. The old node kept its realm directories (logs), the SPA
   vhosts under `/yuneta/gui/`, and the certificates and keys of the
   controlcenter under `/yuneta/store/certs/`. `delete-realm` and
-  `delete-yuno` remove the records of the agent, not these files. The agent
-  has `read-file` and the `dir-*` family, but no command that deletes a
-  file or a directory. So an `rm` goes through SSH or the PTY. A
+  `delete-yuno` remove the records of the agent, not these files. Since
+  7.34.48 `delete-cert` removes a certificate of the store and
+  `delete-webserver-conf` a vhost, and since 7.34.50 `delete-gui` removes a
+  SPA with its previous versions. What is left is the realm directories
+  (logs): the agent has `read-file` and the `dir-*` family, but no command
+  that deletes them. So an `rm` goes through SSH or the PTY. A
   `delete-file`, limited to `/yuneta`, can promote it to Tier 1.
 - **Moving the services that are not yunos to a new node** (2026-11-29).
   The company server moved to a new box with GitLab, Keycloak and postgres.
@@ -720,7 +725,10 @@ A sealed node has no SSH, so the agent must manage its web server and its
 certificates. The user chose this design on 2026-12-21. The commands are in
 the main agent, in five phases. All five are in 7.34.48. A node moves to
 nginx as `yuneta` when its vhosts read the store (phase B): wattyzer since
-2026-12-21, the other nodes when the deploy center moves their vhosts.
+2026-12-21, the other nodes when the deploy center moves their vhosts. A
+node that builds from source gets the programs of root of phases B and D
+with `packages/install-yuneta-webserver.sh` (7.34.50), because no package
+of 7.34.48 or later brings them.
 Their commands are in `yunos/yuneta_agent.md`.
 
 | Phase | Commands of the agent, or change | Role of a leaf |
@@ -729,7 +737,7 @@ Their commands are in `yunos/yuneta_agent.md`.
 | B | The package runs nginx as `yuneta` when its configuration allows it (below). | none |
 | C | `read-webserver-conf`, `write-webserver-conf`, `delete-webserver-conf`, `restore-webserver-conf`, `confirm-webserver-conf`, `list-webserver-backups`, `test-webserver`, `reload-webserver`. | `agent-deploy`, and `agent-operate` for the test and the reload |
 | D | `install-cert`, `delete-cert`, `issue-cert`, `renew-certs`, `certs-job-status`, `list-certbot-certs`, `set-certbot-account`, `set-certbot-credentials`. | `agent-deploy`, and `agent-read` for the lists |
-| E | `upload-gui`, `rollback-gui`, `list-guis`: the bundle of a SPA into `/yuneta/gui/<fqdn>/`, with no `rsync`. | `agent-deploy`, and `agent-read` for the list |
+| E | `upload-gui`, `rollback-gui`, `list-guis`: the bundle of a SPA into `/yuneta/gui/<fqdn>/`, with no `rsync`. `delete-gui` (7.34.50). | `agent-deploy`, and `agent-read` for the list |
 
 **Why the main agent and not agent22.** agent22 is the way into a node and
 the way to fix the main agent. Neither agent goes through nginx, so nginx is
@@ -749,7 +757,9 @@ already has.
 Phase B changes three things:
 
 - The unit runs `/usr/libexec/yuneta/yuneta-webserver run`, a program of
-  root in the package (not a file of `/yuneta`).
+  root in the package (not a file of `/yuneta`). On a node that builds from
+  source, `packages/install-yuneta-webserver.sh` installs it and adds a
+  drop-in to the unit.
 - That program tests the configuration as `yuneta`. When the test passes,
   it starts nginx as `yuneta`, with only the capability
   `CAP_NET_BIND_SERVICE` for the ports 80 and 443. When the test fails (a

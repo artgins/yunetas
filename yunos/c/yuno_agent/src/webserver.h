@@ -139,6 +139,37 @@ PUBLIC int write_file_atomically(
  */
 PUBLIC BOOL gui_fqdn_ok(const char *fqdn, char *why, size_t why_size);
 
+/*
+ *  What the name `entry` of the directory of the SPAs is for the SPA
+ *  `fqdn`:
+ *      "live"      <fqdn>, the version that the web server serves
+ *      "previous"  .<fqdn>.prev-<stamp>, a version that rollback-gui puts back
+ *      "new"       .<fqdn>.new-<stamp>, an unpack that did not end
+ *      "deleting"  .<fqdn>.deleting-<stamp>, a delete that did not end
+ *      "upload"    .upload-<fqdn>.tar.gz, an upload in progress
+ *  NULL for a name of another SPA, or of nothing. <stamp> is the one of the
+ *  agent, `YYYYmmddTHHMMSS.mmmZ`, so `.a.com.prev-x.prev-<stamp>` (a version
+ *  of the SPA `a.com.prev-x`) is not a version of `a.com`.
+ */
+PUBLIC const char *gui_entry_kind(const char *entry, const char *fqdn);
+
+/*
+ *  The vhosts that serve the directory `dir` (of a SPA, <gui_dir>/<fqdn>):
+ *  from the rows of webserver_confs(), a list of {"name", "root"}, one for
+ *  each `root` or `alias` that is `dir` or a directory in it. A relative one
+ *  is taken from `prefix_dir`, the directory of nginx, as nginx does. One
+ *  with a variable counts when its text before the variable can lead to
+ *  `dir` (`/yuneta/gui/$host`). A directory above `dir` does not count. The
+ *  names of the rows that were not read (an `error`), or with a root too long,
+ *  go to `jn_unread` (if not NULL): what they serve is not known.
+ */
+PUBLIC json_t *webserver_confs_serving(
+    json_t *jn_confs,
+    const char *prefix_dir,
+    const char *dir,
+    json_t *jn_unread
+);
+
 #ifdef __cplusplus
 }
 #endif

@@ -194,6 +194,49 @@ install(CODE [[
             message(WARNING "/etc/init.d/yuneta_agent is not this tree's (without the units it starts the agents, and up to 7.30.15 it ran neither yuneta-node-uuid nor yuneta-agent-cert). As root: /yuneta/agent/service/install-yuneta-service.sh (it keeps the old one beside it, and starts or restarts both agents)")
         endif()
     endif()
+
+    #   The web server and the certificates (7.34.48+): the unit of the web
+    #   server runs /usr/libexec/yuneta/yuneta-webserver, and the agent runs
+    #   /usr/libexec/yuneta/node-certs. A package of 7.34.48+ installs both;
+    #   a node that builds from source keeps the package of its setup, so
+    #   packages/install-yuneta-webserver.sh installs them (nothing is said
+    #   on a node with no unit of the web server).
+    set(_web_stale "")
+    execute_process(
+        COMMAND systemctl show -p FragmentPath --value yuneta-webserver.service
+        OUTPUT_VARIABLE _web_fragment
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _web_rc
+    )
+    if("${_web_rc}" STREQUAL "0" AND NOT "${_web_fragment}" STREQUAL "")
+        foreach(_s yuneta-webserver node-certs)
+            set(_installed "/usr/libexec/yuneta/${_s}")
+            if(NOT EXISTS "${_installed}")
+                list(APPEND _web_stale "${_installed} is missing")
+            else()
+                execute_process(
+                    COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_yuneta_templates}/${_s}"
+                    RESULT_VARIABLE _same_rc
+                )
+                if(NOT _same_rc EQUAL 0)
+                    list(APPEND _web_stale "${_installed} is not this tree's")
+                endif()
+            endif()
+        endforeach()
+        execute_process(
+            COMMAND systemctl show -p ExecStart --value yuneta-webserver.service
+            OUTPUT_VARIABLE _web_exec
+            ERROR_QUIET
+        )
+        if(NOT "${_web_exec}" MATCHES "/usr/libexec/yuneta/yuneta-webserver")
+            list(APPEND _web_stale "yuneta-webserver.service does not run /usr/libexec/yuneta/yuneta-webserver (nginx stays root)")
+        endif()
+    endif()
+    if(_web_stale)
+        string(REPLACE ";" "; " _web_stale_text "${_web_stale}")
+        message(WARNING "${_web_stale_text}. The agent cannot change the web server nor run certbot. From this checkout, as root: packages/install-yuneta-webserver.sh (-n: what it would do)")
+    endif()
 ]])
 
 install(
