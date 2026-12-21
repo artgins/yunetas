@@ -281,7 +281,9 @@ a program of root. The program decides the user of nginx at each start:
    node, never root.
 2. It gives to that user the regular files of another user at the top of
    `/yuneta/bin/nginx/logs/` (the pid file and the logs of a master that
-   ran as root, the logs of its workers). It never follows a link.
+   ran as root, the logs of its workers). It never follows a symbolic link,
+   and it skips a file with more than one name: a hard link can be a file of
+   root in another directory.
 3. It runs `nginx -t -q` as that user, with the capability
    `CAP_NET_BIND_SERVICE`, because the test binds the ports too. When the
    test passes, nothing in the configuration needs root. Then nginx runs as
