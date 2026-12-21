@@ -1044,6 +1044,15 @@ be weighed again, not as settled.
      that each store has the copies (`certs.list`), and the hook reloads with
      `systemctl reload yuneta-webserver` instead of `nginx -s reload` as
      root.
+     Next hardening (security review of 2026-12-21): nginx, its master
+     since 7.34.48 and its workers always, runs as `yuneta`, the user that
+     has `sudo` with NOPASSWD and reads all of `/yuneta` (the keys of the
+     agents, the store, the DNS credentials of certbot). A worker that an
+     attacker takes from the Internet is that user. Give nginx a user of
+     its own with no `sudo` (`yuneta-web`), that reads only the store of
+     certificates (a group, `private/` 0750) and the GUIs, and that writes
+     only its logs and temp dirs. `/usr/libexec/yuneta/yuneta-webserver`
+     then drops to that user.
   3. Root still runs or works in other places of `/yuneta`:
      `/etc/init.d/yuneta_agent status` runs `/yuneta/bin/yuneta-webserver
      type`; the `postinst` / `%post` runs `yuneta-webserver quit|stop`;
