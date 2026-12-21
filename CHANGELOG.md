@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+## v7.34.53 (2026-12-21)
+
+A lite release. Only `node-certs`, a program of root of the package,
+changes. No C file changes, so there is no study. No test of the suite runs
+this program. The flag was checked on certbot 3.1.0 (Rocky 9) and 5.12.1
+(the snap on Debian 13).
+
+### Changed
+
+- **`renew-certs` starts at once.** `node-certs` runs `certbot renew` with
+  `--no-random-sleep-on-renew`. Without it, certbot waits a random time of
+  up to 8 minutes before a renewal that it runs with no terminal, as it
+  does from the agent. That wait spreads the load of the timers of certbot
+  on Let's Encrypt. That timer runs the automatic renewals, and they keep
+  the wait. A renewal of `renew-certs` is one that an operator asked
+  for. On a node, `renew-certs dry_run=1` of a wildcard certificate waited
+  426 seconds before certbot started.
+- **How a node gets it:** a package node, with the package of 7.34.53. A
+  node that builds from source, with
+  `packages/install-yuneta-root-programs.sh`, as root. Until then, the build
+  of the agent warns that `node-certs` is not the one of the checkout.
+
 ## v7.34.52 (2026-12-21)
 
 A lite release. A node that builds from source gets every program of root

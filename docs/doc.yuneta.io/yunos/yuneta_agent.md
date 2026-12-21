@@ -1424,6 +1424,7 @@ ycommand -c 'certs-job-status'
 
 ycommand -c 'list-certbot-certs'
 ycommand -c 'renew-certs dry_run=1'
+ycommand -c 'renew-certs cert_name=example.com dry_run=1'
 ycommand -c 'delete-cert name=old.example.com'
 
 # A certificate of another CA, with its key
@@ -1438,7 +1439,7 @@ What each command does:
 | Command | What it does | Role of a leaf |
 |---|---|---|
 | `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with `/var/lib/yuneta/acme-webroot` (below). After a real certificate, `node-certs` adds the name to `certs.list` when that file is there, and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
-| `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. | `agent-deploy` |
+| `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. The renewal starts at once (7.34.53+): `node-certs` gives `--no-random-sleep-on-renew`, so certbot does not first wait up to 8 minutes, as it does in its own timer. With a DNS plugin, a renewal takes about 3 minutes, because the plugin waits for the record to spread. | `agent-deploy` |
 | `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list`. For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
 | `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). A name that the store has needs `replace=1`. | `agent-deploy` |
 | `set-certbot-account` | The email of the account of certbot, in `/etc/yuneta/node-certs.conf`. | `agent-deploy` |

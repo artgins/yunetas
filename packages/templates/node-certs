@@ -335,7 +335,8 @@ do_run() {
             fi
             ;;
         renew)
-            set -- "$@" renew --non-interactive
+            # No random sleep (up to 8 min): the timer of certbot has its own, and an operator asked for this
+            set -- "$@" renew --non-interactive --no-random-sleep-on-renew
             if [ -n "$name" ]; then
                 set -- "$@" --cert-name "$name"
             fi
