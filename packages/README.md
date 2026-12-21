@@ -121,6 +121,7 @@ packages/
 ├── install-yuneta-node-uuid.sh <- the node uuid by hand, on a node without the package
 ├── install-yuneta-agent-cert.sh <- the agent's own certificate by hand, on a node without the package
 ├── install-yuneta-webserver.sh <- the programs of root of the web server and the certificates by hand, on a node without the package of 7.34.48+
+├── install-yuneta-package-installer.sh <- the program of root that installs a package (install-package) by hand, on a node without the package
 ├── tests/          <- tests of the shared scripts (run them from anywhere)
 ├── deb/            <- Debian packaging (AMD64/ARM32/ARMhf/RISCV64 wrappers)
 └── rpm/            <- RPM packaging (x86_64/aarch64/riscv64 wrappers)
@@ -240,6 +241,19 @@ the restart, and the command:
 ```bash
 sudo packages/install-yuneta-webserver.sh -n    # what it would do
 sudo packages/install-yuneta-webserver.sh       # install
+```
+
+`install-yuneta-package-installer.sh` (7.34.51) installs
+`templates/install-package` as `/usr/libexec/yuneta/install-package`, by
+hand, on a node that builds from source. On such a node agent22 refuses a
+package by itself, and `yunetas install-stored-package` runs the program
+only when the node has the mark `allow-package-over-source`. The script also
+says whether the node has the mark, and which tools of the program are
+missing. It installs no package and changes no mark:
+
+```bash
+sudo packages/install-yuneta-package-installer.sh -n    # what it would do
+sudo packages/install-yuneta-package-installer.sh       # install
 ```
 
 `tests/test-yuneta-agent-cert.sh` tests the script in a private directory: a

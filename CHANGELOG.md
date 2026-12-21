@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+## v7.34.51 (2026-12-21)
+
+A lite release of tools, with no change in C. A node that builds from source
+gets the program of root that installs a package, as 7.34.50 did for the
+programs of the web server. No figure can move, so there is no study.
+
+### Added
+
+- **`packages/install-yuneta-package-installer.sh`: the program that
+  installs a package, on a node that builds from source.** A package
+  installs `/usr/libexec/yuneta/install-package`, the root half of
+  `install-package` and `install-stored-package` of agent22, and of
+  `yunetas install-stored-package`. A node that builds from source keeps the
+  package of its setup, so it had an old copy of the program, or none
+  (deploycenter). On such a node agent22 refuses a package by itself, and
+  `yunetas install-stored-package` installs one only with the mark
+  `allow-package-over-source`. Then it found no program, or an old one. The
+  script installs the program, and says whether the node has the mark and
+  which tools of the program are missing. The build of `yuneta_agent22`
+  warns when the program is not the one of the checkout, and when it is
+  missing on a node with the mark. On the development machine: the old
+  program replaced, and a second run changed nothing.
+- **The `yunetas` CLI 1.7.6:** `yunetas install-stored-package` on a node
+  that builds from source and has no program names the script. Up to 1.7.5
+  it said to upgrade the package by hand. The submodule
+  `utils/python/tui_yunetas` moves to 1.7.6.
+
 ## v7.34.50 (2026-12-21)
 
 A lite release. The agent deletes a SPA (`delete-gui`), and a node that

@@ -1307,6 +1307,42 @@ Run the script again then. A second run changes nothing and says so. When
 the package of the node is 7.34.48 or later, its unit already runs the
 program, and the script removes its own drop-in.
 
+(installation-source-node-package-installer)=
+### The installer of packages of a node that builds from source
+
+`/usr/libexec/yuneta/install-package` is a program of root that installs a
+`yuneta-agent` package. It is the root half of `install-package` and
+`install-stored-package` of agent22, and of `yunetas install-stored-package`.
+A node that builds from source keeps the package of its setup, so it has an
+old copy of the program, or none. On such a node agent22 refuses a package by
+itself. `yunetas install-stored-package` installs one only when the node has
+the mark `allow-package-over-source` (`yunetas node-marks`), and then it runs
+this program. Install the program from the checkout, as root:
+
+```bash
+cd /yuneta/development/yunetas
+sudo packages/install-yuneta-package-installer.sh -n    # what it would do
+sudo packages/install-yuneta-package-installer.sh       # install
+```
+
+```
+[+] install /usr/libexec/yuneta/install-package (root:root 0755)
+[i] this node builds from source and has /etc/yuneta/allow-package-over-source:
+[i]   'yunetas install-stored-package' installs a package here (rebuild everything after it)
+```
+
+The script installs no package and changes no mark. It also names the tools
+of the program that the node does not have (`systemd-run`, `runuser`,
+`curl`, and `dpkg-deb` with `apt-get`, or `rpm` with `dnf`). The build of
+`yuneta_agent22` warns when the program is not the one of the checkout, and
+when it is missing on a node with the mark:
+
+```
+CMake Warning: /usr/libexec/yuneta/install-package is not this tree's.  From
+  this checkout, as root: packages/install-yuneta-package-installer.sh (-n:
+  what it would do)
+```
+
 ### Logs and banning
 
 The package also configures the logs of the web server. nginx does not rotate
