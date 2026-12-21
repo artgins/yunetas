@@ -1,8 +1,8 @@
 #!/bin/sh
 #
 #   yuneta-webserver -- run the web server of the node (nginx) for the unit
-#   yuneta-webserver.service: as yuneta when its configuration allows it,
-#   as root when it does not.
+#   yuneta-webserver.service: as the user of the agents (yuneta) when its
+#   configuration allows it, as root when it does not.
 #
 #   /usr/libexec/yuneta/yuneta-webserver, root's, in the package. The unit
 #   runs it as root. Up to 7.34.47 the unit ran /yuneta/bin/yuneta-webserver,
@@ -13,9 +13,10 @@
 #
 #   `run`:
 #
-#     1. The files that root left in logs/ (the pid file and the logs of a
-#        master that ran as root) are given to yuneta. Only regular files of
-#        the top of logs/, never through a link (chown -h, find -type f).
+#     1. The files of another user in logs/ (the pid file and the logs of a
+#        master that ran as root, the logs of its workers) are given to the
+#        user of the agents. Only regular files of the top of logs/, never
+#        through a link (chown -h, find -type f).
 #     2. `nginx -t -q` runs as yuneta, with the capability
 #        CAP_NET_BIND_SERVICE (ambient): the test binds the ports too. When
 #        it passes, nothing in the configuration needs root: nginx runs as
@@ -52,8 +53,17 @@ set -eu
 
 NGINX_DIR="/yuneta/bin/nginx"
 BIN="${NGINX_DIR}/sbin/nginx"
-OWNER="yuneta"
 TAG="yuneta-webserver"
+
+#
+#   The user of the agents: the owner of /yuneta/agent (yuneta on a node,
+#   the developer on a development machine), never root. The agent then
+#   reloads the web server, and writes its configuration, as that user.
+#
+OWNER="$(stat -c %U /yuneta/agent 2>/dev/null || true)"
+if [ -z "$OWNER" ] || [ "$OWNER" = "root" ] || [ "$OWNER" = "UNKNOWN" ]; then
+    OWNER="yuneta"
+fi
 
 #
 #   say: one line to the journal (stderr of the unit)
@@ -73,11 +83,11 @@ as_owner_binding() {
 }
 
 #
-#   give_logs_to_owner: the regular files of root at the top of logs/
+#   give_logs_to_owner: the regular files of another user at the top of logs/
 #
 give_logs_to_owner() {
     if [ -d "${NGINX_DIR}/logs" ] && [ ! -L "${NGINX_DIR}/logs" ]; then
-        find "${NGINX_DIR}/logs" -xdev -mindepth 1 -maxdepth 1 -type f -user root \
+        find "${NGINX_DIR}/logs" -xdev -mindepth 1 -maxdepth 1 -type f ! -user "$OWNER" \
             -exec chown -h "${OWNER}:${OWNER}" {} + 2>/dev/null || true
     fi
 }

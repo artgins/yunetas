@@ -89,6 +89,48 @@ PUBLIC json_t *webserver_cert_paths(
  */
 PUBLIC json_t *webserver_master(const char *pid_file);
 
+/*
+ *  Is `name` a configuration file that the agent writes: `nginx.conf`, or
+ *  `conf.d/<name>.conf` with a name of [A-Za-z0-9._-] that does not start
+ *  with a dot? FALSE with the reason in `why`.
+ */
+PUBLIC BOOL webserver_conf_name_ok(const char *name, char *why, size_t why_size);
+
+/*
+ *  The name of the backup of the file `name` made at `stamp` (a UTC time,
+ *  `YYYYmmddTHHMMSS.mmmZ`): the `/` of `name` written as `+`, then `@` and
+ *  the stamp. `conf.d/app.conf` at 20261221T101500.123Z is
+ *  `conf.d+app.conf@20261221T101500.123Z`. The names sort as the times.
+ */
+PUBLIC void webserver_backup_name(const char *name, const char *stamp, char *bf, size_t bfsize);
+
+/*
+ *  The backups of `backups_dir`, newest first, of the file `name` or of
+ *  every file (`name` NULL or empty): {"name", "backup", "path", "stamp",
+ *  "size", "mtime"}. Other files of the directory are not listed. An empty
+ *  list when the directory is not there.
+ */
+PUBLIC json_t *webserver_backups(const char *backups_dir, const char *name);
+
+/*
+ *  Remove the oldest backups of `name` past the `keep` newest. Returns how
+ *  many it removed.
+ */
+PUBLIC int webserver_prune_backups(const char *backups_dir, const char *name, int keep);
+
+/*
+ *  Write `len` bytes to `path` in one step: a temporary file in the same
+ *  directory, written, synced and renamed over `path` (mode 0644). The
+ *  directory must exist. -1 with the reason in `why`, and no file changed.
+ */
+PUBLIC int write_file_atomically(
+    const char *path,
+    const char *content,
+    size_t len,
+    char *why,
+    size_t why_size
+);
+
 #ifdef __cplusplus
 }
 #endif

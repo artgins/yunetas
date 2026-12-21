@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <pwd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 
 #include "file_content.h"
@@ -640,4 +641,183 @@ PUBLIC json_t *webserver_master(const char *pid_file)
     json_object_set_new(jn_master, "started", json_integer(started));
     json_object_set_new(jn_master, "workers", json_integer(workers));
     return jn_master;
+}
+
+/***************************************************************************
+ *  A configuration file that the agent writes
+ ***************************************************************************/
+PUBLIC BOOL webserver_conf_name_ok(const char *name, char *why, size_t why_size)
+{
+    if(empty_string(name)) {
+        snprintf(why, why_size, "%s", "what name? nginx.conf or conf.d/<name>.conf");
+        return FALSE;
+    }
+    if(strcmp(name, "nginx.conf") == 0) {
+        return TRUE;
+    }
+    const char *prefix = "conf.d/";
+    size_t len = strlen(name);
+    if(strncmp(name, prefix, strlen(prefix)) != 0 || len <= strlen(prefix) + 5 ||
+            strcmp(name + len - 5, ".conf") != 0) {
+        snprintf(why, why_size, "'%.*s' is not nginx.conf or conf.d/<name>.conf",
+            utf8_prefix_len(name, 80), name);
+        return FALSE;
+    }
+    const char *base = name + strlen(prefix);
+    if(base[0] == '.' || strstr(base, "..")) {
+        snprintf(why, why_size, "'%.*s': the name starts with a dot or has '..'",
+            utf8_prefix_len(name, 80), name);
+        return FALSE;
+    }
+    for(const char *p = base; *p; p++) {
+        if(!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+                (*p >= '0' && *p <= '9') || *p == '.' || *p == '_' || *p == '-')) {
+            snprintf(why, why_size, "'%.*s': a name of [A-Za-z0-9._-] only",
+                utf8_prefix_len(name, 80), name);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The name of a backup
+ ***************************************************************************/
+PUBLIC void webserver_backup_name(const char *name, const char *stamp, char *bf, size_t bfsize)
+{
+    size_t n = 0;
+    for(const char *p = name; *p && n + 1 < bfsize; p++) {
+        bf[n++] = (*p == '/')? '+' : *p;
+    }
+    bf[n] = 0;
+    snprintf(bf + n, bfsize - n, "@%s", stamp);
+}
+
+/***************************************************************************
+ *  The backups of a directory, newest first
+ ***************************************************************************/
+PUBLIC json_t *webserver_backups(const char *backups_dir, const char *name)
+{
+    json_t *jn_names = json_array();
+    char prefix[NAME_MAX + 2] = "";
+    if(!empty_string(name)) {
+        webserver_backup_name(name, "", prefix, sizeof(prefix));  // "<flat name>@"
+    }
+
+    DIR *d = opendir(backups_dir);
+    if(d) {
+        struct dirent *de;
+        while((de = readdir(d)) != NULL) {
+            const char *at = strrchr(de->d_name, '@');
+            if(de->d_name[0] == '.' || !at || at == de->d_name || !at[1]) {
+                continue;
+            }
+            if(*prefix && strncmp(de->d_name, prefix, strlen(prefix)) != 0) {
+                continue;
+            }
+            insert_sorted(jn_names, de->d_name);
+        }
+        closedir(d);
+    }
+
+    json_t *jn_backups = json_array();
+    for(size_t i = json_array_size(jn_names); i > 0; i--) {
+        const char *backup = json_string_value(json_array_get(jn_names, i - 1));
+        const char *at = strrchr(backup, '@');
+        char file_name[NAME_MAX + 1];
+        snprintf(file_name, sizeof(file_name), "%.*s", (int)(at - backup), backup);
+        for(char *p = file_name; *p; p++) {
+            if(*p == '+') {
+                *p = '/';
+            }
+        }
+        char path[PATH_MAX];
+        if(!build_path(path, sizeof(path), backups_dir, backup, NULL)) {
+            continue;   // Error already logged
+        }
+        struct stat st;
+        if(lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        json_t *row = json_pack("{s:s, s:s, s:s, s:s, s:I, s:I}",
+            "name",     file_name,
+            "backup",   backup,
+            "path",     path,
+            "stamp",    at + 1,
+            "size",     (json_int_t)st.st_size,
+            "mtime",    (json_int_t)st.st_mtime
+        );
+        if(row) {
+            json_array_append_new(jn_backups, row);
+        }
+    }
+    json_decref(jn_names);
+    return jn_backups;
+}
+
+/***************************************************************************
+ *  Remove the oldest backups of a file
+ ***************************************************************************/
+PUBLIC int webserver_prune_backups(const char *backups_dir, const char *name, int keep)
+{
+    int removed = 0;
+    json_t *jn_backups = webserver_backups(backups_dir, name);
+    for(size_t i = (size_t)(keep > 0? keep : 0); i < json_array_size(jn_backups); i++) {
+        const char *path = json_string_value(json_object_get(json_array_get(jn_backups, i), "path"));
+        if(unlink(path) == 0) {
+            removed++;
+        }
+    }
+    json_decref(jn_backups);
+    return removed;
+}
+
+/***************************************************************************
+ *  Write a file in one step
+ ***************************************************************************/
+PUBLIC int write_file_atomically(
+    const char *path,
+    const char *content,
+    size_t len,
+    char *why,
+    size_t why_size
+)
+{
+    char tmp[PATH_MAX];
+    if(snprintf(tmp, sizeof(tmp), "%s.tmp-%d", path, (int)getpid()) >= (int)sizeof(tmp)) {
+        snprintf(why, why_size, "%s", "the path is too long");
+        return -1;
+    }
+    int fd = open(tmp, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW, 0644);
+    if(fd < 0) {
+        snprintf(why, why_size, "cannot create %s: %s", tmp, strerror(errno));
+        return -1;
+    }
+    size_t done = 0;
+    while(done < len) {
+        ssize_t w = write(fd, content + done, len - done);
+        if(w < 0) {
+            if(errno == EINTR) {
+                continue;
+            }
+            snprintf(why, why_size, "cannot write %s: %s", tmp, strerror(errno));
+            close(fd);
+            unlink(tmp);
+            return -1;
+        }
+        done += (size_t)w;
+    }
+    if(fchmod(fd, 0644) != 0 || fsync(fd) != 0) {
+        snprintf(why, why_size, "cannot sync %s: %s", tmp, strerror(errno));
+        close(fd);
+        unlink(tmp);
+        return -1;
+    }
+    close(fd);
+    if(rename(tmp, path) != 0) {
+        snprintf(why, why_size, "cannot move %s into place: %s", tmp, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
 }

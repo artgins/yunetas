@@ -21,6 +21,13 @@ agent uses it for `webserver-status`, `list-webserver-confs` and the
    `/etc/letsencrypt/live/<name>/` it adds `<store>/<name>.crt`.
 5. `webserver_master()` gives `pid` 0 with no pid file, and for a pid that
    is not an nginx process.
+6. `webserver_conf_name_ok()` takes `nginx.conf` and
+   `conf.d/<[A-Za-z0-9._-]>.conf`, and refuses nine other names (a dot
+   first, `..`, a subdirectory, a blank, another suffix, an absolute path).
+7. `webserver_backup_name()`, `webserver_backups()` (newest first, of one
+   file or of all, not the other files) and `webserver_prune_backups()`.
+8. `write_file_atomically()` writes over a file in one step, with mode
+   0644, and says why it fails.
 
 ## Run
 

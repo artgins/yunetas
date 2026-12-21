@@ -1261,7 +1261,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 | Role | The commands |
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
-| `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, and `command-yuno` (see below). No command that destroys data. |
+| `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
 | `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
@@ -1431,6 +1431,61 @@ reason in `error`, for example `line 3: the block 'server' is not closed`.
 
 The attribute `webserver_dir` (`/yuneta/bin/nginx`, configuration only)
 names the directory of nginx: `sbin/nginx`, `conf/` and `logs/`.
+
+(yuneta-agent-webserver-write)=
+### Changing the configuration of the web server
+
+Read a file with its `sha256`, write it back with that `sha256`, and
+confirm the change when nginx is on your way into the node (7.34.48+):
+
+```bash
+ycommand -c 'read-webserver-conf name=conf.d/app.example.com.conf'
+# -> data: {"sha256": "a90d...", "content64": "..."}
+ycommand -c "write-webserver-conf name=conf.d/app.example.com.conf sha256=a90d... content64=\$\$(app.example.com.conf)"
+ycommand -c "write-webserver-conf name=conf.d/new.example.com.conf sha256='' content64=\$\$(new.example.com.conf)"
+ycommand -c "write-webserver-conf name=nginx.conf sha256=... confirm_within=120 content64=\$\$(nginx.conf)"
+ycommand -c 'confirm-webserver-conf'
+ycommand -c 'list-webserver-backups name=nginx.conf'
+ycommand -c 'restore-webserver-conf name=nginx.conf backup=nginx.conf@20261221T093934.765Z sha256=...'
+ycommand -c 'delete-webserver-conf name=conf.d/new.example.com.conf sha256=...'
+ycommand -c 'test-webserver'
+ycommand -c 'reload-webserver'
+```
+
+Do not write the configuration while nginx runs as root. The agent refuses
+it, because a configuration of a root nginx is root (see
+[the user of the web server](#files-outside-yuneta-webserver-user)). Move
+the vhosts to the store first.
+
+A write, a delete and a restore follow the same steps:
+
+1. The name is `nginx.conf` or `conf.d/<name>.conf`, with a name of
+   `[A-Za-z0-9._-]`. A link is refused, and `nginx.conf` is not deleted.
+2. `sha256` is required: the `sha256` of the file as you read it, or `''`
+   for a file that is not there. When the file changed since then, the
+   agent refuses the change and gives the `sha256` that the file has now.
+3. The agent copies `conf/` to `<webserver_dir>/.candidate-<time>/`, makes
+   the change in the copy, and tests the copy with `nginx -t`. The test runs
+   as the user of the agents, through
+   `sudo -n /usr/libexec/yuneta/yuneta-webserver test-conf`, which gives it
+   only the capability to bind the ports. A failed test changes nothing,
+   and the answer has the output of nginx. The copy is removed in every
+   case.
+4. The agent keeps the old file in `<webserver_dir>/conf-backups/`, as
+   `<name>@<UTC time>` (a `/` written as `+`), the last 10 of each file.
+   Then it puts the new file in place in one step, and reloads nginx
+   (`SIGHUP` to its master).
+5. With `confirm_within=<seconds>`, the agent puts the old file back and
+   reloads, unless `confirm-webserver-conf` comes in time. It logs a
+   WARNING *"A change of the web server put back"*. Only one change waits
+   for its confirmation, and the agent refuses another change until then. A
+   restart of the agent in that window forgets the change: it stays.
+
+`test-webserver` and `reload-webserver` are in the role `agent-operate`.
+`reload-webserver` tests first, and reloads only a nginx of the user of the
+agents (a root nginx is reloaded by its unit and by the certbot hook).
+`list-webserver-backups` is in `agent-read`. The others are in
+`agent-deploy`.
 
 (yuneta-agent-check-binaries)=
 ## The bytes of a binary (`sha256`, `check-binaries`)

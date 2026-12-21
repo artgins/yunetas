@@ -271,6 +271,11 @@ PRIVATE char variable_config[]= "\
                     'parameters': {                                 \n\
                         'command': [                                \n\
                             'create-realm',                         \n\
+                            'read-webserver-conf',                  \n\
+                            'write-webserver-conf',                 \n\
+                            'delete-webserver-conf',                \n\
+                            'restore-webserver-conf',               \n\
+                            'confirm-webserver-conf',               \n\
                             'update-realm',                         \n\
                             'delete-realm',                         \n\
                             'install-binary',                       \n\
@@ -329,6 +334,8 @@ PRIVATE char variable_config[]= "\
                     'parameters': {                                 \n\
                         'command': [                                \n\
                             'run-yuno',                             \n\
+                            'test-webserver',                       \n\
+                            'reload-webserver',                     \n\
                             'kill-yuno',                            \n\
                             'play-yuno',                            \n\
                             'pause-yuno',                           \n\
@@ -375,6 +382,7 @@ PRIVATE char variable_config[]= "\
                             'info-certs',                           \n\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\
+                            'list-webserver-backups',               \n\
                             'dir-yuneta',                           \n\
                             'dir-realms',                           \n\
                             'dir-repos',                            \n\

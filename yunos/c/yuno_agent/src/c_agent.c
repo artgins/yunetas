@@ -521,6 +521,15 @@ PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hg
 PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_test_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_reload_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_read_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_write_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_restore_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_confirm_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_webserver_backups(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE int webserver_revert_pending(hgobj gobj, const char *why);
 
 PRIVATE int cert_sync_tick(hgobj gobj);
 PRIVATE int cert_sync_arm_timer(hgobj gobj);
@@ -599,6 +608,35 @@ PRIVATE sdata_desc_t pm_public_services[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
 SDATAPM (DTP_STRING,    "service",      0,              0,          "Service"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_webserver_conf_name[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "nginx.conf or conf.d/<name>.conf"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_write_webserver_conf[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "nginx.conf or conf.d/<name>.conf"),
+SDATAPM (DTP_STRING,    "content64",    0,              0,          "The new file, in base64"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "The sha256 of the file as it was read (read-webserver-conf), empty for a new file: a file changed since then is not written"),
+SDATAPM (DTP_INTEGER,   "confirm_within",0,             "0",        "Seconds to confirm the change (confirm-webserver-conf), or it is put back. 0: no confirmation"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_webserver_conf[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "conf.d/<name>.conf"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "The sha256 of the file as it was read: a file changed since then is not deleted"),
+SDATAPM (DTP_INTEGER,   "confirm_within",0,             "0",        "Seconds to confirm the change (confirm-webserver-conf), or it is put back. 0: no confirmation"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_restore_webserver_conf[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "nginx.conf or conf.d/<name>.conf"),
+SDATAPM (DTP_STRING,    "backup",       0,              0,          "The backup to put back (list-webserver-backups)"),
+SDATAPM (DTP_STRING,    "sha256",       0,              0,          "The sha256 of the file as it is now, empty when it is not there"),
+SDATAPM (DTP_INTEGER,   "confirm_within",0,             "0",        "Seconds to confirm the change (confirm-webserver-conf), or it is put back. 0: no confirmation"),
 SDATA_END()
 };
 
@@ -1139,6 +1177,14 @@ SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
 SDATACM2 (DTP_SCHEMA,   "webserver-status", SDF_AUTHZ_X,        0,                  0,              cmd_webserver_status,"The web server of the node (nginx of webserver_dir): its version, its unit, and its master process: pid, the user it runs as, its start, its workers"),
 SDATACM2 (DTP_SCHEMA,   "list-webserver-confs",SDF_AUTHZ_X,     0,                  0,              cmd_list_webserver_confs,"The configuration files of the web server (nginx.conf and conf.d/*.conf): size, mtime, sha256, and their server names, listens, certificates and roots"),
+SDATACM2 (DTP_SCHEMA,   "test-webserver",   SDF_AUTHZ_X,        0,                  0,              cmd_test_webserver,"nginx -t of the configuration of the web server, as the user of the agents (" "/usr/libexec/yuneta/yuneta-webserver test-conf)"),
+SDATACM2 (DTP_SCHEMA,   "reload-webserver", SDF_AUTHZ_X,        0,                  0,              cmd_reload_webserver,"Test the configuration of the web server and reload it (SIGHUP). Only when nginx runs as the user of the agents"),
+SDATACM2 (DTP_SCHEMA,   "read-webserver-conf",SDF_AUTHZ_X,      0,                  pm_webserver_conf_name,cmd_read_webserver_conf,"A configuration file of the web server, in base64 (content64), with its sha256 to write it back"),
+SDATACM2 (DTP_SCHEMA,   "write-webserver-conf",SDF_AUTHZ_X,     0,                  pm_write_webserver_conf,cmd_write_webserver_conf,"Write a configuration file of the web server: tested in a copy (nginx -t as the user of the agents), the old one kept in conf-backups/, then reloaded. Only when nginx runs as the user of the agents"),
+SDATACM2 (DTP_SCHEMA,   "delete-webserver-conf",SDF_AUTHZ_X,    0,                  pm_delete_webserver_conf,cmd_delete_webserver_conf,"Delete a conf.d/<name>.conf of the web server: tested in a copy, kept in conf-backups/, then reloaded"),
+SDATACM2 (DTP_SCHEMA,   "restore-webserver-conf",SDF_AUTHZ_X,   0,                  pm_restore_webserver_conf,cmd_restore_webserver_conf,"Put back a backup of a configuration file of the web server: tested in a copy, the current one kept, then reloaded"),
+SDATACM2 (DTP_SCHEMA,   "confirm-webserver-conf",SDF_AUTHZ_X,   0,                  0,              cmd_confirm_webserver_conf,"Confirm the change of the web server that waits for it (confirm_within): it stays"),
+SDATACM2 (DTP_SCHEMA,   "list-webserver-backups",SDF_AUTHZ_X,   0,                  pm_webserver_conf_name,cmd_list_webserver_backups,"The backups of the configuration files of the web server (conf-backups/), newest first, of one file (name) or of all"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nConsoles\n--------"),
 // HACK DANGER backdoor, use Yuneta only in private networks, or public but encrypted and assured connections.
@@ -1344,6 +1390,8 @@ typedef struct _PRIVATE_DATA {
 
     json_t *list_consoles; // Dictionary of console names
     hgobj console_timer;    // the deadline of the first pause of a console held by a route
+    hgobj webserver_confirm_timer;  // the deadline of a change of the web server to confirm
+    json_t *webserver_pending;      // that change: {name, path, backup, deadline}, or NULL
     json_t *console_transports; // the transports (C_TCP) the agent takes EV_TX_READY of: {"<pointer>": true}
     json_int_t console_pauses;  // routes holding a console paused
 
@@ -1631,6 +1679,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->list_consoles = json_object();
     priv->console_transports = json_object();
     priv->console_timer = gobj_create_pure_child("console_pause", C_TIMER, 0, gobj);
+    priv->webserver_confirm_timer = gobj_create_pure_child("webserver_confirm", C_TIMER, 0, gobj);
+    priv->webserver_pending = NULL;
 
     /*-----------------------------*
      *      run-yuno play=0
@@ -1693,6 +1743,7 @@ PRIVATE void mt_destroy(hgobj gobj)
 
     JSON_DECREF(priv->list_consoles);
     JSON_DECREF(priv->console_transports);
+    JSON_DECREF(priv->webserver_pending);
     JSON_DECREF(priv->watches);
     JSON_DECREF(priv->node_sample);
     JSON_DECREF(priv->publishing);
@@ -1788,6 +1839,7 @@ PRIVATE int mt_stop(hgobj gobj)
      *  list_consoles and the original string dies mid-call.
      */
     clear_timeout(priv->console_timer);
+    clear_timeout(priv->webserver_confirm_timer);
     const char *name; json_t *jn_console; void *n;
     json_object_foreach_safe(priv->list_consoles, n, name, jn_console) {
         char *name_ = gbmem_strdup(name);   // any length: a gobj name can exceed NAME_MAX - 1
@@ -11273,6 +11325,686 @@ PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw
     );
 }
 
+#define WEBSERVER_PROGRAM       "/usr/libexec/yuneta/yuneta-webserver"
+#define WEBSERVER_BACKUPS_KEEP  10
+#define WEBSERVER_OUTPUT_MAX    4000
+
+/***************************************************************************
+ *  Run a command of the shell, its output (stdout and stderr, cut at
+ *  out_size) in `out`. Returns its exit code, or -1 when it did not run.
+ ***************************************************************************/
+PRIVATE int run_shell_rc(const char *command, char *out, size_t out_size)
+{
+    char line[PATH_MAX*3 + 128];
+    if(snprintf(line, sizeof(line), "%s 2>&1; echo \"__rc=$?\"", command) >= (int)sizeof(line)) {
+        snprintf(out, out_size, "%s", "the command is too long");
+        return -1;
+    }
+    out[0] = 0;
+    gbuffer_t *gbuf = run_command(line);
+    if(!gbuf) {
+        snprintf(out, out_size, "%s", "the command did not run (see the log)");
+        return -1;  // Error already logged
+    }
+    size_t len = gbuffer_leftbytes(gbuf);
+    char *text = gbmem_malloc(len + 1);
+    if(!text) {
+        GBUFFER_DECREF(gbuf)
+        return -1;  // Error already logged
+    }
+    memcpy(text, gbuffer_cur_rd_pointer(gbuf), len);
+    text[len] = 0;
+    GBUFFER_DECREF(gbuf)
+
+    int rc = -1;
+    char *mark = NULL;
+    for(char *p = strstr(text, "__rc="); p; p = strstr(p + 1, "__rc=")) {
+        mark = p;   // the last one: the output can hold the text too
+    }
+    if(mark) {
+        rc = atoi(mark + 5);
+        *mark = 0;
+    }
+    size_t n = strlen(text);
+    while(n > 0 && (text[n-1] == '\n' || text[n-1] == '\r')) {
+        text[--n] = 0;
+    }
+    snprintf(out, out_size, "%s", text);
+    gbmem_free(text);
+    return rc;
+}
+
+/***************************************************************************
+ *  A path of the web server that a command line of the shell can hold in
+ *  single quotes
+ ***************************************************************************/
+PRIVATE BOOL quotable_path(const char *path)
+{
+    return path[0] == '/' && !strchr(path, '\'');
+}
+
+/***************************************************************************
+ *  `nginx -t` of the configuration whose nginx.conf is `nginx_conf`, as the
+ *  user of the agents, by the program of root of the package (the test
+ *  binds the ports too: only it gives the capability). Returns the exit
+ *  code of nginx, -1 when it did not run; the output in `out`.
+ ***************************************************************************/
+PRIVATE int test_webserver_conf(const char *nginx_conf, char *out, size_t out_size)
+{
+    if(access(WEBSERVER_PROGRAM, X_OK) != 0) {
+        snprintf(out, out_size, "%s is not there: it comes with the package of 7.34.48 or later",
+            WEBSERVER_PROGRAM);
+        return -1;
+    }
+    if(!quotable_path(nginx_conf)) {
+        snprintf(out, out_size, "%s", "a path that cannot be quoted");
+        return -1;
+    }
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command), "/usr/bin/sudo -n " WEBSERVER_PROGRAM " test-conf '%s'", nginx_conf);
+    return run_shell_rc(command, out, out_size);
+}
+
+/***************************************************************************
+ *  The user that the master of the web server runs as, when it runs and it
+ *  is not the user of the agents: the agent changes the configuration only
+ *  of a nginx of its own user (with root, the configuration is root)
+ ***************************************************************************/
+PRIVATE BOOL webserver_master_is_other(hgobj gobj, char *user, size_t user_size)
+{
+    char conf_dir[PATH_MAX];
+    char pid_file[PATH_MAX];
+    user[0] = 0;
+    if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0) {
+        snprintf(user, user_size, "%s", "?");
+        return TRUE;    // Error already logged
+    }
+    json_t *jn_master = webserver_master(pid_file);
+    json_int_t pid = kw_get_int(gobj, jn_master, "pid", 0, 0);
+    json_int_t uid = kw_get_int(gobj, jn_master, "uid", -1, 0);
+    snprintf(user, user_size, "%s", kw_get_str(gobj, jn_master, "user", "", 0));
+    JSON_DECREF(jn_master)
+    return pid > 0 && uid != (json_int_t)getuid();
+}
+
+/***************************************************************************
+ *  The sha256 of a file, "" when it is not there; FALSE when it cannot be
+ *  read (the reason in `why`)
+ ***************************************************************************/
+PRIVATE BOOL sha256_of_file(hgobj gobj, const char *path, char *hex, size_t hex_size, char *why, size_t why_size)
+{
+    hex[0] = 0;
+    struct stat st;
+    if(lstat(path, &st) != 0) {
+        if(errno == ENOENT) {
+            return TRUE;
+        }
+        snprintf(why, why_size, "%s", strerror(errno));
+        return FALSE;
+    }
+    size_t len = 0;
+    char *text = read_file_content(gobj, path, &len, why, why_size);
+    if(!text) {
+        return FALSE;
+    }
+    int ret = sha256_hex(text, len, hex, hex_size);
+    gbmem_free(text);
+    if(ret < 0) {
+        snprintf(why, why_size, "%s", "cannot compute its sha256");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A UTC stamp with milliseconds: 20261221T101500.123Z
+ ***************************************************************************/
+PRIVATE void utc_stamp(char *bf, size_t bfsize)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm;
+    gmtime_r(&ts.tv_sec, &tm);
+    char base[32];
+    strftime(base, sizeof(base), "%Y%m%dT%H%M%S", &tm);
+    snprintf(bf, bfsize, "%s.%03dZ", base, (int)(ts.tv_nsec / 1000000));
+}
+
+/***************************************************************************
+ *  Change a configuration file of the web server: write `content` (NULL:
+ *  delete the file), tested in a copy of the configuration, the old file
+ *  kept, then reloaded. NODE_SEALING.md 5.6, the rules of a write.
+ ***************************************************************************/
+PRIVATE json_t *webserver_change(
+    hgobj gobj,
+    json_t *kw,                 // owned
+    const char *cmd,
+    const char *name,
+    const char *content,        // NULL: delete
+    size_t len,
+    json_int_t confirm_within
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    char why[512] = "";
+
+    /*
+     *  1. Only a nginx of the user of the agents
+     */
+    char user[64];
+    if(webserver_master_is_other(gobj, user, sizeof(user))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: nginx runs as %s. The agent changes its configuration only when it runs "
+                "as the user of the agents: move the vhosts to /yuneta/store/certs and restart it "
+                "(files-outside-yuneta: The user of the web server)",
+                gobj_yuno_role_plus_name(), cmd, empty_string(user)? "another user" : user),
+            0, 0, kw);
+    }
+
+    /*
+     *  2. The name, one change at a time, a file that is not a link, and
+     *     the sha256 of the file as the caller read it
+     */
+    if(!webserver_conf_name_ok(name, why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
+    }
+    if(!content && strcmp(name, "nginx.conf") == 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: nginx.conf is not deleted", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
+    }
+    if(priv->webserver_pending) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: a change of %s waits for its confirmation (confirm-webserver-conf)",
+                gobj_yuno_role_plus_name(), cmd,
+                kw_get_str(gobj, priv->webserver_pending, "name", "", 0)),
+            0, 0, kw);
+    }
+    json_t *jn_sha = json_object_get(kw, "sha256");
+    if(!json_is_string(jn_sha)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: what sha256? The one of the file as it was read (read-webserver-conf), "
+                "sha256='' for a file that is not there", gobj_yuno_role_plus_name(), cmd),
+            0, 0, kw);
+    }
+
+    const char *dir = gobj_read_str_attr(gobj, "webserver_dir");
+    char conf_dir[PATH_MAX];
+    char path[PATH_MAX];
+    char backups_dir[PATH_MAX];
+    if(!build_path(conf_dir, sizeof(conf_dir), dir, "conf", NULL) ||
+            !build_path(path, sizeof(path), conf_dir, name, NULL) ||
+            !build_path(backups_dir, sizeof(backups_dir), dir, "conf-backups", NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: a path too long", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
+    }
+    struct stat st;
+    if(lstat(path, &st) == 0 && !S_ISREG(st.st_mode)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: %s is not a regular file (a link?)", gobj_yuno_role_plus_name(), cmd, name),
+            0, 0, kw);
+    }
+    char current_sha[SHA256_HEX_LEN + 1];
+    if(!sha256_of_file(gobj, path, current_sha, sizeof(current_sha), why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: cannot read %s: %s", gobj_yuno_role_plus_name(), cmd, name, why), 0, 0, kw);
+    }
+    if(!content && empty_string(current_sha)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: %s is not there", gobj_yuno_role_plus_name(), cmd, name), 0, 0, kw);
+    }
+    if(strcmp(json_string_value(jn_sha), current_sha) != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: %s changed since it was read: its sha256 is now '%s'. Read it again",
+                gobj_yuno_role_plus_name(), cmd, name, current_sha),
+            0, 0, kw);
+    }
+
+    /*
+     *  3. The test, in a copy of the whole configuration
+     */
+    char stamp[40];
+    utc_stamp(stamp, sizeof(stamp));
+    char cand_dir[PATH_MAX];
+    char cand_conf[PATH_MAX];
+    char cand_file[PATH_MAX];
+    char cand_nginx_conf[PATH_MAX];
+    char cand_name[64];
+    snprintf(cand_name, sizeof(cand_name), ".candidate-%s", stamp);
+    if(!build_path(cand_dir, sizeof(cand_dir), dir, cand_name, NULL) ||
+            !build_path(cand_conf, sizeof(cand_conf), cand_dir, "conf", NULL) ||
+            !build_path(cand_file, sizeof(cand_file), cand_conf, name, NULL) ||
+            !build_path(cand_nginx_conf, sizeof(cand_nginx_conf), cand_conf, "nginx.conf", NULL) ||
+            !quotable_path(cand_dir) || !quotable_path(conf_dir)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: a path too long, or with a quote", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
+    }
+    char command[PATH_MAX*3 + 64];
+    char out[WEBSERVER_OUTPUT_MAX];
+    if(snprintf(command, sizeof(command), "mkdir -p '%s' && cp -a '%s' '%s'",
+            cand_dir, conf_dir, cand_conf) >= (int)sizeof(command)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: a path too long", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
+    }
+    if(run_shell_rc(command, out, sizeof(out)) != 0) {
+        snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
+        char ignore[256];
+        run_shell_rc(command, ignore, sizeof(ignore));
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: cannot copy the configuration: %s", gobj_yuno_role_plus_name(), cmd, out),
+            0, 0, kw);
+    }
+    int ret = 0;
+    if(content) {
+        char cand_confd[PATH_MAX];
+        if(build_path(cand_confd, sizeof(cand_confd), cand_conf, "conf.d", NULL)) {
+            mkdir(cand_confd, 0755);    // there already, mostly
+        }
+        ret = write_file_atomically(cand_file, content, len, why, sizeof(why));
+    } else {
+        ret = unlink(cand_file);
+        if(ret != 0) {
+            snprintf(why, sizeof(why), "%s", strerror(errno));
+        }
+    }
+    int rc = -1;
+    if(ret == 0) {
+        rc = test_webserver_conf(cand_nginx_conf, out, sizeof(out));
+    }
+    snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
+    char ignore[256];
+    run_shell_rc(command, ignore, sizeof(ignore));
+    if(ret != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: cannot change the copy: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
+    }
+    if(rc != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: the test of the configuration failed, nothing changed: %s",
+                gobj_yuno_role_plus_name(), cmd, out),
+            0, 0, kw);
+    }
+
+    /*
+     *  4. The old file kept, the new one in place
+     */
+    char backup_path[PATH_MAX] = "";
+    if(!empty_string(current_sha)) {
+        size_t old_len = 0;
+        char *old = read_file_content(gobj, path, &old_len, why, sizeof(why));
+        char backup_name[NAME_MAX + 1];
+        webserver_backup_name(name, stamp, backup_name, sizeof(backup_name));
+        mkdir(backups_dir, 0755);   // there already, mostly
+        if(!old || !build_path(backup_path, sizeof(backup_path), backups_dir, backup_name, NULL) ||
+                write_file_atomically(backup_path, old, old_len, why, sizeof(why)) < 0) {
+            GBMEM_FREE(old);
+            return msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: %s: cannot keep the old file, nothing changed: %s",
+                    gobj_yuno_role_plus_name(), cmd, why),
+                0, 0, kw);
+        }
+        GBMEM_FREE(old);
+        webserver_prune_backups(backups_dir, name, WEBSERVER_BACKUPS_KEEP);
+    }
+    if(content) {
+        char confd[PATH_MAX];
+        if(build_path(confd, sizeof(confd), conf_dir, "conf.d", NULL)) {
+            mkdir(confd, 0755); // there already, mostly
+        }
+        ret = write_file_atomically(path, content, len, why, sizeof(why));
+    } else {
+        ret = unlink(path);
+        if(ret != 0) {
+            snprintf(why, sizeof(why), "%s", strerror(errno));
+        }
+    }
+    if(ret != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot change a configuration file of the web server",
+            "name",         "%s", name,
+            "why",          "%s", why,
+            NULL
+        );
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s: cannot change %s: %s", gobj_yuno_role_plus_name(), cmd, name, why),
+            0, 0, kw);
+    }
+
+    /*
+     *  5. Reload, and the confirmation
+     */
+    char reason[128];
+    snprintf(reason, sizeof(reason), "%s %s", cmd, name);
+    int reloaded = reload_webserver_if_ours(gobj, reason);
+
+    char new_sha[SHA256_HEX_LEN + 1] = "";
+    if(content) {
+        sha256_hex(content, len, new_sha, sizeof(new_sha));
+    }
+    json_int_t deadline = 0;
+    if(confirm_within > 0) {
+        deadline = (json_int_t)time(NULL) + confirm_within;
+        priv->webserver_pending = json_pack("{s:s, s:s, s:s, s:I, s:s}",
+            "name",     name,
+            "path",     path,
+            "backup",   backup_path,
+            "deadline", deadline,
+            "command",  cmd
+        );
+        set_timeout(priv->webserver_confirm_timer, confirm_within * 1000);
+    }
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A configuration file of the web server changed",
+        "command",      "%s", cmd,
+        "name",         "%s", name,
+        "backup",       "%s", backup_path,
+        "confirm_within", "%d", (int)confirm_within,
+        NULL
+    );
+
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %s %s: tested, the old one kept, %s%s",
+            gobj_yuno_role_plus_name(), cmd, name,
+            reloaded == 0? "nginx reloaded" : "nginx not reloaded (it does not run)",
+            confirm_within > 0? ". Confirm it with confirm-webserver-conf, or it is put back" : ""),
+        0,
+        json_pack("{s:s, s:s, s:s, s:b, s:I, s:s}",
+            "name",     name,
+            "sha256",   new_sha,
+            "backup",   backup_path,
+            "reloaded", reloaded == 0,
+            "confirm_by", deadline,
+            "test",     out
+        ),
+        kw);
+}
+
+/***************************************************************************
+ *  Put back the change that waits for its confirmation
+ ***************************************************************************/
+PRIVATE int webserver_revert_pending(hgobj gobj, const char *why)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(!priv->webserver_pending) {
+        return 0;
+    }
+    const char *name = kw_get_str(gobj, priv->webserver_pending, "name", "", 0);
+    const char *path = kw_get_str(gobj, priv->webserver_pending, "path", "", 0);
+    const char *backup = kw_get_str(gobj, priv->webserver_pending, "backup", "", 0);
+    char error[512] = "";
+    int ret = 0;
+    if(empty_string(backup)) {
+        ret = unlink(path);     // a file that was new
+        if(ret != 0 && errno != ENOENT) {
+            snprintf(error, sizeof(error), "%s", strerror(errno));
+        } else {
+            ret = 0;
+        }
+    } else {
+        size_t len = 0;
+        char *old = read_file_content(gobj, backup, &len, error, sizeof(error));
+        ret = old? write_file_atomically(path, old, len, error, sizeof(error)) : -1;
+        GBMEM_FREE(old);
+    }
+    if(ret != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot put back a change of the web server",
+            "name",         "%s", name,
+            "backup",       "%s", backup,
+            "why",          "%s", why,
+            "error",        "%s", error,
+            NULL
+        );
+    } else {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "A change of the web server put back",
+            "name",         "%s", name,
+            "backup",       "%s", backup,
+            "why",          "%s", why,
+            NULL
+        );
+        reload_webserver_if_ours(gobj, "a change put back");
+    }
+    JSON_DECREF(priv->webserver_pending)
+    return ret;
+}
+
+/***************************************************************************
+ *  Command: test-webserver
+ ***************************************************************************/
+PRIVATE json_t *cmd_test_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char conf_dir[PATH_MAX];
+    char pid_file[PATH_MAX];
+    char nginx_conf[PATH_MAX];
+    if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0 ||
+            !build_path(nginx_conf, sizeof(nginx_conf), conf_dir, "nginx.conf", NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: the paths of the web server are too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    char out[WEBSERVER_OUTPUT_MAX];
+    int rc = test_webserver_conf(nginx_conf, out, sizeof(out));
+    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+        json_sprintf("%s: nginx -t %s: %s", gobj_yuno_role_plus_name(),
+            rc == 0? "passed" : "FAILED", out),
+        0,
+        json_pack("{s:i, s:s}", "rc", rc, "output", out),
+        kw);
+}
+
+/***************************************************************************
+ *  Command: reload-webserver
+ ***************************************************************************/
+PRIVATE json_t *cmd_reload_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char user[64];
+    if(webserver_master_is_other(gobj, user, sizeof(user))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: nginx runs as %s: reload it with its unit (the certbot hook does)",
+                gobj_yuno_role_plus_name(), empty_string(user)? "another user" : user),
+            0, 0, kw);
+    }
+    char conf_dir[PATH_MAX];
+    char pid_file[PATH_MAX];
+    char nginx_conf[PATH_MAX];
+    if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0 ||
+            !build_path(nginx_conf, sizeof(nginx_conf), conf_dir, "nginx.conf", NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: the paths of the web server are too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    char out[WEBSERVER_OUTPUT_MAX];
+    if(test_webserver_conf(nginx_conf, out, sizeof(out)) != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: nginx -t FAILED, not reloaded: %s", gobj_yuno_role_plus_name(), out), 0, 0, kw);
+    }
+    int reloaded = reload_webserver_if_ours(gobj, "reload-webserver");
+    return msg_iev_build_response(gobj, reloaded == 0? 0 : -1,
+        json_sprintf("%s: %s", gobj_yuno_role_plus_name(),
+            reloaded == 0? "nginx reloaded" : "nginx does not run: nothing to reload"),
+        0, 0, kw);
+}
+
+/***************************************************************************
+ *  Command: read-webserver-conf
+ ***************************************************************************/
+PRIVATE json_t *cmd_read_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    char why[256] = "";
+    char conf_dir[PATH_MAX];
+    char path[PATH_MAX];
+    if(!webserver_conf_name_ok(name, why, sizeof(why))) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    if(!build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL) ||
+            !build_path(path, sizeof(path), conf_dir, name, NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    struct stat st;
+    if(lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s is not a regular file of the configuration", gobj_yuno_role_plus_name(), name),
+            0, 0, kw);
+    }
+    size_t len = 0;
+    char *text = read_file_content(gobj, path, &len, why, sizeof(why));
+    if(!text) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot read %s: %s", gobj_yuno_role_plus_name(), name, why), 0, 0, kw);
+    }
+    char hex[SHA256_HEX_LEN + 1] = "";
+    sha256_hex(text, len, hex, sizeof(hex));
+    gbuffer_t *gbuf64 = gbuffer_binary_to_base64(text, len);
+    gbmem_free(text);
+    json_t *jn_data = json_pack("{s:s, s:I, s:I, s:s, s:s#}",
+        "name",     name,
+        "size",     (json_int_t)st.st_size,
+        "mtime",    (json_int_t)st.st_mtime,
+        "sha256",   hex,
+        "content64", gbuf64? gbuffer_cur_rd_pointer(gbuf64) : "", gbuf64? (int)gbuffer_leftbytes(gbuf64) : 0
+    );
+    GBUFFER_DECREF(gbuf64)
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %s, %d bytes", gobj_yuno_role_plus_name(), name, (int)st.st_size),
+        0, jn_data, kw);
+}
+
+/***************************************************************************
+ *  Command: write-webserver-conf
+ ***************************************************************************/
+PRIVATE json_t *cmd_write_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *content64 = kw_get_str(gobj, kw, "content64", "", 0);
+    if(empty_string(content64)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: what content64? The file in base64", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, content64, strlen(content64));
+    if(!gbuf) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: content64 is not base64", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    size_t len = gbuffer_leftbytes(gbuf);
+    char *content = gbmem_malloc(len + 1);
+    if(!content) {
+        GBUFFER_DECREF(gbuf)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: no memory for the file", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    memcpy(content, gbuffer_cur_rd_pointer(gbuf), len);
+    content[len] = 0;
+    GBUFFER_DECREF(gbuf)
+
+    char name[NAME_MAX + 16];
+    snprintf(name, sizeof(name), "%s", kw_get_str(gobj, kw, "name", "", 0));
+    json_int_t confirm_within = kw_get_int(gobj, kw, "confirm_within", 0, 0);
+    json_t *resp = webserver_change(gobj, kw, "write-webserver-conf", name, content, len, confirm_within);
+    gbmem_free(content);
+    return resp;
+}
+
+/***************************************************************************
+ *  Command: delete-webserver-conf
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char name[NAME_MAX + 16];
+    snprintf(name, sizeof(name), "%s", kw_get_str(gobj, kw, "name", "", 0));
+    json_int_t confirm_within = kw_get_int(gobj, kw, "confirm_within", 0, 0);
+    return webserver_change(gobj, kw, "delete-webserver-conf", name, NULL, 0, confirm_within);
+}
+
+/***************************************************************************
+ *  Command: restore-webserver-conf
+ ***************************************************************************/
+PRIVATE json_t *cmd_restore_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char name[NAME_MAX + 16];
+    snprintf(name, sizeof(name), "%s", kw_get_str(gobj, kw, "name", "", 0));
+    const char *backup = kw_get_str(gobj, kw, "backup", "", 0);
+    char backups_dir[PATH_MAX];
+    if(!build_path(backups_dir, sizeof(backups_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf-backups", NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    json_t *jn_backups = webserver_backups(backups_dir, name);
+    const char *path = NULL;
+    size_t idx;
+    json_t *row;
+    json_array_foreach(jn_backups, idx, row) {
+        if(strcmp(kw_get_str(gobj, row, "backup", "", 0), backup) == 0) {
+            path = kw_get_str(gobj, row, "path", "", 0);
+            break;
+        }
+    }
+    if(!path) {
+        JSON_DECREF(jn_backups)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: '%s' is no backup of %s (list-webserver-backups)",
+                gobj_yuno_role_plus_name(), backup, name),
+            0, 0, kw);
+    }
+    char why[256] = "";
+    size_t len = 0;
+    char *content = read_file_content(gobj, path, &len, why, sizeof(why));
+    JSON_DECREF(jn_backups)
+    if(!content) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: cannot read the backup: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
+    }
+    json_int_t confirm_within = kw_get_int(gobj, kw, "confirm_within", 0, 0);
+    json_t *resp = webserver_change(gobj, kw, "restore-webserver-conf", name, content, len, confirm_within);
+    gbmem_free(content);
+    return resp;
+}
+
+/***************************************************************************
+ *  Command: confirm-webserver-conf
+ ***************************************************************************/
+PRIVATE json_t *cmd_confirm_webserver_conf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(!priv->webserver_pending) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: no change of the web server waits for its confirmation", gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    clear_timeout(priv->webserver_confirm_timer);
+    json_t *jn_data = priv->webserver_pending;  // owned, to the answer
+    priv->webserver_pending = NULL;
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: the change of %s stays", gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "name", "", 0)),
+        0, jn_data, kw);
+}
+
+/***************************************************************************
+ *  Command: list-webserver-backups
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_webserver_backups(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char backups_dir[PATH_MAX];
+    if(!build_path(backups_dir, sizeof(backups_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf-backups", NULL)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    json_t *jn_backups = webserver_backups(backups_dir, kw_get_str(gobj, kw, "name", "", 0));
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: %d backups in %s", gobj_yuno_role_plus_name(), (int)json_array_size(jn_backups), backups_dir),
+        0, jn_backups, kw);
+}
+
 
 
 
@@ -19980,6 +20712,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     if(src == priv->console_timer) {
         console_pause_deadline(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->webserver_confirm_timer) {
+        webserver_revert_pending(gobj, "not confirmed in time");
         KW_DECREF(kw);
         return 0;
     }

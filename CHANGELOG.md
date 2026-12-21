@@ -26,6 +26,22 @@
     - Tests: `c_agent_webserver` (the reading of nginx), and
       `c_agent_node_certs` for the `missing` rows.
 
+- **The agent changes the configuration of the web server.** The commands
+  `read-webserver-conf`, `write-webserver-conf`, `delete-webserver-conf`,
+  `restore-webserver-conf`, `confirm-webserver-conf` and
+  `list-webserver-backups`, and `test-webserver` and `reload-webserver`.
+  A change gives the `sha256` of the file as it was read (a file changed
+  since then is refused), is tested with `nginx -t` in a copy of the whole
+  configuration, keeps the old file in `conf-backups/` (the last 10), and
+  reloads nginx. With `confirm_within`, the agent puts the old file in place again unless
+  `confirm-webserver-conf` comes in time: for a node where nginx is on the
+  way of the operator. The agent refuses every change while nginx runs as
+  root, because then the configuration is root. Phase C of NODE_SEALING.md
+  §5.6. Checked on the development machine: a write served after the
+  reload, a change not confirmed put back after 6 s, a confirmed one
+  stays, a broken one and an old `sha256` refused with nothing changed, a
+  restore and a delete.
+
 ### Changed
 
 - **nginx runs as `yuneta` when its configuration allows it.** The unit
@@ -34,8 +50,9 @@
   `/yuneta/bin/yuneta-webserver`, a file of `yuneta`, and the master of
   nginx always ran as root. So whoever wrote the configuration of nginx, a
   file of `yuneta`, was root (`load_module`, an `error_log` at any path).
-  The program gives to `yuneta` the files that root left in `logs/`, and
-  runs `nginx -t` as `yuneta` with the capability `CAP_NET_BIND_SERVICE`
+  The program takes the owner of `/yuneta/agent` as the user (`yuneta` on a
+  node), gives it the files of other users in `logs/`, and runs `nginx -t`
+  as that user with the capability `CAP_NET_BIND_SERVICE`
   (the test binds the ports too). When the test passes, nginx runs as
   `yuneta` with only that capability. When it fails, nginx runs as root, as
   before, and the journal of the unit says why. The usual reason is a vhost

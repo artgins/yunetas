@@ -277,15 +277,24 @@ The full fix is a task for a package without `sudo`, and it is designed:
 `yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver run`,
 a program of root. The program decides the user of nginx at each start:
 
-1. It gives to `yuneta` the regular files of root at the top of
+1. The user of the agents is the owner of `/yuneta/agent`: `yuneta` on a
+   node, never root.
+2. It gives to that user the regular files of another user at the top of
    `/yuneta/bin/nginx/logs/` (the pid file and the logs of a master that
-   ran as root). It never follows a link.
-2. It runs `nginx -t -q` as `yuneta`. When the test passes, nothing in the
-   configuration needs root. Then nginx runs as `yuneta`, with only the
-   ambient capability `CAP_NET_BIND_SERVICE`, for the ports 80 and 443.
+   ran as root, the logs of its workers). It never follows a link.
+3. It runs `nginx -t -q` as that user, with the capability
+   `CAP_NET_BIND_SERVICE`, because the test binds the ports too. When the
+   test passes, nothing in the configuration needs root. Then nginx runs as
+   that user, with only that ambient capability, for the ports 80 and 443.
    nginx ignores its `user` directive and warns about it.
-3. When the test fails, nginx runs as root, and the journal of the unit has
+4. When the test fails, nginx runs as root, and the journal of the unit has
    the first error line.
+
+`yuneta-webserver test-conf <path of a nginx.conf>` runs `nginx -t` of that
+configuration in the same way, and gives the output and the exit code of
+nginx. The agent tests a change of the configuration with it
+(`write-webserver-conf`, with `sudo -n`). The test reads only what the user
+of the agents can read.
 
 To see the user and the reason:
 

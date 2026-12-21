@@ -283,6 +283,92 @@ PRIVATE void test_master(void)
 }
 
 /***************************************************************************
+ *  6-8: what the writes of the configuration use
+ ***************************************************************************/
+PRIVATE void test_write_helpers(void)
+{
+    char why[256];
+    const char *good[] = {"nginx.conf", "conf.d/app.example.com.conf", "conf.d/a_b-c.conf", 0};
+    const char *bad[] = {"", "mime.types", "conf.d/.hidden.conf", "conf.d/../x.conf", "conf.d/a/b.conf",
+        "conf.d/a b.conf", "conf.d/x.conf.bak", "/etc/nginx.conf", "conf.d/.conf", 0};
+    BOOL ok = TRUE;
+    for(int i = 0; good[i]; i++) {
+        if(!webserver_conf_name_ok(good[i], why, sizeof(why))) {
+            printf("     refused: %s (%s)\n", good[i], why);
+            ok = FALSE;
+        }
+    }
+    for(int i = 0; bad[i]; i++) {
+        if(webserver_conf_name_ok(bad[i], why, sizeof(why))) {
+            printf("     taken: %s\n", bad[i]);
+            ok = FALSE;
+        }
+    }
+    ok_or_fail(ok, "6 the names of the files that the agent writes: nginx.conf and conf.d/<[A-Za-z0-9._-]>.conf");
+
+    char bf[NAME_MAX + 1];
+    webserver_backup_name("conf.d/app.conf", "20261221T101500.123Z", bf, sizeof(bf));
+    ok_or_fail(strcmp(bf, "conf.d+app.conf@20261221T101500.123Z") == 0, "7 the name of a backup");
+
+    int ret = 0;
+    ret += mkdir(TMP_DIR, 0700);
+    ret += mkdir(TMP_DIR "/b", 0700);
+    const char *stamps[] = {"20261221T100000.000Z", "20261221T100001.000Z", "20261221T100002.000Z", 0};
+    for(int i = 0; stamps[i]; i++) {
+        char path[PATH_MAX];
+        webserver_backup_name("conf.d/app.conf", stamps[i], bf, sizeof(bf));
+        snprintf(path, sizeof(path), "%s/%s", TMP_DIR "/b", bf);
+        ret += write_file_atomically(path, stamps[i], strlen(stamps[i]), why, sizeof(why));
+    }
+    webserver_backup_name("nginx.conf", "20261221T090000.000Z", bf, sizeof(bf));
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", TMP_DIR "/b", bf);
+    ret += write_file_atomically(path, "x", 1, why, sizeof(why));
+    ret += write_file(TMP_DIR "/b/notes.txt", "not a backup");
+    ok_or_fail(ret == 0, "7 backups made with write_file_atomically()");
+
+    json_t *jn = webserver_backups(TMP_DIR "/b", "conf.d/app.conf");
+    ok_or_fail(json_array_size(jn) == 3 &&
+        strcmp(json_string_value(json_object_get(json_array_get(jn, 0), "stamp")), "20261221T100002.000Z") == 0 &&
+        strcmp(json_string_value(json_object_get(json_array_get(jn, 0), "name")), "conf.d/app.conf") == 0,
+        "7 the backups of one file, newest first, with its name");
+    JSON_DECREF(jn);
+    jn = webserver_backups(TMP_DIR "/b", NULL);
+    ok_or_fail(json_array_size(jn) == 4, "7 the backups of every file, not the other files");
+    JSON_DECREF(jn);
+
+    ok_or_fail(webserver_prune_backups(TMP_DIR "/b", "conf.d/app.conf", 2) == 1, "7 prune to 2: one removed");
+    jn = webserver_backups(TMP_DIR "/b", "conf.d/app.conf");
+    ok_or_fail(json_array_size(jn) == 2 &&
+        strcmp(json_string_value(json_object_get(json_array_get(jn, 1), "stamp")), "20261221T100001.000Z") == 0,
+        "7 the oldest went, the two newest stay");
+    JSON_DECREF(jn);
+    jn = webserver_backups(TMP_DIR "/b", "nginx.conf");
+    ok_or_fail(json_array_size(jn) == 1, "7 the backups of another file are not touched");
+    JSON_DECREF(jn);
+
+    /*
+     *  8: a file written in one step
+     */
+    ret = write_file_atomically(TMP_DIR "/w.conf", "one", 3, why, sizeof(why));
+    ret += write_file_atomically(TMP_DIR "/w.conf", "two two", 7, why, sizeof(why));
+    size_t len = 0;
+    char *text = read_file_content(0, TMP_DIR "/w.conf", &len, why, sizeof(why));
+    struct stat st;
+    stat(TMP_DIR "/w.conf", &st);
+    ok_or_fail(ret == 0 && text && len == 7 && strcmp(text, "two two") == 0 && (st.st_mode & 0777) == 0644,
+        "8 written over in one step, mode 0644");
+    GBMEM_FREE(text);
+    ok_or_fail(write_file_atomically(TMP_DIR "/no/such/dir.conf", "x", 1, why, sizeof(why)) < 0 &&
+        strstr(why, "cannot create") != NULL,
+        "8 a directory that is not there: -1 and why");
+
+    if(is_directory(TMP_DIR)) {
+        rmrdir(TMP_DIR);
+    }
+}
+
+/***************************************************************************
  *  With arguments: read each file and say its summary or its error
  ***************************************************************************/
 PRIVATE int check_files(int argc, char *argv[])
@@ -336,6 +422,10 @@ int main(int argc, char *argv[])
     test_directives();
     test_confs();
     test_master();
+    if(is_directory(TMP_DIR)) {
+        rmrdir(TMP_DIR);
+    }
+    test_write_helpers();
     if(is_directory(TMP_DIR)) {
         rmrdir(TMP_DIR);
     }
