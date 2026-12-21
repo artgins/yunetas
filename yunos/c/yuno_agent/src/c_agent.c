@@ -11503,7 +11503,8 @@ PRIVATE BOOL quotable_path(const char *path)
 PRIVATE int test_webserver_conf(const char *nginx_conf, char *out, size_t out_size)
 {
     if(access(WEBSERVER_PROGRAM, X_OK) != 0) {
-        snprintf(out, out_size, "%s is not there: it comes with the package of 7.34.48 or later",
+        snprintf(out, out_size, "%s is not there: it comes with the package of 7.34.48 or later "
+            "(a node that builds from source: packages/install-yuneta-root-programs.sh, as root)",
             WEBSERVER_PROGRAM);
         return -1;
     }
@@ -12126,7 +12127,8 @@ PRIVATE json_t *cmd_list_webserver_backups(hgobj gobj, const char *cmd, json_t *
 PRIVATE BOOL node_certs_program_ok(char *why, size_t why_size)
 {
     if(access(NODE_CERTS_PROGRAM, X_OK) != 0) {
-        snprintf(why, why_size, "%s is not there: it comes with the package of 7.34.48 or later",
+        snprintf(why, why_size, "%s is not there: it comes with the package of 7.34.48 or later "
+            "(a node that builds from source: packages/install-yuneta-root-programs.sh, as root)",
             NODE_CERTS_PROGRAM);
         return FALSE;
     }

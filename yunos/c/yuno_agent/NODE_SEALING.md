@@ -727,7 +727,7 @@ the main agent, in five phases. All five are in 7.34.48. A node moves to
 nginx as `yuneta` when its vhosts read the store (phase B): wattyzer since
 2026-12-21, the other nodes when the deploy center moves their vhosts. A
 node that builds from source gets the programs of root of phases B and D
-with `packages/install-yuneta-webserver.sh` (7.34.50), because no package
+with `packages/install-yuneta-root-programs.sh` (7.34.52), because no package
 of 7.34.48 or later brings them.
 Their commands are in `yunos/yuneta_agent.md`.
 
@@ -758,7 +758,7 @@ Phase B changes three things:
 
 - The unit runs `/usr/libexec/yuneta/yuneta-webserver run`, a program of
   root in the package (not a file of `/yuneta`). On a node that builds from
-  source, `packages/install-yuneta-webserver.sh` installs it and adds a
+  source, `packages/install-yuneta-root-programs.sh` installs it and adds a
   drop-in to the unit.
 - That program tests the configuration as `yuneta`. When the test passes,
   it starts nginx as `yuneta`, with only the capability

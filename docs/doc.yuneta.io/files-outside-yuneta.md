@@ -157,7 +157,7 @@ runs them as root:
 ## A node that builds from source
 
 A node that builds from source keeps the package of its setup, and does not
-install the package of each release. Four scripts of `packages/` install by
+install the package of each release. Three scripts of `packages/` install by
 hand, as root, the files that a newer package brings. Each one writes only
 what differs, and `-n` tells what it changes without a change:
 
@@ -165,12 +165,11 @@ what differs, and `-n` tells what it changes without a change:
 |---|---|
 | `install-yuneta-node-uuid.sh` | `/usr/libexec/yuneta/yuneta-node-uuid`, and the drop-in `/etc/systemd/system/<unit>.service.d/yuneta-node-uuid.conf` of both agents. |
 | `install-yuneta-agent-cert.sh` | `/usr/libexec/yuneta/yuneta-agent-cert`, and the drop-in `/etc/systemd/system/<unit>.service.d/zz-yuneta-agent-cert.conf` of both agents. |
-| `install-yuneta-package-installer.sh` (7.34.51) | `/usr/libexec/yuneta/install-package`. |
-| `install-yuneta-webserver.sh` (7.34.50) | `/usr/libexec/yuneta/yuneta-webserver` and `/usr/libexec/yuneta/node-certs`, and the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`. The drop-in makes the unit run the first program, with `OOMPolicy=continue`. |
+| `install-yuneta-root-programs.sh` (7.34.52) | The other programs of root of the package: `/usr/libexec/yuneta/yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label` and `yuneta-label-print`. And the drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`, which makes the unit run the first program, with `OOMPolicy=continue`. In 7.34.50 and 7.34.51 `install-yuneta-webserver.sh` and `install-yuneta-package-installer.sh` did this work. |
 
 A script writes no drop-in when the unit of the package already does the
-same. The build of the agents warns when one of these files is not the one
-of the checkout.
+same. The build of the agent warns when one of these files is not the one of
+the checkout.
 
 (files-outside-yuneta-sudo)=
 ## What needs root at run time

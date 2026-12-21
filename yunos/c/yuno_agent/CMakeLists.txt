@@ -195,13 +195,30 @@ install(CODE [[
         endif()
     endif()
 
-    #   The web server and the certificates (7.34.48+): the unit of the web
-    #   server runs /usr/libexec/yuneta/yuneta-webserver, and the agent runs
-    #   /usr/libexec/yuneta/node-certs. A package of 7.34.48+ installs both;
-    #   a node that builds from source keeps the package of its setup, so
-    #   packages/install-yuneta-webserver.sh installs them (nothing is said
-    #   on a node with no unit of the web server).
-    set(_web_stale "")
+    #   The programs of root of the package (/usr/libexec/yuneta) but the two of
+    #   the identity of the node (above): the same list as
+    #   packages/install-yuneta-root-programs.sh, which installs them on a
+    #   node that builds from source (it keeps the package of its setup). A
+    #   `git pull` does not update them. Said when one is not this tree's,
+    #   when one is missing on a node that has /usr/libexec/yuneta, and when
+    #   the unit of the web server does not run its program (7.34.48+).
+    set(_root_stale "")
+    if(IS_DIRECTORY "/usr/libexec/yuneta")
+        foreach(_s yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print)
+            set(_installed "/usr/libexec/yuneta/${_s}")
+            if(NOT EXISTS "${_installed}")
+                list(APPEND _root_stale "${_installed} is missing")
+            else()
+                execute_process(
+                    COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_yuneta_templates}/${_s}"
+                    RESULT_VARIABLE _same_rc
+                )
+                if(NOT _same_rc EQUAL 0)
+                    list(APPEND _root_stale "${_installed} is not this tree's")
+                endif()
+            endif()
+        endforeach()
+    endif()
     execute_process(
         COMMAND systemctl show -p FragmentPath --value yuneta-webserver.service
         OUTPUT_VARIABLE _web_fragment
@@ -210,32 +227,18 @@ install(CODE [[
         RESULT_VARIABLE _web_rc
     )
     if("${_web_rc}" STREQUAL "0" AND NOT "${_web_fragment}" STREQUAL "")
-        foreach(_s yuneta-webserver node-certs)
-            set(_installed "/usr/libexec/yuneta/${_s}")
-            if(NOT EXISTS "${_installed}")
-                list(APPEND _web_stale "${_installed} is missing")
-            else()
-                execute_process(
-                    COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_yuneta_templates}/${_s}"
-                    RESULT_VARIABLE _same_rc
-                )
-                if(NOT _same_rc EQUAL 0)
-                    list(APPEND _web_stale "${_installed} is not this tree's")
-                endif()
-            endif()
-        endforeach()
         execute_process(
             COMMAND systemctl show -p ExecStart --value yuneta-webserver.service
             OUTPUT_VARIABLE _web_exec
             ERROR_QUIET
         )
         if(NOT "${_web_exec}" MATCHES "/usr/libexec/yuneta/yuneta-webserver")
-            list(APPEND _web_stale "yuneta-webserver.service does not run /usr/libexec/yuneta/yuneta-webserver (nginx stays root)")
+            list(APPEND _root_stale "yuneta-webserver.service does not run /usr/libexec/yuneta/yuneta-webserver (nginx stays root)")
         endif()
     endif()
-    if(_web_stale)
-        string(REPLACE ";" "; " _web_stale_text "${_web_stale}")
-        message(WARNING "${_web_stale_text}. The agent cannot change the web server nor run certbot. From this checkout, as root: packages/install-yuneta-webserver.sh (-n: what it would do)")
+    if(_root_stale)
+        string(REPLACE ";" "; " _root_stale_text "${_root_stale}")
+        message(WARNING "${_root_stale_text}. From this checkout, as root: packages/install-yuneta-root-programs.sh (-n: what it would do)")
     endif()
 ]])
 

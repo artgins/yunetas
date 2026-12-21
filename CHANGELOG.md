@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+## v7.34.52 (2026-12-21)
+
+A lite release. A node that builds from source gets every program of root
+of the package with one script, in place of the two of 7.34.50 and 7.34.51.
+In C only two answers of the agent change. The tests of the agent ran on the
+development machine (`ctest -R c_agent`, 22 of 22). No measured figure runs
+this code, so there is no study.
+
+### Changed
+
+- **`packages/install-yuneta-root-programs.sh` replaces
+  `install-yuneta-webserver.sh` (7.34.50) and
+  `install-yuneta-package-installer.sh` (7.34.51).** It installs every
+  program of root of the package on a node that builds from source:
+  `yuneta-webserver`, `node-certs`, `install-package`, `yuneta-node-label`
+  and `yuneta-label-print`, in `/usr/libexec/yuneta`. The rule: all of them
+  except `yuneta-node-uuid` and `yuneta-agent-cert`, which make the identity
+  of the node and keep their own scripts. It writes the drop-in of
+  `yuneta-webserver.service` as the first script did, and it says what both
+  said: the user of nginx, the mark `allow-package-over-source`, and the
+  tools of `install-package` that are missing. A drop-in written by
+  `install-yuneta-webserver.sh` stays: only its comment differs. On the
+  development machine, which ran both scripts of 7.34.50 and 7.34.51, it
+  changed nothing.
+- **The build of the agent warns once for all these programs**, in place
+  of a warning of the agent and another of agent22. A program that is not
+  the one of the checkout, a program that is missing on a node with
+  `/usr/libexec/yuneta`, and a unit of the web server that does not run
+  `yuneta-webserver`: each one is a line of the warning, which names the
+  script.
+- **The agent names the script** when `yuneta-webserver` or `node-certs` is
+  missing (`write-webserver-conf`, `issue-cert` and the other commands that
+  use them): "(a node that builds from source:
+  packages/install-yuneta-root-programs.sh, as root)". Up to 7.34.51 it
+  said only that the program comes with the package.
+- **The `yunetas` CLI 1.7.7:** `yunetas install-stored-package` names the
+  new script. The submodule `utils/python/tui_yunetas` moves to 1.7.7.
+
 ## v7.34.51 (2026-12-21)
 
 A lite release of tools, with no change in C. A node that builds from source

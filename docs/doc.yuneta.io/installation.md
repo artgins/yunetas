@@ -1249,34 +1249,47 @@ outside its unit (see above). After a restart of a unit, its journal says
 launched: they are meant to survive the agent, and that is the line saying
 so.
 
-(installation-source-node-webserver)=
-### The web server of a node that builds from source
+(installation-source-node-root-programs)=
+### The programs of root of a node that builds from source
 
-A package of 7.34.48 or later installs two programs of root. The unit
-`yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver`, and
-the certificate commands of the agent run `/usr/libexec/yuneta/node-certs`.
-A node that builds from source keeps the package of its setup, so it has
-neither program, and its unit runs `/yuneta/bin/yuneta-webserver`. Then
-nginx runs as root, the agent refuses to change the configuration of the web
-server, and the agent cannot run certbot. Install the two programs from the
-checkout, as root:
+The package installs the programs of root of a node in `/usr/libexec/yuneta`.
+A node that builds from source keeps the package of its setup, so it has old
+copies of them, or none. Install them from the checkout, as root:
 
 ```bash
 cd /yuneta/development/yunetas
-sudo packages/install-yuneta-webserver.sh -n        # what it would do
-sudo packages/install-yuneta-webserver.sh           # install
-sudo systemctl restart yuneta-webserver.service     # when the script says so
+sudo packages/install-yuneta-root-programs.sh -n      # what it would do
+sudo packages/install-yuneta-root-programs.sh         # install
+sudo systemctl restart yuneta-webserver.service       # when the script says so
 ```
 
-The script installs the two programs, root's, with mode `0755`. It adds the
-drop-in `/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`,
-so that the unit runs the first program. It does not restart the web server,
-because a restart cuts the sites for a moment. It says which user nginx runs
-as now, and which user it will run as after the restart:
+The script installs these programs, root's, with mode `0755`:
+
+| Program | What runs it |
+|---|---|
+| `yuneta-webserver` | The unit `yuneta-webserver.service` (7.34.48+). It starts nginx as the user of the agents when the configuration of nginx allows it, else as root. |
+| `node-certs` | The certificate commands of the agent (7.34.48+): `issue-cert`, `renew-certs`, `delete-cert` and the others. It runs certbot. |
+| `install-package` | `yunetas install-stored-package`, on a node with the mark `allow-package-over-source` (`yunetas node-marks`). agent22 refuses a package on a node that builds from source. |
+| `yuneta-node-label`, `yuneta-label-print` | The operator, by hand: the label of a box. |
+
+`yuneta-node-uuid` and `yuneta-agent-cert` are not in the list. They make the
+identity of the node, so their own scripts install them and run them (above).
+
+Without the first two programs, nginx runs as root, the agent refuses to
+change the configuration of the web server, and the agent cannot run
+certbot. So the script also adds the drop-in
+`/etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf`,
+which makes the unit run `/usr/libexec/yuneta/yuneta-webserver`. It does not
+restart the web server, because a restart cuts the sites for a moment. It
+says which user nginx runs as now, and which user it will run as after the
+restart:
 
 ```
 [+] install /usr/libexec/yuneta/yuneta-webserver (root:root 0755)
 [+] install /usr/libexec/yuneta/node-certs (root:root 0755)
+[+] install /usr/libexec/yuneta/install-package (root:root 0755)
+[i] /usr/libexec/yuneta/yuneta-node-label is current
+[i] /usr/libexec/yuneta/yuneta-label-print is current
 [+] write /etc/systemd/system/yuneta-webserver.service.d/zz-yuneta-webserver.conf
 [i] systemctl daemon-reload
 [i] yuneta-webserver.service runs: /usr/libexec/yuneta/yuneta-webserver run
@@ -1285,63 +1298,33 @@ as now, and which user it will run as after the restart:
 [!] The web server runs as before until it restarts. The restart cuts
     the sites for a moment:
       sudo systemctl restart yuneta-webserver.service
+[i] this node builds from source, with no /etc/yuneta/allow-package-over-source: it takes no package
 ```
 
 nginx runs as `yuneta` only when its configuration allows it: every vhost
 reads its certificate from the store (`/yuneta/store/certs/`), and none from
 `/etc/letsencrypt/live/`. Otherwise "would run as" gives `root:` and the
 reason, and nginx stays root after the restart. See
-[The web server of the node](#yuneta-agent-webserver).
+[The web server of the node](#yuneta-agent-webserver). The script also names
+the tools of `install-package` that the node does not have (`systemd-run`,
+`runuser`, `curl`, and `dpkg-deb` with `apt-get`, or `rpm` with `dnf`). It
+installs no package and changes no mark.
 
 A `git pull` does not update the installed programs. The build of the agent
-warns when they are not the ones of the checkout, or when the unit does not
-run the first one:
+warns when one is not the one of the checkout, when one is missing, or when
+the unit does not run `yuneta-webserver`:
 
 ```
-CMake Warning: /usr/libexec/yuneta/node-certs is not this tree's.  The agent
-  cannot change the web server nor run certbot.  From this checkout, as
-  root: packages/install-yuneta-webserver.sh (-n: what it would do)
+CMake Warning: /usr/libexec/yuneta/node-certs is not this tree's.  From this
+  checkout, as root: packages/install-yuneta-root-programs.sh (-n: what it
+  would do)
 ```
 
 Run the script again then. A second run changes nothing and says so. When
-the package of the node is 7.34.48 or later, its unit already runs the
-program, and the script removes its own drop-in.
-
-(installation-source-node-package-installer)=
-### The installer of packages of a node that builds from source
-
-`/usr/libexec/yuneta/install-package` is a program of root that installs a
-`yuneta-agent` package. It is the root half of `install-package` and
-`install-stored-package` of agent22, and of `yunetas install-stored-package`.
-A node that builds from source keeps the package of its setup, so it has an
-old copy of the program, or none. On such a node agent22 refuses a package by
-itself. `yunetas install-stored-package` installs one only when the node has
-the mark `allow-package-over-source` (`yunetas node-marks`), and then it runs
-this program. Install the program from the checkout, as root:
-
-```bash
-cd /yuneta/development/yunetas
-sudo packages/install-yuneta-package-installer.sh -n    # what it would do
-sudo packages/install-yuneta-package-installer.sh       # install
-```
-
-```
-[+] install /usr/libexec/yuneta/install-package (root:root 0755)
-[i] this node builds from source and has /etc/yuneta/allow-package-over-source:
-[i]   'yunetas install-stored-package' installs a package here (rebuild everything after it)
-```
-
-The script installs no package and changes no mark. It also names the tools
-of the program that the node does not have (`systemd-run`, `runuser`,
-`curl`, and `dpkg-deb` with `apt-get`, or `rpm` with `dnf`). The build of
-`yuneta_agent22` warns when the program is not the one of the checkout, and
-when it is missing on a node with the mark:
-
-```
-CMake Warning: /usr/libexec/yuneta/install-package is not this tree's.  From
-  this checkout, as root: packages/install-yuneta-package-installer.sh (-n:
-  what it would do)
-```
+the package of the node is 7.34.48 or later, its unit already runs
+`yuneta-webserver`, and the script removes its own drop-in. In 7.34.50 and
+7.34.51 two scripts did this work, `install-yuneta-webserver.sh` and
+`install-yuneta-package-installer.sh`. Since 7.34.52 there is this one.
 
 ### Logs and banning
 

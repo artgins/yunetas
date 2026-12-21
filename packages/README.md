@@ -120,8 +120,7 @@ packages/
 ├── templates/      <- shared files: agent config samples, agent units, yuneta-node-uuid, yuneta-node-label, yuneta-agent-cert
 ├── install-yuneta-node-uuid.sh <- the node uuid by hand, on a node without the package
 ├── install-yuneta-agent-cert.sh <- the agent's own certificate by hand, on a node without the package
-├── install-yuneta-webserver.sh <- the programs of root of the web server and the certificates by hand, on a node without the package of 7.34.48+
-├── install-yuneta-package-installer.sh <- the program of root that installs a package (install-package) by hand, on a node without the package
+├── install-yuneta-root-programs.sh <- the other programs of root of the package by hand, on a node without the package
 ├── tests/          <- tests of the shared scripts (run them from anywhere)
 ├── deb/            <- Debian packaging (AMD64/ARM32/ARMhf/RISCV64 wrappers)
 └── rpm/            <- RPM packaging (x86_64/aarch64/riscv64 wrappers)
@@ -231,29 +230,21 @@ it, after `yuneta-node-uuid`.
 package, after `install-yuneta-node-uuid.sh` ran. The packages carry no agent
 pair. They carry only `certs/controlcenter.crt`.
 
-`install-yuneta-webserver.sh` (7.34.50) installs `templates/yuneta-webserver`
-and `templates/node-certs` in `/usr/libexec/yuneta`, by hand, on a node that
-builds from source. It adds a drop-in to `yuneta-webserver.service` so that
-the unit runs the first one, unless the unit of the package already does. It
-does not restart the web server. It says which user nginx will run as after
-the restart, and the command:
+`install-yuneta-root-programs.sh` (7.34.52) installs by hand, on a node that
+builds from source, the other programs of root of the package:
+`templates/yuneta-webserver`, `node-certs`, `install-package`,
+`yuneta-node-label` and `yuneta-label-print`, in `/usr/libexec/yuneta`. It
+adds a drop-in to `yuneta-webserver.service` so that the unit runs
+`yuneta-webserver`, unless the unit of the package already does. It does
+not restart the web server, installs no package and changes no mark. It says
+which user nginx will run as after the restart, and the command. The build
+of the agent warns when one of these programs is not the one of the
+checkout. In 7.34.50 and 7.34.51, `install-yuneta-webserver.sh` and
+`install-yuneta-package-installer.sh` did this work:
 
 ```bash
-sudo packages/install-yuneta-webserver.sh -n    # what it would do
-sudo packages/install-yuneta-webserver.sh       # install
-```
-
-`install-yuneta-package-installer.sh` (7.34.51) installs
-`templates/install-package` as `/usr/libexec/yuneta/install-package`, by
-hand, on a node that builds from source. On such a node agent22 refuses a
-package by itself, and `yunetas install-stored-package` runs the program
-only when the node has the mark `allow-package-over-source`. The script also
-says whether the node has the mark, and which tools of the program are
-missing. It installs no package and changes no mark:
-
-```bash
-sudo packages/install-yuneta-package-installer.sh -n    # what it would do
-sudo packages/install-yuneta-package-installer.sh       # install
+sudo packages/install-yuneta-root-programs.sh -n    # what it would do
+sudo packages/install-yuneta-root-programs.sh       # install
 ```
 
 `tests/test-yuneta-agent-cert.sh` tests the script in a private directory: a

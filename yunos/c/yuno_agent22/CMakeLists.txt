@@ -156,29 +156,6 @@ install(
     DESTINATION "/yuneta/agent"
 )
 
-#   /usr/libexec/yuneta/install-package (templates/install-package) is the
-#   root half of install-package of agent22 and of `yunetas
-#   install-stored-package`. A package installs it. A node that builds from
-#   source gets it with packages/install-yuneta-package-installer.sh, and a
-#   `git pull` does not update it: say it when it is not this tree's, and
-#   when it is missing on a node that takes a package (the mark
-#   allow-package-over-source; without it a source node takes none).
-install(CODE "set(_yuneta_install_package \"${YUNETAS_BASE}/packages/templates/install-package\")")
-install(CODE [[
-    set(_installed "/usr/libexec/yuneta/install-package")
-    if(EXISTS "${_installed}")
-        execute_process(
-            COMMAND "${CMAKE_COMMAND}" -E compare_files "${_installed}" "${_yuneta_install_package}"
-            RESULT_VARIABLE _same_rc
-        )
-        if(NOT _same_rc EQUAL 0)
-            message(WARNING "${_installed} is not this tree's. From this checkout, as root: packages/install-yuneta-package-installer.sh (-n: what it would do)")
-        endif()
-    elseif(EXISTS "/etc/yuneta/allow-package-over-source")
-        message(WARNING "${_installed} is missing, and this node takes a package (/etc/yuneta/allow-package-over-source): 'yunetas install-stored-package' cannot install one. From this checkout, as root: packages/install-yuneta-package-installer.sh (-n: what it would do)")
-    endif()
-]])
-
 # compile in Release mode :
 #
 #     cmake -DCMAKE_BUILD_TYPE=Release ..
