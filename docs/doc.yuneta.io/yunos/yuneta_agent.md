@@ -1471,7 +1471,20 @@ moves them to root.
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)
 
 The bundle of a SPA goes to `/yuneta/gui/<fqdn>/` through the agent, with
-no `rsync` and no SSH (7.34.48+):
+no `rsync` and no SSH (7.34.48+). The `yunetas` CLI (1.7.4+) does it in one
+command, on the local agent or on a registered node:
+
+```bash
+yunetas publish-gui dist --fqdn app.example.com --node prod
+yunetas list-guis --node prod
+yunetas rollback-gui --fqdn app.example.com --node prod
+```
+
+`publish-gui` refuses a symbolic link or a special file in `dist/`, and a
+bundle over 512 MiB, before it sends anything. It makes the tar.gz and its
+sha256, asks for confirmation (`-y` asks nothing, `-n` sends nothing), and
+sends the bundle in parts of 8 MiB (`--part-size`). The same commands with
+`ycommand`:
 
 ```bash
 cd dist && tar -czf ../bundle.tgz . && cd ..

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The `yunetas` CLI 1.7.4 publishes a SPA through the agent:**
+  `yunetas publish-gui <dist> --fqdn <vhost> [--node N]`. It makes a tar.gz
+  of the `dist/` directory with its sha256, and sends it in parts to
+  `upload-gui` of the agent (7.34.48+). It replaces the `rsync` of `dist/` to
+  the vhost, so a sealed node takes a SPA too. Before it sends anything, it
+  refuses a bad fqdn, a symbolic link or a special file, and a bundle over
+  512 MiB. `yunetas rollback-gui` and `yunetas list-guis` are the other two
+  commands. The submodule `utils/python/tui_yunetas` moves to 1.7.4.
+
 ## v7.34.49 (2026-12-21)
 
 A lite release that fixes two findings of a security review of

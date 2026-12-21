@@ -769,6 +769,8 @@ yunetas package [-n|-y|--keep N]          # the .deb/.rpm of THIS machine: only 
 yunetas list-stored-packages              # the store of packages of THIS node (/yuneta/agent/packages; CLI 1.7.0+)
 yunetas install-stored-package <name|path> [-n|-y]  # install one of the store as root (the program of the package)
 yunetas node-marks show|set|reset [<mark>]  # the marks of THIS node: allow-package-over-source, development-machine (CLI 1.7.1+)
+yunetas publish-gui <dist> --fqdn <vhost> [--node N]  # a SPA to /yuneta/gui/<vhost> through upload-gui of the agent (CLI 1.7.4+, SDK 7.34.48+)
+yunetas rollback-gui --fqdn <vhost> / list-guis       # the previous version back / the SPAs of the node
 ```
 
 ### Building a single module

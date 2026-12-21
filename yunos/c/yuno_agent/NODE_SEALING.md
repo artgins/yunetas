@@ -292,7 +292,9 @@ Verified against [`c_agent.c`](src/c_agent.c) (2026-07-22 command surface):
   of its configuration, its test and its reload. A write needs nginx to run
   as `yuneta`.
 - The bundles of the SPAs (7.34.48, §5.6): `upload-gui`, `rollback-gui`,
-  `list-guis`, in place of `rsync` over SSH.
+  `list-guis`, in place of `rsync` over SSH. The `yunetas` CLI 1.7.4 drives
+  them with `--node`: `yunetas publish-gui <dist> --fqdn <vhost>` makes the
+  bundle and sends it in parts.
 - **Reading any file of the node** (7.34.4). `agent22`'s `list-directory`
   and `read-file-chunk` (permission `read-files`) list any directory and
   read any regular file that the user of the agents can read, in chunks of
@@ -406,7 +408,9 @@ here is a candidate for promotion to Tier 1:
   missing `write-file`. A `move-file`, or a command of the yuno itself that
   re-seeds its copy, is the Tier-1 answer.
 - **Publishing a SPA bundle** into a vhost (`rsync dist/ → /yuneta/gui/<fqdn>/`).
-  Same gap as above and today's most frequent one: every front-end release
+  Tier 1 since 7.34.48 (`upload-gui`, above), and `yunetas publish-gui`
+  (CLI 1.7.4) sends a `dist/` that way. What is left is to move the deploy
+  scripts of the SPAs from `rsync` to it. The history of the gap: same gap as above and today's most frequent one: every front-end release
   goes this way. It is also the one that bites first when a node is
   reimaged — on 2026-08-27 a reimaged node's SSH host key had changed and the
   deploy hung at the verification prompt, while
