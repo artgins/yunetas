@@ -1033,14 +1033,17 @@ be weighed again, not as settled.
      `/usr/bin/sudo -n /usr/libexec/yuneta/copy-certs`. Decide what happens to
      `/yuneta/store/certs/copy-certs.sh`: remove it, or keep a wrapper and say
      that a sudo grant on the wrapper is not safe.
-  2. `yuneta-webserver.service` gets `User=yuneta` and
-     `AmbientCapabilities=CAP_NET_BIND_SERVICE`. Check the nginx
-     `user` directive, the pid file and the log paths. The hook reloads with
-     `systemctl reload yuneta-webserver`.
-     Step 2 must also move every `ssl_certificate` / `ssl_certificate_key`
-     path of the node's and the projects' nginx configs from
-     `/etc/letsencrypt/live/...` (root, 0700) to `/yuneta/store/certs/...`,
-     or the web server does not start.
+  2. DONE in 7.34.48 for a node whose vhosts read the store:
+     `/usr/libexec/yuneta/yuneta-webserver run` starts nginx as `yuneta`
+     with only `CAP_NET_BIND_SERVICE` when `nginx -t` passes as `yuneta`,
+     and as root when it does not (files-outside-yuneta.md, "The user of
+     the web server"). wattyzer runs so since 2026-12-21 (its vhosts moved to
+     the store in the artgins, wattyzer and estadodelaire repos). LEFT: move
+     the vhosts of the other nodes (hidraulia, the yunovatios nodes, the
+     company server, deploycenter) to `/yuneta/store/certs/`, after checking
+     that each store has the copies (`certs.list`), and the hook reloads with
+     `systemctl reload yuneta-webserver` instead of `nginx -s reload` as
+     root.
   3. Root still runs or works in other places of `/yuneta`:
      `/etc/init.d/yuneta_agent status` runs `/yuneta/bin/yuneta-webserver
      type`; the `postinst` / `%post` runs `yuneta-webserver quit|stop`;

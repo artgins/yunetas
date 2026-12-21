@@ -26,6 +26,36 @@
     - Tests: `c_agent_webserver` (the reading of nginx), and
       `c_agent_node_certs` for the `missing` rows.
 
+### Changed
+
+- **nginx runs as `yuneta` when its configuration allows it.** The unit
+  `yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver
+  run`, a new program of root in the package. Up to 7.34.47 it ran
+  `/yuneta/bin/yuneta-webserver`, a file of `yuneta`, and the master of
+  nginx always ran as root. So whoever wrote the configuration of nginx, a
+  file of `yuneta`, was root (`load_module`, an `error_log` at any path).
+  The program gives to `yuneta` the files that root left in `logs/`, and
+  runs `nginx -t` as `yuneta` with the capability `CAP_NET_BIND_SERVICE`
+  (the test binds the ports too). When the test passes, nginx runs as
+  `yuneta` with only that capability. When it fails, nginx runs as root, as
+  before, and the journal of the unit says why. The usual reason is a vhost
+  that reads `/etc/letsencrypt/live/`: a vhost reads the copy of the store
+  instead, `/yuneta/store/certs/<name>.crt` and `private/<name>.key`. So a
+  node moves to `yuneta` at the first restart after its last vhost moved,
+  and nothing changes on a node that keeps `/etc/letsencrypt` paths.
+  `yuneta-webserver test` says which user nginx gets at its next start, and why.
+  `yuneta-webserver test-conf <path>` tests a configuration as `yuneta`
+  with that capability, for the agent. wattyzer runs so since 2026-12-21,
+  checked: the three reloads (the unit, a `SIGHUP` of `yuneta`, and
+  `nginx -s reload` of the certbot hook) and six sites. This is phase B of
+  NODE_SEALING.md §5.6. Page: files-outside-yuneta.md, "The user of the web
+  server".
+- **The cert sync of the agent reloads nginx when nginx runs as `yuneta`.**
+  After a sync that changed a copy of the store, the agent sends `SIGHUP` to
+  the master of nginx when it runs as the user of the agent, and logs an
+  INFO *"Web server reloaded"*. A nginx that runs as root is reloaded by the
+  certbot hook, as before.
+
 ## v7.34.47 (2026-12-21)
 
 A lite release: in C only the agent, the control center and ytls change,

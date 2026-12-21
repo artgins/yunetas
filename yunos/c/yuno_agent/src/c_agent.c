@@ -525,6 +525,8 @@ PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw
 PRIVATE int cert_sync_tick(hgobj gobj);
 PRIVATE int cert_sync_arm_timer(hgobj gobj);
 PRIVATE int cert_sync_broadcast_reload(hgobj gobj);
+PRIVATE int webserver_paths(hgobj gobj, char *conf_dir, size_t conf_dir_size, char *pid_file, size_t pid_file_size);
+PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -17010,6 +17012,56 @@ PRIVATE int cert_sync_broadcast_reload(hgobj gobj)
     json_t *resp_local = gobj_command(gobj_yuno(), "reload-certs", json_object(), gobj);
     JSON_DECREF(resp_local);
 
+    /*
+     *  The web server, when it runs as the user of the agent: then it reads
+     *  its certificates from the store (7.34.48+). One that runs as root is
+     *  reloaded by the certbot hook, as before.
+     */
+    reload_webserver_if_ours(gobj, "cert-sync: a certificate of the store changed");
+
+    return 0;
+}
+
+/***************************************************************************
+ *  Reload the web server (SIGHUP to its master) when its master runs as the
+ *  user of this agent. Returns 0 when reloaded, 1 when it does not run or
+ *  runs as another user (nothing done), -1 when the signal fails (logged).
+ ***************************************************************************/
+PRIVATE int reload_webserver_if_ours(hgobj gobj, const char *why)
+{
+    char conf_dir[PATH_MAX];
+    char pid_file[PATH_MAX];
+    if(webserver_paths(gobj, conf_dir, sizeof(conf_dir), pid_file, sizeof(pid_file)) < 0) {
+        return -1;  // Error already logged
+    }
+    json_t *jn_master = webserver_master(pid_file);
+    pid_t pid = (pid_t)kw_get_int(gobj, jn_master, "pid", 0, 0);
+    json_int_t uid = kw_get_int(gobj, jn_master, "uid", -1, 0);
+    JSON_DECREF(jn_master)
+    if(pid <= 0 || uid != (json_int_t)getuid()) {
+        return 1;
+    }
+    if(kill(pid, SIGHUP) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot reload the web server: kill(SIGHUP) failed",
+            "pid",          "%d", (int)pid,
+            "why",          "%s", why,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Web server reloaded",
+        "pid",          "%d", (int)pid,
+        "why",          "%s", why,
+        NULL
+    );
     return 0;
 }
 

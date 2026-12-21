@@ -1,0 +1,164 @@
+#!/bin/sh
+#
+#   yuneta-webserver -- run the web server of the node (nginx) for the unit
+#   yuneta-webserver.service: as yuneta when its configuration allows it,
+#   as root when it does not.
+#
+#   /usr/libexec/yuneta/yuneta-webserver, root's, in the package. The unit
+#   runs it as root. Up to 7.34.47 the unit ran /yuneta/bin/yuneta-webserver,
+#   a file of yuneta, and nginx always ran its master as root: whoever wrote
+#   the configuration of nginx (a file of yuneta) was root, through
+#   load_module, an error_log at any path, or the error of `nginx -t` that
+#   prints a line of a file of root.
+#
+#   `run`:
+#
+#     1. The files that root left in logs/ (the pid file and the logs of a
+#        master that ran as root) are given to yuneta. Only regular files of
+#        the top of logs/, never through a link (chown -h, find -type f).
+#     2. `nginx -t -q` runs as yuneta, with the capability
+#        CAP_NET_BIND_SERVICE (ambient): the test binds the ports too. When
+#        it passes, nothing in the configuration needs root: nginx runs as
+#        yuneta, with only that capability, for the ports 80 and 443. The
+#        `user` directive is then ignored (nginx warns).
+#     3. When the test fails, nginx runs as root, as before, and the first
+#        error line goes to the journal. The usual reason is a vhost that
+#        reads its certificate from /etc/letsencrypt/live/ (root's, 0700):
+#        a vhost reads it from the store instead, /yuneta/store/certs/<name>.crt
+#        and /yuneta/store/certs/private/<name>.key (copy-certs.sh keeps
+#        them current). So a node moves to yuneta at the restart that
+#        follows its last vhost moved to the store.
+#
+#   The agent (webserver-status) says which user the master runs as, and
+#   refuses to write the configuration while it is root.
+#
+#   Usage (as root: the unit, or the agent with `sudo -n`):
+#
+#       yuneta-webserver run        exec nginx in the foreground ('daemon off')
+#       yuneta-webserver test       say which user nginx would run as, and why
+#       yuneta-webserver test-conf <path of a nginx.conf>
+#                                   `nginx -t` of that configuration as yuneta,
+#                                   with only the capability to bind the ports
+#                                   that the test binds. Its output and its
+#                                   exit code are those of nginx. The agent
+#                                   tests a candidate configuration with it
+#                                   (write-webserver-conf): yuneta can read
+#                                   nothing more than without it.
+#
+#           Copyright (c) 2026, ArtGins.
+#           All Rights Reserved.
+#
+set -eu
+
+NGINX_DIR="/yuneta/bin/nginx"
+BIN="${NGINX_DIR}/sbin/nginx"
+OWNER="yuneta"
+TAG="yuneta-webserver"
+
+#
+#   say: one line to the journal (stderr of the unit)
+#
+say() {
+    echo "${TAG}: $*" >&2
+}
+
+#
+#   as_owner_binding: run a command as yuneta, with a clean environment
+#   and only the capability to bind the ports below 1024
+#
+as_owner_binding() {
+    setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
+        --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+        --reset-env -- "$@"
+}
+
+#
+#   give_logs_to_owner: the regular files of root at the top of logs/
+#
+give_logs_to_owner() {
+    if [ -d "${NGINX_DIR}/logs" ] && [ ! -L "${NGINX_DIR}/logs" ]; then
+        find "${NGINX_DIR}/logs" -xdev -mindepth 1 -maxdepth 1 -type f -user root \
+            -exec chown -h "${OWNER}:${OWNER}" {} + 2>/dev/null || true
+    fi
+}
+
+#
+#   decide: MODE=yuneta, or MODE=root with REASON
+#
+decide() {
+    MODE="root"
+    REASON=""
+    if ! id "$OWNER" >/dev/null 2>&1; then
+        REASON="no user ${OWNER}"
+        return 0
+    fi
+    if ! command -v setpriv >/dev/null 2>&1; then
+        REASON="no setpriv"
+        return 0
+    fi
+    give_logs_to_owner
+    if out="$(as_owner_binding "$BIN" -t -q 2>&1)"; then
+        MODE="$OWNER"
+        return 0
+    fi
+    REASON="$(printf '%s\n' "$out" | grep -m1 -E '\[(emerg|alert|crit|error)\]' || true)"
+    if [ -z "$REASON" ]; then
+        REASON="$(printf '%s\n' "$out" | head -n 1)"
+    fi
+    if [ -z "$REASON" ]; then
+        REASON="nginx -t failed as ${OWNER}"
+    fi
+}
+
+if [ ! -x "$BIN" ]; then
+    say "nginx binary not found: $BIN"
+    exit 1
+fi
+
+case "${1:-}" in
+    run)
+        decide
+        if [ "$MODE" = "$OWNER" ]; then
+            say "nginx runs as ${OWNER}"
+            exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
+                --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+                --reset-env -- "$BIN" -g 'daemon off;'
+        fi
+        say "nginx runs as root: ${REASON}"
+        exec "$BIN" -g 'daemon off;'
+        ;;
+    test)
+        decide
+        if [ "$MODE" = "$OWNER" ]; then
+            echo "${OWNER}"
+        else
+            echo "root: ${REASON}"
+        fi
+        ;;
+    test-conf)
+        CONF="${2:-}"
+        case "$CONF" in
+            /*.conf)
+                ;;
+            *)
+                echo "${TAG}: test-conf: give the absolute path of a .conf" >&2
+                exit 2
+                ;;
+        esac
+        case "$CONF" in
+            *[!A-Za-z0-9._/-]*|*..*)
+                echo "${TAG}: test-conf: a path of [A-Za-z0-9._/-] only, with no '..'" >&2
+                exit 2
+                ;;
+        esac
+        exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
+            --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+            --reset-env -- "$BIN" -t -q -p "${NGINX_DIR}/" -c "$CONF"
+        ;;
+    *)
+        echo "Usage: $0 {run|test|test-conf <path>}" >&2
+        exit 2
+        ;;
+esac
+
+exit 0

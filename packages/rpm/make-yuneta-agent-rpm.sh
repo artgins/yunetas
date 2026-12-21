@@ -1234,6 +1234,11 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/ylabel" \
 # runs. Its header has the layout and the checks.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/install-package" \
     "${STAGE}/usr/libexec/yuneta/install-package"
+# What the unit of the web server runs (7.34.48+): it starts nginx as yuneta
+# when the configuration allows it, else as root. Root's, so root runs no
+# file of /yuneta to start it. Its header has the rule.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
+    "${STAGE}/usr/libexec/yuneta/yuneta-webserver"
 
 # --- The node's web server, as its own unit ---
 #
@@ -1251,7 +1256,7 @@ Wants=network-online.target
 
 [Service]
 Type=exec
-ExecStart=/yuneta/bin/yuneta-webserver run
+ExecStart=/usr/libexec/yuneta/yuneta-webserver run
 ExecReload=/bin/kill -s HUP $MAINPID
 
 #   SIGQUIT is the graceful shutdown of nginx: it finishes the requests in
@@ -1287,7 +1292,9 @@ cat > "${STAGE}/yuneta/bin/yuneta-webserver" <<'EOF'
 #######################################################################
 #   yuneta-webserver: run the node's web server in the foreground.
 #
-#   'run'  exec the server with 'daemon off', for yuneta-webserver.service
+#   'run'  exec the server with 'daemon off', as root. The unit runs
+#          /usr/libexec/yuneta/yuneta-webserver since 7.34.48: as yuneta
+#          when the configuration allows it.
 #   'quit' ask a server started the old way to finish and go
 #   'type' print which server this node runs: always nginx. Kept for the
 #          scripts that ask it, from the time of two servers.
@@ -1949,6 +1956,7 @@ cp -a %{_staging}/. %{buildroot}/
 %attr(0755,root,root) /usr/libexec/yuneta/yuneta-node-label
 %attr(0755,root,root) /usr/libexec/yuneta/yuneta-label-print
 %attr(0755,root,root) /usr/libexec/yuneta/install-package
+%attr(0755,root,root) /usr/libexec/yuneta/yuneta-webserver
 # The agent's own pair, made on the node (yuneta-agent-cert): owned, never
 # shipped, so that an upgrade from a package that shipped it does not erase
 # the pair %post has just made (rpm erases the old package's files AFTER it)

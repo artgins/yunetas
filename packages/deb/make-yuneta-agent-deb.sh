@@ -556,7 +556,7 @@ Wants=network-online.target
 
 [Service]
 Type=exec
-ExecStart=/yuneta/bin/yuneta-webserver run
+ExecStart=/usr/libexec/yuneta/yuneta-webserver run
 ExecReload=/bin/kill -s HUP $MAINPID
 
 #   SIGQUIT is the graceful shutdown of nginx: it finishes the requests in
@@ -632,6 +632,11 @@ install -m 0755 "${YUNETAS_BASE}/packages/templates/ylabel" \
 # runs. Its header has the layout and the checks.
 install -m 0755 "${YUNETAS_BASE}/packages/templates/install-package" \
     "${WORKDIR}/usr/libexec/yuneta/install-package"
+# What the unit of the web server runs (7.34.48+): it starts nginx as yuneta
+# when the configuration allows it, else as root. Root's, so root runs no
+# file of /yuneta to start it. Its header has the rule.
+install -m 0755 "${YUNETAS_BASE}/packages/templates/yuneta-webserver" \
+    "${WORKDIR}/usr/libexec/yuneta/yuneta-webserver"
 
 # --- The wrapper the unit calls ---
 #
@@ -645,7 +650,9 @@ cat > "${WORKDIR}/yuneta/bin/yuneta-webserver" <<'EOF'
 #######################################################################
 #   yuneta-webserver: run the node's web server in the foreground.
 #
-#   'run'  exec the server with 'daemon off', for yuneta-webserver.service
+#   'run'  exec the server with 'daemon off', as root. The unit runs
+#          /usr/libexec/yuneta/yuneta-webserver since 7.34.48: as yuneta
+#          when the configuration allows it.
 #   'quit' ask a server started the old way to finish and go
 #   'type' print which server this node runs: always nginx. Kept for the
 #          scripts that ask it, from the time of two servers.

@@ -56,6 +56,7 @@ license text.
 | `/usr/libexec/yuneta/yuneta-agent-cert` | file | file | Script, run as root. It makes the certificate of the agent. |
 | `/usr/libexec/yuneta/yuneta-node-label` | file | file | Script, run by hand. It prints the label of the box. |
 | `/usr/libexec/yuneta/yuneta-label-print` | file | file | Script, run by `yuneta-node-label --print`. It sends a label to a Brother QL label printer through `/dev/bus/usb`. |
+| `/usr/libexec/yuneta/yuneta-webserver` | file | file | Script, run as root by `yuneta-webserver.service` (7.34.48+). It tests the configuration of nginx as `yuneta`. When the test passes, it starts nginx as `yuneta` with the capability `CAP_NET_BIND_SERVICE`, and else as root. |
 | `/usr/libexec/yuneta/install-package` | file | file | Script, run as root by `install-package` and `install-stored-package` of `yuneta_agent22`, and by `yunetas install-stored-package`. It downloads a `yuneta-agent` package, or copies it from the store of packages of the node as `yuneta` (with `runuser`), checks it and installs it. |
 | `/usr/share/doc/yuneta-agent/copyright` | file | no | The license. The `.rpm` puts it in `/usr/share/licenses/yuneta-agent/LICENSE.txt`. |
 | `/usr/share/doc/yuneta-agent/THIRD-PARTY-NOTICES` | file | no | The licenses of the third-party code. The `.rpm` puts it in `/usr/share/licenses/yuneta-agent/`. |
@@ -205,7 +206,7 @@ today. The user `yuneta` owns `/yuneta` (the install scripts run
 
 | File | Run as root by | When |
 |---|---|---|
-| `/yuneta/bin/yuneta-webserver`, and the nginx under `/yuneta/bin/nginx/` | `yuneta-webserver.service` (it has no `User=`) | At each boot, and at each start of the unit. |
+| The nginx under `/yuneta/bin/nginx/` | `/usr/libexec/yuneta/yuneta-webserver run`, from `yuneta-webserver.service`, only while the configuration of nginx needs root (7.34.48+). A vhost that reads `/etc/letsencrypt/live/` needs it. Up to 7.34.47 the unit ran `/yuneta/bin/yuneta-webserver`, and nginx always ran as root. | At each boot, and at each start of the unit. |
 | `/yuneta/bin/nginx/sbin/nginx -s reload` | The certbot deploy hook | After each renewal of a certificate. |
 | `/yuneta/store/certs/copy-certs.sh` | The certbot deploy hook, and `sudo` from the agent's cert sync | After each renewal of a certificate, and every 15 minutes. |
 | `/yuneta/bin/yuneta-webserver type` | `/etc/init.d/yuneta_agent status` | Each time root asks for the status. |
@@ -263,13 +264,51 @@ The full fix is a task for a package without `sudo`, and it is designed:
 - `copy-certs` becomes a program of the package, owned by root, in
   `/usr/libexec/yuneta/`, like `install-package`. It reads `certs.list`
   as data.
-- `yuneta-webserver.service` runs the web server as `User=yuneta` with
-  `AmbientCapabilities=CAP_NET_BIND_SERVICE`, and the hook reloads it with
-  `systemctl reload yuneta-webserver`. The `ssl_certificate` lines of the
-  web server must then read `/yuneta/store/certs/`, not
-  `/etc/letsencrypt/live/`, which only root can read.
+- The web server runs as `yuneta` (7.34.48+, see below) on every node: each
+  `ssl_certificate` line of a vhost reads `/yuneta/store/certs/`, not
+  `/etc/letsencrypt/live/`, which only root can read. The hook then reloads
+  it with `systemctl reload yuneta-webserver`.
 - The SysV status, the install scripts and logrotate stop running or
   working as root in `/yuneta`.
+
+(files-outside-yuneta-webserver-user)=
+### The user of the web server (7.34.48+)
+
+`yuneta-webserver.service` runs `/usr/libexec/yuneta/yuneta-webserver run`,
+a program of root. The program decides the user of nginx at each start:
+
+1. It gives to `yuneta` the regular files of root at the top of
+   `/yuneta/bin/nginx/logs/` (the pid file and the logs of a master that
+   ran as root). It never follows a link.
+2. It runs `nginx -t -q` as `yuneta`. When the test passes, nothing in the
+   configuration needs root. Then nginx runs as `yuneta`, with only the
+   ambient capability `CAP_NET_BIND_SERVICE`, for the ports 80 and 443.
+   nginx ignores its `user` directive and warns about it.
+3. When the test fails, nginx runs as root, and the journal of the unit has
+   the first error line.
+
+To see the user and the reason:
+
+```bash
+sudo /usr/libexec/yuneta/yuneta-webserver test     # "yuneta", or "root: <reason>"
+journalctl -u yuneta-webserver -n 5 --no-pager
+ycommand -c 'webserver-status'                       # runs_as
+```
+
+The usual reason for root is a vhost that reads its certificate from
+`/etc/letsencrypt/live/`. To move a node to `yuneta`, change each such vhost
+to the copy of the store, and restart the web server:
+
+```nginx
+ssl_certificate     /yuneta/store/certs/app.example.com.crt;        # the fullchain
+ssl_certificate_key /yuneta/store/certs/private/app.example.com.key;
+```
+
+`copy-certs.sh` keeps the copies current (see
+[cert management](#cert_management)). The store has a copy of a certificate
+only when its name is in `/yuneta/store/certs/certs.list`, or when that file
+is not there. After a sync that changed a copy, the agent reloads the web
+server when nginx runs as `yuneta`.
 
 (files-outside-yuneta-runtime)=
 ## Files that the software uses at run time
