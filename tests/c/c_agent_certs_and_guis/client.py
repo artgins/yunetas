@@ -174,6 +174,7 @@ async def certificates(ws):
     make_cert(FAKE + "/site.pem", "site.example", 60)
     make_cert(STORE + "/own.example.crt", "own.example", 60)
     make_cert(STORE + "/other.example.crt", "other.example", 60)
+    make_cert(STORE + "/third.example.crt", "third.example", 60)
     write(FAKE + "/lineages", "site.example\twebroot\t%s\nlost.example\twebroot\t\n" %
         b64_of(FAKE + "/site.pem"))
     no_users()
@@ -199,6 +200,18 @@ async def certificates(ws):
     r = await ask(ws, "delete-cert name=own.example")
     check("node-certs fails: delete-cert deletes nothing: %s" % comment(r),
         r.get("result") == -1 and "a password is required" in comment(r) and store_has("own.example"))
+    check("and says that nobody uses it", "nobody uses own.example" in comment(r))
+    write(CONF + "/conf.d/own.conf",
+        "server {\n    listen 443 ssl;\n    server_name own.example;\n"
+        "    ssl_certificate %s/own.example.crt;\n"
+        "    ssl_certificate_key %s/private/own.example.key;\n}\n" % (STORE, STORE))
+    r = await ask(ws, "delete-cert name=own.example")
+    check("node-certs fails and nginx uses it: delete-cert names the user: %s" % comment(r),
+        r.get("result") == -1 and "webserver" in comment(r) and store_has("own.example"))
+    no_users()
+    r = await ask(ws, "delete-cert name=third.example force=1")
+    check("node-certs fails: force=1 deletes one that only the store has: %s" % comment(r),
+        r.get("result") == 0 and not store_has("third.example"))
     r = await ask(ws, "install-cert name=other.example crt64=bm90LWEtY2VydGlmaWNhdGU= "
         "key64=bm90LWEtcHJpdmF0ZS1rZXk= replace=1")
     check("install-cert of a text that is no certificate: %s" % comment(r), r.get("result") == -1)

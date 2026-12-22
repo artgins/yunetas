@@ -24,6 +24,8 @@ things that they need fails. The sandbox also has these parts:
    in `error`, and the comment counts it. Up to 7.34.57 it had 0 days left.
 2. `node-certs` fails: `list-certbot-certs` answers -1 with its text (up to
    7.34.57, `0 certificates of certbot`), and `delete-cert` deletes nothing.
+   Its answer names who uses the certificate, or says that nobody does. With
+   `force=1` it deletes one that only the store has.
 3. `node-certs` does not end: the answer comes in 2 seconds. Up to 7.34.57
    the agent waited the 25 seconds that the stand-in takes.
 4. nginx names `/etc/letsencrypt/live/<name>/` and the store has no copy:

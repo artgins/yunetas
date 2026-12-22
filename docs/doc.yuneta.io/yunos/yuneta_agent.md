@@ -1600,8 +1600,10 @@ What each command does:
   certificate `<name>` of certbot, with or without a copy in the store.
 - The agent cannot read a file of nginx, so its users are not known.
 - `node-certs` is on the node and fails, so the agent does not know if the
-  certificate is of certbot. With `force=1` the agent then deletes only the
-  files of the store.
+  certificate is of certbot. This is always so on a node where `yuneta` cannot
+  use `sudo`. The agent looks at the users of the certificate first, so this
+  answer also says that nobody uses it. With `force=1` the agent then deletes
+  only the files of the store.
 
 ```text
 delete-cert name=app.example.com
@@ -1609,6 +1611,9 @@ delete-cert name=app.example.com
 delete-cert name=app.example.com
 -1 "yuneta_agent^node: files of the web server not read, so who uses app.example.com is not known:
     ["/yuneta/bin/nginx/conf/conf.d/app.conf (line 3: the block 'server' is not closed)"]. force=1 to delete it anyway"
+delete-cert name=app.example.com
+-1 "yuneta_agent^node: nobody uses app.example.com, but is it of certbot? Not known, nothing deleted:
+    node-certs list failed: sudo: a password is required. force=1 to delete it from the store"
 ```
 
 Up to 7.34.57 the three cases did not stop it. `delete-cert` started the job

@@ -12848,25 +12848,22 @@ PRIVATE json_t *cmd_delete_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj s
      *  Is it a lineage of certbot
      */
     BOOL of_certbot = FALSE;
+    BOOL certbot_not_known = FALSE;
     char why[512] = "";
     json_t *jn_lineages = certbot_lineages(gobj, why, sizeof(why));
     if(jn_lineages) {
         of_certbot = json_object_get(jn_lineages, name)? TRUE : FALSE;
         JSON_DECREF(jn_lineages)
-    } else if(access(NODE_CERTS_PROGRAM, X_OK) == 0 && !force) {
-        JSON_DECREF(jn_unread)
-        JSON_DECREF(jn_used_by)
-        return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: is %s of certbot? Not known, nothing deleted: %s. force=1 to delete it from the store",
-                gobj_yuno_role_plus_name(), name, why),
-            0, 0, kw);
+    } else if(access(NODE_CERTS_PROGRAM, X_OK) == 0) {
+        certbot_not_known = TRUE;   // Error already logged
     }
 
     if(!found && !of_certbot) {
         JSON_DECREF(jn_unread)
         JSON_DECREF(jn_used_by)
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: no certificate %s in the store (info-certs)", gobj_yuno_role_plus_name(), name),
+            json_sprintf("%s: no certificate %s in the store (info-certs)%s%s", gobj_yuno_role_plus_name(), name,
+                certbot_not_known? ", and those of certbot are not known: " : "", certbot_not_known? why : ""),
             0, 0, kw);
     }
     if(json_array_size(jn_used_by) > 0 && !force) {
@@ -12892,6 +12889,17 @@ PRIVATE json_t *cmd_delete_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         return resp;
     }
     GBMEM_FREE(unread)
+
+    /*
+     *  Asked last: where yuneta cannot use sudo it is never known, and the
+     *  force=1 is then given knowing that nobody uses the certificate
+     */
+    if(certbot_not_known && !force) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: nobody uses %s, but is it of certbot? Not known, nothing deleted: %s. "
+                "force=1 to delete it from the store", gobj_yuno_role_plus_name(), name, why),
+            0, 0, kw);
+    }
 
     if(of_certbot) {
         /*
