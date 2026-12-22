@@ -5,11 +5,11 @@
 #   with one role each: client.py checks what each one can run. Then the
 #   agent is stopped in order, and its log must have no "BAD gbuf_decref()"
 #   and no "system memory not free", 14 ERRORs "No permission to execute
-#   command" (the refusals of the gate) and one "No permission to
+#   command" (the refusals of the gate) and 15 "No permission to
 #   command-yuno of the command" and one "... of a command that is not a
 #   plain name" (the refusals of command-yuno).
 #
-#   Usage: run_test.sh <yuneta_agent binary>
+#   Usage: run_test.sh <yuneta_agent binary> <logcenter binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
 #   Copyright (c) 2026, ArtGins.
@@ -21,11 +21,13 @@
 #
 HERE=$(dirname "$(readlink -f "$0")")
 AGENT="$1"
+YUNO="$2"
 skip() {
     echo "SKIPPED: $1"
     exit 77
 }
 [ -x "$AGENT" ] || skip "no agent binary at '$AGENT' (built by yunetas build)"
+[ -x "$YUNO" ] || skip "no logcenter binary at '$YUNO' (built by yunetas build)"
 python3 -c "import websockets" 2>/dev/null || skip "python3 without the websockets module"
 command -v ip >/dev/null || skip "no 'ip' command to bring up the loopback of the sandbox"
 unshare -rmn --pid --fork --mount-proc true 2>/dev/null || skip "unprivileged namespaces not allowed here"
@@ -37,6 +39,7 @@ unshare -rmn --pid --fork --mount-proc true 2>/dev/null || skip "unprivileged na
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cp "$AGENT" "$WORK/yuneta_agent"
+cp "$YUNO" "$WORK/logcenter"
 cp "$HERE/client.py" "$HERE/agent.json" "$WORK/"
 printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
 printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
@@ -52,7 +55,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     cd /yuneta/agent
     ./yuneta_agent --config-file=/yuneta/agent/yuneta_agent.json > '$WORK/agent.log' 2>&1 &
     APID=\$!
-    python3 -I '$WORK/client.py'
+    python3 -I '$WORK/client.py' '$WORK/logcenter'
     echo \"client exit code \$?\" > '$WORK/client.rc'
     kill -INT \$APID 2>/dev/null
     for i in \$(seq 1 150); do
@@ -96,8 +99,8 @@ if [ "$n" != "14" ]; then
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of the command" "$WORK/agent.log")
-if [ "$n" != "1" ]; then
-    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 1"
+if [ "$n" != "15" ]; then
+    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 15"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of a command that is not a plain name" "$WORK/agent.log")

@@ -1308,6 +1308,40 @@ the gate is on:
 }
 ```
 
+A role can also give or deny `command-yuno` by `service`. Write the name in
+lower case, and write `__yuno__` for the yuno itself. A yuno takes other
+names for the same service, so the agent compares one name: `AUTHZ` is
+`authz`, and `__root__` or the name of the yuno is `__yuno__`. When the
+command names no service (or `__default_service__`), the agent does not know
+which service gets it. Then a deny by service applies and a grant by service
+does not. The answer says to name the service. This role gives every inner
+command, except to the service `authz` and to the yuno itself:
+
+```json
+{
+    "id": "operator-yunos",
+    "service": "agent",
+    "permissions": [
+        {"permission": "command-yuno"},
+        {
+            "permission": "command-yuno",
+            "deny": true,
+            "parameters": {"service": ["authz", "__yuno__"]}
+        }
+    ]
+}
+```
+
+```bash
+ycommand -c "command-yuno id=db service=AUTHZ command=users"      # -403
+ycommand -c "command-yuno id=db command=users"                    # -403: name the service
+ycommand -c "command-yuno id=db service=db_app command=topics"    # runs
+```
+
+Up to 7.34.57 the agent compared the service as the command wrote it. So
+`service=AUTHZ`, `service=__root__` and a command with no service passed
+that deny.
+
 What else to know:
 
 - A user with no role in the agent cannot log in to the ports of the agent
@@ -1501,9 +1535,9 @@ What each command does:
 
 | Command | What it does | Role of a leaf |
 |---|---|---|
-| `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with `/var/lib/yuneta/acme-webroot` (below). After a real certificate, `node-certs` adds the name to `certs.list` when that file is there, and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
+| `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with `/var/lib/yuneta/acme-webroot` (below). After a real certificate, `node-certs` adds the name to `certs.list` when that file has a line (without it, every certificate is copied), and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
 | `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. The renewal starts at once (7.34.53+): `node-certs` gives `--no-random-sleep-on-renew`, so certbot does not first wait up to 8 minutes, as it does in its own timer. With a DNS plugin, a renewal takes about 3 minutes, because the plugin waits for the record to spread. | `agent-deploy` |
-| `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list`. For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
+| `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list` (that whole name only: `www.example.com` stays when `example.com` goes). For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
 | `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). A name that the store has needs `replace=1`. | `agent-deploy` |
 | `set-certbot-account` | The email of the account of certbot, in `/etc/yuneta/node-certs.conf`. | `agent-deploy` |
 | `set-certbot-credentials` | The credentials of the DNS plugin, in `/etc/yuneta/certbot/<plugin>.ini` (root, 0600). Each lineage that reads the credentials of that plugin from another file reads them from there afterwards, and `node-certs` keeps a copy of each changed conf (`<name>.conf.bak-<time>`). A copy of the same credentials in `/yuneta/store/certs/` goes. | `agent-deploy` |

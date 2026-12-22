@@ -8320,6 +8320,100 @@ PRIVATE json_t* cmd_trace_off_yuno(hgobj gobj, const char* cmd, json_t* kw, hgob
 }
 
 /***************************************************************************
+ *  The service of a command-yuno, by the one name that the scope of a role
+ *  compares. The yuno takes several names for one service
+ *  (gobj_find_service()): any case of it, `__root__` for `__yuno__`, and its
+ *  own yuno name (service_is_the_yuno()). Up to 7.34.57 the scope was
+ *  compared with the name as it was written, so a deny of `authz` did not
+ *  see `service=AUTHZ`.
+ *  Return NULL for the default service of the yuno (no service, or
+ *  `__default_service__`): the agent does not know its name.
+ ***************************************************************************/
+PRIVATE const char *scope_name_of_service(char *bf, size_t bfsize, const char *service)
+{
+    if(empty_string(service) || strcasecmp(service, "__default_service__")==0) {
+        return NULL;
+    }
+    if(strcasecmp(service, "__root__")==0) {
+        service = "__yuno__";
+    }
+    snprintf(bf, bfsize, "%s", service);    // cut as gobj_find_service() cuts it
+    strntolower(bf, bfsize);
+    return bf;
+}
+
+/***************************************************************************
+ *  Can the user send `inner_command` to `service` (NULL: not known, the
+ *  scopes by service fail closed: a deny applies, a grant does not)?
+ ***************************************************************************/
+PRIVATE BOOL user_can_command_yuno(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    const char *inner_command,
+    hgobj src
+)
+{
+    json_t *kw_authz = json_pack("{s:s, s:s}",
+        "__username__", username,
+        "command", inner_command
+    );
+    if(service) {
+        json_object_set_new(kw_authz, "service", json_string(service));
+    }
+    return gobj_user_has_authz(gobj, "command-yuno", kw_authz, src);
+}
+
+/***************************************************************************
+ *  Is `service` the yuno name of one of these yunos? A yuno is also a
+ *  service of its own by its name.
+ ***************************************************************************/
+PRIVATE BOOL service_is_the_yuno(hgobj gobj, json_t *iter, const char *service)
+{
+    int idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        if(strcasecmp(kw_get_str(gobj, yuno, "yuno_name", "", 0), service)==0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The user cannot send that command to that service (logged)
+ ***************************************************************************/
+PRIVATE json_t *no_permission_to_command_yuno(
+    hgobj gobj,
+    const char *username,
+    const char *service,
+    const char *inner_command,
+    json_t *kw  // owned
+)
+{
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_AUTH,
+        "msg",          "%s", "No permission to command-yuno of the command",
+        "command",      "%s", inner_command,
+        "service",      "%s", service,
+        "username",     "%s", username,
+        NULL
+    );
+    return msg_iev_build_response(gobj,
+        -403,
+        json_sprintf("%s: No permission to 'command-yuno' of the command '%s'%s",
+            gobj_yuno_role_plus_name(),
+            inner_command,
+            (empty_string(service) || strcasecmp(service, "__default_service__")==0)?
+                " (no service given: a role can grant or deny by service, name it with service=)" : ""
+        ),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -8349,13 +8443,14 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
      *  while the gate is on, so a node with the gate off is as before.
      */
     const char *username = kw_get_str(gobj, kw, "__username__", "", 0);
-    if(gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username)) {
+    char inner_command[NAME_MAX] = "";
+    BOOL gate = gobj_read_bool_attr(gobj_yuno(), "enable_command_authz") && !empty_string(username);
+    if(gate) {
         /*
          *  The name the role lists must be the name the yuno's parser runs:
          *  only a plain name is taken (a quote, a capital or a blank before
          *  it would be read otherwise by the parser), the rest is refused
          */
-        char inner_command[NAME_MAX];
         const char *line = json_string_value(jn_command);
         size_t len = strspn(line, "abcdefghijklmnopqrstuvwxyz0123456789-");
         if(len == 0 || len >= sizeof(inner_command) || (line[len] != 0 && line[len] != ' ')) {
@@ -8378,31 +8473,17 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             );
         }
         snprintf(inner_command, sizeof(inner_command), "%.*s", (int)len, line);
-        const char *permission = "command-yuno";
-        json_t *kw_authz = json_pack("{s:s, s:s, s:s}",
-            "__username__", username,
-            "service", kw_get_str(gobj, kw, "service", "", 0),
-            "command", inner_command
-        );
-        if(!gobj_user_has_authz(gobj, permission, kw_authz, src)) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_AUTH,
-                "msg",          "%s", "No permission to command-yuno of the command",
-                "command",      "%s", inner_command,
-                "username",     "%s", username,
-                NULL
-            );
+        const char *service = kw_get_str(gobj, kw, "service", "", 0);
+        char scope_name[NAME_MAX+1];
+        const char *scope = scope_name_of_service(scope_name, sizeof(scope_name), service);
+        BOOL allowed = user_can_command_yuno(gobj, username, scope, inner_command, src);
+        if(allowed && scope && strcmp(scope, service)!=0) {
+            // a role can have the name as it was written: its deny counts too
+            allowed = user_can_command_yuno(gobj, username, service, inner_command, src);
+        }
+        if(!allowed) {
             JSON_DECREF(jn_command);
-            return msg_iev_build_response(gobj,
-                -403,
-                json_sprintf("%s: No permission to '%s' of the command '%s'",
-                    gobj_yuno_role_plus_name(), permission, inner_command
-                ),
-                0,
-                0,
-                kw  // owned
-            );
+            return no_permission_to_command_yuno(gobj, username, service, inner_command, kw);
         }
     }
 
@@ -8429,6 +8510,16 @@ PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj 
             0,
             kw  // owned
         );
+    }
+
+    if(gate) {
+        const char *service = kw_get_str(gobj, kw, "service", "", 0);
+        if(!empty_string(service) && service_is_the_yuno(gobj, iter, service) &&
+                !user_can_command_yuno(gobj, username, "__yuno__", inner_command, src)) {
+            JSON_DECREF(iter)
+            JSON_DECREF(jn_command);
+            return no_permission_to_command_yuno(gobj, username, service, inner_command, kw);
+        }
     }
 
     /*------------------------------------------------*

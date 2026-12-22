@@ -5,7 +5,7 @@ of `c_agent_sandbox` (namespaces of its own: a tmpfs on `/yuneta`, a
 `/etc/passwd` where uid 0 is `yuneta`, a loopback nobody else sees), with
 the gate of the commands on: a closed leaf of a deploy center (7.34.40+). Its
 `agent.json` turns the gate on (`"yuno": {"enable_command_authz": true}`) and
-seeds four users in `Authz.initial_load`, with a capital `A`, so that its
+seeds seven users in `Authz.initial_load`, with a capital `A`, so that its
 lists are added to the roles that the agent seeds:
 
 | User | Roles |
@@ -14,6 +14,8 @@ lists are added to the roles that the agent seeds:
 | `deployer` | `agent-deploy` |
 | `promoter` | `test-promote`, with its child role `test-promote-store` |
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
+| `guarded` | `agent-operate`, and `test-not-those-services` (`command-yuno`, with a deny by `service`: `__yuno__`, `logcenter`, `Emailer`) |
+| `scoped` | `agent-operate`, and `test-one-service` (`command-yuno` by `service`: `logcenter`) |
 | `nobody` | none |
 
 `client.py` speaks to the agent's `1991`, as `yuneta` (a peer of the
@@ -42,15 +44,23 @@ loopback, root) and as each user with a password.
    inner command named in the answer, for `command-yuno` of
    `GET-global-trace` (not a plain name), and for `install-binary`.
 5. `nobody` cannot open a session: *"User has not authz in service"*.
+6. A `logcenter^x` runs in the sandbox. `guarded` sends `command-yuno` to a
+   service that is not denied, and the yuno answers. It gets -403 for each
+   name of a denied service: `logcenter`, `LogCenter`, `__yuno__`,
+   `__YUNO__`, `__root__`, `__Root__`, the name of the yuno (`x`, `X`),
+   `__default_service__`, no service (the default service of the yuno is
+   `logcenter`), and `Emailer`, as the role writes it. Up to 7.34.57 eight
+   of them passed. `scoped` reaches `logcenter`, and gets -403 for
+   `__yuno__`, `x` and no service.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
 *"BAD gbuf_decref()"*, no *"system memory not free"*, 14 ERRORs *"No
-permission to execute command"* (the refusals of the gate), one *"No
+permission to execute command"* (the refusals of the gate), 15 *"No
 permission to command-yuno of the command"* and one *"... of a command that
 is not a plain name"*.
 
-Skipped (77) without the agent binary, `ip`, python `websockets` or
-unprivileged namespaces.
+Skipped (77) without the agent binary, the `logcenter` binary, `ip`, python
+`websockets` or unprivileged namespaces.
 
 ## Run
 

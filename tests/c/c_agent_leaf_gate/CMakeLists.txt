@@ -30,5 +30,6 @@ add_test(
     NAME ${PROJECT_NAME}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh
         ${YUNETAS_BASE}/yunos/c/yuno_agent/build/yuneta_agent
+        ${YUNETAS_BASE}/outputs/yunos/logcenter
 )
 set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77)

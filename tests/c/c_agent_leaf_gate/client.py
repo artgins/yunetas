@@ -8,6 +8,7 @@
 #   All Rights Reserved.
 #
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ import time
 import websockets
 
 URL = "ws://127.0.0.1:1991"
+YUNO_BINARY = sys.argv[1]
 NO_PERMISSION = -403
 
 failures = []
@@ -52,7 +54,7 @@ def card(username, password):
     return json.dumps({"event": "EV_IDENTITY_CARD", "kw": kw})
 
 
-def command(line, service):
+def command(line, service, kw_cmd):
     kw = {
         "__command__": line,
         "__md_iev__": {
@@ -61,6 +63,7 @@ def command(line, service):
             "command_stack": [{"command": line, "kw": {}}],
         },
     }
+    kw.update(kw_cmd)
     if service != "agent":
         kw["service"] = service     # as ycommand -S <service>
     return json.dumps({"event": "EV_MT_COMMAND", "kw": kw})
@@ -80,8 +83,8 @@ async def answers(ws, secs, until):
     return got
 
 
-async def ask(ws, line, dst_service="agent"):
-    await ws.send(command(line, dst_service))
+async def ask(ws, line, dst_service="agent", **kw_cmd):
+    await ws.send(command(line, dst_service, kw_cmd))
     got = await answers(ws, 10, lambda g: g[-1].get("event") == "EV_MT_COMMAND_ANSWER")
     return got[-1]["kw"] if got and got[-1].get("event") == "EV_MT_COMMAND_ANSWER" else {}
 
@@ -112,6 +115,30 @@ def runs(r):
     return bool(r) and r.get("result") != NO_PERMISSION
 
 
+async def run_a_yuno(root):
+    """logcenter^x of a realm of the sandbox, connected to the agent"""
+    with open(YUNO_BINARY, "rb") as f:
+        content64 = base64.b64encode(f.read()).decode()
+    config64 = base64.b64encode(json.dumps(
+        {"__version__": "1", "__description__": "sandbox"}).encode()).decode()
+    for cmd, kw in (
+        ("create-realm", {"id": "w.prod.test", "realm_owner": "t", "realm_role": "prod",
+            "realm_name": "w", "realm_env": "test", "bind_ip": "127.0.0.1"}),
+        ("install-binary", {"id": "logcenter", "content64": content64}),
+        ("create-config", {"id": "logcenter.x", "content64": config64}),
+        ("create-yuno", {"realm_id": "w.prod.test", "yuno_role": "logcenter", "yuno_name": "x"}),
+        ("run-yuno", {"yuno_role": "logcenter"}),
+    ):
+        r = await ask(root, cmd, **kw)
+        check("root: %s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    for i in range(300):    # up to 30 s
+        r = await ask(root, "command-yuno yuno_role=logcenter service=__yuno__ command=get-global-trace")
+        if r.get("result") == 0:
+            return True
+        await asyncio.sleep(0.1)
+    return False
+
+
 async def main():
     #   1. yuneta, a peer of the loopback, is root: it runs everything
     root, ack = await session()
@@ -121,13 +148,13 @@ async def main():
     r = await ask(root, "install-binary id=x content64=aGk=")
     check("root: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
-    for user in ("reader", "deployer", "operator", "promoter", "nobody"):
+    for user in ("reader", "deployer", "operator", "promoter", "guarded", "scoped", "nobody"):
         r = await ask(root, "command-agent service=authz command=set-user-pwd"
             " username=%s password=%s-secret" % (user, user))
         check("root: set-user-pwd of %s: %s" % (user, r.get("comment")), r.get("result") == 0)
 
     sessions = {}
-    for user in ("reader", "deployer", "operator", "promoter"):
+    for user in ("reader", "deployer", "operator", "promoter", "guarded", "scoped"):
         ws, ack = await session(user, user + "-secret")
         check("a session of %s with its password" % user, ack.get("result") == 0)
         sessions[user] = ws
@@ -209,6 +236,27 @@ async def main():
         refused(r) and "plain name" in (r.get("comment") or ""))
     r = await ask(ws, "install-binary id=x content64=aGk=")
     check("operator: install-binary refused: %s" % r.get("comment"), refused(r))
+
+    #   5. guarded (command-yuno, with a deny by service) and scoped (a
+    #      grant by service), with a yuno that runs: a service has several
+    #      names in the yuno, the role names one
+    check("a yuno runs and answers root", await run_a_yuno(root))
+    ws = sessions["guarded"]
+    to_yuno = "command-yuno yuno_role=logcenter command=help"
+    r = await ask(ws, to_yuno + " service=other")
+    check("guarded: a service that is not denied: the yuno answers: %s" % r.get("comment"),
+        runs(r) and "Service not found" in (r.get("comment") or ""))
+    for name in ("service=logcenter", "service=LogCenter", "service=__yuno__", "service=__YUNO__",
+                 "service=__root__", "service=__Root__", "service=x", "service=X",
+                 "service=__default_service__", "", "service=Emailer"):
+        r = await ask(ws, (to_yuno + " " + name).rstrip())
+        check("guarded: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
+    ws = sessions["scoped"]
+    r = await ask(ws, to_yuno + " service=logcenter")
+    check("scoped: its service runs", r.get("result") == 0)
+    for name in ("service=__yuno__", "service=x", ""):
+        r = await ask(ws, (to_yuno + " " + name).rstrip())
+        check("scoped: %s refused: %s" % (name or "no service", r.get("comment")), refused(r))
 
     for ws in list(sessions.values()) + [root]:
         await ws.close()

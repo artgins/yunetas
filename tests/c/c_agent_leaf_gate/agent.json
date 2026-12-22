@@ -15,6 +15,32 @@
                     }
                 },
                 {
+                    "id": "test-not-those-services",
+                    "disabled": false,
+                    "description": "command-yuno, but not to the yuno itself nor to its service logcenter",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permissions": [
+                        {"permission": "command-yuno"},
+                        {
+                            "permission": "command-yuno",
+                            "deny": true,
+                            "parameters": {"service": ["__yuno__", "logcenter", "Emailer"]}
+                        }
+                    ]
+                },
+                {
+                    "id": "test-one-service",
+                    "disabled": false,
+                    "description": "command-yuno to the service logcenter only",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permission": "command-yuno",
+                    "parameters": {"service": "logcenter"}
+                },
+                {
                     "id": "test-promote",
                     "disabled": false,
                     "description": "the three commands of a promotion",
@@ -44,6 +70,8 @@
                 {"id": "reader", "roles": ["roles^agent-read^users"]},
                 {"id": "deployer", "roles": ["roles^agent-deploy^users"]},
                 {"id": "operator", "roles": ["roles^agent-operate^users", "roles^test-command-yuno^users"]},
+                {"id": "guarded", "roles": ["roles^agent-operate^users", "roles^test-not-those-services^users"]},
+                {"id": "scoped", "roles": ["roles^agent-operate^users", "roles^test-one-service^users"]},
                 {"id": "promoter", "roles": ["roles^test-promote^users"]},
                 {"id": "nobody", "roles": []}
             ]
