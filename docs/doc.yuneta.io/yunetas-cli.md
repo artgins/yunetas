@@ -328,6 +328,11 @@ is not ok is printed with its verdict, and the exit code is 1:
 yunetas upgrade-yunos -y --check-after 30
 ```
 
+The exit code is 1 too when the CLI cannot make the check: `ycommand` got no
+answer, or the agent refused the command. The CLI says so. Up to CLI 1.7.7 the
+exit code was 0 there. An agent older than SDK 7.34.40 has no `check-yunos`.
+The CLI says so, and the exit code is 0.
+
 ### Resuming a half-applied upgrade
 
 The deploy is **idempotent**: re-running `sync` then `upgrade-yunos` after a run
@@ -602,6 +607,11 @@ main agent, and then `agent22`. The command prints the unit. Follow it with
 `sudo journalctl -u <unit> -f`. The result is in
 `/var/lib/yuneta/install-package/result`.
 
+With a path, the command shows the version and the sha256 of the file and
+asks first. It puts the file in the store only after a "yes". A "no" leaves
+the store as it was. Up to CLI 1.7.7 the file was already in the store, and
+the old packages were gone.
+
 When a package comes in, the store keeps it and the package of the version
 installed, and removes the others. On a node that builds from source the
 command refuses, as the preinst of the package does, unless the node has
@@ -660,6 +670,21 @@ every local user can read them with `ps` (since CLI 0.22.0). The deploy tools
 read them from the environment and log in once. The `ycommand` calls of the
 CLI itself, for example in `upgrade-yunos`, also log in once and send only the
 token.
+
+A token lives some minutes (5 by default in Keycloak), and a command can take
+longer, for example `publish-gui` on a slow line. After CLI 1.7.7 the CLI and
+the tools log in again before a call when the token has less than 30 seconds
+left. If that login fails, they say so and go on with the token that they
+have. They do not renew a `$YUNETA_OAUTH_JWT`, because only its owner can.
+
+The issuer must be an `https://` url, because the password goes to it. The CLI
+refuses an `http://` url, also when the discovery document or a redirect gives
+it. It takes `http://` only for an IdP on this machine:
+
+```bash
+yunetas register-node lab --url wss://lab:1993 \
+    --issuer http://localhost:8080/realms/test --client-id lab --user-id me
+```
 
 ### A node reached over SSH
 
@@ -733,9 +758,10 @@ yunetas 1.2.1 is on PyPI (installed 1.2.0): pipx upgrade yunetas
 
 It compares the installed version with the CLI of the SDK checkout
 (`utils/python/tui_yunetas`) and with the last release on PyPI. It asks PyPI at
-most once a day, with a timeout of 3 s, and keeps the answer in
-`~/.yuneta/cli-version-check.json`. When PyPI does not answer, the notice says
-nothing. The CLI never upgrades itself. Set `YUNETAS_NO_VERSION_CHECK=1` to
+most once a day, with a timeout of 3 s for the whole question (the DNS too), and
+keeps the answer in `~/.yuneta/cli-version-check.json`. When it cannot write
+that file, it does not ask at the end of a command. When PyPI does not answer,
+the notice says nothing. The CLI never upgrades itself. Set `YUNETAS_NO_VERSION_CHECK=1` to
 turn the notice off. `yunetas version` prints only the version on stdout. Then
 it asks PyPI and says on stderr what each place has, or why PyPI did not
 answer.

@@ -345,7 +345,8 @@ Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
 or `restarted` (its watcher launched it again: it crashed). See
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
-check, and exits with 1 when a yuno is not ok.
+check, and exits with 1 when a yuno is not ok. After CLI 1.7.7 it exits with 1
+also when it cannot make the check.
 
 The preview has one line for each yuno that has a newer binary or
 configuration. A line is the `create-yuno` command that registers the yuno at
@@ -761,8 +762,9 @@ Details, including why snap-tagged binaries refuse deletion, in
 
 Everything above targets the **local** agent over `ws://127.0.0.1:1991`. To
 drive a remote agent (TLS port, OAuth2-gated), register it as a node once and
-give the password in the environment. The tools log in **once** and use the
-token again on every `ycommand` call:
+give the password in the environment. The tools log in once and use the token
+again on every `ycommand` call. They log in again when the token is near its
+end (after CLI 1.7.7):
 
 ```bash
 yunetas register-node prod --url wss://<node>:1993 \

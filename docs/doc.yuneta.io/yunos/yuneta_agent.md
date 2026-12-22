@@ -1591,7 +1591,9 @@ yunetas delete-gui --fqdn old.example.com --node prod
 ```
 
 `publish-gui` refuses a symbolic link or a special file in `dist/`, and a
-bundle over 512 MiB, before it sends anything. It leaves out what
+bundle over 512 MiB, before it sends anything. After CLI 1.7.7 it also refuses
+a hidden name (`.env`, `.git/`), but not the `.well-known/` at the top:
+`--hidden` publishes the hidden names too. It leaves out what
 `--exclude` matches (CLI 1.7.5), makes the tar.gz and its sha256, asks for
 confirmation (`-y` asks nothing, `-n` sends nothing), and sends the bundle
 in parts of 8 MiB (`--part-size`). The same commands with `ycommand`:
