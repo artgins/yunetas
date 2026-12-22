@@ -277,7 +277,9 @@ attributes change that, and both are off by default:
   of that user from that address waits 1 second (`login_failure_wait`), the
   one after it 2 seconds, up to 60 (`login_failure_max_wait`). A login in a
   wait gets `429 auth_rate_limited` with a `Retry-After`. The BFF does not
-  send it to the IdP. A login that the IdP accepts clears the count.
+  send it to the IdP. A login that the IdP accepts clears the count. A login
+  that gets a `502 auth_service_unavailable`, a `503` or a `504` does not
+  count, because the IdP did not judge the password.
 - With `idp_forward_client_address`, each request to the IdP carries
   `X-Forwarded-For` with the address of the browser. Keycloak reads it only
   with `--proxy-headers xforwarded`. Set its `--proxy-trusted-addresses` to

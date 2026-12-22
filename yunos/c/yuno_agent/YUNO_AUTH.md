@@ -501,8 +501,13 @@ How it counts:
 
 - A login is counted when the BFF takes it, not when the IdP answers, so the
   logins in flight on other channels count too. A login that the IdP accepts
-  forgets its pair. A login that got no answer (the IdP down, a timeout, the
-  browser gone) stays counted until the next accepted one.
+  forgets its pair. A login that the IdP did not judge comes off the count,
+  and the wait that it started ends: the queue of the channel is full
+  (`503`), the IdP is down, closes the connection or answers `5xx`
+  (`502 auth_service_unavailable`), or it does not answer in time (`504`).
+  Up to 7.34.57 those logins stayed counted, and after an outage of the IdP
+  the right password got `429`. A login whose browser is gone stays counted
+  until the next accepted one.
 - By user AND address, so the logins of an attacker do not keep out the user
   who logs in from another address. The username is compared in lower case
   (an IdP takes `Alice` and `alice` for one user). An ipv6 is its /64.
@@ -826,7 +831,7 @@ the kw is left out, as if the role did not have it. An entry of `permissions`
 can carry its own `parameters`, which replace the role's for that entry. A
 role with no `parameters` grants as before. The examples below are of a
 service `scenarios` that keeps scenarios by id (`tests/c/authz_scoped_permissions`
-plays one; the control center was one up to 7.34.37).
+plays one. The control center was one up to 7.34.37).
 
 ```json
 {

@@ -33,7 +33,14 @@
  *            - a username of 400 bytes in characters of 2 goes to the IdP
  *              (its key in the table is cut at a whole character);
  *            - 1.3 s later the wait of alice is over: one login goes to
- *              the IdP, and the next is 429 with Retry-After 2.
+ *              the IdP, and the next is 429 with Retry-After 2;
+ *            - the logins the IdP did not judge do not count: heidi gets
+ *              four 503 of the IdP and three wrong ones after them go to
+ *              the IdP, the next is 429. ivan gets two wrong ones, a third
+ *              whose connection the IdP drops with no answer (it started
+ *              the wait, which ends with it), and one more wrong one goes
+ *              to the IdP. Up to 7.34.57 the fourth of heidi and the
+ *              fourth of ivan were 429.
  *          At the end, the `logins_braked` of each BFF.
  *
  *          Its waits are wall clock: RUN_SERIAL.
@@ -63,11 +70,14 @@ typedef struct {
     int         wait_before_ms; /* wait before posting it */
 } step_t;
 
+#define IDP_DROPS       1           /* idp_status: the IdP drops the connection, with no answer */
 #define LONG_USERNAME   "@long"     /* priv->long_username: 200 times U+00F1, 400 bytes */
 #define LONG_USERNAME_CHARS 200
 
 #define BRAKED  429, "auth_rate_limited", NULL
 #define WRONG   401, 401, "invalid_credentials"
+#define DOWN    503, 502, "auth_service_unavailable"
+#define DROPS   IDP_DROPS, 502, "auth_service_unavailable"
 
 PRIVATE const step_t steps[] = {
     {0, "alice", "198.51.100.7",    WRONG, "198.51.100.7", NULL, 0},
@@ -95,9 +105,22 @@ PRIVATE const step_t steps[] = {
     {0, LONG_USERNAME, "198.51.100.9", WRONG, "198.51.100.9", NULL, 0},
     {0, "alice", "198.51.100.7",    WRONG, "198.51.100.7", NULL, 1300},
     {0, "alice", "198.51.100.7",    200, BRAKED, "2", 0},
+    {0, "heidi", "198.51.100.10",   DOWN,  "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   DOWN,  "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   DOWN,  "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   DOWN,  "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   WRONG, "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   WRONG, "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   WRONG, "198.51.100.10", NULL, 0},
+    {0, "heidi", "198.51.100.10",   200, BRAKED, "1", 0},
+    {0, "ivan",  "198.51.100.11",   WRONG, "198.51.100.11", NULL, 0},
+    {0, "ivan",  "198.51.100.11",   WRONG, "198.51.100.11", NULL, 0},
+    {0, "ivan",  "198.51.100.11",   DROPS, "198.51.100.11", NULL, 0},
+    {0, "ivan",  "198.51.100.11",   WRONG, "198.51.100.11", NULL, 0},
+    {0, "ivan",  "198.51.100.11",   200, BRAKED, "1", 0},
 };
 #define N_STEPS ((int)(sizeof(steps)/sizeof(steps[0])))
-#define BRAKED_BY_A 4   /* the steps bff-1 refuses */
+#define BRAKED_BY_A 6   /* the steps bff-1 refuses */
 #define BRAKED_BY_B 1   /* the steps bffb-1 refuses */
 
 /***************************************************************************
@@ -257,7 +280,8 @@ PRIVATE json_int_t idps(hgobj gobj, int idp_status, char *forwarded_for, size_t 
                 gobj_read_str_attr(mock, "last_forwarded_for"));
         }
         if(idp_status > 0) {
-            gobj_write_integer_attr(mock, "return_status", idp_status);
+            gobj_write_integer_attr(mock, "return_status", idp_status == IDP_DROPS? 401 : idp_status);
+            gobj_write_bool_attr(mock, "drop_token_request", idp_status == IDP_DROPS);
             gobj_write_str_attr(mock, "last_forwarded_for", "");
         }
     }

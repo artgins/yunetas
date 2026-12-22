@@ -367,15 +367,26 @@ static int register_yuno_and_more(void)
     // gobj_set_global_trace("timer", TRUE);
     // gobj_set_global_trace("liburing_timer", TRUE);
 
-    set_auto_kill_time(15);
+    set_auto_kill_time(25);
 
     /*
      *  Captured: errors only (see main()). The refusals of the brake and
-     *  the header a proxy did not write are WARNINGs.
+     *  the header a proxy did not write are WARNINGs. The four 503 of the
+     *  IdP to heidi, and the connection it drops to ivan.
      */
     set_expected_results(
         APP_NAME,
-        json_array(),
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", "👤BFF IdP rejected the request",
+            "msg", "👤BFF server error",
+            "msg", "👤BFF IdP rejected the request",
+            "msg", "👤BFF server error",
+            "msg", "👤BFF IdP rejected the request",
+            "msg", "👤BFF server error",
+            "msg", "👤BFF IdP rejected the request",
+            "msg", "👤BFF server error",
+            "msg", "👤BFF server error"
+        ),
         NULL,
         NULL,
         TRUE

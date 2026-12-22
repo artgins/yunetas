@@ -797,7 +797,9 @@ client. By default the BFF sends every login it gets. Two opt-in answers:
   with `Retry-After: <seconds of the wait>` and the IdP is not asked. The
   table is one for all the channels, in memory. The count is by user (in
   lower case) AND address (an ipv6 by its /64). A login is counted when it
-  is taken, so the ones in flight count.
+  is taken, so the ones in flight count. A login that the IdP did not judge
+  (`502 auth_service_unavailable`, `503` or `504`) comes off the count. Up to 7.34.57 it
+  stayed counted.
 - `idp_forward_client_address`: each request to the IdP carries
   `X-Forwarded-For: 198.51.100.7`, the one address the BFF found. Keycloak
   reads it with `--proxy-headers xforwarded`. Set its

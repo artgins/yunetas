@@ -171,7 +171,9 @@
  *                                  a Retry-After, and the IdP is not asked
  *                                  (the right password too). A login the
  *                                  IdP accepts forgets its pair, and so
- *                                  does time. The table is one for all the
+ *                                  does time. A login the IdP did not
+ *                                  judge (queue full, IdP down, a 5xx, a
+ *                                  timeout) is taken off the count. The table is one for all the
  *                                  channels of the process, in memory, of
  *                                  max_login_failure_records pairs.
  *      idp_forward_client_address  the requests to the IdP carry
@@ -522,10 +524,11 @@ PRIVATE void login_failures_key(char *key, size_t key_size,
 PRIVATE json_int_t login_waits(hgobj gobj, hgobj browser, const char *key,
     const char *username, const char *address
 );
-PRIVATE void login_taken(hgobj gobj, hgobj browser, const char *key,
+PRIVATE json_int_t login_taken(hgobj gobj, hgobj browser, const char *key,
     const char *username, const char *address
 );
 PRIVATE void login_passed(const char *key);
+PRIVATE void login_not_judged(hgobj gobj, json_t *request);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -2946,14 +2949,15 @@ PRIVATE json_int_t login_waits(hgobj gobj, hgobj browser, const char *key,
  *  login first: the pairs with no login for BFF_LOGIN_FAILURES_FORGET_WAITS
  *  times the longest wait go from its head, and so does the oldest one
  *  when the table is full, which is said at most once per
- *  BFF_LOGIN_BRAKE_LOG_MS.
+ *  BFF_LOGIN_BRAKE_LOG_MS. Return the end of the wait this login starts (a
+ *  msectimer), 0 with none: login_not_judged() needs it.
  ***************************************************************************/
-PRIVATE void login_taken(hgobj gobj, hgobj browser, const char *key,
+PRIVATE json_int_t login_taken(hgobj gobj, hgobj browser, const char *key,
     const char *username, const char *address)
 {
     json_int_t max_failures = gobj_read_integer_attr(gobj, "max_login_failures");
     if(max_failures <= 0) {
-        return;
+        return 0;
     }
     json_int_t first_wait = gobj_read_integer_attr(gobj, "login_failure_wait");
     json_int_t max_wait = gobj_read_integer_attr(gobj, "login_failure_max_wait");
@@ -3039,19 +3043,21 @@ PRIVATE void login_taken(hgobj gobj, hgobj browser, const char *key,
         not_checked = 0;
     }
 
+    json_int_t t_wait = wait > 0? (json_int_t)start_msectimer((uint64_t)wait) : 0;
     json_object_set_new(
         login_failures,
         key,
         json_pack("{s:I, s:I, s:I, s:I, s:I}",
             "failures", failures,
             "wait", wait,
-            "t_wait", (json_int_t)(wait > 0? start_msectimer((uint64_t)wait) : 0),
+            "t_wait", t_wait,
             "t_forget", (json_int_t)start_msectimer(
                 (uint64_t)max_wait * BFF_LOGIN_FAILURES_FORGET_WAITS
             ),
             "not_checked", not_checked
         )
     );
+    return t_wait;
 }
 
 /***************************************************************************
@@ -3063,6 +3069,37 @@ PRIVATE void login_passed(const char *key)
     if(!empty_string(key)) {
         json_object_del(login_failures, key);
     }
+}
+
+/***************************************************************************
+ *  A request answered with no judgement of the IdP on its password (the
+ *  queue full, the IdP down, a 5xx, no answer in time): if it is a login,
+ *  login_taken() of it is undone, once. The wait it started ends too; one
+ *  started by a later login of the pair goes on while the count is at
+ *  max_login_failures. The browser learns nothing of the password from
+ *  such an answer, so it is no free guess.
+ ***************************************************************************/
+PRIVATE void login_not_judged(hgobj gobj, json_t *request)
+{
+    const char *key = json_string_value(json_object_get(request, "_brake_key"));
+    json_t *record = empty_string(key)? NULL : json_object_get(login_failures, key);
+    if(!record) {
+        return;     // not a login, no brake, or its pair already forgotten
+    }
+
+    json_int_t failures = json_integer_value(json_object_get(record, "failures")) - 1;
+    json_int_t t_wait = json_integer_value(json_object_get(record, "t_wait"));
+    if(failures <= 0) {
+        json_object_del(login_failures, key);
+    } else {
+        json_object_set_new(record, "failures", json_integer(failures));
+        if(failures < gobj_read_integer_attr(gobj, "max_login_failures") ||
+                t_wait == json_integer_value(json_object_get(request, "_brake_t_wait"))) {
+            json_object_set_new(record, "wait", json_integer(0));
+            json_object_set_new(record, "t_wait", json_integer(0));
+        }
+    }
+    json_object_del(request, "_brake_key");     // `key` dies here
 }
 
 /***************************************************************************
@@ -3300,6 +3337,7 @@ PRIVATE json_t *send_token_to_browser(
             browser_code   = "auth_rate_limited";
             browser_msg    = "Too many login attempts, please try again later";
         } else if(status >= 500 && status < 600) {
+            login_not_judged(gobj, output_data);
             browser_status = 502;
             browser_code   = "auth_service_unavailable";
             browser_msg    = "Authentication service unavailable";
@@ -4020,6 +4058,8 @@ PRIVATE char *build_logout_headers(
 PRIVATE void answer_request_failed(hgobj gobj, hgobj browser, json_t *request,
     int status_code, const char *error_code, const char *error_msg)
 {
+    login_not_judged(gobj, request);
+
     char cors_hdrs[1024];
     build_cors_headers(gobj, kw_get_str(gobj, request, "_origin", "", 0),
         cors_hdrs, sizeof(cors_hdrs), FALSE);
@@ -5264,9 +5304,11 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
             "_idp",             0   /* the first IdP: the SPA sent the browser to it */
         );
         if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
+            char quoted[160];
+            quote_peer_text(quoted, sizeof(quoted), ruri);
             gobj_trace_msg(gobj,
                 "👤BFF /auth/callback: code_len=%zu cv_len=%zu redirect_uri=%s",
-                strlen(code), strlen(cv), ruri
+                strlen(code), strlen(cv), quoted
             );
         }
 
@@ -5314,18 +5356,21 @@ PRIVATE int read_request(hgobj gobj, json_t *kw, hgobj src)
             KW_DECREF(kw)
             return 0;
         }
-        login_taken(gobj, src, brake_key, username, client_address);
+        json_int_t t_wait = login_taken(gobj, src, brake_key, username, client_address);
 
         pa.action = BFF_LOGIN;
-        pa.jn_request = json_pack("{s:s, s:s, s:s}",
+        pa.jn_request = json_pack("{s:s, s:s, s:s, s:I}",
             "_username",    username,
             "_password",    password,
-            "_brake_key",   brake_key
+            "_brake_key",   brake_key,
+            "_brake_t_wait", t_wait
         );
         if(gobj_trace_level(gobj) & TRACE_MESSAGES) {
+            char quoted[160];
+            quote_peer_text(quoted, sizeof(quoted), username);
             gobj_trace_msg(gobj,
                 "👤BFF /auth/login: username=%s password=<%zu chars>",
-                username, strlen(password)
+                quoted, strlen(password)
             );
         }
 
