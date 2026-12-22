@@ -13,6 +13,11 @@
  *             internal_networks. A program and an address of ours are no
  *             person, so one of the four is a visitor (up to 7.32.13 all
  *             four were). The day has CLIENTS clients.
+ *             Two yunos (user agent "yuneta-<version>") and a browser at
+ *             a private, a loopback and a link-local address are ours
+ *             with no entry in internal_networks: no client, no visitor.
+ *             own_yunos counts the requests of the two yunos. Up to
+ *             7.34.53 all five were clients.
  *             What a visitor writes is bounded (top_n is TOP_N here):
  *               - three requests ask for a path of 606 bytes (as nginx
  *                 writes it with escape=none). A key keeps 512 bytes at
@@ -114,7 +119,8 @@
  ***************************************************************************/
 #define BASE        "/tmp/test_webstats_report_ready"
 #define DAY         "2026-09-01"
-#define REQUESTS    19
+#define REQUESTS    24
+#define OWN_YUNOS   2                   // requests with the user agent of a yuno, from two addresses
 #define VISITORS    2                   // max_visitors, as main_report_ready.c sets it
 #define CLIENTS     10                  // the addresses not internal, of lines not skipped
 #define ERRORS      6
@@ -403,6 +409,19 @@ PRIVATE int write_access_log(hgobj gobj)
         "203.0.113.11 - - [01/Sep/2026:10:00:19 +0200] \"GET /app.css HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
     );
 
+    /*
+     *  Ours with no entry in internal_networks: two yunos at public
+     *  addresses, known by their user agent, and a browser at a private, a
+     *  loopback and a link-local address. No client and no visitor.
+     */
+    gbuffer_printf(gbuf, "%s",
+        "203.0.113.20 - - [01/Sep/2026:10:00:20 +0200] \"GET /own.js HTTP/1.1\" 200 10 \"-\" \"yuneta-7.34.53\"\n"
+        "2001:db8::20 - - [01/Sep/2026:10:00:21 +0200] \"GET /own.js HTTP/1.1\" 200 10 \"-\" \"yuneta-7.34.53\"\n"
+        "192.168.1.20 - - [01/Sep/2026:10:00:22 +0200] \"GET /own.js HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+        "::1 - - [01/Sep/2026:10:00:23 +0200] \"GET /own.js HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+        "fe80::20 - - [01/Sep/2026:10:00:24 +0200] \"GET /own.js HTTP/1.1\" 200 10 \"-\" \"" BROWSER "\"\n"
+    );
+
     gbuffer_append_char(gbuf, 0);
     int ret = write_file(gobj, "access.log", gbuffer_cur_rd_pointer(gbuf));
     GBUFFER_DECREF(gbuf)
@@ -649,6 +668,19 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
     }
 
     /*
+     *  Our yunos, known by their user agent, have a figure of their own.
+     */
+    if(kw_get_int(gobj, kw, "own_yunos`requests", -1, 0) != OWN_YUNOS ||
+            kw_get_int(gobj, kw, "own_yunos`clients", -1, 0) != OWN_YUNOS ||
+            json_array_size(kw_get_list(gobj, kw, "own_yunos`top_clients", 0, 0)) != OWN_YUNOS) {
+        json_array_append_new(jn_wrong, json_sprintf("own_yunos: %ld requests from %ld addresses, not %d from %d",
+            (long)kw_get_int(gobj, kw, "own_yunos`requests", -1, 0),
+            (long)kw_get_int(gobj, kw, "own_yunos`clients", -1, 0),
+            OWN_YUNOS, OWN_YUNOS
+        ));
+    }
+
+    /*
      *  The top rows, most seen first, TOP_N at most.
      */
     json_t *jn_top_paths = kw_get_list(gobj, kw, "top`paths", 0, 0);
@@ -719,6 +751,8 @@ PRIVATE void check_first_report(hgobj gobj, json_t *kw)
         ));
     } else if(!strstr(json_string_value(jn_html), "at least 2 visitors")) {
         json_array_append_new(jn_wrong, json_string("the mail does not say 'at least 2 visitors'"));
+    } else if(!strstr(json_string_value(jn_html), "2 requests of our yunos, from 2 addresses")) {
+        json_array_append_new(jn_wrong, json_string("the mail does not count the requests of our yunos"));
     }
     JSON_DECREF(jn_resp)
 

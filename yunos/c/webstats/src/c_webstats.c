@@ -36,6 +36,8 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <arpa/inet.h>  /* inet_pton() */
+#include <net/if.h>
+#include <ifaddrs.h>    /* getifaddrs() */
 #include <glob.h>
 #ifdef __GLIBC__
 #include <malloc.h>     /* malloc_trim() */
@@ -221,6 +223,11 @@ PRIVATE void whois_done(hgobj gobj, json_t *jn_whois);
 PRIVATE void whois_failed(hgobj gobj, const char *reason);
 PRIVATE void apply_whois(hgobj gobj);
 PRIVATE const char *str_or_empty(json_t *jn);
+PRIVATE json_t *get_node_addresses(hgobj gobj);
+PRIVATE BOOL is_internal_address(hgobj gobj, const char *client);
+PRIVATE BOOL is_yuno_agent(const char *agent, size_t len);
+PRIVATE BOOL is_local_address(const char *ip);
+PRIVATE BOOL is_public_address(const char *ip);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -311,7 +318,8 @@ SDATA (DTP_INTEGER, "max_vhosts",       SDF_RD,             "10000",    "Cap of 
 SDATA (DTP_INTEGER, "max_visitors",     SDF_RD,             "5000",     "Cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to visitors.past_cap"),
 SDATA (DTP_INTEGER, "rotation_stall_minutes",SDF_WR|SDF_PERSIST,"120",  "A '<path>.1' newer than its '<path>' by more than this says the server never reopened. 0 disables the check"),
 SDATA (DTP_LIST,    "probe_patterns",   SDF_RD,             "[]",       "What counts as a probe. Empty: the same set as the fail2ban filter"),
-SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes of our own: not counted as clients, nor as visitors"),
+SDATA (DTP_LIST,    "internal_networks",SDF_RD,             "[]",       "Address prefixes of our own, the ones the yuno cannot know (an office): not counted as clients, nor as visitors. The node's own addresses and our yunos need no entry"),
+SDATA (DTP_BOOLEAN, "private_is_internal",SDF_RD,           "true",     "A private address (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) is ours. Set it false where the people that use the site are on a private network"),
 SDATA (DTP_LIST,    "asset_extensions", SDF_RD,             "[]",       "What a browser fetches to render. Empty: js, css"),
 SDATA (DTP_LIST,    "bot_agents",       SDF_RD,             "[]",       "User agent marks of a crawler, a headless browser or a test driver. Empty: the usual set"),
 SDATA (DTP_INTEGER, "new_visitor_days", SDF_WR|SDF_PERSIST, "30",       "Days of history that decide whether a visitor is new"),
@@ -384,6 +392,8 @@ typedef struct _PRIVATE_DATA {
     json_t *jn_asset_list;          // extensions that mean "a page was drawn"
     json_t *jn_bot_list;            // user agent marks of a declared crawler
     json_t *jn_visitors;            // client -> assets it fetched
+    json_t *jn_node_addresses;      // the addresses of this node, as keys
+    json_t *jn_own_yunos;           // address -> requests of a yuno of ours
 
     hgobj gobj_tranger;             // the C_TRANGER service
     json_t *tranger;                // its handle, NOT ours
@@ -2045,16 +2055,19 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
         note_cut(gobj, "clients");
     }
 
-    BOOL internal = FALSE;
-    size_t idx;
-    json_t *jn_prefix;
-    json_array_foreach(gobj_read_json_attr(gobj, "internal_networks"), idx, jn_prefix) {
-        const char *prefix = json_string_value(jn_prefix);
-        if(!empty_string(prefix) && strncmp(client, prefix, strlen(prefix))==0) {
-            internal = TRUE;
-            break;
-        }
+    /*
+     *  A yuno of ours is known by its user agent, whatever its address: a
+     *  fleet needs no list of its nodes. Anybody can write that user agent,
+     *  so its requests have a figure of their own in the report.
+     */
+    BOOL own_yuno = is_yuno_agent(al.agent, al.agent_len);
+    if(own_yuno) {
+        add_to_int(gobj, kw_get_dict(gobj, priv->jn_report, "own_yunos", 0, KW_REQUIRED), "requests", 1);
+        count_key(gobj, priv->jn_own_yunos, client, priv->max_distinct_keys, "own_yunos");
     }
+
+    size_t idx;
+    BOOL internal = own_yuno || is_internal_address(gobj, client);
     if(!internal) {
         count_key(gobj, priv->jn_clients, client, priv->max_distinct_keys, "clients");
     }
@@ -2068,8 +2081,8 @@ PRIVATE int accumulate_access_line(hgobj gobj, const char *line)
      *  A declared crawler is not a visitor even though Googlebot does run
      *  the JavaScript.
      *
-     *  Nor an address of internal_networks: it is ours, a node or a test
-     *  run, and it is no client either. Up to 7.32.13 it was a visitor.
+     *  Nor one of ours (is_internal_address(), is_yuno_agent()): a node or
+     *  a test run, and it is no client either.
      */
     if(!internal && al.status >= 200 && al.status < 300) {
         char agent[512];
@@ -3007,6 +3020,14 @@ PRIVATE void close_report(hgobj gobj)
         top_of(priv->jn_probe_clients, priv->top_n, NULL)
     );
 
+    json_t *jn_own_yunos = kw_get_dict(gobj, priv->jn_report, "own_yunos", 0, KW_REQUIRED);
+    json_object_set_new(jn_own_yunos, "clients",
+        json_integer((json_int_t)json_object_size(priv->jn_own_yunos))
+    );
+    json_object_set_new(jn_own_yunos, "top_clients",
+        top_of(priv->jn_own_yunos, priv->top_n, NULL)
+    );
+
     /*
      *  Per vhost: the busiest top_n, with the percentiles read off each
      *  histogram, and the rest added up in other_vhosts, so the figures of
@@ -3275,6 +3296,115 @@ PRIVATE void apply_fail2ban(hgobj gobj)
             }
         }
     }
+}
+
+/***************************************************************************
+ *  The addresses of the interfaces of this node, as the keys of a dict, in
+ *  the form inet_ntop() writes. Asked at each run, so a changed address
+ *  needs no restart.
+ ***************************************************************************/
+PRIVATE json_t *get_node_addresses(hgobj gobj)
+{
+    json_t *jn_addresses = json_object();
+
+    struct ifaddrs *ifaddr;
+    if(getifaddrs(&ifaddr) < 0) {
+        int err = errno;    // the log may change errno
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "getifaddrs() FAILED, the addresses of the node count as clients",
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        return jn_addresses;
+    }
+
+    for(struct ifaddrs *ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
+        if(!ifa->ifa_addr) {
+            continue;       // an interface with no address
+        }
+        const void *addr = NULL;
+        if(ifa->ifa_addr->sa_family == AF_INET) {
+            addr = &((struct sockaddr_in *)ifa->ifa_addr)->sin_addr;
+        } else if(ifa->ifa_addr->sa_family == AF_INET6) {
+            addr = &((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr;
+        } else {
+            continue;       // AF_PACKET: no address of a client
+        }
+        char ip[INET6_ADDRSTRLEN];
+        if(inet_ntop(ifa->ifa_addr->sa_family, addr, ip, sizeof(ip))) {
+            json_object_set_new(jn_addresses, ip, json_true());
+        }
+    }
+    freeifaddrs(ifaddr);
+
+    return jn_addresses;
+}
+
+/***************************************************************************
+ *  Is `client` an address of ours: of this node, loopback or link-local, of
+ *  a private network (private_is_internal), or of internal_networks.
+ ***************************************************************************/
+PRIVATE BOOL is_internal_address(hgobj gobj, const char *client)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_object_get(priv->jn_node_addresses, client)) {
+        return TRUE;
+    }
+
+    if(is_local_address(client)) {
+        return TRUE;
+    }
+
+    unsigned char a[16];
+    BOOL is_address = inet_pton(AF_INET, client, a) == 1 || inet_pton(AF_INET6, client, a) == 1;
+    if(is_address && !is_public_address(client) && gobj_read_bool_attr(gobj, "private_is_internal")) {
+        return TRUE;
+    }
+
+    size_t idx;
+    json_t *jn_prefix;
+    json_array_foreach(gobj_read_json_attr(gobj, "internal_networks"), idx, jn_prefix) {
+        const char *prefix = json_string_value(jn_prefix);
+        if(!empty_string(prefix) && strncmp(client, prefix, strlen(prefix))==0) {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/***************************************************************************
+ *  Is it the user agent of a yuno: "yuneta-<version>", as C_PROT_HTTP_CL
+ *  and C_WEBSOCKET write it.
+ ***************************************************************************/
+PRIVATE BOOL is_yuno_agent(const char *agent, size_t len)
+{
+    const char *mark = "yuneta-";
+    size_t mark_len = strlen(mark);
+
+    return agent && len > mark_len &&
+        strncmp(agent, mark, mark_len) == 0 &&
+        isdigit((unsigned char)agent[mark_len]);
+}
+
+/***************************************************************************
+ *  Loopback or link-local: never a person on another machine.
+ ***************************************************************************/
+PRIVATE BOOL is_local_address(const char *ip)
+{
+    unsigned char a[16];
+
+    if(inet_pton(AF_INET, ip, a) == 1) {
+        return a[0] == 127 || (a[0] == 169 && a[1] == 254);
+    }
+    if(inet_pton(AF_INET6, ip, a) == 1) {
+        return strcmp(ip, "::1") == 0 || (a[0] == 0xfe && (a[1] & 0xc0) == 0x80);
+    }
+    return FALSE;
 }
 
 /***************************************************************************
@@ -3897,7 +4027,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
 
     priv->jn_report = json_pack("{s:s, s:i, s:s, s:I, s:[], s:[], s:[], s:[], s:[], s:{}}",
         "date", date,
-        "version", 4,
+        "version", 5,
         "node", get_hostname(),
         "generated_at", (json_int_t)time(NULL),
         "sources",
@@ -3921,6 +4051,11 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
         "requests", (json_int_t)0,
         "clients", (json_int_t)0,
         "top_patterns",
+        "top_clients"
+    ));
+    json_object_set_new(priv->jn_report, "own_yunos", json_pack("{s:I, s:I, s:[]}",
+        "requests", (json_int_t)0,
+        "clients", (json_int_t)0,
         "top_clients"
     ));
     json_object_set_new(priv->jn_report, "visitors", json_pack("{s:I, s:I, s:I, s:I, s:I, s:I}",
@@ -3956,6 +4091,8 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
     priv->fail2ban_read = FALSE;
 
     priv->jn_visitors = json_object();
+    priv->jn_node_addresses = get_node_addresses(gobj);
+    priv->jn_own_yunos = json_object();
     priv->jn_clients = json_object();
     priv->jn_paths = json_object();
     priv->jn_not_found = json_object();
@@ -4220,6 +4357,8 @@ PRIVATE void drop_run_state(hgobj gobj)
     JSON_DECREF(priv->jn_asset_list)
     JSON_DECREF(priv->jn_bot_list)
     JSON_DECREF(priv->jn_visitors)
+    JSON_DECREF(priv->jn_node_addresses)
+    JSON_DECREF(priv->jn_own_yunos)
     JSON_DECREF(priv->jn_bans)
     JSON_DECREF(priv->jn_jail_bans)
     JSON_DECREF(priv->jn_fail2ban_error)
@@ -5001,6 +5140,18 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
     top_table(gbuf, "Top paths", json_object_get(top, "paths"), 10);
     top_table(gbuf, "Top 404", json_object_get(top, "not_found"), 10);
     top_table(gbuf, "Top clients", json_object_get(top, "clients"), 10);
+
+    json_t *own_yunos = json_object_get(report, "own_yunos");
+    json_int_t own_requests = json_integer_value(json_object_get(own_yunos, "requests"));
+    if(own_requests > 0) {
+        gbuffer_printf(gbuf,
+            "<div style=\"color:#777;font-size:12px;margin-top:4px\">"
+            "Not in the table: %lld requests of our yunos, from %lld addresses.</div>",
+            (long long)own_requests,
+            (long long)json_integer_value(json_object_get(own_yunos, "clients"))
+        );
+    }
+
     top_table(gbuf, "Top user agents", json_object_get(top, "agents"), 10);
     top_table(gbuf, "Top referrers", json_object_get(top, "referrers"), 10);
 

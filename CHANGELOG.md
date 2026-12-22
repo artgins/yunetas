@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Changed
+
+- **`webstats` knows our own requests with no list of addresses.** A request
+  is ours, and so no client and no visitor, when its user agent is the one of
+  a yuno (`yuneta-<version>`), or when its address is of the node itself,
+  loopback, link-local or private. Up to 7.34.53 the only rule was
+  `internal_networks`, and each node had to list the addresses of all the
+  others. The list stays for the addresses that the yuno cannot know, for
+  example an office:
+  `"C_WEBSTATS.internal_networks": ["198.51.100."]`.
+- **A site whose people are on a private network must set
+  `"C_WEBSTATS.private_is_internal": false`** (new attribute, default
+  `true`). Without it, the report shows no visitors there. The same applies
+  to an nginx behind a proxy with a private address.
+- **The report counts the requests of our yunos** in `own_yunos` (record
+  version 5), and the mail shows them below the top clients. Anybody can write
+  that user agent, so a number that is too high is worth a look.
+
 ## v7.34.53 (2026-12-21)
 
 A lite release. Only `node-certs`, a program of root of the package,

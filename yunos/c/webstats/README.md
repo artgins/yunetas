@@ -7,8 +7,7 @@ probes, and sends the report by email through `emailsender`.
 Run one yuno on each node. Each node reports on its own logs and sends its own
 email. To use it:
 
-1. Set `email_to` and `internal_networks` in the batch configuration of the
-   yuno (§6).
+1. Set `email_to` in the batch configuration of the yuno (§6).
 2. After the install, run the command `list-sources`. Make sure that the yuno
    can read each log file whose `missing_ok` is `false`, and that no rotation
    is stalled (§3.2, §9.1, §11).
@@ -293,7 +292,8 @@ Attributes of `C_WEBSTATS`. You can set all of them from the batch configuration
 | `max_visitors` | int | 5000 | cap of the visitors of a run, and of the pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` (§8.3) |
 | `rotation_stall_minutes` | int | 120 | a `<path>.1` newer than its `<path>` by more than this says the server never reopened (§9.1.1). `0` disables the check |
 | `probe_patterns` | list | mirrors the fail2ban filter | what counts as a probe |
-| `internal_networks` | list | — | prefixes of our own addresses: not counted as clients, nor as visitors |
+| `internal_networks` | list | — | prefixes of our own addresses that the yuno cannot know, for example an office: not counted as clients, nor as visitors |
+| `private_is_internal` | bool | true | a private address is ours. Set it to `false` where the people that use the site are on a private network |
 | `keep_days` | int | 400 | days of aggregates kept |
 | `asset_extensions` | list | `.js`, `.css` | what a browser fetches to draw a page |
 | `bot_agents` | list | the usual marks | a user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
@@ -332,16 +332,46 @@ two times. Each slot is built from its date and `report_hour:report_minute`.
 On the day after the spring change, a 02:30 that fell in the gap is 02:30
 again, not the 03:30 that it was normalized to.
 
-`internal_networks` is important for the numbers. On the company server, the
-clients that hammered Keycloak were our own nodes. Without this list, the "top
-clients" table shows the suite talking to itself. An address of the list is
-not a client, and it is not a visitor either: a node of ours, or a test run
-from the office, is not a person who used the site. A probe from it still
-counts as a probe, because a probe from inside is worth a look. For example:
+A request of ours is not a client and not a visitor. On the company server,
+the clients that hammered Keycloak were our own nodes, and the "top clients"
+table showed the suite talking to itself. The yuno knows these as ours, with
+no configuration:
+
+- A yuno, by its user agent: `yuneta-<version>`, for example
+  `yuneta-7.34.53`. The HTTP client and the websocket of the SDK send it. Thus
+  a fleet of 300 nodes needs no list of addresses.
+- The addresses of the interfaces of the node. The yuno reads them at each
+  run.
+- A loopback or link-local address (`127.0.0.1`, `::1`, `169.254.x.x`,
+  `fe80::`).
+- A private address (`10.x`, `172.16.x` to `172.31.x`, `192.168.x`, `100.64.x`
+  to `100.127.x`, `fc00::/7`).
+
+Where the people that use the site are on a private network, or nginx is
+behind a proxy with a private address, the last rule hides them all. There,
+turn it off:
 
 ```json
-"internal_networks": ["10.", "192.168.1.", "198.51.100."]
+"C_WEBSTATS.private_is_internal": false
 ```
+
+Anybody can write the user agent of a yuno. Thus the record counts those
+requests in `own_yunos`, with the addresses that sent the most, and the mail
+shows one line below the top clients: *"Not in the table: 120 requests of our
+yunos, from 6 addresses"*. A number that is too high is worth a look.
+
+A probe of ours still counts as a probe, because a probe from inside is worth
+a look.
+
+`internal_networks` is for the rest: an address that the yuno cannot know. For
+example, the public address of an office, or a node that calls with `curl`:
+
+```json
+"internal_networks": ["198.51.100."]
+```
+
+Up to 7.34.53, this list was the only rule. Each node had to list the
+addresses of all the others.
 
 A prefix is compared with the start of the address as text. Thus `"10."`
 covers `10.0.0.0/8`, and `"198.51.100.7"` also covers `198.51.100.70` to
@@ -682,12 +712,12 @@ no information.
 A day with no history says `days_of_history: 0`, and does not compare with
 zero. Compared with zero, the first morning reads as *everything doubled*.
 
-### 8.1 Record shape (version 4)
+### 8.1 Record shape (version 5)
 
 ```json
 {
     "date": "2026-08-05",
-    "version": 1,
+    "version": 5,
     "node": "node1",
     "generated_at": 1754400000,
     "sources": [
@@ -700,6 +730,8 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "visitors": {"count": 71, "past_cap": 0, "full_page": 40, "new": 12,
                  "returning": 59, "compared_days": 30},
     "visitor_keys": ["3f2a9c01b7de"],
+    "own_yunos": {"requests": 120, "clients": 6,
+                  "top_clients": [{"key": "198.51.100.7", "count": 80}]},
     "by_vhost": {"doc.yuneta.io": {"requests": 0, "bytes": 0, "status": {},
                                    "latency": {}, "latency_summary": {},
                                    "visitors": 0}},
@@ -732,7 +764,8 @@ Every `top` row is `{"key": …, "count": …}`. The first `whois_rows` rows of
 address is private. Every row of those two tables carries `banned` when the
 yuno read the log of fail2ban (§7.4). Version 2 added `whois`. Version 3 added
 `banned` and `fail2ban`. Version 4 keeps only the busiest `top_n` vhosts in
-`by_vhost`, and added `other_vhosts` and `cut_keys`. An older record is the
+`by_vhost`, and added `other_vhosts` and `cut_keys`. Version 5 added
+`own_yunos` (§6). An older record is the
 same without them. `latency`
 keeps the raw buckets, so that two days can be added. `latency_summary` is what
 a reader looks at. `sources[].lines` is what the file holds, `kept` is what

@@ -75,8 +75,12 @@ a test run). A headless Firefox sends the user agent of a Firefox, so the QA
 drivers of the SDK and of its applications add the mark `Playwright` at the end
 of the user agent of the browser that they drive
 (`... Gecko/20100101 Firefox/142.0 Playwright`), and `bot_agents` holds that
-mark. An address of `internal_networks` is ours, so it is no visitor and no
-client. Up to 7.32.13 a QA run and an address of ours were visitors. A browser
+mark. A request of ours is no visitor and no client. The yuno knows ours by
+the user agent of a yuno (`yuneta-<version>`), by the addresses of its own
+node, by a loopback, link-local or private address, and by
+`internal_networks`. So a fleet needs no list of its nodes. The mail tells how
+many requests came from our yunos, because anybody can write that user agent.
+Up to 7.32.13 a QA run and an address of ours were visitors. A browser
 fetches the page and its sub-resources. A scanner
 wearing a browser user agent asks for one URL and leaves. Measured on one node
 on 2026-08-06: 1346 addresses claimed to be a browser and 71 ever fetched a
@@ -140,7 +144,8 @@ address.
 | `max_distinct_keys` | 50000 | Keys of each counter map (paths, 404s, referrers, agents, clients, error signatures). A node that sets it keeps its value |
 | `max_vhosts` | 10000 | Vhost names a run keeps. A request for a new name past it adds to `other_vhosts` |
 | `max_visitors` | 5000 | Visitors a run keeps, and pairs of a vhost and a visitor. A fetch of a visitor past it adds to `visitors.past_cap` |
-| `internal_networks` | — | Address prefixes of our own: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["10.", "192.168.1."]` |
+| `internal_networks` | — | Address prefixes of our own that the yuno cannot know, for example an office: not counted as clients, nor as visitors. A prefix is text, so end it with a dot: `["198.51.100."]` |
+| `private_is_internal` | `true` | A private address is ours. Set it to `false` where the people that use the site are on a private network, or nginx is behind a proxy with a private address |
 | `asset_extensions` | `.js`, `.css` | What a browser fetches to draw a page |
 | `bot_agents` | the usual marks | A user agent that says it is a crawler, a headless browser, or a browser that a test drives (`Playwright`) |
 | `new_visitor_days` | 30 | History that decides whether a visitor is new |

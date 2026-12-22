@@ -8,14 +8,18 @@ and `c_log_reader.c`, compiled into the test). The pure helpers of webstats
 
 The report a run publishes (`EV_REPORT_READY`) is the report of the day.
 
-1. The access log holds 19 requests of 2026-09-01: `report-day` stores the day
-   and publishes it (19 requests, all of them at 10h). `top_n` is 4. Four
+1. The access log holds 24 requests of 2026-09-01: `report-day` stores the day
+   and publishes it (24 requests, all of them at 10h). `top_n` is 4. Four
    requests get a piece of the page (a script, a style): from a browser, from
    a headless Chromium, from a Firefox driven by Playwright (its user agent
    ends with the mark `Playwright`), and from a browser at an address of
    `internal_networks`. A program and an address of ours are no person: one
    of the four is a visitor. Up to 7.32.13 all four were visitors. The day
-   has 10 clients. What a visitor writes must be bounded:
+   has 10 clients. Two yunos at public addresses (user agent
+   `yuneta-<version>`) and a browser at a private, a loopback and a link-local
+   address are ours with no entry in `internal_networks`: no client and no
+   visitor. `own_yunos` and the mail count the requests of the two yunos. Up to
+   7.34.53 all five were clients. What a visitor writes must be bounded:
    - Three requests ask for a path of 606 bytes. The top paths, the top 404
      and `server_errors` keep it as a key of at most 512 bytes, cut between
      two characters and ended with `…`. `cut_keys` counts 3, 2 and 1 cuts.
@@ -24,7 +28,7 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      five names, and the requests of the other two add to `other_vhosts`
      (`past_cap` 2, and `truncated` says `by_vhost`, 2). `by_vhost` keeps the
      busiest 4, and `other_vhosts` adds up the fifth name too: 3 requests.
-     All the vhosts add up to the 19 requests. Up to 7.32.13 a run kept up
+     All the vhosts add up to the 24 requests. Up to 7.32.13 a run kept up
      to 200000 names, and the record kept every name.
    - Two more browsers fetch a script, and `max_visitors` is 2. The day
      keeps 2 visitors, and the fetch of the third adds to
