@@ -1,0 +1,372 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 2252" width="900" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-label="Yuneta 7.35.0 against 7.34.57: change of the time one operation takes">
+<title>Yuneta 7.35.0 against 7.34.57: change of the time one operation takes</title>
+<style>
+  .bg { fill: #fcfcfb; stroke: rgba(11,11,11,0.10); }
+  .t { fill: #0b0b0b; font-size: 15px; font-weight: 600; }
+  .l { fill: #0b0b0b; font-size: 12.5px; }
+  .m { fill: #6f6d68; font-size: 11.5px; }
+  .g { fill: #6f6d68; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .v { fill: #52514e; font-size: 12px; }
+  .grid { stroke: #e1e0d9; stroke-width: 1; }
+  .zero { stroke: #a3a198; stroke-width: 1; }
+  .gain { fill: #2a78d6; } .price { fill: #e34948; } .noise { fill: #b9b7ae; }
+  .cur { fill: #2a78d6; } .prev { fill: #9b9991; }
+  .curl { stroke: #2a78d6; stroke-width: 2; fill: none; }
+  .w { stroke: #52514e; stroke-width: 1.5; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #1a1a19; stroke: rgba(255,255,255,0.10); }
+    .t, .l { fill: #ffffff; } .m, .g { fill: #a3a198; } .v { fill: #c3c2b7; }
+    .grid { stroke: #2c2c2a; } .zero { stroke: #5c5b56; }
+    .gain, .cur { fill: #3987e5; } .price { fill: #e66767; } .noise { fill: #5c5b56; } .prev { fill: #7a786f; }
+    .curl { stroke: #3987e5; } .w { stroke: #c3c2b7; }
+  }
+</style>
+<rect class="bg" x="0.5" y="0.5" width="899" height="2251" rx="10"/>
+<text class="t" x="20" y="30">Yuneta 7.35.0 against 7.34.57: change of the time one operation takes</text>
+<text class="m" x="20" y="48">left of zero is faster &#183; blue faster, grey within noise, red slower: a price or a located loss &#183; whisker &#177;1 sd &#183; bars past +40% are cut (factor on the right)</text>
+<line class="grid" x1="330.0" x2="330.0" y1="66" y2="2220"/>
+<text class="m" x="330.0" y="2236" text-anchor="middle">-100%</text>
+<line class="grid" x1="408.6" x2="408.6" y1="66" y2="2220"/>
+<text class="m" x="408.6" y="2236" text-anchor="middle">-75%</text>
+<line class="grid" x1="487.1" x2="487.1" y1="66" y2="2220"/>
+<text class="m" x="487.1" y="2236" text-anchor="middle">-50%</text>
+<line class="grid" x1="565.7" x2="565.7" y1="66" y2="2220"/>
+<text class="m" x="565.7" y="2236" text-anchor="middle">-25%</text>
+<line class="grid" x1="644.3" x2="644.3" y1="66" y2="2220"/>
+<text class="m" x="644.3" y="2236" text-anchor="middle">0%</text>
+<line class="grid" x1="722.9" x2="722.9" y1="66" y2="2220"/>
+<text class="m" x="722.9" y="2236" text-anchor="middle">+25%</text>
+<line class="zero" x1="644.3" x2="644.3" y1="66" y2="2220"/>
+<text class="g" x="20" y="84">TIMERANGER2</text>
+<text class="l" x="20" y="106">Appends per second</text>
+<rect class="noise" x="644.3" y="97" width="5.8" height="10" rx="2"><title>Appends per second: +1.9%</title></rect>
+<path class="w" d="M641.3 102 H658.9 M641.3 98 V106 M658.9 98 V106"/>
+<text class="v" x="880" y="106" text-anchor="end">+1.9%</text>
+<text class="l" x="20" y="128">Appends per second, live reader</text>
+<rect class="noise" x="644.1" y="119" width="1.0" height="10" rx="2"><title>Appends per second, with a live reader: -0.1%</title></rect>
+<path class="w" d="M634.7 124 H653.5 M634.7 120 V128 M653.5 120 V128"/>
+<text class="v" x="880" y="128" text-anchor="end">-0.1%</text>
+<text class="l" x="20" y="150">400 000 appends into 20 000 files</text>
+<rect class="noise" x="634.1" y="141" width="10.2" height="10" rx="2"><title>400 000 appends into 20 000 files: -3.2%</title></rect>
+<path class="w" d="M618.3 146 H649.9 M618.3 142 V150 M649.9 142 V150"/>
+<text class="v" x="880" y="150" text-anchor="end">-3.2%</text>
+<text class="l" x="20" y="172">600 000 appends into 30 files</text>
+<rect class="noise" x="642.2" y="163" width="2.1" height="10" rx="2"><title>600 000 appends into 30 files: -0.7%</title></rect>
+<path class="w" d="M621.0 168 H663.4 M621.0 164 V172 M663.4 164 V172"/>
+<text class="v" x="880" y="172" text-anchor="end">-0.7%</text>
+<text class="l" x="20" y="194">Records read, iterator</text>
+<rect class="noise" x="644.3" y="185" width="8.9" height="10" rx="2"><title>Records read per second (iterator with a callback): +2.8%</title></rect>
+<path class="w" d="M625.7 190 H680.7 M625.7 186 V194 M680.7 186 V194"/>
+<text class="v" x="880" y="194" text-anchor="end">+2.8%</text>
+<text class="l" x="20" y="216">Records read, page by page</text>
+<rect class="noise" x="637.7" y="207" width="6.5" height="10" rx="2"><title>Records read per second, page by page: -2.1%</title></rect>
+<path class="w" d="M620.0 212 H655.5 M620.0 208 V216 M655.5 208 V216"/>
+<text class="v" x="880" y="216" text-anchor="end">-2.1%</text>
+<text class="l" x="20" y="238">Open a store as master</text>
+<rect class="noise" x="644.3" y="229" width="11.7" height="10" rx="2"><title>Open a store as master (20 000 md2 files): +3.7%</title></rect>
+<path class="w" d="M627.8 234 H684.3 M627.8 230 V238 M684.3 230 V238"/>
+<text class="v" x="880" y="238" text-anchor="end">+3.7%</text>
+<text class="l" x="20" y="260">tm query of a minute</text>
+<rect class="noise" x="632.8" y="251" width="11.5" height="10" rx="2"><title>Query one minute by tm: -3.6%</title></rect>
+<path class="w" d="M609.6 256 H656.0 M609.6 252 V260 M656.0 252 V260"/>
+<text class="v" x="880" y="260" text-anchor="end">-3.6%</text>
+<text class="l" x="20" y="282">Open a store as replica</text>
+<rect class="noise" x="644.3" y="273" width="11.1" height="10" rx="2"><title>Open a store as replica (20 000 md2 files): +3.5%</title></rect>
+<path class="w" d="M619.2 278 H691.6 M619.2 274 V282 M691.6 274 V282"/>
+<text class="v" x="880" y="282" text-anchor="end">+3.5%</text>
+<text class="l" x="20" y="304">Create 10 topics</text>
+<rect class="noise" x="644.3" y="295" width="18.4" height="10" rx="2"><title>Create 10 topics: +5.8%</title></rect>
+<path class="w" d="M601.4 300 H723.8 M601.4 296 V304 M723.8 296 V304"/>
+<text class="v" x="880" y="304" text-anchor="end">+5.8%</text>
+<text class="l" x="20" y="326">Change topic_version of 10 topics</text>
+<rect class="noise" x="644.3" y="317" width="21.3" height="10" rx="2"><title>Change the topic_version of 10 topics: +6.8%</title></rect>
+<path class="w" d="M605.8 322 H725.3 M605.8 318 V326 M725.3 318 V326"/>
+<text class="v" x="880" y="326" text-anchor="end">+6.8%</text>
+<text class="g" x="20" y="352">TIMERANGER2 RKEY</text>
+<text class="l" x="20" y="374">Append with a live list, no rkey</text>
+<rect class="noise" x="637.6" y="365" width="6.7" height="10" rx="2"><title>Append with a live list, no rkey: -2.1%</title></rect>
+<path class="w" d="M622.0 370 H653.2 M622.0 366 V374 M653.2 366 V374"/>
+<text class="v" x="880" y="374" text-anchor="end">-2.1%</text>
+<text class="l" x="20" y="396">Append with a live list, cheap rkey</text>
+<rect class="noise" x="638.1" y="387" width="6.1" height="10" rx="2"><title>Append with a live list, cheap rkey: -2.0%</title></rect>
+<path class="w" d="M620.4 392 H655.9 M620.4 388 V396 M655.9 388 V396"/>
+<text class="v" x="880" y="396" text-anchor="end">-2.0%</text>
+<text class="l" x="20" y="418">Append of a known key, costly rkey</text>
+<rect class="gain" x="607.6" y="409" width="36.7" height="10" rx="2"><title>Append of a known key, costly rkey: -11.7%</title></rect>
+<path class="w" d="M588.7 414 H626.4 M588.7 410 V418 M626.4 410 V418"/>
+<text class="v" x="880" y="418" text-anchor="end">-11.7%</text>
+<text class="g" x="20" y="444">TIMERANGER2 KEYS</text>
+<text class="l" x="20" y="466">First append of a key</text>
+<rect class="noise" x="625.6" y="457" width="18.7" height="10" rx="2"><title>First append of a key, 4 000 keys: -6.0%</title></rect>
+<path class="w" d="M555.7 462 H695.4 M555.7 458 V466 M695.4 458 V466"/>
+<text class="v" x="880" y="466" text-anchor="end">-6.0%</text>
+<text class="l" x="20" y="488">First load of a list</text>
+<rect class="noise" x="640.9" y="479" width="3.4" height="10" rx="2"><title>First load of a list over 4 000 keys (per key): -1.1%</title></rect>
+<path class="w" d="M557.7 484 H724.1 M557.7 480 V488 M724.1 480 V488"/>
+<text class="v" x="880" y="488" text-anchor="end">-1.1%</text>
+<text class="l" x="20" y="510">Load of a list again</text>
+<rect class="noise" x="639.3" y="501" width="5.0" height="10" rx="2"><title>Load of a list over 4 000 keys again (per key): -1.6%</title></rect>
+<path class="w" d="M532.9 506 H745.7 M532.9 502 V510 M745.7 502 V510"/>
+<text class="v" x="880" y="510" text-anchor="end">-1.6%</text>
+<text class="l" x="20" y="532">Append to each key</text>
+<rect class="noise" x="614.1" y="523" width="30.2" height="10" rx="2"><title>One more append to each of 4 000 keys: -9.6%</title></rect>
+<path class="w" d="M526.5 528 H701.8 M526.5 524 V532 M701.8 524 V532"/>
+<text class="v" x="880" y="532" text-anchor="end">-9.6%</text>
+<text class="g" x="20" y="558">TREEDB</text>
+<text class="l" x="20" y="580">Update a node in memory</text>
+<rect class="noise" x="644.3" y="571" width="7.4" height="10" rx="2"><title>Update a node in memory: +2.4%</title></rect>
+<path class="w" d="M630.0 576 H673.4 M630.0 572 V580 M673.4 572 V580"/>
+<text class="v" x="880" y="580" text-anchor="end">+2.4%</text>
+<text class="l" x="20" y="602">Update a node and save it</text>
+<rect class="noise" x="642.2" y="593" width="2.1" height="10" rx="2"><title>Update a node and save it: -0.7%</title></rect>
+<path class="w" d="M632.2 598 H652.2 M632.2 594 V602 M652.2 594 V602"/>
+<text class="v" x="880" y="602" text-anchor="end">-0.7%</text>
+<text class="l" x="20" y="624">Link or unlink two nodes</text>
+<rect class="noise" x="644.3" y="615" width="3.7" height="10" rx="2"><title>Link or unlink two nodes: +1.2%</title></rect>
+<path class="w" d="M625.0 620 H671.0 M625.0 616 V624 M671.0 616 V624"/>
+<text class="v" x="880" y="624" text-anchor="end">+1.2%</text>
+<text class="l" x="20" y="646">Create a node</text>
+<rect class="noise" x="644.3" y="637" width="20.0" height="10" rx="2"><title>Create a node (half of them linked): +6.4%</title></rect>
+<path class="w" d="M635.8 642 H692.8 M635.8 638 V646 M692.8 638 V646"/>
+<text class="v" x="880" y="646" text-anchor="end">+6.4%</text>
+<text class="l" x="20" y="668">Reopen the treedb</text>
+<rect class="noise" x="644.3" y="659" width="19.8" height="10" rx="2"><title>Reopen the treedb: +6.3%</title></rect>
+<path class="w" d="M629.6 664 H698.6 M629.6 660 V668 M698.6 660 V668"/>
+<text class="v" x="880" y="668" text-anchor="end">+6.3%</text>
+<text class="l" x="20" y="690">Forced delete of a node</text>
+<rect class="noise" x="644.3" y="681" width="8.2" height="10" rx="2"><title>Forced delete of a node: +2.6%</title></rect>
+<path class="w" d="M627.1 686 H677.8 M627.1 682 V690 M677.8 682 V690"/>
+<text class="v" x="880" y="690" text-anchor="end">+2.6%</text>
+<text class="l" x="20" y="712">Delete a parent of 200 children</text>
+<rect class="noise" x="644.3" y="703" width="2.5" height="10" rx="2"><title>Forced delete of a parent with 200 children: +0.8%</title></rect>
+<path class="w" d="M608.4 708 H685.3 M608.4 704 V712 M685.3 704 V712"/>
+<text class="v" x="880" y="712" text-anchor="end">+0.8%</text>
+<text class="l" x="20" y="734">Create, id given</text>
+<rect class="noise" x="644.3" y="725" width="30.3" height="10" rx="2"><title>Create a node whose id the treedb gives: +9.6%</title></rect>
+<path class="w" d="M591.7 730 H757.4 M591.7 726 V734 M757.4 726 V734"/>
+<text class="v" x="880" y="734" text-anchor="end">+9.6%</text>
+<text class="g" x="20" y="760">C_TREEDB</text>
+<text class="l" x="20" y="782">Open 40 treedbs, same schema</text>
+<rect class="noise" x="644.3" y="773" width="14.3" height="10" rx="2"><title>Open 40 treedbs whose schema did not change (release against release): +4.6%</title></rect>
+<path class="w" d="M552.9 778 H764.2 M552.9 774 V782 M764.2 774 V782"/>
+<text class="v" x="880" y="782" text-anchor="end">+4.6%</text>
+<text class="l" x="20" y="804">First open of 40 treedbs (seed)</text>
+<rect class="noise" x="644.3" y="795" width="8.7" height="10" rx="2"><title>First open of 40 treedbs (seed projection): +2.8%</title></rect>
+<path class="w" d="M629.8 800 H676.2 M629.8 796 V804 M676.2 796 V804"/>
+<text class="v" x="880" y="804" text-anchor="end">+2.8%</text>
+<text class="l" x="20" y="826">Open 40 treedbs, newer schema</text>
+<rect class="noise" x="636.0" y="817" width="8.3" height="10" rx="2"><title>Open 40 treedbs with a newer schema: -2.6%</title></rect>
+<path class="w" d="M618.4 822 H653.6 M618.4 818 V826 M653.6 818 V826"/>
+<text class="v" x="880" y="826" text-anchor="end">-2.6%</text>
+<text class="g" x="20" y="852">ROTATORY</text>
+<text class="l" x="20" y="874">One agent audit record</text>
+<rect class="noise" x="644.3" y="865" width="20.4" height="10" rx="2"><title>Write one agent audit record (300 bytes): +6.5%</title></rect>
+<path class="w" d="M641.5 870 H687.9 M641.5 866 V874 M687.9 866 V874"/>
+<text class="v" x="880" y="874" text-anchor="end">+6.5%</text>
+<text class="l" x="20" y="896">One audit record, flushed</text>
+<rect class="noise" x="640.4" y="887" width="3.9" height="10" rx="2"><title>Write and flush one audit record: -1.2%</title></rect>
+<path class="w" d="M621.2 892 H659.6 M621.2 888 V896 M659.6 888 V896"/>
+<text class="v" x="880" y="896" text-anchor="end">-1.2%</text>
+<text class="l" x="20" y="918">One log record</text>
+<rect class="noise" x="639.8" y="909" width="4.5" height="10" rx="2"><title>Write one log record (300 bytes, with header): -1.4%</title></rect>
+<path class="w" d="M625.2 914 H654.4 M625.2 910 V918 M654.4 910 V918"/>
+<text class="v" x="880" y="918" text-anchor="end">-1.4%</text>
+<text class="g" x="20" y="944">EVENT LOOP</text>
+<text class="l" x="20" y="966">TCP echo, gobj stack</text>
+<rect class="noise" x="641.3" y="957" width="3.0" height="10" rx="2"><title>TCP echo through the full gobj stack: -1.0%</title></rect>
+<path class="w" d="M625.1 962 H657.5 M625.1 958 V966 M657.5 958 V966"/>
+<text class="v" x="880" y="966" text-anchor="end">-1.0%</text>
+<text class="l" x="20" y="988">TCP echo + append</text>
+<rect class="noise" x="639.1" y="979" width="5.2" height="10" rx="2"><title>TCP echo + one timeranger2 append per message: -1.6%</title></rect>
+<path class="w" d="M623.0 984 H655.2 M623.0 980 V988 M655.2 980 V988"/>
+<text class="v" x="880" y="988" text-anchor="end">-1.6%</text>
+<text class="l" x="20" y="1010">TLS echo, gobj stack</text>
+<rect class="noise" x="642.9" y="1001" width="1.4" height="10" rx="2"><title>TLS echo through the full gobj stack (OpenSSL): -0.4%</title></rect>
+<path class="w" d="M617.9 1006 H667.8 M617.9 1002 V1010 M667.8 1002 V1010"/>
+<text class="v" x="880" y="1010" text-anchor="end">-0.4%</text>
+<text class="l" x="20" y="1032">TLS echo + append</text>
+<rect class="noise" x="644.3" y="1023" width="2.9" height="10" rx="2"><title>TLS echo + one timeranger2 append per message (OpenSSL): +0.9%</title></rect>
+<path class="w" d="M633.0 1028 H661.4 M633.0 1024 V1032 M661.4 1024 V1032"/>
+<text class="v" x="880" y="1032" text-anchor="end">+0.9%</text>
+<text class="l" x="20" y="1054">OAuth2 BFF logins</text>
+<rect class="noise" x="644.3" y="1045" width="1.0" height="10" rx="2"><title>OAuth2 BFF login round trips (5 parallel clients): +0.3%</title></rect>
+<path class="w" d="M629.7 1050 H660.8 M629.7 1046 V1054 M660.8 1046 V1054"/>
+<text class="v" x="880" y="1054" text-anchor="end">+0.3%</text>
+<text class="g" x="20" y="1080">TIMERANGER2 READS</text>
+<text class="l" x="20" y="1102">Page of 1 row, replica</text>
+<rect class="noise" x="640.1" y="1093" width="4.1" height="10" rx="2"><title>A page of 1 row, as a replica: -1.3%</title></rect>
+<path class="w" d="M631.0 1098 H649.3 M631.0 1094 V1102 M649.3 1094 V1102"/>
+<text class="v" x="880" y="1102" text-anchor="end">-1.3%</text>
+<text class="l" x="20" y="1124">Filtered page of 1 row, replica</text>
+<rect class="noise" x="640.9" y="1115" width="3.4" height="10" rx="2"><title>A page of 1 row of a filtered iterator, as a replica: -1.1%</title></rect>
+<path class="w" d="M629.4 1120 H652.4 M629.4 1116 V1124 M652.4 1116 V1124"/>
+<text class="v" x="880" y="1124" text-anchor="end">-1.1%</text>
+<text class="l" x="20" y="1146">Iterator open, replica</text>
+<rect class="noise" x="644.3" y="1137" width="1.7" height="10" rx="2"><title>Open and close an iterator, as a replica: +0.5%</title></rect>
+<path class="w" d="M634.0 1142 H657.9 M634.0 1138 V1146 M657.9 1138 V1146"/>
+<text class="v" x="880" y="1146" text-anchor="end">+0.5%</text>
+<text class="l" x="20" y="1168">Filtered iterator open, replica</text>
+<rect class="noise" x="644.3" y="1159" width="2.9" height="10" rx="2"><title>Open and close a filtered iterator, as a replica: +0.9%</title></rect>
+<path class="w" d="M632.4 1164 H662.1 M632.4 1160 V1168 M662.1 1160 V1168"/>
+<text class="v" x="880" y="1168" text-anchor="end">+0.9%</text>
+<text class="l" x="20" y="1190">Page of 100 rows, replica</text>
+<rect class="noise" x="644.3" y="1181" width="2.7" height="10" rx="2"><title>A page of 100 rows, as a replica: +0.9%</title></rect>
+<path class="w" d="M630.2 1186 H663.7 M630.2 1182 V1190 M663.7 1182 V1190"/>
+<text class="v" x="880" y="1190" text-anchor="end">+0.9%</text>
+<text class="l" x="20" y="1212">Page of 1 row, master</text>
+<rect class="noise" x="638.7" y="1203" width="5.6" height="10" rx="2"><title>A page of 1 row, as the master: -1.8%</title></rect>
+<path class="w" d="M617.0 1208 H660.5 M617.0 1204 V1212 M660.5 1204 V1212"/>
+<text class="v" x="880" y="1212" text-anchor="end">-1.8%</text>
+<text class="l" x="20" y="1234">Filtered page of 1 row, master</text>
+<rect class="noise" x="636.8" y="1225" width="7.5" height="10" rx="2"><title>A page of 1 row of a filtered iterator, as the master: -2.4%</title></rect>
+<path class="w" d="M594.6 1230 H679.1 M594.6 1226 V1234 M679.1 1226 V1234"/>
+<text class="v" x="880" y="1234" text-anchor="end">-2.4%</text>
+<text class="l" x="20" y="1256">Iterator open, master</text>
+<rect class="noise" x="637.7" y="1247" width="6.6" height="10" rx="2"><title>Open and close an iterator, as the master: -2.1%</title></rect>
+<path class="w" d="M615.3 1252 H660.2 M615.3 1248 V1256 M660.2 1248 V1256"/>
+<text class="v" x="880" y="1256" text-anchor="end">-2.1%</text>
+<text class="l" x="20" y="1278">Filtered iterator open, master</text>
+<rect class="noise" x="644.3" y="1269" width="1.0" height="10" rx="2"><title>Open and close a filtered iterator, as the master: +0.1%</title></rect>
+<path class="w" d="M626.6 1274 H662.6 M626.6 1270 V1278 M662.6 1270 V1278"/>
+<text class="v" x="880" y="1278" text-anchor="end">+0.1%</text>
+<text class="l" x="20" y="1300">Page of 100 rows, master</text>
+<rect class="noise" x="643.3" y="1291" width="1.0" height="10" rx="2"><title>A page of 100 rows, as the master: -0.3%</title></rect>
+<path class="w" d="M608.2 1296 H678.3 M608.2 1292 V1300 M678.3 1292 V1300"/>
+<text class="v" x="880" y="1300" text-anchor="end">-0.3%</text>
+<text class="g" x="20" y="1326">EVENT LOOP</text>
+<text class="l" x="20" y="1348">Inter-yuno events</text>
+<rect class="noise" x="644.3" y="1339" width="1.5" height="10" rx="2"><title>Inter-yuno event round trips (websocket): +0.5%</title></rect>
+<path class="w" d="M635.4 1344 H656.2 M635.4 1340 V1348 M656.2 1340 V1348"/>
+<text class="v" x="880" y="1348" text-anchor="end">+0.5%</text>
+<text class="g" x="20" y="1374">TREEDB READS</text>
+<text class="l" x="20" y="1396">Open a treedb (per node)</text>
+<rect class="noise" x="642.7" y="1387" width="1.6" height="10" rx="2"><title>Open a treedb of 8 000 users (per node): -0.5%</title></rect>
+<path class="w" d="M629.8 1392 H655.6 M629.8 1388 V1396 M655.6 1388 V1396"/>
+<text class="v" x="880" y="1396" text-anchor="end">-0.5%</text>
+<text class="l" x="20" y="1418">List nodes</text>
+<rect class="noise" x="639.6" y="1409" width="4.7" height="10" rx="2"><title>List the nodes of a topic (per node): -1.5%</title></rect>
+<path class="w" d="M595.2 1414 H684.1 M595.2 1410 V1418 M684.1 1410 V1418"/>
+<text class="v" x="880" y="1418" text-anchor="end">-1.5%</text>
+<text class="l" x="20" y="1440">List with a filter</text>
+<rect class="noise" x="644.3" y="1431" width="2.4" height="10" rx="2"><title>List with a filter of one column (per node looked at): +0.8%</title></rect>
+<path class="w" d="M456.9 1436 H770.0 M456.9 1432 V1440 M770.0 1432 V1440"/>
+<text class="v" x="880" y="1440" text-anchor="end">+0.8%</text>
+<text class="l" x="20" y="1462">List, filter (7.34.0 source)</text>
+<rect class="noise" x="637.9" y="1453" width="6.4" height="10" rx="2"><title>List with a filter of one column, 7.34.0 source (per node looked at): -2.0%</title></rect>
+<path class="w" d="M438.2 1458 H770.0 M438.2 1454 V1462 M770.0 1454 V1462"/>
+<text class="v" x="880" y="1462" text-anchor="end">-2.0%</text>
+<text class="l" x="20" y="1484">List, text filter</text>
+<rect class="noise" x="625.6" y="1475" width="18.7" height="10" rx="2"><title>List with a filter of a text column (per node looked at): -6.0%</title></rect>
+<path class="w" d="M518.2 1480 H733.0 M518.2 1476 V1484 M733.0 1476 V1484"/>
+<text class="v" x="880" y="1484" text-anchor="end">-6.0%</text>
+<text class="l" x="20" y="1506">Views of users</text>
+<rect class="noise" x="644.3" y="1497" width="2.7" height="10" rx="2"><title>The views of every user (per user): +0.9%</title></rect>
+<path class="w" d="M626.0 1502 H667.9 M626.0 1498 V1506 M667.9 1498 V1506"/>
+<text class="v" x="880" y="1506" text-anchor="end">+0.9%</text>
+<text class="l" x="20" y="1528">Views of departments</text>
+<rect class="noise" x="644.3" y="1519" width="2.2" height="10" rx="2"><title>The views of every department, ~50 users in its hook (per department): +0.7%</title></rect>
+<path class="w" d="M612.6 1524 H680.4 M612.6 1520 V1528 M680.4 1520 V1528"/>
+<text class="v" x="880" y="1528" text-anchor="end">+0.7%</text>
+<text class="l" x="20" y="1550">Get a node + view</text>
+<rect class="noise" x="643.6" y="1541" width="1.0" height="10" rx="2"><title>Get a node and its view, one by one (per user): -0.2%</title></rect>
+<path class="w" d="M618.5 1546 H668.8 M618.5 1542 V1550 M668.8 1542 V1550"/>
+<text class="v" x="880" y="1550" text-anchor="end">-0.2%</text>
+<text class="l" x="20" y="1572">Views as json text</text>
+<rect class="noise" x="628.2" y="1563" width="16.1" height="10" rx="2"><title>The json text of the view of each user (per user): -5.1%</title></rect>
+<path class="w" d="M589.3 1568 H667.0 M589.3 1564 V1572 M667.0 1564 V1572"/>
+<text class="v" x="880" y="1572" text-anchor="end">-5.1%</text>
+<text class="g" x="20" y="1598">EVENT LOOP</text>
+<text class="l" x="20" y="1620">Raw io_uring echo (1 KB messages)</text>
+<rect class="noise" x="641.6" y="1611" width="2.6" height="10" rx="2"><title>Raw io_uring echo (1 KB messages): -0.8%</title></rect>
+<path class="w" d="M629.5 1616 H653.8 M629.5 1612 V1620 M653.8 1612 V1620"/>
+<text class="v" x="880" y="1620" text-anchor="end">-0.8%</text>
+<text class="l" x="20" y="1642">Raw io_uring echo + one timeranger2 append per message</text>
+<rect class="noise" x="644.0" y="1633" width="1.0" height="10" rx="2"><title>Raw io_uring echo + one timeranger2 append per message: -0.1%</title></rect>
+<path class="w" d="M627.0 1638 H661.0 M627.0 1634 V1642 M661.0 1634 V1642"/>
+<text class="v" x="880" y="1642" text-anchor="end">-0.1%</text>
+<text class="l" x="20" y="1664">MQTT QoS 0 publications through the broker</text>
+<rect class="noise" x="644.1" y="1655" width="1.0" height="10" rx="2"><title>MQTT QoS 0 publications through the broker: -0.1%</title></rect>
+<path class="w" d="M635.2 1660 H653.0 M635.2 1656 V1664 M653.0 1656 V1664"/>
+<text class="v" x="880" y="1664" text-anchor="end">-0.1%</text>
+<text class="g" x="20" y="1690">C_TIMER</text>
+<text class="l" x="20" y="1712">Timer, the newest of 10 000</text>
+<rect class="noise" x="643.8" y="1703" width="1.0" height="10" rx="2"><title>Arm and disarm a timer, 10 000 armed: the newest: -0.1%</title></rect>
+<path class="w" d="M636.6 1708 H651.0 M636.6 1704 V1712 M651.0 1704 V1712"/>
+<text class="v" x="880" y="1712" text-anchor="end">-0.1%</text>
+<text class="l" x="20" y="1734">Timer, the oldest of 10 000</text>
+<rect class="noise" x="640.1" y="1725" width="4.2" height="10" rx="2"><title>Arm and disarm a timer, 10 000 armed: the oldest: -1.3%</title></rect>
+<path class="w" d="M633.4 1730 H646.8 M633.4 1726 V1734 M646.8 1726 V1734"/>
+<text class="v" x="880" y="1734" text-anchor="end">-1.3%</text>
+<text class="l" x="20" y="1756">Timer, one of 10 000</text>
+<rect class="noise" x="640.2" y="1747" width="4.1" height="10" rx="2"><title>Arm and disarm a timer, 10 000 armed: one at random: -1.3%</title></rect>
+<path class="w" d="M620.7 1752 H659.6 M620.7 1748 V1756 M659.6 1748 V1756"/>
+<text class="v" x="880" y="1756" text-anchor="end">-1.3%</text>
+<text class="g" x="20" y="1782">C_QIOGATE</text>
+<text class="l" x="20" y="1804">Queue, send and ack</text>
+<rect class="gain" x="632.9" y="1795" width="11.3" height="10" rx="2"><title>A message queued, sent and acked, one at a time: -3.6%</title></rect>
+<path class="w" d="M623.6 1800 H642.2 M623.6 1796 V1804 M642.2 1796 V1804"/>
+<text class="v" x="880" y="1804" text-anchor="end">-3.6%</text>
+<text class="l" x="20" y="1826">Queue, send, acks by 100</text>
+<rect class="gain" x="635.0" y="1817" width="9.3" height="10" rx="2"><title>A message queued, sent and acked, acks by 100: -3.0%</title></rect>
+<path class="w" d="M627.3 1822 H642.6 M627.3 1818 V1826 M642.6 1818 V1826"/>
+<text class="v" x="880" y="1826" text-anchor="end">-3.0%</text>
+<text class="g" x="20" y="1852">NETWORK</text>
+<text class="l" x="20" y="1874">MQTT connection churn</text>
+<rect class="noise" x="644.3" y="1865" width="5.6" height="10" rx="2"><title>MQTT connections: connect, subscribe, disconnect: +1.8%</title></rect>
+<path class="w" d="M634.7 1870 H664.9 M634.7 1866 V1874 M664.9 1866 V1874"/>
+<text class="v" x="880" y="1874" text-anchor="end">+1.8%</text>
+<text class="g" x="20" y="1900">EVENT LOOP</text>
+<text class="l" x="20" y="1922">HTTP round trip</text>
+<rect class="noise" x="644.3" y="1913" width="2.3" height="10" rx="2"><title>HTTP round trips through C_PROT_HTTP_SR: +0.7%</title></rect>
+<path class="w" d="M629.5 1918 H663.6 M629.5 1914 V1922 M663.6 1914 V1922"/>
+<text class="v" x="880" y="1922" text-anchor="end">+0.7%</text>
+<text class="g" x="20" y="1948">DATE AND HTTP</text>
+<text class="l" x="20" y="1970">parse a request</text>
+<rect class="price" x="644.3" y="1961" width="10.0" height="10" rx="2"><title>Parse one request of 10 headers (one read): +3.2%</title></rect>
+<path class="w" d="M640.1 1966 H668.5 M640.1 1962 V1970 M668.5 1962 V1970"/>
+<text class="v" x="880" y="1970" text-anchor="end">+3.2%</text>
+<text class="l" x="20" y="1992">parse in pieces</text>
+<rect class="noise" x="644.3" y="1983" width="6.2" height="10" rx="2"><title>Parse the same request in pieces of 16 bytes: +2.0%</title></rect>
+<path class="w" d="M638.9 1988 H662.1 M638.9 1984 V1992 M662.1 1984 V1992"/>
+<text class="v" x="880" y="1992" text-anchor="end">+2.0%</text>
+<text class="l" x="20" y="2014">7.8 MB header</text>
+<rect class="noise" x="644.2" y="2005" width="1.0" height="10" rx="2"><title>Parse one header of 7.8 MB, in reads of 4 KB: -0.0%</title></rect>
+<path class="w" d="M637.4 2010 H651.0 M637.4 2006 V2014 M651.0 2006 V2014"/>
+<text class="v" x="880" y="2014" text-anchor="end">-0.0%</text>
+<text class="l" x="20" y="2036">Read &quot;2026-10-01&quot;, TZ set</text>
+<rect class="noise" x="644.3" y="2027" width="7.7" height="10" rx="2"><title>Read &quot;2026-10-01&quot;, TZ set: +2.4%</title></rect>
+<path class="w" d="M644.2 2032 H659.8 M644.2 2028 V2036 M659.8 2028 V2036"/>
+<text class="v" x="880" y="2036" text-anchor="end">+2.4%</text>
+<text class="l" x="20" y="2058">Read &quot;2026-10-01T10:00:00Z&quot;</text>
+<rect class="price" x="644.3" y="2049" width="10.1" height="10" rx="2"><title>Read &quot;2026-10-01T10:00:00Z&quot;: +3.2%</title></rect>
+<path class="w" d="M646.1 2054 H662.7 M646.1 2050 V2058 M662.7 2050 V2058"/>
+<text class="v" x="880" y="2058" text-anchor="end">+3.2%</text>
+<text class="l" x="20" y="2080">Read &quot;3 hours ago&quot;</text>
+<rect class="noise" x="642.5" y="2071" width="1.8" height="10" rx="2"><title>Read &quot;3 hours ago&quot;: -0.6%</title></rect>
+<path class="w" d="M626.8 2076 H658.1 M626.8 2072 V2080 M658.1 2072 V2080"/>
+<text class="v" x="880" y="2080" text-anchor="end">-0.6%</text>
+<text class="l" x="20" y="2102">convert to a named zone</text>
+<rect class="noise" x="644.3" y="2093" width="6.1" height="10" rx="2"><title>gmtime2timezone() with a zone name: +1.9%</title></rect>
+<path class="w" d="M640.1 2098 H660.6 M640.1 2094 V2102 M660.6 2094 V2102"/>
+<text class="v" x="880" y="2102" text-anchor="end">+1.9%</text>
+<text class="l" x="20" y="2124">gmtime2timezone() with &quot;UTC&quot;</text>
+<rect class="noise" x="644.3" y="2115" width="10.9" height="10" rx="2"><title>gmtime2timezone() with &quot;UTC&quot;: +3.5%</title></rect>
+<path class="w" d="M629.5 2120 H680.8 M629.5 2116 V2124 M680.8 2116 V2124"/>
+<text class="v" x="880" y="2124" text-anchor="end">+3.5%</text>
+<text class="l" x="20" y="2146">mask a request</text>
+<rect class="noise" x="642.9" y="2137" width="1.4" height="10" rx="2"><title>mask_secrets_in_text(): one HTTP request: -0.4%</title></rect>
+<path class="w" d="M632.8 2142 H653.0 M632.8 2138 V2146 M653.0 2138 V2146"/>
+<text class="v" x="880" y="2146" text-anchor="end">-0.4%</text>
+<text class="l" x="20" y="2168">mask_secrets_in_text(): 1 MB</text>
+<rect class="noise" x="643.7" y="2159" width="1.0" height="10" rx="2"><title>mask_secrets_in_text(): 1 MB: -0.2%</title></rect>
+<path class="w" d="M626.5 2164 H660.9 M626.5 2160 V2168 M660.9 2160 V2168"/>
+<text class="v" x="880" y="2168" text-anchor="end">-0.2%</text>
+<text class="l" x="20" y="2190">json_mask_secrets(): small dict</text>
+<rect class="noise" x="644.3" y="2181" width="1.0" height="10" rx="2"><title>json_mask_secrets(): small dict: +0.1%</title></rect>
+<path class="w" d="M630.7 2186 H658.3 M630.7 2182 V2190 M658.3 2182 V2190"/>
+<text class="v" x="880" y="2190" text-anchor="end">+0.1%</text>
+<text class="l" x="20" y="2212">json_mask_secrets(): 2000 dicts</text>
+<rect class="noise" x="644.3" y="2203" width="8.2" height="10" rx="2"><title>json_mask_secrets(): 2000 dicts: +2.6%</title></rect>
+<path class="w" d="M632.6 2208 H672.4 M632.6 2204 V2212 M672.4 2204 V2212"/>
+<text class="v" x="880" y="2212" text-anchor="end">+2.6%</text>
+</svg>

@@ -28,6 +28,7 @@ decision.
 
 | Release | Against | Report | Rendered | Raw figures |
 |---------|---------|--------|----------|-------------|
+| 7.35.0 | 7.34.57 | no page (a fix release) | - | [7.35.0.json](https://github.com/artgins/yunetas/blob/7.35.0/performance/reports/7.35.0.json) |
 | 7.34.57 | 7.34.15 | no page (a small release) | - | [7.34.57.json](https://github.com/artgins/yunetas/blob/7.34.57/performance/reports/7.34.57.json) |
 | 7.34.15 | 7.34.0 | no page (a small release) | - | [7.34.15.json](https://github.com/artgins/yunetas/blob/7.34.15/performance/reports/7.34.15.json) |
 | 7.34.0 | 7.33.0 | [7.34.0.html](https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.html) | [view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.html) | [7.34.0.json](https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.json) |
@@ -78,23 +79,23 @@ earlier run) and 7.25.5 as shipped (the tag-time run). Every other point of the
 table is from one alternated A/B run. Each point is the figure its own
 report measured, so two neighbouring points are from two runs, days apart:
 the A/B of 7.25.20 measured 7.25.5 again, the A/B of 7.25.21 measured
-7.25.20 again, the A/B of 7.25.22 measured 7.25.21 again, the A/B of 7.26.0 measured 7.25.22 again, the A/B of 7.26.9 measured 7.26.0 again (7.26.1 to 7.26.8 shipped no report, and it was redone after the release), the A/B of 7.27.0 measured 7.26.9 again, the A/B of 7.27.5 measured 7.27.0 again (7.27.1 to 7.27.4 shipped no report, and 7.27.5's was written the day after the release), the A/B of 7.27.7 measured 7.27.5 again, with 7.27.6 (no report) in the same rotation, the A/B of 7.27.10 measured 7.27.7 again (7.27.8 and 7.27.9 changed no measured code), the A/B of 7.27.11 measured 7.27.10 again, the A/B of 7.28.0 measured 7.27.11 again (7.27.12 to 7.27.21, lite releases of the agent and the controlcenter, are inside it), the A/B of 7.28.2 measured 7.28.0 again (7.28.1, the agents' pid file, is inside it), the A/B of 7.28.4 measured 7.28.2 again (7.28.3, the stop of the agent, is inside it), the short A/B of 7.28.5 measured 7.28.4 again, only the figures of the treedb and of the inter-yuno events, and the short A/B of 7.28.8 measured 7.28.5 again, only the inter-yuno events (7.28.6 and 7.28.7 changed no measured code), the A/B of 7.29.0 measured 7.28.8 again (7.28.9 to 7.28.11 shipped no study and are inside it), the A/B of 7.29.2 measured 7.29.0 again (7.29.1 changed no C of the libraries or yunos, only a comment in `helpers.c` and a new test), the A/B of 7.29.3 measured 7.29.2 again, the A/B of 7.30.0 measured 7.29.3 again, pinned to one CPU for the first time, the A/B of 7.31.0 measured 7.30.0 again (7.30.1 to 7.30.26 shipped no study and are inside it), the A/B of 7.31.1 measured 7.31.0 again, the A/B of 7.32.0 measured 7.31.1 again (7.31.2 to 7.31.29 shipped no study and are inside it), the A/B of 7.32.3 measured 7.32.0 again (7.32.1 and 7.32.2 changed no C of the libraries or the yunos, and are inside it), the A/B of 7.33.0 measured 7.32.3 again (7.32.4 to 7.32.13 shipped no study and are inside it), the A/B of 7.34.0 measured 7.33.0 again, the A/B of 7.34.15 measured 7.34.0 again (7.34.1 to 7.34.14 shipped no study and are inside it), and the A/B of 7.34.57 measured 7.34.15 again (7.34.16 to 7.34.56 shipped no full study and are inside it). Their figures are in the sections below. Between two such
+7.25.20 again, the A/B of 7.25.22 measured 7.25.21 again, the A/B of 7.26.0 measured 7.25.22 again, the A/B of 7.26.9 measured 7.26.0 again (7.26.1 to 7.26.8 shipped no report, and it was redone after the release), the A/B of 7.27.0 measured 7.26.9 again, the A/B of 7.27.5 measured 7.27.0 again (7.27.1 to 7.27.4 shipped no report, and 7.27.5's was written the day after the release), the A/B of 7.27.7 measured 7.27.5 again, with 7.27.6 (no report) in the same rotation, the A/B of 7.27.10 measured 7.27.7 again (7.27.8 and 7.27.9 changed no measured code), the A/B of 7.27.11 measured 7.27.10 again, the A/B of 7.28.0 measured 7.27.11 again (7.27.12 to 7.27.21, lite releases of the agent and the controlcenter, are inside it), the A/B of 7.28.2 measured 7.28.0 again (7.28.1, the agents' pid file, is inside it), the A/B of 7.28.4 measured 7.28.2 again (7.28.3, the stop of the agent, is inside it), the short A/B of 7.28.5 measured 7.28.4 again, only the figures of the treedb and of the inter-yuno events, and the short A/B of 7.28.8 measured 7.28.5 again, only the inter-yuno events (7.28.6 and 7.28.7 changed no measured code), the A/B of 7.29.0 measured 7.28.8 again (7.28.9 to 7.28.11 shipped no study and are inside it), the A/B of 7.29.2 measured 7.29.0 again (7.29.1 changed no C of the libraries or yunos, only a comment in `helpers.c` and a new test), the A/B of 7.29.3 measured 7.29.2 again, the A/B of 7.30.0 measured 7.29.3 again, pinned to one CPU for the first time, the A/B of 7.31.0 measured 7.30.0 again (7.30.1 to 7.30.26 shipped no study and are inside it), the A/B of 7.31.1 measured 7.31.0 again, the A/B of 7.32.0 measured 7.31.1 again (7.31.2 to 7.31.29 shipped no study and are inside it), the A/B of 7.32.3 measured 7.32.0 again (7.32.1 and 7.32.2 changed no C of the libraries or the yunos, and are inside it), the A/B of 7.33.0 measured 7.32.3 again (7.32.4 to 7.32.13 shipped no study and are inside it), the A/B of 7.34.0 measured 7.33.0 again, the A/B of 7.34.15 measured 7.34.0 again (7.34.1 to 7.34.14 shipped no study and are inside it), and the A/B of 7.34.57 measured 7.34.15 again (7.34.16 to 7.34.56 shipped no full study and are inside it), the A/B of 7.35.0 measured 7.34.57 again. Their figures are in the sections below. Between two such
 reports a figure can move by a few percent with no change of the code (the
 master open of 7.25.20 measured 78.2 ms in its own report and 82.4 ms in the
 A/B of 7.25.21, another day): read a trend against the A/B of its report.
 
-| Figure | Unit | 7.25.4 | 7.25.5 | 7.25.20 | 7.25.21 | 7.25.22 | 7.26.0 | 7.26.9 | 7.27.0 | 7.27.5 | 7.27.7 | 7.27.10 | 7.27.11 | 7.28.0 | 7.28.2 | 7.28.4 | 7.28.5 | 7.29.0 | 7.29.2 | 7.29.3 | 7.30.0 | 7.31.0 | 7.31.1 | 7.32.0 | 7.32.3 | 7.33.0 | 7.34.0 | 7.34.15 | 7.34.57 |
-|--------|------|--------|--------|---------|---------|---------|--------|--------|--------|--------|--------|---------|---------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|---------|---------|
-| Appends per second (`test_topic_pkey_integer`, 4 link layouts) | appends/s | 220,120 | 221,588 | 226,720 | 225,883 | 224,185 | 223,864 | 223,770 | 229,502 | 226,311 | 232,605 | 225,186 | 228,739 | 422,850 | 434,385 | 422,318 | - | 430,866 | 429,111 | 419,306 | 430,594 | 411,868 | 428,805 | 433,087 | 423,246 | 433,412 | 412,070 | 432,588 | 433,860 |
-| Open a store as master, 20 000 md2 files (`perf_timeranger2`) | ms | 92.5 | 80.8 | 78.2 | 81.9 | 79.6 | 81.9 | 79.9 | 82.2 | 81.1 | 78.8 | 79.3 | 79.0 | 77.4 | 76.5 | 81.8 | - | 78.5 | 76.0 | 77.1 | 79.7 | 83.0 | 81.2 | 83.6 | 85.0 | 82.3 | 85.5 | 82.5 | 82.6 |
-| A tm query of one minute of a key | ms | 12.7 | 7.4 (migrated) | 7.35 | 7.66 | 7.47 | 12.8 (every row) | 12.5 | 12.8 | 13.2 | 12.9 | 13.2 | 12.9 | 12.9 | 13.0 | 13.4 | - | 12.9 | 12.9 | 12.6 | 12.7 | 13.7 | 12.6 | 12.9 | 13.4 | 12.8 | 13.7 | 13.2 | 12.9 |
-| treedb: update a node in memory (`perf_tr_treedb`) | us | 3.92 | 2.92 | 2.32 | 2.32 | 2.41 | 2.49 | 2.29 | 2.46 | 2.36 | 2.36 | 2.37 | 2.43 | 1.14 | 1.14 | 1.22 | 1.16 | 1.18 | 1.17 | 1.18 | 1.14 | 1.17 | 1.13 | 1.16 | 1.18 | 1.16 | 1.18 | 1.19 | 1.16 |
-| treedb: update a node and save it | us | 11.75 | 10.81 | 7.66 | 7.77 | 7.75 | 7.80 | 7.48 | 7.84 | 7.62 | 7.59 | 7.70 | 7.90 | 4.05 | 4.07 | 4.25 | 4.10 | 4.19 | 4.27 | 4.36 | 4.11 | 4.27 | 4.17 | 4.20 | 4.24 | 4.17 | 4.21 | 4.25 | 4.18 |
-| treedb: link or unlink two nodes | us | 11.27 | 11.09 | 8.65 | 8.71 | 8.63 | 8.65 | 7.54 | 7.76 | 7.48 | 7.38 | 7.58 | 7.94 | 4.59 | 4.61 | 4.81 | 4.70 | 4.59 | 4.72 | 4.78 | 4.70 | 4.71 | 4.59 | 4.69 | 4.74 | 4.70 | 4.59 | 4.74 | 4.66 |
-| C_TREEDB: open 40 treedbs whose schema did not change (`perf_c_treedb`) | s | 1.84 | 0.649 | 0.318 | 0.340 | 0.333 | 0.335 | 0.359 | 0.383 | 0.374 | 0.331 | 0.344 | 0.357 | 0.256 | 0.253 | 0.325 | 0.266 | 0.267 | 0.272 | 0.269 | 0.253 | 0.310 | 0.266 | 0.270 | 0.321 | 0.270 | 0.260 | 0.279 | 0.268 |
-| One agent audit record of 300 bytes (`perf_rotatory`) | ns | 6,194 | 554 | 572 | 593 | 568 | 570 | 579 | 578 | 573 | 572 | 559 | 564 | 564 | 558 | 603 | - | 567 | 571 | 577 | 567 | 605 | 579 | 592 | 606 | 567 | 579 | 584 | 583 |
-| Event loop echo, 1 KB messages (`perf_yev_ping_pong`) | K msg/s | 152.2 | 150.5 | 150.1 | 147.1 | 150.5 | 149.0 | 146.5 | 144.9 | 143.1 | 148.3 | 145.3 | 147.1 | 151.4 | 147.6 | 143.2 | - | - | - | - | 148.9 | 142.0 | 146.3 | 151.9 | 146.8 | 153.5 | 151.9 | 141.6 | 144.6 |
-| TCP echo through the gobj stack (`perf_tcp_test4`) | round trips/s | 38,706 | 39,344 | 38,191 | 39,715 | 38,292 | 39,511 | 39,034 | 38,744 | 38,301 | 39,107 | 38,877 | 39,035 | 63,478 | 62,915 | 58,567 | - | 61,798 | 60,964 | 61,740 | 64,160 | 61,380 | 63,330 | 64,537 | 61,432 | 65,136 | 65,037 | 61,707 | 62,394 |
+| Figure | Unit | 7.25.4 | 7.25.5 | 7.25.20 | 7.25.21 | 7.25.22 | 7.26.0 | 7.26.9 | 7.27.0 | 7.27.5 | 7.27.7 | 7.27.10 | 7.27.11 | 7.28.0 | 7.28.2 | 7.28.4 | 7.28.5 | 7.29.0 | 7.29.2 | 7.29.3 | 7.30.0 | 7.31.0 | 7.31.1 | 7.32.0 | 7.32.3 | 7.33.0 | 7.34.0 | 7.34.15 | 7.34.57 | 7.35.0 |
+|--------|------|--------|--------|---------|---------|---------|--------|--------|--------|--------|--------|---------|---------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|--------|---------|---------|--------|
+| Appends per second (`test_topic_pkey_integer`, 4 link layouts) | appends/s | 220,120 | 221,588 | 226,720 | 225,883 | 224,185 | 223,864 | 223,770 | 229,502 | 226,311 | 232,605 | 225,186 | 228,739 | 422,850 | 434,385 | 422,318 | - | 430,866 | 429,111 | 419,306 | 430,594 | 411,868 | 428,805 | 433,087 | 423,246 | 433,412 | 412,070 | 432,588 | 433,860 | 425,944 |
+| Open a store as master, 20 000 md2 files (`perf_timeranger2`) | ms | 92.5 | 80.8 | 78.2 | 81.9 | 79.6 | 81.9 | 79.9 | 82.2 | 81.1 | 78.8 | 79.3 | 79.0 | 77.4 | 76.5 | 81.8 | - | 78.5 | 76.0 | 77.1 | 79.7 | 83.0 | 81.2 | 83.6 | 85.0 | 82.3 | 85.5 | 82.5 | 82.6 | 85.7 |
+| A tm query of one minute of a key | ms | 12.7 | 7.4 (migrated) | 7.35 | 7.66 | 7.47 | 12.8 (every row) | 12.5 | 12.8 | 13.2 | 12.9 | 13.2 | 12.9 | 12.9 | 13.0 | 13.4 | - | 12.9 | 12.9 | 12.6 | 12.7 | 13.7 | 12.6 | 12.9 | 13.4 | 12.8 | 13.7 | 13.2 | 12.9 | 12.9 |
+| treedb: update a node in memory (`perf_tr_treedb`) | us | 3.92 | 2.92 | 2.32 | 2.32 | 2.41 | 2.49 | 2.29 | 2.46 | 2.36 | 2.36 | 2.37 | 2.43 | 1.14 | 1.14 | 1.22 | 1.16 | 1.18 | 1.17 | 1.18 | 1.14 | 1.17 | 1.13 | 1.16 | 1.18 | 1.16 | 1.18 | 1.19 | 1.16 | 1.12 |
+| treedb: update a node and save it | us | 11.75 | 10.81 | 7.66 | 7.77 | 7.75 | 7.80 | 7.48 | 7.84 | 7.62 | 7.59 | 7.70 | 7.90 | 4.05 | 4.07 | 4.25 | 4.10 | 4.19 | 4.27 | 4.36 | 4.11 | 4.27 | 4.17 | 4.20 | 4.24 | 4.17 | 4.21 | 4.25 | 4.18 | 4.21 |
+| treedb: link or unlink two nodes | us | 11.27 | 11.09 | 8.65 | 8.71 | 8.63 | 8.65 | 7.54 | 7.76 | 7.48 | 7.38 | 7.58 | 7.94 | 4.59 | 4.61 | 4.81 | 4.70 | 4.59 | 4.72 | 4.78 | 4.70 | 4.71 | 4.59 | 4.69 | 4.74 | 4.70 | 4.59 | 4.74 | 4.66 | 4.84 |
+| C_TREEDB: open 40 treedbs whose schema did not change (`perf_c_treedb`) | s | 1.84 | 0.649 | 0.318 | 0.340 | 0.333 | 0.335 | 0.359 | 0.383 | 0.374 | 0.331 | 0.344 | 0.357 | 0.256 | 0.253 | 0.325 | 0.266 | 0.267 | 0.272 | 0.269 | 0.253 | 0.310 | 0.266 | 0.270 | 0.321 | 0.270 | 0.260 | 0.279 | 0.268 | 0.312 |
+| One agent audit record of 300 bytes (`perf_rotatory`) | ns | 6,194 | 554 | 572 | 593 | 568 | 570 | 579 | 578 | 573 | 572 | 559 | 564 | 564 | 558 | 603 | - | 567 | 571 | 577 | 567 | 605 | 579 | 592 | 606 | 567 | 579 | 584 | 583 | 613 |
+| Event loop echo, 1 KB messages (`perf_yev_ping_pong`) | K msg/s | 152.2 | 150.5 | 150.1 | 147.1 | 150.5 | 149.0 | 146.5 | 144.9 | 143.1 | 148.3 | 145.3 | 147.1 | 151.4 | 147.6 | 143.2 | - | - | - | - | 148.9 | 142.0 | 146.3 | 151.9 | 146.8 | 153.5 | 151.9 | 141.6 | 144.6 | 143.7 |
+| TCP echo through the gobj stack (`perf_tcp_test4`) | round trips/s | 38,706 | 39,344 | 38,191 | 39,715 | 38,292 | 39,511 | 39,034 | 38,744 | 38,301 | 39,107 | 38,877 | 39,035 | 63,478 | 62,915 | 58,567 | - | 61,798 | 60,964 | 61,740 | 64,160 | 61,380 | 63,330 | 64,537 | 61,432 | 65,136 | 65,037 | 61,707 | 62,394 | 63,094 |
 
 A `-` in the 7.28.5 column is a figure its short study did not measure: no code
 of 7.28.5 is on its path, and its last measure is the column of 7.28.4. The
@@ -142,6 +143,74 @@ and reads every row of the key (a topic 7.25.22 did not mark took 402 ms).
 | MQTT connection | A device that connects to the embedded broker, subscribes a topic and disconnects: its session, its subscription and its queues opened and closed. Wall clock, most of it the disk. From 7.34.15 on (`perf_mqtt_churn`). |
 | Create in a `rowid` topic, keys of a store | A node created in a treedb topic whose ids the treedb gives (`perf_tr_treedb`, `create_rowid`), and a store of 4 000 keys: the first append of each, the load of all of them, and the descriptors the process keeps open (`perf_timeranger2 keys`). From 7.34.0 on. |
 | Binary size | Each yuno is one fully static executable. The size includes OpenSSL and the whole framework. |
+
+## 7.35.0 against 7.34.57
+
+7.35.0 is the corrections of a review of 7.34.57. Of the 105 objects of the
+SDK libraries, 17 have other machine code: `timeranger2`, `tr_treedb`,
+`c_auth_bff`, `c_authz`, `c_ievent_srv`, `c_node`, `c_qiogate`, `c_resource2`,
+`c_task`, `c_task_manager`, `c_yuno`, `run_command`, `ydaemon`, `helpers`,
+`rotatory`, `c_mqtt_broker` and `c_prot_mqtt2`. The external libraries are the
+same. This release has no report page. Its figures are here and in its `.json`.
+
+The study measures 7.35.0 against 7.34.57, the last release with a study,
+before the tag. The 7.35.0 side is the commit `43033e5b7` of `main`, the C code
+of the release. The study ran 8 rounds, each binary pinned to one CPU, with a
+load average of 0.8 to 3.2.
+
+```{figure} ./_static/perf/perf_change_7.35.0.svg
+:alt: The change of the time one operation takes, 7.35.0 against 7.34.57. 77 of the 82 figures are inside their noise. Three are faster: a message through a queue gate, acknowledged one by one (14.50 to 13.98 us) or in batches (13.71 to 13.30 us), and the append of a known key while a list with a costly rkey is open (4.33 to 3.82 us). Two are slower because of the place of the code: the read of an ISO date (96.1 to 99.2 ns) and the parse of an HTTP request (1,656 to 1,709 ns).
+:width: 100%
+
+The change of the time one operation takes, left of zero is faster. Grey is
+within the noise of its rounds, blue is faster, red is slower.
+```
+
+```{figure} ./_static/perf/perf_throughput_7.35.0.svg
+:alt: Operations per second on one core in 7.35.0: 425,944 appends, 352,545 appends with a live reader, 619,855 records read, 453,424 records read page by page, 143,650 event loop echoes, 96,134 with an append, 63,094 TCP echoes, 48,146 with an append, 45,530 TLS echoes, 36,269 with an append, 11,718 BFF logins, 29,931 inter-yuno event round trips, 45,796 MQTT QoS 0 round trips and 73,203 HTTP round trips.
+:width: 100%
+
+Operations per second on one core, as each benchmark counts them.
+```
+
+77 of the 82 figures are inside their noise. The study measured the benchmarks
+of the figures that left it again, with 10 more rounds. These are the figures
+that changed, with the 18 rounds together:
+
+| Figure | Change | Rounds | t | Verdict |
+|--------|--------|--------|---|---------|
+| A message through a queue gate, acknowledged one by one (`perf_qiogate`) | -3.6% | 18 | -5.03 | Faster |
+| A message through a queue gate, acknowledged in batches (`perf_qiogate`) | -3.0% | 18 | -5.10 | Faster |
+| Append of a known key, costly `rkey` (`perf_timeranger2`) | -11.7% | 18 | -7.83 | Faster, for the most part the place of the code |
+| Read an ISO date (`perf_micro`) | +3.2% | 18 | 5.25 | Slower, the place of the code |
+| Parse an HTTP request (`perf_micro`) | +3.2% | 18 | 3.00 | Slower, the place of the code |
+
+`C_QIOGATE` sends the json that its queue saved when nobody else holds it. Up
+to 7.34.57 it sent a copy of each message.
+
+The append with a costly `rkey` is the figure that got slower in 7.34.57
+because of the place of its code. The study linked the same objects in six
+places. The append takes 3.84 to 4.62 us in 7.34.57, and 3.81 to 4.10 us in
+7.35.0. `timeranger2.c` has other machine code in 7.35.0, and the study does not
+separate its part.
+
+The two slower figures do no more work. The functions of the dates and the
+HTTP parser have the same machine code in the two releases, and run the same
+instructions:
+
+- To read a date, one call runs 1,535 instructions in the two releases. The
+  study linked the objects of 7.34.57 again, in another order. That 7.34.57
+  takes 3.4% more cycles than the first one, and 7.35.0 takes 3.1% more. The
+  cost is about 3 ns a date.
+- The parse of a request was measured with the same objects in six places. It
+  is 1.1% to 1.6% slower in four of them, and the same in two. The cost is about
+  50 ns a request.
+
+Each yuno is linked in its own way, so a yuno can have these costs or not. The
+release ships them as they are.
+
+The stripped yunos are 4 to 12 KB larger (0.1% or less). The agent is 21 KB
+larger (0.2%).
 
 ## 7.34.57 against 7.34.15
 

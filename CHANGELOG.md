@@ -1,8 +1,24 @@
 # **Changelog**
 
-## Unreleased
+## v7.35.0 (2026-12-23)
 
-The corrections of the review of 7.34.57.
+The corrections of the review of 7.34.57, which six rounds made: the last one
+found nothing. They are in the kernel, so each yuno and both agents must be
+built again. After the update of a node, restart its two agents with
+`systemctl`, and then its yunos. Then correct the modes of the files that
+exist, one time (the order is at the end of *Security*). The external
+libraries are the same (linux-ext-libs 1.38).
+
+The full suite ran on the development machine, after a clean build: 559 of 559
+tests passed.
+
+The study of performance compares this release with 7.34.57: 77 of the 82
+figures are inside their noise. A message through a queue gate costs 3% to 4%
+less CPU, because `C_QIOGATE` does not copy it. An append while a list with a
+costly `rkey` is open is 12% faster, and it is the figure that got slower in
+7.34.57. Two figures are 3% slower: to read an ISO date (3 ns more) and to parse
+an HTTP request (50 ns more). They run the same instructions as before, in
+another place of the executable. The figures are in the performance page.
 
 ### Security
 
@@ -13,9 +29,10 @@ The corrections of the review of 7.34.57.
   that connection). Now `C_IEVENT_SRV` keeps the `Origin` of each connection,
   and `C_AUTHZ` refuses the login by address of a page that is not in
   `allowed_origins`. With no list, only a page of the same machine can log in
-  so. A list gives both permissions, the cookie and the login by address. A token and a password log in as before. Nothing changes for
-  a yuno, `ycommand` or another program that is not a browser. The machines at
-  risk are the ones where a person browses the web and an agent runs.
+  so. A list gives both permissions, the cookie and the login by address. A
+  token and a password log in as before. Nothing changes for a yuno, `ycommand`
+  or another program that is not a browser. The machines at risk are the ones
+  where a person browses the web and an agent runs.
 - **The private key of a certificate is not in the audit of the agent.** Up to
   7.34.57 `install-cert key64=...` left the key in clear in the audit file. Now
   the audit hides every parameter that a command declares as secret, whatever
@@ -182,11 +199,12 @@ The corrections of the review of 7.34.57.
 
 ### The CLI and the JavaScript repositories
 
-- **The `yunetas` CLI:** the login takes only `https://`, `publish-gui` refuses
-  hidden files, `--check-after` exits with 1 when the check cannot be made, and
-  more. The list is in its `CHANGELOG.md`.
-- **gobj-js, gobj-ui, gui_agent and gui_treedb** have corrections and faster
-  tables and charts. The list is in the `CHANGELOG.md` of each repository.
+- **The `yunetas` CLI 1.7.8:** the login takes only `https://`, `publish-gui`
+  refuses hidden files, `--check-after` exits with 1 when the check cannot be
+  made, and more. The list is in its `CHANGELOG.md`.
+- **gobj-js 7.34.2, gobj-ui 7.34.9, gui_agent 1.8.4 and gui_treedb 1.6.0** have
+  corrections and faster tables and charts. The list is in the `CHANGELOG.md`
+  of each repository.
 
 ## v7.34.57 (2026-12-22)
 
