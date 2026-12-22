@@ -888,5 +888,5 @@ int main(int argc, char *argv[])
     } else {
         printf("<-- %sTEST FAILED%s %s\n", On_Red BWhite, Color_Off, APP);
     }
-    return global_result<0? -1 : 0;
+    return test_exit_code(global_result);
 }
