@@ -325,6 +325,13 @@ example.com
 www.example.com
 ```
 
+`issue-cert` of the agent adds the name to this file, and `delete-cert`
+takes it out. They compare the whole name. Up to 7.34.57, `delete-cert` of
+`example.com` also took out `www.example.com`, and `issue-cert` of
+`example.com` did not add it when `www.example.com` was in the file. If a
+copy in the store is older than its certificate, look for its name in this
+file.
+
 ## How live sessions survive the swap
 
 ```{figure} ../_static/cert_hotswap.svg

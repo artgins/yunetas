@@ -52,10 +52,18 @@
 #                               goes (it was a file of yuneta).
 #
 #   After an issue (not a dry run), the name goes into
-#   /yuneta/store/certs/certs.list when that file is there, and the certbot
+#   /yuneta/store/certs/certs.list when that file has something, and the certbot
 #   hook of the package runs: the copy to the store, the reload of nginx and
 #   of the yunos. After a delete, the copies of the store and the name in
-#   certs.list go too, as the user of the agents.
+#   certs.list go too, as the user of the agents. A name of certs.list is
+#   compared whole, as copy-certs.sh reads the list: up to 7.34.57
+#   `example.com` matched `www.example.com` too, so an issue did not add its
+#   name (the certificate never reached the store) and a delete took the
+#   lines of the other certificates out (their copies went stale).
+#
+#   For tests only: run by a user that is not root, with
+#   YUNETA_NODE_CERTS_TEST_ROOT set, every path is under that directory. As
+#   root the variable is ignored.
 #
 #           Copyright (c) 2026, ArtGins.
 #           All Rights Reserved.
@@ -64,22 +72,28 @@ set -u
 set -f      # no pathname expansion: a domain is *.example.com, not a file.
             # The loops over files turn it on for themselves (set +f).
 
+ROOT=""
+if [ "$(id -u)" != "0" ]; then
+    ROOT="${YUNETA_NODE_CERTS_TEST_ROOT:-}"
+fi
+
 PROGRAM="/usr/libexec/yuneta/node-certs"
-REQUEST="/yuneta/agent/node-certs/request"
-STATE_DIR="/var/lib/yuneta/node-certs"
-CONF="/etc/yuneta/node-certs.conf"
-CRED_DIR="/etc/yuneta/certbot"
-LIVE="/etc/letsencrypt/live"
-RENEWAL="/etc/letsencrypt/renewal"
-ACME_WEBROOT="/var/lib/yuneta/acme-webroot"     # root's: the webroot challenge
-HOOK="/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
-STORE="/yuneta/store/certs"
+REQUEST="${ROOT}/yuneta/agent/node-certs/request"
+STATE_DIR="${ROOT}/var/lib/yuneta/node-certs"
+CONF="${ROOT}/etc/yuneta/node-certs.conf"
+CRED_DIR="${ROOT}/etc/yuneta/certbot"
+LIVE="${ROOT}/etc/letsencrypt/live"
+RENEWAL="${ROOT}/etc/letsencrypt/renewal"
+ACME_WEBROOT="${ROOT}/var/lib/yuneta/acme-webroot"     # root's: the webroot challenge
+HOOK="${ROOT}/etc/letsencrypt/renewal-hooks/deploy/reload-certs"
+STORE="${ROOT}/yuneta/store/certs"
+CERTBOT_LOG="${ROOT}/var/log/letsencrypt/letsencrypt.log"
 UNIT_PREFIX="yuneta-node-certs-"
 PLUGINS="dns-ovh dns-cloudflare dns-route53 dns-digitalocean dns-google dns-rfc2136"
 MAX_CRED_BYTES=16384
 TAG="node-certs"
 
-OWNER="$(stat -c %U /yuneta/agent 2>/dev/null || true)"
+OWNER="$(stat -c %U "${ROOT}/yuneta/agent" 2>/dev/null || true)"
 if [ -z "$OWNER" ] || [ "$OWNER" = "root" ] || [ "$OWNER" = "UNKNOWN" ]; then
     OWNER="yuneta"
 fi
@@ -99,8 +113,8 @@ as_owner() {
 
 find_certbot() {
     for c in /usr/bin/certbot /snap/bin/certbot /usr/local/bin/certbot; do
-        if [ -x "$c" ]; then
-            echo "$c"
+        if [ -x "${ROOT}${c}" ]; then
+            echo "${ROOT}${c}"
             return 0
         fi
     done
@@ -185,6 +199,85 @@ result() {
 
 has_lineage() {     # name
     [ -f "${RENEWAL}/$1.conf" ]
+}
+
+#
+#   certs.list, the names that copy-certs.sh copies: a line holds one name or
+#   several, separated by blanks, and a line that starts with # is a comment.
+#   A name is compared whole, never as a part of another one ($i "": as text,
+#   awk compares two names that look like numbers as numbers).
+#
+IN_LIST='
+    { sub(/\r$/, "") }
+    $1 ~ /^#/ { next }
+    {
+        for(i = 1; i <= NF; i++) {
+            if(($i "") == (name "")) {
+                found = 1
+            }
+        }
+    }
+    END { exit(found? 0 : 1) }
+'
+
+#
+#   A line with no other name goes whole, and the lines without the name stay
+#   as they are. A list with no name left keeps a comment: with an empty
+#   certs.list copy-certs.sh copies every certificate of certbot to the store.
+#
+OUT_OF_LIST='
+    { sub(/\r$/, "") }
+    $1 ~ /^#/ { print; lines++; next }
+    {
+        rest = ""
+        hit = 0
+        for(i = 1; i <= NF; i++) {
+            if(($i "") == (name "")) {
+                hit = 1
+            } else {
+                rest = rest (rest == ""? "" : " ") $i
+            }
+        }
+        if(!hit) {
+            print
+            lines++
+        } else {
+            removed = 1
+            if(rest != "") {
+                print rest
+                lines++
+            }
+        }
+    }
+    END {
+        if(removed && !lines) {
+            print "# no certificate is copied to the store (without this file, every one is)"
+        }
+    }
+'
+
+in_certs_list() {           # name
+    as_owner awk -v name="$1" "$IN_LIST" "${STORE}/certs.list"
+}
+
+add_to_certs_list() {       # name
+    as_owner sh -c '
+        if [ -n "$(tail -c 1 "$2")" ]; then
+            printf "\n" >> "$2"    # a last line with no end: not joined to it
+        fi
+        printf "%s\n" "$1" >> "$2"
+    ' sh "$1" "${STORE}/certs.list"
+}
+
+remove_from_certs_list() {  # name
+    as_owner sh -c '
+        tmp="$2.tmp.$$"
+        if awk -v name="$1" "$3" "$2" > "$tmp" && mv -f "$tmp" "$2"; then
+            exit 0
+        fi
+        rm -f "$tmp"
+        exit 1
+    ' sh "$1" "${STORE}/certs.list" "$OUT_OF_LIST"
 }
 
 #
@@ -325,9 +418,9 @@ do_run() {
             done
             "$certbot" "$@" || rc=$?
             if [ "$rc" -eq 0 ] && [ "$dry_run" != "1" ]; then
-                if [ -f "${STORE}/certs.list" ] && ! grep -qwF -- "$name" "${STORE}/certs.list"; then
-                    as_owner sh -c 'printf "%s\n" "$1" >> "$2"' sh "$name" "${STORE}/certs.list" \
-                        || say "cannot add $name to ${STORE}/certs.list"
+                # An empty certs.list is every certificate, as none is: a name in it is only that one
+                if [ -s "${STORE}/certs.list" ] && ! in_certs_list "$name"; then
+                    add_to_certs_list "$name" || say "cannot add $name to ${STORE}/certs.list"
                 fi
                 if [ -x "$HOOK" ]; then
                     "$HOOK" || say "the hook $HOOK failed"
@@ -348,8 +441,7 @@ do_run() {
                 as_owner rm -f "${STORE}/${name}.crt" "${STORE}/${name}.chain" "${STORE}/private/${name}.key" \
                     || say "cannot remove the copies of $name in ${STORE}"
                 if [ -f "${STORE}/certs.list" ]; then
-                    as_owner sh -c 'tmp="$2.tmp.$$" && grep -vwF -- "$1" "$2" > "$tmp"; mv -f "$tmp" "$2"' \
-                        sh "$name" "${STORE}/certs.list" || say "cannot remove $name from certs.list"
+                    remove_from_certs_list "$name" || say "cannot remove $name from certs.list"
                 fi
             fi
             ;;
@@ -359,9 +451,9 @@ do_run() {
     #   What certbot said of each certificate is only in its log, root's: to
     #   the journal of the unit, which certs-job-status shows
     #
-    if [ -f /var/log/letsencrypt/letsencrypt.log ]; then
+    if [ -f "$CERTBOT_LOG" ]; then
         grep -hE '\((success|failure)\)|[Ee]rror|Congratulations|Successfully' \
-            /var/log/letsencrypt/letsencrypt.log 2>/dev/null | tail -n 60 | sed 's/^/certbot: /' >&2
+            "$CERTBOT_LOG" 2>/dev/null | tail -n 60 | sed 's/^/certbot: /' >&2
     fi
 
     if [ "$rc" -eq 0 ]; then
