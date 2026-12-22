@@ -114,6 +114,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import pty
 import socket
 import struct
@@ -267,7 +268,7 @@ async def agent(r, w):
                     {"name": "evil", "content64": b64(ESC_TITLE + "FORGED")}))
                 w.write(answer("EV_TTY_CLOSE", md, {"name": "evil"}))
             if "open-console" in command:
-                name = command.split("name=", 1)[1].split()[0].strip("'")
+                name = command.rsplit("name=", 1)[1].split()[0].strip("'")
                 if command.startswith("command-agent"):
                     w.write(answer("EV_MT_COMMAND_ANSWER", md, None, "Command sent to 1 nodes"))
                 if name == "c-refused":
@@ -619,8 +620,10 @@ async def main():
         ended["rc"] == 0 and ended["by_itself"])
     scenario["name"] = "tty"
     for line in ("open-console name=c1",
-            "command-agent agent_id=n cmd2agent='open-console name=c2 process=bash'"):
-        name = "c1" if "c1" in line else "c2"
+            "command-agent agent_id=n cmd2agent='open-console name=c2 process=bash'",
+            "command-agent agent_id=n cmd2agent=open-console name=c3",
+            "command-agent agent_id=n name=x cmd2agent='open-console name=c4'"):
+        name = re.search(r"\bname=(c\d)", line).group(1)
         out = await ycommand(line)
         check("the console asked (%s): its output goes raw, it is a terminal's" % name,
             "\x1b[1mRAW-%s\x1b[0mMORE" % name in out)

@@ -1805,7 +1805,9 @@ PRIVATE const char *peer_comment(hgobj gobj, json_t *kw)
  *  Is `command` (a line as sent) an open-console, straight to the agent or
  *  in the cmd2agent of a command-agent? Read as names_a_request() reads a
  *  request, and its `name=` (the last one, as for the parser) is left in
- *  `name`. FALSE too for a name that does not fit: no agent opens it.
+ *  `name`: the one of cmd2agent, or the one beside it, which the control
+ *  center passes to the agent (`cmd2agent=open-console name=x`, with no
+ *  quotes). FALSE too for a name that does not fit: no agent opens it.
  ***************************************************************************/
 PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize)
 {
@@ -1819,6 +1821,7 @@ PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize)
     }
     char *rest = line;
     char *word = get_parameter(line, &rest);
+    const char *found = "";
     if(word && strcasecmp(word, "command-agent")==0) {
         char *cmd2agent = NULL;
         char *key;
@@ -1826,6 +1829,8 @@ PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize)
         while((value = get_key_value_parameter(rest, &key, &rest))) {
             if(key && strcasecmp(key, "cmd2agent")==0) {
                 cmd2agent = value;
+            } else if(key && strcasecmp(key, "name")==0) {
+                found = value;
             }
         }
         rest = NULL;
@@ -1833,7 +1838,6 @@ PRIVATE BOOL console_name_asked(const char *command, char *name, int namesize)
     }
     BOOL asked = FALSE;
     if(word && strcasecmp(word, "open-console")==0) {
-        const char *found = "";
         char *key;
         char *value;
         while(rest && (value = get_key_value_parameter(rest, &key, &rest))) {

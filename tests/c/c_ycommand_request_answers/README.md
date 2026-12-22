@@ -104,7 +104,8 @@ a `create-config` on its line). It must do so only for a request it made:
     not open, ignored"*, and, interactive, the keys still make commands. Up
     to 7.33.0 the bytes went raw to the terminal, and the open took the
     keyboard. `open-console name=c1` (and through a control center, in a
-    `cmd2agent`): the output of `c1` goes raw (`ESC [ 1 m`, it is a
+    `cmd2agent`, also as `cmd2agent=open-console name=c3` with no quotes,
+    which ycommand ignored from 7.34.0 to 7.34.57): the output of `c1` goes raw (`ESC [ 1 m`, it is a
     terminal's), not the output of a console `other`, nor what comes after
     its close; an open answered with a close is not opened later. An
     `EV_TTY_DATA` whose `content64` is empty, or is not base64, is a WARNING
