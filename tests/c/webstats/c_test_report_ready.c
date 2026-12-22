@@ -94,6 +94,11 @@
  *             comment that names both files and the gap, in English. Up
  *             to 7.32.13 the comment was in Spanish.
  *
+ *          4) send-today, with one request of today in the access log: the
+ *             report is mailed whatever send_email says (this gobj is the
+ *             email service of webstats), the mail says that the day is
+ *             not over, and the day is not stored.
+ *
  *          The second run is posted to ourselves: EV_REPORT_READY is
  *          published from inside the run, before webstats is idle again.
  *          Between the two runs the memory of the first one is freed: what
@@ -156,6 +161,8 @@ PRIVATE int write_error_log(hgobj gobj);
 PRIVATE int ask_report_day(hgobj gobj);
 PRIVATE int check_stalled_rotation(hgobj gobj);
 PRIVATE void check_first_report(hgobj gobj, json_t *kw);
+PRIVATE int write_log_of_today(hgobj gobj);
+PRIVATE void check_today(hgobj gobj, json_t *kw);
 PRIVATE BOOL is_cut_key(const char *key);
 PRIVATE BOOL is_time_or_empty(const char *at);
 PRIVATE json_int_t cuts_of(hgobj gobj, json_t *kw, const char *counter);
@@ -165,6 +172,7 @@ PRIVATE json_int_t dropped_of(hgobj gobj, json_t *kw, const char *counter);
  *          Data: config, public data, private data
  ***************************************************************************/
 GOBJ_DEFINE_EVENT(EV_SECOND_RUN);
+GOBJ_DEFINE_EVENT(EV_RUN_TODAY);
 
 /*---------------------------------------------*
  *      Attributes
@@ -858,6 +866,59 @@ PRIVATE int ask_report_day(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The access log with one request of now. The month is written by hand:
+ *  %b follows the locale.
+ ***************************************************************************/
+PRIVATE int write_log_of_today(hgobj gobj)
+{
+    const char *months[] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+
+    char line[512];
+    snprintf(line, sizeof(line),
+        "203.0.113.30 - - [%02d/%s/%04d:%02d:%02d:%02d +0000] \"GET / HTTP/1.1\" 200 10 \"-\" \"Mozilla/5.0\"\n",
+        tm.tm_mday, months[tm.tm_mon], tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec
+    );
+    return write_file(gobj, "access.log", line);
+}
+
+/***************************************************************************
+ *  The report of send-today: published, and not in the store
+ ***************************************************************************/
+PRIVATE void check_today(hgobj gobj, json_t *kw)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *kw_get = json_pack("{s:s}", "report_date", kw_get_str(gobj, kw, "date", "", 0));
+    json_t *jn_resp = gobj_command(priv->webstats, "get-report", kw_get, gobj);
+    BOOL stored = kw_get_int(gobj, jn_resp, "result", 0, 0) >= 0;
+    JSON_DECREF(jn_resp)
+
+    json_int_t requests = kw_get_int(gobj, kw, "totals`requests", -1, 0);
+
+    if(requests == 1 && !stored) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Today was published and not stored",
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "send-today published a wrong report, or stored it",
+            "requests",     "%ld", (long)requests,
+            "stored",       "%d", stored,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
  *  A stalled rotation: the live access log three hours older than its
  *  '.1', as when the web server never reopened its log. list-sources
  *  answers an error that names both files and the gap, in English.
@@ -973,7 +1034,7 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         write_file(gobj, "error.log", "");
         gobj_post_event(gobj, EV_SECOND_RUN, 0, gobj);
 
-    } else {
+    } else if(priv->runs == 2) {
         if(requests == REQUESTS) {
             gobj_log_info(gobj, 0,
                 "msgset",       "%s", MSGSET_INFO,
@@ -990,6 +1051,10 @@ PRIVATE int ac_report_ready(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                 NULL
             );
         }
+        gobj_post_event(gobj, EV_RUN_TODAY, 0, gobj);
+
+    } else {
+        check_today(gobj, kw);
         set_yuno_must_die();
     }
 
@@ -1037,6 +1102,59 @@ PRIVATE int ac_second_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 #endif
 
     ask_report_day(gobj);
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The report of today, so far
+ ***************************************************************************/
+PRIVATE int ac_run_today(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    write_log_of_today(gobj);
+
+    json_t *jn_resp = gobj_command(priv->webstats, "send-today", 0, gobj);
+    if(kw_get_int(gobj, jn_resp, "result", -1, 0) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "send-today refused",
+            NULL
+        );
+        set_yuno_must_die();
+    }
+    JSON_DECREF(jn_resp)
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The mail of send-today: the only run that sends one
+ ***************************************************************************/
+PRIVATE int ac_send_email(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *subject = kw_get_str(gobj, kw, "subject", "", 0);
+    const char *body = kw_get_str(gobj, kw, "body", "", 0);
+
+    if(strstr(subject, "(so far): 1 requests") && strstr(body, "The day is not over")) {
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "The mail of today says that the day is not over",
+            NULL
+        );
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "A wrong mail of today",
+            "subject",      "%s", subject,
+            NULL
+        );
+    }
 
     KW_DECREF(kw)
     return 0;
@@ -1092,6 +1210,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_idle[] = {
         {EV_REPORT_READY,           ac_report_ready,            0},
         {EV_SECOND_RUN,             ac_second_run,              0},
+        {EV_RUN_TODAY,              ac_run_today,               0},
+        {EV_SEND_EMAIL,             ac_send_email,              0},
         {0,0,0}
     };
 
@@ -1103,6 +1223,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     event_type_t event_types[] = {
         {EV_REPORT_READY,   0},
         {EV_SECOND_RUN,     0},
+        {EV_RUN_TODAY,      0},
+        {EV_SEND_EMAIL,     0},
         {0, 0}
     };
 

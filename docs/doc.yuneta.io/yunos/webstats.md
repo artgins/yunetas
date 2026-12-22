@@ -321,6 +321,8 @@ only web server, and the yuno does not read that file any more.
 |---------|-------------|
 | `help` | Command help |
 | `analyze-now` | Build the report of yesterday, now |
+| `send-yesterday` | Build the report of yesterday and mail it, whatever `send_email` says |
+| `send-today` | Build the report of today, from midnight until now, and mail it, whatever `send_email` says. The report is not stored |
 | `report-day report_date=YYYY-MM-DD [send=1]` | Rebuild any day still on disk |
 | `get-report report_date=YYYY-MM-DD` | The stored record of a day |
 | `list-reports` | The days held in the store |

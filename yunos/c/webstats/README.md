@@ -11,7 +11,8 @@ email. To use it:
 2. After the install, run the command `list-sources`. Make sure that the yuno
    can read each log file whose `missing_ok` is `false`, and that no rotation
    is stalled (§3.2, §9.1, §11).
-3. To get the report of yesterday now, run `analyze-now`. To build the report
+3. To get the report of yesterday now, run `analyze-now`. To get the report of
+   today by mail, until now, run `send-today`. To build the report
    of another day again, run `report-day report_date=YYYY-MM-DD` (§11).
 
 The rest of this document is the design. Each day, the yuno reads the logs of
@@ -720,6 +721,7 @@ zero. Compared with zero, the first morning reads as *everything doubled*.
     "version": 5,
     "node": "node1",
     "generated_at": 1754400000,
+    "partial": false,
     "sources": [
         {"file": ".../access.log", "lines": 14321, "kept": 9812,
          "unparsed": 3, "bytes": 3500000, "too_long": 0, "not_utf8": 0}
@@ -765,7 +767,7 @@ address is private. Every row of those two tables carries `banned` when the
 yuno read the log of fail2ban (§7.4). Version 2 added `whois`. Version 3 added
 `banned` and `fail2ban`. Version 4 keeps only the busiest `top_n` vhosts in
 `by_vhost`, and added `other_vhosts` and `cut_keys`. Version 5 added
-`own_yunos` (§6). An older record is the
+`own_yunos` (§6) and `partial`, which is always `false` in the store (§11). An older record is the
 same without them. `latency`
 keeps the raw buckets, so that two days can be added. `latency_summary` is what
 a reader looks at. `sources[].lines` is what the file holds, `kept` is what
@@ -1086,11 +1088,23 @@ not show zeros.
 | Command | What it does |
 |---|---|
 | `analyze-now` | build the report of yesterday, now |
+| `send-yesterday` | build the report of yesterday and mail it, whatever `send_email` says |
+| `send-today` | build the report of today, from midnight until now, and mail it, whatever `send_email` says. It is not stored |
 | `report-day report_date=YYYY-MM-DD [send=1]` | build again any day that is still on disk. Sends only with `send=1` |
 | `get-report report_date=YYYY-MM-DD` | the stored aggregate record, newest version of that day |
 | `list-reports` | the dates held in `daily_stats` |
 | `list-sources` | the files that it will read, whether each is readable now, whether a missing one is expected (`missing_ok`, §3.2), and whether any rotation is stalled (answers error if one is) |
 | `preview-report report_date=YYYY-MM-DD` | the mail body of a stored day, as HTML, without sending it |
+
+To see how the day goes, run `send-today`. For example:
+
+```bash
+ycommand -c 'command-yuno yuno_role=webstats service=webstats command=send-today'
+```
+
+The subject of the mail says *"(so far)"*, and the mail says the hour that it
+reaches. The yuno does not store this report: the store holds whole days, and
+the daily run of the next morning makes the one of today.
 
 ⚠️ **The day parameter is `report_date`, not `date`.** `command-yuno` gives its
 WHOLE kw to the node query that selects the yuno. Thus a parameter with the

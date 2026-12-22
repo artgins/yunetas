@@ -168,7 +168,7 @@ typedef struct {
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
-PRIVATE int start_run(hgobj gobj, const char *date, BOOL send);
+PRIVATE int start_run(hgobj gobj, const char *date, BOOL send, BOOL partial);
 PRIVATE int start_next_file(hgobj gobj);
 PRIVATE int finish_run(hgobj gobj);
 PRIVATE int arm_schedule(hgobj gobj);
@@ -237,6 +237,7 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_analyze_now(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_send_yesterday(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *run_yesterday(hgobj gobj, BOOL send, json_t *kw);
+PRIVATE json_t *cmd_send_today(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_report_day(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_get_report(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_reports(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -289,6 +290,7 @@ SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
 SDATACM (DTP_SCHEMA,    "analyze-now",      0,                  0,              cmd_analyze_now, "Build the report of yesterday, now (mailed only if send_email is on)"),
 SDATACM (DTP_SCHEMA,    "send-yesterday",   0,                  0,              cmd_send_yesterday, "Build the report of yesterday and mail it, whatever send_email says"),
+SDATACM (DTP_SCHEMA,    "send-today",       0,                  0,              cmd_send_today, "Build the report of today, from midnight until now, and mail it, whatever send_email says. It is not stored"),
 SDATACM (DTP_SCHEMA,    "report-day",       0,                  pm_report_day,  cmd_report_day, "Rebuild the report of a day still on disk"),
 SDATACM (DTP_SCHEMA,    "get-report",       0,                  pm_get_report,  cmd_get_report, "Get a stored report"),
 SDATACM (DTP_SCHEMA,    "list-reports",     0,                  0,              cmd_list_reports, "List the days already reported"),
@@ -644,6 +646,51 @@ PRIVATE json_t *cmd_send_yesterday(hgobj gobj, const char *cmd, json_t *kw, hgob
 }
 
 /***************************************************************************
+ *  The report of today, from midnight until now: mailed, never stored. The
+ *  day is not over, and the store holds whole days.
+ ***************************************************************************/
+PRIVATE json_t *cmd_send_today(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    char date[DATE_SIZE];
+    if(day_before_of(gobj, time(NULL), 0, date, sizeof(date)) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot compute today's date",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(start_run(gobj, date, TRUE, TRUE) < 0) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: cannot start a run, one is already running",
+                gobj_yuno_role_plus_name()
+            ),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: reading the logs of %s until now, the report will be mailed",
+            gobj_yuno_role_plus_name(), date
+        ),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *  Build the report of yesterday, and send it when `send`.
  ***************************************************************************/
 PRIVATE json_t *run_yesterday(hgobj gobj, BOOL send, json_t *kw)
@@ -662,7 +709,7 @@ PRIVATE json_t *run_yesterday(hgobj gobj, BOOL send, json_t *kw)
         );
     }
 
-    if(start_run(gobj, date, send) < 0) {
+    if(start_run(gobj, date, send, FALSE) < 0) {
         return msg_iev_build_response(
             gobj,
             -1,
@@ -738,7 +785,7 @@ PRIVATE json_t *cmd_report_day(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         }
     }
 
-    if(start_run(gobj, date, send) < 0) {
+    if(start_run(gobj, date, send, FALSE) < 0) {
         return msg_iev_build_response(
             gobj,
             -1,
@@ -3989,8 +4036,9 @@ PRIVATE void apply_whois(hgobj gobj)
 
 /***************************************************************************
  *  Start a run for a day. Returns -1 if a run is already going.
+ *  `partial`: the day is not over. The report says so and is not stored.
  ***************************************************************************/
-PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
+PRIVATE int start_run(hgobj gobj, const char *date, BOOL send, BOOL partial)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -4037,6 +4085,7 @@ PRIVATE int start_run(hgobj gobj, const char *date, BOOL send)
         "server_errors",
         "top"
     );
+    json_object_set_new(priv->jn_report, "partial", json_boolean(partial));
     json_object_set_new(priv->jn_report, "totals", json_pack("{s:I, s:I, s:I, s:{}}",
         "requests", (json_int_t)0,
         "bytes", (json_int_t)0,
@@ -4280,9 +4329,10 @@ PRIVATE int complete_run(hgobj gobj)
      *  and published the empty one it had read.
      */
     json_int_t got = report_activity(gobj, priv->jn_report);
+    BOOL partial = json_is_true(json_object_get(priv->jn_report, "partial"));
 
     json_t *stored = NULL;
-    if(got == 0) {
+    if(got == 0 && !partial) {
         stored = load_report(gobj, priv->target_date);
         if(stored && report_activity(gobj, stored) > 0) {
             gobj_log_warning(gobj, 0,
@@ -4301,7 +4351,7 @@ PRIVATE int complete_run(hgobj gobj)
     if(stored) {
         JSON_DECREF(priv->jn_report)
         priv->jn_report = stored;
-    } else {
+    } else if(!partial) {
         store_report(gobj);     // Error already logged
         prune_store(gobj);      // Error already logged
     }
@@ -4752,6 +4802,21 @@ PRIVATE gbuffer_t *build_html_report(hgobj gobj, json_t *report)
         (long long)json_integer_value(json_object_get(errors, "total")),
         (long long)json_integer_value(json_object_get(probes, "requests"))
     );
+
+    if(json_is_true(json_object_get(report, "partial"))) {
+        char until[16] = "";
+        time_t generated_at = (time_t)json_integer_value(json_object_get(report, "generated_at"));
+        struct tm tm;
+        if(localtime_r(&generated_at, &tm)) {
+            strftime(until, sizeof(until), "%H:%M", &tm);
+        }
+        gbuffer_printf(gbuf,
+            "<div style=\"color:#a60;font-size:13px;margin:-10px 0 14px\">"
+            "<b>The day is not over</b>: this is from midnight until %s. "
+            "The other days it is compared with are whole.</div>",
+            until
+        );
+    }
 
     json_int_t compared = json_integer_value(json_object_get(visitors, "compared_days"));
     gbuffer_printf(gbuf,
@@ -5388,6 +5453,11 @@ PRIVATE int send_report(hgobj gobj)
         json_object_get(priv->jn_report, "errors"), "total", 0, 0
     );
 
+    char day[64];
+    snprintf(day, sizeof(day), "%s%s", priv->target_date,
+        json_is_true(json_object_get(priv->jn_report, "partial"))? " (so far)" : ""
+    );
+
     char subject[NAME_MAX];
     if(requests == 0 && nerrors == 0) {
         /*
@@ -5396,15 +5466,15 @@ PRIVATE int send_report(hgobj gobj)
          *  it breaks cannot be told from a quiet day.
          */
         snprintf(subject, sizeof(subject), "%s %s: NO DATA",
-            get_hostname(), priv->target_date
+            get_hostname(), day
         );
     } else if(s5xx > 0) {
         snprintf(subject, sizeof(subject), "%s %s: %lld 5xx, %lld requests",
-            get_hostname(), priv->target_date, (long long)s5xx, (long long)requests
+            get_hostname(), day, (long long)s5xx, (long long)requests
         );
     } else {
         snprintf(subject, sizeof(subject), "%s %s: %lld requests, %lld errors",
-            get_hostname(), priv->target_date,
+            get_hostname(), day,
             (long long)requests, (long long)nerrors
         );
     }
@@ -5457,7 +5527,7 @@ PRIVATE int ac_schedule(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     snprintf(priv->served_day, sizeof(priv->served_day), "%s", date);
 
-    start_run(gobj, date, priv->send_email);    // Error already logged
+    start_run(gobj, date, priv->send_email, FALSE);     // Error already logged
 
     KW_DECREF(kw)
     return 0;

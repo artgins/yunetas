@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **`send-today`, a command of `webstats`.** It builds the report of today,
+  from midnight until now, and mails it:
+  `ycommand -c 'command-yuno yuno_role=webstats service=webstats command=send-today'`.
+  The subject and the mail say that the day is not over. The report is not
+  stored: the daily run makes the one of the whole day.
+
 ### Changed
 
 - **`webstats` knows our own requests with no list of addresses.** A request

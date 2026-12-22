@@ -100,6 +100,11 @@ No mail is sent (`send_email: false`, `send=0`), no registry is asked
 (`whois_enabled: false`). The logs and the store live under
 `/tmp/test_webstats_report_ready`, rebuilt at each run.
 
+After those runs, `send-today` runs with one request of today in the access
+log. The driver is the email service of webstats, so it receives the mail,
+with `send_email` off. The subject and the mail must say that the day is not
+over, and `get-report` must find no report of today.
+
 ## `schedule_slot`
 
 The day a scheduled run reports is the day before its slot, the

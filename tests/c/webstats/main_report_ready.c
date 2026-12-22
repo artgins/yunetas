@@ -72,6 +72,8 @@ PRIVATE char variable_config[]= "\
                 'fail2ban_log_path': '',                            \n\
                 'whois_enabled': false,                             \n\
                 'send_email': false,                                \n\
+                'email_to': 'reader@example.com',                   \n\
+                'email_service': 'c_test',                          \n\
                 'top_n': 4,                                         \n\
                 'max_vhosts': 5,                                    \n\
                 'max_visitors': 2,                                  \n\
@@ -146,7 +148,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Creating __timeranger2__.json",
@@ -158,6 +160,8 @@ static int register_yuno_and_more(void)
         "msg", "Second run published the stored day",
         "msg", "Log rotation STALLED: the server never reopened, it still writes to the rotated file",
         "msg", "list-sources answered the stalled rotation",
+        "msg", "The mail of today says that the day is not over",
+        "msg", "Today was published and not stored",
         "msg", "Exit to die",
         "msg", "Pausing yuno",
         "msg", "Yuno stopped, gobj end"
