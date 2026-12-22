@@ -741,6 +741,15 @@ nearest first:
   (`pkey`, `rkey`) are not secrets, and stay. `cookie_domain` is redacted
   too: it holds `cookie`.
 
+  A parameter that a command of the agent declares `SDF_SECRET` is a secret
+  too, whatever its name. `key64` of `install-cert` (the private key of a
+  certificate) is one. Up to 7.34.57 the audit read only the names, and it
+  wrote that key in clear. The record is now:
+
+  ```text
+  install-cert name=internal crt64=LS0t… key64=<redacted>
+  ```
+
   Also the `value` of a `write-attr` whose `attribute` has such a name, also
   when `attribute` and `value` come in a JSON object of the kw. Here the keys
   are read in any case (`ATTRIBUTE=api_key VALUE=…` is redacted too). That is

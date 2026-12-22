@@ -90,6 +90,13 @@ PRIVATE int s_errors = 0;
 PRIVATE const char *a_write_tty[] = {"EV_WRITE_TTY", 0};
 PRIVATE const char *a_help[] = {"h", "?", 0};
 PRIVATE const char *a_list_yunos[] = {"1", 0};
+PRIVATE sdata_desc_t pm_install_cert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "name",         0,              0,          "Name of the pair"),
+SDATAPM (DTP_STRING,    "fullchain64",  0,              0,          "The chain, in base64"),
+SDATAPM (DTP_STRING,    "key64",        SDF_SECRET,     0,          "The private key, in base64"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t command_table[] = {
 /*-CMD2--type-----------name----------------flag----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM2 (DTP_SCHEMA,   "help",             0,                  a_help,             0,              0,              "Command's help"),
@@ -100,6 +107,7 @@ SDATACM2 (DTP_SCHEMA,   "command-yuno",     SDF_WILD_CMD,       0,              
 SDATACM2 (DTP_SCHEMA,   "write-tty",        0,                  a_write_tty,        0,              0,              "Write data to tty"),
 SDATACM2 (DTP_SCHEMA,   "list-yunos",       0,                  a_list_yunos,       0,              0,              "List yunos"),
 SDATACM2 (DTP_SCHEMA,   "run-yuno",         0,                  0,                  0,              0,              "Run yuno"),
+SDATACM2 (DTP_SCHEMA,   "install-cert",     0,                  0,                  pm_install_cert,0,              "Install a certificate"),
 SDATA_END()
 };
 
@@ -680,6 +688,49 @@ PRIVATE void test_secrets(void)
         "(d) what is not a secret stays");
     JSON_DECREF(jn_record)
     JSON_DECREF(kw)
+}
+
+/***************************************************************************
+ *  (d1) a parameter that the command table declares SDF_SECRET is a secret
+ *  whatever its name says. Up to 7.34.57 the audit knew the secrets by
+ *  their name only, and `install-cert key64=` wrote the private key of a
+ *  certificate in clear.
+ ***************************************************************************/
+PRIVATE void test_declared_secrets(void)
+{
+#define FAKE_KEY64 "bm90IGEga2V5LCBhIHRlc3Q="
+
+    check_no_secret("install-cert name=example.com fullchain64=Y2hhaW4= key64=" FAKE_KEY64,
+        NULL, "bm90IGEga2V5", "(d1) key64= in the command text");
+    check_no_secret("install-cert name=example.com KEY64='" FAKE_KEY64 "'",
+        NULL, "bm90IGEga2V5", "(d1) KEY64='...', another case and quoted");
+
+    json_t *kw = json_pack("{s:s, s:s}", "name", "example.com", "key64", FAKE_KEY64);
+    check_no_secret("install-cert", kw, "bm90IGEga2V5", "(d1) kw.key64");
+    JSON_DECREF(kw)
+
+    check_no_secret("command-agent agent_id=x cmd2agent='install-cert name=example.com key64=" FAKE_KEY64 "'",
+        NULL, "bm90IGEga2V5", "(d1) in the command carried by command-agent (text)");
+    kw = json_pack("{s:s, s:s}", "agent_id", "x",
+        "cmd2agent", "install-cert name=example.com key64=" FAKE_KEY64
+    );
+    check_no_secret("command-agent", kw, "bm90IGEga2V5", "(d1) in the command carried by command-agent (kw)");
+    JSON_DECREF(kw)
+
+    check_no_secret("command-agent agent_id=x kw='{\"key64\": \"" FAKE_KEY64 "\"}'",
+        NULL, "bm90IGEga2V5", "(d1) in a json given in the command text");
+
+    /*
+     *  What the table does not declare stays, a name that only looks like it too
+     */
+    json_t *jn_record = audit_record_build(
+        "install-cert name=example.com fullchain64=Y2hhaW4= key64=" FAKE_KEY64 " key6=seen key640=seen2",
+        NULL, DATE, command_table
+    );
+    check(record_holds(jn_record, "example.com") && record_holds(jn_record, "Y2hhaW4=") &&
+        record_holds(jn_record, "key6=seen") && record_holds(jn_record, "key640=seen2"),
+        "(d1) the other parameters stay");
+    JSON_DECREF(jn_record)
 }
 
 /***************************************************************************
@@ -3196,6 +3247,7 @@ int main(int argc, char *argv[])
     test_read_only();
     test_marks_at_the_end_of_the_text();
     test_secrets();
+    test_declared_secrets();
     test_nested_positional_secret();
     test_shell_quote();
     test_shell_quote_splice();

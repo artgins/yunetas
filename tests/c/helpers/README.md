@@ -48,7 +48,9 @@ read-only command is recorded with command, date and user only. The kw of the
 caller is not modified. A secret (`password`, `pwd`, `secret`, `token`, `jwt`,
 `private_key`, … in the text, in the kw at any depth, in the command carried by
 `command-yuno`, in a json given as text, the `value` of a `write-attr` of a
-secret attribute) is `<redacted>`. In a command line nested in another one
+secret attribute) is `<redacted>`. So is a parameter that the command table
+declares `SDF_SECRET`, whatever its name (`install-cert key64=`, 7.34.57 wrote
+it), in the same places. In a command line nested in another one
 (the `command` of `command-yuno` / `command-agent`, quoted or not, in the text
 or in the kw, and the command the agent forwards, whose kw holds the wrapper's
 line in `__command__`), every word with no key after the command name is
@@ -490,8 +492,8 @@ stdin carrying `abc`, a newline and two ctrl+d, both readers of `cat
 even the first).
 `run_command_timeout()`: a command that ends in its time gives its output,
 also one that closes its output and exits a little later, and 0 is no
-limit. A command that does not end in 300 ms (`sleep 300`; one that writes
-for ever; one that closes its output and stays; `sleep 300 & exit 0`, a
+limit. A command that does not end in 300 ms (`sleep 300`, one that writes
+for ever, one that closes its output and stays, or `sleep 300 & exit 0`, a
 process left in the background with the pipe) answers NULL in about that
 time, nothing of its process group is left alive, and there is no zombie
 (four ERRORs *"Command killed: it did not end in its time"* in the output
@@ -504,9 +506,9 @@ replacement, no occurrence, and NULL (logged) for a missing argument or an
 empty `old` (four ERRORs in the output are expected).
 
 `test_replace_cli_vars` covers `replace_cli_vars()`: `$$(file)` and
-`^^(file)` are the base64 of the file, also twice in a line; `(^^name^^)`, a
+`^^(file)` are the base64 of the file, also twice in a line. `(^^name^^)`, a
 variable of a configuration, is text of the command, alone and beside a
-`$$(file)` (up to 7.34.54 it was refused as a bad `^^(...)`); and `a$$b`,
+`$$(file)` (up to 7.34.54 it was refused as a bad `^^(...)`). `a$$b`,
 `a^^b`, a `(^^name` with no end, an empty name and a file that does not exist
 are refused with a comment that says why.
 

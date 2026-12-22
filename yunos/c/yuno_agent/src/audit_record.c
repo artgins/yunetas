@@ -46,7 +46,12 @@
  *            record wrote them in clear):
  *            password, user_passw, client_secret, access_token, api_key,
  *            x-api-key, http_cookie, private_key, ... (see its lists in
- *            helpers.c for why each one is there). And the
+ *            helpers.c for why each one is there). And a parameter that a
+ *            command of the agent declares SDF_SECRET, whatever its name:
+ *            its name is a secret's in the record of any command
+ *            (is_declared_secret()). `key64` of install-cert, the private
+ *            key of a certificate, has no secret's name: up to 7.34.57 it
+ *            was written in clear. And the
  *            `value` of a write-attr whose `attribute` has such a name (any
  *            case, in the text, in the kw, in a kw string, or in the same
  *            json object; with its json escapes decoded: api\u005fkey).
@@ -349,6 +354,7 @@ typedef enum {
 } cut_t;
 
 typedef struct {
+    const sdata_desc_t *command_table;  // whose SDF_SECRET parameters are secrets, NULL: by name only
     BOOL tty;               // content64 of a console write: its size only
     BOOL value_is_secret;   // write-attr of a secret attribute: `value` is a secret
     size_t budget;          // bytes that can still be scanned for this record
@@ -761,12 +767,78 @@ PRIVATE char ascii_lower(char c)
     return (c >= 'A' && c <= 'Z')? (char)(c + ('a' - 'A')): c;
 }
 
+/*
+ *  The parameters that a command table declares SDF_SECRET and whose name
+ *  is no secret's (the others is_secret_name_any() knows). Of every command
+ *  of the table, not of the one recorded: a command can carry another one.
+ *  Made once for a table (a static array of its gclass): a peer can send a
+ *  text with millions of keys.
+ */
+#define DECLARED_SECRETS_MAX    32
+
+typedef struct {
+    const sdata_desc_t *command_table;
+    size_t n;
+    BOOL full;          // more than the names kept: every key is a secret's
+    const char *names[DECLARED_SECRETS_MAX];
+} declared_secrets_t;
+
+PRIVATE declared_secrets_t declared_secrets;
+
+PRIVATE BOOL name_is_kept(const declared_secrets_t *d, const char *key, size_t len)
+{
+    for(size_t i=0; i<d->n; i++) {
+        if(strlen(d->names[i]) == len && strncasecmp(d->names[i], key, len) == 0) {
+            return TRUE;    // any case, as the parser takes a key
+        }
+    }
+    return FALSE;
+}
+
+PRIVATE void make_declared_secrets(declared_secrets_t *d, const sdata_desc_t *command_table)
+{
+    memset(d, 0, sizeof(*d));
+    d->command_table = command_table;
+    for(const sdata_desc_t *pcmd = command_table; pcmd->name; pcmd++) {
+        for(const sdata_desc_t *pm = pcmd->schema; pm && pm->name; pm++) {
+            size_t len = strlen(pm->name);
+            if(!(pm->flag & SDF_SECRET) || is_secret_name_any(pm->name, len) ||
+                    strcasecmp(pm->name, CONTENT64_KEY) == 0 || name_is_kept(d, pm->name, len)) {
+                continue;
+            }
+            if(d->n >= DECLARED_SECRETS_MAX) {
+                d->full = TRUE;
+                gobj_log_error(0, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "Audit: too many secret parameters in the command table, no value is written",
+                    "max",          "%d", DECLARED_SECRETS_MAX,
+                    NULL
+                );
+                return;
+            }
+            d->names[d->n++] = pm->name;
+        }
+    }
+}
+
+PRIVATE BOOL is_declared_secret(const char *key, size_t len, const sdata_desc_t *command_table)
+{
+    if(!command_table || len == 0) {
+        return FALSE;
+    }
+    if(declared_secrets.command_table != command_table) {
+        make_declared_secrets(&declared_secrets, command_table);
+    }
+    return declared_secrets.full || name_is_kept(&declared_secrets, key, len);
+}
+
 PRIVATE key_kind_t key_kind_as_is(const char *key, size_t len, const redact_ctx_t *ctx)
 {
     if(len == strlen(CONTENT64_KEY) && strncasecmp(key, CONTENT64_KEY, len) == 0) {
         return KEY_CONTENT64;
     }
-    if(is_secret_name_any(key, len)) {
+    if(is_secret_name_any(key, len) || is_declared_secret(key, len, ctx->command_table)) {
         return KEY_SECRET;
     }
     if(ctx->value_is_secret && len == 5 && strncasecmp(key, "value", 5) == 0) {
@@ -3181,6 +3253,7 @@ PRIVATE json_t *record_build(
     }
 
     redact_ctx_t ctx = {
+        .command_table = command_table,
         .tty = (strcmp(verb, TTY_WRITE) == 0 || strcmp(inner, TTY_WRITE) == 0 ||
             strcmp(inner_other_case, TTY_WRITE) == 0)? TRUE: FALSE,
         .value_is_secret = FALSE,
