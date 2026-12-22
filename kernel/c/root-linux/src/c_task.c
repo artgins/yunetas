@@ -108,7 +108,9 @@
  *  execute_action() and the kernel read the freed memory afterwards.
  *
  *  A task stopped inside one of its results (its owner stops it in what
- *  the result published) runs no next job: the run is over there.
+ *  the result published) runs no next job: the run is over there. If the
+ *  owner starts it again there, the new run stays in its first job: the
+ *  result that returns is of the run before.
  *
  *  While its end waits its turn the owner can still act: a task it STOPS
  *  publishes no EV_END_TASK (a volatile one is destroyed all the same), and
@@ -617,6 +619,7 @@ PRIVATE int execute_action(hgobj gobj)
     }
 
     int idx_job = priv->idx_job;
+    json_int_t run = priv->run;
     int ret = (int)(size_t)gobj_local_method(
         priv->gobj_jobs,
         action,
@@ -653,8 +656,8 @@ PRIVATE int execute_action(hgobj gobj)
         }
     }
 
-    if(priv->idx_job != idx_job || !gobj_in_this_state(gobj, ST_IDLE)) {
-        return 0;   // the result came inside the action: the task went on without this call
+    if(priv->run != run || priv->idx_job != idx_job || !gobj_in_this_state(gobj, ST_IDLE)) {
+        return 0;   // the result came inside the action, or a new run: the task went on without this call
     }
 
     if(ret < 0) {
@@ -719,6 +722,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  call, not just the last one. A json_incref() here would leave the
      *  gbuffer with one incref less than its decrefs: double free.
      */
+    json_int_t run = priv->run;
     int ret = (int)(size_t)gobj_local_method(
         priv->gobj_jobs,
         action,
@@ -755,10 +759,11 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
     }
 
-    if(!gobj_is_running(gobj)) {
+    if(!gobj_is_running(gobj) || priv->run != run) {
         /*
          *  Stopped inside its result (its owner stopped it in what the
-         *  result published): the run is over, no next job
+         *  result published), and perhaps started again: the run of this
+         *  result is over, no next job
          */
         KW_DECREF(kw)
         return 0;

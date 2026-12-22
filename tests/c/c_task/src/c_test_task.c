@@ -61,6 +61,12 @@
  *         "GClass Attribute NOT FOUND", and the first job never ran; and
  *         "idx_job" did not exist.
  *
+ *      J) The owner stops a task that is not volatile and starts it AGAIN
+ *         inside its job's result. The result is of the run before: the new
+ *         run waits in its first job, and its own answer ends it, with
+ *         result 0 and two results processed. Up to 7.34.57 the result that
+ *         returned moved the new run to the next job: here, to its end.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -96,6 +102,7 @@ PRIVATE int start_case_f(hgobj gobj);
 PRIVATE int start_case_g(hgobj gobj);
 PRIVATE int start_case_h(hgobj gobj);
 PRIVATE int start_case_i(hgobj gobj);
+PRIVATE int start_case_j(hgobj gobj);
 PRIVATE int check_case(
     hgobj gobj,
     const char *case_name,
@@ -140,7 +147,7 @@ typedef struct _PRIVATE_DATA {
     hgobj local_results;        // case I: a gobj_results with no attr "connected"
     hgobj timer;                // case G: the connection that opens again
 
-    char cur_case[2];           // "A" ... "H"
+    char cur_case[2];           // "A" ... "J"
     int ends;                   // EV_END_TASK of the current case
     int last_result;
     int last_job;
@@ -260,6 +267,12 @@ PRIVATE json_t *job_result(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
     priv->results_processed++;
 
     KW_DECREF(kw)
+
+    if(strcmp(priv->cur_case, "J")==0 && priv->results_processed == 1) {
+        gobj_stop(src);
+        gobj_start(src);
+        gobj_send_event(priv->results, EV_TEST_OPEN, 0, gobj);
+    }
     CONTINUE_TASK()
 }
 
@@ -563,6 +576,24 @@ PRIVATE int start_case_i(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Case J: answered; its result stops the task and starts it again
+ *  (job_result), and then the new run is answered.
+ ***************************************************************************/
+PRIVATE int start_case_j(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    snprintf(priv->cur_case, sizeof(priv->cur_case), "%s", "J");
+    if(!create_task(gobj, "task_j", LONG_TIMEOUT_MS, FALSE)) {
+        // Error already logged
+        return -1;
+    }
+    gobj_send_event(priv->results, EV_TEST_ANSWER, 0, gobj);
+    gobj_send_event(priv->results, EV_TEST_ANSWER, 0, gobj);
+    return 0;
+}
+
+/***************************************************************************
  *  What the end of a case must have left.
  ***************************************************************************/
 PRIVATE int check_case(
@@ -835,7 +866,7 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
         start_case_i(gobj);
 
-    } else {
+    } else if(strcmp(priv->cur_case, "I")==0) {
         /*
          *  Case I: both jobs ran at the start, and each method found its job
          */
@@ -854,6 +885,25 @@ PRIVATE int ac_check(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_log_info(gobj, 0,
             "msgset",       "%s", MSGSET_INFO,
             "msg",          "%s", "case I ok",
+            NULL
+        );
+        start_case_j(gobj);
+
+    } else {
+        /*
+         *  Case J: one end, of the run started inside the first result
+         */
+        hgobj task = gobj_child_by_name(gobj, "task_j");
+        if(task) {
+            if(gobj_is_running(task)) {
+                gobj_stop(task);
+            }
+            gobj_destroy(task);
+        }
+        check_case(gobj, "J", 0, 1, "", 2);    // Error already logged
+        gobj_log_info(gobj, 0,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "case J ok",
             NULL
         );
         set_yuno_must_die();
