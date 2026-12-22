@@ -156,9 +156,20 @@ typedef struct sskt_s {
     char sockname[64];
 } sskt_t;
 
+/*
+ *  Where flush_clear_data() reads: one buffer for the whole process (a yuno
+ *  has no threads), grown to the largest rx_buffer_size asked, freed with
+ *  the last ytls. See get_rx_scratch(). It is the one of the OpenSSL
+ *  backend, that has its own.
+ */
+PRIVATE char *rx_scratch = NULL;
+PRIVATE size_t rx_scratch_size = 0;
+PRIVATE size_t ytls_count = 0;
+
 /***************************************************************
  *              Prototypes
  ***************************************************************/
+PRIVATE char *get_rx_scratch(size_t size);
 PRIVATE int flush_clear_data(sskt_t *sskt);
 PRIVATE BOOL key_matches_cert(mbedtls_x509_crt *cert, mbedtls_pk_context *pkey);
 PRIVATE void mbedtls_debug_callback(
@@ -682,6 +693,7 @@ PRIVATE hytls init(
         return NULL;
     }
 
+    ytls_count++;
     return (hytls)ytls;
 }
 
@@ -1194,6 +1206,14 @@ PRIVATE void cleanup(hytls ytls_)
     // the state lives until the last one is freed.
     state_decref(ytls->state);
     ytls->state = NULL;
+
+    if(ytls_count > 0) {
+        ytls_count--;
+        if(ytls_count == 0) {
+            GBMEM_FREE(rx_scratch)
+            rx_scratch_size = 0;
+        }
+    }
 
     // Free the ytls structure itself
     GBMEM_FREE(ytls);
@@ -1858,6 +1878,31 @@ PRIVATE int encrypt_data(
 }
 
 /***************************************************************************
+ *  The buffer flush_clear_data() reads into, or NULL to read into a
+ *  gbuffer as before: with the trace of the gbuffers on, and with a size
+ *  that would hold half of the maximum block of the process or more.
+ ***************************************************************************/
+PRIVATE char *get_rx_scratch(size_t size)
+{
+    if(gobj_global_trace_level() & TRACE_GBUFFERS) {
+        return NULL;
+    }
+    if(size == 0 || size > gbmem_get_maximum_block()/2) {
+        return NULL;
+    }
+    if(size > rx_scratch_size) {
+        GBMEM_FREE(rx_scratch)
+        rx_scratch_size = 0;
+        rx_scratch = GBMEM_MALLOC(size);
+        if(!rx_scratch) {
+            return NULL;
+        }
+        rx_scratch_size = size;
+    }
+    return rx_scratch;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int flush_clear_data(sskt_t *sskt)
@@ -1879,29 +1924,40 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
          *  the transport gave are all consumed (encrypted_buffer), and
          *  mbedTLS holds nothing read and not processed (the rest of a
          *  record, another message of it). mbedtls_ssl_read() would answer
-         *  WANT_READ, and the gbuffer of rx_buffer_size (32 KB, zeroed)
-         *  made to ask it would be thrown away: up to 7.33.0 every read
-         *  delivered cost a second gbuffer for that.
+         *  WANT_READ: up to 7.33.0 every read delivered cost a second
+         *  gbuffer for that.
          */
         if(delivered && gbuffer_chunk(sskt->encrypted_buffer) == 0 &&
                 !mbedtls_ssl_check_pending(&sskt->ssl)) {
             break;
         }
 
-        gbuffer_t *gbuf = gbuffer_create(sskt->ytls->rx_buffer_size, sskt->ytls->rx_buffer_size);
-        if(!gbuf) {
-            gobj_log_error(gobj, 0,
-                "function",         "%s", __FUNCTION__,
-                "msgset",           "%s", MSGSET_MEMORY,
-                "msg",              "%s", "Failed to create gbuffer",
-                "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
-                NULL
-            );
-            alive_pop(sskt, &marker);
-            return -1;
+        /*
+         *  With the scratch the gbuffer is created only when something was
+         *  read, of the size read (it can grow up to rx_buffer_size): up to
+         *  7.34.57 every read took a gbuffer of rx_buffer_size (32 KB
+         *  zeroed, and kept by whoever kept the message). It is filled
+         *  before the callback: a flush nested in it reads into the scratch
+         *  again, harmlessly.
+         */
+        char *scratch = get_rx_scratch(sskt->ytls->rx_buffer_size);
+        gbuffer_t *gbuf = NULL;
+        char *p = scratch;
+        if(!scratch) {
+            gbuf = gbuffer_create(sskt->ytls->rx_buffer_size, sskt->ytls->rx_buffer_size);
+            if(!gbuf) {
+                gobj_log_error(gobj, 0,
+                    "function",         "%s", __FUNCTION__,
+                    "msgset",           "%s", MSGSET_MEMORY,
+                    "msg",              "%s", "Failed to create gbuffer",
+                    "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
+                    NULL
+                );
+                alive_pop(sskt, &marker);
+                return -1;
+            }
+            p = gbuffer_cur_wr_pointer(gbuf);
         }
-
-        char *p = gbuffer_cur_wr_pointer(gbuf);
         int nread = mbedtls_ssl_read(&sskt->ssl, (unsigned char *)p, sskt->ytls->rx_buffer_size);
 
         if(sskt->ytls->trace_tls) {
@@ -1909,6 +1965,22 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
         }
 
         if(nread > 0) {
+            if(scratch) {
+                gbuf = gbuffer_create((size_t)nread, sskt->ytls->rx_buffer_size);
+                if(!gbuf) {
+                    gobj_log_error(gobj, 0,
+                        "function",         "%s", __FUNCTION__,
+                        "msgset",           "%s", MSGSET_MEMORY,
+                        "msg",              "%s", "Failed to create gbuffer, the bytes read are lost",
+                        "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
+                        "nread",            "%d", nread,
+                        NULL
+                    );
+                    alive_pop(sskt, &marker);
+                    return -1;
+                }
+                memcpy(gbuffer_cur_wr_pointer(gbuf), scratch, (size_t)nread);
+            }
             gbuffer_set_wr(gbuf, nread);
             int cb_ret = sskt->on_clear_data_cb(sskt->user_data, gbuf);
             if(!marker.alive) {
@@ -1924,7 +1996,7 @@ PRIVATE int flush_clear_data(sskt_t *sskt)
             }
             delivered = TRUE;
         } else {
-            gbuffer_decref(gbuf);
+            GBUFFER_DECREF(gbuf)
 
             if(nread == MBEDTLS_ERR_SSL_WANT_READ || nread == MBEDTLS_ERR_SSL_WANT_WRITE) {
                 if(sskt->ytls->trace_tls) {

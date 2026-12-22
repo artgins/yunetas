@@ -32,9 +32,9 @@
  *
  *      7. its write asks for less than 16 KB. Up to 7.33.0 each write made
  *         a new output buffer of 64 KB.
- *      8. its read asks for one gbuffer of `rx_buffer_size` (32 KB), not
- *         two. Up to 7.33.0 a second one was made to learn that nothing
- *         was left to read, and thrown away.
+ *      8. its read asks for less than 16 KB: the message, and no gbuffer
+ *         of `rx_buffer_size` (32 KB). Up to 7.33.0 it asked for two, and
+ *         up to 7.34.57 for one.
  *
  *  Nothing of 1 to 6 changed when those two went away.
  *
@@ -372,8 +372,8 @@ PRIVATE int test_backend(const char *library)
             asked_to_write, asked_to_read);
         result += check(library, "the write of a small message asks for less than 16 KB",
             ret == 0 && same_bytes(server.in, 0, sent) && asked_to_write < 16*1024);
-        result += check(library, "the read of a small message asks for one gbuffer of rx_buffer_size, not two",
-            asked_to_read >= 32*1024 && asked_to_read < 48*1024);
+        result += check(library, "the read of a small message asks for less than 16 KB",
+            asked_to_read < 16*1024);
         GBUFFER_DECREF(sent)
         reset_counters();
     }
