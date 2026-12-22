@@ -45,6 +45,11 @@
  *             the queue already holds more than 2000 bytes, all are
  *             dropped, ONE WARNING of the broker: the limits a connection
  *             changed were saved with the queue.
+ *          F. The retained messages of a SUBSCRIBE whose connection ended
+ *             before they were sent: P retains 10 messages in r/0..r/9, and
+ *             this driver gives the broker the SUBSCRIBE of S to r/#, with
+ *             S gone. All are dropped as in E, with no other WARNING. Up to
+ *             7.34.57 they passed the limit.
  *
  *          Up to 7.33.0 the two attributes were declared, documented and
  *          never asked (the step 0 passes there, the rest does not): S got
@@ -499,6 +504,53 @@ PRIVATE void publish_series(hgobj gobj, char series, int from, int count)
 }
 
 /***************************************************************************
+ *  P retains `count` QoS 1 messages, in r/0, r/1...
+ ***************************************************************************/
+PRIVATE void publish_retained(hgobj gobj, int count)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    for(int i=0; i<count && i<10; i++) {
+        priv->published++;
+        uint8_t bf[] = {
+            0x33, 2 + 3 + 2 + 5,    // PUBLISH QoS 1, retain
+            0x00, 0x03, 'r', '/', (uint8_t)('0' + i),
+            (uint8_t)(priv->published >> 8), (uint8_t)(priv->published & 0xFF),
+            'r', '0', '0', '0', (uint8_t)('0' + i)
+        };
+        gbuffer_append(priv->pub.tx, bf, sizeof(bf));
+    }
+    rc_flush(gobj, &priv->pub);
+}
+
+/***************************************************************************
+ *  The SUBSCRIBE of S to r/#, as the broker gets it from the channel of S
+ ***************************************************************************/
+PRIVATE void broker_gets_subscribe(hgobj gobj)
+{
+    gbuffer_t *gbuf = gbuffer_create(1, 1);     // the reason codes: dies with the kw
+    json_t *kw = json_pack("{s:s, s:i, s:[{s:s, s:i, s:i, s:i, s:i}], s:I, s:i, s:i}",
+        "client_id", "ql_sub",
+        "protocol_version", (int)mqtt_p_mqtt311,
+        "subs",
+            "sub", "r/#",
+            "subscription_identifier", 0,
+            "qos", 1,
+            "subscription_options", 0,
+            "retain_handling", 0,
+        "gbuffer", (json_int_t)(uintptr_t)gbuf,
+        "mid", 1,
+        "max_subscriptions_per_client", 0
+    );
+    gobj_send_event(
+        gobj_find_service(BROKER_SERVICE, TRUE),
+        EV_MQTT_SUBSCRIBE,
+        kw,
+        gobj_find_service("__input_side__", TRUE)
+    );
+}
+
+/***************************************************************************
  *  S acknowledges from now on, beginning with what it holds
  ***************************************************************************/
 PRIVATE void sub_acknowledges(hgobj gobj)
@@ -860,10 +912,21 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check_pending(gobj, priv->pending_d,
                     "TEST: E. the queue of a session with no connection is not bounded by max_queued_bytes"
                 );
+                publish_retained(gobj, 10);
+                priv->phase++;
+            }
+            break;
+
+        case 19:
+            if(pub->pubacks == priv->published) {
+                broker_gets_subscribe(gobj);
+                check_pending(gobj, priv->pending_d,
+                    "TEST: F. the retained messages of a session with no connection pass max_queued_bytes"
+                );
                 static const uint8_t disconnect[] = {0xE0, 0x00};
                 rc_send(gobj, pub, disconnect, sizeof(disconnect));
                 rc_close(pub);
-                priv->phase++;
+                priv->phase = 99;
                 priv->t_limit = start_msectimer(SETTLE_MS);
             }
             break;

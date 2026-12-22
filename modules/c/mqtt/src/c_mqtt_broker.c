@@ -2915,7 +2915,36 @@ PRIVATE json_t *retain__search(
 }
 
 /***************************************************************************
- *  Queue retained messages matching subscription pattern to client
+ *  A message to a session with no connection does not fit in the limits of
+ *  its queue: counted, and said once until the next connection
+ ***************************************************************************/
+PRIVATE void say_queue_full(
+    hgobj gobj,
+    tr2_queue_t *trq,
+    const char *client_id,
+    const char *topic,
+    int qos
+)
+{
+    if(tr2q_count_dropped(trq) == 1) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped",
+            "client_id",    "%.64s", client_id,
+            "topic",        "%.64s", topic,
+            "qos",          "%d", qos,
+            "max_queued_messages", "%ld", (long)trq->max_queued_messages,
+            "max_queued_bytes", "%ld", (long)trq->max_queued_bytes,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  Queue retained messages matching subscription pattern to client. The
+ *  connection of the client can end while it gets the ones of an earlier
+ *  filter of the same SUBSCRIBE: then they go to the queue of its session
  ***************************************************************************/
 PRIVATE int retain__queue(
     hgobj gobj,
@@ -3168,21 +3197,36 @@ PRIVATE int retain__queue(
                         0   // backup_queue_size
                     );
 
-                    uint16_t user_flag = mqtt_mo_client | mqtt_md_out | mqtt_m_retain;
-                    if(msg_qos == 1) {
-                        user_flag |= mqtt_m_qos1;
-                    } else if(msg_qos == 2) {
-                        user_flag |= mqtt_m_qos2;
+                    if(!trq_out_msgs) {
+                        // Error already logged
+                        KW_DECREF(new_msg)
+
+                    } else if(!tr2q_ready_for_queue(trq_out_msgs)) {
+                        /*
+                         *  Past the limits of the session: dropped, as in
+                         *  subs__send()
+                         */
+                        say_queue_full(gobj, trq_out_msgs, client_id, retain_topic, (int)msg_qos);
+                        tr2q_close(trq_out_msgs);
+                        KW_DECREF(new_msg)
+
+                    } else {
+                        uint16_t user_flag = mqtt_mo_client | mqtt_md_out | mqtt_m_retain;
+                        if(msg_qos == 1) {
+                            user_flag |= mqtt_m_qos1;
+                        } else if(msg_qos == 2) {
+                            user_flag |= mqtt_m_qos2;
+                        }
+
+                        tr2q_append(
+                            trq_out_msgs,
+                            tm,             // __t__
+                            new_msg,        // owned
+                            user_flag
+                        );
+
+                        tr2q_close(trq_out_msgs);
                     }
-
-                    tr2q_append(
-                        trq_out_msgs,
-                        tm,             // __t__
-                        new_msg,        // owned
-                        user_flag
-                    );
-
-                    tr2q_close(trq_out_msgs);
                 } else {
                     /*
                      *  QoS 0 and disconnected - discard
@@ -4377,19 +4421,7 @@ PRIVATE int subs__send(
          *  filters to the disk, as up to 7.33.0.
          */
         if(!tr2q_ready_for_queue(trq_out_msgs)) {
-            if(tr2q_count_dropped(trq_out_msgs) == 1) {
-                gobj_log_warning(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_MQTT,
-                    "msg",          "%s", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped",
-                    "client_id",    "%.64s", client_id,
-                    "topic",        "%.64s", topic,
-                    "qos",          "%d", (int)msg_qos,
-                    "max_queued_messages", "%ld", (long)trq_out_msgs->max_queued_messages,
-                    "max_queued_bytes", "%ld", (long)trq_out_msgs->max_queued_bytes,
-                    NULL
-                );
-            }
+            say_queue_full(gobj, trq_out_msgs, client_id, topic, (int)msg_qos);
             tr2q_close(trq_out_msgs);
             KW_DECREF(new_msg)
             JSON_DECREF(session_view)

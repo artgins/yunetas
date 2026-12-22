@@ -90,7 +90,7 @@ a `create-config` on its line). It must do so only for a request it made:
     k=$$(<work>/operator.key) pad='' content64=$$(...)`, and Enter sent the
     base64 of `operator.key` to the peer (with `;`, three commands). The id
     `logcenter.artgins^1` still leaves its `create-config`, and Enter sends
-    it with the edited file; not interactive, it logs no *"hgobj dst NULL"*.
+    it with the edited file. Not interactive, it logs no *"hgobj dst NULL"*.
     And the peer's `list-gobj-commands` holds a command named `zleak
     k=$$(<work>/operator.key)` and a parameter named the same way: `zle`
     TAB Enter and `zparam ` TAB Enter send no file (up to 7.33.0 both did),
@@ -107,7 +107,7 @@ a `create-config` on its line). It must do so only for a request it made:
     `cmd2agent`, also as `cmd2agent=open-console name=c3` with no quotes,
     which ycommand ignored from 7.34.0 to 7.34.57): the output of `c1` goes raw (`ESC [ 1 m`, it is a
     terminal's), not the output of a console `other`, nor what comes after
-    its close; an open answered with a close is not opened later. An
+    its close. An open answered with a close is not opened later. An
     `EV_TTY_DATA` whose `content64` is empty, or is not base64, is a WARNING
     and the output goes on: up to 7.33.0 the first released the borrowed
     `data` and then the kw that owns it (a use after free: seen with an
@@ -115,22 +115,22 @@ a `create-config` on its line). It must do so only for a request it made:
     (SIGSEGV, exit -11 here).
 15. What a peer answers is text. A comment with `ESC ] 0 ; pwned BEL`,
     `U+009B`, a CR, a tab and a new line is printed with those as `\u001B`,
-    `\u0007`, `\u009B` and `\u000D`, the tab and the new line as they are;
+    `\u0007`, `\u009B` and `\u000D`, the tab and the new line as they are.
     so the comment of an error, the header and the cell of a table, and the
     description of a command listed by TAB. A json answer has DEL and
     `U+009B` as `\u007F` and `\u009B`, parses to the same value, and keeps
     its `año`. An answer that is a string goes as the peer wrote it to a pipe
     (`-c`), and as text in the pty.
 16. The history file, `0644` as a ycommand up to 7.33.0 left it, is `0600`
-    after the next command; `user_passw=hunter2 kc_admin_client_secret=s3cr3t`
+    after the next command. `user_passw=hunter2 kc_admin_client_secret=s3cr3t`
     is saved as `user_passw=******** kc_admin_client_secret=********`, the
-    rest of the line kept; `name=password hunter3` is cut after `password`,
-    as before; and a link left under its name is not written through.
+    rest of the line kept. `name=password hunter3` is cut after `password`,
+    as before. A link left under its name is not written through.
 17. `-j <jwt> --user_passw=<password>`: the peer gets the jwt in the
     identity card, and reads the `/proc/<pid>/cmdline` of ycommand while its
     command runs: neither is there (`x` in their place). `--jwt-env=MY_JWT`: the peer gets the jwt of
     the variable, which is in no argument and no longer in
-    `/proc/<pid>/environ`; with the variable not set, or with `-j` too,
+    `/proc/<pid>/environ`. With the variable not set, or with `-j` too,
     ycommand says so and sends nothing.
 18. `-c "x from=(^^__hostname__^^)@a.com"`: the peer gets the command as it
     was written, also from `ystats -c`. Up to 7.34.54 both put their own

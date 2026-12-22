@@ -505,7 +505,7 @@ DISCONNECT 0x82.
 port 18128): a v5 client subscribes to `test/topic` and writes, below the
 protocol, a raw QoS 0 PUBLISH to it with an EMPTY Content Type (the property
 `03 00 00`, legal). The broker writes the message back and the client gets
-it; nothing is logged. Red on 7.33.0: the broker read the empty string as
+it. Nothing is logged. Red on 7.33.0: the broker read the empty string as
 NULL, kept the property with no value and died in `mqtt_write_string()`
 (`strlen(NULL)`), SIGSEGV of the test.
 
@@ -513,7 +513,7 @@ NULL, kept the property with no value and died in `mqtt_write_string()`
 port 18129): the same client writes a raw QoS 0 PUBLISH whose Content Type is
 one byte, a 3-byte UTF-8 lead (`03 00 01 E1`), with a payload that begins
 with its two continuation bytes (`80 80`). The broker refuses the packet with
-the one WARNING *"malformed utf8"*, no message comes back, and a timer of
+the one WARNING *"malformed utf8"*, no message returns, and a timer of
 700 ms proves it lives. Red on 7.33.0: `mqtt_validate_utf8()` read the
 continuation bytes past the string and accepted it, jansson refused it, and
 the broker died in `mqtt_write_string()` (SIGSEGV of the test, as
@@ -523,7 +523,7 @@ the broker died in `mqtt_write_string()` (SIGSEGV of the test, as
 bound of what a broker keeps for a subscriber that takes nothing
 (`max_queued_messages`, `max_queued_bytes`), when a limit is set. The broker's
 side has `max_inflight_messages` 5 and the default of the two limits (0,
-none); the limits of the test are in the `kw` of the driver
+none). The limits of the test are in the `kw` of the driver
 (`max_queued_messages` 30, `max_queued_bytes` 2000), which writes them on
 the broker's side when a step says. Two RAW MQTT 3.1.1 clients on plain
 sockets of the driver (port 18131): S, a persistent session subscribed to
@@ -538,11 +538,15 @@ same with 50 more: 35, and the dropping is said again. C. S disconnects, P
 publishes 100: the queue of the session keeps 30 (nothing is in flight for
 it), and S gets those 30 at its return (session present 1). D. The limits
 change with S connected, to no maximum of messages and `max_queued_bytes`
-2000: of 100 more, 5 go in flight and 7 are queued (records of 296 bytes;
-the test takes any count the bytes allow). E. S goes away with no DISCONNECT
+2000: of 100 more, 5 go in flight and 7 are queued (records of 296 bytes.
+The test takes any count the bytes allow). E. S goes away with no DISCONNECT
 and P publishes 50: all dropped, the queue already holds its 2000 bytes (the
-limits a connection changed were saved with the queue). Five WARNINGs, one
-for each time a queue begins to drop (none in the step 0), and no leak. Red
+limits a connection changed were saved with the queue). F. P retains 10
+messages in `r/0` to `r/9`, and the driver gives the broker the SUBSCRIBE of
+S to `r/#` with S gone, as when the connection ends while S gets the retained
+messages of an earlier filter. The 10 are dropped too. Up to 7.34.57 they
+passed the limit and went to the queue. Five WARNINGs, one for each time a
+queue begins to drop (none in the step 0 and in the step F), and no leak. Red
 on 7.33.0: the two attributes were never asked. The queue held 100, 50, 100,
 100 and 150 messages in the steps A to E, S got them all, and no WARNING was
 said.
@@ -551,7 +555,7 @@ said.
 `c_publish_oversize.c`) uses two RAW MQTT 5 clients on plain sockets of the
 driver (port 18132). S connects with Maximum Packet Size 60 and Topic Alias
 Maximum 10 and subscribes to `o/#`. P publishes, each with a Message Expiry
-Interval: 50 messages of 100 bytes to `o/a` (none fits in 60), `ok1` and
+Interval: 50 messages of 100 bytes to `o/a` (none fits 60), `ok1` and
 `ok2` to `o/a`, one of 100 bytes to `o/b`, and `ok3` to `o/b`. S must get
 three PUBLISH: `ok1` with the topic `o/a` and the alias 1, `ok2` with an
 empty topic and the alias 1, `ok3` with the topic `o/b` and the alias 2. The
@@ -575,7 +579,7 @@ wildcards gets its topic. `+` takes one level, `#` the rest and the parent
 level. The order is the one the topics were first stored in. A filter that
 starts with a wildcard gets no `$` topic, and `$foo/#` gets them. `$SYS`
 topics are not stored. A shared subscription gets none. The QoS is the lower
-of the two. MQTT 3.1.1 gets them at every SUBSCRIBE; MQTT 5 with Retain
+of the two. MQTT 3.1.1 gets them at every SUBSCRIBE. MQTT 5 with Retain
 Handling 1 only when the subscription is new, with 2 never. Two filters of
 one SUBSCRIBE get theirs one after the other. An empty payload deletes, a new
 payload replaces in place. A message past its expiry (2 s) is not sent. It
@@ -624,7 +628,7 @@ stopped (the auto kill of the main) before its last check. About 1.5 s.
 
 `test_mqtt_qos0_not_read` (`main_qos0_not_read.c` + `c_qos0_not_read.c`,
 port 18152) pins `max_qos0_unwritten_bytes` (1000000 on the broker's side).
-`nr_stall` and `nr_read` subscribe `f/#` with QoS 0; `nr_read` reads every
+`nr_stall` and `nr_read` subscribe `f/#` with QoS 0. `nr_read` reads every
 20 ms and `nr_stall` does not read (its socket has a small receive buffer).
 `nr_pub` publishes 16000 QoS 0 messages of 1000 bytes, 100 every 20 ms.
 `nr_read` gets the 16000 and none of its messages is dropped. The transport
@@ -644,7 +648,7 @@ holds the two topics of each, and the yuno holds as many inotify instances
 as before them (it counts the `inotify` links of `/proc/self/fd`). The
 queues work as with the watch: `qw_0` subscribes `k/#` with QoS 1 and goes,
 `qw_1` publishes `k/1` with QoS 1, `list-queues` lists the message that
-waits, `qw_0` comes back, finds its session and gets it. When every client
+waits, `qw_0` returns, finds its session and gets it. When every client
 has gone the instances are still those of the start. Each phase waits for
 what it needs (up to 10 s), so it does not depend on the load. Red without
 the attribute (*"GClass Attribute NOT FOUND"*, and 34 instances against 18:
@@ -654,16 +658,16 @@ two per session, also with the clients gone). About 2 s.
 port 18151) pins what a broker does, at its start, with the sessions that
 were connected when it died. The yuno runs TWICE on one work dir. The first
 run is a child process: `rs_w` (3.1.1, a persistent session) subscribes
-`w/#` with QoS 1 and disconnects; `rs_r` (5, Session Expiry 4) connects,
-disconnects and resumes its session; `rs_a` (5, Session Expiry 4), `rs_b`
+`w/#` with QoS 1 and disconnects. `rs_r` (5, Session Expiry 4) connects,
+disconnects and resumes its session. `rs_a` (5, Session Expiry 4), `rs_b`
 (5, Session Expiry 60, a will to `w/b`), `rs_c` (the same, a will to `w/c`
 with Will Delay 1) and `rs_d` (3.1.1, clean session, a will to `w/d`)
-connect; 5 s after the DISCONNECT of `rs_r` the driver kills the process
+connect. 5 s after the DISCONNECT of `rs_r` the driver kills the process
 with SIGKILL (any other end of the child fails the test). The second run
 starts on that store: the session of `rs_d` is not there, `rs_w` finds the
 wills `w/b` and `w/d` in its queue and not `w/c`, which comes after its
-delay; 2 s later `rs_r` and `rs_a` are still there, and both expire after
-their 4 s counted from the start; `rs_t` (5, Session Expiry 1) is taken
+delay. 2 s later `rs_r` and `rs_a` are still there, and both expire after
+their 4 s counted from the start. `rs_t` (5, Session Expiry 1) is taken
 over by a second connection when its first is 6 s old, and resumes its
 session. Red up to 7.33.0 (the session of `rs_d` in the store, `rs_r` and
 `rs_a` expired at the first tick, `w/b` and `w/d` not published, session
@@ -677,12 +681,12 @@ changed, with five raw clients. `pp_a` (3.1.1, clean session) sends CONNECT,
 SUBSCRIBE and a PUBLISH in one write (all processed), a PUBLISH cut in two
 writes 0.3 s apart (delivered at its last byte, not before), and a PUBLISH
 whose payload never comes (*"Timeout waiting mqtt PAYLOAD data"*, closed).
-While it only used QoS 0 the store of the queues holds no topic of it; after
-its first QoS 1 message, both; after its close, none. `pp_d` (5, Session
+While it only used QoS 0 the store of the queues holds no topic of it. After
+its first QoS 1 message, both. After its close, none. `pp_d` (5, Session
 Expiry 2) holds `o/+` (QoS 0, Subscription Identifier 5), `o/#` (QoS 1,
 identifier 9) and `$share/g/s/#`: a QoS 1 PUBLISH of `pp_c` to `o/x` reaches
 it once, with QoS 1 and both identifiers, and `pp_c` (its own filter, QoS 0)
-with QoS 0; `s/1` reaches it by the share group. Then `pp_b` (5, a will
+with QoS 0. `s/1` reaches it by the share group. Then `pp_b` (5, a will
 with Will Delay 1) and `pp_d` leave with no DISCONNECT: the will is
 published once, the retained message with a Message Expiry Interval of 3 s
 leaves the store, the session of `pp_d` expires and takes its subscriptions,
@@ -693,7 +697,7 @@ them: its will is published once, and then its session expires (red up to
 the session stayed for ever). When the last client has gone `normal-subs`
 and `shared-subs` answer `{}`. Red before the queues were opened on demand
 (the topics of `pp_a` exist with QoS 0 only) and before that fix of the
-expiry; every other check is green before and after. It runs alone
+expiry. Every other check is green before and after. It runs alone
 (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
 The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read`,

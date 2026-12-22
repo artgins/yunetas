@@ -222,7 +222,7 @@ static int register_yuno_and_more(void)
             "msg", "Mqtt: messages to the client past max_queued_messages or max_queued_bytes, dropped",    // B
             "msg", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped",  // C
             "msg", "Mqtt: messages to the client past max_queued_messages or max_queued_bytes, dropped",    // D
-            "msg", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped"   // E
+            "msg", "Mqtt: messages to a session with no connection past max_queued_messages or max_queued_bytes, dropped"   // E, and F: said once until its next connection
         ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys

@@ -422,7 +422,9 @@ session with no connection it is the broker's WARNING, *"Mqtt: messages to a
 session with no connection past max_queued_messages or max_queued_bytes,
 dropped"*, once until the session connects again, and the load of its queue
 then says how many (INFO *"Queue loaded: messages were dropped while it was
-full, with no connection"*).
+full, with no connection"*). The retained messages of a SUBSCRIBE whose
+connection ends before the broker sends them have the same limits. Up to
+7.34.57 they passed them.
 
 With `max_inflight_messages` 0 and a client that announces no Receive
 Maximum nothing is ever queued: every message goes in flight, with its
