@@ -1,5 +1,79 @@
 # **Changelog**
 
+## Unreleased
+
+The corrections of the review of 7.34.57.
+
+### Security
+
+- **A page of a browser does not log in by its address.** `C_AUTHZ` takes a
+  client of `127.0.0.*` with no token as the local user `yuneta`, who can do
+  everything. A page of any web can open a websocket to the machine that shows
+  it. So a page open in Firefox had the agent of that machine (Chromium stops
+  that connection). Now `C_IEVENT_SRV` keeps the `Origin` of each connection,
+  and `C_AUTHZ` refuses the login by address of a page that is not in
+  `allowed_origins`. With no list, only a page of the same machine can log in
+  so. A token and a password log in as before. Nothing changes for
+  a yuno, `ycommand` or another program that is not a browser. The machines at
+  risk are the ones where a person browses the web and an agent runs.
+
+### Added
+
+- **`C_TASK_MANAGER`: a number in `after_group`.** Of the tasks that wait for
+  their group, the one with the lowest number runs first. `true` is 1, and
+  equal numbers run in order of arrival, as before.
+- **`C_TASK_MANAGER`: the job key `needs_group_done`**, together with
+  `after_group`. If a task of the group ended `failed`, `timeout` or `stopped`,
+  the job does not run and its task ends `stopped`, with `why` `group-failed`
+  and the failed task in `detail`. The record has a new field, `group_id`. A
+  job without these keys does what it did.
+
+### Fixed
+
+- **A task that waits for a turn or for its group is once in the queue.**
+  `C_TASK` runs a job again when the link of its worker opens again, and
+  `C_TASK_MANAGER` put the task in the queue a second time. The task got the
+  turn again later, which ended a job that was still running, or it ran at the
+  same time as the next task of its group.
+- **A `C_TASK` started again inside the result of a job stays in its first
+  job.** The result of the run before moved it to the next one.
+- **A feed on disk opens over the directory that a dead reader left.** When the
+  master was writing, the open failed with *"Directory not empty"*, and a
+  replica of a treedb stayed as it was until its next start. Two readers that
+  open the same id at the same time do not remove the directory of each other.
+- **`C_QIOGATE` goes on with its queue after an event that was not posted.**
+- *"Tree too deep, cut"* of a `jtree` is a WARNING, not an ERROR.
+- **`node-certs` compares a name of `certs.list` whole.** Up to 7.34.57
+  `example.com` also matched `www.example.com`, so a name was not added, or
+  another one was removed.
+- **`yuneta-webserver` gives the temporary directories of nginx to the user
+  that runs it.** Up to 7.34.57, when the agents did not run as `yuneta`, a
+  large body or answer got a 500.
+- **Packages: an upgrade does not put `yuneta` in the default groups again.**
+  The package does it when it creates the user, or when `YUNETA_GROUPS` is
+  given. An `.rpm` node that upgrades from 7.34.20 or older keeps the groups
+  that it has, and leaves the group root.
+- **`yshutdown` sends no signal to a program of the system.** The pid file of a
+  yuno that died can hold a pid that is now of another program. Up to 7.34.57
+  `yshutdown` killed that program and its parent. Now it removes the pid file.
+
+### Performance
+
+- **mbedTLS: a read asks for the bytes that it read.** A message of 300 bytes
+  asked for 33 KB, and the owner of the message kept them. It asks for 1.1 KB
+  now. The encryption and the decryption of a message of 300 bytes take 3.38 us
+  instead of 3.75 us.
+- **`C_QIOGATE` does not copy a message that nobody else holds** (1 to 2 % less
+  CPU for each message).
+
+### The CLI and the JavaScript repositories
+
+- **The `yunetas` CLI:** the login takes only `https://`, `publish-gui` refuses
+  hidden files, `--check-after` exits with 1 when the check cannot be made, and
+  more. The list is in its `CHANGELOG.md`.
+- **gobj-js, gobj-ui, gui_agent and gui_treedb** have corrections and faster
+  tables and charts. The list is in the `CHANGELOG.md` of each repository.
+
 ## v7.34.57 (2026-12-22)
 
 The users and the roles of a node now count in each yuno of the node, without
