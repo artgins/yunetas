@@ -382,7 +382,10 @@ The `FILE *`, or `NULL` on error with its `errno`. It does not log the error.
 
 - Use it in a yuno in place of `fopen(path, "w")` and of `json_dump_file()`. A
   yuno has the umask 0, so these two make a file with the mode `0666`.
-- A file that exists gets the mode too, if the user of the process owns it.
+- A regular file that exists only loses permissions: the ones that
+  `rpermission` does not have, if the user of the process owns the file. A file
+  with `0600` stays `0600`.
+- A device, for example `/dev/null`, keeps its mode.
 
 **Example**
 

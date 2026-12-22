@@ -195,7 +195,9 @@ PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite)
 /***************************************************************************
  *  Open a file to write it from its start, as fopen(path, "w"), but with
  *  its mode: fopen() trusts the umask, a yuno has it at 0, and the file is
- *  0666. A file that was there gets the mode too, if it is of this user.
+ *  0666. A regular file that was there only loses the permissions that
+ *  rpermission has not, if it is of this user: it never gets one more, and
+ *  a device (/dev/null) keeps its mode.
  *
  *  Return NULL on error, with its errno: the caller logs it, as with fopen().
  ***************************************************************************/
@@ -206,8 +208,11 @@ PUBLIC FILE *open_file_to_write(const char *path, int rpermission)
         return NULL;
     }
 #ifdef __linux__
-    if(fchmod(fd, (mode_t)rpermission) < 0) {
-        // a file of another user that this one can write: it keeps its mode
+    struct stat st;
+    if(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777 & ~(mode_t)rpermission)) {
+        if(fchmod(fd, st.st_mode & 07777 & (mode_t)rpermission) < 0) {
+            // a file of another user that this one can write: it keeps its mode
+        }
     }
 #endif
     FILE *file = fdopen(fd, "w");

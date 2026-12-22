@@ -8,6 +8,8 @@
  *          And rmrdir() / rmrcontentdir() / mkrdir() with symbolic links,
  *          and with an entry that disappears during the walk, and with
  *          paths longer than PATH_MAX and deep trees.
+ *          And open_file_to_write(): the mode of a new file, and of one that
+ *          was there, which only loses permissions.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -779,6 +781,59 @@ PRIVATE void test_rmrdir_deep_tree(void)
 }
 
 /***************************************************************************
+ *  open_file_to_write(): a new file has the mode given. One that was there
+ *  is written from its start and only loses permissions: a private file of
+ *  its user is not opened to the others, and what is no regular file (a
+ *  fifo here, /dev/null for root) keeps its mode
+ ***************************************************************************/
+PRIVATE void test_open_file_to_write(void)
+{
+    static const struct {
+        const char *name;
+        mode_t before;      // 0: the file is not there
+        int given;
+        mode_t after;
+    } cases[] = {
+        {"open_file_to_write: a new file",                  0,      0644,   0644},
+        {"open_file_to_write: a file that all can write",   0666,   0644,   0644},
+        {"open_file_to_write: a private file",              0600,   0664,   0600},
+        {"open_file_to_write: bits of both sides",          0646,   0660,   0640},
+    };
+    char path[PATH_MAX];
+    struct stat st;
+
+    snprintf(path, sizeof(path), "/tmp/test_helpers_open_%d", (int)getpid());
+    for(size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+        unlink(path);
+        if(cases[i].before) {
+            write_small_file(path);
+            chmod(path, cases[i].before);
+        }
+        FILE *file = open_file_to_write(path, cases[i].given);
+        if(file) {
+            fputs("x", file);
+            fclose(file);
+        }
+        check_ok(
+            file && stat(path, &st) == 0 && st.st_size == 1 && (st.st_mode & 07777) == cases[i].after,
+            cases[i].name
+        );
+    }
+    unlink(path);
+
+    check_ok(mkfifo(path, 0600) == 0 && chmod(path, 0666) == 0, "open_file_to_write: make a fifo");
+    FILE *file = open_file_to_write(path, 0600);
+    if(file) {
+        fclose(file);
+    }
+    check_ok(
+        file && stat(path, &st) == 0 && (st.st_mode & 07777) == 0666,
+        "open_file_to_write: what is no regular file keeps its mode"
+    );
+    unlink(path);
+}
+
+/***************************************************************************
  *  find_files_with_suffix_array() lists regular files only: never a
  *  symbolic link, never a directory. Up to 7.25.4 the DT_UNKNOWN path
  *  (filesystems that give no d_type) used stat() and listed a link to a
@@ -1024,6 +1079,7 @@ PRIVATE void test_get_os_info(void)
 PRIVATE int do_test(void)
 {
     test_save_json_to_file();
+    test_open_file_to_write();
     test_rmrdir_symlinks();
     test_rmrdir_entry_vanishes();
     test_mkrdir_not_a_directory();
