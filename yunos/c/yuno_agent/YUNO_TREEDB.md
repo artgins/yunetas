@@ -400,6 +400,66 @@ ycommand -c 'command-yuno id=<yuno> service=treedbs command=treedbs'
 #  {"treedb_name": "treedb_authzs", ..., "master": true}]
 ```
 
+(treedb-replica-follows)=
+#### A replica follows its master
+
+From 7.34.57 on, a replica of a treedb follows its master while it runs. The
+master appends a record or deletes a key, and the replica applies the change
+to its memory a moment later. You do not restart the replica. Up to 7.34.56 the
+replica heard the change and did nothing with it: until its next restart, it
+answered with the nodes and the links that it read at its start.
+
+```bash
+# The main agent is the master of treedb_authzs, and agent22 is a replica of it.
+# The role goes to the main agent. agent22 allows the command at once.
+ycommand -c 'command-agent service=treedb_authzs command=link-nodes parent_ref=roles^agent22-restart-agent^users child_ref=users^deployer@example.com'
+```
+
+A replica applies these changes:
+
+- A node created, a node saved, and a new instance of a node (`pkey2`).
+- A link or an unlink. The master saves only the child of a link, and the
+  replica fills or empties the hook of the parent from that record.
+- A key deleted, with all its instances and its links.
+
+Each change publishes the same event that the master publishes:
+`EV_TREEDB_NODE_CREATED`, `EV_TREEDB_NODE_UPDATED`,
+`EV_TREEDB_NODE_DELETED`, and `EV_TREEDB_NODE_LINKED` /
+`EV_TREEDB_NODE_UNLINKED` with `with_link_events`. So a gclass of the replica
+can subscribe to its `C_NODE`:
+
+```C
+/*  In a yuno with "Authz.master": false  */
+gobj_subscribe_event(
+    gobj_find_service("treedb_authzs", TRUE),
+    EV_TREEDB_NODE_UPDATED,
+    json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
+    gobj
+);
+```
+
+Three properties of the copy:
+
+- The volatile columns belong to each process. A record of the master does not
+  change them in the replica. An example is `__sessions` of `users`.
+- The order of the changes of one topic is the order of the master. There is no
+  order between two topics. If a child arrives before its parent, its fkey has
+  the reference and the link waits. The replica makes the link when the parent
+  arrives.
+- A write to a replica is refused, as before.
+
+A replica does not follow these changes. Restart the replica after one of them:
+
+| Change in the master | What the replica does |
+|---|---|
+| `activate-snap`, `deactivate-snap` of an active snap | It keeps its nodes, and logs the WARNING *"The master activated a snap: this replica keeps its nodes until it is opened again"* (or *"The master deactivated the snap this replica was opened with..."*). |
+| A new schema (`topic_version`, `schema_version`) | It keeps the schema that it read at its start. |
+| `delete-instance` | It keeps the instance. |
+| A mark written in place (`immutable`, the tag of a snap) | It keeps the old mark until the next record of the node. |
+
+One more case is a limit of timeranger2, not of the treedb. See
+[§5.7](#treedb-follower-gap).
+
 ### 2.8 Snapshots
 
 The current timeranger2 API does **not** expose a snapshot primitive
@@ -3890,6 +3950,18 @@ The master will detect your `disks/my_unique_rt_id/` directory and
 start writing hardlinks there on every change. Your callback fires
 as soon as the kernel notifies the filesystem watcher. No socket
 between the two yunos — pure inode plumbing.
+
+(treedb-follower-gap)=
+**The first moments of a feed.** The master feeds a follower from the moment
+that it sees the directory of the follower. It sees the directory in the next
+cycle of its event loop. A record that the master writes between the open of
+the follower and that moment is not in the history that the follower read, and
+the master does not link it. The follower gets the record with the next record of the same
+key, or at its next open. So if a follower starts while its master writes,
+that follower can miss a key until the key is written again. This is true for
+each follower: a replica of a treedb, `tr2list --follow` and a list of your
+own. A master that starts after its follower does not have this problem,
+because it reads the directories before it writes.
 
 ---
 

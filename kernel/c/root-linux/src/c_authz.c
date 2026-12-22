@@ -819,6 +819,27 @@ PRIVATE void mt_create(hgobj gobj)
          */
         gobj_set_bottom_gobj(priv->gobj_treedb, priv->gobj_tranger);
         gobj_set_bottom_gobj(gobj, priv->gobj_treedb);
+
+        /*
+         *  A replica: the users are written by the C_AUTHZ of another yuno,
+         *  whose commands drop the sessions of a user disabled or deleted.
+         *  The sessions of here are of this process, and nobody else can
+         *  drop them: its treedb follows the master, and says it.
+         */
+        if(!json_is_true(json_object_get(priv->tranger, "master"))) {
+            gobj_subscribe_event(
+                priv->gobj_treedb,
+                EV_TREEDB_NODE_UPDATED,
+                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
+                gobj
+            );
+            gobj_subscribe_event(
+                priv->gobj_treedb,
+                EV_TREEDB_NODE_DELETED,
+                json_pack("{s:{s:s}}", "__filter__", "topic_name", "users"),
+                gobj
+            );
+        }
     }
 
     /*
@@ -5856,6 +5877,89 @@ PRIVATE int ac_reject_user(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     return ret < 0? ret : dropped;
 }
 
+/***************************************************************************
+ *  Only on a replica: a user changed. Disabled by the master, its sessions
+ *  of here are dropped, as EV_REJECT_USER does.
+ *
+ *  Posted, not sent: a channel can close inside its EV_DROP, its logout
+ *  writes `__sessions`, and that write comes here again with the sessions
+ *  the reject in course has still to drop. A user not disabled, or with no
+ *  session, is left alone: the login and the logout come here too.
+ ***************************************************************************/
+PRIVATE int ac_user_updated(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    json_t *node = kw_get_dict(gobj, kw, "node", 0, KW_REQUIRED);
+
+    if(!kw_get_bool(gobj, node, "disabled", 0, 0)) {
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    /*
+     *  The node of an event has no `__sessions`: a view without metadata
+     */
+    const char *username = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
+    json_t *user = gobj_get_node(
+        priv->gobj_treedb,
+        "users",
+        json_pack("{s:s}", "id", username),
+        json_pack("{s:b}",
+            "with_metadata", 1
+        ),
+        gobj
+    );
+    if(json_object_size(json_object_get(user, "__sessions")) > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "User disabled by the master of the authz db, its sessions are dropped",
+            "username",     "%s", username,
+            NULL
+        );
+        gobj_post_event(gobj, EV_REJECT_USER, json_pack("{s:s}", "username", username), gobj);
+    }
+
+    JSON_DECREF(user)
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  Only on a replica: a user deleted by the master. Its node went with its
+ *  `__sessions`: its channels are the ones this gobj waits the close of.
+ ***************************************************************************/
+PRIVATE int ac_user_deleted(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *username = kw_get_str(gobj, kw, "node`id", "", KW_REQUIRED);
+    int dropped = 0;
+
+    json_t *dl_subs = gobj_find_subscribings(gobj, EV_ON_CLOSE, 0, 0);
+    int idx; json_t *subs;
+    json_array_foreach(dl_subs, idx, subs) {
+        hgobj channel_gobj = (hgobj)(uintptr_t)kw_get_int(gobj, subs, "publisher", 0, KW_REQUIRED);
+        if(strcmp(gobj_read_str_attr(channel_gobj, "__username__"), username)==0) {
+            gobj_send_event(channel_gobj, EV_DROP, 0, gobj);
+            dropped++;
+        }
+    }
+    JSON_DECREF(dl_subs)
+
+    if(dropped) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "User deleted by the master of the authz db, its sessions are dropped",
+            "username",     "%s", username,
+            "dropped",      "%d", dropped,
+            NULL
+        );
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
                     /***************************
                      *  IdP account provisioning
                      ***************************/
@@ -6254,6 +6358,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_REJECT_USER,          ac_reject_user,           0},
         {EV_IDP_USER_CREATED,     ac_idp_user_created,      0},
         {EV_ON_CLOSE,             ac_on_close,              0},
+        {EV_TREEDB_NODE_UPDATED,  ac_user_updated,          0},
+        {EV_TREEDB_NODE_DELETED,  ac_user_deleted,          0},
         {0,0,0}
     };
     states_t states[] = {
@@ -6274,6 +6380,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_REJECT_USER,        0},
         {EV_IDP_USER_CREATED,   0},
         {EV_ON_CLOSE,           0},
+        {EV_TREEDB_NODE_UPDATED, 0},
+        {EV_TREEDB_NODE_DELETED, 0},
         {0, 0}
     };
 

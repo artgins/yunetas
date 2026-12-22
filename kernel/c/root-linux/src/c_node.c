@@ -2440,9 +2440,10 @@ PRIVATE json_t *mt_list_snaps(
  *  Can this treedb be WRITTEN?
  *
  *  Only the master of the tranger can. A non-master treedb is a REPLICA: it
- *  follows the master's appends from disk (see the rt_by_disk lists it opens),
- *  so a write here lands in the in-memory treedb, never reaches the store,
- *  and is gone at the next reload. Worse, it looked like it worked: the write
+ *  follows from disk what the master appends and deletes (tr_treedb.c, "A
+ *  REPLICA FOLLOWS ITS MASTER"), so a write here lands in the in-memory
+ *  treedb, never reaches the store, and is gone at the next record of its
+ *  node, or at the next reload. Worse, it looked like it worked: the write
  *  commands answered success with the node they had just built, and
  *  tranger2_append_record()'s own "NO master" guard is never reached because
  *  a non-master treedb does not attempt the append at all -- so nothing was

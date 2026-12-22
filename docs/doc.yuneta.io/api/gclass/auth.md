@@ -392,6 +392,13 @@ connections of one token shared one entry: the close of any of them removed
 it, and the others stayed in session where `disable-user`, `delete-user`
 and `EV_REJECT_USER` did not reach them.
 
+Each yuno holds its own sessions, also when it shares the store of users of
+another yuno (`"Authz.master": false`). From 7.34.57 on, such a yuno follows
+the store: when the master disables or deletes a user, the yuno drops the
+sessions that it holds of that user, and it checks each request with the roles
+of the moment. See
+[A replica follows its master](#treedb-replica-follows).
+
 ### The brake of the password logins (`max_password_failures`)
 
 A login by password (an identity card or an MQTT CONNECT with `username` and

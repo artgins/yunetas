@@ -1,5 +1,41 @@
 # **Changelog**
 
+## Unreleased
+
+### Fixed
+
+- **A replica of a treedb follows its master.** A treedb over a tranger that
+  is not the master heard each record that the master appended, and did nothing
+  with it. Until its next restart, the replica answered with the nodes and the
+  links that it read at its start. The case that matters is the store of users
+  and roles, which `agent22`, `agent44` and each yuno with
+  `"Authz.master": false` share with another yuno. A permission taken away in
+  the master was still valid in the replica, a user disabled or deleted was
+  still able to log in there, and a new user or role was unknown. Now the
+  replica applies each node created, saved or deleted, each link and unlink,
+  and each new instance. A link whose parent did not arrive yet waits for it.
+- **A user disabled or deleted loses its sessions in each yuno that shares the
+  store.** `disable-user` and `delete-user` in the master dropped the sessions
+  of the master only. Now the `C_AUTHZ` of each replica drops its own, with one
+  INFO.
+
+### Changed
+
+- **A replica publishes `EV_TREEDB_NODE_CREATED`, `EV_TREEDB_NODE_UPDATED`,
+  `EV_TREEDB_NODE_DELETED`, `EV_TREEDB_NODE_LINKED` and
+  `EV_TREEDB_NODE_UNLINKED`** for the changes that it hears. Before, it
+  published none for a change of its master. A gclass that subscribes to the
+  `C_NODE` of a replica receives them now.
+- **A replica logs a WARNING when its master activates or deactivates a snap.**
+  It does not follow that change, nor a new schema, `delete-instance` or a
+  mark written in place. For them, restart the replica. The list is in "A
+  replica follows its master" of the treedb chapter.
+
+### Added
+
+- Tests `test_tr_treedb_replica`, `test_authz_replica` and
+  `test_c_agent22_authz_replica` (both real agents).
+
 ## v7.34.56 (2026-12-22)
 
 The control center and its links. The correction is in `C_IEVENT_SRV`, the

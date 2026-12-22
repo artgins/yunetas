@@ -222,9 +222,10 @@ application's gate (one application).
       `fs.inotify.max_user_instances`, and a real `tr2list --follow` of a
       store opened with `watch_rt_disks` false (said from reading: history,
       then nothing, no error).
-    - A follower of timeranger2 in two real yunos (a `C_TREEDB` replica and
-      its master): the ceiling of descriptors was measured with the library,
-      master and follower in two processes of a bench.
+    - The ceiling of descriptors of a follower of timeranger2 in two real
+      yunos: it was measured with the library, master and follower in two
+      processes of a bench. (`test_c_agent22_authz_replica` tests that a real
+      replica follows its master.)
     - A process with more than 8 trangers opening files in turn (the room of
       the ceiling is kept in a table of 8).
     - `ycommand -c "*list-yunos realm_id=..." | jq` (the example of
@@ -723,6 +724,23 @@ application's gate (one application).
   the key (`upto` at or before the base: rename; after it: remove), the case
   of a purge that takes no files included.
 
+- **A follower that starts while its master writes can miss a key.** The
+  master feeds a follower from the moment that its event loop sees the
+  directory `disks/<rt_id>/`. Nothing links what the master writes between the
+  open of the follower and that moment. The follower gets it with the next
+  record of the same key, or at its next open. Measured 2026-12-22 with two
+  trangers of one process: two records written there, zero heard. After one
+  more record of one of the keys, that key was right and the other was not.
+  It is true for each follower (a treedb replica, `tr2list --follow`), and it
+  is documented in §5.7 of `YUNO_TREEDB.md`. Candidate: when the master takes
+  a feed, it links the files of the keys that it wrote since the directory was
+  created. The cache of the md2 files does not keep the time of a write, so
+  the design has to say how the master knows them. It needs a test that
+  writes in the window, and an A/B of the append.
+- **A replica does not follow a snap, a schema or `delete-instance`.** It
+  follows the rest, and says the snap with a WARNING. A replica that opens its
+  treedb again by itself when the master activates a snap covers the first
+  one.
 - **A replica pays about 1 us per iterator open and per page for
   `check_purge_before_read()`** (since 7.27.5, `83a771089`; study of 7.27.5
   against 7.27.0). A page of 1 row: 5.25 -> 6.20 us (+18%); a filtered page

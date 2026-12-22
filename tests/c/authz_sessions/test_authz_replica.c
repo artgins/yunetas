@@ -1,0 +1,822 @@
+/****************************************************************************
+ *          test_authz_replica.c
+ *
+ *          A C_AUTHZ that is not the master of its store (agent22, a gate
+ *          with "Authz.master": false) follows the one that is: what the
+ *          master writes counts here at once, with no restart.
+ *
+ *          Up to 7.34.56 the replica kept the users and the roles it read at
+ *          its start: a permission taken away was still granted, a user
+ *          disabled or deleted still logged in and kept its sessions, a new
+ *          user was unknown.
+ *
+ *            1. alice has the role `runner`: she logs in from two peers and
+ *               may execute commands
+ *            2. the master takes the role away: refused, in session
+ *            3. the master gives it again: allowed
+ *            4. the master writes something else of her: her sessions stay
+ *            5. the master disables her: both peers are dropped, once each
+ *               (one of them closes inside its EV_DROP, as a channel can),
+ *               no session is left, and she cannot log in
+ *            6. the master enables her: she logs in
+ *            7. the master creates bob with the role: he logs in and may
+ *               execute commands
+ *            8. the master deletes bob: his peer is dropped, and he cannot
+ *               log in
+ *            9. the master deletes the role: alice is refused
+ *          and no error is logged, and no memory is left.
+ *
+ *          The master is a tranger with its treedb, opened by the driver
+ *          before C_AUTHZ over the same store, and written with the calls
+ *          of the treedb, as the C_AUTHZ of the agent does. Each step is a
+ *          write and what the replica must answer, asked from a timer until
+ *          it does (5 seconds at most).
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <jwt.h>
+#include <yunetas.h>
+
+#include "../../../kernel/c/root-linux/src/treedb_schema_authzs.c"
+
+#define APP             "test_authz_replica"
+#define STORE           "/tmp/test_authz_replica_store"
+#define APP_VERSION     "1.0.0"
+#define APP_SUPPORT     "<support@artgins.com>"
+#define APP_DOC         "a C_AUTHZ replica follows its master"
+#define APP_DATETIME    ""
+
+#define USE_OWN_SYSTEM_MEMORY   FALSE
+#define MEM_MIN_BLOCK           0
+#define MEM_MAX_BLOCK           0
+#define MEM_SUPERBLOCK          0
+#define MEM_MAX_SYSTEM_MEMORY   0
+
+#define TEST_ISS        "https://idp.test.example/realms/test"
+#define ALICE           "alice@example.com"
+#define BOB             "bob@example.com"
+#define MAX_TOKENS      2
+#define DB              "treedb_authzs"
+#define STEP_MS         5000    // for the replica to answer as the master
+#define STEP_FAILED_MS  500     // the same, once a step failed
+
+/*
+ *  The key of the test issuer (its jwks is in the config, the same `k`):
+ *  base64url of 32 ASCII bytes. A test key, good for nothing else.
+ */
+PRIVATE const char *LOGIN_JWK =
+    "{\"kty\":\"oct\",\"k\":\"eXVuZXRhLW9wZXJhdG9yLXRlc3Qta2V5LTAxMjM0NTY\","
+    "\"alg\":\"HS256\",\"use\":\"sig\"}";
+
+/***************************************************************
+ *              Data
+ ***************************************************************/
+PRIVATE int s_result = 0;       /* accumulated check result, read after entry_point */
+PRIVATE int s_warnings = 0;     /* logs of priority WARNING and up */
+PRIVATE int s_errors = 0;       /* logs of priority ERROR and up */
+PRIVATE char *s_tokens[MAX_TOKENS] = {0};
+PRIVATE json_t *s_master = NULL;    /* the tranger of the master */
+PRIVATE hgobj s_peer_a = NULL;      /* closes when the check says */
+PRIVATE hgobj s_peer_b = NULL;      /* closes inside its EV_DROP */
+
+GOBJ_DEFINE_GCLASS(C_TEST_AUTHZ_REPLICA);
+
+typedef struct {
+    hgobj   timer;
+    int     step;
+    uint64_t t_step;
+    BOOL    dying;
+    int     drops;      // of a peer: the EV_DROP it got
+} PRIVATE_DATA;
+
+/***************************************************************
+ *              Config (single quotes -> double at runtime)
+ ***************************************************************/
+PRIVATE char fixed_config[]= "\
+{                                                                   \n\
+    'yuno': {                                                       \n\
+        'yuno_role': '" APP "',                                     \n\
+        'tags': ['test', 'yunetas']                                 \n\
+    }                                                               \n\
+}                                                                   \n\
+";
+PRIVATE char variable_config[]= "\
+{                                                                   \n\
+    'environment': {                                                \n\
+        'work_dir': '/tmp',                                         \n\
+        'console_log_handlers': {},                                 \n\
+        'daemon_log_handlers': {}                                   \n\
+    },                                                              \n\
+    'yuno': {                                                       \n\
+        'autoplay': true,                                           \n\
+        'required_services': [],                                    \n\
+        'public_services': [],                                      \n\
+        'service_descriptor': {},                                   \n\
+        'realm_owner': 'test',                                      \n\
+        'realm_id':    'test',                                      \n\
+        'trace_levels': {}                                          \n\
+    },                                                              \n\
+    'services': [                                                   \n\
+        {                                                           \n\
+            'name': 'checked',                                      \n\
+            'gclass': 'C_TEST_AUTHZ_REPLICA',                      \n\
+            'default_service': true,                                \n\
+            'autostart': true,                                      \n\
+            'autoplay': true                                        \n\
+        },                                                          \n\
+        {                                                           \n\
+            'name': 'authz',                                        \n\
+            'gclass': 'C_AUTHZ',                                    \n\
+            'autostart': true,                                      \n\
+            'autoplay': true,                                       \n\
+            'kw': {                                                 \n\
+                'tranger_path': '" STORE "',                        \n\
+                'master': false,                                    \n\
+                'jwks': [                                           \n\
+                    {                                               \n\
+                        'kid': '" TEST_ISS "',                      \n\
+                        'kty': 'oct',                               \n\
+                        'alg': 'HS256',                             \n\
+                        'k': 'eXVuZXRhLW9wZXJhdG9yLXRlc3Qta2V5LTAxMjM0NTY' \n\
+                    }                                               \n\
+                ]                                                   \n\
+            }                                                       \n\
+        }                                                           \n\
+    ]                                                               \n\
+}                                                                   \n\
+";
+
+/***************************************************************
+ *              Helpers
+ ***************************************************************/
+PRIVATE void check_int(const char *name, int got, int expected)
+{
+    if(got != expected) {
+        printf("FAIL %-70s got %d expected %d\n", name, got, expected);
+        s_result += -1;
+    } else {
+        printf("ok   %-70s (%d)\n", name, got);
+    }
+}
+
+/*
+ *  Counts the warnings (and up) and the errors (and up): a check reads the
+ *  difference around its calls
+ */
+PRIVATE int count_logs(void *h, int priority, const char *bf, size_t len)
+{
+    s_warnings++;
+    if(priority <= LOG_ERR) {
+        s_errors++;
+    }
+    return 0;
+}
+
+/*
+ *  A token of the test issuer: its claims, signed with the key of the
+ *  config. Kept in s_tokens (gbmem), freed at the end.
+ */
+PRIVATE const char *make_token(int slot, json_t *claims /* owned */)
+{
+    jwk_set_t *jwk_set = jwks_create(LOGIN_JWK);
+    const jwk_item_t *key = jwk_set? jwks_item_get(jwk_set, 0) : NULL;
+    jwt_builder_t *b = key? jwt_builder_new() : NULL;
+    if(!b || jwt_builder_setkey(b, JWT_ALG_HS256, key) != 0) {
+        gobj_log_error(0, 0,
+            "function", "%s", __FUNCTION__,
+            "msgset",   "%s", MSGSET_INTERNAL,
+            "msg",      "%s", "test token builder not made",
+            NULL
+        );
+        if(b) {
+            jwt_builder_free(b);
+        }
+        if(jwk_set) {
+            jwks_free(jwk_set);
+        }
+        JSON_DECREF(claims)
+        return "";
+    }
+
+    jwt_builder_enable_iat(b, 0);   // the iat is the claims'
+    const char *name; json_t *jn_value;
+    json_object_foreach(claims, name, jn_value) {
+        jwt_value_t jval;
+        if(json_is_string(jn_value)) {
+            jwt_set_SET_STR(&jval, name, json_string_value(jn_value));
+        } else if(json_is_boolean(jn_value)) {
+            jwt_set_SET_BOOL(&jval, name, json_is_true(jn_value)? 1 : 0);
+        } else {
+            jwt_set_SET_INT(&jval, name, (jwt_long_t)json_integer_value(jn_value));
+        }
+        jwt_builder_claim_set(b, &jval);
+    }
+    s_tokens[slot] = jwt_builder_generate(b);
+    jwt_builder_free(b);
+    jwks_free(jwk_set);
+    JSON_DECREF(claims)
+    if(!s_tokens[slot]) {
+        gobj_log_error(0, 0,
+            "function", "%s", __FUNCTION__,
+            "msgset",   "%s", MSGSET_INTERNAL,
+            "msg",      "%s", "test token not generated",
+            NULL
+        );
+        return "";
+    }
+    return s_tokens[slot];
+}
+
+/*
+ *  A good login token of the user, of the session `sid` of the IdP (NULL:
+ *  the token has no sid)
+ */
+PRIVATE const char *user_token(int slot, const char *email, const char *sid)
+{
+    time_t now = time(NULL);
+    json_t *claims = json_pack("{s:s, s:s, s:b, s:I, s:I}",
+        "iss", TEST_ISS,
+        "email", email,
+        "email_verified", 1,
+        "iat", (json_int_t)(now - 60),
+        "exp", (json_int_t)(now + 30*86400)
+    );
+    if(sid) {
+        json_object_set_new(claims, "sid", json_string(sid));
+    }
+    return make_token(slot, claims);
+}
+
+/*
+ *  A peer of a login: a child of the driver, as C_IEVENT_SRV is for a
+ *  real session
+ */
+PRIVATE hgobj open_peer(hgobj gobj, const char *name, const char *peername, BOOL close_on_drop)
+{
+    hgobj peer = gobj_create(name, C_TEST_AUTHZ_REPLICA, json_pack("{s:b, s:s, s:b}",
+        "is_peer", 1,
+        "peername", peername,
+        "close_on_drop", close_on_drop
+    ), gobj);
+    gobj_start(peer);
+    return peer;
+}
+
+PRIVATE int login(hgobj peer, const char *jwt)
+{
+    hgobj authz = gobj_find_service("authz", TRUE);
+    json_t *response = gobj_authenticate(
+        authz,
+        json_pack("{s:s, s:s}",
+            "dst_service", "checked",
+            "jwt", jwt
+        ),
+        peer
+    );
+    int result = (int)kw_get_int(0, response, "result", -99, 0);
+    JSON_DECREF(response)
+    return result;
+}
+
+PRIVATE int drops_of(hgobj peer)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(peer);
+    return priv->drops;
+}
+
+/*
+ *  The session of the peer ends (EV_ON_CLOSE)
+ */
+PRIVATE void close_session(hgobj peer)
+{
+    if(!empty_string(gobj_read_str_attr(peer, "__session_id__"))) {
+        gobj_publish_event(peer, EV_ON_CLOSE, json_object());
+        gobj_write_str_attr(peer, "__session_id__", "");
+    }
+}
+
+PRIVATE void close_peer(hgobj peer)
+{
+    close_session(peer);
+    gobj_stop(peer);
+    gobj_destroy(peer);
+}
+
+/*
+ *  May the user of the peer execute commands in `checked`?
+ */
+PRIVATE int may_execute(hgobj gobj, hgobj peer)
+{
+    return gobj_user_has_authz(gobj, "__execute_command__",
+        json_pack("{s:s}", "command", "whatever"), peer)? 1 : 0;
+}
+
+/*
+ *  The live sessions the replica has of the user, -1 with no such user
+ */
+PRIVATE int sessions_of(const char *username)
+{
+    json_t *user = gobj_get_node(
+        gobj_find_service(DB, TRUE),
+        "users",
+        json_pack("{s:s}", "id", username),
+        json_pack("{s:b}", "with_metadata", 1),
+        0
+    );
+    int count = user? (int)json_object_size(json_object_get(user, "__sessions")) : -1;
+    JSON_DECREF(user)
+    return count;
+}
+
+/***************************************************************
+ *              The master
+ ***************************************************************/
+PRIVATE json_t *master_node(const char *topic_name, const char *id)
+{
+    return treedb_get_node(s_master, DB, topic_name, id);
+}
+
+PRIVATE void master_create_user(const char *username)
+{
+    treedb_create_node(s_master, DB, "users", json_pack("{s:s, s:b}",
+        "id", username,
+        "disabled", 0
+    ));
+}
+
+PRIVATE void master_give_role(const char *username, const char *role)
+{
+    treedb_link_nodes(s_master, "users", master_node("roles", role), master_node("users", username));
+}
+
+PRIVATE void master_take_role(const char *username, const char *role)
+{
+    treedb_unlink_nodes(s_master, "users", master_node("roles", role), master_node("users", username));
+}
+
+PRIVATE void master_update_user(const char *username, json_t *kw /* owned */)
+{
+    treedb_update_node(s_master, master_node("users", username), kw, TRUE);
+}
+
+PRIVATE void master_delete(const char *topic_name, const char *id)
+{
+    treedb_delete_node(s_master, master_node(topic_name, id), json_pack("{s:b}", "force", 1));
+}
+
+PRIVATE void open_master(void)
+{
+    s_master = tranger2_startup(
+        0,
+        json_pack("{s:s, s:s, s:b, s:i}",
+            "path", STORE,
+            "filename_mask", "%Y",
+            "master", 1,
+            "on_critical_error", 0
+        ),
+        yuno_event_loop()
+    );
+    helper_quote2doublequote(treedb_schema_authzs);
+    treedb_open_db(s_master, DB, legalstring2json(treedb_schema_authzs, TRUE), 0);
+
+    treedb_create_node(s_master, DB, "roles", json_pack("{s:s, s:s, s:s, s:s}",
+        "id", "login",
+        "description", "may log in checked",
+        "realm_id", "*",
+        "service", "checked"
+    ));
+    treedb_create_node(s_master, DB, "roles", json_pack("{s:s, s:s, s:s, s:s, s:s}",
+        "id", "runner",
+        "description", "may execute commands in checked",
+        "realm_id", "*",
+        "service", "checked",
+        "permission", "__execute_command__"
+    ));
+    master_create_user(ALICE);
+    master_give_role(ALICE, "login");
+    master_give_role(ALICE, "runner");
+}
+
+/***************************************************************
+ *              The steps: a write of the master, and what the
+ *              replica must answer some turn of the loop later
+ ***************************************************************/
+PRIVATE void do_nothing(hgobj gobj)
+{
+}
+PRIVATE BOOL has_heard_of_the_replica(hgobj gobj)
+{
+    /*
+     *  The feeds the replica asked for, taken by the master: it feeds what
+     *  it writes from then on
+     */
+    const char *topics[] = {"users", "roles"};
+    int taken = 0;
+    for(size_t i=0; i<ARRAY_SIZE(topics); i++) {
+        json_t *lists = json_object_get(tranger2_topic(s_master, topics[i]), "lists");
+        int idx; json_t *list;
+        json_array_foreach(lists, idx, list) {
+            if(json_is_true(json_object_get(list, "master_to_update_client"))) {
+                taken++;
+                break;
+            }
+        }
+    }
+    return taken == ARRAY_SIZE(topics)? TRUE : FALSE;
+}
+
+PRIVATE void take_the_role(hgobj gobj)
+{
+    master_take_role(ALICE, "runner");
+}
+PRIVATE BOOL alice_is_refused(hgobj gobj)
+{
+    return !may_execute(gobj, s_peer_a) && !may_execute(gobj, s_peer_b);
+}
+
+PRIVATE void give_the_role(hgobj gobj)
+{
+    check_int("2. in session all the same", sessions_of(ALICE), 2);
+    master_give_role(ALICE, "runner");
+}
+PRIVATE BOOL alice_is_allowed(hgobj gobj)
+{
+    return may_execute(gobj, s_peer_a) && may_execute(gobj, s_peer_b);
+}
+
+PRIVATE void write_something_else(hgobj gobj)
+{
+    master_update_user(ALICE, json_pack("{s:{s:s}}", "properties", "full_name", "Alice"));
+}
+PRIVATE BOOL has_something_else(hgobj gobj)
+{
+    json_t *user = gobj_get_node(gobj_find_service(DB, TRUE), "users",
+        json_pack("{s:s}", "id", ALICE), 0, 0);
+    BOOL has = strcmp(
+        kw_get_str(0, user, "properties`full_name", "", 0), "Alice")==0? TRUE : FALSE;
+    JSON_DECREF(user)
+    return has;
+}
+
+PRIVATE void disable_alice(hgobj gobj)
+{
+    check_int("4. no peer dropped", drops_of(s_peer_a) + drops_of(s_peer_b), 0);
+    check_int("4. two sessions", sessions_of(ALICE), 2);
+    master_update_user(ALICE, json_pack("{s:b}", "disabled", 1));
+}
+PRIVATE BOOL alice_is_out(hgobj gobj)
+{
+    return drops_of(s_peer_a) && drops_of(s_peer_b) && sessions_of(ALICE)==0;
+}
+
+PRIVATE void enable_alice(hgobj gobj)
+{
+    check_int("5. peer a dropped, once", drops_of(s_peer_a), 1);
+    check_int("5. peer b dropped, once", drops_of(s_peer_b), 1);
+    close_peer(s_peer_a);
+    close_peer(s_peer_b);
+    s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
+    s_peer_b = NULL;
+    int warnings = s_warnings;
+    check_int("5. alice, disabled: refused", login(s_peer_a, s_tokens[0]), -1);
+    check_int("5. one warning (User disabled)", s_warnings - warnings, 1);
+    master_update_user(ALICE, json_pack("{s:b}", "disabled", 0));
+}
+PRIVATE BOOL alice_is_enabled(hgobj gobj)
+{
+    json_t *user = gobj_get_node(gobj_find_service(DB, TRUE), "users",
+        json_pack("{s:s}", "id", ALICE), 0, 0);
+    BOOL enabled = kw_get_bool(0, user, "disabled", 1, 0)? FALSE : TRUE;
+    JSON_DECREF(user)
+    return enabled;
+}
+
+PRIVATE void create_bob(hgobj gobj)
+{
+    check_int("6. alice: result", login(s_peer_a, s_tokens[0]), 0);
+    check_int("6. may execute", may_execute(gobj, s_peer_a), 1);
+    master_create_user(BOB);
+    master_give_role(BOB, "login");
+    master_give_role(BOB, "runner");
+}
+PRIVATE BOOL bob_is_known(hgobj gobj)
+{
+    json_t *user = gobj_get_node(gobj_find_service(DB, TRUE), "users",
+        json_pack("{s:s}", "id", BOB), 0, 0);
+    BOOL known = json_array_size(json_object_get(user, "roles"))==2? TRUE : FALSE;
+    JSON_DECREF(user)
+    return known;
+}
+
+PRIVATE void delete_bob(hgobj gobj)
+{
+    s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", FALSE);
+    check_int("7. bob: result", login(s_peer_b, s_tokens[1]), 0);
+    check_int("7. may execute", may_execute(gobj, s_peer_b), 1);
+    master_delete("users", BOB);
+}
+PRIVATE BOOL bob_is_out(hgobj gobj)
+{
+    return drops_of(s_peer_b) && sessions_of(BOB)==-1;
+}
+
+PRIVATE void delete_the_role(hgobj gobj)
+{
+    check_int("8. bob's peer dropped, once", drops_of(s_peer_b), 1);
+    check_int("8. alice's not", drops_of(s_peer_a), 0);
+    /*
+     *  The channel of a deleted user closes with "User not found", an ERROR
+     *  of always, on the master too, and not the subject here
+     */
+    gobj_unsubscribe_event(s_peer_b, EV_ON_CLOSE, 0, gobj_find_service("authz", TRUE));
+    gobj_write_str_attr(s_peer_b, "__session_id__", "");
+    close_peer(s_peer_b);
+    s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", FALSE);
+    int warnings = s_warnings;
+    check_int("8. bob, deleted: refused", login(s_peer_b, s_tokens[1]), -1);
+    check_int("8. one warning", s_warnings - warnings, 1);
+    close_peer(s_peer_b);
+    s_peer_b = NULL;
+    master_delete("roles", "runner");
+}
+PRIVATE BOOL alice_lost_the_role(hgobj gobj)
+{
+    return !may_execute(gobj, s_peer_a);
+}
+
+typedef struct {
+    const char *name;
+    void (*write)(hgobj gobj);
+    BOOL (*answer)(hgobj gobj);
+} step_t;
+
+PRIVATE const step_t steps[] = {
+    {"1. the master hears of the replica",      do_nothing,             has_heard_of_the_replica},
+    {"2. the role taken away: refused",         take_the_role,          alice_is_refused},
+    {"3. the role given again: allowed",        give_the_role,          alice_is_allowed},
+    {"4. something else written: heard",        write_something_else,   has_something_else},
+    {"5. disabled: her sessions are dropped",   disable_alice,          alice_is_out},
+    {"6. enabled: heard",                       enable_alice,           alice_is_enabled},
+    {"7. bob created: known, with his roles",   create_bob,             bob_is_known},
+    {"8. bob deleted: his session is dropped",  delete_bob,             bob_is_out},
+    {"9. the role deleted: refused",            delete_the_role,        alice_lost_the_role},
+    {0, 0, 0}
+};
+
+PRIVATE void begin(hgobj gobj)
+{
+    user_token(0, ALICE, "sid-of-alice");
+    user_token(1, BOB, "sid-of-bob");
+    s_peer_a = open_peer(gobj, "peer-a", "10.1.2.3:40001", FALSE);
+    s_peer_b = open_peer(gobj, "peer-b", "10.1.2.3:40002", TRUE);
+    check_int("1. alice from peer a: result", login(s_peer_a, s_tokens[0]), 0);
+    check_int("1. alice from peer b: result", login(s_peer_b, s_tokens[0]), 0);
+    check_int("1. two sessions", sessions_of(ALICE), 2);
+    check_int("1. may execute", alice_is_allowed(gobj), 1);
+}
+
+/***************************************************************
+ *              Framework Methods
+ ***************************************************************/
+PRIVATE void mt_create(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(!gobj_read_bool_attr(gobj, "is_peer")) {
+        priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+        priv->step = -1;
+        open_master();  // this service is created before `authz`
+    }
+}
+
+PRIVATE void mt_destroy(hgobj gobj)
+{
+    /*  The driver's tokens, made by libjwt with gbmem: freed before the audit  */
+    if(!gobj_read_bool_attr(gobj, "is_peer")) {
+        for(int i=0; i<MAX_TOKENS; i++) {
+            GBMEM_FREE(s_tokens[i])
+        }
+    }
+}
+
+PRIVATE int mt_start(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(priv->timer) {
+        gobj_start(priv->timer);
+    }
+    return 0;
+}
+
+PRIVATE int mt_stop(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(priv->timer) {
+        gobj_stop(priv->timer);
+    }
+    if(s_master && !gobj_read_bool_attr(gobj, "is_peer")) {
+        treedb_close_db(s_master, DB);
+        tranger2_shutdown(s_master);
+        s_master = NULL;
+    }
+    return 0;
+}
+
+PRIVATE int mt_play(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    set_timeout0(priv->timer, 10);   // the steps run inside the loop
+    return 0;
+}
+
+PRIVATE int mt_pause(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    clear_timeout0(priv->timer);
+    return 0;
+}
+
+/***************************************************************
+ *              Actions
+ ***************************************************************/
+/*
+ *  Each fire asks the replica for the answer of the step. With it, or
+ *  without it at the end of its time, the next write.
+ */
+PRIVATE int ac_timer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    JSON_DECREF(kw)
+
+    if(priv->dying) {
+        set_yuno_must_die();
+        return 0;
+    }
+
+    if(priv->step >= 0) {
+        const step_t *step = &steps[priv->step];
+        BOOL answered = step->answer(gobj);
+        if(!answered && !test_msectimer(priv->t_step)) {
+            set_timeout0(priv->timer, 10);
+            return 0;
+        }
+        check_int(step->name, answered, 1);
+    } else {
+        begin(gobj);
+    }
+
+    priv->step++;
+    if(steps[priv->step].name) {
+        steps[priv->step].write(gobj);
+        priv->t_step = start_msectimer(s_result? STEP_FAILED_MS : STEP_MS);
+    } else {
+        close_peer(s_peer_a);
+        s_peer_a = NULL;
+        priv->dying = TRUE;
+    }
+    set_timeout0(priv->timer, 10);
+    return 0;
+}
+
+/*
+ *  The last act of the C_TIMER0
+ */
+PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    JSON_DECREF(kw)
+    return 0;
+}
+
+/*
+ *  A peer whose session C_AUTHZ drops
+ */
+PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    priv->drops++;
+    if(gobj_read_bool_attr(gobj, "close_on_drop")) {
+        close_session(gobj);
+    }
+    JSON_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************
+ *              GClass registration
+ ***************************************************************/
+/*
+ *  The driver, and each peer of a login: C_AUTHZ writes the user, the
+ *  session and the token's payload in the src of a session, reads its
+ *  peername, and subscribes to its EV_ON_CLOSE
+ */
+PRIVATE sdata_desc_t attrs_table[] = {
+/*-ATTR-type------------name----------------flag--------default-----description--*/
+SDATA (DTP_BOOLEAN,     "is_peer",          SDF_RD,     "0",        "A peer of a login, not the driver"),
+SDATA (DTP_BOOLEAN,     "close_on_drop",    SDF_RD,     "0",        "A peer that closes inside its EV_DROP"),
+SDATA (DTP_STRING,      "peername",         SDF_RD,     "",         "Peer name"),
+SDATA (DTP_STRING,      "__username__",     SDF_VOLATIL,"",         "The user of the session"),
+SDATA (DTP_STRING,      "__session_id__",   SDF_VOLATIL,"",         "The session"),
+SDATA (DTP_JSON,        "jwt_payload",      SDF_VOLATIL,"{}",       "The payload of the token of the session"),
+SDATA_END()
+};
+
+PRIVATE const GMETHODS gmt = {
+    .mt_create = mt_create,
+    .mt_destroy = mt_destroy,
+    .mt_start  = mt_start,
+    .mt_stop   = mt_stop,
+    .mt_play   = mt_play,
+    .mt_pause  = mt_pause,
+};
+
+PRIVATE int register_yuno_and_more(void)
+{
+    ev_action_t st_idle[] = {
+        {EV_TIMEOUT,            ac_timer,               0},
+        {EV_DROP,               ac_drop,                0},
+        {EV_STOPPED,            ac_stopped,             0},
+        {0, 0, 0}
+    };
+    states_t states[] = {
+        {ST_IDLE, st_idle},
+        {0, 0}
+    };
+    event_type_t event_types[] = {
+        {EV_TIMEOUT,            0},
+        {EV_DROP,               0},
+        {EV_STOPPED,            0},
+        {EV_ON_CLOSE,           EVF_OUTPUT_EVENT},
+        {0, 0}
+    };
+    hgclass gc = gclass_create(
+        C_TEST_AUTHZ_REPLICA,
+        event_types,
+        states,
+        &gmt,
+        0,                          // lmt
+        attrs_table,
+        sizeof(PRIVATE_DATA),
+        0,                          // authz_table
+        0,                          // command_table
+        0,                          // trace_level
+        0                           // gclass_flag
+    );
+    return gc ? 0 : -1;
+}
+
+/***************************************************************************
+ *              Main
+ ***************************************************************************/
+int main(int argc, char *argv[])
+{
+    glog_init();
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
+    gobj_log_register_handler("count_logs", 0, count_logs, 0);
+    gobj_log_add_handler("count_logs", "count_logs", LOG_OPT_UP_WARNING, 0);
+
+    unsigned long memory_check_list[] = {0, 0};
+    set_memory_check_list(memory_check_list);
+    set_auto_kill_time(20);    // a hang must not hang the suite
+
+    helper_quote2doublequote(fixed_config);
+    helper_quote2doublequote(variable_config);
+
+    /*  The store must exist before C_AUTHZ autostarts (it checks is_directory).  */
+    rmrdir(STORE);
+    mkrdir(STORE, 02770);
+
+    yuneta_setup(
+        NULL,                   // persistent_attrs
+        NULL,                   // command_parser
+        NULL,                   // stats_parser
+        NULL,                   // authz_checker: C_AUTHZ's
+        NULL,                   // authentication_parser: C_AUTHZ's
+        MEM_MAX_BLOCK,
+        MEM_MAX_SYSTEM_MEMORY,
+        USE_OWN_SYSTEM_MEMORY,
+        MEM_MIN_BLOCK,
+        MEM_SUPERBLOCK
+    );
+
+    int result = yuneta_entry_point(
+        argc, argv,
+        APP, APP_VERSION, APP_SUPPORT, APP_DOC, APP_DATETIME,
+        fixed_config,
+        variable_config,
+        register_yuno_and_more,
+        NULL                    // cleaning
+    );
+
+    rmrdir(STORE);
+
+    check_int("no error logged", s_errors, 0);
+    size_t leaked = get_cur_system_memory();
+    check_int("no memory leak", (int)leaked, 0);
+
+    result += s_result;
+    printf("\n%s: %s\n", APP, result == 0? "PASS" : "FAIL");
+    return test_exit_code(result);
+}

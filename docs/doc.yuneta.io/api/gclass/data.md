@@ -1017,6 +1017,11 @@ asked with it (see [`mqtt_broker`](#mqtt-broker-treedb-user)).
 Node resource interface for TreeDB — full CRUD and graph operations on
 tree nodes with linking, snapshots, and import/export.
 
+Over a tranger that is not the master, `C_NODE` is a read-only replica. From
+7.34.57 on, it follows the master while it runs, and publishes the same
+events for each change that it hears. See
+[A replica follows its master](#treedb-replica-follows).
+
 | Property | Value |
 |----------|-------|
 | **States** | `ST_STOPPED`, `ST_IDLE` |

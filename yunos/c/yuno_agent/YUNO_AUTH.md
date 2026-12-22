@@ -1346,7 +1346,7 @@ The `C_AUTHZ` gclass reads a small set of attrs at boot (see
 
 | Key                       | Status                | Purpose                                                                                  |
 |---------------------------|-----------------------|------------------------------------------------------------------------------------------|
-| `Authz.master`            | bool, default `false` | Whether this instance owns the authz treedb (writer) or follows another (reader). **The service never sets it**: an empty `tranger_path` only builds the path, and the directory is created only by a master. Without it, a store that does not exist yet gives *"No authz db, authz only to local access"* and no treedb. A store that another yuno owns is opened as a READ-ONLY replica. The agent says `'Authz.master': true` in its `main.c`. |
+| `Authz.master`            | bool, default `false` | Whether this instance owns the authz treedb (writer) or follows another (reader). **The service never sets it**: an empty `tranger_path` only builds the path, and the directory is created only by a master. Without it, a store that does not exist yet gives *"No authz db, authz only to local access"* and no treedb. A store that another yuno owns is opened as a READ-ONLY replica, and the replica follows the users and the roles that the owner writes (7.34.57+, see [§2.7 of the treedb chapter](#treedb-replica-follows)). The agent says `'Authz.master': true` in its `main.c`. |
 | `Authz.authz_service`     | preferred             | Service name under which to build/look up the authz tree. Empty → defaults to `yuno_role`. |
 | `Authz.authz_yuno_role`   | **`SDF_DEPRECATED`**  | Legacy alias for `Authz.authz_service`. Fallback at [`c_authz.c`](https://github.com/artgins/yunetas/blob/7.34.56/kernel/c/root-linux/src/c_authz.c) — only read if `authz_service` is empty. New configs must use `Authz.authz_service`. |
 | `Authz.tranger_path`      | optional              | External tranger storage path (when sharing the authz treedb across instances).          |
@@ -1756,6 +1756,23 @@ closed**: it drops the live sessions of the user whatever happens to the write
 of `disabled` -- refused on a replica, or a failed append -- and returns `-1`
 when that write did not happen (after 7.25.3, and before that the refused write left the user
 connected, because the sessions were read from the write's `NULL` answer).
+
+**A change of the master reaches the yunos that share its store** (7.34.57+).
+A yuno with `"Authz.master": false` follows the store of its master. A role
+that the master gives or takes away counts from the next request of the user.
+When the master disables or deletes a user, each replica drops the sessions
+that the user has in it, with one INFO: *"User disabled by the master of the
+authz db, its sessions are dropped"*, or *"User deleted by the master ..."*. For
+example, this command drops the sessions of alice in the main agent and in each
+yuno that shares its store:
+
+```bash
+ycommand -c 'command-agent service=authz command=disable-user username=alice@example.com'
+```
+
+Up to 7.34.56 each replica kept the users and the roles that it read at its
+start. A permission taken away in the master was still valid in the replica
+until its next restart, and a user disabled or deleted kept its sessions there.
 
 Agent-side: [`cmd_authzs_yuno`](https://github.com/artgins/yunetas/blob/7.34.56/yunos/c/yuno_agent/src/c_agent.c#L9589) ([`c_agent.c:9589`](https://github.com/artgins/yunetas/blob/7.34.56/yunos/c/yuno_agent/src/c_agent.c#L9589), registered as
 `authzs-yuno` at [`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.56/yunos/c/yuno_agent/src/c_agent.c)) is the agent's wrapper to broadcast

@@ -179,6 +179,39 @@ PRIVATE int load_pkey2_callback(
     json_t *jn_record  // must be owned
 );
 PRIVATE void feed_only_md(json_t *list);
+PRIVATE void feed_id_list(json_t *list, BOOL master);
+PRIVATE int follow_record_of_master(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *key,
+    json_int_t rowid,
+    md2_record_ex_t *md_record,
+    json_t *jn_record   // NOT owned
+);
+PRIVATE void forget_pending_links(json_t *tranger, const char *treedb_name, const char *topic_name);
+PRIVATE json_t *key_instances(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *id,
+    json_t *first   // NOT owned, optional
+);
+PRIVATE size_t unhook_instance(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *instance,   // NOT owned
+    json_t *taken       // NOT owned, optional
+);
+PRIVATE void publish_treedb_event(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *operation,
+    json_t *kw  // owned
+);
 
 PRIVATE int load_all_links(
     hgobj gobj,
@@ -1846,7 +1879,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
             );
         }
         if(snaps_list) {
-            feed_only_md(snaps_list);
+            feed_id_list(snaps_list, master);
         }
     }
 
@@ -1929,7 +1962,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
             );
         } else {
             note_keys_not_loaded(gobj, tranger, treedb_name, graphs_topic_name, graphs_list);
-            feed_only_md(graphs_list);
+            feed_id_list(graphs_list, master);
         }
     }
 
@@ -2232,6 +2265,7 @@ PUBLIC int treedb_close_db(
     json_t *treedb = kw_get_subdict_value(gobj, tranger, "treedbs", treedb_name, 0, KW_EXTRACT);
     json_object_del(kw_get_dict(gobj, tranger, "treedbs_files", 0, 0), treedb_name);
     forget_keys_not_loaded(tranger, treedb_name, NULL);
+    forget_pending_links(tranger, treedb_name, NULL);
     json_decref(treedb);  // Don't use JSON_DECREF
 
     // HACK incref/decref by each treedb_open_db/treedb_close_db
@@ -3392,7 +3426,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
         );
     } else {
         note_keys_not_loaded(gobj, tranger, treedb_name, topic_name, rt);
-        feed_only_md(rt);
+        feed_id_list(rt, master);
     }
 
     /*----------------------*
@@ -3504,6 +3538,7 @@ PUBLIC int treedb_close_topic(
         ""              // rt_id
     );
     forget_keys_not_loaded(tranger, treedb_name, topic_name);
+    forget_pending_links(tranger, treedb_name, topic_name);
 
     /*----------------------*
      *  Remove topic data
@@ -5813,7 +5848,7 @@ PRIVATE json_t *md2json(
 
 /***************************************************************************
  *  When record is loaded from disk then create the node
- *  when is loaded from memory then notify to subscribers
+ *  when it comes in real time, a replica applies it to its memory
  ***************************************************************************/
 PRIVATE int load_id_callback(
     json_t *tranger,
@@ -5911,13 +5946,24 @@ PRIVATE int load_id_callback(
         return -1;
     }
 
+    /*---------------------------------*
+     *  Real time: the master wrote it
+     *  itself, a replica follows it
+     *---------------------------------*/
+    if(jn_record && !json_is_true(json_object_get(tranger, "master"))) {
+        follow_record_of_master(
+            gobj, tranger, treedb_name, topic_name, key, rowid, md_record, jn_record
+        );  // Error already logged
+    }
+
     JSON_DECREF(jn_record)
     return 0;  // Timeranger: does not load the record, it's mine.
 }
 
 /***************************************************************************
  *  When record is loaded from disk then create the node
- *  when is loaded from memory then notify to subscribers
+ *  A record appended after the load is not read here: load_id_callback()
+ *  applies it to every index of its topic.
  ***************************************************************************/
 PRIVATE int load_pkey2_callback(
     json_t *tranger,
@@ -6064,6 +6110,746 @@ PRIVATE void feed_only_md(json_t *list)
     if(json_is_object(match_cond)) {
         json_object_set_new(match_cond, "only_md", json_true());
     }
+}
+
+/***************************************************************************
+ *  A REPLICA FOLLOWS ITS MASTER
+ *
+ *  A treedb opened over a tranger that is not the master (`master` false)
+ *  loads the store and then hears, by the rt_disk feed of the `id` list of
+ *  each topic, every record its master appends and every key it deletes.
+ *  Each one is applied to memory here. Up to 7.34.56 the feeds were opened
+ *  and what they brought was dropped: a replica answered, until it was
+ *  opened again, the nodes and the links of the moment of its open (a role
+ *  taken from a user went on granting in every yuno with a C_AUTHZ of
+ *  "master": false).
+ *
+ *  Three rules:
+ *
+ *    - The record of a node says its fkeys, and nothing else does: a link
+ *      of memory is the fkey of the last record heard of the CHILD. The
+ *      hooks are filled from it, as a load does (a master writes only the
+ *      child of a link).
+ *
+ *    - A node is changed IN PLACE: the hooks of its parents and the indexes
+ *      hold its pointer. Only the columns a record carries change. The
+ *      volatile ones (the live sessions of a user) are of this process.
+ *
+ *    - Each topic has its own feed, so there is no order BETWEEN topics: a
+ *      child can arrive before its parent, and a parent can go before the
+ *      record that unlinks its children. Inside a topic the order is the
+ *      master's. A ref whose parent is not in memory stays in the fkey, as
+ *      the record says it, and its link is PENDING: made when the parent
+ *      arrives (tranger["treedbs_links_pending"]).
+ *
+ *  What does not arrive by an append or a delete of a key is not followed:
+ *  an instance deleted (treedb_delete_instance()), the marks a snap or
+ *  treedb_set_node_immutable() write in place, a new schema, and which
+ *  photo of the store is the active one (a snap activated or deactivated,
+ *  said with a warning). For them the replica is opened again.
+ ***************************************************************************/
+
+/***************************************************************************
+ *  The links of `treedb_name` that wait for the node `id` of `topic_name`:
+ *      tranger["treedbs_links_pending"][treedb_name][topic_name][id] =
+ *          {"<hook>^<child topic>^<child id>": [child topic, child id, col, ref]}
+ *  The names are KEYS, not a path. NOT YOURS; NULL when none waits, unless
+ *  `create`.
+ ***************************************************************************/
+PRIVATE json_t *pending_links_of(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *id,
+    BOOL create
+)
+{
+    const char *names[] = {"treedbs_links_pending", treedb_name, topic_name, id};
+    json_t *dict = tranger;
+    for(size_t i = 0; i < ARRAY_SIZE(names); i++) {
+        json_t *next = json_object_get(dict, names[i]);
+        if(!next) {
+            if(!create) {
+                return NULL;
+            }
+            next = json_object();
+            json_object_set_new(dict, names[i], next);
+        }
+        dict = next;
+    }
+    return dict;
+}
+
+/***************************************************************************
+ *  Note, or forget, that the link `ref` of the column `col_name` of a child
+ *  waits for its parent (see pending_links_of())
+ ***************************************************************************/
+PRIVATE void set_pending_link(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *ref,
+    const char *child_topic_name,
+    const char *child_id,
+    const char *col_name,
+    BOOL pending
+)
+{
+    char parent_topic_name[NAME_MAX];
+    char parent_id[NAME_MAX];
+    char hook_name[NAME_MAX];
+    if(!decode_parent_ref(
+        ref,
+        parent_topic_name, sizeof(parent_topic_name),
+        parent_id, sizeof(parent_id),
+        hook_name, sizeof(hook_name)
+    )) {
+        return;     // not a ref: it waits for nobody
+    }
+    json_t *links = pending_links_of(
+        tranger, treedb_name, parent_topic_name, parent_id, pending
+    );
+    if(!links) {
+        return;
+    }
+
+    json_t *jn_key = json_sprintf("%s^%s^%s", hook_name, child_topic_name, child_id);
+    if(pending) {
+        json_object_set_new(links, json_string_value(jn_key),
+            json_pack("[s, s, s, s]", child_topic_name, child_id, col_name, ref)
+        );
+    } else {
+        json_object_del(links, json_string_value(jn_key));
+        if(json_object_size(links) == 0) {
+            json_object_del(
+                json_object_get(
+                    json_object_get(json_object_get(tranger, "treedbs_links_pending"), treedb_name),
+                    parent_topic_name
+                ),
+                parent_id
+            );
+        }
+    }
+    JSON_DECREF(jn_key)
+}
+
+/***************************************************************************
+ *  Forget the links that wait for the nodes of a topic, or of the whole
+ *  treedb without `topic_name`: it is closed
+ ***************************************************************************/
+PRIVATE void forget_pending_links(json_t *tranger, const char *treedb_name, const char *topic_name)
+{
+    json_t *registry = json_object_get(tranger, "treedbs_links_pending");
+    if(empty_string(topic_name)) {
+        json_object_del(registry, treedb_name);
+        return;
+    }
+    json_object_del(json_object_get(registry, treedb_name), topic_name);
+}
+
+/***************************************************************************
+ *  The hook that a ref of the column `col_name` of `topic_name` names, when
+ *  it links this topic into this column, and its parent in memory (NULL
+ *  when it is not there). FALSE: the ref links nothing, a load does not
+ *  link it either (link_child_to_parent()).
+ ***************************************************************************/
+PRIVATE BOOL parent_of_followed_ref(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *col_name,
+    const char *ref,
+    char *hook_name, int hook_name_size,
+    json_t **parent     // NOT YOURS
+)
+{
+    *parent = NULL;
+
+    char parent_topic_name[NAME_MAX];
+    char parent_id[NAME_MAX];
+    if(!decode_parent_ref(
+        ref,
+        parent_topic_name, sizeof(parent_topic_name),
+        parent_id, sizeof(parent_id),
+        hook_name, hook_name_size
+    )) {
+        return FALSE;
+    }
+    json_t *hook_desc = KWID_GET_BY_KEYS(
+        gobj, tranger, 0, "topics", parent_topic_name, "cols", hook_name, "hook"
+    );
+    const char *child_field = json_string_value(json_object_get(hook_desc, topic_name));
+    if(!child_field || strcmp(child_field, col_name) != 0) {
+        return FALSE;
+    }
+    json_t *indexx = treedb_get_id_index(tranger, treedb_name, parent_topic_name);
+    *parent = indexx? exist_primary_node(indexx, parent_id) : NULL;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  A copy of the value of an fkey column without one of its refs
+ ***************************************************************************/
+PRIVATE json_t *fkey_value_without_ref( // Return is YOURS
+    json_t *value,  // NOT owned
+    const char *ref
+)
+{
+    json_t *rest;
+    switch(json_typeof(value)) { // json_typeof PROTECTED
+    case JSON_ARRAY:
+        {
+            rest = json_array();
+            int idx; json_t *item;
+            json_array_foreach(value, idx, item) {
+                const char *s = json_string_value(item);
+                if(!s || strcmp(s, ref) != 0) {
+                    json_array_append(rest, item);
+                }
+            }
+        }
+        break;
+    case JSON_OBJECT:
+        rest = json_copy(value);
+        json_object_del(rest, ref);
+        break;
+    default:
+        rest = json_string("");
+        break;
+    }
+    return rest;
+}
+
+/***************************************************************************
+ *  Make the link that `ref`, held by the column `col_name` of `node`,
+ *  says: the child goes into the hook of its parent. Without its parent in
+ *  memory the link is left pending.
+ *
+ *  _link_nodes() moves both halves of a link, and the fkey is here already
+ *  as the record says it: it is given the column without the ref, and the
+ *  column goes back as it was.
+ ***************************************************************************/
+PRIVATE void link_followed_ref(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    json_t *node,       // NOT owned, pure node: the child
+    const char *col_name,
+    const char *ref
+)
+{
+    char hook_name[NAME_MAX];
+    json_t *parent = NULL;
+    if(!parent_of_followed_ref(
+        gobj, tranger, treedb_name, topic_name, col_name, ref,
+        hook_name, sizeof(hook_name), &parent
+    )) {
+        return;
+    }
+    if(!parent) {
+        set_pending_link(
+            tranger, treedb_name, ref,
+            topic_name, kw_get_str(gobj, node, "id", "", 0), col_name, TRUE
+        );
+        return;
+    }
+
+    json_t *value = json_incref(json_object_get(node, col_name));
+    json_object_set_new(node, col_name, fkey_value_without_ref(value, ref));
+    _link_nodes(gobj, tranger, hook_name, parent, node, NULL, NULL);  // Error already logged
+    json_object_set_new(node, col_name, value);
+}
+
+/***************************************************************************
+ *  A parent arrived: make the links that waited for it, of the children
+ *  that still name it
+ ***************************************************************************/
+PRIVATE void link_pending_children(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *id
+)
+{
+    json_t *links = json_incref(pending_links_of(tranger, treedb_name, topic_name, id, FALSE));
+    if(!links) {
+        return;
+    }
+    json_object_del(
+        json_object_get(
+            json_object_get(json_object_get(tranger, "treedbs_links_pending"), treedb_name),
+            topic_name
+        ),
+        id
+    );
+
+    const char *key; json_t *link;
+    json_object_foreach(links, key, link) {
+        const char *child_topic_name = json_string_value(json_array_get(link, 0));
+        const char *child_id = json_string_value(json_array_get(link, 1));
+        const char *col_name = json_string_value(json_array_get(link, 2));
+        const char *ref = json_string_value(json_array_get(link, 3));
+
+        json_t *indexx = treedb_get_id_index(tranger, treedb_name, child_topic_name);
+        json_t *child = indexx? exist_primary_node(indexx, child_id) : NULL;
+        json_t *value = child? json_object_get(child, col_name) : NULL;
+        if(!value || !child_data_names_parent(value, ref)) {
+            continue;   // the child went, or left that parent, before it arrived
+        }
+        link_followed_ref(gobj, tranger, treedb_name, child_topic_name, child, col_name, ref);
+    }
+    JSON_DECREF(links)
+}
+
+/***************************************************************************
+ *  The fkey column `col_name` of a node gets the value of its new record:
+ *  the links it lost are undone, the ones it gained are made. `value` NULL:
+ *  the column has its value already (a node just created), and every ref
+ *  of it is a link to make.
+ ***************************************************************************/
+PRIVATE void follow_fkey_column(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    json_t *node,       // NOT owned, pure node
+    const char *col_name,
+    json_t *value       // NOT owned, optional
+)
+{
+    json_t *old_refs = json_object();
+    json_t *new_refs = json_object();
+
+    json_t *current = json_object_get(node, col_name);
+    int idx; json_t *jn_ref;
+    if(value) {
+        if(json_equal(current, value)) {
+            JSON_DECREF(old_refs)
+            JSON_DECREF(new_refs)
+            return;
+        }
+        json_t *refs = current? get_fkey_refs(current) : NULL;
+        json_array_foreach(refs, idx, jn_ref) {
+            json_object_set_new(old_refs, json_string_value(jn_ref), json_true());
+        }
+        JSON_DECREF(refs)
+    }
+    json_t *refs = (value || current)? get_fkey_refs(value? value : current) : NULL;
+    json_array_foreach(refs, idx, jn_ref) {
+        json_object_set_new(new_refs, json_string_value(jn_ref), json_true());
+    }
+    JSON_DECREF(refs)
+
+    const char *id = kw_get_str(gobj, node, "id", "", 0);
+    const char *ref; json_t *v;
+    json_object_foreach(old_refs, ref, v) {
+        if(json_object_get(new_refs, ref)) {
+            continue;
+        }
+        char hook_name[NAME_MAX];
+        json_t *parent = NULL;
+        if(!parent_of_followed_ref(
+            gobj, tranger, treedb_name, topic_name, col_name, ref,
+            hook_name, sizeof(hook_name), &parent
+        )) {
+            continue;
+        }
+        if(parent) {
+            unlink_child_from_parent_ref(gobj, tranger, node, ref, NULL);   // Error already logged
+        } else {
+            set_pending_link(tranger, treedb_name, ref, topic_name, id, col_name, FALSE);
+        }
+    }
+
+    if(value) {
+        json_object_set(node, col_name, value);
+    }
+
+    json_object_foreach(new_refs, ref, v) {
+        if(!json_object_get(old_refs, ref)) {
+            link_followed_ref(gobj, tranger, treedb_name, topic_name, node, col_name, ref);
+        }
+    }
+
+    JSON_DECREF(old_refs)
+    JSON_DECREF(new_refs)
+}
+
+/***************************************************************************
+ *  The node of memory that a record of the key is a new version of: the
+ *  instance with its pkey2 values, the primary in a topic without pkey2s.
+ *  NOT YOURS. NULL: the record is a new node, or a new instance.
+ ***************************************************************************/
+PRIVATE json_t *instance_of_record(
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *key,
+    json_t *pkey2s, // NOT owned
+    json_t *record  // NOT owned
+)
+{
+    json_t *found = NULL;
+    json_t *instances = key_instances(tranger, treedb_name, topic_name, key, NULL);
+    int idx; json_t *instance;
+    json_array_foreach(instances, idx, instance) {
+        BOOL same = TRUE;
+        int idx2; json_t *jn_pkey2_name;
+        json_array_foreach(pkey2s, idx2, jn_pkey2_name) {
+            const char *pkey2_name = json_string_value(jn_pkey2_name);
+            if(empty_string(pkey2_name)) {
+                continue;
+            }
+            const char *pkey2_value = get_key2_value(tranger, topic_name, pkey2_name, record);
+            if(strcmp(get_key2_value(tranger, topic_name, pkey2_name, instance), pkey2_value) != 0) {
+                same = FALSE;
+                break;
+            }
+        }
+        if(same) {
+            found = instance;   // an index holds it too
+            break;
+        }
+    }
+    JSON_DECREF(instances)
+    return found;
+}
+
+/***************************************************************************
+ *  A snap was activated or deactivated by the master: which records are the
+ *  nodes changes for the whole treedb, and the master reads its store
+ *  again. A replica does not: said, once per change.
+ ***************************************************************************/
+PRIVATE void warn_snap_not_followed(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    json_t *snap    // NOT owned, a node of __snaps__
+)
+{
+    json_int_t tag = kw_get_int(gobj, snap, "id", 0, KW_WILD_NUMBER);
+    json_int_t loaded_tag = json_integer_value(
+        json_object_get(
+            json_object_get(json_object_get(tranger, "treedbs_snaps"), treedb_name),
+            "activated_snap_tag"
+        )
+    );
+    BOOL active = json_is_true(json_object_get(snap, "active"));
+    if(active == ((tag == loaded_tag)? TRUE : FALSE)) {
+        return;     // as it was at the open
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TREEDB,
+        "msg",          "%s", active?
+            "The master activated a snap: this replica keeps its nodes until it is opened again" :
+            "The master deactivated the snap this replica was opened with: it keeps its nodes until it is opened again",
+        "treedb_name",  "%s", treedb_name,
+        "snap",         "%s", kw_get_str(gobj, snap, "name", "", 0),
+        "snap_tag",     "%d", (int)tag,
+        "loaded_tag",   "%d", (int)loaded_tag,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  A replica heard a record its master appended: a node created, a new
+ *  instance of one, or a node saved.
+ ***************************************************************************/
+PRIVATE int follow_record_of_master(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,
+    const char *key,
+    json_int_t rowid,
+    md2_record_ex_t *md_record,
+    json_t *jn_record   // NOT owned
+)
+{
+    /*
+     *  The record is of every list that hears it, and the containers of its
+     *  fkeys and hooks change here
+     */
+    json_t *own_record = json_deep_copy(jn_record);
+    json_t *record = convert_tranger2record(gobj, tranger, topic_name, own_record);
+    JSON_DECREF(own_record)
+    if(!record) {
+        return -1;  // Error already logged
+    }
+    topic_cols_t *tc = topic_cols_get(tranger, topic_name);
+    if(!tc) {
+        JSON_DECREF(record)
+        return -1;  // Error already logged
+    }
+    json_object_set_new(record, "__md_treedb__",
+        md2json(treedb_name, topic_name, md_record, rowid)
+    );
+
+    json_t *indexx = treedb_get_id_index(tranger, treedb_name, topic_name);
+    json_t *pkey2s = treedb_topic_pkey2s(tranger, topic_name);
+    json_t *primary = exist_primary_node(indexx, key);
+    json_t *node = json_incref(
+        instance_of_record(tranger, treedb_name, topic_name, key, pkey2s, record)
+    );
+    if(node && json_integer_value(json_object_get(json_object_get(node, "__md_treedb__"), "g_rowid")) >= rowid) {
+        /*
+         *  Memory has it, or a later one: loaded at the open, before the
+         *  feed told it
+         */
+        JSON_DECREF(node)
+        JSON_DECREF(record)
+        JSON_DECREF(pkey2s)
+        topic_cols_put(tc);
+        return 0;
+    }
+
+    events_hold_t hold;
+    hold_treedb_events(tranger, treedb_name, &hold);
+
+    if(node) {
+        /*-------------------------------*
+         *  A save of a node
+         *-------------------------------*/
+        for(size_t i = 0; i < tc->n; i++) {
+            uint32_t flags = tc->col[i].flags;
+            if((flags & (COLF_HOOK|COLF_FKEY)) || !(flags & COLF_PERSISTENT)) {
+                continue;
+            }
+            json_t *value = json_object_get(record, tc->col[i].name);
+            if(value) {
+                json_object_set(node, tc->col[i].name, value);
+            }
+        }
+        json_object_set(node, "__md_treedb__", json_object_get(record, "__md_treedb__"));
+        publish_treedb_event(
+            gobj, tranger, treedb_name, topic_name, EV_TREEDB_NODE_UPDATED, json_incref(node)
+        );
+        for(size_t i = 0; i < tc->n; i++) {
+            if(!(tc->col[i].flags & COLF_FKEY)) {
+                continue;
+            }
+            json_t *value = json_object_get(record, tc->col[i].name);
+            if(!value) {
+                continue;
+            }
+            if(node == primary) {
+                follow_fkey_column(
+                    gobj, tranger, treedb_name, topic_name, node, tc->col[i].name, value
+                );
+            } else {
+                json_object_set(node, tc->col[i].name, value);  // no hook holds it (load_pkey2_callback())
+            }
+        }
+
+    } else {
+        /*-------------------------------*
+         *  A new node, or a new instance:
+         *  the primary does not move, as
+         *  in the memory of the master
+         *-------------------------------*/
+        node = json_incref(record);
+        if(!primary) {
+            add_primary_node(indexx, key, node);
+        }
+        int idx; json_t *jn_pkey2_name;
+        json_array_foreach(pkey2s, idx, jn_pkey2_name) {
+            const char *pkey2_name = json_string_value(jn_pkey2_name);
+            if(empty_string(pkey2_name)) {
+                continue;
+            }
+            json_t *indexy = treedb_get_pkey2_index(tranger, treedb_name, topic_name, pkey2_name);
+            if(!indexy) {
+                continue;
+            }
+            const char *pkey2_value = get_key2_value(tranger, topic_name, pkey2_name, node);
+            json_t *current = exist_secondary_node(indexy, key, pkey2_value);
+            if(!current || current != primary) {
+                add_secondary_node(indexy, key, pkey2_value, node);
+            }
+        }
+        publish_treedb_event(
+            gobj, tranger, treedb_name, topic_name, EV_TREEDB_NODE_CREATED, json_incref(node)
+        );
+        if(!primary) {
+            for(size_t i = 0; i < tc->n; i++) {
+                if(tc->col[i].flags & COLF_FKEY) {
+                    follow_fkey_column(
+                        gobj, tranger, treedb_name, topic_name, node, tc->col[i].name, NULL
+                    );
+                }
+            }
+            link_pending_children(gobj, tranger, treedb_name, topic_name, key);
+        }
+    }
+
+    if(strcmp(topic_name, "__snaps__") == 0) {
+        warn_snap_not_followed(gobj, tranger, treedb_name, node);
+    }
+
+    JSON_DECREF(node)
+    JSON_DECREF(record)
+    JSON_DECREF(pkey2s)
+    topic_cols_put(tc);
+
+    release_treedb_events(tranger, &hold, TRUE);    // a callback may close the treedb: nothing after it
+    return 0;
+}
+
+/***************************************************************************
+ *  A replica heard that its master deleted a key: the node goes, with every
+ *  instance of its key, as in delete_node(), and the events of a delete are
+ *  told in its order: the unlinks, then the delete.
+ *
+ *  The fkeys of its children are not touched: the master saved them
+ *  unlinked, and that record says it, before this delete or after it. The
+ *  ones that still name the node wait for it, as if it had not arrived: a
+ *  key deleted and created again gets back the children that name it.
+ ***************************************************************************/
+PRIVATE int follow_key_deleted_by_master(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,       // the feed of the `id` list, NOT owned
+    void *user_data
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    const char *treedb_name = kw_get_str(gobj, list, "treedb_name", "", KW_REQUIRED);
+    const char *topic_name = kw_get_str(gobj, list, "topic_name", "", KW_REQUIRED);
+
+    json_t *instances = key_instances(tranger, treedb_name, topic_name, key, NULL);
+    if(json_array_size(instances) == 0) {
+        JSON_DECREF(instances)
+        return 0;   // created and deleted before this replica heard of it
+    }
+    topic_cols_t *tc = topic_cols_get(tranger, topic_name);
+    if(!tc) {
+        JSON_DECREF(instances)
+        return -1;  // Error already logged
+    }
+    json_t *indexx = treedb_get_id_index(tranger, treedb_name, topic_name);
+    json_t *primary = exist_primary_node(indexx, key);
+
+    events_hold_t hold;
+    hold_treedb_events(tranger, treedb_name, &hold);
+
+    json_t *taken = json_array();
+    int idx; json_t *instance;
+    json_array_foreach(instances, idx, instance) {
+        for(size_t i = 0; i < tc->n; i++) {
+            const char *col_name = tc->col[i].name;
+            json_t *value = json_object_get(instance, col_name);
+            if(!value) {
+                continue;
+            }
+            if(tc->col[i].flags & COLF_FKEY) {
+                /*-------------------------------*
+                 *  Its parents
+                 *-------------------------------*/
+                if(instance == primary) {
+                    json_t *no_refs = json_is_array(value)?
+                        json_array() : json_is_object(value)? json_object() : json_string("");
+                    follow_fkey_column(
+                        gobj, tranger, treedb_name, topic_name, instance, col_name, no_refs
+                    );
+                    JSON_DECREF(no_refs)
+                }
+            } else if(tc->col[i].flags & COLF_HOOK) {
+                /*-------------------------------*
+                 *  Its children
+                 *-------------------------------*/
+                json_t *children = json_array();
+                if(json_is_array(value)) {
+                    json_array_extend(children, value);
+                } else {
+                    const char *k; json_t *v;
+                    json_object_foreach(value, k, v) {
+                        json_array_append(children, v);
+                    }
+                }
+                json_t *empty = json_is_array(value)? json_array() : json_object();
+                json_object_set_new(instance, col_name, empty);
+
+                json_t *hook_desc = json_object_get(tc->col[i].col, "hook");
+                char ref[TREEDB_REF_MAX];
+                BOOL ref_ok = build_ref(gobj, ref, sizeof(ref), topic_name, key, col_name) == 0;   // Error already logged
+                int idx2; json_t *child;
+                json_array_foreach(children, idx2, child) {
+                    const char *child_topic_name = node_md_str(child, "topic_name");
+                    const char *child_id = json_string_value(json_object_get(child, "id"));
+                    const char *child_col = child_topic_name?
+                        json_string_value(json_object_get(hook_desc, child_topic_name)) : NULL;
+                    if(!child_col || !child_id) {
+                        continue;
+                    }
+                    if(ref_ok) {
+                        set_pending_link(
+                            tranger, treedb_name, ref, child_topic_name, child_id, child_col, TRUE
+                        );
+                    }
+                    const char *operation;
+                    json_t *kw_event = unlink_event(
+                        gobj, tranger, treedb_name, col_name, instance, child, &operation
+                    );
+                    publish_treedb_event(
+                        gobj, tranger, treedb_name, topic_name, operation, kw_event
+                    );
+                }
+                JSON_DECREF(children)
+            }
+        }
+        if(instance != primary) {
+            unhook_instance(gobj, tranger, instance, taken);
+        }
+    }
+    JSON_DECREF(taken)
+
+    /*-------------------------------*
+     *  Out of the indexes
+     *-------------------------------*/
+    json_t *node = json_incref(primary? primary : json_array_get(instances, 0));
+    if(primary) {
+        delete_primary_node(indexx, key);
+    }
+    char key_[RECORD_KEY_VALUE_MAX];
+    snprintf(key_, sizeof(key_), "%s", key);    // cut as add_secondary_node() keys it
+    json_t *pkey2s = treedb_topic_pkey2s(tranger, topic_name);
+    json_t *jn_pkey2_name;
+    json_array_foreach(pkey2s, idx, jn_pkey2_name) {
+        const char *pkey2_name = json_string_value(jn_pkey2_name);
+        if(!empty_string(pkey2_name)) {
+            json_object_del(
+                treedb_get_pkey2_index(tranger, treedb_name, topic_name, pkey2_name), key_
+            );
+        }
+    }
+    JSON_DECREF(pkey2s)
+
+    publish_treedb_event(
+        gobj, tranger, treedb_name, topic_name, EV_TREEDB_NODE_DELETED, node   // owned
+    );
+    JSON_DECREF(instances)
+    topic_cols_put(tc);
+
+    release_treedb_events(tranger, &hold, TRUE);    // a callback may close the treedb: nothing after it
+    return 0;
+}
+
+/***************************************************************************
+ *  The feed of the `id` list of a topic, once loaded. The master writes its
+ *  memory itself and asks nothing of it (feed_only_md()). A replica is told
+ *  every record, with its content, and every key deleted.
+ ***************************************************************************/
+PRIVATE void feed_id_list(json_t *list, BOOL master)
+{
+    if(master) {
+        feed_only_md(list);
+        return;
+    }
+    tranger2_set_rt_key_deleted_callback(list, follow_key_deleted_by_master, NULL);
 }
 
 /***************************************************************************
@@ -6975,6 +7761,15 @@ PRIVATE int link_child_to_parent(
         parent_id
     );
     if(!parent_node) {
+        if(!json_is_true(json_object_get(tranger, "master"))) {
+            /*
+             *  The master can be writing while a replica loads: the parent
+             *  created after its topic was loaded arrives by the feed
+             */
+            set_pending_link(
+                tranger, treedb_name, pref, child_topic_name, child_id, fkey_col_name, TRUE
+            );
+        }
         gobj_log_error(gobj, 0,
             "function",             "%s", __FUNCTION__,
             "msgset",               "%s", MSGSET_PARAMETER,
@@ -12125,7 +12920,10 @@ PRIVATE int delete_node(
         remove_blob(gobj, tranger, node);
     }
 
-    // TODO no debería borrarse por evento de tranger, para que tb borre en memoria de non-master?
+    /*
+     *  The memory of the master is cleaned here. A replica cleans its own
+     *  when it hears of the key (follow_key_deleted_by_master())
+     */
 
     /*-------------------------------*
      *  Maintain node live

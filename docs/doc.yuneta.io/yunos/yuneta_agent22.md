@@ -1315,6 +1315,20 @@ agent as a read-only replica (`Authz.master` false, `authz_service`
 of `agent22` goes in the configuration of the main agent: its json file
 (`yuneta_agent.json`), or its `main.c`.
 
+From 7.34.57 on, `agent22` follows that store while it runs. If the main agent
+gives a role, takes it away, or disables a user, `agent22` obeys at its next
+command. It also takes the roles and the users that the main agent adds from
+its json at its start, for example after `set-leaf`. You do not restart
+`agent22`:
+
+```bash
+# In the main agent: the user can run restart-agent of agent22 from now on
+ycommand -c 'command-agent service=treedb_authzs command=link-nodes parent_ref=roles^agent22-restart-agent^users child_ref=users^deployer@example.com'
+```
+
+Up to 7.34.56 `agent22` knew only the users and the roles that it read at its
+start. After a change in the main agent, a restart of `agent22` was necessary.
+
 | Command | Permission |
 |---------|------------|
 | `open-console`, `write-tty` | `open-console` |
