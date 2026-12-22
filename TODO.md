@@ -314,54 +314,6 @@ application's gate (one application).
       `hostname` recorded) is kept: containers of such an image keep sharing
       it until the image is rebuilt with a later release or `set` by hand.
 
-- **`C_TASK_MANAGER`: an order between the jobs with `after_group`, and a stop
-  when a task of the group fails** (asked on 2026-12-22 by the deploy center,
-  which wants to update the nodes of test before the nodes of production).
-
-  What exists today. A job with `after_group` runs when each other task of its
-  group ended, or waits in an `after_group` job too. Two such jobs do not block
-  each other. The first to arrive runs, and the next one waits until the whole
-  task of the first one ends (case C of `tests/c/c_task_manager`). So a node of
-  production that puts `after_group` on its first job that changes the node
-  runs after the nodes of test, and alone. Put it on that job only: a second
-  `after_group` in the same task sends the task to the end of the queue.
-
-  What is missing:
-    - The order between the tasks that wait is the order of arrival. After a
-      restart of the yuno it is the order of the resume. So no task can be the
-      last one for certain.
-    - A task that ends `failed`, `timeout` or `stopped` does not stop the tasks
-      that wait. They run.
-
-  The proposal is two additions to the job. A job without them does what it
-  does today:
-    - `after_group` takes a number. Between the tasks that wait, the lowest
-      number runs first, and equal numbers run by arrival. `true` is 1.
-    - `needs_group_done: true`. If a task of the group ended in a state that is
-      not `done`, the task of this job ends `stopped` and does not run the job.
-      `why` is `group-failed`, and `detail` names the task that failed and its
-      state. The tasks that wait stop at once, and a task that is not there yet
-      stops when it arrives.
-
-  An example, the first job that changes a node of production, and the agent of
-  the deploy center, which goes last:
-
-  ```C
-  json_pack("{s:s, s:s, s:i, s:b}",
-      "action", "launch_step", "step", "install", "after_group", 1, "needs_group_done", 1);
-  json_pack("{s:s, s:s, s:i, s:b}",
-      "action", "launch_step", "step", "agent", "after_group", 2, "needs_group_done", 1);
-  ```
-
-  A group name can be used again when its tasks ended, and their records stay
-  for `keep_history_days`. So `needs_group_done` must count only the tasks that
-  `create-tasks` made together, and not an old failure under the same name.
-
-  Refused for now: a round number for each task (`task_round`, with a job key
-  `after_rounds`). It is a second kind of wait. A task in `after_rounds` and a
-  task in `after_group` of the same group can wait for each other. It is
-  necessary only when several tasks of a later round must run at the same time.
-
 - **A login to `C_AUTHZ` does not check `azp` or `aud`** (from V105). Any
   client of the realm gives a token that a yuno accepts: the token of
   another SPA of the same realm logs in to an agent or a control center.

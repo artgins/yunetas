@@ -290,7 +290,8 @@ A job has these keys:
 | `result` | The local method that reads the result. It returns `CONTINUE_TASK()` or `STOP_TASK()`. Optional: without it, a result below 0 of the worker stops the task. |
 | `exec_timeout` | The time of the job in milliseconds. 0 is no limit. Without it, the default of `C_TASK` (10 seconds). |
 | `turn` | The name of a shared resource. Only one job of the yuno holds a turn at a time. |
-| `after_group` | The job runs when the other tasks of its group ended. |
+| `after_group` | The job runs when the other tasks of its group ended. `true`, or a number that is not 0: of the tasks that wait so, the lowest number runs first. `true` is 1. |
+| `needs_group_done` | Only with `after_group`. If a task of the group ended `failed`, `timeout` or `stopped`, the job does not run and its task ends `stopped`. |
 | `question` | A dict: the job asks a person. It has no `action`, and no time limit. |
 | other keys | The job's own data. |
 
@@ -339,7 +340,8 @@ The record is the only state of a task. Each change of it publishes
 |-------|------------|
 | `task_id` | Made by the manager, ordered by time: `20261211T201530-0003`. |
 | `task_kind`, `task_group`, `task_params` | What made the task. |
-| `jobs` | The jobs of the kind, with the waits of the manager put before them: `{"manager": true, "wait": "group"}` before a job with `after_group`, and `{"manager": true, "wait": "turn", "turn": "builder"}` before a job with a `turn`. |
+| `group_id` | The `task_id` of the first task that was made together with this one. It tells two groups with the same name from each other. |
+| `jobs` | The jobs of the kind, with the waits of the manager put before them: `{"manager": true, "wait": "group", "order": 1, "needs_done": false}` before a job with `after_group`, and `{"manager": true, "wait": "turn", "turn": "builder"}` before a job with a `turn`. |
 | `idx_job` | The job that runs, from 0. |
 | `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
 | `why`, `detail` | A short key and a free text: why the task ended, or what it waits for. |
@@ -379,12 +381,46 @@ tasks that wait for it get it in order of arrival. While a task waits,
 when the task ends.
 
 A job with `after_group` waits until every other live task of its group ended,
-or waits in an `after_group` job too. Of the tasks that wait so, the first to
-arrive runs, and the others wait for it. While a task waits, `state` is
+or waits in an `after_group` job too. Of the tasks that wait so, the one with
+the lowest number in `after_group` runs, and the others wait until it ends. Two
+tasks with the same number run in order of arrival. While a task waits, `state` is
 `waiting_group`, `why` is `group`, and `detail` names the task that it waits
 for and its state (`20261211T201530-0004 waiting_answer`). Make a group with
 `create-tasks`: it makes every record before it starts any task.
 `create-task` refuses a group that has live tasks.
+
+Put `needs_group_done` on a job that must not run after a failure in its group.
+When a task of the group ends `failed`, `timeout` or `stopped`, the tasks that
+wait in such a job stop at once. A task that is not there yet stops when it
+arrives. The task ends `stopped`, its `why` is `group-failed`, and its `detail`
+names the task that failed and its state (`20261211T201530-0004 timeout`). A
+task that a person stopped with `stop-task` counts as a failure. Only the tasks
+that `create-tasks` made together count. An old failure in a group with the
+same name does not.
+
+This example updates the nodes of a group in order. The nodes of test have no
+`after_group`, so they go first. The nodes of production go next, one at a
+time. The last node goes after all of them. If one node fails, the nodes that
+wait are not updated:
+
+```C
+/*  a node of test  */
+json_pack("{s:s, s:s, s:s}",
+    "action", "launch_step", "result", "step_result", "step", "install");
+
+/*  a node of production  */
+json_pack("{s:s, s:s, s:s, s:i, s:b}",
+    "action", "launch_step", "result", "step_result", "step", "install",
+    "after_group", 1, "needs_group_done", 1);
+
+/*  the node that goes last  */
+json_pack("{s:s, s:s, s:s, s:i, s:b}",
+    "action", "launch_step", "result", "step_result", "step", "install",
+    "after_group", 2, "needs_group_done", 1);
+```
+
+Put `after_group` on one job of the task only. A second one sends the task to
+wait for its group again.
 
 A job with a `question` writes the question to the record, with `state`
 `waiting_answer`, and waits with no limit. A person answers with

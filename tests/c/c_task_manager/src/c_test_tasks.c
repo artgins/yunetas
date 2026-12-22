@@ -55,6 +55,30 @@
  *         stopped; the task of the gone kind ends failed;
  *         the old task is forgotten, and its key is out of the store.
  *
+ *      The cases below use the kind "plan": its jobs come in task_params.
+ *
+ *      I) A worker whose link opens again (EV_ON_OPEN) while its task waits
+ *         for a turn or for its group: C_TASK runs the wait again, and the
+ *         task is once in the queue. i2 waits for the turn of i1, and
+ *         reopens twice: it gets the turn once, and its next job ends when
+ *         its worker says. i4 waits for its group, and reopens: i5 runs
+ *         after i4 ended. i5 reopens with its wait granted, and not over
+ *         yet: it does not go back to the queue. Up to 7.34.57 the turn
+ *         came to i2 again and ended its next job, which still ran, and i5
+ *         ran with i4.
+ *
+ *      J) after_group with a number: of the tasks that wait, the lowest runs
+ *         first, and true is 1; the same number goes by arrival.
+ *
+ *      K) needs_group_done. k1 is stopped by hand: k2 and k3 wait, and end
+ *         stopped at once (group-failed, and the detail names k1); k4 is in
+ *         its first job, and ends so when it arrives; k5 has no
+ *         needs_group_done, and runs. The name of the group is used again:
+ *         the tasks of before do not count, and k7 runs. A task that ends
+ *         failed counts too (k8, k9). A stop of the whole group ends each
+ *         task once (k10, k11). needs_group_done without after_group is
+ *         refused.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -116,7 +140,7 @@ typedef struct _PRIVATE_DATA {
     hgobj manager;
     hgobj timer;
 
-    char cur_case;              // 'A' ... 'H'
+    char cur_case;              // 'A' ... 'K'
     json_t *ids;                // {name: task_id}
     json_t *names;              // {task_id: name}
     json_t *workers;            // {task_id: worker} of a step that holds
@@ -125,6 +149,7 @@ typedef struct _PRIVATE_DATA {
     json_t *trail;              // ["<name>.<step>@<idx_job>", "<name>.<step>=<result>", ...]
     char in_turn[NAME_MAX];     // the task whose job holds a turn now
     int total_tasks;
+    int looks;                  // a count of the current case
 } PRIVATE_DATA;
 
 
@@ -327,6 +352,52 @@ PRIVATE json_t *build_jobs(hgobj gobj, const char *lmethod, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *  build_jobs of the kind "plan": the jobs that the case wrote
+ ***************************************************************************/
+PRIVATE json_t *build_plan(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
+{
+    json_t *jobs = kw_duplicate(gobj, kw_get_list(gobj, kw, "task_params`jobs", 0, KW_REQUIRED));
+    KW_DECREF(kw)
+    return jobs;
+}
+
+/***************************************************************************
+ *  A job of a plan. `waits`: its after_group, and its needs_group_done
+ ***************************************************************************/
+PRIVATE json_t *plan_job(const char *step, const char *answer, const char *turn, json_t *after_group, BOOL needs)
+{
+    json_t *job = step_job(step, answer);
+    if(turn) {
+        json_object_set_new(job, "turn", json_string(turn));
+    }
+    if(after_group) {
+        json_object_set_new(job, "after_group", after_group);
+    }
+    if(needs) {
+        json_object_set_new(job, "needs_group_done", json_true());
+    }
+    return job;
+}
+
+/***************************************************************************
+ *  A task of a plan, for create-tasks: one or two jobs
+ ***************************************************************************/
+PRIVATE json_t *plan_task(const char *name, json_t *job1, json_t *job2)
+{
+    json_t *jobs = json_array();
+    json_array_append_new(jobs, job1);
+    if(job2) {
+        json_array_append_new(jobs, job2);
+    }
+    return json_pack("{s:s, s:{s:s, s:o}}",
+        "task_kind", "plan",
+        "task_params",
+            "name", name,
+            "jobs", jobs
+    );
+}
+
+/***************************************************************************
  *  The build_jobs of a kind that names a method of a job by mistake: it
  *  answers STOP_TASK(), which is no list
  ***************************************************************************/
@@ -518,6 +589,15 @@ PRIVATE const char *id_of(hgobj gobj, const char *name)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL state_ended(const char *state)
+{
+    return strcmp(state, "done")==0 || strcmp(state, "failed")==0 ||
+        strcmp(state, "timeout")==0 || strcmp(state, "stopped")==0;
+}
+
+/***************************************************************************
  *  The position of an entry in the trail, -1 if it is not there
  ***************************************************************************/
 PRIVATE int trail_pos(hgobj gobj, const char *entry)
@@ -699,7 +779,7 @@ PRIVATE void end_case(hgobj gobj)
         NULL
     );
     clear_timeout(priv->timer);
-    if(priv->cur_case < 'H') {
+    if(priv->cur_case < 'K') {
         start_case(gobj, (char)(priv->cur_case + 1));
     } else {
         priv->cur_case = 0;
@@ -1371,6 +1451,291 @@ PRIVATE void check_store_keys(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The worker of a task publishes EV_ON_OPEN: its link opened again
+ ***************************************************************************/
+PRIVATE void reopen(hgobj gobj, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj worker = gobj_find_child(priv->manager, json_pack("{s:s, s:s}",
+        "__gclass_name__", C_TEST_TASK_WORKER,
+        "__gobj_name__", id_of(gobj, name)
+    ));
+    if(!worker) {
+        fail(gobj, "reopen", name, "a worker");
+        return;
+    }
+    gobj_send_event(worker, EV_TEST_REOPEN, 0, gobj);
+}
+
+/***************************************************************************
+ *  Case I: a worker whose link opens again while its task waits
+ ***************************************************************************/
+PRIVATE void start_case_i(hgobj gobj)
+{
+    create_tasks(gobj, "i", json_pack("[o, o, o]",
+        plan_task("i1", plan_job("build", "hold", "builder", 0, FALSE), 0),
+        plan_task("i2", plan_job("build", "hold", "builder", 0, FALSE), plan_job("tail", "hold", 0, 0, FALSE)),
+        plan_task("i3", plan_job("build", "hold", "builder", 0, FALSE), 0)
+    ));
+}
+
+PRIVATE void try_case_i(hgobj gobj)
+{
+    if(flag_is(gobj, "i1_held") && flag_is(gobj, "i2_waits") && flag_is(gobj, "i3_waits") &&
+            !flag_is(gobj, "i1_released")) {
+        flag_set(gobj, "i1_released");
+        reopen(gobj, "i2");
+        reopen(gobj, "i2");
+        release(gobj, "i1");
+    }
+    if(flag_is(gobj, "i6_held") && flag_is(gobj, "i4_waits") && flag_is(gobj, "i5_waits") &&
+            !flag_is(gobj, "i6_released")) {
+        flag_set(gobj, "i6_released");
+        reopen(gobj, "i4");
+        release(gobj, "i6");
+    }
+}
+
+PRIVATE void look_again(hgobj gobj, const char *task_id, const char *name)
+{
+    gobj_post_event(gobj, EV_TEST_HELD, json_pack("{s:s, s:s}", "task_id", task_id, "name", name), gobj);
+}
+
+PRIVATE void case_i_held(hgobj gobj, const char *task_id, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strcmp(name, "i2")==0) {
+        if(trail_pos(gobj, "i2.tail@2") < 0) {
+            release(gobj, "i2");        // its job with the turn
+        } else if(flag_is(gobj, "i3_done")) {
+            if(++priv->looks < 5) {     // some turns of the loop: the turn would come to i2 again in them
+                look_again(gobj, task_id, name);
+                return;
+            }
+            flag_set(gobj, "i2_released");
+            release(gobj, "i2");
+        }
+        return;
+    }
+    if(strcmp(name, "i3")==0) {
+        if(trail_pos(gobj, "i2.build=done") < 0) {
+            fail(gobj, "i3", "it has the turn", "after the job of i2 ended");
+        }
+        release(gobj, "i3");
+        return;
+    }
+    if(strcmp(name, "i4")==0 && priv->looks < 5) {
+        priv->looks++;                  // some turns of the loop: i5 would run in them
+        look_again(gobj, task_id, name);
+        return;
+    }
+    if(strcmp(name, "i4")==0 || strcmp(name, "i5")==0) {
+        release(gobj, name);
+        return;
+    }
+    char flag[NAME_MAX];
+    snprintf(flag, sizeof(flag), "%s_held", name);
+    flag_set(gobj, flag);
+    try_case_i(gobj);
+}
+
+PRIVATE void case_i_seen(hgobj gobj, const char *name, const char *state, json_t *record)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strncmp(state, "waiting_", 8)==0) {
+        char flag[NAME_MAX];
+        snprintf(flag, sizeof(flag), "%s_waits", name);
+        flag_set(gobj, flag);
+        try_case_i(gobj);
+        return;
+    }
+    if(strcmp(state, "running")==0) {
+        if(strcmp(name, "i5")==0 && kw_get_int(gobj, record, "idx_job", -1, 0)==0 &&
+                flag_is(gobj, "i5_waits") && !flag_is(gobj, "i5_reopened")) {
+            flag_set(gobj, "i5_reopened");
+            reopen(gobj, "i5");         // granted, and its EV_WAIT_OVER is still posted
+        }
+        return;
+    }
+    if(strcmp(state, "done")!=0) {
+        fail(gobj, name, state, "done");
+        return;
+    }
+    if(strcmp(name, "i3")==0) {
+        flag_set(gobj, "i3_done");
+        look_again(gobj, id_of(gobj, "i2"), "i2");
+    } else if(strcmp(name, "i2")==0) {
+        if(!flag_is(gobj, "i2_released")) {
+            fail(gobj, "i2", "its last job ended by the turn that i3 gave back", "it ends when its worker says");
+        }
+        priv->looks = 0;
+        create_tasks(gobj, "i", json_pack("[o, o, o]",
+            plan_task("i4", plan_job("last", "hold", 0, json_true(), FALSE), 0),
+            plan_task("i5", plan_job("last", "hold", 0, json_true(), FALSE), 0),
+            plan_task("i6", plan_job("long", "hold", 0, 0, FALSE), 0)
+        ));
+    } else if(strcmp(name, "i5")==0) {
+        int i4_end = trail_pos(gobj, "i4.last=done");
+        int i5_last = trail_pos(gobj, "i5.last@1");
+        if(!(i4_end >= 0 && i4_end < i5_last)) {
+            fail(gobj, "after_group order", "i5 runs with i4", "i5 runs after i4 ended");
+        }
+        if(!flag_is(gobj, "i5_reopened")) {
+            fail(gobj, "i5", "it did not reopen", "it reopens with its wait granted");
+        }
+        check_trail(gobj, "i2", "i2.build@1 i2.build=done i2.tail@2 i2.tail=done");
+        check_trail(gobj, "i5", "i5.last@1 i5.last=done");
+        end_case(gobj);
+    }
+}
+
+/***************************************************************************
+ *  Case J: after_group with a number
+ ***************************************************************************/
+PRIVATE void start_case_j(hgobj gobj)
+{
+    create_tasks(gobj, "j", json_pack("[o, o, o, o, o]",
+        plan_task("j1", plan_job("last", "later", 0, json_integer(3), FALSE), 0),
+        plan_task("j2", plan_job("last", "later", 0, json_integer(1), FALSE), 0),
+        plan_task("j3", plan_job("last", "later", 0, json_integer(2), FALSE), 0),
+        plan_task("j4", plan_job("last", "later", 0, json_true(), FALSE), 0),
+        plan_task("j5", plan_job("long", "hold", 0, 0, FALSE), 0)
+    ));
+}
+
+PRIVATE void case_j_held(hgobj gobj, const char *name)
+{
+    release(gobj, "j5");
+}
+
+PRIVATE void case_j_seen(hgobj gobj, const char *name, const char *state, json_t *record)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(state_ended(state) && ++priv->looks == 5) {
+        const char *order[] = {
+            "j5.long=done", "j2.last@1", "j2.last=done", "j4.last@1", "j4.last=done",
+            "j3.last@1", "j3.last=done", "j1.last@1", "j1.last=done", 0
+        };
+        for(int i=1; order[i]; i++) {
+            if(trail_pos(gobj, order[i-1]) < 0 || trail_pos(gobj, order[i-1]) > trail_pos(gobj, order[i])) {
+                fail(gobj, "after_group with a number", order[i], order[i-1]);
+            }
+        }
+        end_case(gobj);
+    }
+}
+
+/***************************************************************************
+ *  Case K: needs_group_done
+ ***************************************************************************/
+PRIVATE void start_case_k(hgobj gobj)
+{
+    cmd_refused(gobj, "create-tasks", json_pack("{s:s, s:[o]}",
+        "task_group", "k",
+        "task_list", plan_task("kx", plan_job("last", "later", 0, 0, TRUE), 0)
+    ), "needs_group_done without after_group");
+
+    create_tasks(gobj, "k", json_pack("[o, o, o, o, o]",
+        plan_task("k1", plan_job("long", "hold", 0, 0, FALSE), 0),
+        plan_task("k2", plan_job("last", "later", 0, json_integer(1), TRUE), 0),
+        plan_task("k3", plan_job("last", "later", 0, json_integer(2), TRUE), 0),
+        plan_task("k4", plan_job("first", "hold", 0, 0, FALSE), plan_job("last", "later", 0, json_true(), TRUE)),
+        plan_task("k5", plan_job("last", "later", 0, json_integer(3), FALSE), 0)
+    ));
+}
+
+PRIVATE void case_k_held(hgobj gobj, const char *name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strcmp(name, "k1")==0 || strcmp(name, "k4")==0) {
+        if(++priv->looks == 2) {
+            stop_task(gobj, "k1", TRUE, "stopped");
+        }
+    } else if(strcmp(name, "k10")==0) {
+        json_t *records = cmd_ok(gobj, "stop-task", json_pack("{s:s, s:b}", "task_group", "k", "force", 1));
+        size_t idx;
+        json_t *record;
+        json_array_foreach(records, idx, record) {
+            check_str(gobj, "a task of the group stopped",
+                kw_get_str(gobj, record, "state", "", 0), "stopped"
+            );
+            check_int(gobj, "the entries of its results",
+                (json_int_t)json_array_size(kw_get_list(gobj, record, "results", 0, 0)), 1
+            );
+        }
+        check_int(gobj, "tasks stopped", (json_int_t)json_array_size(records), 2);
+        JSON_DECREF(records)
+    }
+}
+
+/***************************************************************************
+ *  The task ended stopped, because `other` of its group ended `state`
+ ***************************************************************************/
+PRIVATE void check_group_failed(hgobj gobj, json_t *record, const char *name, const char *other, const char *state)
+{
+    char detail[NAME_MAX];
+    snprintf(detail, sizeof(detail), "%s %s", id_of(gobj, other), state);
+    check_str(gobj, name, kw_get_str(gobj, record, "state", "", 0), "stopped");
+    check_str(gobj, name, kw_get_str(gobj, record, "why", "", 0), "group-failed");
+    check_str(gobj, name, kw_get_str(gobj, record, "detail", "", 0), detail);
+    char entry[NAME_MAX];
+    for(int i=0; i<3; i++) {
+        snprintf(entry, sizeof(entry), "%s.last@%d", name, i);
+        if(trail_pos(gobj, entry) >= 0) {
+            fail(gobj, name, "its job ran", "it does not run");
+        }
+    }
+}
+
+PRIVATE void case_k_seen(hgobj gobj, const char *name, const char *state, json_t *record)
+{
+    if(!state_ended(state)) {
+        return;
+    }
+    flag_set(gobj, name);
+    if(strcmp(name, "k2")==0 || strcmp(name, "k3")==0) {
+        check_group_failed(gobj, record, name, "k1", "stopped");
+        if(flag_is(gobj, "k2") && flag_is(gobj, "k3")) {
+            if(flag_is(gobj, "k5")) {
+                fail(gobj, "k5", "it ran", "it waits for k4");
+            }
+            release(gobj, "k4");
+        }
+    } else if(strcmp(name, "k4")==0) {
+        check_group_failed(gobj, record, name, "k1", "stopped");
+    } else if(strcmp(name, "k5")==0) {
+        check_str(gobj, "k5", state, "done");
+        if(!flag_is(gobj, "k4")) {
+            fail(gobj, "k5", "it ran", "after k4 ended");
+        }
+        create_tasks(gobj, "k", json_pack("[o, o]",
+            plan_task("k6", plan_job("long", "later", 0, 0, FALSE), 0),
+            plan_task("k7", plan_job("last", "later", 0, json_true(), TRUE), 0)
+        ));
+    } else if(strcmp(name, "k7")==0) {
+        check_str(gobj, "k7", state, "done");
+        create_tasks(gobj, "k", json_pack("[o, o]",
+            plan_task("k8", plan_job("broken", "fail", 0, 0, FALSE), 0),
+            plan_task("k9", plan_job("last", "later", 0, json_true(), TRUE), 0)
+        ));
+    } else if(strcmp(name, "k9")==0) {
+        check_group_failed(gobj, record, name, "k8", "failed");
+        create_tasks(gobj, "k", json_pack("[o, o]",
+            plan_task("k10", plan_job("long", "hold", 0, 0, FALSE), 0),
+            plan_task("k11", plan_job("last", "later", 0, json_true(), TRUE), 0)
+        ));
+    } else if(strcmp(name, "k11")==0) {
+        check_group_failed(gobj, record, name, "k10", "stopped");
+        end_case(gobj);
+    }
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void start_case(hgobj gobj, char c)
@@ -1379,6 +1744,7 @@ PRIVATE void start_case(hgobj gobj, char c)
 
     priv->cur_case = c;
     json_object_clear(priv->flags);
+    priv->looks = 0;
     set_timeout(priv->timer, CASE_TIMEOUT_MS);
 
     switch(c) {
@@ -1406,8 +1772,17 @@ PRIVATE void start_case(hgobj gobj, char c)
         case 'H':
             start_case_h(gobj);
             break;
+        case 'I':
+            start_case_i(gobj);
+            break;
+        case 'J':
+            start_case_j(gobj);
+            break;
+        case 'K':
+            start_case_k(gobj);
+            break;
         default:
-            fail(gobj, "start_case", "", "A to H");
+            fail(gobj, "start_case", "", "A to K");
             break;
     }
 }
@@ -1465,8 +1840,7 @@ PRIVATE int ac_seen(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     json_object_set_new(priv->seqs, task_id, json_integer(seq));
 
-    if(strcmp(state, "done")==0 || strcmp(state, "failed")==0 ||
-            strcmp(state, "timeout")==0 || strcmp(state, "stopped")==0) {
+    if(state_ended(state)) {
         json_object_del(priv->workers, task_id);
         if(strcmp(priv->in_turn, task_id)==0) {
             priv->in_turn[0] = 0;
@@ -1504,6 +1878,15 @@ PRIVATE int ac_seen(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 'H':
             case_h_seen(gobj, name, state, record);
             break;
+        case 'I':
+            case_i_seen(gobj, name, state, record);
+            break;
+        case 'J':
+            case_j_seen(gobj, name, state, record);
+            break;
+        case 'K':
+            case_k_seen(gobj, name, state, record);
+            break;
         default:
             break;
     }
@@ -1538,6 +1921,15 @@ PRIVATE int ac_held(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 break;
             case 'H':
                 case_h_held(gobj, name);
+                break;
+            case 'I':
+                case_i_held(gobj, task_id, name);
+                break;
+            case 'J':
+                case_j_held(gobj, name);
+                break;
+            case 'K':
+                case_k_held(gobj, name);
                 break;
             default:
                 break;
@@ -1618,6 +2010,7 @@ PRIVATE const GMETHODS gmt = {
  *---------------------------------------------*/
 PRIVATE LMETHOD lmt[] = {
     {"build_jobs",      build_jobs,     0},
+    {"build_plan",      build_plan,     0},
     {"stop_build",      stop_build,     0},
     {"run_step",        run_step,       0},
     {"step_result",     step_result,    0},

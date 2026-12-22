@@ -28,6 +28,7 @@ GOBJ_DECLARE_GCLASS(C_TEST_TASK_WORKER);
 GOBJ_DECLARE_EVENT(EV_TEST_STEP);       // in: {step, answer}, do a step
 GOBJ_DECLARE_EVENT(EV_TEST_RELEASE);    // in: the step that holds ends
 GOBJ_DECLARE_EVENT(EV_TEST_REPLY);      // posted to itself: the result, in the next turn
+GOBJ_DECLARE_EVENT(EV_TEST_REOPEN);     // in: its link opens again, EV_ON_OPEN
 
 /***************************************************************
  *              Prototypes

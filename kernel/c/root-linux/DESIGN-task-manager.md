@@ -206,8 +206,9 @@ task: the manager writes it to disk (§9) and publishes it (§10).
 | `task_id` | Made by the manager, unique, ordered by time (`20261211T201530-0003`). A client never chooses it. |
 | `task_kind` | The kind. |
 | `task_group` | Optional. The name of the group of tasks that `create-tasks` made together. |
+| `group_id` | The `task_id` of the first task that was made together with this one (§18). |
 | `task_params` | The parameters of the task. |
-| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it: `{"manager": true, "wait": "group"}` and `{"manager": true, "wait": "turn", "turn": "builder"}`. A client does not count a job with `"manager": true` as a step. |
+| `jobs` | The list of jobs, as `build_jobs` made it, with the jobs of the manager (§6, §7) in it: `{"manager": true, "wait": "group", "order": 1, "needs_done": false}` and `{"manager": true, "wait": "turn", "turn": "builder"}`. A client does not count a job with `"manager": true` as a step. |
 | `idx_job` | The job that runs, from 0. |
 | `state` | `running`, `waiting_turn`, `waiting_group`, `waiting_answer`, `stopping`, `done`, `failed`, `timeout` or `stopped`. |
 | `why` | A short key: why the task ended, or what it waits for. |
@@ -593,3 +594,39 @@ Phase 2 settled these details while it was built:
   `tranger_path` has a default (§12).
 - A wait that the manager posted for a run that is gone is ignored: each run
   of a task has a number, and the posted event carries it.
+
+## 18. An order in the group, and a stop when the group fails
+
+The deploy center asked for both on 2026-12-22. It updates the nodes of test
+before the nodes of production, and itself last. A job without the new keys
+does what it did before.
+
+- `after_group` takes a number. Of the tasks that wait for their group, the
+  lowest number runs first, and equal numbers run by arrival. `true` is 1.
+  Before, the order was only the order of arrival, or the order of the resume
+  after a restart of the yuno.
+- `needs_group_done`, together with `after_group`: when a task of the group
+  ended in a state that is not `done`, the task of this job ends `stopped`,
+  with `why` `group-failed` and the failed task in `detail`. The tasks that
+  wait stop at once. A task that arrives later stops when it arrives.
+  `build_jobs` cannot give `needs_group_done` without `after_group`: the task
+  is refused.
+- A task that a person stopped counts as a failure, as `failed` and `timeout`
+  do. The user decided it: if one node of test did not get the version, the
+  version is not proved.
+- A group name is used again, and the records of the ended tasks stay for
+  `keep_history_days`. So the record has `group_id`, the `task_id` of the first
+  task made with it, and only the tasks with the same `group_id` count.
+- A stop goes on from task to task, because each task that stops so is a task
+  that is not `done`. `stop-task` of a whole group does not stop again a task
+  that ended this way.
+
+Refused: a number of round for each task, with a job key `after_rounds`. It is
+a second kind of wait, and a task in `after_rounds` and a task in `after_group`
+of the same group can wait for each other. It is necessary only when several
+tasks of a later round must run at the same time.
+
+`C_TASK` runs a job again at each `EV_ON_OPEN` of its worker. A wait that began
+already stays as it is. Up to 7.34.57 the task went into the queue again, so it
+got a second turn later, or it ran at the same time as the next task of its
+group.

@@ -27,7 +27,12 @@
  *      exec_timeout    ms, 0 no limit. Without it, the default of C_TASK
  *      turn            the name of a shared resource: one job of the yuno
  *                      at a time holds it
- *      after_group     the job runs when the other tasks of its group ended
+ *      after_group     the job runs when the other tasks of its group ended.
+ *                      A number orders the ones that wait so: the lowest
+ *                      runs first, and true is 1
+ *      needs_group_done    with after_group: if a task of the group ended
+ *                      failed, timeout or stopped, the job does not run and
+ *                      the task ends stopped
  *      question        a dict: the job asks a person (no action), no limit
  *      other keys      the job's own data
  *
@@ -52,9 +57,9 @@
  *  How a task runs: the manager wraps the methods
  *  -----------------------------------------------
  *  The record keeps the jobs as `build_jobs` made them, with the waits of
- *  the manager put before them ({"manager": true, "wait": "group"} before a
- *  job with after_group, {"manager": true, "wait": "turn", "turn": ...}
- *  before a job with a turn). The C_TASK of the task gets only
+ *  the manager put before them ({"manager": true, "wait": "group", "order":
+ *  1, "needs_done": false} before a job with after_group, {"manager": true,
+ *  "wait": "turn", "turn": ...} before a job with a turn). The C_TASK of the task gets only
  *  {exec_action, exec_result, exec_timeout} per job: the methods of the
  *  manager (task_action, task_question, task_take_turn, task_wait_group,
  *  task_result), which find the job of the record with the idx_job of the
@@ -63,7 +68,8 @@
  *  its name. A wait of the manager (a turn, the group, a question) ends with
  *  an EV_ON_MESSAGE {result: 0} that the manager sends to the C_TASK, from an
  *  event it posts to itself (EV_WAIT_OVER): never inside the call that
- *  decides it.
+ *  decides it. A C_TASK runs its job again at each EV_ON_OPEN of its worker:
+ *  a wait that began already stays as it is, once in its queue.
  *
  *  The end
  *  -------
@@ -177,7 +183,8 @@ PRIVATE json_t *build_record(
 PRIVATE json_t *first_live_task_of_group(hgobj gobj, const char *task_group);
 PRIVATE int start_task(hgobj gobj, json_t *record, int offset);
 PRIVATE void forget_old_tasks(hgobj gobj);
-PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *why);
+PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *why, const char *detail);
+PRIVATE json_t *find_group_failure(hgobj gobj, json_t *record);
 PRIVATE void set_record_state(json_t *record, const char *state, const char *why, const char *detail);
 PRIVATE int post_wait_over(hgobj gobj, json_t *record, json_t *data);
 PRIVATE hgobj run_task(hgobj gobj, json_t *run);
@@ -949,7 +956,9 @@ PRIVATE json_t *cmd_stop_task(hgobj gobj, const char *cmd, json_t *kw, hgobj src
     size_t idx;
     json_t *record;
     json_array_foreach(targets, idx, record) {
-        stop_one_task(gobj, record, force, why);
+        if(state_is_live(kw_get_str(gobj, record, "state", "", KW_REQUIRED))) {
+            stop_one_task(gobj, record, force, why, "");
+        }   // else: it needed its group done, and the stop of another one ended it
     }
 
     json_t *jn_data = json_array();
@@ -1287,6 +1296,17 @@ PRIVATE json_t *lm_task_action(hgobj gobj, const char *lmethod, json_t *kw, hgob
 }
 
 /***************************************************************************
+ *  The wait of this job began already: C_TASK runs a job again at each
+ *  EV_ON_OPEN of its worker. The task is in the queue, or the wait was
+ *  granted and its EV_WAIT_OVER is posted: queued again, it would get later
+ *  a turn that it did not ask for, or run with another task of its group.
+ ***************************************************************************/
+PRIVATE BOOL wait_began(hgobj gobj, job_ref_t *ref)
+{
+    return kw_get_int(gobj, ref->run, "job_idx", -1, KW_REQUIRED) == ref->idx_job;
+}
+
+/***************************************************************************
  *  exec_action of a question: the record asks, the job waits with no limit
  ***************************************************************************/
 PRIVATE json_t *lm_task_question(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
@@ -1356,6 +1376,10 @@ PRIVATE json_t *lm_task_take_turn(hgobj gobj, const char *lmethod, json_t *kw, h
         STOP_TASK()
     }
 
+    if(wait_began(gobj, &ref)) {
+        CONTINUE_TASK()
+    }
+
     const char *task_id = kw_get_str(gobj, ref.record, "task_id", "", KW_REQUIRED);
     const char *turn_name = kw_get_str(gobj, ref.job, "turn", "", KW_REQUIRED);
     json_t *turn = json_object_get(priv->turns, turn_name);
@@ -1386,7 +1410,8 @@ PRIVATE json_t *lm_task_take_turn(hgobj gobj, const char *lmethod, json_t *kw, h
 }
 
 /***************************************************************************
- *  exec_action of a wait for the group: wait in the queue of the group
+ *  exec_action of a wait for the group: wait in the queue of the group. A
+ *  job that needs its group done does not wait when a task of it ended badly
  ***************************************************************************/
 PRIVATE json_t *lm_task_wait_group(hgobj gobj, const char *lmethod, json_t *kw, hgobj src)
 {
@@ -1400,6 +1425,20 @@ PRIVATE json_t *lm_task_wait_group(hgobj gobj, const char *lmethod, json_t *kw, 
     }
     if(is_stopping(gobj, ref.record)) {
         STOP_TASK()
+    }
+
+    if(wait_began(gobj, &ref)) {
+        CONTINUE_TASK()
+    }
+
+    if(kw_get_bool(gobj, ref.job, "needs_done", 0, 0)) {
+        json_t *jn_detail = find_group_failure(gobj, ref.record);
+        if(jn_detail) {
+            begin_job(&ref, "stopping", "group-failed", json_string_value(jn_detail));
+            JSON_DECREF(jn_detail)
+            save_record(gobj, ref.record);
+            STOP_TASK()     // it ends stopped, with this why and this detail
+        }
     }
 
     const char *task_group = kw_get_str(gobj, ref.record, "task_group", "", KW_REQUIRED);
@@ -1677,10 +1716,96 @@ PRIVATE json_t *first_live_task_of_group(hgobj gobj, const char *task_group)
 }
 
 /***************************************************************************
- *  The tasks that wait in an after_group job of the group: the first to
- *  arrive goes on when every other live task of the group waits so too.
- *  The others wait for the first live task that does not wait so, and their
- *  detail names it with its state.
+ *  "<task_id> <state>" of the first task of the group of `record` that ended
+ *  and is not done (YOURS), or NULL. Only the tasks made with it count: the
+ *  name of a group is used again, and the ended ones stay some days.
+ ***************************************************************************/
+PRIVATE json_t *find_group_failure(hgobj gobj, json_t *record)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *group_id = kw_get_str(gobj, record, "group_id", "", 0);
+    const char *task_id;
+    json_t *other;
+    json_object_foreach(priv->tasks, task_id, other) {
+        const char *state = kw_get_str(gobj, other, "state", "", KW_REQUIRED);
+        if(other != record && !state_is_live(state) && strcmp(state, "done")!=0 &&
+                strcmp(group_id, kw_get_str(gobj, other, "group_id", "", 0))==0) {
+            return json_sprintf("%s %s", task_id, state);
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  The job of the manager that a task of the queue of its group waits in,
+ *  or NULL if it does not wait
+ ***************************************************************************/
+PRIVATE json_t *group_wait_of(hgobj gobj, json_t *record)
+{
+    if(!record || !state_is_live(kw_get_str(gobj, record, "state", "", KW_REQUIRED))) {
+        return NULL;
+    }
+    return json_array_get(
+        kw_get_list(gobj, record, "jobs", 0, KW_REQUIRED),
+        (size_t)kw_get_int(gobj, record, "idx_job", 0, KW_REQUIRED)
+    );
+}
+
+/***************************************************************************
+ *  The tasks of the queue that need their group done stop now if a task of
+ *  the group ended badly. One that stops leaves the queue (finish_task()).
+ ***************************************************************************/
+PRIVATE void stop_waiters_of_failed_group(hgobj gobj, json_t *queue)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    size_t idx = 0;
+    while(idx < json_array_size(queue)) {
+        json_t *waiting = json_object_get(priv->tasks, json_string_value(json_array_get(queue, idx)));
+        json_t *wait = group_wait_of(gobj, waiting);
+        json_t *jn_detail = (wait && kw_get_bool(gobj, wait, "needs_done", 0, 0))?
+            find_group_failure(gobj, waiting) : NULL;
+        if(!jn_detail) {
+            idx++;
+            continue;
+        }
+        stop_one_task(gobj, waiting, TRUE, "group-failed", json_string_value(jn_detail));
+        JSON_DECREF(jn_detail)
+    }
+}
+
+/***************************************************************************
+ *  The index in the queue of the task that goes on first: the lowest number
+ *  of after_group, and of two with the same one the first to arrive
+ ***************************************************************************/
+PRIVATE size_t next_of_group(hgobj gobj, json_t *queue)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    size_t next = 0;
+    json_int_t lowest = 0;
+    BOOL found = FALSE;
+    size_t idx;
+    json_t *jn_id;
+    json_array_foreach(queue, idx, jn_id) {
+        json_t *wait = group_wait_of(gobj, json_object_get(priv->tasks, json_string_value(jn_id)));
+        json_int_t order = wait? kw_get_int(gobj, wait, "order", 1, 0) : 1;
+        if(!found || order < lowest) {
+            found = TRUE;
+            lowest = order;
+            next = idx;
+        }
+    }
+    return next;
+}
+
+/***************************************************************************
+ *  The tasks that wait in an after_group job of the group: the one with the
+ *  lowest number goes on when every other live task of the group waits so
+ *  too. The others wait for the first live task that does not wait so, and
+ *  their detail names it with its state. Before that, the ones that need
+ *  their group done stop if a task of it ended badly.
  ***************************************************************************/
 PRIVATE void check_group(hgobj gobj, const char *task_group)
 {
@@ -1691,6 +1816,8 @@ PRIVATE void check_group(hgobj gobj, const char *task_group)
         return;
     }
     priv->checking_group = TRUE;
+
+    stop_waiters_of_failed_group(gobj, queue);
 
     json_t *blocker = NULL;
     const char *task_id;
@@ -1705,8 +1832,9 @@ PRIVATE void check_group(hgobj gobj, const char *task_group)
     }
 
     while(!blocker && json_array_size(queue) > 0) {
-        json_t *head = json_object_get(priv->tasks, json_string_value(json_array_get(queue, 0)));
-        json_array_remove(queue, 0);
+        size_t next = next_of_group(gobj, queue);
+        json_t *head = json_object_get(priv->tasks, json_string_value(json_array_get(queue, next)));
+        json_array_remove(queue, next);
         if(head && state_is_live(kw_get_str(gobj, head, "state", "", KW_REQUIRED))) {
             set_record_state(head, "running", "", "");
             save_record(gobj, head);
@@ -1808,6 +1936,14 @@ PRIVATE int check_kind(hgobj gobj, const char *task_kind, json_t *kind, json_t *
 }
 
 /***************************************************************************
+ *  A key of a job that says yes: true, or a number that is not 0
+ ***************************************************************************/
+PRIVATE BOOL is_yes(json_t *value)
+{
+    return json_is_true(value) || (json_is_integer(value) && json_integer_value(value) != 0);
+}
+
+/***************************************************************************
  *  The jobs that build_jobs made. NULL, or the refusal (YOURS)
  ***************************************************************************/
 PRIVATE json_t *check_jobs(json_t *jobs)
@@ -1844,6 +1980,9 @@ PRIVATE json_t *check_jobs(json_t *jobs)
         if(turn && empty_string(json_string_value(turn))) {
             return json_sprintf("job %d: its turn is not a name", (int)idx);
         }
+        if(is_yes(json_object_get(job, "needs_group_done")) && !is_yes(json_object_get(job, "after_group"))) {
+            return json_sprintf("job %d: needs_group_done without after_group", (int)idx);
+        }
         json_t *exec_timeout = json_object_get(job, "exec_timeout");
         if(exec_timeout && !(json_is_integer(exec_timeout) && json_integer_value(exec_timeout) >= 0)) {
             return json_sprintf("job %d: its exec_timeout is not milliseconds", (int)idx);
@@ -1864,9 +2003,13 @@ PRIVATE json_t *expand_jobs(hgobj gobj, json_t *jobs, const char *task_group)
     json_t *job;
     json_array_foreach(jobs, idx, job) {
         json_t *after_group = json_object_get(job, "after_group");
-        if(!empty_string(task_group) && (json_is_true(after_group) ||
-                (json_is_integer(after_group) && json_integer_value(after_group) != 0))) {
-            json_array_append_new(expanded, json_pack("{s:b, s:s}", "manager", 1, "wait", "group"));
+        if(!empty_string(task_group) && is_yes(after_group)) {
+            json_array_append_new(expanded, json_pack("{s:b, s:s, s:I, s:b}",
+                "manager", 1,
+                "wait", "group",
+                "order", json_is_integer(after_group)? json_integer_value(after_group) : (json_int_t)1,
+                "needs_done", is_yes(json_object_get(job, "needs_group_done"))
+            ));
         }
         const char *turn = json_string_value(json_object_get(job, "turn"));
         if(!empty_string(turn)) {
@@ -2012,12 +2155,14 @@ PRIVATE json_t *build_record(
     char task_id[64];
     make_task_id(gobj, task_id, sizeof(task_id));
     json_int_t now = (json_int_t)time_in_seconds();
+    json_t *first = json_array_get(pending, 0);     // of the tasks made with this one
     json_t *record = json_pack(
-        "{s:s, s:s, s:s, s:o, s:o, s:i, s:s, s:s, s:s, s:[], s:n, s:[], s:[], s:{}, s:{},"
+        "{s:s, s:s, s:s, s:s, s:o, s:o, s:i, s:s, s:s, s:s, s:[], s:n, s:[], s:[], s:{}, s:{},"
         " s:s, s:I, s:I, s:I, s:I, s:I}",
         "task_id", task_id,
         "task_kind", task_kind,
         "task_group", task_group,
+        "group_id", first? kw_get_str(gobj, first, "task_id", "", KW_REQUIRED) : task_id,
         "task_params", params,
         "jobs", expand_jobs(gobj, jobs, task_group),
         "idx_job", 0,
@@ -2222,7 +2367,7 @@ PRIVATE int finish_task(
  *  A stop: soft when a job of the kind runs (it ends first, no next job
  *  starts), at once when forced or when nothing of the kind runs
  ***************************************************************************/
-PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *why)
+PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *why, const char *detail)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -2240,7 +2385,7 @@ PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *wh
 
     if(!force && kind_job_runs) {
         if(!is_stopping(gobj, record)) {
-            set_record_state(record, "stopping", why, "");
+            set_record_state(record, "stopping", why, detail);
             save_record(gobj, record);
         }
         return 0;
@@ -2256,7 +2401,7 @@ PRIVATE int stop_one_task(hgobj gobj, json_t *record, BOOL force, const char *wh
             gobj_stop_tree(worker);
         }
     }
-    return finish_task(gobj, record, "stopped", why, "", "stopped");
+    return finish_task(gobj, record, "stopped", why, detail, "stopped");
 }
 
 /***************************************************************************

@@ -13,6 +13,9 @@
  *              fail    in the next turn, result -1
  *              hold    when EV_TEST_RELEASE comes
  *
+ *          EV_TEST_REOPEN publishes EV_ON_OPEN, as a worker does when its
+ *          link was cut and opens again: C_TASK runs its job again.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -196,6 +199,15 @@ PRIVATE int ac_release(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 /***************************************************************************
  *
  ***************************************************************************/
+PRIVATE int ac_reopen(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    KW_DECREF(kw)
+    return gobj_publish_event(gobj, EV_ON_OPEN, 0);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
 PRIVATE int ac_reply(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     return gobj_publish_event(gobj, EV_ON_MESSAGE, kw);
@@ -227,6 +239,7 @@ GOBJ_DEFINE_GCLASS(C_TEST_TASK_WORKER);
 GOBJ_DEFINE_EVENT(EV_TEST_STEP);
 GOBJ_DEFINE_EVENT(EV_TEST_RELEASE);
 GOBJ_DEFINE_EVENT(EV_TEST_REPLY);
+GOBJ_DEFINE_EVENT(EV_TEST_REOPEN);
 
 /***************************************************************************
  *          Create the GClass
@@ -252,6 +265,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TEST_STEP,              ac_step,                0},
         {EV_TEST_RELEASE,           ac_release,             0},
         {EV_TEST_REPLY,             ac_reply,               0},
+        {EV_TEST_REOPEN,            ac_reopen,              0},
         {0,0,0}
     };
 
@@ -265,10 +279,12 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *------------------------*/
     event_type_t event_types[] = {
         {EV_ON_MESSAGE,             EVF_OUTPUT_EVENT},
+        {EV_ON_OPEN,                EVF_OUTPUT_EVENT},
 
         {EV_TEST_STEP,              0},
         {EV_TEST_RELEASE,           0},
         {EV_TEST_REPLY,             0},
+        {EV_TEST_REOPEN,            0},
         {NULL, 0}
     };
 

@@ -80,6 +80,7 @@ PRIVATE char variable_config[]= "\
                     'slow': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'bad_build': {'gobj_jobs': 'test_tasks', 'build_jobs': 'stop_build', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'unique': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER', 'unique_by': ['node']},\n\
+                    'plan': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_plan', 'worker_gclass': 'C_TEST_TASK_WORKER'},\n\
                     'resume': {'gobj_jobs': 'test_tasks', 'build_jobs': 'build_jobs', 'worker_gclass': 'C_TEST_TASK_WORKER'}\n\
                 }                                                   \n\
             }                                                       \n\
@@ -145,7 +146,7 @@ static int register_yuno_and_more(void)
     set_expected_results( // Check that no logs happen
         APP_NAME, // test name
         json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
-                  " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
+                  " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]", // errors_list
             "msg", "Starting yuno",
             "msg", "Playing yuno",
             "msg", "Creating __timeranger2__.json",     // the store of the tasks, new
@@ -161,6 +162,9 @@ static int register_yuno_and_more(void)
             "msg", "case G ok",
             "msg", "The kind of a live task is not registered: the task ends failed",
             "msg", "case H ok",
+            "msg", "case I ok",
+            "msg", "case J ok",
+            "msg", "case K ok",
             "msg", "Exit to die",
             "msg", "Pausing yuno",
             "msg", "Yuno stopped, gobj end"
