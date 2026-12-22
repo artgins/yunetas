@@ -6578,12 +6578,13 @@ PUBLIC json_t *authentication_parser(hgobj gobj_service, json_t *kw, hgobj src)
          *  HACK if this function is called is because the authz system is configured in setup.
          *  If the service is not found, deny all.
          */
-        KW_DECREF(kw)
-        return json_pack("{s:i, s:s, s:s}",
+        json_t *jn_resp = json_pack("{s:i, s:s, s:s}",
             "result", -1,
             "username", kw_get_str(0, kw, "username", "", 0),
             "comment", "Authz gclass not found"
         );
+        KW_DECREF(kw)
+        return jn_resp;
     }
 
     return gobj_authenticate(gobj, kw, src);

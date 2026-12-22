@@ -221,7 +221,7 @@ SDATA (DTP_STRING,      "http_host",            SDF_VOLATIL, "", "Host header fr
 // has no CORS preflight. C_AUTHZ reads this before it trusts the address of a
 // card with no token and no password.
 SDATA (DTP_BOOLEAN,     "foreign_page",         SDF_VOLATIL, 0, "The websocket was opened by a web page that cannot log in by its address: its Origin is not one of the allowed_origins, or, with none, it is not a page of this machine (opened_by_foreign_page())"),
-SDATA (DTP_LIST,        "allowed_origins",      SDF_RD, "[]", "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade. Empty: the allowed_origins of the yuno; both empty: this gate's own host name, at any port. Set in the config only: here in the kw of this gate, or for every gate in the yuno's (yuno.allowed_origins)"),
+SDATA (DTP_LIST,        "allowed_origins",      SDF_RD, "[]", "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade. Empty: the allowed_origins of the yuno; both empty: this gate's own host name, at any port. A page of a listed origin can also log in by its address, with no token (foreign_page): list only origins that you trust with that. Set in the config only: here in the kw of this gate, or for every gate in the yuno's (yuno.allowed_origins)"),
 
 SDATA (DTP_STRING,      "client_yuno_role",     SDF_VOLATIL, 0, "yuno role of connected client"),
 SDATA (DTP_STRING,      "client_yuno_name",     SDF_VOLATIL, 0, "yuno name of connected client"),

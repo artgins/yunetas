@@ -1760,13 +1760,23 @@ PRIVATE void stop_waiters_of_failed_group(hgobj gobj, json_t *queue)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    /*  The group of the last task with no failure: the others that were
+     *  made with it have none, and the history is not walked again  */
+    json_t *clean = NULL;
     size_t idx = 0;
     while(idx < json_array_size(queue)) {
         json_t *waiting = json_object_get(priv->tasks, json_string_value(json_array_get(queue, idx)));
         json_t *wait = group_wait_of(gobj, waiting);
-        json_t *jn_detail = (wait && kw_get_bool(gobj, wait, "needs_done", 0, 0))?
-            find_group_failure(gobj, waiting) : NULL;
+        if(!wait || !kw_get_bool(gobj, wait, "needs_done", 0, 0) ||
+                (clean && strcmp(
+                    kw_get_str(gobj, clean, "group_id", "", 0),
+                    kw_get_str(gobj, waiting, "group_id", "", 0))==0)) {
+            idx++;
+            continue;
+        }
+        json_t *jn_detail = find_group_failure(gobj, waiting);
         if(!jn_detail) {
+            clean = waiting;
             idx++;
             continue;
         }

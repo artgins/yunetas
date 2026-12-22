@@ -360,6 +360,15 @@ configuration of the yuno:
 }
 ```
 
+:::{warning}
+One list gives two permissions. A page of a listed origin can use the cookie
+of its upgrade, and it can also log in as `yuneta` with no token from the
+machine that shows it. So a script injected in that SPA gets both. If the
+yuno needs the list only for the cookie, set `"Authz.trust_peer_ip": false`.
+Then no address logs in without a token. Do not set it in an agent: its local
+tools log in by the address.
+:::
+
 Up to 7.34.57 a page of any web logged in as `yuneta`, `root`, in the agent of
 the machine that showed it. Firefox opened that websocket. Chromium stopped it.
 
