@@ -788,9 +788,9 @@ ycommand -w 10 -c 'info-machine agent_id=box-b'
 ycommand -w 10 -c 'command-agent agent_id=box-b agent_service=__yuno__ cmd2agent=info-machine'
 ```
 
-The certificates of a node (their status, the days that are left, their
-keys, and the yunos that name them) come from the agent's `info-certs`
-(agents 7.34.47+). The control center's `info-certs` (7.34.47+, permission
+The agent's `info-certs` (agents 7.34.47+) gives the certificates of a node:
+their status, the days that are left, their keys, and the yunos that name
+them. The control center's `info-certs` (7.34.47+, permission
 `list-agents`) asks it in the same way. It sends the command to the
 agent's own service and passes `warn_days`:
 
@@ -1013,11 +1013,11 @@ bytes: when the control center relays an agent's answer or stream to a client
 whose transport holds `client_max_tx_queue` messages or more (default `8192`,
 because a console's output is many small messages) or `client_max_tx_bytes` bytes or
 more (default 32 MB, and an answer of an agent is one message of any size, up to
-the 200 MB of `max_pkt_size`), the client is dropped, with ONE WARNING, and
+512 MB, the largest block of memory of this yuno), the client is dropped, with ONE WARNING, and
 nothing more is relayed to that connection. `0` turns either bound off. The
 bytes are what the client's `C_TCP` holds to send (`cur_tx_bytes`). With the
 default, a client that does not read holds at most 32 MB plus the answer that
-crossed the bound, a few slow clients fit in the 2 GB of the control center,
+crossed the bound, a few slow clients fit in the 4 GB of the control center,
 and the usual answers (a list, a log of some MB) are far below it:
 
 ```text
