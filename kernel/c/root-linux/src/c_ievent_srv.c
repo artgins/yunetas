@@ -174,7 +174,8 @@ PRIVATE json_t *find_peer_subscriptions(
     hgobj gobj,
     hgobj gobj_service,
     gobj_event_t event,
-    json_t *kw_subs     // not owned
+    json_t *kw_subs,        // not owned
+    json_t *jn_ievent_id    // not owned, the routing of the frame
 );
 PRIVATE int reject_unrouted_iev(
     hgobj gobj,
@@ -2496,12 +2497,17 @@ PRIVATE BOOL peer_has_subscription_room(
  *  (`__md_iev__`, `__md_yuno__`, keys a peer may not set), which the peer
  *  never repeats: up to 7.25.4 it was compared whole, and a subscription
  *  with a `__global__` could not be withdrawn until the channel closed.
+ *
+ *  And only those of the service of the peer that asks it: two views of one
+ *  page have the same subscription, each one its own. Up to 7.34.57 the
+ *  first one that closed took both, and the other got no more events.
  ***************************************************************************/
 PRIVATE json_t *find_peer_subscriptions(
     hgobj gobj,
     hgobj gobj_service,
     gobj_event_t event,
-    json_t *kw_subs     // not owned
+    json_t *kw_subs,        // not owned
+    json_t *jn_ievent_id    // not owned, the routing of the frame
 )
 {
     json_t *kw_find = json_object();
@@ -2521,10 +2527,16 @@ PRIVATE json_t *find_peer_subscriptions(
         peer_global = jn_empty;
     }
 
+    json_t *jn_peer_service = json_object_get(jn_ievent_id, "src_service");
+
     json_t *dl_matched = json_array();
     size_t idx; json_t *subs;
     json_array_foreach(dl_subs, idx, subs) {
         json_t *stored_global = kw_get_dict(gobj, subs, "__global__", 0, 0);
+        json_t *jn_back = msg_iev_get_stack(gobj, stored_global, IEVENT_STACK_ID, FALSE);
+        if(!json_equal(json_object_get(jn_back, "dst_service"), jn_peer_service)) {
+            continue;   // the events of this one go to another service of the peer
+        }
         json_t *stored_peer_global = json_object();
         const char *key; json_t *jn_value;
         json_object_foreach(stored_global, key, jn_value) {
@@ -3298,7 +3310,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
          */
         json_t *kw_subs = peer_subscription_kw(gobj, iev_kw, iev_event, FALSE);
         json_t *dl_subs = kw_subs?
-            find_peer_subscriptions(gobj, gobj_service, iev_event, kw_subs) :
+            find_peer_subscriptions(gobj, gobj_service, iev_event, kw_subs, jn_ievent_id) :
             json_array();   // refused at the subscription, over the size cap
         KW_DECREF(kw_subs)
 

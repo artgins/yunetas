@@ -116,6 +116,11 @@
  *                 these answers closed the channel: a command through the
  *                 link of a control center to its own agent cut the node.
  *
+ *             10. Two services of `bob` (two views of one page) subscribe
+ *                 EV_TEST_FEED with the same __filter__: two subscriptions.
+ *                 One withdraws its own, and the other one stays. Up to
+ *                 7.34.57 both went, and the second view got no more events.
+ *
  *          A wrong result is logged as an error, which the expected-logs
  *          check of main.c does not expect.
  *
@@ -993,6 +998,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
 
             /*
+             *  10. Two services of bob ask the same (a topic of nobody)
+             */
+            for(int i=0; i<2; i++) {
+                gobj_subscribe_event(priv->cli_bob, EV_TEST_FEED,
+                    json_pack("{s:{s:s}}", "__filter__", "topic_name", "nobody"),
+                    i==0? priv->sink_strip : priv->sink_local
+                );
+            }
+
+            /*
              *  9. Answers to a service the peer has no role in: `tester`
              *  asked alice nothing, and asks bob a command and the stats
              */
@@ -1024,6 +1039,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             break;
 
         case 3:
+            check(gobj, "two services of bob, two subscriptions",
+                count_subscriptions_of(gobj, priv->publisher, EV_TEST_FEED, "bob") == 2
+            );
+            gobj_unsubscribe_event(priv->cli_bob, EV_TEST_FEED,
+                json_pack("{s:{s:s}}", "__filter__", "topic_name", "nobody"),
+                priv->sink_strip
+            );
+
             /*
              *  9b. `tester` asked bob, and that gives him no right to ask
              */
@@ -1034,6 +1057,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             break;
 
         case 4:
+            check(gobj, "a service of bob withdraws its own subscription, not the other's",
+                count_subscriptions_of(gobj, priv->publisher, EV_TEST_FEED, "bob") == 1
+            );
             check(gobj, "a command to the service that asked him is refused", negative_answers == 7);
             check(gobj, "bob's two answers reach the service that asked him", asked_answers == 2);
             check(gobj, "an event that is no answer reaches it too (a console is a stream of them)",

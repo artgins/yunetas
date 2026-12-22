@@ -411,6 +411,12 @@ its own back-metadata too, which the peer never repeats. Up to 7.25.4, it was
 compared whole, and the peer was not able to withdraw a subscription with a `__global__`
 until the channel closed.
 
+A peer has one subscription for each of its services. Two views of one page can
+subscribe to the same event with the same `__filter__`, and each view withdraws
+only its own. The gate compares the `src_service` of the message, which is the
+name of the subscriber. Up to 7.34.57, the first view that closed withdrew both,
+and the other view got no more events.
+
 Example: a C client tags the events of its subscription, and withdraws it:
 
 ```C
