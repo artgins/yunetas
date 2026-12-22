@@ -235,8 +235,10 @@ records `watcher_pid = getpid()`. This is the **watcher** process.
 
 [`relauncher()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/root-linux/src/ydaemon.c#L293): `fork()` again. The watcher `waitpid()`s on
 the grandchild, and the grandchild is the **actual yuno**. The grandchild
-gets back the signals its starter gave (§4.2), inherits umask 0, chdirs to
-`work_dir`, and calls `process()`.
+gets back the signals its starter gave (§4.2), clears its umask, chdirs to
+`work_dir`, and calls `process()`. The programs that the yuno runs get the umask
+of its starter, not the 0: see
+[`umask_of_children()`](../../../docs/doc.yuneta.io/api/helpers/file_system.md#umask_of_children).
 
 ### 4.2 Watcher signal posture
 

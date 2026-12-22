@@ -509,6 +509,10 @@ process left in the background with the pipe) answers NULL in about that
 time, nothing of its process group is left alive, and there is no zombie
 (four ERRORs *"Command killed: it did not end in its time"* in the output
 are expected).
+The umask: in three children with the umask 0022, 0027 and 0, `newdir()` with
+0777 makes a directory 0777. The programs of `run_command()`, `run_process2()`,
+`launch_daemon()` and `pty_sync_spawn()` get 0022, 0027 and 0002 (up to 7.34.57:
+0). After them the umask of the process is 0.
 
 `test_replace_string` covers `replace_string()`, written again after 7.28.4
 on gbmem: every occurrence replaced left to right without overlaps (`"aaa"`,

@@ -41,6 +41,12 @@
  *          agent ran `<binary> --print-role` of an uploaded binary with
  *          run_command(), and a binary that did not end held it for ever.
  *
+ *          A yuno clears its umask, and gives a mode to each file it makes.
+ *          A program that it runs does not: it gets the umask that the yuno
+ *          was given, and never one that lets everybody write. Up to 7.34.57
+ *          it got 0, and what a build started by the agent wrote (the agent
+ *          itself, nginx) was 0777.
+ *
  *          syscall() is wrapped (--wrap=syscall, CMakeLists.txt): with
  *          `wait_for_end_before_pidfd` set, a pidfd_open() waits until its
  *          process is gone, so the command is always reaped before its
@@ -918,6 +924,94 @@ PRIVATE void test_pty_sync_spawn(void)
 /***************************************************************************
  *
  ***************************************************************************/
+/***************************************************************************
+ *  The umask of the programs that a yuno runs: the one that the yuno was
+ *  given, with no write for others. Each one in a child of its own.
+ ***************************************************************************/
+PRIVATE int umask_in_file(const char *path)
+{
+    char bf[32] = {0};
+    int fd = open(path, O_RDONLY);
+    for(int i = 0; i < 200 && fd < 0; i++) {    // a daemon writes it later
+        usleep(10*1000);
+        fd = open(path, O_RDONLY);
+    }
+    for(int i = 0; i < 200 && fd >= 0 && strlen(bf) < 5; i++) {
+        if(pread(fd, bf, sizeof(bf)-1, 0) < 5) {
+            usleep(10*1000);
+        }
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    unlink(path);
+    return bf[0]? (int)strtol(bf, NULL, 8) : -1;
+}
+
+PRIVATE void test_umask_of(int given, int wanted)
+{
+    fflush(stdout);     // or the child prints it too
+    pid_t pid = fork();
+    if(pid == 0) {
+        int failed = 0;
+        char path[PATH_MAX], dir[PATH_MAX], cmd[PATH_MAX + 32];
+        snprintf(path, sizeof(path), "/tmp/%s_umask.%d", APP, (int)getpid());
+        snprintf(dir, sizeof(dir), "/tmp/%s_umask_dir.%d", APP, (int)getpid());
+        snprintf(cmd, sizeof(cmd), "umask > %s", path);
+
+        umask((mode_t)given);
+        newdir(dir, 0777);      // clears the umask of the process
+        struct stat st;
+        if(stat(dir, &st) < 0 || (st.st_mode & 07777) != 0777) {
+            printf("FAIL given %04o: newdir() did not give the mode asked\n", given);
+            failed++;
+        }
+        rmdir(dir);
+
+        int got[4];
+        const char *names[4] = {"run_command", "run_process2", "launch_daemon", "pty_sync_spawn"};
+        gbuffer_t *gbuf = run_command(cmd);
+        GBUFFER_DECREF(gbuf)
+        got[0] = umask_in_file(path);
+        char *const argv[] = {"sh", "-c", cmd, NULL};
+        run_process2("/bin/sh", argv);
+        got[1] = umask_in_file(path);
+        launch_daemon(TRUE, "/bin/sh", "-c", cmd, NULL);
+        got[2] = umask_in_file(path);
+        pty_sync_spawn(cmd);
+        got[3] = umask_in_file(path);
+        for(int i = 0; i < 4; i++) {
+            if(got[i] != wanted) {
+                printf("FAIL given %04o: the umask of a program of %s() is %04o, not %04o\n",
+                    given, names[i], got[i], wanted
+                );
+                failed++;
+            }
+        }
+        mode_t own = umask(0);
+        if(own != 0) {
+            printf("FAIL given %04o: the umask of the process is %04o after them, not 0\n", given, (int)own);
+            failed++;
+        }
+        fflush(stdout);
+        _exit(failed? 1 : 0);
+    }
+    int status = -1;
+    waitpid(pid, &status, 0);
+    if(status != 0) {
+        global_result += -1;
+    } else {
+        printf("ok   given the umask %04o, its programs get %04o\n", given, wanted);
+    }
+}
+
+PRIVATE void test_umask(void)
+{
+    test_umask_of(0022, 0022);
+    test_umask_of(0027, 0027);
+    test_umask_of(0000, 0002);
+}
+
 int main(int argc, char *argv[])
 {
     gbmem_setup(
@@ -947,6 +1041,7 @@ int main(int argc, char *argv[])
 
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
 
+    test_umask();   // the first: a process clears its umask once
     test_run_process2();
     test_copyfile();
     test_clean_signals();

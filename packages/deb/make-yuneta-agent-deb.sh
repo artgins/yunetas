@@ -2842,6 +2842,11 @@ echo "[i] Installed-Size: ${INSTALLED_SIZE_KB} KiB"
 # Ensure all dirs are 0755 and clear any inherited setgid/sticky bits
 find "${WORKDIR}" -type d -exec chmod 0755 {} + -exec chmod g-s {} + -exec chmod -t {} +
 
+# No file of the package with write for the group or for others: the trees
+# copied above keep the modes of the build node, and up to 7.34.57 a build
+# started by the agent wrote 0777 (nginx, which root runs)
+find "${WORKDIR}" -type f -perm /022 -exec chmod go-w {} +
+
 # DEBIAN/ must be exactly 0755 (no setgid/sticky)
 chmod 0755 "${WORKDIR}/DEBIAN" || true
 chmod g-s  "${WORKDIR}/DEBIAN" || true

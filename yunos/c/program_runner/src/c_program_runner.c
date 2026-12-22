@@ -1366,7 +1366,9 @@ PRIVATE pid_t spawn_child(
     posix_spawnattr_setflags(&attr, flags);
 
     pid_t pid = -1;
+    mode_t own_umask = umask((mode_t)umask_of_children());
     int err = posix_spawn(&pid, path, &actions, &attr, argv, envp);
+    umask(own_umask);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     if(err != 0) {

@@ -9,6 +9,7 @@
 #include <signal.h>
 #include <dirent.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -273,7 +274,9 @@ PRIVATE gbuffer_t *run_command_until(const char *command, int timeout_ms, const 
     }
     if(!failed) {
         char *const argv[] = {"sh", "-c", (char *)command, NULL};
+        mode_t own_umask = umask((mode_t)umask_of_children());
         err = posix_spawn(&pid, "/bin/sh", &actions, &attr, argv, environ);
+        umask(own_umask);
         if(err != 0) {
             failed = "posix_spawn()";
         }
@@ -466,7 +469,9 @@ PUBLIC int run_process2(const char *path, char *const argv[])
     int err = 0;
     const char *failed = spawn_setup(&actions, &attr, -1, &err);
     if(!failed) {
+        mode_t own_umask = umask((mode_t)umask_of_children());
         err = posix_spawn(&pid, path, &actions, &attr, argv, environ);
+        umask(own_umask);
         if(err != 0) {
             failed = "posix_spawn()";
         }

@@ -80,12 +80,13 @@ kill(pid, SIGKILL);     // the daemon itself
 ### [`clean_child_before_exec()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/gobj-c/src/helpers.c#L11047)
 
 `clean_child_before_exec()` prepares a forked child for its `exec`: the
-program starts with no signal blocked, every signal at its default, and no
-fd open but stdin, stdout, stderr and `keep_fd`. It is what
+program starts with no signal blocked, every signal at its default, no
+fd open but stdin, stdout, stderr and `keep_fd`, and the umask of
+[`umask_of_children()`](#umask_of_children). It is what
 [`launch_daemon()`](#launch_daemon), [`pty_sync_spawn()`](#pty_sync_spawn)
 and the command of `C_PTY` do before their `exec`
-([`run_process2()`](#run_process2) and [`run_command()`](#run_command) get
-the same from `posix_spawn()`).
+([`run_process2()`](#run_process2) and [`run_command()`](#run_command) do
+the same around `posix_spawn()`).
 
 ```C
 void clean_child_before_exec(int keep_fd);

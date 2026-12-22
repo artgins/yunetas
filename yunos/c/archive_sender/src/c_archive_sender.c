@@ -1737,7 +1737,9 @@ PRIVATE int start_rsync_step(hgobj gobj)
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK|POSIX_SPAWN_SETSIGDEF);
 
     pid_t pid = -1;
+    mode_t own_umask = umask((mode_t)umask_of_children());
     int err = posix_spawn(&pid, argv[0], &actions, &attr, (char *const *)argv, environ);
+    umask(own_umask);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
 

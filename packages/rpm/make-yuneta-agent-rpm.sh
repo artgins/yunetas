@@ -1882,6 +1882,11 @@ yuneta ALL=(ALL) NOPASSWD:ALL
 EOF
 chmod 0440 "${STAGE}/etc/sudoers.d/90-yuneta"
 
+# No file of the package with write for the group or for others: the trees
+# copied above keep the modes of the build node, and up to 7.34.57 a build
+# started by the agent wrote 0777 (nginx, which root runs)
+find "${STAGE}" \( -type f -o -type d \) -perm /022 -exec chmod go-w {} +
+
 #-----------------------------------------------------#
 #   Write the .spec
 #-----------------------------------------------------#

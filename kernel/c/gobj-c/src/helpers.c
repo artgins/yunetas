@@ -108,6 +108,7 @@ PRIVATE json_t *load_json_from_fd(
  *     Data
  *****************************************************************/
 PRIVATE BOOL umask_cleared = FALSE;
+PRIVATE int umask_given = 0;       // the one this process had before clear_umask()
 PRIVATE char node_uuid_[64] = {0}; // uuid of the node
 
 
@@ -121,18 +122,54 @@ PRIVATE char node_uuid_[64] = {0}; // uuid of the node
 
 
 /***************************************************************************
+ *  Clear the umask of this process: from here on, every file and directory
+ *  it makes has exactly the mode that the code gives. The umask that the
+ *  process was given is kept for its children, see umask_of_children().
+ ***************************************************************************/
+PUBLIC void clear_umask(void)
+{
+    if(!umask_cleared) {
+#ifdef __linux__
+        umask_given = (int)umask(0);
+#endif
+        umask_cleared = TRUE;
+    }
+}
+
+/***************************************************************************
+ *  The umask for a program that this process runs: the one that this
+ *  process was given, and never with write for others. A program that is
+ *  not a yuno trusts its umask, it does not give a mode to each file.
+ *
+ *  Up to 7.34.57 it inherited the 0 of the yuno: what a build started by
+ *  the agent wrote (the agent itself, nginx) was 0777, and any user of the
+ *  machine could change a program that root runs.
+ *
+ *  With posix_spawn(), which has no attribute for it, set it around the
+ *  call: the child copies it, and there are no threads to see it.
+ ***************************************************************************/
+PUBLIC int umask_of_children(void)
+{
+#ifdef __linux__
+    if(!umask_cleared) {
+        mode_t current = umask(0);
+        umask(current);
+        return (int)(current | S_IWOTH);
+    }
+    return umask_given | S_IWOTH;
+#else
+    return umask_given;
+#endif
+}
+
+/***************************************************************************
  *  Create a new directory
  *  The use of this functions implies the use of 00_security.h's permission system:
  *  umask will be set to 0 and we control all permission mode.
  ***************************************************************************/
 PUBLIC int newdir(const char *path, int xpermission)
 {
-    if(!umask_cleared) {
-#ifdef __linux__
-        umask(0);
-#endif
-        umask_cleared = TRUE;
-    }
+    clear_umask();
     return mkdir(path, xpermission);
 }
 
@@ -145,12 +182,7 @@ PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite)
 {
     int flags = O_CREAT|O_RDWR|O_LARGEFILE|O_CLOEXEC;
 
-    if(!umask_cleared) {
-#ifdef __linux__
-        umask(0);
-#endif
-        umask_cleared = TRUE;
-    }
+    clear_umask();
 
     if(overwrite)
         flags |= O_TRUNC;
@@ -11030,8 +11062,9 @@ PUBLIC void close_fd_range(unsigned int first, unsigned int last)
 
 /***************************************************************************
  *  In a forked child, right before its exec: the program starts with no
- *  signal blocked, every signal at its default, and no fd open but stdin,
- *  stdout, stderr and `keep_fd` (-1: none), whatever its parent has.
+ *  signal blocked, every signal at its default, no fd open but stdin,
+ *  stdout, stderr and `keep_fd` (-1: none), whatever its parent has, and
+ *  the umask of umask_of_children().
  *
  *  A yuno keeps its signals blocked for its signalfd, and a blocked or an
  *  ignored signal stays so across exec: up to 7.29.3 a program launched
@@ -11058,6 +11091,8 @@ PUBLIC void clean_child_before_exec(int keep_fd)
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, NULL);
+
+    umask((mode_t)umask_of_children());
 
     if(keep_fd > STDERR_FILENO) {
         close_fd_range(STDERR_FILENO + 1, (unsigned int)keep_fd - 1);

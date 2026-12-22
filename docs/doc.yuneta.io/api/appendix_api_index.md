@@ -753,393 +753,397 @@ it by hand, run the script.
 
 253. [**`tab`**](logging/trace.md#tab) — `PUBLIC char *tab(char *bf, int bflen)`
 
-### `helpers.h` — 192 functions
+### `helpers.h` — 194 functions
 
 **Source:** `kernel/c/gobj-c/src/helpers.h`
 
-1. [**`newdir`**](helpers/file_system.md#newdir) — `PUBLIC int newdir(const char *path, int xpermission)`
+1. [**`clear_umask`**](helpers/file_system.md#clear_umask) — `PUBLIC void clear_umask(void)`
 
-2. [**`newfile`**](helpers/file_system.md#newfile) — `PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite)`
+2. [**`umask_of_children`**](helpers/file_system.md#umask_of_children) — `PUBLIC int umask_of_children(void)`
 
-3. [**`open_exclusive`**](helpers/file_system.md#open_exclusive) — `PUBLIC int open_exclusive(const char *path, int flags, int rpermission)`
+3. [**`newdir`**](helpers/file_system.md#newdir) — `PUBLIC int newdir(const char *path, int xpermission)`
 
-4. [**`filesize`**](helpers/file_system.md#filesize) — `PUBLIC off_t filesize(const char *path)`
+4. [**`newfile`**](helpers/file_system.md#newfile) — `PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite)`
 
-5. [**`filesize2`**](helpers/file_system.md#filesize2) — `PUBLIC off_t filesize2(int fd)`
+5. [**`open_exclusive`**](helpers/file_system.md#open_exclusive) — `PUBLIC int open_exclusive(const char *path, int flags, int rpermission)`
 
-6. [**`lock_file`**](helpers/file_system.md#lock_file) — `PUBLIC int lock_file(int fd)`
+6. [**`filesize`**](helpers/file_system.md#filesize) — `PUBLIC off_t filesize(const char *path)`
 
-7. [**`unlock_file`**](helpers/file_system.md#unlock_file) — `PUBLIC int unlock_file(int fd)`
+7. [**`filesize2`**](helpers/file_system.md#filesize2) — `PUBLIC off_t filesize2(int fd)`
 
-8. [**`is_regular_file`**](helpers/file_system.md#is_regular_file) — `PUBLIC BOOL is_regular_file(const char *path)`
+8. [**`lock_file`**](helpers/file_system.md#lock_file) — `PUBLIC int lock_file(int fd)`
 
-9. [**`is_directory`**](helpers/file_system.md#is_directory) — `PUBLIC BOOL is_directory(const char *path)`
+9. [**`unlock_file`**](helpers/file_system.md#unlock_file) — `PUBLIC int unlock_file(int fd)`
 
-10. [**`file_size`**](helpers/file_system.md#file_size) — `PUBLIC off_t file_size(const char *path)`
+10. [**`is_regular_file`**](helpers/file_system.md#is_regular_file) — `PUBLIC BOOL is_regular_file(const char *path)`
 
-11. [**`file_permission`**](helpers/file_system.md#file_permission) — `PUBLIC mode_t file_permission(const char *path)`
+11. [**`is_directory`**](helpers/file_system.md#is_directory) — `PUBLIC BOOL is_directory(const char *path)`
 
-12. [**`file_exists`**](helpers/file_system.md#file_exists) — `PUBLIC BOOL file_exists(const char *directory, const char *filename)`
+12. [**`file_size`**](helpers/file_system.md#file_size) — `PUBLIC off_t file_size(const char *path)`
 
-13. [**`subdir_exists`**](helpers/file_system.md#subdir_exists) — `PUBLIC BOOL subdir_exists(const char *directory, const char *subdir)`
+13. [**`file_permission`**](helpers/file_system.md#file_permission) — `PUBLIC mode_t file_permission(const char *path)`
 
-14. [**`file_remove`**](helpers/file_system.md#file_remove) — `PUBLIC int file_remove(const char *directory, const char *filename)`
+14. [**`file_exists`**](helpers/file_system.md#file_exists) — `PUBLIC BOOL file_exists(const char *directory, const char *filename)`
 
-15. [**`mkrdir`**](helpers/file_system.md#mkrdir) — `PUBLIC int mkrdir(const char *path, int xpermission)`
+15. [**`subdir_exists`**](helpers/file_system.md#subdir_exists) — `PUBLIC BOOL subdir_exists(const char *directory, const char *subdir)`
 
-16. [**`rmrdir`**](helpers/file_system.md#rmrdir) — `PUBLIC int rmrdir(const char *path)`
+16. [**`file_remove`**](helpers/file_system.md#file_remove) — `PUBLIC int file_remove(const char *directory, const char *filename)`
 
-17. [**`rmrcontentdir`**](helpers/file_system.md#rmrcontentdir) — `PUBLIC int rmrcontentdir(const char *root_dir)`
+17. [**`mkrdir`**](helpers/file_system.md#mkrdir) — `PUBLIC int mkrdir(const char *path, int xpermission)`
 
-18. [**`delete_right_char`**](helpers/string_helper.md#delete_right_char) — `PUBLIC char *delete_right_char(char *s, char x)`
+18. [**`rmrdir`**](helpers/file_system.md#rmrdir) — `PUBLIC int rmrdir(const char *path)`
 
-19. [**`delete_left_char`**](helpers/string_helper.md#delete_left_char) — `PUBLIC char *delete_left_char(char *s, char x)`
+19. [**`rmrcontentdir`**](helpers/file_system.md#rmrcontentdir) — `PUBLIC int rmrcontentdir(const char *root_dir)`
 
-20. [**`build_path`**](helpers/string_helper.md#build_path) — `PUBLIC char *build_path(char *bf, size_t bfsize, ...)`
+20. [**`delete_right_char`**](helpers/string_helper.md#delete_right_char) — `PUBLIC char *delete_right_char(char *s, char x)`
 
-21. [**`get_last_segment`**](helpers/string_helper.md#get_last_segment) — `PUBLIC char *get_last_segment(char *path)`
+21. [**`delete_left_char`**](helpers/string_helper.md#delete_left_char) — `PUBLIC char *delete_left_char(char *s, char x)`
 
-22. [**`pop_last_segment`**](helpers/string_helper.md#pop_last_segment) — `PUBLIC char *pop_last_segment(char *path)`
+22. [**`build_path`**](helpers/string_helper.md#build_path) — `PUBLIC char *build_path(char *bf, size_t bfsize, ...)`
 
-23. [**`helper_quote2doublequote`**](helpers/string_helper.md#helper_quote2doublequote) — `PUBLIC char *helper_quote2doublequote(char *str)`
+23. [**`get_last_segment`**](helpers/string_helper.md#get_last_segment) — `PUBLIC char *get_last_segment(char *path)`
 
-24. [**`helper_doublequote2quote`**](helpers/string_helper.md#helper_doublequote2quote) — `PUBLIC char *helper_doublequote2quote(char *str)`
+24. [**`pop_last_segment`**](helpers/string_helper.md#pop_last_segment) — `PUBLIC char *pop_last_segment(char *path)`
 
-25. [**`all_numbers`**](helpers/string_helper.md#all_numbers) — `PUBLIC BOOL all_numbers(const char* s)`
+25. [**`helper_quote2doublequote`**](helpers/string_helper.md#helper_quote2doublequote) — `PUBLIC char *helper_quote2doublequote(char *str)`
 
-26. [**`nice_size`**](helpers/string_helper.md#nice_size) — `PUBLIC void nice_size(char* bf, size_t bfsize, uint64_t bytes, BOOL b1024)`
+26. [**`helper_doublequote2quote`**](helpers/string_helper.md#helper_doublequote2quote) — `PUBLIC char *helper_doublequote2quote(char *str)`
 
-27. [**`delete_right_blanks`**](helpers/string_helper.md#delete_right_blanks) — `PUBLIC void delete_right_blanks(char *s)`
+27. [**`all_numbers`**](helpers/string_helper.md#all_numbers) — `PUBLIC BOOL all_numbers(const char* s)`
 
-28. [**`delete_left_blanks`**](helpers/string_helper.md#delete_left_blanks) — `PUBLIC void delete_left_blanks(char *s)`
+28. [**`nice_size`**](helpers/string_helper.md#nice_size) — `PUBLIC void nice_size(char* bf, size_t bfsize, uint64_t bytes, BOOL b1024)`
 
-29. [**`left_justify`**](helpers/string_helper.md#left_justify) — `PUBLIC void left_justify(char *s)`
+29. [**`delete_right_blanks`**](helpers/string_helper.md#delete_right_blanks) — `PUBLIC void delete_right_blanks(char *s)`
 
-30. [**`strntoupper`**](helpers/string_helper.md#strntoupper) — `PUBLIC char *strntoupper(char* s, size_t n)`
+30. [**`delete_left_blanks`**](helpers/string_helper.md#delete_left_blanks) — `PUBLIC void delete_left_blanks(char *s)`
 
-31. [**`strntolower`**](helpers/string_helper.md#strntolower) — `PUBLIC char *strntolower(char* s, size_t n)`
+31. [**`left_justify`**](helpers/string_helper.md#left_justify) — `PUBLIC void left_justify(char *s)`
 
-32. [**`utf8_prefix_len`**](helpers/string_helper.md#utf8_prefix_len) — `PUBLIC int utf8_prefix_len(const char *s, int max_bytes)`
+32. [**`strntoupper`**](helpers/string_helper.md#strntoupper) — `PUBLIC char *strntoupper(char* s, size_t n)`
 
-33. [**`utf8_columns`**](helpers/string_helper.md#utf8_columns) — `PUBLIC int utf8_columns(const char *s)`
+33. [**`strntolower`**](helpers/string_helper.md#strntolower) — `PUBLIC char *strntolower(char* s, size_t n)`
 
-34. [**`utf8_prefix_columns`**](helpers/string_helper.md#utf8_prefix_columns) — `PUBLIC int utf8_prefix_columns(const char *s, int max_columns, int *columns)`
+34. [**`utf8_prefix_len`**](helpers/string_helper.md#utf8_prefix_len) — `PUBLIC int utf8_prefix_len(const char *s, int max_bytes)`
 
-35. [**`translate_string`**](helpers/string_helper.md#translate_string) — `PUBLIC char *translate_string( char *to, int tolen, const char *from, const char *mk_to, const char *mk_from )`
+35. [**`utf8_columns`**](helpers/string_helper.md#utf8_columns) — `PUBLIC int utf8_columns(const char *s)`
 
-36. [**`change_char`**](helpers/string_helper.md#change_char) — `PUBLIC int change_char(char *s, char old_c, char new_c)`
+36. [**`utf8_prefix_columns`**](helpers/string_helper.md#utf8_prefix_columns) — `PUBLIC int utf8_prefix_columns(const char *s, int max_columns, int *columns)`
 
-37. [**`get_parameter`**](helpers/string_helper.md#get_parameter) — `PUBLIC char *get_parameter(char *s, char **save_ptr)`
+37. [**`translate_string`**](helpers/string_helper.md#translate_string) — `PUBLIC char *translate_string( char *to, int tolen, const char *from, const char *mk_to, const char *mk_from )`
 
-38. [**`get_key_value_parameter`**](helpers/string_helper.md#get_key_value_parameter) — `PUBLIC char *get_key_value_parameter(char *s, char **key, char **save_ptr)`
+38. [**`change_char`**](helpers/string_helper.md#change_char) — `PUBLIC int change_char(char *s, char old_c, char new_c)`
 
-39. [**`is_secret_name`**](helpers/string_helper.md#is_secret_name) — `PUBLIC BOOL is_secret_name(const char *name, size_t len)`
+39. [**`get_parameter`**](helpers/string_helper.md#get_parameter) — `PUBLIC char *get_parameter(char *s, char **save_ptr)`
 
-40. [**`is_secret_name_any`**](helpers/string_helper.md#is_secret_name_any) — `PUBLIC BOOL is_secret_name_any(const char *name, size_t len)`
+40. [**`get_key_value_parameter`**](helpers/string_helper.md#get_key_value_parameter) — `PUBLIC char *get_key_value_parameter(char *s, char **key, char **save_ptr)`
 
-41. [**`mask_secrets_inline`**](helpers/string_helper.md#mask_secrets_inline) — `PUBLIC char *mask_secrets_inline(const char *str)`
+41. [**`is_secret_name`**](helpers/string_helper.md#is_secret_name) — `PUBLIC BOOL is_secret_name(const char *name, size_t len)`
 
-42. [**`mark_secrets_inline`**](helpers/string_helper.md#mark_secrets_inline) — `PUBLIC size_t mark_secrets_inline(const char *text, size_t len, uint8_t *marks)`
+42. [**`is_secret_name_any`**](helpers/string_helper.md#is_secret_name_any) — `PUBLIC BOOL is_secret_name_any(const char *name, size_t len)`
 
-43. [**`mask_secrets_inline_capped`**](helpers/string_helper.md#mask_secrets_inline_capped) — `PUBLIC size_t mask_secrets_inline_capped(char *bf, size_t bfsize, const char *text, size_t len)`
+43. [**`mask_secrets_inline`**](helpers/string_helper.md#mask_secrets_inline) — `PUBLIC char *mask_secrets_inline(const char *str)`
 
-44. [**`json_mask_secrets`**](helpers/string_helper.md#json_mask_secrets) — `PUBLIC json_t *json_mask_secrets(json_t *jn)`
+44. [**`mark_secrets_inline`**](helpers/string_helper.md#mark_secrets_inline) — `PUBLIC size_t mark_secrets_inline(const char *text, size_t len, uint8_t *marks)`
 
-45. [**`json_mask_secrets_capped`**](helpers/string_helper.md#json_mask_secrets_capped) — `PUBLIC json_t *json_mask_secrets_capped(json_t *jn, size_t max_bytes)`
+45. [**`mask_secrets_inline_capped`**](helpers/string_helper.md#mask_secrets_inline_capped) — `PUBLIC size_t mask_secrets_inline_capped(char *bf, size_t bfsize, const char *text, size_t len)`
 
-46. [**`mask_secrets_in_text`**](helpers/string_helper.md#mask_secrets_in_text) — `PUBLIC size_t mask_secrets_in_text(char *bf, size_t len)`
+46. [**`json_mask_secrets`**](helpers/string_helper.md#json_mask_secrets) — `PUBLIC json_t *json_mask_secrets(json_t *jn)`
 
-47. [**`split2`**](helpers/string_helper.md#split2) — `PUBLIC const char **split2(const char *str, const char *delim, int *list_size)`
+47. [**`json_mask_secrets_capped`**](helpers/string_helper.md#json_mask_secrets_capped) — `PUBLIC json_t *json_mask_secrets_capped(json_t *jn, size_t max_bytes)`
 
-48. [**`version_cmp`**](helpers/string_helper.md#version_cmp) — `PUBLIC int version_cmp(const char *version1, const char *version2)`
+48. [**`mask_secrets_in_text`**](helpers/string_helper.md#mask_secrets_in_text) — `PUBLIC size_t mask_secrets_in_text(char *bf, size_t len)`
 
-49. [**`split_free2`**](helpers/string_helper.md#split_free2) — `PUBLIC void split_free2(const char **list)`
+49. [**`split2`**](helpers/string_helper.md#split2) — `PUBLIC const char **split2(const char *str, const char *delim, int *list_size)`
 
-50. [**`split3`**](helpers/string_helper.md#split3) — `PUBLIC const char **split3(const char *str, const char *delim, int *plist_size)`
+50. [**`version_cmp`**](helpers/string_helper.md#version_cmp) — `PUBLIC int version_cmp(const char *version1, const char *version2)`
 
-51. [**`split_free3`**](helpers/string_helper.md#split_free3) — `PUBLIC void split_free3(const char **list)`
+51. [**`split_free2`**](helpers/string_helper.md#split_free2) — `PUBLIC void split_free2(const char **list)`
 
-52. [**`str_concat`**](helpers/string_helper.md#str_concat) — `PUBLIC char *str_concat(const char *str1, const char *str2)`
+52. [**`split3`**](helpers/string_helper.md#split3) — `PUBLIC const char **split3(const char *str, const char *delim, int *plist_size)`
 
-53. [**`str_concat3`**](helpers/string_helper.md#str_concat3) — `PUBLIC char *str_concat3(const char *str1, const char *str2, const char *str3)`
+53. [**`split_free3`**](helpers/string_helper.md#split_free3) — `PUBLIC void split_free3(const char **list)`
 
-54. [**`str_concat_free`**](helpers/string_helper.md#str_concat_free) — `PUBLIC void str_concat_free(char *s)`
+54. [**`str_concat`**](helpers/string_helper.md#str_concat) — `PUBLIC char *str_concat(const char *str1, const char *str2)`
 
-55. [**`idx_in_list`**](helpers/string_helper.md#idx_in_list) — `PUBLIC int idx_in_list(const char **list, const char *str, BOOL ignore_case)`
+55. [**`str_concat3`**](helpers/string_helper.md#str_concat3) — `PUBLIC char *str_concat3(const char *str1, const char *str2, const char *str3)`
 
-56. [**`str_in_list`**](helpers/string_helper.md#str_in_list) — `PUBLIC BOOL str_in_list(const char **list, const char *str, BOOL ignore_case)`
+56. [**`str_concat_free`**](helpers/string_helper.md#str_concat_free) — `PUBLIC void str_concat_free(char *s)`
 
-57. [**`str_match_regex`**](helpers/string_helper.md#str_match_regex) — `PUBLIC BOOL str_match_regex(const char *str, const char *pattern, int cflags)`
+57. [**`idx_in_list`**](helpers/string_helper.md#idx_in_list) — `PUBLIC int idx_in_list(const char **list, const char *str, BOOL ignore_case)`
 
-58. [**`json_config`**](helpers/json_helper.md#json_config) — `PUBLIC char *json_config( BOOL print_verbose_config, BOOL print_final_config, const char *fixed_config, const char *variable_config, const char *config_json_file, const char *parameter_config, pe_flag_t quit )`
+58. [**`str_in_list`**](helpers/string_helper.md#str_in_list) — `PUBLIC BOOL str_in_list(const char **list, const char *str, BOOL ignore_case)`
 
-59. [**`json_config`**](helpers/json_helper.md#json_config) — `PUBLIC json_t *json_config( BOOL print_verbose_config, BOOL print_final_config, const char *fixed_config, const char *variable_config, const char *config_json_file, const char *parameter_config, pe_flag_t quit )`
+59. [**`str_match_regex`**](helpers/string_helper.md#str_match_regex) — `PUBLIC BOOL str_match_regex(const char *str, const char *pattern, int cflags)`
 
-60. [**`json_replace_var_custom`**](helpers/json_helper.md#json_replace_var_custom) — `PUBLIC json_t *json_replace_var_custom( json_t *jn_dict, json_t *jn_vars, const char *open, const char *close )`
+60. [**`json_config`**](helpers/json_helper.md#json_config) — `PUBLIC char *json_config( BOOL print_verbose_config, BOOL print_final_config, const char *fixed_config, const char *variable_config, const char *config_json_file, const char *parameter_config, pe_flag_t quit )`
 
-61. [**`json_replace_var`**](helpers/json_helper.md#json_replace_var) — `PUBLIC json_t *json_replace_var( json_t *jn_dict, json_t *jn_vars )`
+61. [**`json_config`**](helpers/json_helper.md#json_config) — `PUBLIC json_t *json_config( BOOL print_verbose_config, BOOL print_final_config, const char *fixed_config, const char *variable_config, const char *config_json_file, const char *parameter_config, pe_flag_t quit )`
 
-62. [**`load_persistent_json`**](helpers/json_helper.md#load_persistent_json) — `PUBLIC json_t *load_persistent_json( hgobj gobj, const char *directory, const char *filename, log_opt_t on_critical_error, int *pfd, BOOL exclusive, BOOL silence )`
+62. [**`json_replace_var_custom`**](helpers/json_helper.md#json_replace_var_custom) — `PUBLIC json_t *json_replace_var_custom( json_t *jn_dict, json_t *jn_vars, const char *open, const char *close )`
 
-63. [**`load_json_from_file`**](helpers/json_helper.md#load_json_from_file) — `PUBLIC json_t *load_json_from_file( hgobj gobj, const char *directory, const char *filename, log_opt_t on_critical_error )`
+63. [**`json_replace_var`**](helpers/json_helper.md#json_replace_var) — `PUBLIC json_t *json_replace_var( json_t *jn_dict, json_t *jn_vars )`
 
-64. [**`save_json_to_file`**](helpers/json_helper.md#save_json_to_file) — `PUBLIC int save_json_to_file( hgobj gobj, const char *directory, const char *filename, int xpermission, int rpermission, log_opt_t on_critical_error, BOOL create, BOOL only_read, json_t *jn_data )`
+64. [**`load_persistent_json`**](helpers/json_helper.md#load_persistent_json) — `PUBLIC json_t *load_persistent_json( hgobj gobj, const char *directory, const char *filename, log_opt_t on_critical_error, int *pfd, BOOL exclusive, BOOL silence )`
 
-65. [**`create_json_record`**](helpers/json_helper.md#create_json_record) — `PUBLIC json_t *create_json_record( hgobj gobj, const json_desc_t *json_desc )`
+65. [**`load_json_from_file`**](helpers/json_helper.md#load_json_from_file) — `PUBLIC json_t *load_json_from_file( hgobj gobj, const char *directory, const char *filename, log_opt_t on_critical_error )`
 
-66. [**`json_desc_to_schema`**](helpers/json_helper.md#json_desc_to_schema) — `PUBLIC json_t *json_desc_to_schema(const json_desc_t *json_desc)`
+66. [**`save_json_to_file`**](helpers/json_helper.md#save_json_to_file) — `PUBLIC int save_json_to_file( hgobj gobj, const char *directory, const char *filename, int xpermission, int rpermission, log_opt_t on_critical_error, BOOL create, BOOL only_read, json_t *jn_data )`
 
-67. [**`bits2jn_strlist`**](helpers/json_helper.md#bits2jn_strlist) — `PUBLIC json_t *bits2jn_strlist( const char **strings_table, uint64_t bits )`
+67. [**`create_json_record`**](helpers/json_helper.md#create_json_record) — `PUBLIC json_t *create_json_record( hgobj gobj, const json_desc_t *json_desc )`
 
-68. [**`bits2gbuffer`**](helpers/json_helper.md#bits2gbuffer) — `PUBLIC gbuffer_t *bits2gbuffer( const char **strings_table, uint64_t bits )`
+68. [**`json_desc_to_schema`**](helpers/json_helper.md#json_desc_to_schema) — `PUBLIC json_t *json_desc_to_schema(const json_desc_t *json_desc)`
 
-69. [**`strings2bits`**](helpers/json_helper.md#strings2bits) — `PUBLIC uint64_t strings2bits( const char **strings_table, const char *str, const char *separators )`
+69. [**`bits2jn_strlist`**](helpers/json_helper.md#bits2jn_strlist) — `PUBLIC json_t *bits2jn_strlist( const char **strings_table, uint64_t bits )`
 
-70. [**`json_list_str_index`**](helpers/json_helper.md#json_list_str_index) — `PUBLIC int json_list_str_index(json_t *jn_list, const char *str, BOOL ignore_case)`
+70. [**`bits2gbuffer`**](helpers/json_helper.md#bits2gbuffer) — `PUBLIC gbuffer_t *bits2gbuffer( const char **strings_table, uint64_t bits )`
 
-71. [**`json_list_int`**](helpers/json_helper.md#json_list_int) — `PUBLIC json_int_t json_list_int(json_t *jn_list, size_t idx)`
+71. [**`strings2bits`**](helpers/json_helper.md#strings2bits) — `PUBLIC uint64_t strings2bits( const char **strings_table, const char *str, const char *separators )`
 
-72. [**`json_list_int_index`**](helpers/json_helper.md#json_list_int_index) — `PUBLIC int json_list_int_index(json_t *jn_list, json_int_t value)`
+72. [**`json_list_str_index`**](helpers/json_helper.md#json_list_str_index) — `PUBLIC int json_list_str_index(json_t *jn_list, const char *str, BOOL ignore_case)`
 
-73. [**`json_list_find`**](helpers/json_helper.md#json_list_find) — `PUBLIC int json_list_find(json_t *list, json_t *value)`
+73. [**`json_list_int`**](helpers/json_helper.md#json_list_int) — `PUBLIC json_int_t json_list_int(json_t *jn_list, size_t idx)`
 
-74. [**`json_list_update`**](helpers/json_helper.md#json_list_update) — `PUBLIC int json_list_update(json_t *list, json_t *other, BOOL as_set_type)`
+74. [**`json_list_int_index`**](helpers/json_helper.md#json_list_int_index) — `PUBLIC int json_list_int_index(json_t *jn_list, json_int_t value)`
 
-75. [**`json_is_range`**](helpers/json_helper.md#json_is_range) — `PUBLIC BOOL json_is_range(json_t *list, json_int_t *pfirst, json_int_t *psecond)`
+75. [**`json_list_find`**](helpers/json_helper.md#json_list_find) — `PUBLIC int json_list_find(json_t *list, json_t *value)`
 
-76. [**`json_range_list`**](helpers/json_helper.md#json_range_list) — `PUBLIC json_t *json_range_list(json_t *list)`
+76. [**`json_list_update`**](helpers/json_helper.md#json_list_update) — `PUBLIC int json_list_update(json_t *list, json_t *other, BOOL as_set_type)`
 
-77. [**`json_listsrange2set`**](helpers/json_helper.md#json_listsrange2set) — `PUBLIC json_t *json_listsrange2set( json_t *listsrange )`
+77. [**`json_is_range`**](helpers/json_helper.md#json_is_range) — `PUBLIC BOOL json_is_range(json_t *list, json_int_t *pfirst, json_int_t *psecond)`
 
-78. [**`json_dict_recursive_update`**](helpers/json_helper.md#json_dict_recursive_update) — `PUBLIC int json_dict_recursive_update(json_t *object, json_t *other, BOOL overwrite)`
+78. [**`json_range_list`**](helpers/json_helper.md#json_range_list) — `PUBLIC json_t *json_range_list(json_t *list)`
 
-79. [**`jn2real`**](helpers/json_helper.md#jn2real) — `PUBLIC double jn2real( json_t *jn_var )`
+79. [**`json_listsrange2set`**](helpers/json_helper.md#json_listsrange2set) — `PUBLIC json_t *json_listsrange2set( json_t *listsrange )`
 
-80. [**`jn2integer`**](helpers/json_helper.md#jn2integer) — `PUBLIC json_int_t jn2integer( json_t *jn_var )`
+80. [**`json_dict_recursive_update`**](helpers/json_helper.md#json_dict_recursive_update) — `PUBLIC int json_dict_recursive_update(json_t *object, json_t *other, BOOL overwrite)`
 
-81. [**`jn2string`**](helpers/json_helper.md#jn2string) — `PUBLIC char *jn2string( json_t *jn_var )`
+81. [**`jn2real`**](helpers/json_helper.md#jn2real) — `PUBLIC double jn2real( json_t *jn_var )`
 
-82. [**`jn2bool`**](helpers/json_helper.md#jn2bool) — `PUBLIC BOOL jn2bool( json_t *jn_var )`
+82. [**`jn2integer`**](helpers/json_helper.md#jn2integer) — `PUBLIC json_int_t jn2integer( json_t *jn_var )`
 
-83. [**`cmp_two_simple_json`**](helpers/json_helper.md#cmp_two_simple_json) — `PUBLIC int cmp_two_simple_json( json_t *jn_var1, json_t *jn_var2 )`
+83. [**`jn2string`**](helpers/json_helper.md#jn2string) — `PUBLIC char *jn2string( json_t *jn_var )`
 
-84. [**`json_is_identical`**](helpers/json_helper.md#json_is_identical) — `PUBLIC BOOL json_is_identical( json_t *kw1, json_t *kw2 )`
+84. [**`jn2bool`**](helpers/json_helper.md#jn2bool) — `PUBLIC BOOL jn2bool( json_t *jn_var )`
 
-85. [**`anystring2json`**](helpers/json_helper.md#anystring2json) — `PUBLIC json_t *anystring2json(const char *bf, size_t len, BOOL verbose)`
+85. [**`cmp_two_simple_json`**](helpers/json_helper.md#cmp_two_simple_json) — `PUBLIC int cmp_two_simple_json( json_t *jn_var1, json_t *jn_var2 )`
 
-86. [**`anyfile2json`**](helpers/json_helper.md#anyfile2json) — `PUBLIC json_t *anyfile2json(const char *path, BOOL verbose)`
+86. [**`json_is_identical`**](helpers/json_helper.md#json_is_identical) — `PUBLIC BOOL json_is_identical( json_t *kw1, json_t *kw2 )`
 
-87. [**`string2json`**](helpers/json_helper.md#string2json) — `PUBLIC json_t *string2json(const char *str, BOOL verbose)`
+87. [**`anystring2json`**](helpers/json_helper.md#anystring2json) — `PUBLIC json_t *anystring2json(const char *bf, size_t len, BOOL verbose)`
 
-88. [**`json_config_string2json`**](helpers/json_helper.md#json_config_string2json) — `PUBLIC json_t *json_config_string2json(const char *bf, BOOL verbose)`
+88. [**`anyfile2json`**](helpers/json_helper.md#anyfile2json) — `PUBLIC json_t *anyfile2json(const char *path, BOOL verbose)`
 
-89. [**`json_scan_object_members`**](helpers/json_helper.md#json_scan_object_members) — `PUBLIC int json_scan_object_members( const char *text, size_t len, size_t flags, json_member_span_t *members, int n_members )`
+89. [**`string2json`**](helpers/json_helper.md#string2json) — `PUBLIC json_t *string2json(const char *str, BOOL verbose)`
 
-90. [**`json_scan_array_items`**](helpers/json_helper.md#json_scan_array_items) — `PUBLIC int json_scan_array_items( const char *text, size_t len, size_t flags, json_item_span_t *items, int max_items )`
+90. [**`json_config_string2json`**](helpers/json_helper.md#json_config_string2json) — `PUBLIC json_t *json_config_string2json(const char *bf, BOOL verbose)`
 
-91. [**`set_real_precision`**](helpers/json_helper.md#set_real_precision) — `PUBLIC int set_real_precision(int precision)`
+91. [**`json_scan_object_members`**](helpers/json_helper.md#json_scan_object_members) — `PUBLIC int json_scan_object_members( const char *text, size_t len, size_t flags, json_member_span_t *members, int n_members )`
 
-92. [**`get_real_precision`**](helpers/json_helper.md#get_real_precision) — `PUBLIC int get_real_precision(void)`
+92. [**`json_scan_array_items`**](helpers/json_helper.md#json_scan_array_items) — `PUBLIC int json_scan_array_items( const char *text, size_t len, size_t flags, json_item_span_t *items, int max_items )`
 
-93. [**`json2str`**](helpers/json_helper.md#json2str) — `PUBLIC char *json2str(const json_t *jn)`
+93. [**`set_real_precision`**](helpers/json_helper.md#set_real_precision) — `PUBLIC int set_real_precision(int precision)`
 
-94. [**`json2uglystr`**](helpers/json_helper.md#json2uglystr) — `PUBLIC char *json2uglystr(const json_t *jn)`
+94. [**`get_real_precision`**](helpers/json_helper.md#get_real_precision) — `PUBLIC int get_real_precision(void)`
 
-95. [**`json_check_refcounts`**](helpers/json_helper.md#json_check_refcounts) — `PUBLIC int json_check_refcounts( json_t *kw, int max_refcount, int *result )`
+95. [**`json2str`**](helpers/json_helper.md#json2str) — `PUBLIC char *json2str(const json_t *jn)`
 
-96. [**`json_refcounts_report`**](helpers/json_helper.md#json_refcounts_report) — `PUBLIC json_t *json_refcounts_report( json_t *jn, json_int_t max_refcount, int max_shown )`
+96. [**`json2uglystr`**](helpers/json_helper.md#json2uglystr) — `PUBLIC char *json2uglystr(const json_t *jn)`
 
-97. [**`json_nul_fault`**](helpers/json_helper.md#json_nul_fault) — `PUBLIC const char *json_nul_fault( json_t *jn )`
+97. [**`json_check_refcounts`**](helpers/json_helper.md#json_check_refcounts) — `PUBLIC int json_check_refcounts( json_t *kw, int max_refcount, int *result )`
 
-98. [**`json_print_refcounts`**](helpers/json_helper.md#json_print_refcounts) — `PUBLIC int json_print_refcounts( json_t *jn, int level )`
+98. [**`json_refcounts_report`**](helpers/json_helper.md#json_refcounts_report) — `PUBLIC json_t *json_refcounts_report( json_t *jn, json_int_t max_refcount, int max_shown )`
 
-99. [**`json_str_in_list`**](helpers/json_helper.md#json_str_in_list) — `PUBLIC BOOL json_str_in_list(hgobj gobj, json_t *jn_list, const char *str, BOOL ignore_case)`
+99. [**`json_nul_fault`**](helpers/json_helper.md#json_nul_fault) — `PUBLIC const char *json_nul_fault( json_t *jn )`
 
-100. [**`walk_dir_tree`**](helpers/directory_walk.md#walk_dir_tree) — `PUBLIC int walk_dir_tree( hgobj gobj, const char *root_dir, const char *pattern, wd_option opt, walkdir_cb cb, void *user_data )`
+100. [**`json_print_refcounts`**](helpers/json_helper.md#json_print_refcounts) — `PUBLIC int json_print_refcounts( json_t *jn, int level )`
 
-101. [**`find_files_with_suffix_array`**](helpers/directory_walk.md#find_files_with_suffix_array) — `PUBLIC int find_files_with_suffix_array( hgobj gobj, const char *directory, const char *suffix, dir_array_t *da )`
+101. [**`json_str_in_list`**](helpers/json_helper.md#json_str_in_list) — `PUBLIC BOOL json_str_in_list(hgobj gobj, json_t *jn_list, const char *str, BOOL ignore_case)`
 
-102. [**`dir_array_sort`**](helpers/directory_walk.md#dir_array_sort) — `PUBLIC void dir_array_sort( dir_array_t *da )`
+102. [**`walk_dir_tree`**](helpers/directory_walk.md#walk_dir_tree) — `PUBLIC int walk_dir_tree( hgobj gobj, const char *root_dir, const char *pattern, wd_option opt, walkdir_cb cb, void *user_data )`
 
-103. [**`dir_array_free`**](helpers/directory_walk.md#dir_array_free) — `PUBLIC void dir_array_free( dir_array_t *da )`
+103. [**`find_files_with_suffix_array`**](helpers/directory_walk.md#find_files_with_suffix_array) — `PUBLIC int find_files_with_suffix_array( hgobj gobj, const char *directory, const char *suffix, dir_array_t *da )`
 
-104. [**`walk_dir_array`**](helpers/directory_walk.md#walk_dir_array) — `PUBLIC int walk_dir_array( hgobj gobj, const char *root_dir, const char *re, wd_option opt, dir_array_t *da )`
+104. [**`dir_array_sort`**](helpers/directory_walk.md#dir_array_sort) — `PUBLIC void dir_array_sort( dir_array_t *da )`
 
-105. [**`get_ordered_filename_array`**](helpers/directory_walk.md#get_ordered_filename_array) — `PUBLIC int get_ordered_filename_array( hgobj gobj, const char *root_dir, const char *re, wd_option opt, dir_array_t *da )`
+105. [**`dir_array_free`**](helpers/directory_walk.md#dir_array_free) — `PUBLIC void dir_array_free( dir_array_t *da )`
 
-106. [**`show_date_relative`**](helpers/time_date.md#show_date_relative) — `PUBLIC void show_date_relative( timestamp_t time, char *timebuf, int timebufsize )`
+106. [**`walk_dir_array`**](helpers/directory_walk.md#walk_dir_array) — `PUBLIC int walk_dir_array( hgobj gobj, const char *root_dir, const char *re, wd_option opt, dir_array_t *da )`
 
-107. [**`parse_date_basic`**](helpers/time_date.md#parse_date_basic) — `PUBLIC int parse_date_basic(const char *date, timestamp_t *timestamp, int *offset)`
+107. [**`get_ordered_filename_array`**](helpers/directory_walk.md#get_ordered_filename_array) — `PUBLIC int get_ordered_filename_array( hgobj gobj, const char *root_dir, const char *re, wd_option opt, dir_array_t *da )`
 
-108. [**`approxidate_careful`**](helpers/time_date.md#approxidate_careful) — `PUBLIC timestamp_t approxidate_careful(const char *date, int *error_ret)`
+108. [**`show_date_relative`**](helpers/time_date.md#show_date_relative) — `PUBLIC void show_date_relative( timestamp_t time, char *timebuf, int timebufsize )`
 
-109. [**`hex2bin`**](helpers/string_helper.md#hex2bin) — `PUBLIC char *hex2bin(char *bf, int bfsize, const char *hex, size_t hex_len, size_t *out_len)`
+109. [**`parse_date_basic`**](helpers/time_date.md#parse_date_basic) — `PUBLIC int parse_date_basic(const char *date, timestamp_t *timestamp, int *offset)`
 
-110. [**`bin2hex`**](helpers/string_helper.md#bin2hex) — `PUBLIC char *bin2hex(char *bf, int bfsize, const uint8_t *bin, size_t bin_len)`
+110. [**`approxidate_careful`**](helpers/time_date.md#approxidate_careful) — `PUBLIC timestamp_t approxidate_careful(const char *date, int *error_ret)`
 
-111. [**`tdump`**](helpers/backtrace.md#tdump) — `PUBLIC void tdump(const char *prefix, const uint8_t *s, size_t len, view_fn_t view, int nivel)`
+111. [**`hex2bin`**](helpers/string_helper.md#hex2bin) — `PUBLIC char *hex2bin(char *bf, int bfsize, const char *hex, size_t hex_len, size_t *out_len)`
 
-112. [**`tdump2json`**](helpers/backtrace.md#tdump2json) — `PUBLIC json_t *tdump2json(const uint8_t *s, size_t len)`
+112. [**`bin2hex`**](helpers/string_helper.md#bin2hex) — `PUBLIC char *bin2hex(char *bf, int bfsize, const uint8_t *bin, size_t bin_len)`
 
-113. [**`print_json`**](helpers/json_helper.md#print_json) — `PUBLIC int print_json(const char *label, json_t *jn)`
+113. [**`tdump`**](helpers/backtrace.md#tdump) — `PUBLIC void tdump(const char *prefix, const uint8_t *s, size_t len, view_fn_t view, int nivel)`
 
-114. [**`debug_json`**](helpers/json_helper.md#debug_json) — `PUBLIC int debug_json(const char *label, json_t *jn, BOOL verbose)`
+114. [**`tdump2json`**](helpers/backtrace.md#tdump2json) — `PUBLIC json_t *tdump2json(const uint8_t *s, size_t len)`
 
-115. [**`debug_json2`**](helpers/json_helper.md#debug_json2) — `PUBLIC int debug_json2(json_t *jn, const char *format, ...)JANSSON_ATTRS((format(printf, 2, 3)))`
+115. [**`print_json`**](helpers/json_helper.md#print_json) — `PUBLIC int print_json(const char *label, json_t *jn)`
 
-116. [**`current_timestamp`**](helpers/time_date.md#current_timestamp) — `PUBLIC char *current_timestamp(char *bf, size_t bfsize)`
+116. [**`debug_json`**](helpers/json_helper.md#debug_json) — `PUBLIC int debug_json(const char *label, json_t *jn, BOOL verbose)`
 
-117. [**`tm2timestamp`**](helpers/time_date.md#tm2timestamp) — `PUBLIC char *tm2timestamp(char *bf, int bfsize, struct tm *tm)`
+117. [**`debug_json2`**](helpers/json_helper.md#debug_json2) — `PUBLIC int debug_json2(json_t *jn, const char *format, ...)JANSSON_ATTRS((format(printf, 2, 3)))`
 
-118. [**`t2timestamp`**](helpers/time_date.md#t2timestamp) — `PUBLIC char *t2timestamp(char *bf, int bfsize, time_t t, BOOL local)`
+118. [**`current_timestamp`**](helpers/time_date.md#current_timestamp) — `PUBLIC char *current_timestamp(char *bf, size_t bfsize)`
 
-119. [**`start_sectimer`**](helpers/time_date.md#start_sectimer) — `PUBLIC time_t start_sectimer(time_t seconds)`
+119. [**`tm2timestamp`**](helpers/time_date.md#tm2timestamp) — `PUBLIC char *tm2timestamp(char *bf, int bfsize, struct tm *tm)`
 
-120. [**`test_sectimer`**](helpers/time_date.md#test_sectimer) — `PUBLIC BOOL test_sectimer(time_t value)`
+120. [**`t2timestamp`**](helpers/time_date.md#t2timestamp) — `PUBLIC char *t2timestamp(char *bf, int bfsize, time_t t, BOOL local)`
 
-121. [**`start_msectimer`**](helpers/time_date.md#start_msectimer) — `PUBLIC uint64_t start_msectimer(uint64_t milliseconds)`
+121. [**`start_sectimer`**](helpers/time_date.md#start_sectimer) — `PUBLIC time_t start_sectimer(time_t seconds)`
 
-122. [**`test_msectimer`**](helpers/time_date.md#test_msectimer) — `PUBLIC BOOL test_msectimer(uint64_t value)`
+122. [**`test_sectimer`**](helpers/time_date.md#test_sectimer) — `PUBLIC BOOL test_sectimer(time_t value)`
 
-123. [**`time_in_milliseconds_monotonic`**](helpers/time_date.md#time_in_milliseconds_monotonic) — `PUBLIC uint64_t time_in_milliseconds_monotonic(void)`
+123. [**`start_msectimer`**](helpers/time_date.md#start_msectimer) — `PUBLIC uint64_t start_msectimer(uint64_t milliseconds)`
 
-124. [**`start_usectimer`**](helpers/time_date.md#start_usectimer) — `PUBLIC uint64_t start_usectimer(uint64_t microseconds)`
+124. [**`test_msectimer`**](helpers/time_date.md#test_msectimer) — `PUBLIC BOOL test_msectimer(uint64_t value)`
 
-125. [**`test_usectimer`**](helpers/time_date.md#test_usectimer) — `PUBLIC BOOL test_usectimer(uint64_t value)`
+125. [**`time_in_milliseconds_monotonic`**](helpers/time_date.md#time_in_milliseconds_monotonic) — `PUBLIC uint64_t time_in_milliseconds_monotonic(void)`
 
-126. [**`time_in_microseconds_monotonic`**](helpers/time_date.md#time_in_microseconds_monotonic) — `PUBLIC uint64_t time_in_microseconds_monotonic(void)`
+126. [**`start_usectimer`**](helpers/time_date.md#start_usectimer) — `PUBLIC uint64_t start_usectimer(uint64_t microseconds)`
 
-127. [**`time_in_milliseconds`**](helpers/time_date.md#time_in_milliseconds) — `PUBLIC uint64_t time_in_milliseconds(void)`
+127. [**`test_usectimer`**](helpers/time_date.md#test_usectimer) — `PUBLIC BOOL test_usectimer(uint64_t value)`
 
-128. [**`time_in_seconds`**](helpers/time_date.md#time_in_seconds) — `PUBLIC time_t time_in_seconds(void)`
+128. [**`time_in_microseconds_monotonic`**](helpers/time_date.md#time_in_microseconds_monotonic) — `PUBLIC uint64_t time_in_microseconds_monotonic(void)`
 
-129. [**`cpu_usage`**](helpers/misc.md#cpu_usage) — `PUBLIC uint64_t cpu_usage(void)`
+129. [**`time_in_milliseconds`**](helpers/time_date.md#time_in_milliseconds) — `PUBLIC uint64_t time_in_milliseconds(void)`
 
-130. [**`cpu_usage_percent`**](helpers/misc.md#cpu_usage_percent) — `PUBLIC double cpu_usage_percent( uint64_t *last_cpu_ticks, uint64_t *last_ms )`
+130. [**`time_in_seconds`**](helpers/time_date.md#time_in_seconds) — `PUBLIC time_t time_in_seconds(void)`
 
-131. [**`htonll`**](helpers/time_date.md#htonll) — `PUBLIC uint64_t htonll(uint64_t value)`
+131. [**`cpu_usage`**](helpers/misc.md#cpu_usage) — `PUBLIC uint64_t cpu_usage(void)`
 
-132. [**`ntohll`**](helpers/time_date.md#ntohll) — `PUBLIC uint64_t ntohll(uint64_t value)`
+132. [**`cpu_usage_percent`**](helpers/misc.md#cpu_usage_percent) — `PUBLIC double cpu_usage_percent( uint64_t *last_cpu_ticks, uint64_t *last_ms )`
 
-133. [**`list_open_files`**](helpers/time_date.md#list_open_files) — `PUBLIC void list_open_files(void)`
+133. [**`htonll`**](helpers/time_date.md#htonll) — `PUBLIC uint64_t htonll(uint64_t value)`
 
-134. [**`gmtime2timezone`**](helpers/time_date.md#gmtime2timezone) — `PUBLIC time_t gmtime2timezone(time_t t, const char *tz, struct tm *ltm, time_t *offset)`
+134. [**`ntohll`**](helpers/time_date.md#ntohll) — `PUBLIC uint64_t ntohll(uint64_t value)`
 
-135. [**`formatdate`**](helpers/time_date.md#formatdate) — `PUBLIC char *formatdate(time_t t, char *bf, int bfsize, const char *format)`
+135. [**`list_open_files`**](helpers/time_date.md#list_open_files) — `PUBLIC void list_open_files(void)`
 
-136. [**`count_char`**](helpers/string_helper.md#count_char) — `PUBLIC int count_char(const char *s, char c)`
+136. [**`gmtime2timezone`**](helpers/time_date.md#gmtime2timezone) — `PUBLIC time_t gmtime2timezone(time_t t, const char *tz, struct tm *ltm, time_t *offset)`
 
-137. [**`get_hostname`**](helpers/misc.md#get_hostname) — `PUBLIC const char *get_hostname(void)`
+137. [**`formatdate`**](helpers/time_date.md#formatdate) — `PUBLIC char *formatdate(time_t t, char *bf, int bfsize, const char *format)`
 
-138. [**`get_os_info`**](helpers/misc.md#get_os_info) — `PUBLIC json_t *get_os_info(void)`
+138. [**`count_char`**](helpers/string_helper.md#count_char) — `PUBLIC int count_char(const char *s, char c)`
 
-139. [**`create_random_uuid`**](helpers/misc.md#create_random_uuid) — `PUBLIC int create_random_uuid(char *bf, int bfsize)`
+139. [**`get_hostname`**](helpers/misc.md#get_hostname) — `PUBLIC const char *get_hostname(void)`
 
-140. [**`node_uuid`**](helpers/misc.md#node_uuid) — `PUBLIC const char *node_uuid(void)`
+140. [**`get_os_info`**](helpers/misc.md#get_os_info) — `PUBLIC json_t *get_os_info(void)`
 
-141. [**`is_metadata_key`**](helpers/json_helper.md#is_metadata_key) — `PUBLIC BOOL is_metadata_key(const char *key)`
+141. [**`create_random_uuid`**](helpers/misc.md#create_random_uuid) — `PUBLIC int create_random_uuid(char *bf, int bfsize)`
 
-142. [**`is_private_key`**](helpers/json_helper.md#is_private_key) — `PUBLIC BOOL is_private_key(const char *key)`
+142. [**`node_uuid`**](helpers/misc.md#node_uuid) — `PUBLIC const char *node_uuid(void)`
 
-143. [**`comm_prot_register`**](helpers/common_protocol.md#comm_prot_register) — `PUBLIC int comm_prot_register(gclass_name_t gclass_name, const char *schema)`
+143. [**`is_metadata_key`**](helpers/json_helper.md#is_metadata_key) — `PUBLIC BOOL is_metadata_key(const char *key)`
 
-144. [**`comm_prot_get_gclass`**](helpers/common_protocol.md#comm_prot_get_gclass) — `PUBLIC gclass_name_t comm_prot_get_gclass(const char *schema)`
+144. [**`is_private_key`**](helpers/json_helper.md#is_private_key) — `PUBLIC BOOL is_private_key(const char *key)`
 
-145. [**`comm_prot_free`**](helpers/common_protocol.md#comm_prot_free) — `PUBLIC void comm_prot_free(void)`
+145. [**`comm_prot_register`**](helpers/common_protocol.md#comm_prot_register) — `PUBLIC int comm_prot_register(gclass_name_t gclass_name, const char *schema)`
 
-146. [**`launch_daemon`**](helpers/daemon_launcher.md#launch_daemon) — `PUBLIC int launch_daemon( BOOL redirect_stdio_to_null, const char *program, ... )`
+146. [**`comm_prot_get_gclass`**](helpers/common_protocol.md#comm_prot_get_gclass) — `PUBLIC gclass_name_t comm_prot_get_gclass(const char *schema)`
 
-147. [**`clean_child_before_exec`**](helpers/daemon_launcher.md#clean_child_before_exec) — `PUBLIC void clean_child_before_exec(int keep_fd)`
+147. [**`comm_prot_free`**](helpers/common_protocol.md#comm_prot_free) — `PUBLIC void comm_prot_free(void)`
 
-148. [**`close_fd_range`**](helpers/daemon_launcher.md#close_fd_range) — `PUBLIC void close_fd_range(unsigned int first, unsigned int last)`
+148. [**`launch_daemon`**](helpers/daemon_launcher.md#launch_daemon) — `PUBLIC int launch_daemon( BOOL redirect_stdio_to_null, const char *program, ... )`
 
-149. [**`parse_url`**](helpers/url_parsing.md#parse_url) — `PUBLIC int parse_url( hgobj gobj, const char *uri, char *schema, size_t schema_size, char *host, size_t host_size, char *port, size_t port_size, char *path, size_t path_size, char *query, size_t query_size, BOOL no_schema )`
+149. [**`clean_child_before_exec`**](helpers/daemon_launcher.md#clean_child_before_exec) — `PUBLIC void clean_child_before_exec(int keep_fd)`
 
-150. [**`get_url_schema`**](helpers/url_parsing.md#get_url_schema) — `PUBLIC int get_url_schema( hgobj gobj, const char *uri, char *schema, size_t schema_size )`
+150. [**`close_fd_range`**](helpers/daemon_launcher.md#close_fd_range) — `PUBLIC void close_fd_range(unsigned int first, unsigned int last)`
 
-151. [**`free_ram_in_kb`**](helpers/misc.md#free_ram_in_kb) — `PUBLIC unsigned long free_ram_in_kb(void)`
+151. [**`parse_url`**](helpers/url_parsing.md#parse_url) — `PUBLIC int parse_url( hgobj gobj, const char *uri, char *schema, size_t schema_size, char *host, size_t host_size, char *port, size_t port_size, char *path, size_t path_size, char *query, size_t query_size, BOOL no_schema )`
 
-152. [**`total_ram_in_kb`**](helpers/misc.md#total_ram_in_kb) — `PUBLIC unsigned long total_ram_in_kb(void)`
+152. [**`get_url_schema`**](helpers/url_parsing.md#get_url_schema) — `PUBLIC int get_url_schema( hgobj gobj, const char *uri, char *schema, size_t schema_size )`
 
-153. [**`read_process_cmdline`**](helpers/file_system.md#read_process_cmdline) — `PUBLIC int read_process_cmdline(char *bf, size_t bfsize, pid_t pid)`
+153. [**`free_ram_in_kb`**](helpers/misc.md#free_ram_in_kb) — `PUBLIC unsigned long free_ram_in_kb(void)`
 
-154. [**`copyfile`**](helpers/file_system.md#copyfile) — `PUBLIC int copyfile( const char* source, const char* destination, int permission, BOOL overwrite )`
+154. [**`total_ram_in_kb`**](helpers/misc.md#total_ram_in_kb) — `PUBLIC unsigned long total_ram_in_kb(void)`
 
-155. [**`set_nonblocking`**](helpers/file_system.md#set_nonblocking) — `PUBLIC int set_nonblocking(int fd)`
+155. [**`read_process_cmdline`**](helpers/file_system.md#read_process_cmdline) — `PUBLIC int read_process_cmdline(char *bf, size_t bfsize, pid_t pid)`
 
-156. [**`set_cloexec`**](helpers/file_system.md#set_cloexec) — `PUBLIC int set_cloexec(int fd)`
+156. [**`copyfile`**](helpers/file_system.md#copyfile) — `PUBLIC int copyfile( const char* source, const char* destination, int permission, BOOL overwrite )`
 
-157. [**`upper`**](helpers/string_helper.md#upper) — `PUBLIC char *upper(char *s)`
+157. [**`set_nonblocking`**](helpers/file_system.md#set_nonblocking) — `PUBLIC int set_nonblocking(int fd)`
 
-158. [**`lower`**](helpers/string_helper.md#lower) — `PUBLIC char *lower(char *s)`
+158. [**`set_cloexec`**](helpers/file_system.md#set_cloexec) — `PUBLIC int set_cloexec(int fd)`
 
-159. [**`capitalize`**](helpers/string_helper.md#capitalize) — `PUBLIC char *capitalize(char *s)`
+159. [**`upper`**](helpers/string_helper.md#upper) — `PUBLIC char *upper(char *s)`
 
-160. [**`set_tcp_socket_options`**](helpers/common_protocol.md#set_tcp_socket_options) — `PUBLIC int set_tcp_socket_options(int fd, int delay)`
+160. [**`lower`**](helpers/string_helper.md#lower) — `PUBLIC char *lower(char *s)`
 
-161. [**`is_tcp_socket`**](helpers/common_protocol.md#is_tcp_socket) — `PUBLIC BOOL is_tcp_socket(int fd)`
+161. [**`capitalize`**](helpers/string_helper.md#capitalize) — `PUBLIC char *capitalize(char *s)`
 
-162. [**`is_udp_socket`**](helpers/common_protocol.md#is_udp_socket) — `PUBLIC BOOL is_udp_socket(int fd)`
+162. [**`set_tcp_socket_options`**](helpers/common_protocol.md#set_tcp_socket_options) — `PUBLIC int set_tcp_socket_options(int fd, int delay)`
 
-163. [**`print_socket_address`**](helpers/common_protocol.md#print_socket_address) — `PUBLIC int print_socket_address(char *buf, size_t buflen, const struct sockaddr *sa)`
+163. [**`is_tcp_socket`**](helpers/common_protocol.md#is_tcp_socket) — `PUBLIC BOOL is_tcp_socket(int fd)`
 
-164. [**`get_peername`**](helpers/common_protocol.md#get_peername) — `PUBLIC int get_peername(char *bf, size_t bfsize, int fd)`
+164. [**`is_udp_socket`**](helpers/common_protocol.md#is_udp_socket) — `PUBLIC BOOL is_udp_socket(int fd)`
 
-165. [**`get_sockname`**](helpers/common_protocol.md#get_sockname) — `PUBLIC int get_sockname(char *bf, size_t bfsize, int fd)`
+165. [**`print_socket_address`**](helpers/common_protocol.md#print_socket_address) — `PUBLIC int print_socket_address(char *buf, size_t buflen, const struct sockaddr *sa)`
 
-166. [**`check_open_fds`**](helpers/misc.md#check_open_fds) — `PUBLIC int check_open_fds(void)`
+166. [**`get_peername`**](helpers/common_protocol.md#get_peername) — `PUBLIC int get_peername(char *bf, size_t bfsize, int fd)`
 
-167. [**`print_open_fds`**](helpers/misc.md#print_open_fds) — `PUBLIC int print_open_fds(const char *fmt, ...)`
+167. [**`get_sockname`**](helpers/common_protocol.md#get_sockname) — `PUBLIC int get_sockname(char *bf, size_t bfsize, int fd)`
 
-168. [**`cap_open_files_limit_to_nr_open`**](helpers/misc.md#cap_open_files_limit_to_nr_open) — `PUBLIC int cap_open_files_limit_to_nr_open( hgobj gobj, unsigned long long *hard_was, unsigned long long *nr_open )`
+168. [**`check_open_fds`**](helpers/misc.md#check_open_fds) — `PUBLIC int check_open_fds(void)`
 
-169. [**`get_inotify_self_usage`**](helpers/misc.md#get_inotify_self_usage) — `PUBLIC int get_inotify_self_usage(int *instances, int *watches)`
+169. [**`print_open_fds`**](helpers/misc.md#print_open_fds) — `PUBLIC int print_open_fds(const char *fmt, ...)`
 
-170. [**`is_yuneta_user`**](helpers/misc.md#is_yuneta_user) — `PUBLIC int is_yuneta_user(const char *username)`
+170. [**`cap_open_files_limit_to_nr_open`**](helpers/misc.md#cap_open_files_limit_to_nr_open) — `PUBLIC int cap_open_files_limit_to_nr_open( hgobj gobj, unsigned long long *hard_was, unsigned long long *nr_open )`
 
-171. [**`yuneta_getpwuid`**](helpers/misc.md#yuneta_getpwuid) — `PUBLIC struct passwd *yuneta_getpwuid(uid_t uid)`
+171. [**`get_inotify_self_usage`**](helpers/misc.md#get_inotify_self_usage) — `PUBLIC int get_inotify_self_usage(int *instances, int *watches)`
 
-172. [**`yuneta_getpwnam`**](helpers/misc.md#yuneta_getpwnam) — `PUBLIC struct passwd *yuneta_getpwnam(const char *name)`
+172. [**`is_yuneta_user`**](helpers/misc.md#is_yuneta_user) — `PUBLIC int is_yuneta_user(const char *username)`
 
-173. [**`yuneta_getgrnam`**](helpers/misc.md#yuneta_getgrnam) — `PUBLIC struct group *yuneta_getgrnam(const char *name)`
+173. [**`yuneta_getpwuid`**](helpers/misc.md#yuneta_getpwuid) — `PUBLIC struct passwd *yuneta_getpwuid(uid_t uid)`
 
-174. [**`yuneta_getgrgid`**](helpers/misc.md#yuneta_getgrgid) — `PUBLIC struct group *yuneta_getgrgid(gid_t gid)`
+174. [**`yuneta_getpwnam`**](helpers/misc.md#yuneta_getpwnam) — `PUBLIC struct passwd *yuneta_getpwnam(const char *name)`
 
-175. [**`yuneta_getgrouplist`**](helpers/misc.md#yuneta_getgrouplist) — `PUBLIC int yuneta_getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups)`
+175. [**`yuneta_getgrnam`**](helpers/misc.md#yuneta_getgrnam) — `PUBLIC struct group *yuneta_getgrnam(const char *name)`
 
-176. [**`path_basename`**](helpers/string_helper.md#path_basename) — `PUBLIC const char *path_basename(const char *path)`
+176. [**`yuneta_getgrgid`**](helpers/misc.md#yuneta_getgrgid) — `PUBLIC struct group *yuneta_getgrgid(gid_t gid)`
 
-177. [**`get_yunetas_base`**](helpers/misc.md#get_yunetas_base) — `PUBLIC const char *get_yunetas_base(void)`
+177. [**`yuneta_getgrouplist`**](helpers/misc.md#yuneta_getgrouplist) — `PUBLIC int yuneta_getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups)`
 
-178. [**`source2base64_for_yunetas`**](helpers/misc.md#source2base64_for_yunetas) — `PUBLIC gbuffer_t *source2base64_for_yunetas( const char *source, char *comment, int commentlen )`
+178. [**`path_basename`**](helpers/string_helper.md#path_basename) — `PUBLIC const char *path_basename(const char *path)`
 
-179. [**`replace_cli_vars`**](helpers/string_helper.md#replace_cli_vars) — `PUBLIC gbuffer_t *replace_cli_vars( const char *command, char *comment, int commentlen )`
+179. [**`get_yunetas_base`**](helpers/misc.md#get_yunetas_base) — `PUBLIC const char *get_yunetas_base(void)`
 
-180. [**`get_number_from_nn_table`**](helpers/misc.md#get_number_from_nn_table) — `PUBLIC int get_number_from_nn_table(const number_name_table_t *table, const char *name)`
+180. [**`source2base64_for_yunetas`**](helpers/misc.md#source2base64_for_yunetas) — `PUBLIC gbuffer_t *source2base64_for_yunetas( const char *source, char *comment, int commentlen )`
 
-181. [**`get_name_from_nn_table`**](helpers/misc.md#get_name_from_nn_table) — `PUBLIC const char *get_name_from_nn_table(const number_name_table_t *table, int number)`
+181. [**`replace_cli_vars`**](helpers/string_helper.md#replace_cli_vars) — `PUBLIC gbuffer_t *replace_cli_vars( const char *command, char *comment, int commentlen )`
 
-182. [**`get_hours_range`**](helpers/time_date.md#get_hours_range) — `PUBLIC time_range_t get_hours_range(time_t t, int range, const char *TZ)`
+182. [**`get_number_from_nn_table`**](helpers/misc.md#get_number_from_nn_table) — `PUBLIC int get_number_from_nn_table(const number_name_table_t *table, const char *name)`
 
-183. [**`get_days_range`**](helpers/time_date.md#get_days_range) — `PUBLIC time_range_t get_days_range(time_t t, int range, const char *TZ)`
+183. [**`get_name_from_nn_table`**](helpers/misc.md#get_name_from_nn_table) — `PUBLIC const char *get_name_from_nn_table(const number_name_table_t *table, int number)`
 
-184. [**`get_weeks_range`**](helpers/time_date.md#get_weeks_range) — `PUBLIC time_range_t get_weeks_range(time_t t, int range, const char *TZ)`
+184. [**`get_hours_range`**](helpers/time_date.md#get_hours_range) — `PUBLIC time_range_t get_hours_range(time_t t, int range, const char *TZ)`
 
-185. [**`get_months_range`**](helpers/time_date.md#get_months_range) — `PUBLIC time_range_t get_months_range(time_t t, int range, const char *TZ)`
+185. [**`get_days_range`**](helpers/time_date.md#get_days_range) — `PUBLIC time_range_t get_days_range(time_t t, int range, const char *TZ)`
 
-186. [**`get_years_range`**](helpers/time_date.md#get_years_range) — `PUBLIC time_range_t get_years_range(time_t t, int range, const char *TZ)`
+186. [**`get_weeks_range`**](helpers/time_date.md#get_weeks_range) — `PUBLIC time_range_t get_weeks_range(time_t t, int range, const char *TZ)`
 
-187. [**`sha256_digest`**](helpers/misc.md#sha256_digest) — `PUBLIC void sha256_digest(const void *data, size_t len, uint8_t digest[SHA256_DIGEST_LEN])`
+187. [**`get_months_range`**](helpers/time_date.md#get_months_range) — `PUBLIC time_range_t get_months_range(time_t t, int range, const char *TZ)`
 
-188. [**`sha256_hex`**](helpers/misc.md#sha256_hex) — `PUBLIC int sha256_hex(const void *data, size_t len, char *bf, size_t bflen)`
+188. [**`get_years_range`**](helpers/time_date.md#get_years_range) — `PUBLIC time_range_t get_years_range(time_t t, int range, const char *TZ)`
 
-189. [**`sha256_init`**](helpers/misc.md#sha256_init) — `PUBLIC void sha256_init(sha256_ctx_t *ctx)`
+189. [**`sha256_digest`**](helpers/misc.md#sha256_digest) — `PUBLIC void sha256_digest(const void *data, size_t len, uint8_t digest[SHA256_DIGEST_LEN])`
 
-190. [**`sha256_update`**](helpers/misc.md#sha256_update) — `PUBLIC void sha256_update(sha256_ctx_t *ctx, const void *data, size_t len)`
+190. [**`sha256_hex`**](helpers/misc.md#sha256_hex) — `PUBLIC int sha256_hex(const void *data, size_t len, char *bf, size_t bflen)`
 
-191. [**`sha256_final`**](helpers/misc.md#sha256_final) — `PUBLIC void sha256_final(sha256_ctx_t *ctx, uint8_t digest[SHA256_DIGEST_LEN])`
+191. [**`sha256_init`**](helpers/misc.md#sha256_init) — `PUBLIC void sha256_init(sha256_ctx_t *ctx)`
 
-192. [**`sha256_final_hex`**](helpers/misc.md#sha256_final_hex) — `PUBLIC int sha256_final_hex(sha256_ctx_t *ctx, char *bf, size_t bflen)`
+192. [**`sha256_update`**](helpers/misc.md#sha256_update) — `PUBLIC void sha256_update(sha256_ctx_t *ctx, const void *data, size_t len)`
+
+193. [**`sha256_final`**](helpers/misc.md#sha256_final) — `PUBLIC void sha256_final(sha256_ctx_t *ctx, uint8_t digest[SHA256_DIGEST_LEN])`
+
+194. [**`sha256_final_hex`**](helpers/misc.md#sha256_final_hex) — `PUBLIC int sha256_final_hex(sha256_ctx_t *ctx, char *bf, size_t bflen)`
 
 ### `kwid.h` — 61 functions
 
@@ -1359,7 +1363,7 @@ it by hand, run the script.
 
 14. [**`get_measure_times`**](yev_loop/yev_loop.md#get_measure_times) — `PUBLIC int get_measure_times(void)`
 
-**Total: 644 functions**
+**Total: 646 functions**
 
 ## libjwt (JWT Authentication)
 
@@ -2492,7 +2496,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1086 functions** sorted alphabetically with their source header.
+All **1088 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -2524,6 +2528,7 @@ All **1086 functions** sorted alphabetically with their source header.
 | [**`clean_child_before_exec`**](helpers/daemon_launcher.md#clean_child_before_exec) | `helpers.h` | gobj-c (Core Framework) |
 | [**`clear_timeout`**](runtime/timer.md#clear_timeout) | `c_timer.h` | root-linux (Runtime GClasses) |
 | [**`clear_timeout0`**](runtime/timer.md#clear_timeout0) | `c_timer0.h` | root-linux (Runtime GClasses) |
+| [**`clear_umask`**](helpers/file_system.md#clear_umask) | `helpers.h` | gobj-c (Core Framework) |
 | [**`close_fd_range`**](helpers/daemon_launcher.md#close_fd_range) | `helpers.h` | gobj-c (Core Framework) |
 | [**`cmp_two_simple_json`**](helpers/json_helper.md#cmp_two_simple_json) | `helpers.h` | gobj-c (Core Framework) |
 | [**`comm_prot_free`**](helpers/common_protocol.md#comm_prot_free) | `helpers.h` | gobj-c (Core Framework) |
@@ -3501,6 +3506,7 @@ All **1086 functions** sorted alphabetically with their source header.
 | [**`udpc_open`**](logging/log_udp_handler.md#udpc_open) | `log_udp_handler.h` | gobj-c (Core Framework) |
 | [**`udpc_start_up`**](logging/log_udp_handler.md#udpc_start_up) | `log_udp_handler.h` | gobj-c (Core Framework) |
 | [**`udpc_write`**](logging/log_udp_handler.md#udpc_write) | `log_udp_handler.h` | gobj-c (Core Framework) |
+| [**`umask_of_children`**](helpers/file_system.md#umask_of_children) | `helpers.h` | gobj-c (Core Framework) |
 | [**`unlock_file`**](helpers/file_system.md#unlock_file) | `helpers.h` | gobj-c (Core Framework) |
 | [**`upper`**](helpers/string_helper.md#upper) | `helpers.h` | gobj-c (Core Framework) |
 | [**`utf8_columns`**](helpers/string_helper.md#utf8_columns) | `helpers.h` | gobj-c (Core Framework) |

@@ -319,7 +319,7 @@ Returns `0` on success, or `-1` if an error occurs.
 
 **Notes**
 
-This function makes sure that the umask is cleared before creating the directory to allow precise permission control.
+This function makes sure that the umask is cleared before creating the directory to allow precise permission control. See [`clear_umask()`](#clear_umask).
 
 ---
 
@@ -350,7 +350,69 @@ Returns a file descriptor on success, or `-1` on failure.
 
 **Notes**
 
-This function sets `umask(0)` to make sure that the specified permissions are applied.
+This function sets `umask(0)` to make sure that the specified permissions are applied. See [`clear_umask()`](#clear_umask).
+
+---
+
+(clear_umask)=
+## `clear_umask()`
+
+`clear_umask()` sets the umask of the process to 0. After that, each file and
+each directory has the mode that the code gives to it.
+
+```C
+void clear_umask(void);
+```
+
+**Notes**
+
+- A yuno calls it when it starts as a daemon. `newdir()` and `newfile()` call it
+  too. Only the first call has an effect.
+- The umask that the process had is not lost.
+  [`umask_of_children()`](#umask_of_children) gives it to the programs that the
+  process runs.
+
+---
+
+(umask_of_children)=
+## `umask_of_children()`
+
+`umask_of_children()` returns the umask for a program that the process runs.
+It is the umask that the process had before `clear_umask()`, and it never lets
+other users write.
+
+```C
+int umask_of_children(void);
+```
+
+**Returns**
+
+The umask of the starter of the process, with `S_IWOTH` (`0002`) always set.
+
+| Umask of the starter | Returns |
+|---|---|
+| `0022` | `0022` |
+| `0027` | `0027` |
+| `0000` | `0002` |
+
+**Notes**
+
+- A program that is not a yuno trusts its umask. Up to 7.34.57 it inherited the
+  0 of the yuno, and the files of a build that the agent started had the mode
+  `0777`.
+- [`run_command()`](#run_command), [`run_process2()`](#run_process2),
+  [`launch_daemon()`](#launch_daemon), [`pty_sync_spawn()`](#pty_sync_spawn)
+  and the console of `C_PTY` use it.
+
+**Example**
+
+`posix_spawn()` has no attribute for the umask. Set it around the call:
+
+```C
+mode_t own_umask = umask((mode_t)umask_of_children());
+int err = posix_spawn(&pid, path, &actions, &attr, argv, environ);
+umask(own_umask);
+```
 
 ---
 

@@ -454,7 +454,7 @@ PRIVATE int relauncher(
         daemon_restore_signals();
 
         /* umask 0: the yuno gives every file it makes its mode explicitly */
-        umask(0);
+        clear_umask();
 
         /* Into the work dir of the yuno */
         if(!empty_string(work_dir)) {

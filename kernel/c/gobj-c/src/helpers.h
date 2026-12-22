@@ -170,6 +170,8 @@ static inline BOOL json_absent(const json_t *jn)
 /*------------------------------------*
  *  ### File System
  *------------------------------------*/
+PUBLIC void clear_umask(void);      // umask 0: every file made takes its mode explicitly. newdir() and newfile() do it
+PUBLIC int umask_of_children(void); // The umask to give to a program that is not a yuno, never writable by others
 PUBLIC int newdir(const char *path, int xpermission);
 PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite);
 PUBLIC int open_exclusive(const char *path, int flags, int rpermission);  // open exclusive
@@ -1435,8 +1437,8 @@ PUBLIC int launch_daemon( // Return pid of daemon
 
 /*
  *  In a forked child, right before its exec: no signal blocked, every
- *  ignored signal back to its default, and every fd above stderr closed
- *  but `keep_fd` (-1: none)
+ *  ignored signal back to its default, every fd above stderr closed
+ *  but `keep_fd` (-1: none), and the umask of umask_of_children()
  */
 PUBLIC void clean_child_before_exec(int keep_fd);
 

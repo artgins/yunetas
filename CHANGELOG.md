@@ -26,6 +26,20 @@ The corrections of the review of 7.34.57.
   permissions on, `command-yuno service=AUTHZ` passed a deny of `authz`. The
   agent compares one name now. A role with a permission by service must name the
   service in lower case, and the command must name it too.
+- **A program that a yuno runs does not write files that everybody can
+  change.** A yuno clears its umask, because it gives a mode to each file. The
+  programs that it runs inherited the 0. So a build that the agent started
+  wrote `/yuneta/bin/nginx/sbin/nginx` and `/yuneta/agent/service/yuneta_agent`
+  with the mode `0777`, and root runs them. Now a program gets the umask of the
+  starter of the yuno, and never write for others: `run_command()`,
+  `run_process2()`, `launch_daemon()`, `pty_sync_spawn()`, the console of
+  `C_PTY`, `program_runner` and `archive_sender`. Two new functions,
+  `clear_umask()` and `umask_of_children()`. The files that exist keep their
+  mode. On a node where the agent built, correct them one time:
+  `find /yuneta -xdev ! -type l ! -perm -1000 -perm -0002 -exec chmod o-w {} +`.
+- **No file of the `.deb` or of the `.rpm` has write for the group or for
+  others.** The packages took the modes of the machine that builds. The
+  packages of 7.34.57 in GitHub are correct.
 
 ### Changed
 
@@ -82,6 +96,11 @@ The corrections of the review of 7.34.57.
 - **MQTT broker: a PUBLISH to `$share/a` is a message with no subscribers.** A
   share group with no topic was an ERROR that closed the connection. It is a
   WARNING now, and the client gets its acknowledgement.
+- **A service that withdraws its subscription does not withdraw the one of
+  another service.** When two views of one page subscribed to the same event with
+  the same filter, `C_IEVENT_SRV` removed both when the first view closed. The
+  other view got no more events, with no log. Now it compares the service that
+  asks.
 - **`C_QIOGATE` goes on with its queue after an event that was not posted.**
 - *"Tree too deep, cut"* of a `jtree` is a WARNING, not an ERROR.
 - **`node-certs` compares a name of `certs.list` whole.** Up to 7.34.57
