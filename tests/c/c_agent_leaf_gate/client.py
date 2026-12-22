@@ -121,13 +121,13 @@ async def main():
     r = await ask(root, "install-binary id=x content64=aGk=")
     check("root: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
-    for user in ("reader", "deployer", "operator", "nobody"):
+    for user in ("reader", "deployer", "operator", "promoter", "nobody"):
         r = await ask(root, "command-agent service=authz command=set-user-pwd"
             " username=%s password=%s-secret" % (user, user))
         check("root: set-user-pwd of %s: %s" % (user, r.get("comment")), r.get("result") == 0)
 
     sessions = {}
-    for user in ("reader", "deployer", "operator"):
+    for user in ("reader", "deployer", "operator", "promoter"):
         ws, ack = await session(user, user + "-secret")
         check("a session of %s with its password" % user, ack.get("result") == 0)
         sessions[user] = ws
@@ -178,6 +178,20 @@ async def main():
     check("reader: remove-snap refused: %s" % r.get("comment"), refused(r))
     r = await ask(ws, "remove-snap name=gate-test")
     check("deployer: remove-snap runs: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   3b. promoter (two roles of the json file): the three commands of a
+    #       promotion and nothing else
+    ws = sessions["promoter"]
+    for line in ("shoot-snap name=gate-promote", "find-new-yunos create=1", "deactivate-snap"):
+        r = await ask(ws, line)
+        check("promoter: %s passes: %s" % (line, r.get("comment")), runs(r))
+    r = await ask(sessions["reader"], "snaps")
+    check("promoter: its snap is there",
+        "gate-promote" in [x.get("name") for x in r.get("data") or []])
+    for line in ("install-binary id=x content64=aGk=", "activate-snap name=gate-promote",
+                 "remove-snap name=gate-promote", "list-yunos"):
+        r = await ask(ws, line)
+        check("promoter: %s refused: %s" % (line, r.get("comment")), refused(r))
 
     #   4. operator (agent-operate and command-yuno of get-global-trace):
     #      the inner command decides

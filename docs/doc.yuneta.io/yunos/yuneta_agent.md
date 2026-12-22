@@ -1331,6 +1331,69 @@ What else to know:
   to execute command"*, or *"No permission to command-yuno of the
   command"*).
 
+(yuneta-agent-promote-role)=
+### A role that only promotes
+
+`shoot-snap`, `find-new-yunos create=1` and `deactivate-snap` promote what is
+already installed on the node. No role that the agent seeds gives only these
+three commands: `agent-deploy` gives them with all the others. Write two roles
+in the json file of the agent, the second one a child of the first, and link
+the user to the first:
+
+```json
+{
+    "global": {
+        "Authz.initial_load": {
+            "roles": [
+                {
+                    "id": "promote",
+                    "disabled": false,
+                    "description": "The three commands of a promotion",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permission": "__execute_command__",
+                    "parameters": {
+                        "command": ["shoot-snap", "find-new-yunos", "deactivate-snap"]
+                    }
+                },
+                {
+                    "id": "promote-store",
+                    "disabled": false,
+                    "description": "What the snaps ask in the treedb of the agent",
+                    "realm_id": "*",
+                    "parent_role_id": "roles^promote^roles",
+                    "service": "treedb_yuneta_agent",
+                    "permissions": [
+                        {"permission": "create"},
+                        {"permission": "update"},
+                        {"permission": "__execute_command__", "parameters": {"command": ["shoot-snap", "deactivate-snap"]}}
+                    ]
+                }
+            ],
+            "users": [
+                {"id": "promoter@example.com", "roles": ["roles^promote^users"]}
+            ]
+        }
+    }
+}
+```
+
+The agent sends the snaps to its treedb, and the treedb asks its own
+permissions, with the gate on or off:
+
+| Command | Permission in `treedb_yuneta_agent` |
+|---|---|
+| `shoot-snap` | `create` |
+| `activate-snap`, `deactivate-snap` | `update` |
+| `remove-snap` | `delete` and `create` |
+| `find-new-yunos create=1` | none |
+
+So on a node with the gate off, a user that has a session with the agent and
+no role in its treedb can run `find-new-yunos create=1`, and `shoot-snap` is
+refused. With the gate on, `__execute_command__` is asked twice for a snap: in
+the agent and in its treedb. For that reason the second role has it too.
+
 (yuneta-agent-info-certs)=
 ## The certificates of the node (`info-certs`)
 

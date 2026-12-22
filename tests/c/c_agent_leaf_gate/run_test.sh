@@ -4,7 +4,7 @@
 #   closed leaf of a deploy center), and drive it from its 1991 as users
 #   with one role each: client.py checks what each one can run. Then the
 #   agent is stopped in order, and its log must have no "BAD gbuf_decref()"
-#   and no "system memory not free", ten ERRORs "No permission to execute
+#   and no "system memory not free", 14 ERRORs "No permission to execute
 #   command" (the refusals of the gate) and one "No permission to
 #   command-yuno of the command" and one "... of a command that is not a
 #   plain name" (the refusals of command-yuno).
@@ -91,8 +91,8 @@ if grep -aq "system memory not free" "$WORK/agent.log"; then
     failed=1
 fi
 n=$(grep -ac "No permission to execute command" "$WORK/agent.log")
-if [ "$n" != "10" ]; then
-    echo "TEST FAILED: $n x \"No permission to execute command\", expected 10 (the refusals of the gate)"
+if [ "$n" != "14" ]; then
+    echo "TEST FAILED: $n x \"No permission to execute command\", expected 14 (the refusals of the gate)"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of the command" "$WORK/agent.log")

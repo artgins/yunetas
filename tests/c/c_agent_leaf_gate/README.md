@@ -12,6 +12,7 @@ lists are added to the roles that the agent seeds:
 |---|---|
 | `reader` | `agent-read` |
 | `deployer` | `agent-deploy` |
+| `promoter` | `test-promote`, with its child role `test-promote-store` |
 | `operator` | `agent-operate`, and `test-command-yuno` (the permission `command-yuno` for the inner command `get-global-trace` only) |
 | `nobody` | none |
 
@@ -32,6 +33,9 @@ loopback, root) and as each user with a password.
    -403), shoots a snap and removes it (the child role `agent-deploy-store`
    gives `create` and `delete` in the treedb of the agent), and gets -403 for
    `list-yunos` (no `agent-read`) and `command-yuno`.
+   `promoter` runs the three commands of a promotion (`shoot-snap`,
+   `find-new-yunos create=1`, `deactivate-snap`), and gets -403 for
+   `install-binary`, `activate-snap`, `remove-snap` and `list-yunos`.
 4. `operator` runs `run-yuno` (it passes the gate) and `command-yuno` of
    `get-global-trace` (it passes the permission `command-yuno`: no yuno
    runs). It gets -403 for `command-yuno` of `set-global-trace`, with the
@@ -40,7 +44,7 @@ loopback, root) and as each user with a password.
 5. `nobody` cannot open a session: *"User has not authz in service"*.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, ten ERRORs *"No
+*"BAD gbuf_decref()"*, no *"system memory not free"*, 14 ERRORs *"No
 permission to execute command"* (the refusals of the gate), one *"No
 permission to command-yuno of the command"* and one *"... of a command that
 is not a plain name"*.

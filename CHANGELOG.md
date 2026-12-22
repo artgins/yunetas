@@ -20,6 +20,13 @@
   asked nothing, with one WARNING. Before, a late answer cut the link of a
   whole node.
 
+### Documentation
+
+- **A role that only promotes.** The page of the agent has the two roles that
+  give `shoot-snap`, `find-new-yunos create=1` and `deactivate-snap` and
+  nothing else, and the permission that each command of the snaps asks in the
+  treedb of the agent. The test `test_c_agent_leaf_gate` runs the example.
+
 ## v7.34.55 (2026-12-22)
 
 A small release: the command line tools, and `install-package`, a program of

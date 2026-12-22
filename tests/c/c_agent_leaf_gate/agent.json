@@ -13,12 +13,38 @@
                     "parameters": {
                         "command": ["get-global-trace"]
                     }
+                },
+                {
+                    "id": "test-promote",
+                    "disabled": false,
+                    "description": "the three commands of a promotion",
+                    "realm_id": "*",
+                    "parent_role_id": "",
+                    "service": "agent",
+                    "permission": "__execute_command__",
+                    "parameters": {
+                        "command": ["shoot-snap", "find-new-yunos", "deactivate-snap"]
+                    }
+                },
+                {
+                    "id": "test-promote-store",
+                    "disabled": false,
+                    "description": "what the snaps of a promotion ask in the treedb of the agent",
+                    "realm_id": "*",
+                    "parent_role_id": "roles^test-promote^roles",
+                    "service": "treedb_yuneta_agent",
+                    "permissions": [
+                        {"permission": "create"},
+                        {"permission": "update"},
+                        {"permission": "__execute_command__", "parameters": {"command": ["shoot-snap", "deactivate-snap"]}}
+                    ]
                 }
             ],
             "users": [
                 {"id": "reader", "roles": ["roles^agent-read^users"]},
                 {"id": "deployer", "roles": ["roles^agent-deploy^users"]},
                 {"id": "operator", "roles": ["roles^agent-operate^users", "roles^test-command-yuno^users"]},
+                {"id": "promoter", "roles": ["roles^test-promote^users"]},
                 {"id": "nobody", "roles": []}
             ]
         },
