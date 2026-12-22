@@ -8,6 +8,10 @@
  *          child ended by SIGKILL, the signal of the OOM killer, and none
  *          after a SIGQUIT.
  *
+ *          A pid file can be older than the last boot, and its pid be now
+ *          of another program: a pid of a program of the system gets no
+ *          signal (is_program_of_system()).
+ *
  *          Copyright (c) 2016 Niyamaka.
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -17,6 +21,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
 #include <yunetas.h>
@@ -172,6 +177,41 @@ static int read_comm_and_parent(int pid, char *comm, size_t comm_size, int *ppid
 }
 
 /***************************************************************************
+ *  Is `pid` a process of a program that is never a yuno: one of the system,
+ *  or one of /yuneta/bin (the tools, the web server)? Its path goes in
+ *  `program`. FALSE when it cannot be known (gone, or of another user), and
+ *  for a program of any other place: a yuno left alive is worse.
+ ***************************************************************************/
+static BOOL is_program_of_system(int pid, char *program, size_t program_size)
+{
+    static const char *dirs[] = {"/usr", "/bin", "/sbin", "/lib", "/snap", 0};
+    char path[PATH_MAX];
+    char yuneta[PATH_MAX];
+
+    snprintf(path, sizeof(path), "/proc/%d/exe", pid);
+    ssize_t n = readlink(path, program, program_size - 1);
+    if(n <= 0) {
+        return FALSE; // the kill that follows says it
+    }
+    program[n] = 0;
+
+    if(!realpath("/yuneta", yuneta)) {
+        snprintf(yuneta, sizeof(yuneta), "%s", "/yuneta");
+    }
+    size_t len = strlen(yuneta);
+    if(strncmp(program, yuneta, len) == 0 && program[len] == '/') {
+        return strncmp(program + len, "/bin/", strlen("/bin/")) == 0;
+    }
+    for(int i=0; dirs[i]; i++) {
+        len = strlen(dirs[i]);
+        if(strncmp(program, dirs[i], len) == 0 && program[len] == '/') {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  A SIGQUIT to the watcher of `pid`: its parent, when it is the same
  *  program (the watcher forks its child, it does not exec it). A yuno with
  *  no watcher (run in the foreground) has another parent, left alone.
@@ -220,6 +260,15 @@ static int kill_yuno(const char *directory, const char *pidfile, int verbose)
     if(pid <= 1) {
         printf("Pid file '%s' holds no pid of a process (%d): not killed\n", pidfile, pid);
         return -1;
+    }
+    char program[PATH_MAX];
+    if(is_program_of_system(pid, program, sizeof(program))) {
+        printf("Pid %d of '%s' is not a yuno but '%s': not killed\n", pid, pidfile, program);
+        if(unlink(pidfile) < 0) {
+            printf("Cannot remove the stale '%s'. Error '%s'\n", pidfile, strerror(errno));
+            return -1;
+        }
+        return 0;
     }
     stop_watcher_of(pid, verbose);
     int ret = kill(pid, SIGKILL);

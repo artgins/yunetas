@@ -25,3 +25,16 @@ the OOM killer sends SIGKILL.
 A `yuno.pid` that holds no pid above 1 is said and skipped. Up to 7.34.21 a
 pid of 0 went to `kill()`, which sends the signal to the whole process group
 of `yshutdown`.
+
+A `yuno.pid` can be older than the last boot, and another program can have
+its pid now. `yshutdown` reads the program of the pid in `/proc/<pid>/exe`. A
+program of the system (`/usr`, `/bin`, `/sbin`, `/lib`, `/snap`) or of
+`/yuneta/bin` is never a yuno. It gets no signal, nor does its parent, and
+`yshutdown` removes the pid file:
+
+```text
+Pid 4711 of '/yuneta/realms/demo/app.example.com/gate^1/bin/yuno.pid' is not a yuno but '/usr/bin/bash': not killed
+```
+
+When `yshutdown` cannot read the program, or the program is in another place,
+it kills the pid. Up to 7.34.57 it killed the program of the system too.

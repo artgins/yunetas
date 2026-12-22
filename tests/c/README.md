@@ -108,6 +108,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `authz_sessions` | The sessions of a user in `C_AUTHZ` are one per connection: two peers that log in with ONE token (one `sid`) are two entries of `__sessions`, each with an id of its own and the `sid` kept. The close of one removes its own entry only. `disable-user`, `delete-user` and `EV_REJECT_USER` reach every connection. `max_sessions` counts sessions of the IdP: with 2, three peers of one token stay, and three tokens drop the oldest. With 1, the close of the dropped peer takes nothing of the one that dropped it. A token with no `sid` has an empty `sid` |
 | `authz_password_failures` | The brake of the logins by password of `C_AUTHZ` (`max_password_failures` 3, `password_failure_wait` 100 ms, `password_failure_max_wait` 200 ms, `max_password_failure_records` 6): the failures of a user from an address start a wait in which the right password is refused and not checked. Another address, another user, a token and the login by the peer address do not wait. A name that is no user waits as a user. An ipv6 is its /64. The wait doubles up to its maximum. A login that passes, and time, forget the failures. The table is bounded. Its twin `_off` (`max_password_failures` 0) counts nothing. `RUN_SERIAL`: its waits are real time |
 | `command_shutdown` | `shutdown` answers first and stops after |
+| `yshutdown_stale_pid` | `yshutdown` sends no signal to a stale pid that is now of a program of the system, nor to its parent. A yuno and its watcher are stopped |
 | `command_binary_kw` | A command, and `build_stats()`, whose kw carries a `gbuffer`: the handler's kw holds a reference of its own, and the caller's references are intact after the command |
 | `c_tranger` | `C_TRANGER` commands: topics, keys, paged records, `add-record`, the `rt_id` of a live list's pushes, a handle refused to another session and through the agent's link to another user, and the permission `add-record` asks |
 | `libjwt` | JWT algorithm-confusion regression, and the `jwks_*` keyring functions with a NULL set |
@@ -176,7 +177,7 @@ binaries carry a prefix: `c_mqtt/acl` runs `test_mqtt_acl`, `c_tcp/test5` runs
 
 The single-binary directories that also register under `<directory>/`:
 `build_path`, `glogger_utf8`, `gobj_trace_tab`, `command_authz`, `command_delete_user`,
-`command_shutdown`, `command_binary_kw`, `c_tranger`, `libjwt` and
+`command_shutdown`, `yshutdown_stale_pid`, `command_binary_kw`, `c_tranger`, `libjwt` and
 `mbus_telegram`
 (for example `libjwt/test_jwt_alg_confusion`).
 
