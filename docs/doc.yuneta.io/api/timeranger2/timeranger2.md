@@ -1081,6 +1081,12 @@ another process, and the leftover is removed too. Up to 7.25.21 the name had
 the pid alone, and such a leftover stayed while the unrelated process lived.
 A name of the old form (`.closing.<pid>.<seq>`) is judged by its pid alone.
 
+The open of a feed does the same with a directory that a dead reader left. The
+master does not know that the reader is gone, and makes the directory of a key
+in it at each append. Up to 7.34.57 the open removed that directory where it
+was. The removal failed (*"Directory not empty"*), and `tranger2_open_rt_disk()`
+answered NULL.
+
 ---
 
 (tranger2_close_rt_mem)=

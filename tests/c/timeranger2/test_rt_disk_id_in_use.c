@@ -25,7 +25,13 @@
  *      - a directory with no lock and something in it (what a dead process
  *        left, or a process older than the lock): deleted, made again,
  *        and the feed hears the master;
- *      - a feed closed gives its id back.
+ *      - a feed closed gives its id back;
+ *      - a directory left, and a master that goes on making the directory
+ *        of a key in it at each append (a third process here): the feed
+ *        opens each time. The directory left is renamed away and then
+ *        removed. Up to 7.34.57 it was removed where it was: the removal
+ *        failed with "Directory not empty", and the feed was not opened (a
+ *        replica of a treedb stayed as it was until its next start).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -36,6 +42,8 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <dirent.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -55,6 +63,9 @@
 #define FEED_B      "feed_of_b"     // the feed that must go on hearing
 #define FEED_CHILD  "feed_of_child" // the feed the other process holds
 #define FEED_STALE  "feed_left"     // a directory nobody holds
+#define FEED_BUSY   "feed_busy"     // a directory nobody holds, and a master writes in it
+#define BUSY_KEYS   200
+#define BUSY_OPENS  20
 
 #define IN_USE_MSG  "rt disk id already in use by another follower of the store, refused"
 
@@ -197,9 +208,50 @@ PRIVATE void run_other_process(int fd_go, int fd_answer)
 }
 
 /***************************************************************************
+ *  The directories renamed away that are still in disks/
+ ***************************************************************************/
+PRIVATE int count_closing(const char *path_disks)
+{
+    int count = 0;
+    DIR *dir = opendir(path_disks);
+    if(!dir) {
+        return -1;
+    }
+    struct dirent *entry;
+    while((entry = readdir(dir)) != NULL) {
+        if(strncmp(entry->d_name, ".closing.", 9) == 0) {
+            count++;
+        }
+    }
+    closedir(dir);
+    return count;
+}
+
+/***************************************************************************
+ *  A busy master, as the feed sees it: the directory of a key, made again
+ *  at each append. It works from its first byte until it is killed.
+ ***************************************************************************/
+PRIVATE void run_busy_master(int fd_go)
+{
+    char go;
+    if(read(fd_go, &go, 1) != 1) {
+        _exit(0);
+    }
+    char path_busy[PATH_MAX];
+    snprintf(path_busy, sizeof(path_busy), "%s/tests_yuneta/%s/%s/disks/%s",
+        getenv("HOME"), DATABASE, TOPIC_NAME, FEED_BUSY
+    );
+    for(int i = 0; ; i = (i + 1) % BUSY_KEYS) {
+        char path_key[PATH_MAX + 32];
+        snprintf(path_key, sizeof(path_key), "%s/k%03d", path_busy, i);
+        mkdir(path_key, 02770);     // it fails while the feed has no directory
+    }
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
-PRIVATE int do_test(int fd_go, int fd_answer, pid_t other_pid)
+PRIVATE int do_test(int fd_go, int fd_answer, pid_t other_pid, int fd_busy, pid_t busy_pid)
 {
     int result = 0;
     char path_database[PATH_MAX];
@@ -407,9 +459,41 @@ PRIVATE int do_test(int fd_go, int fd_answer, pid_t other_pid)
     result += test_json(NULL);
 
     set_expected_results("id in use: shutdown", NULL, NULL, NULL, 1);
-    tranger2_shutdown(ta);
     tranger2_shutdown(tb);
     tranger2_shutdown(tm);
+    drain(10);
+    result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      A directory left that a master writes in
+     *-------------------------------------------------*/
+    set_expected_results("id in use: a directory left with a busy master", NULL, NULL, NULL, 1);
+    char path_busy[PATH_MAX];
+    build_path(path_busy, sizeof(path_busy), path_database, TOPIC_NAME, "disks", FEED_BUSY, NULL);
+    if(write(fd_busy, "g", 1) != 1) {
+        printf("%sERROR%s --> the busy master does not start\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    int opened = 0;
+    for(int i = 0; i < BUSY_OPENS; i++) {
+        mkdir(path_busy, 02770);    // what a dead follower left
+        usleep(5000);               // the master fills it
+        rt_a = tranger2_open_rt_disk(
+            ta, TOPIC_NAME, "", NULL, record_callback_other, FEED_BUSY, "A", NULL
+        );
+        if(rt_a) {
+            opened++;
+            tranger2_close_rt_disk(ta, rt_a);
+        }
+        drain(10);
+    }
+    kill(busy_pid, SIGKILL);
+    waitpid(busy_pid, &status, 0);
+    result += check_int("the feed opens each time", opened, BUSY_OPENS);
+    char path_disks[PATH_MAX];
+    build_path(path_disks, sizeof(path_disks), path_database, TOPIC_NAME, "disks", NULL);
+    result += check_int("nothing renamed away stays", count_closing(path_disks), 0);
+    tranger2_shutdown(ta);
     drain(10);
     result += test_json(NULL);
 
@@ -428,7 +512,8 @@ int main(int argc, char *argv[])
      */
     int go[2];
     int answer[2];
-    if(pipe(go) < 0 || pipe(answer) < 0) {
+    int busy[2];
+    if(pipe(go) < 0 || pipe(answer) < 0 || pipe(busy) < 0) {
         printf("%s: FAIL pipe(): %s\n", APP, strerror(errno));
         return -1;
     }
@@ -443,8 +528,22 @@ int main(int argc, char *argv[])
         run_other_process(go[0], answer[1]);
         _exit(0);
     }
+    pid_t busy_pid = fork();
+    if(busy_pid < 0) {
+        printf("%s: FAIL fork(): %s\n", APP, strerror(errno));
+        return -1;
+    }
+    if(busy_pid == 0) {
+        close(busy[1]);
+        close(go[1]);
+        close(answer[0]);
+        close(answer[1]);
+        run_busy_master(busy[0]);
+        _exit(0);
+    }
     close(go[0]);
     close(answer[1]);
+    close(busy[0]);
 
     sys_malloc_fn_t malloc_func;
     sys_free_fn_t free_func;
@@ -465,10 +564,11 @@ int main(int argc, char *argv[])
 
     yev_loop_create(0, 2024, 10, NULL, &yev_loop);
 
-    int result = do_test(go[1], answer[0], other_pid);
+    int result = do_test(go[1], answer[0], other_pid, busy[1], busy_pid);
 
     close(go[1]);       // a process still waiting ends: its read answers 0
     close(answer[0]);
+    close(busy[1]);
 
     yev_loop_stop(yev_loop);
     yev_loop_destroy(yev_loop);

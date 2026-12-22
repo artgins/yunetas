@@ -920,6 +920,8 @@ PRIVATE void carry_renumbered(json_t *topic, const char *key, json_t *new_key_ca
 PRIVATE void sweep_deleted_keys_left(hgobj gobj, const char *topic_dir);
 PRIVATE unsigned long long process_start_time(pid_t pid);
 PRIVATE unsigned long long own_process_start_time(void);
+PRIVATE int build_closing_path(char *closing_path, size_t size, const char *topic_directory);
+PRIVATE void remove_closing_directory(hgobj gobj, const char *closing_path);
 PRIVATE BOOL parse_purge_signal(
     const char *name,
     char *ref,
@@ -4483,11 +4485,11 @@ PRIVATE void trim_fd_files(
                         last_content_fd = -1;   // a closed number can be another file's next
                         json_object_del(files, filename);
                     }
-                    if(json_object_size(files) == 0) {
-                        json_object_del(cache, key_);
-                    }
                     if(life && json_object_size(life) == 0) {
                         json_object_del(fd_life, key_);
+                    }
+                    if(json_object_size(files) == 0) {
+                        json_object_del(cache, key_);   // the last: key_ is of this dict
                     }
                 }
             }
@@ -9112,15 +9114,48 @@ PRIVATE unsigned long long own_process_start_time(void)
     return known_start;
 }
 
+/***************************************************************************
+ *  The path of a directory of feed renamed away, new at each call
+ ***************************************************************************/
+PRIVATE int build_closing_path(char *closing_path, size_t size, const char *topic_directory)
+{
+    static unsigned closing_seq = 0;
+    char closing_name[NAME_MAX];
+    snprintf(closing_name, sizeof(closing_name), ".closing.%d-%llu.%u",
+        (int)getpid(), own_process_start_time(), ++closing_seq
+    );
+    if(!build_path(closing_path, size, topic_directory, "disks", closing_name, NULL)) {
+        return -1;  // Error already logged
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Remove a directory of feed renamed away. A link the master was making
+ *  when the rename came may land in it: rmrdir() walks a directory filled
+ *  meanwhile once more, and logs only when that fails too (up to 7.25.21
+ *  the first failure was an ERROR even when the retry removed it)
+ ***************************************************************************/
+PRIVATE void remove_closing_directory(hgobj gobj, const char *closing_path)
+{
+    if(rmrdir(closing_path) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove the directory of a closed rt_disk feed: the master removes it at its next open",
+            "path",         "%s", closing_path,
+            NULL
+        );
+    }
+}
+
 PRIVATE void remove_rt_disk_directory(
     hgobj gobj,
     const char *topic_directory,
     const char *rt_id
 )
 {
-    static unsigned closing_seq = 0;
     char full_path[PATH_MAX];
-    char closing_name[NAME_MAX];
     char closing_path[PATH_MAX];
     /*
      *  A cut path is disks/ itself: up to 7.29.3 its rename() failed and
@@ -9129,10 +9164,7 @@ PRIVATE void remove_rt_disk_directory(
     if(!build_path(full_path, sizeof(full_path), topic_directory, "disks", rt_id, NULL)) {
         return;     // Error already logged
     }
-    snprintf(closing_name, sizeof(closing_name), ".closing.%d-%llu.%u",
-        (int)getpid(), own_process_start_time(), ++closing_seq
-    );
-    if(!build_path(closing_path, sizeof(closing_path), topic_directory, "disks", closing_name, NULL)) {
+    if(build_closing_path(closing_path, sizeof(closing_path), topic_directory) < 0) {
         return;     // Error already logged
     }
 
@@ -9166,21 +9198,7 @@ PRIVATE void remove_rt_disk_directory(
         return;
     }
 
-    /*
-     *  A link the master was making when the rename came may land in it:
-     *  rmrdir() walks a directory filled meanwhile once more, and logs only
-     *  when that fails too (up to 7.25.21 the first failure was an ERROR
-     *  even when the retry removed it)
-     */
-    if(rmrdir(closing_path) < 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot remove the directory of a closed rt_disk feed: the master removes it at its next open",
-            "path",         "%s", closing_path,
-            NULL
-        );
-    }
+    remove_closing_directory(gobj, closing_path);
 }
 
 PUBLIC int tranger2_close_rt_disk(
@@ -10182,6 +10200,17 @@ PRIVATE void feed_path_too_long(
 }
 
 /***************************************************************************
+ *  The directory open in fd is the one that the path names now
+ ***************************************************************************/
+PRIVATE BOOL fd_is_of_path(int fd, const char *path)
+{
+    struct stat st_fd;
+    struct stat st_path;
+    return fstat(fd, &st_fd) == 0 && lstat(path, &st_path) == 0 &&
+        st_fd.st_dev == st_path.st_dev && st_fd.st_ino == st_path.st_ino;
+}
+
+/***************************************************************************
  *  CLIENT: take `disks/<id>/`, the directory of a feed that is opening, and
  *  answer the descriptor that holds its lock (to close with the feed), or
  *  -1, logged: the feed is not opened.
@@ -10204,8 +10233,12 @@ PRIVATE void feed_path_too_long(
  *        another tranger of this one. Refused with a WARNING, nothing is
  *        touched;
  *      - not locked: its owner is gone (or is a process older than this
- *        lock, which holds none: taken as before). Deleted, made again and
- *        locked.
+ *        lock, which holds none: taken as before). Renamed away, as the
+ *        close of a feed does (remove_rt_disk_directory()), made again,
+ *        locked, and the renamed one is removed. The master does not know
+ *        that the owner is gone, and makes the directory of a key in it at
+ *        each append: up to 7.34.57 it was removed where it was, the
+ *        removal failed with ENOTEMPTY and the feed was not opened.
  *  The lock is on the directory itself: no file is added to what the
  *  master and the feed read there. Two followers that open the same id at
  *  once: one gets the lock of the directory that stays under the name, the
@@ -10238,7 +10271,8 @@ PRIVATE int claim_rt_disk_directory(
 
     for(int attempt = 0; attempt < 4 && !failed && !in_use; attempt++) {
         /*
-         *  What is there by that name: deleted only under its lock
+         *  What is there by that name: renamed away only under its lock,
+         *  and removed. Its failure to be removed is no failure of the feed
          */
         int fd = open(full_path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         if(fd >= 0) {
@@ -10252,12 +10286,22 @@ PRIVATE int claim_rt_disk_directory(
                 }
                 continue;
             }
-            if(rmrdir(full_path) < 0) {
+            if(!fd_is_of_path(fd, full_path)) {
+                close(fd);
+                continue;   // another follower renamed it meanwhile: the one under the name can be its feed
+            }
+            char closing_path[PATH_MAX];
+            if(build_closing_path(closing_path, sizeof(closing_path), directory) < 0) {
+                close(fd);
+                return -1;  // Error already logged
+            }
+            if(rename(full_path, closing_path) < 0) {
                 err = errno;
                 close(fd);
-                failed = "rmrdir() FAILED";     // logged by rmrdir too
+                failed = "rename() FAILED";
                 continue;
             }
+            remove_closing_directory(gobj, closing_path);
             close(fd);
         } else if(errno != ENOENT) {
             err = errno;
@@ -10292,10 +10336,7 @@ PRIVATE int claim_rt_disk_directory(
             }
             continue;
         }
-        struct stat st_fd;
-        struct stat st_path;
-        if(fstat(fd, &st_fd) == 0 && lstat(full_path, &st_path) == 0 &&
-                st_fd.st_dev == st_path.st_dev && st_fd.st_ino == st_path.st_ino) {
+        if(fd_is_of_path(fd, full_path)) {
             return fd;
         }
         close(fd);  // locked, and not the one under the name any more: again
