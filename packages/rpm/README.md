@@ -105,7 +105,7 @@ and the install and remove logic are different:
 | PAM limits         | `common-session*`                     | `system-auth` / `password-auth` (default-on) |
 | Log rotation       | `Depends: logrotate`                  | `Requires: logrotate` (base repo, no EPEL)   |
 | Intrusion banning  | `Recommends: fail2ban`, banaction nftables/iptables | `Recommends: fail2ban` (EPEL), banaction firewalld |
-| Open a package of a release (a deploy center) | `Recommends: rpm2cpio, cpio` (`dpkg-deb` is in `dpkg`) | `Recommends: cpio` (`rpm2cpio` is in `rpm`); `dpkg-deb` (EPEL `dpkg`) is not recommended |
+| Open a package of a release (a deploy center) | `Recommends: rpm2cpio, cpio` (`dpkg-deb` is in `dpkg`) | `Recommends: cpio` (`rpm2cpio` is in `rpm`). `dpkg-deb` (EPEL `dpkg`) is not recommended |
 
 The `/etc/logrotate.d/yuneta` drop-in is the same in both packages: the same
 paths, the same periods and the same `postrotate`. The *Log Rotation* section
@@ -144,8 +144,10 @@ reason `%post` labels `bin_t` each file of `/yuneta` that systemd starts:
 `/yuneta/agent/yuneta_agent22`, and `/yuneta/bin/restart-yuneta` (the certbot
 hook runs it in a transient unit). It uses `semanage fcontext` +
 `restorecon`, with a `chcon` fallback, and `%postun` takes the rules out.
-If a node starts without a web server, read
-`ls -Z /yuneta/bin/yuneta-webserver` first.
+Since 7.34.48 the unit of the web server starts
+`/usr/libexec/yuneta/yuneta-webserver`, which the policy labels `bin_t`. If a
+node starts without a web server, read
+`ls -Z /usr/libexec/yuneta/yuneta-webserver` first.
 
 ### The node's web server choice
 
@@ -225,9 +227,13 @@ by a shorter road.
 
 1. Creates the `yuneta` login user (locked password) if it does not exist.
    Makes sure that `/home/yuneta` exists.
-2. Adds `yuneta` to a broad set of access groups (`wheel`, `dialout`, `tty`,
-   `kvm`, `libvirt`, `docker`, …). It skips the groups that do not exist. To
-   change the set, use `YUNETA_GROUPS`. To create the missing groups, use
+2. If step 1 made the user, adds `yuneta` to a broad set of access groups
+   (`wheel`, `dialout`, `tty`, `kvm`, `libvirt`, `docker`, …). It skips the
+   groups that do not exist. To change the set, or to add groups to a user
+   that exists, use `YUNETA_GROUPS`, for example
+   `sudo YUNETA_GROUPS=dialout,docker dnf install ./yuneta-agent-*.rpm`. An
+   upgrade without it adds no group (up to 7.34.57 each upgrade added the
+   set again). To create the missing groups, use
    `YUNETA_CREATE_MISSING_GROUPS=1`. Then it takes `yuneta` out of the group
    `root`, unless `YUNETA_GROUPS` names `root`. The packages up to 7.34.20
    put `yuneta` there by a bug, in place of the groups of the set.

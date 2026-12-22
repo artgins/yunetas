@@ -67,7 +67,7 @@ sha256. This is what a release build takes, and how each input is named:
 
 The build stops when an external library or a Python module of the mbedtls
 step is not its pin. `scripts/release_pins.sh` checks those pins against
-upstream and writes them after a bump; `kernel/c/linux-ext-libs/HACKS.md`
+upstream and writes them after a bump. `kernel/c/linux-ext-libs/HACKS.md`
 has the steps. Run it with no argument before a tag: it exits 1 when the tag
 of a library is not the pinned commit any more. Do not release then: find
 out why upstream moved the tag.
@@ -193,6 +193,13 @@ store:
 packages/tests/test-install-package.sh
 ```
 
+The user `yuneta` and its groups, in the `postinst` and in the `%post`, have
+their own test, with stubs for the commands that change users:
+
+```bash
+packages/tests/test-package-groups.sh
+```
+
 ## The certificates of Let's Encrypt
 
 `templates/copy-certs.sh` is installed as `/yuneta/store/certs/copy-certs.sh`,
@@ -211,13 +218,6 @@ a stub of `setpriv` that writes down the user it runs a command as:
 packages/tests/test-copy-certs.sh
 ```
 
-## The certificate of the agent
-
-`templates/yuneta-agent-cert` makes the own pair of the agent
-(`/yuneta/agent/certs/yuneta_agent.{crt,key}`) on the node. It makes a pair in
-these cases:
-
-- There is no pair.
 `templates/node-certs` is the root half of the certificate commands of the
 agent. `tests/test-node-certs.sh` tests it in the same way, with a stub of
 certbot: what an issue adds to `certs.list`, and what a delete takes out:
@@ -239,6 +239,13 @@ root, on two free ports of the loopback address:
 packages/tests/test-yuneta-webserver.sh
 ```
 
+## The certificate of the agent
+
+`templates/yuneta-agent-cert` makes the own pair of the agent
+(`/yuneta/agent/certs/yuneta_agent.{crt,key}`) on the node. It makes a pair in
+these cases:
+
+- There is no pair.
 - The pair is the pair published with Yuneta up to 7.30.5.
 - The script made the pair for another node uuid, for example on a cloned
   disk. `yuneta_agent.uuid` holds the uuid that each pair was made for. The

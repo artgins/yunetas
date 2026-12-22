@@ -2189,7 +2189,9 @@ info() { echo "[post] $*"; }
 warn() { echo "[post] WARNING: $*" >&2; }
 
 # Create 'yuneta' login user if missing
+YUNETA_CREATED=0
 if ! id -u yuneta >/dev/null 2>&1; then
+    YUNETA_CREATED=1
     info "Creating login user 'yuneta'…"
     useradd -m -d /home/yuneta -s /bin/bash -c "Yuneta User" yuneta || true
     passwd -l yuneta >/dev/null 2>&1 || true
@@ -2202,14 +2204,24 @@ fi
 
 install -d -o yuneta -g yuneta -m 0755 /home/yuneta || true
 
-# Add 'yuneta' to a broad set of system-access groups (missing ones skipped).
+# Add 'yuneta' to a broad set of system-access groups (missing ones skipped),
+# when this script created the user, or when YUNETA_GROUPS gives a list. The
+# groups of a user that was here before are the site's: up to 7.34.57 every
+# upgrade put yuneta again in the groups that an administrator had taken it
+# out of, and in docker (root by another name) when it came after the package.
 # RHEL uses 'wheel' for sudo (not 'sudo'); the rest mirror the Debian list.
 # Never name the list GROUPS: on RHEL /bin/sh is bash, where GROUPS cannot be
 # assigned and expands to the gid of the caller. Up to 7.34.20 the loop below
 # read it and ran `usermod -aG 0 yuneta`: yuneta in the group root, in none of
 # these groups, and YUNETA_GROUPS ignored.
 DEFAULT_GROUPS="adm,wheel,tty,dialout,cdrom,audio,video,plugdev,netdev,render,input,gpio,i2c,spi,uucp,wireshark,bluetooth,scanner,lp,kvm,libvirt,docker"
-GROUP_LIST="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
+GROUP_LIST="${YUNETA_GROUPS:-}"
+if [ -z "$GROUP_LIST" ] && [ "$YUNETA_CREATED" = "1" ]; then
+    GROUP_LIST="$DEFAULT_GROUPS"
+fi
+if [ -z "$GROUP_LIST" ]; then
+    info "The groups of 'yuneta' stay as they are (to add groups: YUNETA_GROUPS=<g1>,<g2>)."
+fi
 CREATE_MISSING="${YUNETA_CREATE_MISSING_GROUPS:-0}"
 
 OLDIFS="$IFS"
@@ -2459,7 +2471,9 @@ fi
 # nothing at all until the label was fixed. Measured on a Rocky 9 test node
 # with 7.10.0-2, which had been up for two and a half hours with no web.
 #
-# Only the files systemd execs need it: the web server's wrapper, the two
+# Only the files systemd execs need it: the web server's wrapper (up to
+# 7.34.47; since then the unit runs /usr/libexec/yuneta/yuneta-webserver,
+# bin_t by the policy, and the rule stays for the wrapper), the two
 # agents since they run in units of their own (7.25.22), and restart-yuneta,
 # which the certbot hook runs in a transient unit (systemd-run, after
 # 7.31.29: without bin_t it died with the same 203/EXEC). What they exec in
@@ -2586,7 +2600,7 @@ elif command -v systemctl >/dev/null 2>&1; then
     systemctl enable yuneta-webserver.service >/dev/null 2>&1 || true
     systemctl restart yuneta-webserver.service >/dev/null 2>&1 || true
     if ! systemctl is-active --quiet yuneta-webserver.service; then
-        warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /yuneta/bin/yuneta-webserver (203/EXEC means SELinux refused the label, see above)"
+        warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /usr/libexec/yuneta/yuneta-webserver (203/EXEC means SELinux refused the label, see above)"
     fi
 fi
 
@@ -2838,7 +2852,7 @@ if [ "${_conf_written}" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
         if systemctl is-active --quiet yuneta-webserver.service; then
             info "yuneta-webserver.service started"
         else
-            warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /yuneta/bin/yuneta-webserver (203/EXEC means SELinux refused the label)"
+            warn "yuneta-webserver.service did NOT start - the node is not serving web. Diagnose: systemctl status yuneta-webserver.service ; journalctl -xeu yuneta-webserver.service ; ls -Z /usr/libexec/yuneta/yuneta-webserver (203/EXEC means SELinux refused the label)"
         fi
     fi
 fi

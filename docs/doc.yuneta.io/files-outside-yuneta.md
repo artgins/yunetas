@@ -86,7 +86,10 @@ manager does not remove them.
 | What | `.deb` | `.rpm` |
 |---|---|---|
 | The user and the group `yuneta`, with `/home/yuneta`. | yes | yes |
-| The user `yuneta` in a list of groups. The list contains `sudo` (`.deb`) or `wheel` (`.rpm`). | yes | yes |
+| The user `yuneta` in a list of groups, only when the script makes the user or when `YUNETA_GROUPS` gives the list (see below). The default list contains `sudo` (`.deb`) or `wheel` (`.rpm`). | yes | yes |
+| The user `yuneta` out of the group `root` (`gpasswd -d yuneta root`), unless `YUNETA_GROUPS` names `root` (see below). | no | yes |
+| The group `nogroup`, if it does not exist. The bundled nginx uses it by default. | no | yes |
+| The ports `1993/tcp`, `80/tcp` and `443/tcp` opened in the default zone of firewalld, if firewalld is installed. Nothing closes them at the uninstall. | no | yes |
 | `/home/yuneta/.ssh/authorized_keys`, from `/etc/yuneta/authorized_keys`. | if present | if present |
 | `/etc/yuneta/webserver` and `/etc/yuneta/webserver.pkgsave` removed. The packages up to 7.34.0 wrote them to name the web server, `nginx` or `openresty`. The install stops when the file says `openresty`. | yes | yes |
 | `session required pam_limits.so` added to `/etc/pam.d/common-session` and `common-session-noninteractive`. | yes | no |
@@ -107,7 +110,10 @@ with `203/EXEC`). So the `%post` of the `.rpm` adds a local rule `bin_t`
 (`semanage fcontext`) for each file of `/yuneta` that systemd starts, and
 applies it (`restorecon`):
 
-- `/yuneta/bin/yuneta-webserver`, started by `yuneta-webserver.service`.
+- `/yuneta/bin/yuneta-webserver`, started by `yuneta-webserver.service` up
+  to 7.34.47. Since 7.34.48 the unit starts
+  `/usr/libexec/yuneta/yuneta-webserver`, which the policy of SELinux labels
+  `bin_t`. The rule stays for the file.
 - `/yuneta/agent/yuneta_agent` and `/yuneta/agent/yuneta_agent22`, started
   by their units.
 - `/yuneta/bin/restart-yuneta`, started by the certbot hook in a transient
@@ -126,18 +132,34 @@ matchpathcon -n /yuneta/bin/yuneta-webserver /yuneta/agent/yuneta_agent \
     /yuneta/agent/yuneta_agent22 /yuneta/bin/restart-yuneta
 ls -Z /yuneta/bin/yuneta-webserver /yuneta/agent/yuneta_agent \
     /yuneta/agent/yuneta_agent22 /yuneta/bin/restart-yuneta
+ls -Z /usr/libexec/yuneta/
 ```
 
 The `.deb` `preinst` moves a `/etc/logrotate.d/yuneta` that dpkg does not
-own to `/etc/logrotate.d/yuneta.dpkg-bak`. An operator
-can give a different list of groups with the variable `YUNETA_GROUPS`
-at install time.
+own to `/etc/logrotate.d/yuneta.dpkg-bak`.
+
+The groups of `yuneta` belong to the site. The install scripts add the
+default list only when they make the user, at the first install. After that,
+an upgrade adds no group. Up to 7.34.57 each upgrade added the default list
+again, so a group that the administrator removed came back. A group that
+came after the package, for example `docker`, got `yuneta` as a member too.
+A member of `docker` can become root.
+
+To add groups at an install or at an upgrade, give the list:
+
+```bash
+sudo YUNETA_GROUPS=dialout,docker apt install ./yuneta-agent-<version>.deb
+sudo YUNETA_GROUPS=dialout,docker dnf install ./yuneta-agent-<version>.rpm
+id yuneta    # the groups of yuneta
+```
 
 The `.rpm` packages up to 7.34.20 did not use the list. A bug put `yuneta`
 in the group `root` in place of the groups of the list. The `%post` of the
-packages after 7.34.20 adds the groups of the list, and takes `yuneta` out
-of `root` unless `YUNETA_GROUPS` names `root`. To see the groups of
-`yuneta` on a node, run `id yuneta`.
+packages after 7.34.20 takes `yuneta` out of `root` unless `YUNETA_GROUPS`
+names `root`. A node that upgrades from one of those packages gets no group
+of the default list. To add the groups that its yunos need, use
+`YUNETA_GROUPS`. The `sudo` of `yuneta` does not change, because it comes
+from `/etc/sudoers.d/90-yuneta`.
 
 Two helpers in `/yuneta/bin` change the system, but only when an operator
 runs them as root:

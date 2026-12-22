@@ -2261,7 +2261,8 @@ cat > "${WORKDIR}/DEBIAN/postinst" <<'EOF'
 #######################################################################
 # postinst
 # - Ensure 'yuneta' login user with home /home/yuneta (bash shell)
-# - Add 'yuneta' to wide set of system-access groups (dialout, tty, netdev, etc.)
+# - Add 'yuneta' to a wide set of system-access groups (dialout, tty, netdev,
+#   etc.) when this script creates the user, or to the ones of YUNETA_GROUPS
 # - Create agent configs if missing (do not overwrite)
 # - Install authorized_keys
 # - Ensure locales (en_US.UTF-8, es_ES.UTF-8)
@@ -2276,26 +2277,38 @@ info() { echo "[postinst] $*"; }
 warn() { echo "[postinst] WARNING: $*" >&2; }
 
 # Create 'yuneta' login user if missing
+YUNETA_CREATED=0
 if ! id -u yuneta >/dev/null 2>&1; then
+    YUNETA_CREATED=1
     info "Creating login user 'yuneta' (non-system)…"
     adduser --home /home/yuneta --shell /bin/bash --gecos "Yuneta User" --disabled-password yuneta || true
 else
     UID_NOW="$(id -u yuneta || echo 0)"
     if [ "$UID_NOW" -lt 1000 ]; then
-        warn "'yuneta' exists with system UID ($UID_NOW < 1000). Keeping UID but granting full groups + sudo."
+        warn "'yuneta' exists with system UID ($UID_NOW < 1000). Keeping UID."
     fi
 fi
 
 # Ensure home exists and owned by user
 install -d -o yuneta -g yuneta -m 0755 /home/yuneta || true
 
-# Add 'yuneta' to a broad, practical set of system-access groups
+# Add 'yuneta' to a broad, practical set of system-access groups, when this
+# script created the user, or when YUNETA_GROUPS gives a list. The groups of a
+# user that was here before are the site's: up to 7.34.57 every upgrade put
+# yuneta again in the groups that an administrator had taken it out of, and
+# in docker or lxd (root by another name) when they came after the package.
 DEFAULT_GROUPS="adm,sudo,tty,dialout,cdrom,audio,video,plugdev,netdev,render,input,gpio,i2c,spi,uucp,wireshark,bluetooth,scanner,lp,lpadmin,sambashare,docker,libvirt,kvm,lxd"
 # Never name the list GROUPS: in bash that variable cannot be assigned and
 # expands to the gid of the caller (the .rpm, whose /bin/sh is bash, put
 # yuneta in the group root that way up to 7.34.20). Debian's /bin/sh is dash,
 # but a postinst must not depend on which shell /bin/sh is.
-GROUP_LIST="${YUNETA_GROUPS:-$DEFAULT_GROUPS}"
+GROUP_LIST="${YUNETA_GROUPS:-}"
+if [ -z "$GROUP_LIST" ] && [ "$YUNETA_CREATED" = "1" ]; then
+    GROUP_LIST="$DEFAULT_GROUPS"
+fi
+if [ -z "$GROUP_LIST" ]; then
+    info "The groups of 'yuneta' stay as they are (to add groups: YUNETA_GROUPS=<g1>,<g2>)."
+fi
 CREATE_MISSING="${YUNETA_CREATE_MISSING_GROUPS:-0}"
 
 # SAFE iteration: do NOT use `set --` (it would clobber $1)

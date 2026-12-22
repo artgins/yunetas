@@ -122,9 +122,10 @@ The `postinst` script runs automatically after file extraction. It does these ac
   - Shell: `/bin/bash`
   - UID >= 1000 (non-system user, regular login)
   - Disabled password (SSH key or sudo access)
-- Adds `yuneta` to these system groups: `adm`, `sudo`, `tty`, `dialout`, `cdrom`, `audio`, `video`, `plugdev`, `netdev`, `render`, `input`, `gpio`, `i2c`, `spi`, `uucp`, `wireshark`, `bluetooth`, `scanner`, `lp`, `lpadmin`, `sambashare`, `docker`, `libvirt`, `kvm`, `lxd`
+- If this script made the user, adds `yuneta` to these system groups: `adm`, `sudo`, `tty`, `dialout`, `cdrom`, `audio`, `video`, `plugdev`, `netdev`, `render`, `input`, `gpio`, `i2c`, `spi`, `uucp`, `wireshark`, `bluetooth`, `scanner`, `lp`, `lpadmin`, `sambashare`, `docker`, `libvirt`, `kvm`, `lxd`
   - Missing groups are skipped silently (override with `YUNETA_CREATE_MISSING_GROUPS=1`)
-  - To change the group list, set the `YUNETA_GROUPS` env var
+  - To change the group list, set the `YUNETA_GROUPS` env var. With it, the script adds these groups to a user that exists too: `sudo YUNETA_GROUPS=dialout,docker apt install ./yuneta-agent-*.deb`
+  - An upgrade without `YUNETA_GROUPS` adds no group. Up to 7.34.57 each upgrade added the default list again
 
 #### 2.2. Agent Configuration
 - Creates `/yuneta/agent/yuneta_agent.json` from the bundled `.sample` file (only if the file does not exist yet)
@@ -626,7 +627,7 @@ address of the user, and `yuneta-nginx-probe` bans that address for a day
 (longer with `install-probe-ban-escalation.sh`), with everybody behind it. The
 `Referer` and the `User-Agent` are the sender's to choose, and an exemption
 that a browser can earn, a scanner can earn too. Thus the filter stays as it
-is, and the remedy is `ignoreip`. Put the addresses the users come from (the
+is, and the remedy is `ignoreip`. Put the addresses of the users (the
 office, the VPN) in the same `zz-` file. The `ignoreip` of a jail replaces the
 one of `[DEFAULT]`, so repeat the loopback:
 
@@ -638,7 +639,7 @@ ignoreip = 127.0.0.1/8 ::1 198.51.100.0/24 2001:db8:10::/48
 
 `fail2ban-client get yuneta-nginx-probe ignoreip` shows the list in use, and
 `fail2ban-client set yuneta-nginx-probe unbanip 203.0.113.7` releases a client
-banned this way. On a node whose users come from any address, the risk stays
+banned this way. On a node whose users can have any address, the risk stays
 while the jail is on.
 
 Two failures are worth knowing, because neither says what is wrong:
