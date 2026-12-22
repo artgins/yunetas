@@ -7,7 +7,8 @@
 #      the machine (kind node: cpus, cpu_percent from the second one,
 #      memory, disks, the filesystem of the store) and one of the process
 #      of the yuno (kind proc: its pid, its CPU, its bytes) every period. A
-#      watch without node=1 gets neither.
+#      watch without node=1 gets neither. Another watch that joins between
+#      two periods gets the last readings, and moves no rate of the others.
 #   2. crash-yuno: refused with no id, a signal that is not SEGV/KILL/ABRT
 #      and a yuno that is not there; with SEGV the yuno's process ends and
 #      its watcher launches it again (a new pid).
@@ -204,6 +205,25 @@ async def node_readings(ws, yid, pid):
     check("the readings of the yuno still come", any(x.get("kind") == "state" for x in rw))
     check("a watch without node=1 gets no node or proc reading",
         rp and not any(x.get("kind") in ("node", "proc") for x in rp))
+
+    #   A watch that joins (or is renewed) gets the last figures at once:
+    #   the agent takes no sample for it, so the next rate of `w` is still
+    #   measured over its whole period (up to 7.34.57: from that sample)
+    same = 0
+    for i in range(3):
+        got = await answers(w, 3, lambda g: readings_of(g[-1:]) and readings_of(g[-1:])[0].get("kind") == "proc")
+        last = {x.get("kind"): x.get("data") for x in readings_of(got)}
+        await asyncio.sleep(0.6)
+        await p.send(command("watch-yuno-stats",
+            {"ids": yid, "period": 1000, "node": True, "__relays__": ["EV_YUNO_STATS"]}))
+        got = await answers(p, 3, lambda g: readings_of(g[-1:]) and readings_of(g[-1:])[0].get("kind") == "proc")
+        joined = {x.get("kind"): x.get("data") for x in readings_of(got)}
+        if last.get("proc") and all(joined.get(k) == last.get(k) for k in ("node", "proc")):
+            same += 1
+        else:
+            print("      last   %s\n      joined %s" % (last, joined))
+        await ask(p, "watch-yuno-stats", {"stop": 1})
+    check("a watch that joins gets the last readings of the period (%d of 3)" % same, same == 3)
 
     for x in (w, p):
         await ask(x, "watch-yuno-stats", {"stop": 1})

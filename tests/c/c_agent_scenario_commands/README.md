@@ -17,7 +17,9 @@ commands that a scenario of a load test uses.
    the memory, the disks, the filesystem of `/yuneta/store`) and one of the
    kind `proc` of the yuno (its pid, `cpu_percent` from the second one,
    `rss_kb`, `write_bytes`). The readings of the yuno still come. A watch
-   without `node=1` gets no `node` and no `proc` reading.
+   without `node=1` gets no `node` and no `proc` reading. A watch that joins
+   0.6 s after a period gets the last readings of that period, three times of
+   three (7.34.57 took a new sample for it, and moved the rates of the others).
 2. `crash-yuno` is refused with no `id` (`no-id`), with `signal=TERM`
    (`bad-signal`) and for a yuno that is not there (`not-found`). With
    `signal=SEGV` the process of the yuno ends, the answer says that its

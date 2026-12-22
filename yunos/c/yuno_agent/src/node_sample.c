@@ -84,6 +84,38 @@ PRIVATE json_t *rate_per_s(json_t *jn_prev, const char *key, uint64_t now_v, uin
 }
 
 /***************************************************************************
+ *  The figures of the last sample of `jn_last` ({"t", "data"}): yours, a
+ *  copy. NULL when there is none or it is older than `max_age_ms`.
+ ***************************************************************************/
+PRIVATE json_t *last_data(json_t *jn_last, uint64_t now_ms, uint64_t max_age_ms)
+{
+    json_t *jn_data = json_object_get(jn_last, "data");
+    uint64_t t = (uint64_t)json_integer_value(json_object_get(jn_last, "t"));
+    if(!jn_data || now_ms < t || now_ms - t >= max_age_ms) {
+        return NULL;
+    }
+    return json_deep_copy(jn_data);
+}
+
+/***************************************************************************
+ *  See node_sample.h
+ ***************************************************************************/
+PUBLIC json_t *node_sample_last(json_t *jn_state, uint64_t now_ms, uint64_t max_age_ms)
+{
+    return last_data(json_object_get(jn_state, "node"), now_ms, max_age_ms);
+}
+
+/***************************************************************************
+ *  See node_sample.h
+ ***************************************************************************/
+PUBLIC json_t *proc_sample_last(json_t *jn_state, pid_t pid, uint64_t now_ms, uint64_t max_age_ms)
+{
+    char spid[32];
+    snprintf(spid, sizeof(spid), "%d", (int)pid);
+    return last_data(json_object_get(json_object_get(jn_state, "procs"), spid), now_ms, max_age_ms);
+}
+
+/***************************************************************************
  *  /proc/stat: the busy and the total jiffies of the machine, and its
  *  threads. iowait counts as idle: the kernel counts the waits of io_uring
  *  as iowait, most of the time of an idle Yuneta node.
@@ -274,7 +306,11 @@ PUBLIC json_t *node_sample_read(
     uint64_t now_ms
 )
 {
-    json_t *jn_data = json_object();
+    json_t *jn_data = node_sample_last(jn_state, now_ms, NODE_SAMPLE_MIN_MS);
+    if(jn_data) {
+        return jn_data;     // too soon for another one
+    }
+    jn_data = json_object();
     char path[PATH_MAX];
 
     /*
@@ -361,6 +397,10 @@ PUBLIC json_t *node_sample_read(
         say_unreadable(gobj, jn_state, "store", store_path);
     }
 
+    json_object_set_new(jn_state, "node", json_pack("{s:I, s:O}",
+        "t", (json_int_t)now_ms,
+        "data", jn_data
+    ));
     return jn_data;
 }
 
@@ -507,6 +547,11 @@ PUBLIC json_t *proc_sample_read(
     if(jn_prev && (uint64_t)json_integer_value(json_object_get(jn_prev, "start")) != start) {
         jn_prev = NULL;     // the pid of another process now
     }
+    json_t *jn_last = last_data(jn_prev, now_ms, NODE_SAMPLE_MIN_MS);
+    if(jn_last) {
+        json_object_set_new(jn_prev, "seen", json_true());
+        return jn_last;     // too soon for another one
+    }
 
     long clk_tck = sysconf(_SC_CLK_TCK);
     long page_kb = sysconf(_SC_PAGESIZE) / 1024;
@@ -523,21 +568,36 @@ PUBLIC json_t *proc_sample_read(
         "rss_kb", (json_int_t)(rss_pages * (uint64_t)(page_kb > 0? page_kb : 4))
     );
 
-    uint64_t pss_kb = 0;
-    if(build_path(path, sizeof(path), proc_dir, spid, "smaps_rollup", NULL) &&
-            read_pid_pss(path, &pss_kb) == 0) {
-        readable_again(jn_state, "smaps_rollup");
-        json_object_set_new(jn_data, "pss_kb", json_integer((json_int_t)pss_kb));
+    /*
+     *  The PSS of a large process is not read in every sample: node_sample.h
+     */
+    json_t *jn_pss = json_object_get(jn_prev, "pss_kb");
+    json_int_t pss_t = json_integer_value(json_object_get(jn_prev, "pss_t"));
+    if(json_is_integer(jn_pss) &&
+            json_integer_value(json_object_get(jn_data, "rss_kb")) > PSS_LARGE_RSS_KB &&
+            now_ms - (uint64_t)pss_t < PSS_LARGE_PERIOD_MS) {
+        json_object_set(jn_data, "pss_kb", jn_pss);
     } else {
-        say_unreadable(gobj, jn_state, "smaps_rollup", path);
-        json_object_set_new(jn_data, "pss_kb", json_null());
+        uint64_t pss_kb = 0;
+        pss_t = (json_int_t)now_ms;
+        if(build_path(path, sizeof(path), proc_dir, spid, "smaps_rollup", NULL) &&
+                read_pid_pss(path, &pss_kb) == 0) {
+            readable_again(jn_state, "smaps_rollup");
+            json_object_set_new(jn_data, "pss_kb", json_integer((json_int_t)pss_kb));
+        } else {
+            say_unreadable(gobj, jn_state, "smaps_rollup", path);
+            json_object_set_new(jn_data, "pss_kb", json_null());
+        }
     }
 
-    json_t *jn_next = json_pack("{s:I, s:I, s:I, s:b}",
+    json_t *jn_next = json_pack("{s:I, s:I, s:I, s:b, s:O, s:I, s:O}",
         "start", (json_int_t)start,
         "ticks", (json_int_t)ticks,
         "t", (json_int_t)now_ms,
-        "seen", 1
+        "seen", 1,
+        "pss_kb", json_object_get(jn_data, "pss_kb"),
+        "pss_t", pss_t,
+        "data", jn_data
     );
     uint64_t read_bytes = 0, write_bytes = 0;
     if(build_path(path, sizeof(path), proc_dir, spid, "io", NULL) &&

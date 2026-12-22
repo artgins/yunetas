@@ -277,6 +277,109 @@ PRIVATE void test_samples(void)
 }
 
 /***************************************************************************
+ *  The last figures, with no sample; and a sample too soon after the last
+ *  one, that gives them too and moves no state
+ ***************************************************************************/
+PRIVATE void test_last_figures(void)
+{
+    char proc[PATH_MAX], sys[PATH_MAX];
+    build_path(proc, sizeof(proc), root, "proc", NULL);
+    build_path(sys, sizeof(sys), root, "sys", NULL);
+    json_t *jn_state = json_object();
+    long clk_tck = sysconf(_SC_CLK_TCK);
+
+    check(node_sample_last(jn_state, 1000, 4000) == NULL &&
+        proc_sample_last(jn_state, 4242, 1000, 4000) == NULL, "last: none yet");
+
+    write_sample(0);
+    json_t *jn_node = node_sample_read(0, proc, sys, root, jn_state, 1000);
+    json_t *jn_proc = proc_sample_read(0, proc, 4242, jn_state, 1000);
+    JSON_DECREF(jn_node)
+    JSON_DECREF(jn_proc)
+    write_sample(1);
+    jn_node = node_sample_read(0, proc, sys, root, jn_state, 3000);
+    jn_proc = proc_sample_read(0, proc, 4242, jn_state, 3000);
+
+    write_sample(2);    // the counters go on
+    json_t *jn_last = node_sample_last(jn_state, 4900, 4000);
+    check(jn_last && jn_last != jn_node && json_equal(jn_last, jn_node), "last: the figures of the node, a copy");
+    JSON_DECREF(jn_last)
+    jn_last = proc_sample_last(jn_state, 4242, 4900, 4000);
+    check(jn_last && jn_last != jn_proc && json_equal(jn_last, jn_proc), "last: the figures of the process, a copy");
+    JSON_DECREF(jn_last)
+    check(node_sample_last(jn_state, 7000, 4000) == NULL &&
+        proc_sample_last(jn_state, 4242, 7000, 4000) == NULL, "last: too old, none");
+    check(proc_sample_last(jn_state, 4343, 3000, 4000) == NULL, "last: a process never sampled, none");
+
+    /*
+     *  10 ms after the last sample: its figures, not a rate over 10 ms
+     */
+    jn_last = node_sample_read(0, proc, sys, root, jn_state, 3010);
+    check(json_equal(jn_last, jn_node), "a sample 10 ms after the last one: the last figures of the node");
+    JSON_DECREF(jn_last)
+    jn_last = proc_sample_read(0, proc, 4242, jn_state, 3010);
+    check(json_equal(jn_last, jn_proc), "a sample 10 ms after the last one: the last figures of the process");
+    JSON_DECREF(jn_last)
+    JSON_DECREF(jn_node)
+    JSON_DECREF(jn_proc)
+
+    /*
+     *  And the next one is measured from the sample of 3000
+     */
+    jn_node = node_sample_read(0, proc, sys, root, jn_state, 5000);
+    json_t *jn_sda = json_object_get(json_object_get(jn_node, "disks"), "sda");
+    check(real_is(json_object_get(jn_sda, "busy_percent"), 90.0) &&
+        real_is(json_object_get(jn_node, "cpu_percent"), 30.0), "the next sample: rates over its whole period (node)");
+    JSON_DECREF(jn_node)
+    jn_proc = proc_sample_read(0, proc, 4242, jn_state, 5000);
+    check(real_is(json_object_get(jn_proc, "cpu_percent"), 200.0 * 100.0 / (double)clk_tck / 2.0) &&
+        real_is(json_object_get(jn_proc, "read_kbs"), 512.0), "the next sample: rates over its whole period (process)");
+    JSON_DECREF(jn_proc)
+
+    JSON_DECREF(jn_state)
+}
+
+/***************************************************************************
+ *  The PSS of a large process is read once in PSS_LARGE_PERIOD_MS, the one
+ *  of the others in every sample
+ ***************************************************************************/
+PRIVATE json_int_t pss_of_sample(json_t *jn_state, const char *proc, int rss_pages, int pss, uint64_t now_ms)
+{
+    char bf[256];
+    snprintf(bf, sizeof(bf),
+        "4242 (x) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 1 0 0 20 0 3 0 12345 1000000 %d 0\n", rss_pages);
+    write_file("proc/4242/stat", bf);
+    snprintf(bf, sizeof(bf), "Rss:   2000 kB\nPss:   %d kB\n", pss);
+    write_file("proc/4242/smaps_rollup", bf);
+    json_t *jn_proc = proc_sample_read(0, proc, 4242, jn_state, now_ms);
+    json_int_t pss_kb = json_integer_value(json_object_get(jn_proc, "pss_kb"));
+    JSON_DECREF(jn_proc)
+    return pss_kb;
+}
+
+PRIVATE void test_pss_of_a_large_process(void)
+{
+    char proc[PATH_MAX];
+    build_path(proc, sizeof(proc), root, "proc", NULL);
+    long page_kb = sysconf(_SC_PAGESIZE) / 1024;
+    int large = PSS_LARGE_RSS_KB / (int)page_kb + 1;
+    json_t *jn_state = json_object();
+
+    write_sample(0);
+    check(pss_of_sample(jn_state, proc, large - 1, 100, 1000) == 100 &&
+        pss_of_sample(jn_state, proc, large - 1, 101, 3000) == 101,
+        "pss: a process that is not large, read in each sample");
+    check(pss_of_sample(jn_state, proc, large, 102, 5000) == 101 &&
+        pss_of_sample(jn_state, proc, large, 103, 12400) == 101,
+        "pss: a large process, not read again before its time");
+    check(pss_of_sample(jn_state, proc, large, 104, 13000) == 104 &&
+        pss_of_sample(jn_state, proc, large, 105, 15000) == 104,
+        "pss: a large process, read again at its time");
+
+    JSON_DECREF(jn_state)
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -321,6 +424,8 @@ int main(int argc, char *argv[])
     }
 
     test_samples();
+    test_last_figures();
+    test_pss_of_a_large_process();
 
     rmrdir(root);
     gobj_end();

@@ -165,6 +165,17 @@ naming `EV_YUNO_STATS` is refused, a direct one too. More ids than the cap
 are refused, and a cap under 1 (a bad `max_watch_ids`) refuses every watch
 naming the cap, logged once per bad value (not once per request).
 
+`test_node_sample` compiles the readings of the machine and of a process that
+`watch-yuno-stats` sends with `node=1`
+(`yunos/c/yuno_agent/src/node_sample.c`), on `/proc` and `/sys` files that the
+test writes. The first sample has no rates (null). The second one gives the
+CPU, the disks and the bytes from the differences. A sample 10 ms after the
+last one gives the same figures and moves nothing, so the next one is measured
+over its whole period (7.34.57 gave a rate over 10 ms). `node_sample_last()`
+and `proc_sample_last()` give the last figures with no read, and nothing when
+they are too old. The PSS of a process with more than 256 MB is read once each
+10 s, the PSS of a smaller one in every sample.
+
 `test_yuno_config_file` compiles the writer of the configuration files the
 agent materializes for a yuno (`yunos/c/yuno_agent/src/yuno_config_file.c`):
 a new file is `0640`, and one that existed as `0664` is narrowed to `0640`

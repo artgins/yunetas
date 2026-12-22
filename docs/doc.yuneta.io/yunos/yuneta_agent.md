@@ -1212,8 +1212,19 @@ runs. The `data` of the event:
 | `read_bytes`, `write_bytes` | What the process made the storage read and write since it started (`/proc/<pid>/io`). A write that the kernel canceled before it reached the disk is not counted. |
 | `read_kbs`, `write_kbs` of `proc` | The same, in KB/s. |
 
-A rate is the difference between two readings. So the first reading of a
-watch, and the first one of a new process, has `null` in its rates, never 0.
+A rate is the difference between two readings. So the first reading of the
+node, and the first one of a new process, has `null` in its rates, never 0.
+When a watch starts or is renewed while the agent already takes these
+readings, it gets the last ones at once. The agent takes no reading for it.
+Up to 7.34.57 it took one, and the next rate of every watch was measured from
+that moment: over a few milliseconds, the CPU of a process was 0 % or 200 %.
+For the same reason, two readings are at least 500 ms apart.
+
+The kernel walks all the memory of a process to give its `pss_kb`: about
+10 ms for each GB, and the agent waits. So the agent reads the `pss_kb` of a
+process with more than 256 MB of `rss_kb` once each 10 seconds, and gives the
+same figure in between.
+
 The disks are the block devices with I/O since boot, with no partition, loop
 or ramdisk. When the agent cannot read a file, the reading has no figures
 from that file. The log says it once, until the file can be read again (*"a

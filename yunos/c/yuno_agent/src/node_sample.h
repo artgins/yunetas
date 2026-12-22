@@ -11,6 +11,10 @@
  *          A rate is the difference between two samples: the state of the
  *          last one (`jn_state`) is kept by the caller and updated here.
  *          The first sample of something has no rate: null, never 0.
+ *          A sample asked less than NODE_SAMPLE_MIN_MS after the last one
+ *          gives the last figures again and moves no state: a rate over a
+ *          few milliseconds is noise (the CPU of a process counts in ticks
+ *          of 10 ms: 0 % or 200 %).
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -22,6 +26,13 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+#define NODE_SAMPLE_MIN_MS      500             // the shortest time between two samples
+#define PSS_LARGE_RSS_KB        (256*1024)      // a process with more resident memory than this...
+#define PSS_LARGE_PERIOD_MS     (10*1000)       // ...has its PSS read once in this time
 
 /***************************************************************
  *              Prototypes
@@ -74,12 +85,17 @@ PUBLIC json_t *node_sample_read(
  *          "threads": 3,
  *          "cpu_percent": 45.2,        // % of ONE thread (null: first sample)
  *          "rss_kb": 2048000,
- *          "pss_kb": 1990000,          // null when smaps_rollup cannot be read
+ *          "pss_kb": 1990000,          // null when smaps_rollup cannot be read (*)
  *          "read_bytes": 1024,         // since the process started (storage, not cache)
  *          "write_bytes": 68000000000, // since the process started, cancelled writes out
  *          "read_kbs": 0.0,            // null: first sample
  *          "write_kbs": 66500.0
  *      }
+ *
+ *  (*) The kernel walks every page of the process to answer smaps_rollup
+ *  (some 10 ms per GB, with the agent waiting), so the PSS of a process
+ *  over PSS_LARGE_RSS_KB is read once each PSS_LARGE_PERIOD_MS and given
+ *  again in between.
  *
  *  `jn_state` (not owned) keeps the last sample of each process, by pid
  *  and start time: a pid used again by another process starts with no
@@ -93,6 +109,14 @@ PUBLIC json_t *proc_sample_read(
     json_t *jn_state,
     uint64_t now_ms
 );
+
+/*
+ *  The `data` of the last sample kept in `jn_state` (yours), of the
+ *  machine and of the process `pid`, with no read and moving no state.
+ *  NULL when there is none, or it is older than `max_age_ms`.
+ */
+PUBLIC json_t *node_sample_last(json_t *jn_state, uint64_t now_ms, uint64_t max_age_ms);
+PUBLIC json_t *proc_sample_last(json_t *jn_state, pid_t pid, uint64_t now_ms, uint64_t max_age_ms);
 
 /*
  *  Drop from `jn_state` the processes that proc_sample_read() did not

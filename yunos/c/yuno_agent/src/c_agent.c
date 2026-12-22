@@ -350,7 +350,7 @@ PRIVATE void log_answer_dropped(
 );
 PRIVATE int watch_rearm_timer(hgobj gobj);
 PRIVATE int watch_tick(hgobj gobj, const char *only_route);
-PRIVATE void watch_node_readings(hgobj gobj, const char *only_route);
+PRIVATE void watch_node_readings(hgobj gobj, const char *only_route, json_t *jn_pids);
 PRIVATE int publications_arm(hgobj gobj, json_t *yuno, const char *yuno_id, json_t *jn_services);
 PRIVATE BOOL publication_is_on(hgobj gobj, const char *yuno_id, const char *service);
 PRIVATE int publications_stop(hgobj gobj, const char *yuno_id);
@@ -14679,6 +14679,7 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
         }
     }
 
+    json_t *jn_pids = json_object();    // of the yunos that run, for watch_node_readings()
     const char *yuno_id; json_t *jn_services;
     json_object_foreach(jn_asked, yuno_id, jn_services) {
         json_t *yuno = gobj_get_node(
@@ -14691,6 +14692,11 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
         BOOL running = yuno? kw_get_bool(gobj, yuno, "yuno_running", 0, 0) : FALSE;
         hgobj channel_gobj = yuno?
             (hgobj)(size_t)kw_get_int(gobj, yuno, "_channel_gobj", 0, 0) : 0;
+        if(running) {
+            json_object_set_new(jn_pids, yuno_id,
+                json_integer(kw_get_int(gobj, yuno, "yuno_pid", 0, 0))
+            );
+        }
 
         json_t *jn_state = json_pack("{s:s, s:s, s:b, s:b, s:b, s:b}",
             "yuno_id", yuno_id,
@@ -14741,7 +14747,8 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
         JSON_DECREF(yuno)
     }
 
-    watch_node_readings(gobj, only_route);
+    watch_node_readings(gobj, only_route, jn_pids);
+    JSON_DECREF(jn_pids)
 
     /*
      *  The yunos nobody watches any more stop publishing
@@ -14764,9 +14771,13 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
  *  watched yuno that runs (kind "proc"), for the watches that asked for
  *  them (node=1): read here once per tick, from /proc and /sys, with no
  *  round trip to a yuno (node_sample.h). With `only_route`, for that watch
- *  only (its first readings).
+ *  only (the first readings of a new or renewed one): the last ones of the
+ *  tick, when it runs. The rates of the tick are measured from its own last
+ *  sample, shared by every watch: up to 7.34.57 each renewal moved it, and
+ *  the next tick gave everybody a rate over the milliseconds in between.
+ *  `jn_pids`: {yuno_id: pid} of the watched yunos that run (not owned).
  ***************************************************************************/
-PRIVATE void watch_node_readings(hgobj gobj, const char *only_route)
+PRIVATE void watch_node_readings(hgobj gobj, const char *only_route, json_t *jn_pids)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -14796,36 +14807,36 @@ PRIVATE void watch_node_readings(hgobj gobj, const char *only_route)
     }
 
     uint64_t now_ms = time_in_milliseconds_monotonic();
-    char store_dir[PATH_MAX];
-    if(!build_path(store_dir, sizeof(store_dir), yuneta_root_dir(), "store", NULL)) {
-        store_dir[0] = 0;   // Error already logged: no figures of the store
+    uint64_t max_age_ms = 2 * (uint64_t)priv->watch_period;     // older: the tick does not run
+    json_t *jn_node = only_route? node_sample_last(priv->node_sample, now_ms, max_age_ms) : NULL;
+    if(!jn_node) {
+        char store_dir[PATH_MAX];
+        if(!build_path(store_dir, sizeof(store_dir), yuneta_root_dir(), "store", NULL)) {
+            store_dir[0] = 0;   // Error already logged: no figures of the store
+        }
+        jn_node = node_sample_read(gobj, "/proc", "/sys", store_dir, priv->node_sample, now_ms);
     }
     json_t *jn_reading = json_pack("{s:s, s:s, s:s, s:i, s:o}",
         "yuno_id", "",
         "kind", "node",
         "service", "",
         "result", 0,
-        "data", node_sample_read(gobj, "/proc", "/sys", store_dir, priv->node_sample, now_ms)
+        "data", jn_node
     );
     watch_send(gobj, only_route, NULL, NULL, jn_reading, TRUE);
     JSON_DECREF(jn_reading)
 
     const char *yuno_id; json_t *jn_;
     json_object_foreach(jn_node_yunos, yuno_id, jn_) {
-        json_t *yuno = gobj_get_node(
-            priv->resource,
-            "yunos",
-            json_pack("{s:s}", "id", yuno_id),
-            json_pack("{s:b}", "only_id", 1),
-            gobj
-        );
-        BOOL running = yuno? kw_get_bool(gobj, yuno, "yuno_running", 0, 0) : FALSE;
-        pid_t pid = yuno? (pid_t)kw_get_int(gobj, yuno, "yuno_pid", 0, 0) : 0;
-        JSON_DECREF(yuno)
-        if(!running || pid <= 1) {
+        pid_t pid = (pid_t)json_integer_value(json_object_get(jn_pids, yuno_id));
+        if(pid <= 1) {
             continue;   // no process: its state reading says so
         }
-        json_t *jn_proc = proc_sample_read(gobj, "/proc", pid, priv->node_sample, now_ms);
+        json_t *jn_proc = only_route?
+            proc_sample_last(priv->node_sample, pid, now_ms, max_age_ms) : NULL;
+        if(!jn_proc) {
+            jn_proc = proc_sample_read(gobj, "/proc", pid, priv->node_sample, now_ms);
+        }
         if(!jn_proc) {
             continue;   // the process ended between two readings
         }
