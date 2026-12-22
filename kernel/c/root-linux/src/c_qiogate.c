@@ -1316,8 +1316,9 @@ PRIVATE void post_send_from_queue(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!priv->send_from_queue_posted) {
-        priv->send_from_queue_posted = TRUE;
-        gobj_post_event(gobj, EV_SEND_FROM_QUEUE, 0, gobj);
+        if(gobj_post_event(gobj, EV_SEND_FROM_QUEUE, 0, gobj) == 0) {   // on -1 error already logged
+            priv->send_from_queue_posted = TRUE;
+        }
     }
 }
 

@@ -18182,7 +18182,7 @@ PRIVATE json_t *add_jtree_children(
             size_t below = json_is_object(held)? json_object_size(held) : json_array_size(held);
             if(below > 0 && !*cut) {
                 *cut = TRUE;
-                gobj_log_error(gobj, 0,
+                gobj_log_warning(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_TREEDB,
                     "msg",          "%s", "Tree too deep, cut: the nodes of its last level stay leaves",
