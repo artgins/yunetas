@@ -196,6 +196,7 @@ SDATA (DTP_STRING,  "stdout_format",    SDF_RD,             "text",         "csv
 SDATA (DTP_STRING,  "stderr_format",    SDF_RD,             "text",         "json: the last json document of stderr is the summary of the run; text: the end of stderr as it is"),
 SDATA (DTP_INTEGER, "stop_grace",       SDF_RD,             "60",           "Seconds from the SIGTERM of a pause to the SIGKILL of the group"),
 SDATA (DTP_INTEGER, "keep_runs",        SDF_RD,             "10",           "Runs kept on disk"),
+SDATA (DTP_INTEGER, "output_max_size",  SDF_RD,             "104857600",    "Largest stdout.txt and largest stderr.txt of a run, in bytes (100 MB). What comes after is not kept on disk. 0: no limit"),
 SDATA (DTP_STRING,  "tar_path",         SDF_RD,             "/usr/bin/tar", "The tar that unpacks the tools"),
 SDATA (DTP_INTEGER, "files_max_size",   SDF_RD,             "134217728",    "Largest archive of a tool, in bytes (128 MB). Keep its base64, rounded up to a power of two, below the max_block of every yuno it crosses"),
 SDATA (DTP_POINTER, "subscriber",       0,                  0,              "Subscriber of output-events"),
@@ -254,6 +255,8 @@ typedef struct _PRIVATE_DATA {
     yev_event_h yev_err;
     int out_file;               // the files of the run
     int err_file;
+    uint64_t out_size;          // bytes written in them
+    uint64_t err_size;
     gbuffer_t *out_partial;     // stdout from its last newline
     gbuffer_t *err_tail;        // the end of stderr
     char *out_header;           // the csv header, first line of stdout
@@ -1407,13 +1410,24 @@ PRIVATE int watch_child(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Destroy an event of the run, waiting or not: no callback comes after
+ ***************************************************************************/
+PRIVATE void end_event(yev_event_h yev_event)
+{
+    if(yev_event_is_running(yev_event)) {
+        yev_stop_event(yev_event);
+    }
+    yev_destroy_event(yev_event);
+}
+
+/***************************************************************************
  *  Stop watching the child: its event destroyed, its pidfd closed
  ***************************************************************************/
 PRIVATE void stop_child_watch(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    EXEC_AND_RESET(yev_destroy_event, priv->yev_child)
+    EXEC_AND_RESET(end_event, priv->yev_child)
     if(priv->pidfd >= 0) {
         close(priv->pidfd);
         priv->pidfd = -1;
@@ -1475,12 +1489,68 @@ PRIVATE int yev_child_callback(yev_event_h yev_event)
 }
 
 /***************************************************************************
+ *  The bytes of the UTF-8 character at `s`, 0 if it is not one
+ ***************************************************************************/
+PRIVATE size_t utf8_char_size(const unsigned char *s, size_t left)
+{
+    size_t n = 0;
+    unsigned char min = 0x80;   // of the second byte
+    unsigned char max = 0xBF;
+
+    if(s[0] < 0x80) {
+        return 1;
+    } else if(s[0] >= 0xC2 && s[0] <= 0xDF) {
+        n = 2;
+    } else if(s[0] >= 0xE0 && s[0] <= 0xEF) {
+        n = 3;
+        if(s[0] == 0xE0) {
+            min = 0xA0;     // overlong
+        } else if(s[0] == 0xED) {
+            max = 0x9F;     // surrogates
+        }
+    } else if(s[0] >= 0xF0 && s[0] <= 0xF4) {
+        n = 4;
+        if(s[0] == 0xF0) {
+            min = 0x90;     // overlong
+        } else if(s[0] == 0xF4) {
+            max = 0x8F;     // above U+10FFFF
+        }
+    }
+    if(n == 0 || n > left || s[1] < min || s[1] > max) {
+        return 0;
+    }
+    for(size_t i = 2; i < n; i++) {
+        if(s[i] < 0x80 || s[i] > 0xBF) {
+            return 0;
+        }
+    }
+    return n;
+}
+
+/***************************************************************************
+ *  What the program wrote goes in a json: a byte that is not UTF-8 is a '?'
+ ***************************************************************************/
+PRIVATE void make_utf8(char *bf, size_t len)
+{
+    size_t i = 0;
+    while(i < len) {
+        size_t n = utf8_char_size((const unsigned char *)bf + i, len - i);
+        if(n == 0) {
+            bf[i] = '?';
+            n = 1;
+        }
+        i += n;
+    }
+}
+
+/***************************************************************************
  *  A complete line of stdout: the header (csv), or the last line
  ***************************************************************************/
-PRIVATE void take_stdout_line(hgobj gobj, const char *line, size_t len)
+PRIVATE void take_stdout_line(hgobj gobj, char *line, size_t len)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    make_utf8(line, len);
     if(len > 0 && line[len-1] == '\r') {
         len--;
     }
@@ -1525,6 +1595,20 @@ PRIVATE void take_stdout_line(hgobj gobj, const char *line, size_t len)
 }
 
 /***************************************************************************
+ *  A file of the run gets no more: closed
+ ***************************************************************************/
+PRIVATE void close_output_file(hgobj gobj, BOOL is_stdout)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int *fd_file = is_stdout? &priv->out_file : &priv->err_file;
+    if(*fd_file >= 0) {
+        close(*fd_file);
+        *fd_file = -1;
+    }
+}
+
+/***************************************************************************
  *  What the program wrote: into the file of the run, and into the lines
  *  and the tail the yuno keeps
  ***************************************************************************/
@@ -1534,9 +1618,15 @@ PRIVATE void take_output(hgobj gobj, BOOL is_stdout, const char *data, size_t le
 
     int fd_file = is_stdout? priv->out_file : priv->err_file;
     if(fd_file >= 0) {
+        uint64_t *size = is_stdout? &priv->out_size : &priv->err_size;
+        json_int_t max_size = gobj_read_integer_attr(gobj, "output_max_size");
+        size_t to_write = len;
+        if(max_size > 0 && *size + len > (uint64_t)max_size) {
+            to_write = *size < (uint64_t)max_size? (size_t)((uint64_t)max_size - *size) : 0;
+        }
         size_t done = 0;
-        while(done < len) {
-            ssize_t w = write(fd_file, data + done, len - done);
+        while(done < to_write) {
+            ssize_t w = write(fd_file, data + done, to_write - done);
             if(w < 0) {
                 if(errno == EINTR) {
                     continue;
@@ -1550,15 +1640,30 @@ PRIVATE void take_output(hgobj gobj, BOOL is_stdout, const char *data, size_t le
                     "serrno",       "%s", strerror(errno),
                     NULL
                 );
-                close(fd_file);
-                if(is_stdout) {
-                    priv->out_file = -1;
-                } else {
-                    priv->err_file = -1;
-                }
+                close_output_file(gobj, is_stdout);
                 break;
             }
             done += (size_t)w;
+        }
+        *size += done;
+        if(done == to_write && to_write < len) {
+            const char *name = is_stdout? STDOUT_FILE : STDERR_FILE;
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "the output of the run is over output_max_size: the rest is not kept on disk",
+                "file",         "%s", name,
+                "run_dir",      "%s", priv->run_dir,
+                "output_max_size", "%ld", (long)max_size,
+                NULL
+            );
+            json_t *jn_cut = json_object_get(priv->jn_run, "output_cut");
+            if(!jn_cut) {
+                jn_cut = json_array();
+                json_object_set_new(priv->jn_run, "output_cut", jn_cut);
+            }
+            json_array_append_new(jn_cut, json_string(name));
+            close_output_file(gobj, is_stdout);
         }
     }
 
@@ -1614,8 +1719,10 @@ PRIVATE int yev_output_callback(yev_event_h yev_event)
             take_output(gobj, is_stdout, gbuffer_cur_rd_pointer(gbuf), len);
         }
         gbuffer_clear(gbuf);
-        yev_start_event(yev_event);
-        return 0;
+        if(yev_start_event(yev_event) == 0) {
+            return 0;
+        }
+        // Error already logged: nobody reads this pipe, it ends here
     }
 
     /*
@@ -1645,8 +1752,8 @@ PRIVATE void close_outputs(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    EXEC_AND_RESET(yev_destroy_event, priv->yev_out)
-    EXEC_AND_RESET(yev_destroy_event, priv->yev_err)
+    EXEC_AND_RESET(end_event, priv->yev_out)
+    EXEC_AND_RESET(end_event, priv->yev_err)
     if(priv->out_fd >= 0) {
         close(priv->out_fd);
         priv->out_fd = -1;
@@ -1655,14 +1762,8 @@ PRIVATE void close_outputs(hgobj gobj)
         close(priv->err_fd);
         priv->err_fd = -1;
     }
-    if(priv->out_file >= 0) {
-        close(priv->out_file);
-        priv->out_file = -1;
-    }
-    if(priv->err_file >= 0) {
-        close(priv->err_file);
-        priv->err_file = -1;
-    }
+    close_output_file(gobj, TRUE);
+    close_output_file(gobj, FALSE);
 }
 
 /***************************************************************************
@@ -1755,7 +1856,7 @@ PRIVATE json_t *summary_of_stderr(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    const char *bf = gbuffer_cur_rd_pointer(priv->err_tail);
+    char *bf = gbuffer_cur_rd_pointer(priv->err_tail);
     size_t len = gbuffer_leftbytes(priv->err_tail);
     if(strcmp(gobj_read_str_attr(gobj, "stderr_format"), "json")==0) {
         for(size_t i = len; i > 0; i--) {
@@ -1770,6 +1871,10 @@ PRIVATE json_t *summary_of_stderr(hgobj gobj)
         }
     }
     size_t from = len > 4096? len - 4096 : 0;
+    for(int i = 0; i < 3 && from > 0 && ((unsigned char)bf[from] & 0xC0) == 0x80; i++) {
+        from++;     // not in the middle of a character
+    }
+    make_utf8(bf + from, len - from);
     return json_pack("{s:s%}", "tail", bf + from, len - from);
 }
 
@@ -2060,6 +2165,8 @@ PRIVATE void launch_program(hgobj gobj)
         priv->output_ended = FALSE;
         priv->stopping = FALSE;
         priv->exit_code = 0;
+        priv->out_size = 0;
+        priv->err_size = 0;
         GBUFFER_DECREF(priv->out_partial)
         GBUFFER_DECREF(priv->err_tail)
         GBMEM_FREE(priv->out_header)
@@ -2357,7 +2464,9 @@ PRIVATE int ac_output_ended(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  A pause: SIGTERM to the leader, SIGKILL to the group after stop_grace
+ *  A pause: SIGTERM to the leader, SIGKILL to the group after stop_grace.
+ *  If the program already ended by itself there is nobody to signal (its
+ *  pid can be of another process now): the run ends with its linger
  ***************************************************************************/
 PRIVATE int ac_stop_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -2365,6 +2474,12 @@ PRIVATE int ac_stop_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     priv->stopping = TRUE;
     json_object_set_new(priv->jn_run, "state", json_string("stopping"));
+    if(priv->child_exited) {
+        gobj_change_state(gobj, ST_STOPPING);
+        KW_DECREF(kw);
+        return 0;
+    }
+
     json_object_set_new(priv->jn_run, "stopped_by", json_string("pause"));
     if(kill(priv->pid, SIGTERM) < 0 && errno != ESRCH) {
         gobj_log_error(gobj, 0,

@@ -47,6 +47,7 @@
 #define TEST_STORE      "test_program_runner"
 #define POLL_MS         100
 #define STEP_TIMEOUT_MS 20000
+#define OUTPUT_MAX_SIZE 5000
 
 PRIVATE const char gen_sh[] =
     "#!/bin/sh\n"
@@ -68,6 +69,18 @@ PRIVATE const char gen_sh[] =
     "    trap 'summary stopped; exit 0' TERM\n"
     "fi\n"
     "echo 'time,sent,rate'\n"
+    "if [ \"$mode\" = bytes ]; then\n"
+    "    printf '1,caf\\351,1.5\\n'\n"
+    "    s=$(printf '\\303\\251')\n"
+    "    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do s=$s$s; done\n"
+    "    printf '%sx' \"$s\" >&2\n"
+    "    exit 0\n"
+    "fi\n"
+    "if [ \"$mode\" = leaves ]; then\n"
+    "    echo '1,1,1.5'\n"
+    "    sleep 60 &\n"
+    "    exit 0\n"
+    "fi\n"
     "while [ \"$duration\" -lt 0 ] || [ \"$n\" -lt \"$count\" ]; do\n"
     "    n=$((n+1))\n"
     "    echo \"$(date +%s),$n,1.5\"\n"
@@ -96,11 +109,13 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj runner;
     int step;
+    int ticks;
     uint64_t step_timeout;
     char base[PATH_MAX];
     char sha256[SHA256_HEX_LEN + 1];
     json_t *jn_content64;       // the tool, in base64
     json_t *jn_bad64;           // other bytes, in base64
+    uint64_t end_timeout;
     pid_t orphan;               // the sleep of a run of a previous life
     json_t *jn_stats;           // the stats of the runner, read at each tick
 } PRIVATE_DATA;
@@ -365,7 +380,7 @@ PRIVATE int prepare(hgobj gobj)
         return -1;  // Error already logged
     }
 
-    json_t *kw = json_pack("{s:s, s:[s,s,s,s,s,s], s:{s:i, s:i, s:s, s:f, s:s, s:i}, s:{s:s}, s:s, s:s, s:i, s:i}",
+    json_t *kw = json_pack("{s:s, s:[s,s,s,s,s,s], s:{s:i, s:i, s:s, s:f, s:s, s:i}, s:{s:s}, s:s, s:s, s:i, s:i, s:i}",
         "program", "/bin/sh",
         "args", "{tool:gen}/gen.sh", "count={count}", "duration={duration}", "mode={mode}",
             "{offset}", "{prefix}{shift}",
@@ -374,7 +389,8 @@ PRIVATE int prepare(hgobj gobj)
         "stdout_format", "csv",
         "stderr_format", "json",
         "stop_grace", 1,
-        "keep_runs", 2
+        "keep_runs", 2,
+        "output_max_size", OUTPUT_MAX_SIZE
     );
     priv->runner = gobj_create_service("program_runner", C_PROGRAM_RUNNER, kw, gobj);
     if(!priv->runner) {
@@ -635,13 +651,80 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     fail("The run stopped by a pause is not the expected one", NULL);
                     gobj_trace_json(gobj, run_of(gobj), "run");
                 }
-                command(gobj, "set-params mode=ignore", 0, NULL);
+                command(gobj, "set-params mode=bytes", 0, NULL);
                 gobj_play(priv->runner);
                 next_step(gobj);
             }
             break;
 
         case 5:
+            /*
+             *  A program that writes what is not UTF-8 (caf\351), and an end
+             *  of stderr that begins in the middle of a character: a '?',
+             *  and the tail from the next character. Its stderr is over
+             *  output_max_size: the file has that size and no more
+             */
+            if(strcmp(run_state(gobj), "ended")==0) {
+                const char *tail = run_str(gobj, "summary`tail");
+                if(strcmp(run_str(gobj, "last`sent"), "caf?") != 0) {
+                    fail("A line of stdout with a byte that is not UTF-8 is lost", run_str(gobj, "last`sent"));
+                }
+                if(strlen(tail) != 4095 || strncmp(tail, "\303\251", 2) != 0 || tail[4094] != 'x') {
+                    fail("The end of stderr is lost when its cut falls inside a character", NULL);
+                }
+                char path[PATH_MAX];
+                build_path(path, sizeof(path), run_str(gobj, "run_dir"), "stderr.txt", NULL);
+                if(file_size(path) != OUTPUT_MAX_SIZE) {
+                    fail("stderr.txt has not the size of output_max_size", path);
+                }
+                const char *cut = json_string_value(
+                    json_array_get(json_object_get(run_of(gobj), "output_cut"), 0)
+                );
+                if(!cut || strcmp(cut, "stderr.txt") != 0) {
+                    fail("The run does not say that its stderr.txt is cut", NULL);
+                }
+                gobj_pause(priv->runner);
+                command(gobj, "set-params mode=leaves", 0, NULL);
+                gobj_write_integer_attr(priv->runner, "stop_grace", 15);
+                gobj_play(priv->runner);
+                priv->ticks = 0;
+                next_step(gobj);
+            }
+            break;
+
+        case 6:
+            /*
+             *  A program that ended by itself, and left a child that holds
+             *  its pipes: a pause in that time signals nobody, and does not
+             *  make the end wait stop_grace
+             */
+            if(strcmp(run_state(gobj), "running")==0 && run_int(gobj, "last`sent") == 1) {
+                priv->ticks++;
+                if(priv->ticks > 2) {   // the program ended, its run did not
+                    gobj_pause(priv->runner);
+                    priv->end_timeout = start_msectimer(8000);
+                    next_step(gobj);
+                }
+            }
+            break;
+
+        case 7:
+            if(strcmp(run_state(gobj), "ended")==0) {
+                if(test_msectimer(priv->end_timeout)) {
+                    fail("A pause after the end of the program made the run wait stop_grace", NULL);
+                }
+                if(strcmp(run_str(gobj, "stopped_by"), "its own end") != 0) {
+                    fail("The run that ended before the pause does not say its own end",
+                        run_str(gobj, "stopped_by"));
+                }
+                gobj_write_integer_attr(priv->runner, "stop_grace", 1);
+                command(gobj, "set-params mode=ignore", 0, NULL);
+                gobj_play(priv->runner);
+                next_step(gobj);
+            }
+            break;
+
+        case 8:
             /*
              *  A program that ignores the SIGTERM
              */
@@ -651,7 +734,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 6:
+        case 9:
             if(strcmp(run_state(gobj), "ended")==0) {
                 if(run_int(gobj, "exit_code") != 128 + SIGKILL) {
                     fail("The program that ignores the SIGTERM was not killed", NULL);
@@ -674,7 +757,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 7:
+        case 10:
             /*
              *  A play with the tool missing
              */
@@ -693,7 +776,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        case 8:
+        case 11:
             {
                 int status = 0;
                 pid_t pid = waitpid(priv->orphan, &status, WNOHANG);

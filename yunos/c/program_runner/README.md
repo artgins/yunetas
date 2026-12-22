@@ -64,7 +64,8 @@ it.
     "stdout_format": "csv",
     "stderr_format": "json",
     "stop_grace": 660,
-    "keep_runs": 10
+    "keep_runs": 10,
+    "output_max_size": 104857600
 }
 ```
 
@@ -80,6 +81,7 @@ it.
 | `stderr_format` | `text` | `json`: the last json document of stderr is the summary of the run. `text`: the end of stderr as it is. |
 | `stop_grace` | `60` | Seconds from the SIGTERM of a pause to the SIGKILL of the group. |
 | `keep_runs` | `10` | The runs kept on disk. |
+| `output_max_size` | `104857600` | The largest `stdout.txt` and the largest `stderr.txt` of a run, in bytes (100 MB). `0`: no limit. |
 | `tar_path` | `/usr/bin/tar` | The `tar` that unpacks the tools. |
 | `files_max_size` | `134217728` | The largest archive of a tool, in bytes (128 MB). |
 
@@ -119,7 +121,8 @@ type. A text that is an integer is an integer for an integer parameter
 (`count=4`). The keys of those that relay the command are not parameters,
 and set-params leaves them out. The keys of the agent are `id`, `service`,
 `realm_id`, and every key that starts with `yuno_`. The keys of the
-controlcenter are `agent_id`, `cmd2agent` and `agent_service`. `command-yuno` forwards its whole
+controlcenter are `agent_id`, `cmd2agent` and `agent_service`.
+`command-yuno` forwards its whole
 kw, with its filter of the yuno, and it adds `yuno_disabled` and
 `yuno_running` to every one (up to 7.34.33 they made every set-params
 through the agent fail). `command-agent` of the controlcenter leaves its
@@ -172,7 +175,12 @@ A run is one execution of the program.
 - The output. stdout and stderr go through two pipes that the event loop
   reads all the time, so the program never stops on a full pipe. The bytes go
   to the files of the run. The yuno keeps the last line of stdout and the
-  last 64 KB of stderr.
+  last 64 KB of stderr. A byte that is not UTF-8 is a `?` in `last` and in
+  `summary`. The files keep it as it is.
+- The size of the output. When a file of the run gets to `output_max_size`,
+  the yuno closes it and says it with one WARNING. The run then has
+  `"output_cut": ["stdout.txt"]`. The program goes on, and `last` and
+  `summary` still follow its output. Up to 7.34.57 the files had no limit.
 - The end of the program is told by a pidfd that the event loop polls.
   Nothing waits.
 - Pause stops the run. The yuno sends SIGTERM to the leader only: a
@@ -196,7 +204,9 @@ A run is one execution of the program.
 
 After the end of the program, the run ends when its pipes close. If something
 that it started still holds them after 5 seconds, the yuno kills the group
-and ends the run.
+and ends the run. A pause in those 5 seconds changes nothing: the program
+already ended, and `stopped_by` is `its own end`. Up to 7.34.57 that pause
+made the end of the run wait `stop_grace`.
 
 `run-status` of a run that ended (the MQTT.js generator, paused):
 

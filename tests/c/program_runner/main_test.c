@@ -105,7 +105,7 @@ static int register_yuno_and_more(void)
     /*------------------------------------------------*
      *  The logs of the test, in order
      *------------------------------------------------*/
-    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
+    json_t *errors_list = json_pack("[{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s},{s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         /*  the store of the tools  */
@@ -126,14 +126,21 @@ static int register_yuno_and_more(void)
         /*  2. a run until a pause  */
         "msg", "run started",
         "msg", "run ended",
-        /*  3. a program that ignores the SIGTERM  */
+        /*  3. a program that writes other bytes, and over output_max_size  */
+        "msg", "run started",
+        "msg", "the output of the run is over output_max_size: the rest is not kept on disk",
+        "msg", "run ended",
+        /*  4. a program that leaves a child with its pipes  */
+        "msg", "run started",
+        "msg", "run ended",
+        /*  5. a program that ignores the SIGTERM  */
         "msg", "run started",
         "msg", "the program did not end in stop_grace: its group killed",
         "msg", "run ended",
-        /*  4. the tool removed: a play fails  */
+        /*  6. the tool removed: a play fails  */
         "msg", "tool removed",
         "msg", "the run cannot start",
-        /*  5. a run of a previous life  */
+        /*  7. a run of a previous life  */
         "msg", "a run of a previous life was still alive: its group killed",
         "msg", "Exit to die",
         "msg", "Pausing yuno",
