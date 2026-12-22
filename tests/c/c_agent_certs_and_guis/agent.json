@@ -1,0 +1,9 @@
+{
+    "global": {
+        "agent.timerStBoot": 100,
+        "agent.timeout_shell_command": 2000
+    },
+    "environment": {
+        "node_owner": "none"
+    }
+}

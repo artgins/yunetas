@@ -1,0 +1,32 @@
+#!/bin/sh
+#
+#   A stand-in of /usr/libexec/yuneta/node-certs for the test, with no
+#   certbot: what it does is in /yuneta/fake/mode (ok, fail, hang), what it
+#   lists in /yuneta/fake/lineages, and the requests that it takes are added
+#   to /yuneta/fake/jobs.
+#
+#   Copyright (c) 2026, ArtGins.
+#   All Rights Reserved.
+#
+case "$(cat /yuneta/fake/mode)" in
+    fail)
+        echo "sudo: a password is required" >&2
+        exit 1
+        ;;
+    hang)
+        sleep 25
+        ;;
+esac
+case "$1" in
+    list)
+        cat /yuneta/fake/lineages
+        ;;
+    start)
+        cat /yuneta/agent/node-certs/request >> /yuneta/fake/jobs
+        echo "started"
+        ;;
+    status)
+        printf 'email=ops@example.com\ndns_plugin=\ncredentials=no\ncertbot=/usr/bin/certbot\nversion=certbot 2.11.0\n'
+        ;;
+esac
+exit 0

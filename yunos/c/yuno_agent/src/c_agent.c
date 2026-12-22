@@ -20,6 +20,7 @@
 #include <signal.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/file.h>
 #include <dirent.h>
 #include <ctype.h>
@@ -109,7 +110,7 @@ PRIVATE void add_failed_yuno_to_list(gbuffer_t *gbuf, int n_failed, const char *
 PRIVATE void close_failed_yunos_list(gbuffer_t *gbuf, int n_failed);
 PRIVATE int is_yuneta_agent(pid_t pid);
 PRIVATE void remove_pid_file(void);
-PRIVATE long agent22_unit_pid(void);
+PRIVATE long agent22_unit_pid(hgobj gobj);
 PRIVATE BOOL agent22_runs(void);
 PRIVATE int build_package_lock_held(hgobj gobj);
 PRIVATE int restart_agent22_unit(hgobj gobj);
@@ -520,6 +521,7 @@ PRIVATE json_t *cmd_cert_sync_now(hgobj gobj, const char *cmd, json_t *kw, hgobj
 PRIVATE json_t *cmd_cert_sync_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_info_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *build_certs_inventory(hgobj gobj, json_int_t warn_days, json_t *jn_unread);
+PRIVATE json_t *read_webserver_confs(hgobj gobj, json_t *jn_unread);
 PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_test_webserver(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -1414,6 +1416,8 @@ SDATA (DTP_INTEGER,     "watch_min_period", SDF_WR,             "1000",         
 SDATA (DTP_INTEGER,     "watch_ttl",        SDF_WR,             "60000",        "Milliseconds a watch-yuno-stats lives unless asked again (a requester behind a control center is never seen leaving). 0 = until stop or its channel closes"),
 SDATA (DTP_INTEGER,     "timeout_expiration",SDF_WR,            "30000",        "Expiration timeout for commands"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
 
 SDATA (DTP_BOOLEAN,     "use_audit_command_file",SDF_WR,        "1",            "Use audit file commands"),
 SDATA (DTP_INTEGER,     "max_megas_audit_file",SDF_WR,          "500",          "max megas rotatory file size"),
@@ -2322,7 +2326,7 @@ PRIVATE json_t *cmd_restart_agent22(hgobj gobj, const char *cmd, json_t *kw, hgo
     /*----------------------------------------*
      *  The one that runs, in its unit or not
      *----------------------------------------*/
-    long unit_pid = agent22_unit_pid();
+    long unit_pid = agent22_unit_pid(gobj);
     if(unit_pid <= 0 && agent22_runs()) {
         return msg_iev_build_response(
             gobj,
@@ -11153,8 +11157,8 @@ static const json_desc_t info_certs_desc[] = {
 
 /***************************************************************************
  *  The certificates of the node with their users: the rows of info-certs.
- *  The directories not read go to `jn_unread` (said by the caller). NULL
- *  when a path is too long (logged).
+ *  The directories and the files of the web server not read go to
+ *  `jn_unread` (said by the caller). NULL when a path is too long (logged).
  ***************************************************************************/
 PRIVATE json_t *build_certs_inventory(hgobj gobj, json_int_t warn_days, json_t *jn_unread)
 {
@@ -11247,21 +11251,27 @@ PRIVATE json_t *build_certs_inventory(hgobj gobj, json_int_t warn_days, json_t *
     }
     JSON_DECREF(iter)
 
-    char conf_dir[PATH_MAX];
-    if(build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL)) {
-        char why[256] = "";
-        json_t *jn_confs = webserver_confs(gobj, conf_dir, why, sizeof(why));
-        if(jn_confs) {
-            json_t *jn_paths = webserver_cert_paths(jn_confs, conf_dir, store_dir);
-            add_cert_users(jn_data, jn_paths, "webserver");
-            for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
-                add_missing_certs(jn_data, jn_paths, "webserver", stores[i].store, stores[i].dir);
-            }
-            JSON_DECREF(jn_paths)
-            JSON_DECREF(jn_confs)
+    json_t *jn_confs = read_webserver_confs(gobj, jn_unread);   // empty: a node with no web server
+    size_t ic;
+    json_t *jn_conf;
+    json_array_foreach(jn_confs, ic, jn_conf) {
+        const char *error = kw_get_str(gobj, jn_conf, "error", "", 0);
+        if(!empty_string(error)) {
+            json_array_append_new(jn_unread, json_sprintf("%s (%s)",
+                kw_get_str(gobj, jn_conf, "path", "", 0), error));
         }
-        // a node with no web server: nobody named by it
     }
+    char conf_dir[PATH_MAX];
+    if(json_array_size(jn_confs) > 0 &&
+            build_path(conf_dir, sizeof(conf_dir), gobj_read_str_attr(gobj, "webserver_dir"), "conf", NULL)) {
+        json_t *jn_paths = webserver_cert_paths(jn_confs, conf_dir, store_dir);
+        add_cert_users(jn_data, jn_paths, "webserver");
+        for(size_t i = 0; i < ARRAY_SIZE(stores); i++) {
+            add_missing_certs(jn_data, jn_paths, "webserver", stores[i].store, stores[i].dir);
+        }
+        JSON_DECREF(jn_paths)
+    }
+    JSON_DECREF(jn_confs)
 
     return jn_data;
 }
@@ -11381,10 +11391,13 @@ PRIVATE int webserver_paths(
 /***************************************************************************
  *  The first line of the output of a command, trimmed
  ***************************************************************************/
-PRIVATE void first_line_of(const char *command, char *bf, size_t bfsize)
+PRIVATE void first_line_of(hgobj gobj, const char *command, char *bf, size_t bfsize)
 {
     bf[0] = 0;
-    gbuffer_t *gbuf = run_command(command);
+    gbuffer_t *gbuf = run_command_timeout(
+        command,
+        (int)gobj_read_integer_attr(gobj, "timeout_shell_command")
+    );
     if(!gbuf) {
         return; // Error already logged
     }
@@ -11426,14 +11439,14 @@ PRIVATE json_t *cmd_webserver_status(hgobj gobj, const char *cmd, json_t *kw, hg
     if(access(binary, X_OK) == 0) {
         char command[PATH_MAX + 32];
         snprintf(command, sizeof(command), "'%s' -v 2>&1", binary);
-        first_line_of(command, version, sizeof(version));
+        first_line_of(gobj, command, version, sizeof(version));
         const char *slash = strchr(version, '/');
         if(strncmp(version, "nginx version:", 14) == 0 && slash) {
             memmove(version, slash + 1, strlen(slash + 1) + 1);
         }
     }
     char unit[64] = "";
-    first_line_of("systemctl is-active yuneta-webserver 2>/dev/null", unit, sizeof(unit));
+    first_line_of(gobj, "systemctl is-active yuneta-webserver 2>/dev/null", unit, sizeof(unit));
 
     json_t *jn_master = webserver_master(pid_file);
     json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s}",
@@ -11532,48 +11545,75 @@ PRIVATE json_t *cmd_list_webserver_confs(hgobj gobj, const char *cmd, json_t *kw
 #define WEBSERVER_OUTPUT_MAX    4000
 
 /***************************************************************************
- *  Run a command of the shell, its output (stdout and stderr, cut at
- *  out_size) in `out`. Returns its exit code, or -1 when it did not run.
+ *  Run a command with sh and wait for its end, `timeout_ms` at most
+ *  (0: no limit). Returns its exit code, and its output with both streams
+ *  in `text` (yours, gbmem_free()), with no newline at its end. -1 and
+ *  `text` NULL when it did not run, or was killed at its time (logged).
+ *
+ *  The echo keeps the shell as the parent of the command: the shell is a
+ *  process of the agent, that the kill ends. A program of root (sudo)
+ *  cannot be killed by the agent: it ends by itself, and nobody waits.
  ***************************************************************************/
-PRIVATE int run_shell_rc(const char *command, char *out, size_t out_size)
+PRIVATE int run_shell(const char *command, json_int_t timeout_ms, char **text)
 {
+    *text = NULL;
     char line[PATH_MAX*6 + 128];
     if(snprintf(line, sizeof(line), "%s 2>&1; echo \"__rc=$?\"", command) >= (int)sizeof(line)) {
-        snprintf(out, out_size, "%s", "the command is too long");
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Command too long, not run",
+            "command",      "%.256s", command,
+            NULL
+        );
         return -1;
     }
-    out[0] = 0;
-    gbuffer_t *gbuf = run_command(line);
+    gbuffer_t *gbuf = run_command_timeout(line, (int)timeout_ms);
     if(!gbuf) {
-        snprintf(out, out_size, "%s", "the command did not run (see the log)");
         return -1;  // Error already logged
     }
     size_t len = gbuffer_leftbytes(gbuf);
-    char *text = gbmem_malloc(len + 1);
-    if(!text) {
+    char *t = gbmem_malloc(len + 1);
+    if(!t) {
         GBUFFER_DECREF(gbuf)
         return -1;  // Error already logged
     }
-    memcpy(text, gbuffer_cur_rd_pointer(gbuf), len);
-    text[len] = 0;
+    memcpy(t, gbuffer_cur_rd_pointer(gbuf), len);
+    t[len] = 0;
     GBUFFER_DECREF(gbuf)
 
     int rc = -1;
     char *mark = NULL;
-    for(char *p = strstr(text, "__rc="); p; p = strstr(p + 1, "__rc=")) {
+    for(char *p = strstr(t, "__rc="); p; p = strstr(p + 1, "__rc=")) {
         mark = p;   // the last one: the output can hold the text too
     }
     if(mark) {
         rc = atoi(mark + 5);
         *mark = 0;
     }
-    size_t n = strlen(text);
-    while(n > 0 && (text[n-1] == '\n' || text[n-1] == '\r')) {
-        text[--n] = 0;
+    size_t n = strlen(t);
+    while(n > 0 && (t[n-1] == '\n' || t[n-1] == '\r')) {
+        t[--n] = 0;
     }
-    snprintf(out, out_size, "%s", text);
-    gbmem_free(text);
+    *text = t;
     return rc;
+}
+
+/***************************************************************************
+ *  run_shell() with the output cut to `out`, or the reason of no output
+ ***************************************************************************/
+PRIVATE int run_shell_ms(const char *command, json_int_t timeout_ms, char *out, size_t out_size)
+{
+    char *text;
+    int rc = run_shell(command, timeout_ms, &text);
+    snprintf(out, out_size, "%s", text? text : "the command did not run, or did not end in its time (see the log)");
+    GBMEM_FREE(text)
+    return rc;
+}
+
+PRIVATE int run_shell_rc(hgobj gobj, const char *command, char *out, size_t out_size)
+{
+    return run_shell_ms(command, gobj_read_integer_attr(gobj, "timeout_shell_command"), out, out_size);
 }
 
 /***************************************************************************
@@ -11591,7 +11631,7 @@ PRIVATE BOOL quotable_path(const char *path)
  *  binds the ports too: only it gives the capability). Returns the exit
  *  code of nginx, -1 when it did not run; the output in `out`.
  ***************************************************************************/
-PRIVATE int test_webserver_conf(const char *nginx_conf, char *out, size_t out_size)
+PRIVATE int test_webserver_conf(hgobj gobj, const char *nginx_conf, char *out, size_t out_size)
 {
     if(access(WEBSERVER_PROGRAM, X_OK) != 0) {
         snprintf(out, out_size, "%s is not there: it comes with the package of 7.34.48 or later "
@@ -11605,7 +11645,7 @@ PRIVATE int test_webserver_conf(const char *nginx_conf, char *out, size_t out_si
     }
     char command[PATH_MAX + 128];
     snprintf(command, sizeof(command), "/usr/bin/sudo -n " WEBSERVER_PROGRAM " test-conf '%s'", nginx_conf);
-    return run_shell_rc(command, out, out_size);
+    return run_shell_rc(gobj, command, out, out_size);
 }
 
 /***************************************************************************
@@ -11634,25 +11674,40 @@ PRIVATE BOOL webserver_master_is_other(hgobj gobj, char *user, size_t user_size)
  *  The sha256 of a file, "" when it is not there; FALSE when it cannot be
  *  read (the reason in `why`)
  ***************************************************************************/
-PRIVATE BOOL sha256_of_file(hgobj gobj, const char *path, char *hex, size_t hex_size, char *why, size_t why_size)
+PRIVATE BOOL sha256_of_file(const char *path, char *hex, size_t hex_size, char *why, size_t why_size)
 {
     hex[0] = 0;
-    struct stat st;
-    if(lstat(path, &st) != 0) {
+    int fd = open(path, O_RDONLY|O_CLOEXEC|O_NONBLOCK);     // O_NONBLOCK: a FIFO does not hold it
+    if(fd < 0) {
         if(errno == ENOENT) {
             return TRUE;
         }
         snprintf(why, why_size, "%s", strerror(errno));
         return FALSE;
     }
-    size_t len = 0;
-    char *text = read_file_content(gobj, path, &len, why, why_size);
-    if(!text) {
+    struct stat st;
+    if(fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        snprintf(why, why_size, "%s", "not a regular file");
+        close(fd);
         return FALSE;
     }
-    int ret = sha256_hex(text, len, hex, hex_size);
-    gbmem_free(text);
-    if(ret < 0) {
+    sha256_ctx_t ctx;
+    sha256_init(&ctx);
+    char bf[64*1024];
+    ssize_t n;
+    while((n = read(fd, bf, sizeof(bf))) != 0) {
+        if(n < 0) {
+            if(errno == EINTR) {
+                continue;
+            }
+            snprintf(why, why_size, "%s", strerror(errno));
+            close(fd);
+            return FALSE;
+        }
+        sha256_update(&ctx, bf, (size_t)n);
+    }
+    close(fd);
+    if(sha256_final_hex(&ctx, hex, hex_size) < 0) {
         snprintf(why, why_size, "%s", "cannot compute its sha256");
         return FALSE;
     }
@@ -11748,7 +11803,7 @@ PRIVATE json_t *webserver_change(
             0, 0, kw);
     }
     char current_sha[SHA256_HEX_LEN + 1];
-    if(!sha256_of_file(gobj, path, current_sha, sizeof(current_sha), why, sizeof(why))) {
+    if(!sha256_of_file(path, current_sha, sizeof(current_sha), why, sizeof(why))) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot read %s: %s", gobj_yuno_role_plus_name(), cmd, name, why), 0, 0, kw);
     }
@@ -11789,10 +11844,10 @@ PRIVATE json_t *webserver_change(
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: a path too long", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
     }
-    if(run_shell_rc(command, out, sizeof(out)) != 0) {
+    if(run_shell_rc(gobj, command, out, sizeof(out)) != 0) {
         snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
         char ignore[256];
-        run_shell_rc(command, ignore, sizeof(ignore));
+        run_shell_rc(gobj, command, ignore, sizeof(ignore));
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot copy the configuration: %s", gobj_yuno_role_plus_name(), cmd, out),
             0, 0, kw);
@@ -11812,11 +11867,11 @@ PRIVATE json_t *webserver_change(
     }
     int rc = -1;
     if(ret == 0) {
-        rc = test_webserver_conf(cand_nginx_conf, out, sizeof(out));
+        rc = test_webserver_conf(gobj, cand_nginx_conf, out, sizeof(out));
     }
     snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
     char ignore[256];
-    run_shell_rc(command, ignore, sizeof(ignore));
+    run_shell_rc(gobj, command, ignore, sizeof(ignore));
     if(ret != 0) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot change the copy: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
@@ -11995,7 +12050,7 @@ PRIVATE json_t *cmd_test_webserver(hgobj gobj, const char *cmd, json_t *kw, hgob
             json_sprintf("%s: the paths of the web server are too long", gobj_yuno_role_plus_name()), 0, 0, kw);
     }
     char out[WEBSERVER_OUTPUT_MAX];
-    int rc = test_webserver_conf(nginx_conf, out, sizeof(out));
+    int rc = test_webserver_conf(gobj, nginx_conf, out, sizeof(out));
     return msg_iev_build_response(gobj, rc == 0? 0 : -1,
         json_sprintf("%s: nginx -t %s: %s", gobj_yuno_role_plus_name(),
             rc == 0? "passed" : "FAILED", out),
@@ -12025,7 +12080,7 @@ PRIVATE json_t *cmd_reload_webserver(hgobj gobj, const char *cmd, json_t *kw, hg
             json_sprintf("%s: the paths of the web server are too long", gobj_yuno_role_plus_name()), 0, 0, kw);
     }
     char out[WEBSERVER_OUTPUT_MAX];
-    if(test_webserver_conf(nginx_conf, out, sizeof(out)) != 0) {
+    if(test_webserver_conf(gobj, nginx_conf, out, sizeof(out)) != 0) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: nginx -t FAILED, not reloaded: %s", gobj_yuno_role_plus_name(), out), 0, 0, kw);
     }
@@ -12227,6 +12282,28 @@ PRIVATE BOOL node_certs_program_ok(char *why, size_t why_size)
 }
 
 /***************************************************************************
+ *  The directory of the agent for node-certs, made when it is not there.
+ *  Private: a request, credentials and keys pass through it
+ ***************************************************************************/
+PRIVATE int make_node_certs_dir(hgobj gobj)
+{
+    if(mkdir(NODE_CERTS_DIR, 0700) == 0 || errno == EEXIST) {
+        return 0;
+    }
+    int errno_ = errno;
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot make the directory of the agent for node-certs",
+        "path",         "%s", NODE_CERTS_DIR,
+        "errno",        "%d", errno_,
+        "serrno",       "%s", strerror(errno_),
+        NULL
+    );
+    return -1;
+}
+
+/***************************************************************************
  *  A value for a line `key=value` of a request: no newline, no '='
  *  needed, [A-Za-z0-9._*@/ -] only
  ***************************************************************************/
@@ -12252,14 +12329,14 @@ PRIVATE json_t *start_certs_job(hgobj gobj, json_t *kw, const char *cmd, const c
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
     }
-    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+    make_node_certs_dir(gobj);  // Error already logged: the write below says it
     if(write_file_atomically(NODE_CERTS_DIR "/request", request, strlen(request), why, sizeof(why)) < 0) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot write the request: %s", gobj_yuno_role_plus_name(), cmd, why),
             0, 0, kw);
     }
     char out[1024];
-    int rc = run_shell_rc("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " start", out, sizeof(out));
+    int rc = run_shell_rc(gobj, "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " start", out, sizeof(out));
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INFO,
@@ -12276,29 +12353,70 @@ PRIVATE json_t *start_certs_job(hgobj gobj, json_t *kw, const char *cmd, const c
 }
 
 /***************************************************************************
- *  The lineages of certbot: a dict name -> {name, authenticator, row of
- *  the certificate}. NULL when node-certs is not there or fails (`why`)
+ *  The certificate of a lineage, that node-certs gives in base64: read
+ *  through a file, as ytls_read_cert_file() takes it. NULL with `why`
  ***************************************************************************/
-PRIVATE json_t *certbot_lineages(hgobj gobj, json_int_t warn_days, char *why, size_t why_size)
+PRIVATE json_t *read_cert_base64(hgobj gobj, const char *b64, char *why, size_t why_size)
+{
+    if(empty_string(b64)) {
+        snprintf(why, why_size, "%s", "node-certs gave no certificate");
+        return NULL;
+    }
+    if(make_node_certs_dir(gobj) < 0) {
+        snprintf(why, why_size, "cannot make %s (see the log)", NODE_CERTS_DIR);
+        return NULL;    // Error already logged
+    }
+    gbuffer_t *gbuf = gbuffer_base64_to_binary_from_peer(gobj, b64, strlen(b64));
+    if(!gbuf) {
+        snprintf(why, why_size, "%s", "node-certs gave a certificate that is not base64");
+        return NULL;    // Warning already logged
+    }
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), NODE_CERTS_DIR "/.lineage-%d.pem", (int)getpid());
+    int ret = write_file_atomically(tmp, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), why, why_size);
+    GBUFFER_DECREF(gbuf)
+    if(ret < 0) {
+        return NULL;
+    }
+    json_t *jn_cert = ytls_read_cert_file(gobj, tmp, NULL);
+    unlink(tmp);
+    if(!jn_cert) {
+        snprintf(why, why_size, "%s", "not a certificate");
+    }
+    return jn_cert;
+}
+
+/***************************************************************************
+ *  The lineages of certbot: a dict name -> {name, authenticator, row of
+ *  the certificate}. In the row of a certificate that is not read,
+ *  days_remaining and not_after are null and `error` says why. NULL when
+ *  node-certs is not there or fails (`why`)
+ ***************************************************************************/
+PRIVATE json_t *certbot_lineages(hgobj gobj, char *why, size_t why_size)
 {
     if(!node_certs_program_ok(why, why_size)) {
         return NULL;
     }
-    gbuffer_t *gbuf = run_command("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " list 2>/dev/null");
-    if(!gbuf) {
-        snprintf(why, why_size, "%s", "node-certs list did not run (see the log)");
-        return NULL;    // Error already logged
+    char *text;
+    int rc = run_shell(
+        "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " list",
+        gobj_read_integer_attr(gobj, "timeout_shell_command"),
+        &text
+    );
+    if(rc != 0) {
+        snprintf(why, why_size, "node-certs list failed: %s",
+            text? text : "it did not run, or did not end in its time (see the log)");
+        GBMEM_FREE(text)
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The certificates of certbot are not known: node-certs list failed",
+            "rc",           "%d", rc,
+            "why",          "%s", why,
+            NULL
+        );
+        return NULL;
     }
-    size_t len = gbuffer_leftbytes(gbuf);
-    char *text = gbmem_malloc(len + 1);
-    if(!text) {
-        GBUFFER_DECREF(gbuf)
-        snprintf(why, why_size, "%s", "no memory");
-        return NULL;    // Error already logged
-    }
-    memcpy(text, gbuffer_cur_rd_pointer(gbuf), len);
-    text[len] = 0;
-    GBUFFER_DECREF(gbuf)
 
     json_t *jn_lineages = json_object();
     time_t now = time(NULL);
@@ -12307,56 +12425,51 @@ PRIVATE json_t *certbot_lineages(hgobj gobj, json_int_t warn_days, char *why, si
         char *tab1 = strchr(line, '\t');
         char *tab2 = tab1? strchr(tab1 + 1, '\t') : NULL;
         if(!tab1 || !tab2) {
-            continue;
+            continue;   // not a certificate: a message of sudo
         }
         *tab1 = 0;
         *tab2 = 0;
         const char *name = line;
         const char *auth = tab1 + 1;
         const char *b64 = tab2 + 1;
-        json_t *row = json_pack("{s:s, s:s, s:s, s:I, s:s, s:I, s:s, s:o}",
+        json_t *row = json_pack("{s:s, s:s, s:s, s:n, s:s, s:n, s:s, s:[], s:s}",
             "name",             name,
             "authenticator",    auth,
             "cn",               "",
-            "days_remaining",   (json_int_t)0,
+            "days_remaining",
             "expires",          "",
-            "not_after",        (json_int_t)0,
+            "not_after",
             "spki_sha256",      "",
-            "dns_names",        json_array()
+            "dns_names",
+            "error",            ""
         );
         if(!row) {
             continue;   // not utf8
         }
-        gbuffer_t *gbuf_pem = *b64? gbuffer_base64_to_binary_from_peer(gobj, b64, strlen(b64)) : NULL;
-        char tmp[PATH_MAX];
-        snprintf(tmp, sizeof(tmp), NODE_CERTS_DIR "/.lineage-%d.pem", (int)getpid());
-        char error[256];
-        if(gbuf_pem && write_file_atomically(tmp, gbuffer_cur_rd_pointer(gbuf_pem),
-                gbuffer_leftbytes(gbuf_pem), error, sizeof(error)) == 0) {
-            json_t *jn_cert = ytls_read_cert_file(gobj, tmp, NULL);
-            unlink(tmp);
-            if(jn_cert) {
-                json_int_t not_after = kw_get_int(gobj, jn_cert, "not_after", 0, 0);
-                time_t t = (time_t)not_after;
-                struct tm tm;
-                char expires[32] = "";
-                if(gmtime_r(&t, &tm)) {
-                    strftime(expires, sizeof(expires), "%Y-%m-%d", &tm);
-                }
-                json_t *jn_cn = json_object_get(jn_cert, "cn");
-                json_object_set_new(row, "cn", jn_cn? json_incref(jn_cn) : json_string(""));
-                json_object_set(row, "dns_names", json_object_get(jn_cert, "dns_names"));
-                json_object_set(row, "spki_sha256", json_object_get(jn_cert, "spki_sha256"));
-                json_object_set_new(row, "not_after", json_integer(not_after));
-                json_object_set_new(row, "days_remaining", json_integer((not_after - (json_int_t)now) / 86400));
-                json_object_set_new(row, "expires", json_string(expires));
-                json_decref(jn_cert);
+        char error[256] = "";
+        json_t *jn_cert = read_cert_base64(gobj, b64, error, sizeof(error));
+        if(jn_cert) {
+            json_int_t not_after = kw_get_int(gobj, jn_cert, "not_after", 0, 0);
+            time_t t = (time_t)not_after;
+            struct tm tm;
+            char expires[32] = "";
+            if(gmtime_r(&t, &tm)) {
+                strftime(expires, sizeof(expires), "%Y-%m-%d", &tm);
             }
+            json_t *jn_cn = json_object_get(jn_cert, "cn");
+            json_object_set_new(row, "cn", jn_cn? json_incref(jn_cn) : json_string(""));
+            json_object_set(row, "dns_names", json_object_get(jn_cert, "dns_names"));
+            json_object_set(row, "spki_sha256", json_object_get(jn_cert, "spki_sha256"));
+            json_object_set_new(row, "not_after", json_integer(not_after));
+            json_object_set_new(row, "days_remaining", json_integer((not_after - (json_int_t)now) / 86400));
+            json_object_set_new(row, "expires", json_string(expires));
+            json_decref(jn_cert);
+        } else {
+            json_object_set_new(row, "error", json_string(error));
         }
-        GBUFFER_DECREF(gbuf_pem)
         json_object_set_new(jn_lineages, name, row);
     }
-    gbmem_free(text);
+    GBMEM_FREE(text)
     return jn_lineages;
 }
 
@@ -12371,6 +12484,7 @@ static const json_desc_t certbot_certs_desc[] = {
 {"expires",         "string",   "",         "12"},
 {"store_copy",      "string",   "",         "10"},
 {"dns_names",       "json",     "",         "30"},
+{"error",           "string",   "",         "30"},
 {0}
 };
 
@@ -12380,26 +12494,35 @@ static const json_desc_t certbot_certs_desc[] = {
 PRIVATE json_t *cmd_list_certbot_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     char why[512] = "";
-    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
+    json_t *jn_lineages = certbot_lineages(gobj, why, sizeof(why));
     if(!jn_lineages) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
     }
     const char *store_dir = gobj_read_str_attr(gobj, "cert_sync_store_dir");
     json_t *jn_data = json_array();
+    int not_read = 0;
     const char *name;
     json_t *row;
     json_object_foreach(jn_lineages, name, row) {
+        if(!empty_string(kw_get_str(gobj, row, "error", "", 0))) {
+            not_read++;
+        }
         char path[PATH_MAX];
         char crt_name[NAME_MAX + 1];
         snprintf(crt_name, sizeof(crt_name), "%s.crt", name);
         const char *copy = "none";
         if(build_path(path, sizeof(path), store_dir, crt_name, NULL) && access(path, F_OK) == 0) {
             json_t *jn_copy = ytls_read_cert_file(gobj, path, NULL);
-            copy = (jn_copy && strcmp(kw_get_str(gobj, jn_copy, "spki_sha256", "?", 0),
-                kw_get_str(gobj, row, "spki_sha256", "", 0)) == 0 &&
-                kw_get_int(gobj, jn_copy, "not_after", 0, 0) == kw_get_int(gobj, row, "not_after", -1, 0))?
-                "same" : "differs";
+            if(!empty_string(kw_get_str(gobj, row, "error", "", 0))) {
+                copy = "unknown";
+            } else if(jn_copy && strcmp(kw_get_str(gobj, jn_copy, "spki_sha256", "?", 0),
+                    kw_get_str(gobj, row, "spki_sha256", "", 0)) == 0 &&
+                    kw_get_int(gobj, jn_copy, "not_after", 0, 0) == kw_get_int(gobj, row, "not_after", -1, 0)) {
+                copy = "same";
+            } else {
+                copy = "differs";
+            }
             JSON_DECREF(jn_copy)
         }
         json_object_set_new(row, "store_copy", json_string(copy));
@@ -12407,7 +12530,11 @@ PRIVATE json_t *cmd_list_certbot_certs(hgobj gobj, const char *cmd, json_t *kw, 
     }
     JSON_DECREF(jn_lineages)
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: %d certificates of certbot", gobj_yuno_role_plus_name(), (int)json_array_size(jn_data)),
+        not_read > 0?
+            json_sprintf("%s: %d certificates of certbot, %d of them not read (see error)",
+                gobj_yuno_role_plus_name(), (int)json_array_size(jn_data), not_read) :
+            json_sprintf("%s: %d certificates of certbot",
+                gobj_yuno_role_plus_name(), (int)json_array_size(jn_data)),
         json_desc_to_schema(certbot_certs_desc), jn_data, kw);
 }
 
@@ -12422,7 +12549,11 @@ PRIVATE json_t *cmd_certbot_status(hgobj gobj, const char *cmd, json_t *kw, hgob
             json_sprintf("%s: %s", gobj_yuno_role_plus_name(), why), 0, 0, kw);
     }
     char out[2048];
-    int rc = run_shell_rc("/usr/bin/sudo -n " NODE_CERTS_PROGRAM " status", out, sizeof(out));
+    int rc = run_shell_rc(gobj, "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " status", out, sizeof(out));
+    if(rc != 0) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: node-certs status failed: %s", gobj_yuno_role_plus_name(), out), 0, 0, kw);
+    }
     json_t *jn_data = json_object();
     char *save = NULL;
     for(char *line = strtok_r(out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
@@ -12435,7 +12566,7 @@ PRIVATE json_t *cmd_certbot_status(hgobj gobj, const char *cmd, json_t *kw, hgob
             }
         }
     }
-    return msg_iev_build_response(gobj, rc == 0? 0 : -1,
+    return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: certbot %s, account '%s', dns plugin '%s', credentials %s", gobj_yuno_role_plus_name(),
             kw_get_str(gobj, jn_data, "version", "?", 0), kw_get_str(gobj, jn_data, "email", "", 0),
             kw_get_str(gobj, jn_data, "dns_plugin", "", 0), kw_get_str(gobj, jn_data, "credentials", "no", 0)),
@@ -12515,7 +12646,7 @@ PRIVATE json_t *cmd_certs_job_status(hgobj gobj, const char *cmd, json_t *kw, hg
     char command[128];
     snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " journal %d", lines);
     char out[WEBSERVER_OUTPUT_MAX * 4];
-    run_shell_rc(command, out, sizeof(out));
+    run_shell_rc(gobj, command, out, sizeof(out));
     return msg_iev_build_response(gobj, 0,
         json_sprintf("%s: %s", gobj_yuno_role_plus_name(), empty_string(result)? "no job ran" : result),
         0,
@@ -12542,7 +12673,7 @@ PRIVATE json_t *cmd_set_certbot_account(hgobj gobj, const char *cmd, json_t *kw,
     char command[512];
     snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " set-email '%s'", email);
     char out[512];
-    int rc = run_shell_rc(command, out, sizeof(out));
+    int rc = run_shell_rc(gobj, command, out, sizeof(out));
     return msg_iev_build_response(gobj, rc == 0? 0 : -1,
         json_sprintf("%s: set-certbot-account: %s", gobj_yuno_role_plus_name(), out), 0, 0, kw);
 }
@@ -12576,7 +12707,7 @@ PRIVATE json_t *cmd_set_certbot_credentials(hgobj gobj, const char *cmd, json_t 
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: content64 is not base64", gobj_yuno_role_plus_name()), 0, 0, kw);
     }
-    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+    make_node_certs_dir(gobj);  // Error already logged: the write below says it
     char tmp[PATH_MAX];
     snprintf(tmp, sizeof(tmp), NODE_CERTS_DIR "/.credentials-%d", (int)getpid());
     int ret = write_file_atomically(tmp, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf), why, sizeof(why));
@@ -12592,10 +12723,32 @@ PRIVATE json_t *cmd_set_certbot_credentials(hgobj gobj, const char *cmd, json_t 
     snprintf(command, sizeof(command), "/usr/bin/sudo -n " NODE_CERTS_PROGRAM " set-credentials '%s' < '%s'",
         plugin, tmp);
     char out[2048];
-    int rc = run_shell_rc(command, out, sizeof(out));
+    int rc = run_shell_rc(gobj, command, out, sizeof(out));
     unlink(tmp);
     return msg_iev_build_response(gobj, rc == 0? 0 : -1,
         json_sprintf("%s: set-certbot-credentials %s: %s", gobj_yuno_role_plus_name(), plugin, out), 0, 0, kw);
+}
+
+/***************************************************************************
+ *  The files of the web server in a list of what was not read (the other
+ *  entries are directories of certificates), as text (yours,
+ *  gbmem_free()). NULL when every one was read
+ ***************************************************************************/
+PRIVATE char *unread_webserver_confs(hgobj gobj, json_t *jn_unread)
+{
+    const char *dir = gobj_read_str_attr(gobj, "webserver_dir");
+    json_t *jn_confs = json_array();
+    size_t idx;
+    json_t *jn_what;
+    json_array_foreach(jn_unread, idx, jn_what) {
+        const char *what = json_string_value(jn_what);
+        if(what && (strncmp(what, dir, strlen(dir)) == 0 || strncmp(what, "conf (", 6) == 0)) {
+            json_array_append(jn_confs, jn_what);
+        }
+    }
+    char *text = json_array_size(jn_confs) > 0? json2uglystr(jn_confs) : NULL;
+    JSON_DECREF(jn_confs)
+    return text;
 }
 
 /***************************************************************************
@@ -12612,52 +12765,88 @@ PRIVATE json_t *cmd_delete_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
 
     /*
-     *  Who uses it
+     *  Who uses it: the row of the store, or the one of a certificate that
+     *  is named and not there (`missing`). nginx can read a lineage of
+     *  certbot from /etc/letsencrypt/live/<name>/ with no copy in the store.
      */
     json_t *jn_unread = json_array();
     json_t *jn_rows = build_certs_inventory(gobj, 21, jn_unread);
-    JSON_DECREF(jn_unread)
-    json_t *found = NULL;
+    if(!jn_rows) {
+        JSON_DECREF(jn_unread)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a path of the certificates is too long", gobj_yuno_role_plus_name()), 0, 0, kw);
+    }
+    BOOL found = FALSE;
+    json_t *jn_used_by = json_array();
     size_t idx;
     json_t *row;
     json_array_foreach(jn_rows, idx, row) {
         if(strcmp(kw_get_str(gobj, row, "name", "", 0), name) == 0 &&
-                strcmp(kw_get_str(gobj, row, "store", "", 0), "node") == 0 &&
-                strcmp(kw_get_str(gobj, row, "status", "", 0), "missing") != 0) {
-            found = row;
-            break;
+                strcmp(kw_get_str(gobj, row, "store", "", 0), "node") == 0) {
+            if(strcmp(kw_get_str(gobj, row, "status", "", 0), "missing") != 0) {
+                found = TRUE;
+            }
+            json_array_extend(jn_used_by, json_object_get(row, "used_by"));
         }
     }
-    json_t *jn_used_by = found? json_object_get(found, "used_by") : NULL;
+    JSON_DECREF(jn_rows)
+
+    /*
+     *  Is it a lineage of certbot
+     */
+    BOOL of_certbot = FALSE;
+    char why[512] = "";
+    json_t *jn_lineages = certbot_lineages(gobj, why, sizeof(why));
+    if(jn_lineages) {
+        of_certbot = json_object_get(jn_lineages, name)? TRUE : FALSE;
+        JSON_DECREF(jn_lineages)
+    } else if(access(NODE_CERTS_PROGRAM, X_OK) == 0 && !force) {
+        JSON_DECREF(jn_unread)
+        JSON_DECREF(jn_used_by)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: is %s of certbot? Not known, nothing deleted: %s. force=1 to delete it from the store",
+                gobj_yuno_role_plus_name(), name, why),
+            0, 0, kw);
+    }
+
+    if(!found && !of_certbot) {
+        JSON_DECREF(jn_unread)
+        JSON_DECREF(jn_used_by)
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: no certificate %s in the store (info-certs)", gobj_yuno_role_plus_name(), name),
+            0, 0, kw);
+    }
     if(json_array_size(jn_used_by) > 0 && !force) {
         char *users = json2uglystr(jn_used_by);
         json_t *resp = msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s is used by %s: change them first, or force=1", gobj_yuno_role_plus_name(),
                 name, users? users : "?"),
             0, 0, kw);
-        GBMEM_FREE(users);
-        JSON_DECREF(jn_rows)
+        GBMEM_FREE(users)
+        JSON_DECREF(jn_unread)
+        JSON_DECREF(jn_used_by)
         return resp;
     }
-    JSON_DECREF(jn_rows)
+    JSON_DECREF(jn_used_by)
+    char *unread = unread_webserver_confs(gobj, jn_unread);
+    JSON_DECREF(jn_unread)
+    if(unread && !force) {
+        json_t *resp = msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: files of the web server not read, so who uses %s is not known: %s. "
+                "force=1 to delete it anyway", gobj_yuno_role_plus_name(), name, unread),
+            0, 0, kw);
+        GBMEM_FREE(unread)
+        return resp;
+    }
+    GBMEM_FREE(unread)
 
-    /*
-     *  A lineage of certbot: root deletes it, and its copies
-     */
-    char why[512] = "";
-    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
-    if(jn_lineages && json_object_get(jn_lineages, name)) {
-        JSON_DECREF(jn_lineages)
+    if(of_certbot) {
+        /*
+         *  Root deletes it, and its copies
+         */
         char request[512];
         snprintf(request, sizeof(request), "action=delete\ncert_name=%s\n", name);
         return start_certs_job(gobj, kw, "delete-cert", request);
-    }
-    JSON_DECREF(jn_lineages)
-
-    if(!found) {
-        return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: no certificate %s in the store (info-certs)", gobj_yuno_role_plus_name(), name),
-            0, 0, kw);
     }
 
     /*
@@ -12749,7 +12938,8 @@ PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     }
 
     char why[512] = "";
-    json_t *jn_lineages = certbot_lineages(gobj, 21, why, sizeof(why));
+    json_t *jn_lineages = certbot_lineages(gobj, why, sizeof(why));
+    BOOL certbot_not_known = !jn_lineages && access(NODE_CERTS_PROGRAM, X_OK) == 0;   // Error already logged
     BOOL of_certbot = jn_lineages && json_object_get(jn_lineages, name);
     JSON_DECREF(jn_lineages)
     if(of_certbot) {
@@ -12783,7 +12973,7 @@ PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj 
     snprintf(tmp_crt, sizeof(tmp_crt), NODE_CERTS_DIR "/.install-%d.crt", (int)getpid());
     snprintf(tmp_key, sizeof(tmp_key), NODE_CERTS_DIR "/.install-%d.key", (int)getpid());
     snprintf(tmp_chain, sizeof(tmp_chain), NODE_CERTS_DIR "/.install-%d.chain", (int)getpid());
-    mkdir(NODE_CERTS_DIR, 0700);    // there already, mostly
+    make_node_certs_dir(gobj);  // Error already logged: the write below says it
 
     /*
      *  Checked before anything moves: the certificate, its key, the pair,
@@ -12863,13 +13053,18 @@ PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         NULL
     );
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: %s in the store, its key is its pair; the yunos and the web server reloaded",
-            gobj_yuno_role_plus_name(), name),
+        json_sprintf("%s: %s in the store, its key is its pair; the yunos and the web server reloaded%s",
+            gobj_yuno_role_plus_name(), name, certbot_not_known?
+                ". The certificates of certbot are not known (see the log): if it has one of this name, "
+                "the next sync writes over it" : ""),
         0, jn_data, kw);
 }
 
-#define GUI_PREVIOUS_KEEP   3
-#define GUI_MAX_BYTES       ((json_int_t)512*1024*1024)
+#define GUI_PREVIOUS_KEEP       3
+#define GUI_MAX_BYTES           ((json_int_t)512*1024*1024)     // of a bundle, compressed
+#define GUI_MAX_UNPACKED_BYTES  ((json_int_t)2*1024*1024*1024)  // of a bundle, unpacked
+#define GUI_KEEP_FREE_PERCENT   5           // of the disk, that upload-gui does not use
+#define GUI_UPLOAD_STALE_S      (60*60)     // an upload with no new part in this time was left
 
 /***************************************************************************
  *  The previous versions of a SPA, newest first: names .<fqdn>.prev-<stamp>
@@ -12922,7 +13117,7 @@ PRIVATE int exchange_dirs(const char *from, const char *to, BOOL *exchanged, cha
 /***************************************************************************
  *  Keep the newest GUI_PREVIOUS_KEEP previous versions of a SPA
  ***************************************************************************/
-PRIVATE void gui_prune_previous(const char *gui_dir, const char *fqdn)
+PRIVATE void gui_prune_previous(hgobj gobj, const char *gui_dir, const char *fqdn)
 {
     json_t *jn_prev = gui_previous_versions(gui_dir, fqdn);
     for(size_t i = GUI_PREVIOUS_KEEP; i < json_array_size(jn_prev); i++) {
@@ -12932,10 +13127,103 @@ PRIVATE void gui_prune_previous(const char *gui_dir, const char *fqdn)
             char command[PATH_MAX + 32];
             char ignore[256];
             snprintf(command, sizeof(command), "rm -rf '%s'", path);
-            run_shell_rc(command, ignore, sizeof(ignore));
+            run_shell_rc(gobj, command, ignore, sizeof(ignore));
         }
     }
     JSON_DECREF(jn_prev)
+}
+
+/***************************************************************************
+ *  The bytes that upload-gui can use of the disk of `gui_dir`: what is free
+ *  but GUI_KEEP_FREE_PERCENT of it. -1 when it is not known (logged)
+ ***************************************************************************/
+PRIVATE json_int_t gui_disk_room(hgobj gobj, const char *gui_dir)
+{
+    struct statvfs vfs;
+    if(statvfs(gui_dir, &vfs) != 0) {
+        int errno_ = errno;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the free space of the directory of the SPAs",
+            "path",         "%s", gui_dir,
+            "errno",        "%d", errno_,
+            "serrno",       "%s", strerror(errno_),
+            NULL
+        );
+        return -1;
+    }
+    json_int_t unit = (json_int_t)(vfs.f_frsize? vfs.f_frsize : vfs.f_bsize);
+    json_int_t keep = ((json_int_t)vfs.f_blocks / 100) * GUI_KEEP_FREE_PERCENT;
+    json_int_t room = ((json_int_t)vfs.f_bavail - keep) * unit;
+    return room > 0? room : 0;
+}
+
+/***************************************************************************
+ *  Remove the uploads of other SPAs that were left with no end
+ ***************************************************************************/
+PRIVATE void gui_remove_left_uploads(hgobj gobj, const char *gui_dir, const char *upload_name)
+{
+    DIR *d = opendir(gui_dir);
+    if(!d) {
+        return; // the write of the part says it
+    }
+    time_t now = time(NULL);
+    struct dirent *de;
+    while((de = readdir(d)) != NULL) {
+        size_t len = strlen(de->d_name);
+        if(strncmp(de->d_name, ".upload-", 8) != 0 || len < 7 + 8 ||
+                strcmp(de->d_name + len - 7, ".tar.gz") != 0 ||
+                strcmp(de->d_name, upload_name) == 0) {
+            continue;
+        }
+        struct stat st;
+        if(fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) ||
+                now - st.st_mtime < GUI_UPLOAD_STALE_S) {
+            continue;
+        }
+        int ret = unlinkat(dirfd(d), de->d_name, 0);
+        int errno_ = errno;
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "An upload of a SPA left with no end is removed",
+            "name",         "%s", de->d_name,
+            "size",         "%lld", (long long)st.st_size,
+            "result",       "%s", ret == 0? "removed" : strerror(errno_),
+            NULL
+        );
+    }
+    closedir(d);
+}
+
+/***************************************************************************
+ *  Does the bundle fit, unpacked? It is unpacked to count its bytes, up to
+ *  the most that it can use. FALSE with `why`
+ ***************************************************************************/
+PRIVATE BOOL gui_bundle_fits(hgobj gobj, const char *gui_dir, const char *upload, char *why, size_t why_size)
+{
+    json_int_t room = gui_disk_room(gobj, gui_dir);
+    if(room < 0) {
+        snprintf(why, why_size, "%s", "the free space of the disk is not known (see the log)");
+        return FALSE;   // Error already logged
+    }
+    json_int_t max = room < GUI_MAX_UNPACKED_BYTES? room : GUI_MAX_UNPACKED_BYTES;
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command), "gzip -dc '%s' 2>/dev/null | head -c %lld | wc -c",
+        upload, (long long)max + 1);
+    char out[256];
+    int rc = run_shell_ms(command, gobj_read_integer_attr(gobj, "timeout_unpack_gui"), out, sizeof(out));
+    if(rc != 0) {
+        snprintf(why, why_size, "cannot measure the bundle: %s", out);
+        return FALSE;
+    }
+    if(atoll(out) > max) {
+        snprintf(why, why_size, "unpacked, it is over %lld MB: %s", (long long)(max / (1024*1024)),
+            max < GUI_MAX_UNPACKED_BYTES? "the room of the disk" : "the most that a bundle can have");
+        return FALSE;
+    }
+    return TRUE;
 }
 
 /***************************************************************************
@@ -12996,6 +13284,18 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: upload-gui: this part goes past size", gobj_yuno_role_plus_name()), 0, 0, kw);
     }
+    if(offset == 0) {
+        gui_remove_left_uploads(gobj, gui_dir, upload_name);
+        json_int_t room = gui_disk_room(gobj, gui_dir);
+        if(room >= 0 && size > room) {      // not known: the write says it
+            GBUFFER_DECREF(gbuf)
+            return msg_iev_build_response(gobj, -1,
+                json_sprintf("%s: upload-gui %s: no room for %lld bytes in %s: %lld can be used "
+                    "(%d%% of the disk stays free)", gobj_yuno_role_plus_name(), fqdn,
+                    (long long)size, gui_dir, (long long)room, GUI_KEEP_FREE_PERCENT),
+                0, 0, kw);
+        }
+    }
     int fd = open(upload, O_WRONLY|O_CREAT|O_CLOEXEC|O_NOFOLLOW|(offset == 0? O_TRUNC : O_APPEND), 0600);
     BOOL written = FALSE;
     if(fd >= 0) {
@@ -13031,12 +13331,12 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     /*
      *  The last part: the whole file checked, unpacked, exchanged
      */
-    size_t len = 0;
-    char *whole = read_file_content(gobj, upload, &len, why, sizeof(why));
     char hex[SHA256_HEX_LEN + 1] = "";
-    if(whole) {
-        sha256_hex(whole, len, hex, sizeof(hex));
-        gbmem_free(whole);
+    if(!sha256_of_file(upload, hex, sizeof(hex), why, sizeof(why))) {
+        unlink(upload);
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: upload-gui %s: cannot read what arrived: %s", gobj_yuno_role_plus_name(), fqdn, why),
+            0, 0, kw);
     }
     if(strcmp(hex, sha) != 0) {
         unlink(upload);
@@ -13059,20 +13359,22 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     char command[PATH_MAX*5 + 256];
     char out[WEBSERVER_OUTPUT_MAX];
     int rc = -1;
-    if(snprintf(command, sizeof(command),
+    if(!gui_bundle_fits(gobj, gui_dir, upload, why, sizeof(why))) {
+        snprintf(out, sizeof(out), "%s", why);
+    } else if(snprintf(command, sizeof(command),
             "mkdir -m 0755 '%s' && tar -xzf '%s' -C '%s' --no-same-owner --no-same-permissions "
             "&& chmod -R u+rwX,go+rX,go-w '%s' && test -z \"$(find '%s' -type l -print -quit)\" "
             "|| { echo 'a symbolic link in the bundle, or tar failed'; false; }",
             new_dir, upload, new_dir, new_dir, new_dir) >= (int)sizeof(command)) {
         snprintf(out, sizeof(out), "%s", "a path too long");
     } else {
-        rc = run_shell_rc(command, out, sizeof(out));
+        rc = run_shell_ms(command, gobj_read_integer_attr(gobj, "timeout_unpack_gui"), out, sizeof(out));
     }
     unlink(upload);
     if(rc != 0) {
         snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
         char ignore[256];
-        run_shell_rc(command, ignore, sizeof(ignore));
+        run_shell_rc(gobj, command, ignore, sizeof(ignore));
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: upload-gui %s: the bundle is not taken, nothing changed: %s",
                 gobj_yuno_role_plus_name(), fqdn, out),
@@ -13083,7 +13385,7 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     if(exchange_dirs(new_dir, target, &exchanged, why, sizeof(why)) < 0) {
         snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
         char ignore[256];
-        run_shell_rc(command, ignore, sizeof(ignore));
+        run_shell_rc(gobj, command, ignore, sizeof(ignore));
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -13102,7 +13404,7 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         if(build_path(prev, sizeof(prev), gui_dir, prev_name, NULL)) {
             rename(new_dir, prev);  // the old version, kept
         }
-        gui_prune_previous(gui_dir, fqdn);
+        gui_prune_previous(gobj, gui_dir, fqdn);
     }
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
@@ -13342,7 +13644,7 @@ PRIVATE json_t *cmd_delete_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             snprintf(out, sizeof(out), "%s", "a path too long");
         } else {
             snprintf(command, sizeof(command), "rm -rf '%s'", path);
-            rc = run_shell_rc(command, out, sizeof(out));
+            rc = run_shell_rc(gobj, command, out, sizeof(out));
         }
         if(rc == 0) {
             json_array_append(jn_removed, jn_entry);
@@ -13598,9 +13900,12 @@ PRIVATE void remove_pid_file(void)
  *  The MainPID of agent22's unit (its watcher): 0 when the unit does not
  *  run it, or there is no systemctl
  ***************************************************************************/
-PRIVATE long agent22_unit_pid(void)
+PRIVATE long agent22_unit_pid(hgobj gobj)
 {
-    gbuffer_t *gbuf = run_command("systemctl show -p MainPID --value " AGENT22_UNIT " 2>/dev/null");
+    gbuffer_t *gbuf = run_command_timeout(
+        "systemctl show -p MainPID --value " AGENT22_UNIT " 2>/dev/null",
+        (int)gobj_read_integer_attr(gobj, "timeout_shell_command")
+    );
     if(!gbuf) {
         return 0;   // Error already logged
     }

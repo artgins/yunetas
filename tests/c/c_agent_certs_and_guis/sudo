@@ -1,0 +1,10 @@
+#!/bin/sh
+#
+#   A stand-in of sudo for the test: `sudo -n <program> [args]` runs the
+#   program, as the user of the sandbox.
+#
+#   Copyright (c) 2026, ArtGins.
+#   All Rights Reserved.
+#
+shift
+exec "$@"

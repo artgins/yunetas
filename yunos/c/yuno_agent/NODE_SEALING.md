@@ -805,7 +805,8 @@ next restart of the web server.
   `certs-job-status` gives the result and the journal of the unit.
 - After an `issue-cert`, the program runs `copy-certs.sh --wait`, so the
   store has the copy at once.
-- `delete-cert` refuses a certificate that `info-certs` shows in use, unless
+- `delete-cert` refuses a certificate that is in use, or whose users are not
+  known (a file of nginx that is not read, a `node-certs` that fails), unless
   `force=1`. It deletes the lineage of certbot, the copies of the store,
   and the name in `certs.list`. A certificate that certbot does not have is
   deleted by the agent itself.

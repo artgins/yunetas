@@ -20,7 +20,10 @@
  *          4. a process not read between two calls of
  *             node_sample_forget_procs() is forgotten;
  *          5. a file that cannot be read leaves its figures out, said once
- *             until it can be read again.
+ *             until it can be read again;
+ *          6. the last figures can be read again with no new sample, and a
+ *             sample too soon after the last one gives the same figures;
+ *          7. the PSS of a large process is read once in its period.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.

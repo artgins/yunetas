@@ -618,6 +618,37 @@ that 10 s is short, raise it in the agent's config:
 }
 ```
 
+The commands of the certificates, of nginx and of the SPAs run programs
+too: `node-certs`, `nginx`, `systemctl`, `cp`, `rm` and `tar`. The agent waits
+for them in the same way. Two attributes give the milliseconds that they
+have, and 0 is no limit:
+
+| Attribute | Default | The programs |
+|---|---|---|
+| `timeout_shell_command` | 20000 | One program of a command: `node-certs`, `nginx -t`, `systemctl`, the copy of a configuration, an `rm`. |
+| `timeout_unpack_gui` | 120000 | `upload-gui`, when it measures a bundle and when it unpacks it. |
+
+```json
+{
+    "global": {
+        "agent.timeout_shell_command": 60000,
+        "agent.timeout_unpack_gui": 300000
+    }
+}
+```
+
+When a program does not end in its time, the agent kills it, the log has the
+same ERROR, and the command says it:
+
+```text
+list-certbot-certs
+-1 "yuneta_agent^node: node-certs list failed: it did not run, or did not end in its time (see the log)"
+```
+
+The agent cannot kill a program of root (what `sudo` runs). It stops waiting
+for it, and the program ends by itself. Up to 7.34.57 these programs had no
+limit: one that did not end held the agent.
+
 `read-file`, `read-json` and `read-binary-file` read **regular files** only.
 A FIFO, a socket, a device or a directory under `/yuneta` answers a negative
 result that says *"not a regular file"*, at once. Up to 7.33.0 the agent
@@ -1463,6 +1494,10 @@ store   name            status    days_remaining expires    cn              key 
 The comment of the answer counts what needs a look:
 `43 certificates: 2 expired, 1 expiring (fewer than 21 days), 0 to look at`.
 
+When the agent cannot read a directory of certificates or a file of nginx,
+the comment names it (`Not read: [...]`), because the users that the file
+names are not in `used_by`.
+
 The agent reads two directories:
 
 | `store` | Directory | Key of `<name>.crt` | What is there |
@@ -1548,12 +1583,41 @@ What each command does:
 |---|---|---|
 | `issue-cert` | `certbot certonly` with the DNS plugin and its credentials, or `--webroot` with `/var/lib/yuneta/acme-webroot` (below). After a real certificate, `node-certs` adds the name to `certs.list` when that file has a line (without it, every certificate is copied), and runs the certbot hook of the package. So the store has the copy at once, and nginx and the yunos reload. | `agent-deploy` |
 | `renew-certs` | `certbot renew`, of one certificate or of all that are due. `dry_run=1` tests every renewal and saves nothing. The renewal starts at once (7.34.53+): `node-certs` gives `--no-random-sleep-on-renew`, so certbot does not first wait up to 8 minutes, as it does in its own timer. With a DNS plugin, a renewal takes about 3 minutes, because the plugin waits for the record to spread. | `agent-deploy` |
-| `delete-cert` | Refused while `info-certs` shows a user of the certificate in the store, unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list` (that whole name only: `www.example.com` stays when `example.com` goes). For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
-| `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). A name that the store has needs `replace=1`. | `agent-deploy` |
+| `delete-cert` | Refused while the certificate has a user, or when its users are not known (see [below](#yuneta-agent-delete-cert)), unless `force=1`. For a certificate of certbot, the job deletes its lineage, its copies in the store and its name in `certs.list` (that whole name only: `www.example.com` stays when `example.com` goes). For a certificate that only the store has, the agent moves its files to `/yuneta/store/certs/.deleted/<name>@<time>/`. | `agent-deploy` |
+| `install-cert` | Puts in the store `<name>.crt`, `private/<name>.key` (0600) and, when given, `<name>.chain`. The agent first checks that each is what it says and that the key is the key of the certificate. Then it moves them in place, the key first and the `.crt` last, and reloads the yunos and nginx. A name that certbot has is refused (the next sync writes over it). When `node-certs` cannot say which names certbot has, the certificate is installed and the answer says that. A name that the store has needs `replace=1`. | `agent-deploy` |
 | `set-certbot-account` | The email of the account of certbot, in `/etc/yuneta/node-certs.conf`. | `agent-deploy` |
 | `set-certbot-credentials` | The credentials of the DNS plugin, in `/etc/yuneta/certbot/<plugin>.ini` (root, 0600). Each lineage that reads the credentials of that plugin from another file reads them from there afterwards, and `node-certs` keeps a copy of each changed conf (`<name>.conf.bak-<time>`). A copy of the same credentials in `/yuneta/store/certs/` goes. | `agent-deploy` |
-| `list-certbot-certs` | The lineages of certbot: name, challenge, days left, domains, and `store_copy` (`same`, `differs` or `none`). | `agent-read` |
+| `list-certbot-certs` | The lineages of certbot: name, challenge, days left, domains, and `store_copy` (`same`, `differs` or `none`). A certificate that the agent cannot read has null in `days_remaining` and `not_after`, `unknown` in `store_copy`, and the reason in `error`. When `node-certs` fails, the command answers -1 with what it said. | `agent-read` |
 | `certbot-status`, `certs-job-status` | certbot and its configuration. The result and the journal of the last job. | `agent-read` |
+
+(yuneta-agent-delete-cert)=
+### When `delete-cert` refuses
+
+`delete-cert` deletes nothing in these cases, and `force=1` deletes it anyway:
+
+- The certificate has a user: this agent, an enabled yuno, or a vhost of
+  nginx. A vhost that names `/etc/letsencrypt/live/<name>/` is a user of the
+  certificate `<name>` of certbot, with or without a copy in the store.
+- The agent cannot read a file of nginx, so its users are not known.
+- `node-certs` is on the node and fails, so the agent does not know if the
+  certificate is of certbot. With `force=1` the agent then deletes only the
+  files of the store.
+
+```text
+delete-cert name=app.example.com
+-1 "yuneta_agent^node: app.example.com is used by ["webserver"]: change them first, or force=1"
+delete-cert name=app.example.com
+-1 "yuneta_agent^node: files of the web server not read, so who uses app.example.com is not known:
+    ["/yuneta/bin/nginx/conf/conf.d/app.conf (line 3: the block 'server' is not closed)"]. force=1 to delete it anyway"
+```
+
+Up to 7.34.57 the three cases did not stop it. `delete-cert` started the job
+that deletes a lineage that nginx reads, when the store had no copy of it. A
+file of nginx that was not read counted as a file with no certificates. And
+`list-certbot-certs` answered `0 certificates of certbot` when `node-certs`
+failed, and `0` days left for a certificate that it did not read.
+
+### The webroot challenge, and the credentials
 
 The webroot challenge always uses `/var/lib/yuneta/acme-webroot`, a
 directory of root. certbot writes the challenge there as root, so never in a
@@ -1609,18 +1673,34 @@ ycommand -c 'delete-gui fqdn=old.example.com'
 A large bundle goes in parts: each part gives the `offset` where it goes,
 `0` for the first and the bytes sent so far for the next. The agent appends
 each part to `/yuneta/gui/.upload-<fqdn>.tar.gz`, and refuses a part whose
-`offset` is not the size it has. A part at `offset=0` starts over. When the
-last part arrives, the agent does these steps:
+`offset` is not the size it has. A part at `offset=0` starts over. The agent
+refuses the first part when the disk has no room for `size` bytes. It always
+keeps 5 % of the disk free. With the first part it also removes the uploads
+of other SPAs that got no part for an hour. When the last part arrives, the
+agent does these steps:
 
 1. It checks the `sha256` of the whole file. Another `sha256` removes the
    file, and nothing changes.
-2. It unpacks the file into `/yuneta/gui/.<fqdn>.new-<time>/` (`tar`, with
+2. It counts the bytes of the bundle, unpacked. When they are over 2 GiB, or
+   over the room of the disk, the file is removed and nothing changes.
+3. It unpacks the file into `/yuneta/gui/.<fqdn>.new-<time>/` (`tar`, with
    no owner and no mode of the archive). A bundle with a symbolic link is
    refused, and nothing changes.
-3. It exchanges that directory with `/yuneta/gui/<fqdn>/` in one step
+4. It exchanges that directory with `/yuneta/gui/<fqdn>/` in one step
    (`renameat2(RENAME_EXCHANGE)`). So nginx never serves half a bundle.
-4. It keeps the old version as `/yuneta/gui/.<fqdn>.prev-<time>/`, the
+5. It keeps the old version as `/yuneta/gui/.<fqdn>.prev-<time>/`, the
    last 3.
+
+The answer says which of the two sizes does not fit:
+
+```text
+upload-gui app.example.com: no room for 104857600 bytes in /yuneta/gui: 63762432 can be used (5% of the disk stays free)
+upload-gui app.example.com: the bundle is not taken, nothing changed: unpacked, it is over 60 MB: the room of the disk
+```
+
+Up to 7.34.57 the agent looked at neither, and a bundle filled the disk of
+the node. The agent reads the file a chunk at a time for its `sha256`. Up to
+7.34.57 it read the whole file, so a bundle of 200 MB took 200 MB of memory.
 
 `rollback-gui` exchanges the SPA with its newest previous version. What was
 in place becomes the newest previous version, so a second `rollback-gui`
