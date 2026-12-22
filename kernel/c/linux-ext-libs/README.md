@@ -300,6 +300,30 @@ Every node that builds from source must run `./extrae.sh &&
 > reinstalled, which is how every node that builds from source learns that
 > its external libraries are stale.
 >
+### PCRE2 10.50: twelve advisories (configure-libs.sh v1.38)
+
+- **PCRE2** `pcre2-10.49` -> `pcre2-10.50` (2026-12-15). Twelve GHSA
+  advisories. A user of Yuneta can write a pattern: the `rkey` of `open-list`
+  (timeranger2 and `C_TRANGER`, with the JIT) and the filters of the control
+  center (with no JIT). Four advisories are in the code that runs such a
+  pattern, and all four are writes out of bounds:
+  - GHSA-xp6h-2mfg-88g9, high: the JIT, with possessive groups and arguments
+    of a recursion.
+  - GHSA-46fg-xrp3-pq67, high: the JIT, after a group with the quantifier
+    `{0}`.
+  - GHSA-q9x7-hgmq-fm6m, medium: the JIT, with possessive repeats of a back
+    reference.
+  - GHSA-x6q9-rrjj-fq64, medium: `pcre2_match()`, with an assertion repeated
+    `{65535,}`.
+- The other eight are in functions that Yuneta does not call
+  (`pcre2_dfa_match()`, `pcre2_substring_list_get()`), on 32-bit systems, or
+  in the compile of very large patterns.
+- The license text did not change.
+
+PCRE2 is linked statically into every yuno, so every yuno needs a rebuild.
+Every node that builds from source must run `./extrae.sh &&
+./configure-libs.sh` again (`yunetas build` refuses until then).
+
 > **Moving a library is two lines, and the second is not typed**: change its
 > `TAG_<LIB>` in `repos2clone.sh`, then run
 > `scripts/release_pins.sh --write libs`, which writes its `COMMIT_<LIB>`.

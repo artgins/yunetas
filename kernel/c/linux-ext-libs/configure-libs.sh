@@ -427,7 +427,17 @@
 #       Every node that builds from source must run
 #       `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.37"
+#   version 1.38
+#       upgrade to pcre2-10.50 (was pcre2-10.49): twelve GHSA advisories, two
+#       of them "high" (GHSA-xp6h-2mfg-88g9 and GHSA-46fg-xrp3-pq67: writes
+#       out of bounds in the JIT matcher). A pattern of a user reaches the
+#       JIT here: the `rkey` of timeranger2, which open-list and the lists of
+#       the control center take. libpcre2-8.a is linked statically, so every
+#       yuno must be rebuilt and relinked. No header or CMakeLists change
+#       rides along. Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again.
+
+VERSION="1.38"
 
 
 source ./repos2clone.sh
