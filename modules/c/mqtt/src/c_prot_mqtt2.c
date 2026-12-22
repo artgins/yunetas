@@ -432,6 +432,7 @@ typedef struct _PRIVATE_DATA {
     BOOL oversize_said;             // an outgoing PUBLISH past the peer's Maximum Packet Size said on this connection
     json_int_t msgs_dropped_oversize;   // how many of them on this connection
     BOOL acl_skipped_said;          // server: "ACL skipped, C_MQTT_BROKER service not found" said on this connection
+    BOOL qos0_lost_said;            // server: a QoS 0 PUBLISH that the upper level did not take said on this connection
     BOOL tx_pending;                // a packet sent and its transport's EV_TX_READY not come yet
     BOOL drop_after_tx;             // the drop waits for the EV_TX_READY (ws_close()): a server's answers, a client's DISCONNECT
     json_int_t tx_since_check;      // server: packets handed to the transport since the last check
@@ -7520,12 +7521,12 @@ PRIVATE int handle__unsuback(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
- *  Server: the upper level answered a negative to a PUBLISH, it could not
- *  take the message (a gate whose queue refused it: the disk full). It is
- *  not acknowledged, so the client keeps it and sends it again, and the
- *  connection ends [MQTT-3.3.5-2]: MQTT 3.1.1 has no other way to say it.
- *  Up to 7.34.57 it was acknowledged (QoS 1 of MQTT 3.1.1, QoS 2 with no
- *  queues) and lost.
+ *  Server: the upper level answered a negative to a PUBLISH of QoS 1 or 2,
+ *  it did not take the message (a gate whose queue refused it: the disk
+ *  full). It is not acknowledged, so the client keeps it and sends it
+ *  again, and the connection ends [MQTT-3.3.5-2]: MQTT 3.1.1 has no other
+ *  way to say it. Up to 7.34.57 it was acknowledged (QoS 1 of MQTT 3.1.1,
+ *  QoS 2 with no queues) and lost.
  ***************************************************************************/
 PRIVATE void refuse_message_not_taken(hgobj gobj, uint8_t qos, uint16_t mid)
 {
@@ -8152,9 +8153,27 @@ PRIVATE int handle__publish_s(
 
     kw_decref(kw_mqtt_msg);
 
-    if(rc < 0) {
+    if(rc < 0 && qos > 0) {
         refuse_message_not_taken(gobj, qos, mid);
         return 0; // ws_close already sent DISCONNECT, don't trigger another
+    }
+    if(rc < 0) {
+        /*
+         *  QoS 0: nothing to acknowledge, and the client keeps no copy. To
+         *  close would lose it the same, and cost a connection per message
+         */
+        if(!priv->qos0_lost_said) {
+            priv->qos0_lost_said = TRUE;
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_MQTT,
+                "msg",          "%s", "Mqtt: QoS 0 PUBLISH not taken by the upper level: lost",
+                "client_id",    "%s", SAFE_PRINT(priv->client_id),
+                "peername",     "%s", peer_of(gobj),
+                NULL
+            );
+        }
+        rc = 0;
     }
 
     /*
@@ -10097,6 +10116,7 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->oversize_said = FALSE;
     priv->msgs_dropped_oversize = 0;
     priv->acl_skipped_said = FALSE;
+    priv->qos0_lost_said = FALSE;
     priv->tx_pending = FALSE;
     priv->drop_after_tx = FALSE;
     priv->tx_since_check = 0;

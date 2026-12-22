@@ -208,8 +208,9 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}]",
-            "msg", "No authz db, authz only to local access"    // C_AUTHZ of the test, without a db
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "No authz db, authz only to local access",   // C_AUTHZ of the test, without a db
+            "msg", "Mqtt: PUBLISH to a share group with no topic, it has no subscribers"    // 5
         ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys

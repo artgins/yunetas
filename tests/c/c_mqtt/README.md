@@ -258,7 +258,10 @@ driver answers -1 to a PUBLISH whose payload is `no`. The client gets the
 close and no PUBACK (3.1.1, QoS 1), `DISCONNECT 0x83` and no PUBACK (MQTT 5),
 and the close with no PUBREC (3.1.1, QoS 2), with one WARNING *"Mqtt: PUBLISH
 not taken by the upper level: not acknowledged, disconnecting"* each. Up to
-7.34.57 they got the PUBACK (in MQTT 5 with the reason `0x80`) and the PUBREC.
+7.34.57 they got the PUBACK (in MQTT 5, before a DISCONNECT `0x80`) and the
+PUBREC. The last case writes two QoS 0 `no` between two good messages: the
+second good one gets its PUBACK, because the connection goes on, with one
+WARNING *"Mqtt: QoS 0 PUBLISH not taken by the upper level: lost"*.
 
 `test_mqtt_gate_flood` (`main_gate_flood.c` + `c_gate_flood.c`) is a peer
 that asks a gate for answers faster than it reads them, over a REAL socket
@@ -352,6 +355,8 @@ QoS 1 in ONE write (no in-flight window, as mqtt.js by default): it gets the
 3000 PUBACKs, its reading paused and resumed, not dropped. QoS 2 cannot be
 sent that way: past `max_inflight_messages` the broker disconnects. 4. K
 sends 30000 PINGREQ in ONE write, reading: the 30000 PINGRESPs, not dropped.
+5. T publishes QoS 1 to `$share/a`, a share group with no topic: it gets its
+PUBACK, and the PINGRESP of the PINGREQ that comes after it.
 Red on the bound in packets: S dropped after 23 messages. Red on the bound in
 bytes that dropped instead of pausing: P dropped after 2 PUBACKs.
 

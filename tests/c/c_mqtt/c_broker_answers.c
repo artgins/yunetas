@@ -27,6 +27,12 @@
  *                 Receive Maximum) the broker disconnects the client.
  *              4. K sends 30000 PINGREQ in ONE write, reading: it gets the
  *                 30000 PINGRESP, slowed, and is not dropped.
+ *              5. T publishes a QoS 1 message to "$share/a", a share group
+ *                 with no topic, and a PINGREQ: nobody can subscribe to
+ *                 it, so it gets its PUBACK (the message has no
+ *                 subscribers) and its PINGRESP, with one WARNING. If it
+ *                 was closed with no PUBACK, a client with a persistent
+ *                 session would send it again at each connection, for ever.
  *
  *          The bound that came after 7.30.26 counted the packets read since
  *          the send queue was last empty, and read the whole queue, the
@@ -53,6 +59,7 @@
 #define LIB_MESSAGES        2000        // of each QoS
 #define PIPELINED_QOS1      3000
 #define PIPELINED_PINGREQ   30000
+#define LAST_PHASE          5
 
 /***************************************************************************
  *              Prototypes
@@ -217,7 +224,7 @@ PRIVATE void client_connect(hgobj gobj)
         0x02,                                   // flags: clean session
         0x00, 0x3C                              // keep alive 60 s
     };
-    static const char *client_ids[] = {"", "answers_s", "answers_l", "answers_p", "answers_k"};
+    static const char *client_ids[] = {"", "answers_s", "answers_l", "answers_p", "answers_k", "answers_t"};
     const char *client_id = client_ids[priv->phase];
     size_t remaining = sizeof(head311) + 2 + strlen(client_id);
     gbuffer_t *gbuf = gbuffer_create(remaining + 2, remaining + 2);
@@ -301,6 +308,28 @@ PRIVATE void client_sends_pingreqs(hgobj gobj, int count)
         gbuffer_append_char(gbuf, (char)0xC0);  // PINGREQ
         gbuffer_append_char(gbuf, 0x00);
     }
+    client_sends_gbuf(gobj, gbuf);
+}
+
+/***************************************************************************
+ *  A QoS 1 PUBLISH to $share/a, a share group with no topic, and a PINGREQ
+ ***************************************************************************/
+PRIVATE void client_sends_share_publish(hgobj gobj)
+{
+    const char *topic = "$share/a";
+    size_t tlen = strlen(topic);
+    gbuffer_t *gbuf = gbuffer_create(32, 32);
+
+    gbuffer_append_char(gbuf, 0x32);            // PUBLISH QoS 1
+    gbuffer_append_char(gbuf, (char)(2 + tlen + 2 + 1));
+    gbuffer_append_char(gbuf, 0x00);
+    gbuffer_append_char(gbuf, (char)tlen);
+    gbuffer_append(gbuf, (void *)topic, tlen);
+    gbuffer_append_char(gbuf, 0x00);
+    gbuffer_append_char(gbuf, 0x01);            // packet id 1
+    gbuffer_append_char(gbuf, 'w');
+    gbuffer_append_char(gbuf, (char)0xC0);      // PINGREQ
+    gbuffer_append_char(gbuf, 0x00);
     client_sends_gbuf(gobj, gbuf);
 }
 
@@ -407,6 +436,8 @@ PRIVATE void parse_rx(hgobj gobj)
                     client_sends_qos1_burst(gobj, PIPELINED_QOS1);
                 } else if(priv->phase == 4) {
                     client_sends_pingreqs(gobj, PIPELINED_PINGREQ);
+                } else if(priv->phase == 5) {
+                    client_sends_share_publish(gobj);
                 } else {
                     client_subscribe(gobj, (priv->phase == 1)? "fc/#" : "lib/#");
                 }
@@ -435,6 +466,10 @@ PRIVATE void parse_rx(hgobj gobj)
                 break;
 
             case 13:    // PINGRESP
+                if(priv->phase == 5 && priv->acked == 1) {
+                    end_case(gobj);
+                    break;
+                }
                 if(priv->phase != 4) {
                     unexpected_packet(gobj, type);
                     break;
@@ -446,6 +481,10 @@ PRIVATE void parse_rx(hgobj gobj)
                 break;
 
             case 4:     // PUBACK
+                if(priv->phase == 5) {
+                    priv->acked++;
+                    break;
+                }
                 if(priv->phase == 3) {
                     priv->acked++;
                     if(priv->acked == PIPELINED_QOS1) {
@@ -559,8 +598,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 2:
         case 3:
         case 4:
+        case 5:
             if(priv->case_done) {
-                if(priv->phase < 4) {
+                if(priv->phase < LAST_PHASE) {
                     start_case(gobj, priv->phase + 1);
                 } else {
                     gobj_log_info(gobj, 0,
@@ -579,7 +619,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     "TEST: 1. a subscriber that reads a burst of its own messages did not get them all",
                     "TEST: 2. a client with a window of 20 did not get all its acks and messages",
                     "TEST: 3. a reader that pipelines 3000 QoS 1 did not get all its PUBACKs",
-                    "TEST: 4. a reader that pipelines 30000 PINGREQ did not get all its PINGRESPs"
+                    "TEST: 4. a reader that pipelines 30000 PINGREQ did not get all its PINGRESPs",
+                    "TEST: 5. a PUBLISH to $share/a did not get its PUBACK and the PINGRESP"
                 };
                 case_failed(gobj, what[priv->phase]);
             }

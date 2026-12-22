@@ -25,7 +25,8 @@ A `yuno.pid` can be older than the last boot, and another program can have its
 pid now. `yshutdown` reads the program of the pid in `/proc/<pid>/exe`. A
 program of the system (`/usr`, `/bin`, `/sbin`, `/lib`, `/snap`) or of
 `/yuneta/bin` is never a yuno. It gets no signal, nor does its parent, and
-`yshutdown` removes the pid file:
+`yshutdown` removes the pid file. `/usr/local` is not a directory of the
+system here, because a link of `/yuneta/repos` can point to it:
 
 ```text
 Pid 4711 of '/yuneta/realms/demo/app.example.com/gate^1/bin/yuno.pid' is not a yuno but '/usr/bin/bash': not killed

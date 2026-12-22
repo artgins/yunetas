@@ -4490,7 +4490,10 @@ PRIVATE int subs__send(
  *  The published topic must NOT contain wildcards.
  *  Subscription wildcards ('+' and '#') are matched appropriately.
  *
- *  Return # of subscribers
+ *  Return # of subscribers. A topic that nobody can subscribe to has 0: it
+ *  is never an error, because a negative says that the message was not
+ *  taken, and C_PROT_MQTT2 then closes with no acknowledgement. A client
+ *  with a persistent session would send it again at each connection.
  ***************************************************************************/
 PRIVATE size_t sub__messages_queue(
     hgobj gobj,
@@ -4508,7 +4511,7 @@ PRIVATE size_t sub__messages_queue(
             "msg",          "%s", "topic is NULL",
             NULL
         );
-        return -1;
+        return 0;
     }
 
     /*------------------------------------------------*
@@ -4522,7 +4525,7 @@ PRIVATE size_t sub__messages_queue(
             "topic",        "%s", topic,
             NULL
         );
-        return -1;
+        return 0;
     }
 
     /*-------------------*
@@ -4532,14 +4535,15 @@ PRIVATE size_t sub__messages_queue(
     char **levels = NULL;
     const char *sharename = NULL;
     if(topic_tokenize(topic, &local_topic, &levels, &sharename) < 0) {
-        gobj_log_error(gobj, 0,
+        gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "Failed to tokenize topic",
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: PUBLISH to a share group with no topic, it has no subscribers",
+            "client_id",    "%s", kw_get_str(gobj, kw_mqtt_msg, "client_id", "", 0),
             "topic",        "%s", topic,
             NULL
         );
-        return -1;
+        return 0;
     }
 
     /*---------------------------*

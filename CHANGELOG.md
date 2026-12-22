@@ -76,8 +76,12 @@ The corrections of the review of 7.34.57.
   or PUBREC, logs one WARNING and closes the connection (MQTT 5: DISCONNECT
   `0x83`), so the client sends the message again. Up to 7.34.57 it was
   acknowledged. With a gate whose queue refused everything, 28 of 100 QoS 1
-  messages written in one go were lost. The broker does not return a negative,
-  and nothing changes for it.
+  messages written in one go were lost. A QoS 0 message has no
+  acknowledgement: it is lost, with one WARNING for each connection, and the
+  connection stays open. Up to 7.34.57 it was closed.
+- **MQTT broker: a PUBLISH to `$share/a` is a message with no subscribers.** A
+  share group with no topic was an ERROR that closed the connection. It is a
+  WARNING now, and the client gets its acknowledgement.
 - **`C_QIOGATE` goes on with its queue after an event that was not posted.**
 - *"Tree too deep, cut"* of a `jtree` is a WARNING, not an ERROR.
 - **`node-certs` compares a name of `certs.list` whole.** Up to 7.34.57
@@ -93,6 +97,8 @@ The corrections of the review of 7.34.57.
 - **`yshutdown` sends no signal to a program of the system.** The pid file of a
   yuno that died can hold a pid that is now of another program. Up to 7.34.57
   `yshutdown` killed that program and its parent. Now it removes the pid file.
+  `/usr/local` is not taken for a directory of the system, because
+  `/yuneta/repos` can be a link to it.
 - **`ycommand` shows the console of `cmd2agent=open-console name=x`, with no
   quotes.** From 7.34.0 to 7.34.57 it stayed open in the node, and the operator
   did not see it.

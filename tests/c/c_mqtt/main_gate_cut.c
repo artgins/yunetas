@@ -114,20 +114,21 @@ static int register_yuno_and_more(void)
     gobj_set_global_no_trace("timer_periodic", TRUE);
 
     /*------------------------------------------------*
-     *  Safety: kill the yuno after 10 s if stuck
+     *  Safety: kill the yuno after 20 s if stuck (each case takes 1 s)
      *------------------------------------------------*/
-    set_auto_kill_time(10);
+    set_auto_kill_time(20);
 
     /*------------------------------*
      *  Capture only errors
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",   // nothing of 3.1.1 waits for timeout_close
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",   // nothing of 3.1.1 waits for timeout_close
             "msg", "Mqtt malformed packet, payload required",   // 4. the packet of type 0
             "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",     // 6
             "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",     // 7
-            "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting"      // 8
+            "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",     // 8
+            "msg", "Mqtt: QoS 0 PUBLISH not taken by the upper level: lost"      // 9
         ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys

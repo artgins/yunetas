@@ -31,6 +31,11 @@
  *                 keeps both. One WARNING.
  *              7. As 6, in MQTT 5: DISCONNECT 0x83, and the client closes.
  *              8. As 6, in QoS 2: PUBREC of the first, then the close.
+ *              9. A QoS 0 PUBLISH, two that the upper level cannot take,
+ *                 one of QoS 1 and a DISCONNECT: the PUBACK, then the close
+ *                 of the client. There was nothing to acknowledge, so the
+ *                 connection goes on. One WARNING, not two. Up to 7.34.57
+ *                 the first one not taken closed it.
  *
  *          Up to 7.34.57 the PUBLISH not taken got its PUBACK in 6 and its
  *          PUBREC in 8 (the message lost, delivered for the client), and the
@@ -62,7 +67,7 @@
 #define MARKER_PAYLOAD      "cut"
 #define MARKER_FILTER       "cut/#"
 #define NOT_TAKEN_PAYLOAD   "no"
-#define LAST_PHASE          8
+#define LAST_PHASE          9
 
 /***************************************************************************
  *              Prototypes
@@ -299,7 +304,7 @@ PRIVATE void client_connect(hgobj gobj)
 }
 
 /***************************************************************************
- *  A PUBLISH of QoS 1 or 2, appended to bf
+ *  A PUBLISH (with no packet id in QoS 0), appended to bf
  ***************************************************************************/
 PRIVATE size_t put_publish(
     uint8_t *bf,
@@ -312,10 +317,12 @@ PRIVATE size_t put_publish(
     size_t n = 0;
 
     bf[n++] = (uint8_t)(0x30 | (qos << 1));     // PUBLISH
-    bf[n++] = (uint8_t)(2 + strlen(topic) + 2 + (mqtt5? 1:0) + strlen(payload));
+    bf[n++] = (uint8_t)(2 + strlen(topic) + (qos? 2:0) + (mqtt5? 1:0) + strlen(payload));
     n += put_string(bf + n, topic);
-    bf[n++] = (uint8_t)(mid >> 8);
-    bf[n++] = (uint8_t)(mid & 0xFF);
+    if(qos) {
+        bf[n++] = (uint8_t)(mid >> 8);
+        bf[n++] = (uint8_t)(mid & 0xFF);
+    }
     if(mqtt5) {
         bf[n++] = 0x00; // no properties
     }
@@ -389,6 +396,9 @@ PRIVATE void parse_rx(hgobj gobj)
         if(type == 14 && priv->phase == 7) {
             gobj_post_event(priv->client, EV_DROP, 0, gobj);    // the client closes at a DISCONNECT
         }
+        if(type == 4 && priv->phase == 9) {
+            gobj_post_event(priv->client, EV_DROP, 0, gobj);    // it sent its DISCONNECT, it closes
+        }
 
         if(type == 2) {
             /*
@@ -399,6 +409,13 @@ PRIVATE void parse_rx(hgobj gobj)
             if(priv->phase == 2) {
                 n += put_subscribe(bf + n, 5, "a/b");
                 n += put_subscribe(bf + n, 6, MARKER_FILTER);
+            } else if(priv->phase == 9) {
+                n += put_publish(bf + n, priv->mqtt5, 0, 0, "tele/x/SENSOR", "r1");
+                n += put_publish(bf + n, priv->mqtt5, 0, 0, "tele/x/SENSOR", NOT_TAKEN_PAYLOAD);
+                n += put_publish(bf + n, priv->mqtt5, 0, 0, "tele/x/SENSOR", NOT_TAKEN_PAYLOAD);
+                n += put_publish(bf + n, priv->mqtt5, 1, 3, "tele/x/SENSOR", "r3");
+                bf[n++] = 0xE0;     // DISCONNECT
+                bf[n++] = 0x00;
             } else if(priv->phase >= 6) {
                 int qos = (priv->phase == 8)? 2 : 1;
                 n += put_publish(bf + n, priv->mqtt5, qos, 1, "tele/x/SENSOR", "r1");
@@ -493,6 +510,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 6:
         case 7:
         case 8:
+        case 9:
             {
                 BOOL with_marker = (priv->phase == 1 || priv->phase == 2 || priv->phase == 4);
                 if((with_marker && !priv->cut) || gobj_is_running(priv->client)) {
@@ -616,8 +634,26 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                         }
                     );
                     break;
+                case 9:
+                    expect(gobj, "9. two QoS 0 PUBLISH that the gate cannot take: what the client got",
+                        priv->got, (const char *[]){
+                            "CONNACK 0",
+                            "PUBACK 3",
+                            "CLOSED",
+                            NULL
+                        }
+                    );
+                    break;
             }
-            if(priv->phase >= 6) {
+            if(priv->phase == 9) {
+                expect(gobj, "9. what the gate took",
+                    priv->taken, (const char *[]){
+                        "MSG tele/x/SENSOR r1",
+                        "MSG tele/x/SENSOR r3",
+                        NULL
+                    }
+                );
+            } else if(priv->phase >= 6) {
                 expect(gobj, "6-8. what the gate took",
                     priv->taken, (const char *[]){
                         "MSG tele/x/SENSOR r1",

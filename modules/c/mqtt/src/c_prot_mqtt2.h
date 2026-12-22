@@ -19,6 +19,19 @@ extern "C"{
 
 
 /***************************************************************
+ *              Constants
+ ***************************************************************/
+/*
+ *  A PUBLISH of QoS 1 or 2 that the upper level answers with a negative is
+ *  not acknowledged (after SDK 7.34.57; up to it, it was). A consumer that
+ *  relies on it asks:
+ *      #ifndef C_PROT_MQTT2_NOT_TAKEN_NOT_ACKNOWLEDGED
+ *      #warning "..."
+ *      #endif
+ */
+#define C_PROT_MQTT2_NOT_TAKEN_NOT_ACKNOWLEDGED  1
+
+/***************************************************************
  *              FSM
  ***************************************************************/
 /*------------------------*
