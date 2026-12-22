@@ -33,6 +33,7 @@
 #define FOREIGN_TREEDB_LOG_INTERVAL_MS  (10*1000)   // one WARNING per interval, see treedb_event_is_mine()
 #define SESSION_QUOTA_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_session_quota()
 #define RETAIN_QUOTA_LOG_INTERVAL_MS    (10*1000)   // one WARNING per interval, see say_retain_quota()
+#define SHARE_PUBLISH_LOG_INTERVAL_MS   (10*1000)   // one WARNING per interval, see say_share_publish()
 
 /***************************************************************************
  *              Structures
@@ -225,6 +226,9 @@ typedef struct _PRIVATE_DATA {
 
     uint64_t retain_quota_t_next;       // brake of the WARNING of say_retain_quota()
     uint32_t retain_quota_suppressed;
+
+    uint64_t share_publish_t_next;      // brake of the WARNING of say_share_publish()
+    uint32_t share_publish_suppressed;
 
     uint32_t shared_publishing;         // depth of the loops of sub__messages_queue() over shared_subs
     BOOL shared_prune_pending;          // a share group emptied during one of them, removed at its end
@@ -4484,6 +4488,32 @@ PRIVATE int subs__send(
 }
 
 /***************************************************************************
+ *  A PUBLISH to a share group with no topic: one WARNING every
+ *  SHARE_PUBLISH_LOG_INTERVAL_MS, with the count of the ones not said. The
+ *  client chooses how many it sends, and its connection goes on
+ ***************************************************************************/
+PRIVATE void say_share_publish(hgobj gobj, const char *client_id, const char *topic)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->share_publish_t_next && !test_msectimer(priv->share_publish_t_next)) {
+        priv->share_publish_suppressed++;
+        return;
+    }
+    priv->share_publish_t_next = start_msectimer(SHARE_PUBLISH_LOG_INTERVAL_MS);
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_MQTT,
+        "msg",          "%s", "Mqtt: PUBLISH to a share group with no topic, it has no subscribers",
+        "client_id",    "%.64s", client_id,
+        "topic",        "%.64s", topic,
+        "suppressed",   "%u", (unsigned)priv->share_publish_suppressed,
+        NULL
+    );
+    priv->share_publish_suppressed = 0;
+}
+
+/***************************************************************************
  *  Enqueue message to subscribers
  *
  *  Searches for all subscriptions that match the given published topic.
@@ -4535,14 +4565,7 @@ PRIVATE size_t sub__messages_queue(
     char **levels = NULL;
     const char *sharename = NULL;
     if(topic_tokenize(topic, &local_topic, &levels, &sharename) < 0) {
-        gobj_log_warning(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_MQTT,
-            "msg",          "%s", "Mqtt: PUBLISH to a share group with no topic, it has no subscribers",
-            "client_id",    "%s", kw_get_str(gobj, kw_mqtt_msg, "client_id", "", 0),
-            "topic",        "%s", topic,
-            NULL
-        );
+        say_share_publish(gobj, kw_get_str(gobj, kw_mqtt_msg, "client_id", "", 0), topic);
         return 0;
     }
 

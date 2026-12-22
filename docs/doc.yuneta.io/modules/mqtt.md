@@ -735,11 +735,14 @@ return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
 Do not return a negative for a message that is not good. The client sends
 the same message again at each connection. Take it, log it, and return `0`.
 The broker never returns a negative for a topic that nobody can subscribe to
-(`$share/a`, a share group with no topic): it has no subscribers.
+(`$share/a`, a share group with no topic): it has no subscribers. The log has
+one WARNING every 10 seconds at most, and `suppressed` counts the others.
 
 With QoS 0 there is nothing to acknowledge and the client keeps no copy. The
 message is lost, the connection stays open, and the log has one WARNING for
 each connection: *"Mqtt: QoS 0 PUBLISH not taken by the upper level: lost"*.
+The statistic `msgs_lost_qos0` of the connection counts them. If there was more
+than one, the log says how many when the connection closes.
 
 Up to 7.34.57 a negative was acknowledged as a `0`. A decoder that cut the
 connection with `EV_DROP` stopped what came later, but not the messages read

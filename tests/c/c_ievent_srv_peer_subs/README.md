@@ -108,8 +108,8 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
 
 12. Two services of `bob` (two views of one page) subscribe `EV_TEST_FEED` with
    the same `__filter__`: the gate has two subscriptions. One of them
-   withdraws its own, and the other one stays. Up to 7.34.57 both went, and the
-   second view got no more events.
+   withdraws its own, and the other one stays and gets the next event. Up to
+   7.34.57 both went, and the second view got no more events.
 
 `main.c` counts the lines of each of these logs and measures them.
 

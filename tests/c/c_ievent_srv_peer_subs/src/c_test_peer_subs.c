@@ -118,8 +118,9 @@
  *
  *             10. Two services of `bob` (two views of one page) subscribe
  *                 EV_TEST_FEED with the same __filter__: two subscriptions.
- *                 One withdraws its own, and the other one stays. Up to
- *                 7.34.57 both went, and the second view got no more events.
+ *                 One withdraws its own, and the other one stays and gets
+ *                 the next event. Up to 7.34.57 both went, and the second
+ *                 view got no more events.
  *
  *          A wrong result is logged as an error, which the expected-logs
  *          check of main.c does not expect.
@@ -231,6 +232,8 @@ typedef struct _PRIVATE_DATA {
     int addressed_to_bob;       // 8. delivered by name, with __service__
     hgobj sink_strip;
     hgobj sink_local;
+    hgobj view_1;               // 10. two services of bob
+    hgobj view_2;
 } PRIVATE_DATA;
 
 
@@ -253,6 +256,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->sink_strip = gobj_create_pure_child("strip", C_TEST_PEER_SINK, 0, gobj);
     priv->sink_local = gobj_create_pure_child("local", C_TEST_PEER_SINK, 0, gobj);
+    priv->view_1 = gobj_create_service("view_1", C_TEST_PEER_SINK, 0, gobj);
+    priv->view_2 = gobj_create_service("view_2", C_TEST_PEER_SINK, 0, gobj);
     received = json_object();
     stamped = json_object();
     bins = json_object();
@@ -278,6 +283,8 @@ PRIVATE int mt_start(hgobj gobj)
     gobj_start(priv->timer);
     gobj_start(priv->sink_strip);
     gobj_start(priv->sink_local);
+    gobj_start(priv->view_1);
+    gobj_start(priv->view_2);
     return 0;
 }
 
@@ -291,6 +298,8 @@ PRIVATE int mt_stop(hgobj gobj)
     gobj_stop(priv->timer);
     gobj_stop(priv->sink_strip);
     gobj_stop(priv->sink_local);
+    gobj_stop(priv->view_1);
+    gobj_stop(priv->view_2);
     return 0;
 }
 
@@ -1003,7 +1012,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             for(int i=0; i<2; i++) {
                 gobj_subscribe_event(priv->cli_bob, EV_TEST_FEED,
                     json_pack("{s:{s:s}}", "__filter__", "topic_name", "nobody"),
-                    i==0? priv->sink_strip : priv->sink_local
+                    i==0? priv->view_1 : priv->view_2
                 );
             }
 
@@ -1044,7 +1053,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             );
             gobj_unsubscribe_event(priv->cli_bob, EV_TEST_FEED,
                 json_pack("{s:{s:s}}", "__filter__", "topic_name", "nobody"),
-                priv->sink_strip
+                priv->view_1
             );
 
             /*
@@ -1059,6 +1068,19 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 4:
             check(gobj, "a service of bob withdraws its own subscription, not the other's",
                 count_subscriptions_of(gobj, priv->publisher, EV_TEST_FEED, "bob") == 1
+            );
+            gobj_send_event(priv->publisher, EV_TEST_EMIT,
+                json_pack("{s:s, s:s}", "event", "feed", "topic_name", "nobody"), gobj
+            );
+            set_timeout(priv->timer, 300);
+            break;
+
+        case 5:
+            check(gobj, "the service of bob that stays gets the next event",
+                json_array_size(json_object_get(received, "view_2")) == 1
+            );
+            check(gobj, "the service of bob that withdrew gets no event",
+                json_array_size(json_object_get(received, "view_1")) == 0
             );
             check(gobj, "a command to the service that asked him is refused", negative_answers == 7);
             check(gobj, "bob's two answers reach the service that asked him", asked_answers == 2);
@@ -1134,7 +1156,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             set_timeout(priv->timer, 300);
             break;
 
-        case 5:
+        case 6:
             check(gobj, "a frame without routing closes the channel", alice_closed);
             gobj_stop_tree(priv->cli_alice);
             set_timeout(priv->timer, 300);
@@ -1164,7 +1186,7 @@ PRIVATE int ac_test_emit(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     if(strcmp(what, "feed")==0) {
         json_t *kw_feed = json_pack("{s:s, s:{s:s}, s:s}",
-            "topic_name", "devices",
+            "topic_name", kw_get_str(gobj, kw, "topic_name", "devices", 0),
             "node", "id", "dev1",
             "secret", "s3cr3t"
         );
@@ -1393,7 +1415,7 @@ PRIVATE int create_gclass_sink(gclass_name_t gclass_name)
     };
 
     event_type_t event_types[] = {
-        {EV_TEST_FEED,              0},
+        {EV_TEST_FEED,              EVF_PUBLIC_EVENT},
         {EV_TEST_BIN,               0},
         {0, 0}
     };

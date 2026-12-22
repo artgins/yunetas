@@ -289,6 +289,7 @@ SDATA (DTP_BOOLEAN,     "send_disconnect",  SDF_VOLATIL,        0,      "send DI
 SDATA (DTP_INTEGER,     "last_mid",         SDF_VOLATIL,        0,      "Last mid"),
 SDATA (DTP_INTEGER,     "msgs_dropped_queue_full", SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 1 and 2 messages to the client dropped on this connection: its queue was full (max_queued_messages, max_queued_bytes)"),
 SDATA (DTP_INTEGER,     "msgs_dropped_qos0", SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 0 messages to the client dropped on this connection: it did not read, and max_qos0_unwritten_bytes or more waited in the send queue of its transport"),
+SDATA (DTP_INTEGER,     "msgs_lost_qos0",   SDF_VOLATIL|SDF_STATS, 0, "Server: QoS 0 messages of the client lost on this connection: the upper level did not take them. The first one is said with a WARNING, and all with an INFO at the close"),
 
 SDATA (DTP_STRING,      "protocol_name",    SDF_VOLATIL,        0,      "Protocol name"),
 SDATA (DTP_INTEGER,     "protocol_version", SDF_VOLATIL,        0,      "Protocol version"),
@@ -432,7 +433,7 @@ typedef struct _PRIVATE_DATA {
     BOOL oversize_said;             // an outgoing PUBLISH past the peer's Maximum Packet Size said on this connection
     json_int_t msgs_dropped_oversize;   // how many of them on this connection
     BOOL acl_skipped_said;          // server: "ACL skipped, C_MQTT_BROKER service not found" said on this connection
-    BOOL qos0_lost_said;            // server: a QoS 0 PUBLISH that the upper level did not take said on this connection
+    json_int_t msgs_lost_qos0;      // server: QoS 0 PUBLISH that the upper level did not take on this connection (the first one is said)
     BOOL tx_pending;                // a packet sent and its transport's EV_TX_READY not come yet
     BOOL drop_after_tx;             // the drop waits for the EV_TX_READY (ws_close()): a server's answers, a client's DISCONNECT
     json_int_t tx_since_check;      // server: packets handed to the transport since the last check
@@ -8162,8 +8163,9 @@ PRIVATE int handle__publish_s(
          *  QoS 0: nothing to acknowledge, and the client keeps no copy. To
          *  close would lose it the same, and cost a connection per message
          */
-        if(!priv->qos0_lost_said) {
-            priv->qos0_lost_said = TRUE;
+        priv->msgs_lost_qos0++;
+        gobj_write_integer_attr(gobj, "msgs_lost_qos0", priv->msgs_lost_qos0);
+        if(priv->msgs_lost_qos0 == 1) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_MQTT,
@@ -10116,7 +10118,17 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     priv->oversize_said = FALSE;
     priv->msgs_dropped_oversize = 0;
     priv->acl_skipped_said = FALSE;
-    priv->qos0_lost_said = FALSE;
+    if(priv->msgs_lost_qos0 > 1) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MQTT,
+            "msg",          "%s", "Mqtt: connection closed, QoS 0 PUBLISH not taken by the upper level were lost",
+            "client_id",    "%s", SAFE_PRINT(priv->client_id),
+            "lost",         "%ld", (long)priv->msgs_lost_qos0,
+            NULL
+        );
+    }
+    priv->msgs_lost_qos0 = 0;
     priv->tx_pending = FALSE;
     priv->drop_after_tx = FALSE;
     priv->tx_since_check = 0;

@@ -27,12 +27,13 @@
  *                 Receive Maximum) the broker disconnects the client.
  *              4. K sends 30000 PINGREQ in ONE write, reading: it gets the
  *                 30000 PINGRESP, slowed, and is not dropped.
- *              5. T publishes a QoS 1 message to "$share/a", a share group
- *                 with no topic, and a PINGREQ: nobody can subscribe to
- *                 it, so it gets its PUBACK (the message has no
- *                 subscribers) and its PINGRESP, with one WARNING. If it
- *                 was closed with no PUBACK, a client with a persistent
- *                 session would send it again at each connection, for ever.
+ *              5. T publishes 3 QoS 1 messages to "$share/a", a share
+ *                 group with no topic, and a PINGREQ: nobody can subscribe
+ *                 to it, so it gets its 3 PUBACK (the messages have no
+ *                 subscribers) and its PINGRESP, with ONE WARNING: the
+ *                 client chooses how many it sends. If it was closed with
+ *                 no PUBACK, a client with a persistent session would send
+ *                 the first one again at each connection, for ever.
  *
  *          The bound that came after 7.30.26 counted the packets read since
  *          the send queue was last empty, and read the whole queue, the
@@ -58,6 +59,7 @@
 #define WINDOW              20
 #define LIB_MESSAGES        2000        // of each QoS
 #define PIPELINED_QOS1      3000
+#define SHARE_PUBLISHES     3
 #define PIPELINED_PINGREQ   30000
 #define LAST_PHASE          5
 
@@ -312,22 +314,24 @@ PRIVATE void client_sends_pingreqs(hgobj gobj, int count)
 }
 
 /***************************************************************************
- *  A QoS 1 PUBLISH to $share/a, a share group with no topic, and a PINGREQ
+ *  QoS 1 PUBLISHes to $share/a, a share group with no topic, and a PINGREQ
  ***************************************************************************/
 PRIVATE void client_sends_share_publish(hgobj gobj)
 {
     const char *topic = "$share/a";
     size_t tlen = strlen(topic);
-    gbuffer_t *gbuf = gbuffer_create(32, 32);
+    gbuffer_t *gbuf = gbuffer_create(64, 64);
 
-    gbuffer_append_char(gbuf, 0x32);            // PUBLISH QoS 1
-    gbuffer_append_char(gbuf, (char)(2 + tlen + 2 + 1));
-    gbuffer_append_char(gbuf, 0x00);
-    gbuffer_append_char(gbuf, (char)tlen);
-    gbuffer_append(gbuf, (void *)topic, tlen);
-    gbuffer_append_char(gbuf, 0x00);
-    gbuffer_append_char(gbuf, 0x01);            // packet id 1
-    gbuffer_append_char(gbuf, 'w');
+    for(int mid = 1; mid <= SHARE_PUBLISHES; mid++) {
+        gbuffer_append_char(gbuf, 0x32);        // PUBLISH QoS 1
+        gbuffer_append_char(gbuf, (char)(2 + tlen + 2 + 1));
+        gbuffer_append_char(gbuf, 0x00);
+        gbuffer_append_char(gbuf, (char)tlen);
+        gbuffer_append(gbuf, (void *)topic, tlen);
+        gbuffer_append_char(gbuf, 0x00);
+        gbuffer_append_char(gbuf, (char)mid);
+        gbuffer_append_char(gbuf, 'w');
+    }
     gbuffer_append_char(gbuf, (char)0xC0);      // PINGREQ
     gbuffer_append_char(gbuf, 0x00);
     client_sends_gbuf(gobj, gbuf);
@@ -466,7 +470,7 @@ PRIVATE void parse_rx(hgobj gobj)
                 break;
 
             case 13:    // PINGRESP
-                if(priv->phase == 5 && priv->acked == 1) {
+                if(priv->phase == 5 && priv->acked == SHARE_PUBLISHES) {
                     end_case(gobj);
                     break;
                 }
@@ -620,7 +624,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     "TEST: 2. a client with a window of 20 did not get all its acks and messages",
                     "TEST: 3. a reader that pipelines 3000 QoS 1 did not get all its PUBACKs",
                     "TEST: 4. a reader that pipelines 30000 PINGREQ did not get all its PINGRESPs",
-                    "TEST: 5. a PUBLISH to $share/a did not get its PUBACK and the PINGRESP"
+                    "TEST: 5. the PUBLISHes to $share/a did not get their PUBACKs and the PINGRESP"
                 };
                 case_failed(gobj, what[priv->phase]);
             }

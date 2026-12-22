@@ -34,8 +34,9 @@
  *              9. A QoS 0 PUBLISH, two that the upper level cannot take,
  *                 one of QoS 1 and a DISCONNECT: the PUBACK, then the close
  *                 of the client. There was nothing to acknowledge, so the
- *                 connection goes on. One WARNING, not two. Up to 7.34.57
- *                 the first one not taken closed it.
+ *                 connection goes on. One WARNING, not two, and
+ *                 `msgs_lost_qos0` counts both. Up to 7.34.57 the first one
+ *                 not taken closed it.
  *
  *          Up to 7.34.57 the PUBLISH not taken got its PUBACK in 6 and its
  *          PUBREC in 8 (the message lost, delivered for the client), and the
@@ -397,6 +398,14 @@ PRIVATE void parse_rx(hgobj gobj)
             gobj_post_event(priv->client, EV_DROP, 0, gobj);    // the client closes at a DISCONNECT
         }
         if(type == 4 && priv->phase == 9) {
+            if(gobj_read_integer_attr(priv->prot, "msgs_lost_qos0") != 2) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_INTERNAL,
+                    "msg",          "%s", "TEST: 9. msgs_lost_qos0 of the connection is not 2",
+                    NULL
+                );
+            }
             gobj_post_event(priv->client, EV_DROP, 0, gobj);    // it sent its DISCONNECT, it closes
         }
 
