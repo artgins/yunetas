@@ -1177,6 +1177,19 @@ the width of the chart, not the number of its rows. The rows of a line come
 sorted by X, as a topic gives them. The gobj-ui README, section "Charts —
 `C_YUI_CHART`", gives the data of each kind.
 
+A calendar takes 3,700 days at most, from its first date to its last. A heatmap
+takes 4,000,000 cells at most. When the data goes over the limit, the chart
+shows "no data" and writes one error in the log. One bad date is enough:
+
+```js
+gobj_send_event(calendar, "EV_LOAD_DATA", {data: [
+    {date: "2026-12-20", value: 31},
+    {date: "20226-12-20", value: 1}         // a digit too many
+]}, gobj);
+// ERROR: ... cannot lay out the 'calendar': Error: the dates go from 2026-12-20
+//        to 20226-12-20, 6647414 days: a calendar takes 3700
+```
+
 An application that mounts the chart has these i18n keys in its locales:
 `no data`, `maximum`, `minimum`, `median`, `first quartile`, `third quartile`,
 `target` and `value`.

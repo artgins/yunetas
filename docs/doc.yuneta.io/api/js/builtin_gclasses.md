@@ -167,7 +167,9 @@ gobj_start(task);
 never inside the dispatch that decides it. The task is stopped before it
 publishes `EV_END_TASK`, and a volatile task is destroyed on the turn after. A
 task that its owner stops publishes no end. A task that its owner starts again
-drops the end of the run before. Jobs in parallel are several tasks.
+drops the end of the run before. When the owner stops the task and starts it
+again inside `exec_result`, the new run stays in its first job: the answer of
+that method belongs to the run before. Jobs in parallel are several tasks.
 
 **Events published:** `EV_END_TASK`
 
