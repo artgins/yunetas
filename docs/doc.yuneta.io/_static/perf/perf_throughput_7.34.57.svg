@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 440" width="900" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-label="Yuneta 7.34.57: operations per second on one core">
+<title>Yuneta 7.34.57: operations per second on one core</title>
+<style>
+  .bg { fill: #fcfcfb; stroke: rgba(11,11,11,0.10); }
+  .t { fill: #0b0b0b; font-size: 15px; font-weight: 600; }
+  .l { fill: #0b0b0b; font-size: 12.5px; }
+  .m { fill: #6f6d68; font-size: 11.5px; }
+  .g { fill: #6f6d68; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .v { fill: #52514e; font-size: 12px; }
+  .grid { stroke: #e1e0d9; stroke-width: 1; }
+  .zero { stroke: #a3a198; stroke-width: 1; }
+  .gain { fill: #2a78d6; } .price { fill: #e34948; } .noise { fill: #b9b7ae; }
+  .cur { fill: #2a78d6; } .prev { fill: #9b9991; }
+  .curl { stroke: #2a78d6; stroke-width: 2; fill: none; }
+  .w { stroke: #52514e; stroke-width: 1.5; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #1a1a19; stroke: rgba(255,255,255,0.10); }
+    .t, .l { fill: #ffffff; } .m, .g { fill: #a3a198; } .v { fill: #c3c2b7; }
+    .grid { stroke: #2c2c2a; } .zero { stroke: #5c5b56; }
+    .gain, .cur { fill: #3987e5; } .price { fill: #e66767; } .noise { fill: #5c5b56; } .prev { fill: #7a786f; }
+    .curl { stroke: #3987e5; } .w { stroke: #c3c2b7; }
+  }
+</style>
+<rect class="bg" x="0.5" y="0.5" width="899" height="439" rx="10"/>
+<line class="grid" x1="330.0" x2="330.0" y1="66" y2="404"/>
+<text class="m" x="330.0" y="420" text-anchor="middle">0</text>
+<line class="grid" x1="365.0" x2="365.0" y1="66" y2="404"/>
+<text class="m" x="365.0" y="420" text-anchor="middle">50k</text>
+<line class="grid" x1="399.9" x2="399.9" y1="66" y2="404"/>
+<text class="m" x="399.9" y="420" text-anchor="middle">100k</text>
+<line class="grid" x1="434.9" x2="434.9" y1="66" y2="404"/>
+<text class="m" x="434.9" y="420" text-anchor="middle">150k</text>
+<line class="grid" x1="469.9" x2="469.9" y1="66" y2="404"/>
+<text class="m" x="469.9" y="420" text-anchor="middle">200k</text>
+<line class="grid" x1="504.8" x2="504.8" y1="66" y2="404"/>
+<text class="m" x="504.8" y="420" text-anchor="middle">250k</text>
+<line class="grid" x1="539.8" x2="539.8" y1="66" y2="404"/>
+<text class="m" x="539.8" y="420" text-anchor="middle">300k</text>
+<line class="grid" x1="574.8" x2="574.8" y1="66" y2="404"/>
+<text class="m" x="574.8" y="420" text-anchor="middle">350k</text>
+<line class="grid" x1="609.8" x2="609.8" y1="66" y2="404"/>
+<text class="m" x="609.8" y="420" text-anchor="middle">400k</text>
+<line class="grid" x1="644.7" x2="644.7" y1="66" y2="404"/>
+<text class="m" x="644.7" y="420" text-anchor="middle">450k</text>
+<line class="grid" x1="679.7" x2="679.7" y1="66" y2="404"/>
+<text class="m" x="679.7" y="420" text-anchor="middle">500k</text>
+<line class="grid" x1="714.7" x2="714.7" y1="66" y2="404"/>
+<text class="m" x="714.7" y="420" text-anchor="middle">550k</text>
+<line class="grid" x1="749.6" x2="749.6" y1="66" y2="404"/>
+<text class="m" x="749.6" y="420" text-anchor="middle">600k</text>
+<line class="grid" x1="784.6" x2="784.6" y1="66" y2="404"/>
+<text class="m" x="784.6" y="420" text-anchor="middle">650k</text>
+<text class="t" x="20" y="30">Yuneta 7.34.57: operations per second on one core</text>
+<text class="m" x="20" y="48">as each benchmark counts them: a record stored or read, a message echoed, a round trip, a login</text>
+<text class="l" x="20" y="82">timeranger2 appends (records stored)</text>
+<rect class="cur" x="330" y="72" width="303.4" height="12" rx="3"/>
+<text class="v" x="639.4" y="82">434 K/s</text>
+<text class="l" x="20" y="108">appends with a live reader</text>
+<rect class="cur" x="330" y="98" width="247.3" height="12" rx="3"/>
+<text class="v" x="583.3" y="108">354 K/s</text>
+<text class="l" x="20" y="134">timeranger2 reads (records loaded)</text>
+<rect class="cur" x="330" y="124" width="447.6" height="12" rx="3"/>
+<text class="v" x="783.6" y="134">640 K/s</text>
+<text class="l" x="20" y="160">reads, page by page</text>
+<rect class="cur" x="330" y="150" width="319.8" height="12" rx="3"/>
+<text class="v" x="655.8" y="160">457 K/s</text>
+<text class="l" x="20" y="186">io_uring event loop alone (1 KB echo)</text>
+<rect class="cur" x="330" y="176" width="101.2" height="12" rx="3"/>
+<text class="v" x="437.2" y="186">145 K/s</text>
+<text class="l" x="20" y="212">event loop + timeranger2 append</text>
+<rect class="cur" x="330" y="202" width="68.9" height="12" rx="3"/>
+<text class="v" x="404.9" y="212">98.5 K/s</text>
+<text class="l" x="20" y="238">full gobj stack, TCP</text>
+<rect class="cur" x="330" y="228" width="44.9" height="12" rx="3"/>
+<text class="v" x="380.9" y="238">64.2 K/s</text>
+<text class="l" x="20" y="264">gobj stack, TCP + append</text>
+<rect class="cur" x="330" y="254" width="33.5" height="12" rx="3"/>
+<text class="v" x="369.5" y="264">47.9 K/s</text>
+<text class="l" x="20" y="290">gobj stack, TLS (OpenSSL)</text>
+<rect class="cur" x="330" y="280" width="33.0" height="12" rx="3"/>
+<text class="v" x="369.0" y="290">47.2 K/s</text>
+<text class="l" x="20" y="316">gobj stack, TLS + append</text>
+<rect class="cur" x="330" y="306" width="24.7" height="12" rx="3"/>
+<text class="v" x="360.7" y="316">35.3 K/s</text>
+<text class="l" x="20" y="342">OAuth2 BFF logins (HTTP, 5 clients)</text>
+<rect class="cur" x="330" y="332" width="8.3" height="12" rx="3"/>
+<text class="v" x="344.3" y="342">11.9 K/s</text>
+<text class="l" x="20" y="368">inter-yuno events (websocket round trip)</text>
+<rect class="cur" x="330" y="358" width="20.6" height="12" rx="3"/>
+<text class="v" x="356.6" y="368">29.5 K/s</text>
+<text class="l" x="20" y="394">MQTT QoS 0 through the broker</text>
+<rect class="cur" x="330" y="384" width="32.4" height="12" rx="3"/>
+<text class="v" x="368.4" y="394">46.4 K/s</text>
+</svg>

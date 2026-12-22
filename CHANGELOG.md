@@ -1,6 +1,31 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.57 (2026-12-22)
+
+The users and the roles of a node now count in each yuno of the node, without
+a restart. The correction is in the treedb and in `C_AUTHZ`, and PCRE2 has
+security fixes, so each yuno and both agents must be built again. The yunos
+that change are `agent22`, `agent44` and each yuno with `"Authz.master": false`
+or another replica of a treedb. Every node that builds from source must run
+`./extrae.sh && ./configure-libs.sh` again (linux-ext-libs 1.38).
+
+The full suite ran on the development machine: 556 of 557 tests passed. The
+one that failed checks how each test ends, and it named a new test. It passed
+after the correction of that test.
+
+The study of performance compares this release with 7.34.15, the last one with
+a study: 81 of the 82 figures are inside their noise. One is slower: an append
+while a list with a costly `rkey` is open takes about 0.5 us more. It is not
+more work: the same objects, linked in seven places, are slower in four of
+them and the same in three. The figures are in the performance page.
+
+### Security
+
+- **PCRE2 10.50** (was 10.49), with fixes for twelve advisories. Four of them
+  are writes out of bounds in the code that runs a pattern, and a user of
+  Yuneta can write one: the `rkey` of `open-list`, and the filters of the
+  control center. Two of the four are of high severity (GHSA-xp6h-2mfg-88g9
+  and GHSA-46fg-xrp3-pq67, in the JIT). PCRE2 is linked into each yuno.
 
 ### Fixed
 
