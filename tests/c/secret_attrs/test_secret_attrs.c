@@ -1921,6 +1921,7 @@ PRIVATE void check_secret_values(hgobj gobj)
         {"mapping", FALSE}, {"spinner", FALSE}, {"otpx", FALSE}, {"pin2", FALSE},
         {"pin_count", FALSE},   // a segment about it
         {"key", FALSE}, {"cert", FALSE}, {"cert_pem", FALSE},
+        {"key64", TRUE}, {"crt64", FALSE}, {"content64", FALSE},    // install-cert
         {0, 0}
     };
     for(int i=0; names[i].name; i++) {
