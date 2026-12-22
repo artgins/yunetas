@@ -46,12 +46,33 @@ the cookie's, `carduser` the card's own.
 | 16 | tls | `node.example.com:7900` | `https://node.example.com` | none | session as `tester` |
 | 17 | tls | same | `http://node.example.com:5174` | none | refused: on TLS the gate's own host is `https://` only |
 
+A card with no token at all, neither a `jwt` nor a cookie, has only the
+address of its peer, `127.0.0.1`. The gate writes in its attribute
+`foreign_page` if a page of another web opened the websocket, and the
+authentication of `main.c` refuses that one, as `C_AUTHZ` does (its half is
+`tests/c/authz_login`, case 19). These cards send no cookie:
+
+| # | Gate | `Host` | `Origin` | Result |
+|---|---|---|---|---|
+| 18 | default | `127.0.0.1:7896` | `https://evil.example.com` | foreign |
+| 19 | default | same | `null` | foreign |
+| 20 | default | `evil.example.com:7896` | `http://evil.example.com:7896` | foreign: DNS rebinding |
+| 21 | default | `127.0.0.1.evil.com:7896` | `http://127.0.0.1.evil.com` | foreign |
+| 22 | default | `localhost.evil.com:7896` | `http://localhost.evil.com` | foreign |
+| 23 | default | `localhost:7896` | `http://localhost:5174` | session: a page of this machine |
+| 24 | default | `127.0.0.1:7896` | `127.0.0.1:40000` | session: a yuno sends its sockname |
+| 25 | default | same | no header | session |
+| 26 | list | `127.0.0.1:7899` | `https://app.example.com` | session |
+| 27 | list | same | `http://127.0.0.1:5174` | foreign: the list is all there is |
+
+Red against 7.34.57: the six foreign cards open a session.
+
 Each refusal is a negative `EV_IDENTITY_CARD_ACK` whose `comment` is
 *"Origin not allowed to use the session cookie"*, no session, and ONE
 warning, in the order of the cases (strict FIFO, 11 of them): *"Identity card
 refused: the Origin of the upgrade is not allowed to use the session
 cookie"*, of the `Auth` msgset, with the `peername`, capped. The
-authentication is asked 7 times, for the accepted cards only, and
+authentication is not asked for the eleven refused cookies, and
 `access_token=tester` is written to no log line.
 
 ## The twin: the list of the yuno

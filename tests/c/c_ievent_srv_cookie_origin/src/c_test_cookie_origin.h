@@ -27,10 +27,19 @@ GOBJ_DECLARE_GCLASS(C_TEST_COOKIE_ORIGIN);
 #ifdef TEST_YUNO_ALLOWED_ORIGINS
     #define REFUSED_CARDS   2
     #define ACCEPTED_CARDS  2
+    #define FOREIGN_CARDS   0
 #else
     #define REFUSED_CARDS   11
-    #define ACCEPTED_CARDS  7
+    #define ACCEPTED_CARDS  11
+    #define FOREIGN_CARDS   6
 #endif
+
+/*
+ *  The user of a card with no token at all, and what the authentication of
+ *  main.c answers to it when the page that opened the websocket is foreign
+ */
+#define LOCAL_USER          "local"
+#define FOREIGN_COMMENT     "foreign page"
 
 /*
  *  A wrong result found by the driver

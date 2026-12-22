@@ -133,6 +133,7 @@ PRIVATE void log_identity_card_refused(
 );
 PRIVATE json_t *cookie_allowed_origins(hgobj gobj);
 PRIVATE BOOL cookie_origin_allowed(hgobj gobj);
+PRIVATE BOOL opened_by_foreign_page(hgobj gobj);
 PRIVATE json_int_t count_refused_subscription(
     hgobj gobj,
     hgobj gobj_service,
@@ -212,8 +213,14 @@ SDATA (DTP_STRING,      "http_cookie",          SDF_VOLATIL|SDF_SECRET, "", "Coo
 // its token from the cookie only when the Origin of the upgrade is allowed
 // (cookie_origin_allowed()). A card that carries its jwt is not checked: its
 // sender held the token.
-SDATA (DTP_STRING,      "http_origin",          SDF_VOLATIL, "", "Origin header from HTTP Upgrade, kept when it came with a Cookie"),
-SDATA (DTP_STRING,      "http_host",            SDF_VOLATIL, "", "Host header from HTTP Upgrade, kept when it came with a Cookie"),
+SDATA (DTP_STRING,      "http_origin",          SDF_VOLATIL, "", "Origin header from HTTP Upgrade"),
+SDATA (DTP_STRING,      "http_host",            SDF_VOLATIL, "", "Host header from HTTP Upgrade"),
+
+// The address of a browser is an ambient credential too: a page of any web
+// opens a websocket to 127.0.0.1 of the machine that shows it, and an upgrade
+// has no CORS preflight. C_AUTHZ reads this before it trusts the address of a
+// card with no token and no password.
+SDATA (DTP_BOOLEAN,     "foreign_page",         SDF_VOLATIL, 0, "The websocket was opened by a web page that cannot log in by its address: its Origin is not one of the allowed_origins, or, with none, it is not a page of this machine (opened_by_foreign_page())"),
 SDATA (DTP_LIST,        "allowed_origins",      SDF_RD, "[]", "Origins (scheme://host[:port], exact) whose websocket may open a session with the cookie of its upgrade. Empty: the allowed_origins of the yuno; both empty: this gate's own host name, at any port. Set in the config only: here in the kw of this gate, or for every gate in the yuno's (yuno.allowed_origins)"),
 
 SDATA (DTP_STRING,      "client_yuno_role",     SDF_VOLATIL, 0, "yuno role of connected client"),
@@ -929,9 +936,10 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     const char *http_cookie = kw_get_str(gobj, kw, "http_cookie", "", 0);
     if(!empty_string(http_cookie)) {
         gobj_write_str_attr(gobj, "http_cookie", http_cookie);
-        gobj_write_str_attr(gobj, "http_origin", kw_get_str(gobj, kw, "http_origin", "", 0));
-        gobj_write_str_attr(gobj, "http_host", kw_get_str(gobj, kw, "http_host", "", 0));
     }
+    gobj_write_str_attr(gobj, "http_origin", kw_get_str(gobj, kw, "http_origin", "", 0));
+    gobj_write_str_attr(gobj, "http_host", kw_get_str(gobj, kw, "http_host", "", 0));
+    gobj_write_bool_attr(gobj, "foreign_page", opened_by_foreign_page(gobj));
 
     /*
      *  Who the client is to the TLS of its transport, if it presented a
@@ -2009,6 +2017,50 @@ PRIVATE BOOL cookie_origin_allowed(hgobj gobj)
         return FALSE;
     }
     return strncasecmp(rest, host, host_len) == 0? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Is it a name of the local host, with a port or not?
+ ***************************************************************************/
+PRIVATE BOOL is_loopback_host(const char *hostport)
+{
+    size_t len = host_length(hostport);
+    if(len == 9 && strncasecmp(hostport, "localhost", len) == 0) {
+        return TRUE;
+    }
+    if(len == 5 && strncmp(hostport, "[::1]", len) == 0) {
+        return TRUE;
+    }
+    const char *net = "127.0.0.";
+    size_t net_len = strlen(net);
+    return len > net_len && strncmp(hostport, net, net_len) == 0 &&
+        strspn(hostport + net_len, "0123456789") == len - net_len;
+}
+
+/***************************************************************************
+ *  Was this websocket opened by a web page that cannot log in by its address
+ *  (attr foreign_page, read by C_AUTHZ)?
+ *    - No Origin, or one with no scheme (a C_WEBSOCKET client sends its
+ *      sockname): not a browser, which always sends "scheme://host" or
+ *      "null".
+ *    - A list of origins (cookie_allowed_origins()): the Origin must be one.
+ *    - No list: only a page of this same machine. That the Origin is the
+ *      host of the Host is not enough here: a page whose own name resolves
+ *      to 127.0.0.1 the second time it is asked (DNS rebinding) has both.
+ ***************************************************************************/
+PRIVATE BOOL opened_by_foreign_page(hgobj gobj)
+{
+    const char *origin = gobj_read_str_attr(gobj, "http_origin");
+    if(empty_string(origin) || (!strstr(origin, "://") && strcmp(origin, "null") != 0)) {
+        return FALSE;
+    }
+    if(!cookie_origin_allowed(gobj)) {
+        return TRUE;
+    }
+    if(json_array_size(cookie_allowed_origins(gobj)) > 0) {
+        return FALSE;
+    }
+    return is_loopback_host(gobj_read_str_attr(gobj, "http_host"))? FALSE : TRUE;
 }
 
 /***************************************************************************

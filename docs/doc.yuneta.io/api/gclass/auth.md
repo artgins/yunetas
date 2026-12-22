@@ -319,6 +319,52 @@ it proxies to the yuno -- and keep that address out of `allowed_ips`.
 
 `tests/c/authz_login` (`_no_peer_ip` with it `false`).
 
+(authz-foreign-page)=
+### A login by the peer's address, and the pages of a browser (`foreign_page`)
+
+A browser is a program of the local host too. A page of any web can open a
+websocket to `ws://127.0.0.1:1991` from the machine that shows it, and the
+yuno sees the address `127.0.0.1`. So the address of a browser says nothing
+about who wrote the page.
+
+A browser always sends the `Origin` of the page in the upgrade.
+`C_IEVENT_SRV` reads it, and writes the result in its attribute
+`foreign_page`. When it is true, `C_AUTHZ` refuses a card with no token and
+no password, from `127.0.0.*` and from an address of `allowed_ips`. The
+refusal is a WARNING *"Without JWT/passw the page of a browser is not trusted
+by its address"* with the `origin` and the `host`, and the client gets that
+comment. A token (the `jwt` of the card, or the cookie) and a password log in
+as before.
+
+| `Origin` of the upgrade | `allowed_origins` | `foreign_page` |
+|---|---|---|
+| None, or one with no scheme (a yuno, `ycommand`) | Any | `false` |
+| One of the list | A list | `false` |
+| Not in the list | A list | `true` |
+| `http://localhost:5174`, to `ws://localhost:1991` | Empty | `false` |
+| `https://www.example.com`, to `ws://127.0.0.1:1991` | Empty | `true` |
+| `null` | Any | `true` |
+
+With no list, only a page of the same machine logs in by its address: the
+`Host` of the upgrade is `localhost`, `127.0.0.*` or `[::1]`, and the page has
+that same host. An `Origin` equal to the `Host` is not enough. A
+page can make its own name resolve to `127.0.0.1` (DNS rebinding), and then
+both are equal.
+
+To let the page of another host log in by its address, name its origin in the
+configuration of the yuno:
+
+```json
+"yuno": {
+    "allowed_origins": ["https://console.example.com"]
+}
+```
+
+Up to 7.34.57 a page of any web logged in as `yuneta`, `root`, in the agent of
+the machine that showed it. Firefox opened that websocket. Chromium stopped it.
+
+`tests/c/authz_login` (case 19) and `tests/c/c_ievent_srv_cookie_origin`.
+
 **What a refused login writes.** A token that does not verify gives the
 WARNING *"Authentication failed: Invalid token"* with its `status`, and the
 token only as `jwt_sha256` (the first 16 hex characters of its sha256) and

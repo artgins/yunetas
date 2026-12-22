@@ -27,6 +27,11 @@
  *          The authentication of main.c takes the jwt as the user: the
  *          cookie says `tester`, a card with its own jwt says `carduser`.
  *
+ *          A card with no token at all has only the address of its peer.
+ *          The gate says in `foreign_page` if a page of another web opened
+ *          the websocket, and the authentication of main.c refuses that one,
+ *          as C_AUTHZ does (its half is tests/c/authz_login).
+ *
  *          A wrong result is logged as an error, which the expected-logs
  *          check of main.c does not expect.
  *
@@ -55,6 +60,7 @@ typedef struct {
     BOOL cookie;
     const char *jwt;        // the jwt of the card; "": the cookie is the token
     const char *user;       // the user of the session; NULL: the card is refused
+    BOOL foreign;           // refused by the authentication: the gate says foreign_page
 } origin_case_t;
 
 /***************************************************************************
@@ -67,43 +73,60 @@ typedef struct {
 int test_cookie_origin_failed = 0;
 
 PRIVATE const origin_case_t origin_cases[] = {
-/*   gate host                     origin                           origin2  cookie jwt         user */
+/*   gate host                     origin                           origin2  cookie jwt         user  foreign */
 #ifdef TEST_YUNO_ALLOWED_ORIGINS
     /*  The list of the yuno, for a gate with none: it is all there is  */
-    {0, "node.example.com:7896",  "https://yuno.example.com",       NULL,   TRUE,  "",         "tester"},
-    {0, "node.example.com:7896",  "https://node.example.com",       NULL,   TRUE,  "",         NULL},
+    {0, "node.example.com:7896",  "https://yuno.example.com",       NULL,   TRUE,  "",         "tester", FALSE},
+    {0, "node.example.com:7896",  "https://node.example.com",       NULL,   TRUE,  "",         NULL, FALSE},
     /*  A gate with its list does not read the yuno's  */
-    {1, "node.example.com:7899",  "https://app.example.com",        NULL,   TRUE,  "",         "tester"},
-    {1, "node.example.com:7899",  "https://yuno.example.com",       NULL,   TRUE,  "",         NULL},
+    {1, "node.example.com:7899",  "https://app.example.com",        NULL,   TRUE,  "",         "tester", FALSE},
+    {1, "node.example.com:7899",  "https://yuno.example.com",       NULL,   TRUE,  "",         NULL, FALSE},
 #else
     /*  The SPA on 443 and the gate on another port of its host (gui_agent)  */
-    {0, "node.example.com:7896",  "https://node.example.com",       NULL,   TRUE,  "",         "tester"},
+    {0, "node.example.com:7896",  "https://node.example.com",       NULL,   TRUE,  "",         "tester", FALSE},
     /*  A dev server, on a connection that is not TLS; a host has no case  */
-    {0, "node.example.com:7896",  "http://NODE.example.com:5174",   NULL,   TRUE,  "",         "tester"},
-    {0, "node.example.com:7896",  NULL,                             NULL,   TRUE,  "",         NULL},
-    {0, "node.example.com:7896",  "null",                           NULL,   TRUE,  "",         NULL},
+    {0, "node.example.com:7896",  "http://NODE.example.com:5174",   NULL,   TRUE,  "",         "tester", FALSE},
+    {0, "node.example.com:7896",  NULL,                             NULL,   TRUE,  "",         NULL, FALSE},
+    {0, "node.example.com:7896",  "null",                           NULL,   TRUE,  "",         NULL, FALSE},
     /*  A sibling subdomain: same site, the browser sends the cookie  */
-    {0, "node.example.com:7896",  "https://evil.example.com",       NULL,   TRUE,  "",         NULL},
-    {0, "node.example.com:7896",  "https://node.example.com.evil.com", NULL, TRUE, "",         NULL},
+    {0, "node.example.com:7896",  "https://evil.example.com",       NULL,   TRUE,  "",         NULL, FALSE},
+    {0, "node.example.com:7896",  "https://node.example.com.evil.com", NULL, TRUE, "",         NULL, FALSE},
     {0, "node.example.com:7896",  "https://node.example.com",
-                                  "https://node.example.com",               TRUE,  "",         NULL},
-    {0, "node.example.com:7896",  "https://node.example.com:80@evil.example.com", NULL, TRUE, "", NULL},
+                                  "https://node.example.com",               TRUE,  "",         NULL, FALSE},
+    {0, "node.example.com:7896",  "https://node.example.com:80@evil.example.com", NULL, TRUE, "", NULL, FALSE},
     /*  A card with its jwt is not the cookie's: any Origin  */
-    {0, "node.example.com:7896",  "https://evil.example.com",       NULL,   TRUE,  "carduser", "carduser"},
+    {0, "node.example.com:7896",  "https://evil.example.com",       NULL,   TRUE,  "carduser", "carduser", FALSE},
     /*  A yuno (C_WEBSOCKET client): no cookie, its sockname as the Origin  */
-    {0, "127.0.0.1:7896",         "127.0.0.1:40000",                NULL,   FALSE, "carduser", "carduser"},
+    {0, "127.0.0.1:7896",         "127.0.0.1:40000",                NULL,   FALSE, "carduser", "carduser", FALSE},
     /*  An IPv6 literal; what follows the host must be a port  */
-    {0, "[::1]:7896",             "https://[::1]",                  NULL,   TRUE,  "",         "tester"},
-    {0, "[::1]:7896",             "https://[::1]x80",               NULL,   TRUE,  "",         NULL},
+    {0, "[::1]:7896",             "https://[::1]",                  NULL,   TRUE,  "",         "tester", FALSE},
+    {0, "[::1]:7896",             "https://[::1]x80",               NULL,   TRUE,  "",         NULL, FALSE},
     /*  allowed_origins: the SPA of another host; the list is all there is  */
-    {1, "node.example.com:7899",  "https://app.example.com",        NULL,   TRUE,  "",         "tester"},
-    {1, "node.example.com:7899",  "https://node.example.com",       NULL,   TRUE,  "",         NULL},
-    {1, "node.example.com:7899",  "https://app.example.com:8443",   NULL,   TRUE,  "",         NULL},
+    {1, "node.example.com:7899",  "https://app.example.com",        NULL,   TRUE,  "",         "tester", FALSE},
+    {1, "node.example.com:7899",  "https://node.example.com",       NULL,   TRUE,  "",         NULL, FALSE},
+    {1, "node.example.com:7899",  "https://app.example.com:8443",   NULL,   TRUE,  "",         NULL, FALSE},
     /*  "null" is the Origin of any sandboxed page: refused even when listed  */
-    {1, "node.example.com:7899",  "null",                           NULL,   TRUE,  "",         NULL},
+    {1, "node.example.com:7899",  "null",                           NULL,   TRUE,  "",         NULL, FALSE},
     /*  On TLS the gate's own host is https:// only  */
-    {2, "node.example.com:7900",  "https://node.example.com",       NULL,   TRUE,  "",         "tester"},
-    {2, "node.example.com:7900",  "http://node.example.com:5174",   NULL,   TRUE,  "",         NULL},
+    {2, "node.example.com:7900",  "https://node.example.com",       NULL,   TRUE,  "",         "tester", FALSE},
+    {2, "node.example.com:7900",  "http://node.example.com:5174",   NULL,   TRUE,  "",         NULL, FALSE},
+    /*
+     *  No token at all: the card has only the address, 127.0.0.1. A page of
+     *  any web can open this websocket from the browser of this machine
+     */
+    {0, "127.0.0.1:7896",         "https://evil.example.com",       NULL,   FALSE, "",         NULL, TRUE},
+    {0, "127.0.0.1:7896",         "null",                           NULL,   FALSE, "",         NULL, TRUE},
+    /*  DNS rebinding: the name of the page resolves to 127.0.0.1 now  */
+    {0, "evil.example.com:7896",  "http://evil.example.com:7896",   NULL,   FALSE, "",         NULL, TRUE},
+    {0, "127.0.0.1.evil.com:7896", "http://127.0.0.1.evil.com",     NULL,   FALSE, "",         NULL, TRUE},
+    {0, "localhost.evil.com:7896", "http://localhost.evil.com",     NULL,   FALSE, "",         NULL, TRUE},
+    /*  A page of this machine, a yuno (its sockname), a client with none  */
+    {0, "localhost:7896",         "http://localhost:5174",          NULL,   FALSE, "",         LOCAL_USER, FALSE},
+    {0, "127.0.0.1:7896",         "127.0.0.1:40000",                NULL,   FALSE, "",         LOCAL_USER, FALSE},
+    {0, "127.0.0.1:7896",         NULL,                             NULL,   FALSE, "",         LOCAL_USER, FALSE},
+    /*  The list is all there is, here too  */
+    {1, "127.0.0.1:7899",         "https://app.example.com",        NULL,   FALSE, "",         LOCAL_USER, FALSE},
+    {1, "127.0.0.1:7899",         "http://127.0.0.1:5174",          NULL,   FALSE, "",         NULL, TRUE},
 #endif
 };
 #define ORIGIN_CASES ((int)(sizeof(origin_cases)/sizeof(origin_cases[0])))
@@ -423,7 +446,8 @@ PRIVATE void check_ack(hgobj gobj, gobj_event_t iev_event, json_t *iev_kw)
     } else {
         check(gobj, "the card of an Origin not allowed is refused", result == -1);
         check(gobj, "the negative ack says why",
-            strcmp(kw_get_str(gobj, iev_kw, "comment", "", 0), REFUSED_COMMENT) == 0);
+            strcmp(kw_get_str(gobj, iev_kw, "comment", "", 0),
+                c->foreign? FOREIGN_COMMENT : REFUSED_COMMENT) == 0);
     }
     check(gobj, "a session per card accepted, none for a refused one",
         priv->sessions == priv->sessions_due);
@@ -531,7 +555,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         } else {
             check(gobj, "the table of cases has the cards main.c expects",
                 priv->sessions_due == ACCEPTED_CARDS &&
-                ORIGIN_CASES == ACCEPTED_CARDS + REFUSED_CARDS);
+                ORIGIN_CASES == ACCEPTED_CARDS + REFUSED_CARDS + FOREIGN_CARDS);
             clear_timeout(priv->timer);
             set_yuno_must_die();
         }

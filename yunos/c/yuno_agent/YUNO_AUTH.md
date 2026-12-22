@@ -1010,6 +1010,14 @@ is `admin@example.com`, with no password, from any local process (or from
 every browser behind a local proxy). Leave it `false`. `trust_peer_ip` false
 closes this too.
 
+**A page of a browser is not a local program.** A page of any web can open a
+websocket to `127.0.0.1` of the machine that shows it. `C_IEVENT_SRV` reads the
+`Origin` of the upgrade, and `C_AUTHZ` refuses a card with no token and no
+password when the page is from another host. Up to 7.34.57 that page was
+`yuneta`, root. To let a page of another host log in by its address, name it in
+`allowed_origins` of the yuno. The table of cases is in
+[`C_AUTHZ`](https://doc.yuneta.io/auth#authz-foreign-page).
+
 **The seed cannot be deleted.** `Authz.initial_load` holds the seed `root`
 role and the `yuneta` user ([`c_agent.c`](https://github.com/artgins/yunetas/blob/7.34.57/yunos/c/yuno_agent/src/c_agent.c) `main.c`). `C_AUTHZ` hands the
 attr down to its treedb's `C_NODE` at `mt_create`, and `C_NODE` applies it on

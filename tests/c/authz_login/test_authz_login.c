@@ -76,6 +76,12 @@
  *               refuses the login with an ERROR, and one that holds
  *               2000000 logs in. Up to 7.33.0 the maximum was INT_MAX,
  *               and that login ran its 2000001 rounds and was let in
+ *           19. yuneta, no token, from 127.0.0.1 and from an address of
+ *               allowed_ips, over a websocket that a page of another web
+ *               opened (`foreign_page` of the src, which C_IEVENT_SRV
+ *               writes): refused, ONE warning; alice with a good token
+ *               over the same websocket: in. Up to 7.34.57 such a page was
+ *               yuneta, root
  *          and no memory is left.
  *
  *          A real C_AUTHZ service over a temp tranger store, its roles and
@@ -122,6 +128,7 @@
 #define BOB             "bob@example.com"
 #define BOB_PASSWORD    "bob-password-of-the-test"
 #define NOT_TRUSTED     "Without JWT/passw the peer address is not trusted"
+#define FOREIGN_PAGE    "Without JWT/passw the page of a browser is not trusted by its address"
 #define KID_STAR_REFUSED "A jwks key with kid '*' is not allowed"
 
 /*
@@ -147,6 +154,7 @@ PRIVATE int s_claims_logged = 0;/* log lines that carry the claims of a token */
 PRIVATE int s_claims_named = 0; /* log lines that name the claims that failed */
 PRIVATE int s_claims_unnamed = 0;/* log lines with the old "What JWT_CLAIM_???" */
 PRIVATE int s_kid_star_refused = 0;/* log lines that refuse the key of kid '*' */
+PRIVATE BOOL s_foreign_page = FALSE;/* the next peers: opened by a page of another web */
 PRIVATE char *s_tokens[MAX_TOKENS] = {0};
 PRIVATE json_t *s_login_kw = NULL;  /* the kw of the last EV_AUTHZ_USER_LOGIN */
 PRIVATE json_t *s_logout_kw = NULL; /* the kw of the last EV_AUTHZ_USER_LOGOUT */
@@ -415,9 +423,10 @@ PRIVATE void check_login(
     static int n = 0;
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "peer-%d", n++);
-    hgobj peer = gobj_create(name, C_TEST_AUTHZ_LOGIN, json_pack("{s:b, s:s}",
+    hgobj peer = gobj_create(name, C_TEST_AUTHZ_LOGIN, json_pack("{s:b, s:s, s:b}",
         "is_peer", 1,
-        "peername", peername
+        "peername", peername,
+        "foreign_page", s_foreign_page
     ), gobj);
     gobj_start(peer);
 
@@ -805,6 +814,18 @@ PRIVATE void run_checks(hgobj gobj)
         "yuneta", NULL,
         trusted? 0 : -1, NOT_TRUSTED, trusted? 0 : 1, -1);
 
+    s_foreign_page = TRUE;
+    check_login(gobj, "19. yuneta, no token, from 127.0.0.1, a foreign page", "127.0.0.1:40000",
+        "yuneta", NULL,
+        -1, trusted? FOREIGN_PAGE : NOT_TRUSTED, 1, -1);
+    check_login(gobj, "19. yuneta, no token, from 10.1.2.4, a foreign page", "10.1.2.4:40000",
+        "yuneta", NULL,
+        -1, trusted? FOREIGN_PAGE : NOT_TRUSTED, 1, -1);
+    check_login(gobj, "19. alice, a good token, a foreign page", "127.0.0.1:40000",
+        "", make_token(9, LOGIN_JWK, alice_claims()),
+        0, "", 0, 0);
+    s_foreign_page = FALSE;
+
     json_object_del(gobj_read_json_attr(gobj_yuno(), "allowed_ips"), "10.1.2.4");
 
     JSON_DECREF(s_login_kw)
@@ -1038,6 +1059,9 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag--------default-----description--*/
 SDATA (DTP_BOOLEAN,     "is_peer",          SDF_RD,     "0",        "A peer of a login, not the driver"),
 SDATA (DTP_STRING,      "peername",         SDF_RD,     "",         "Peer name"),
+SDATA (DTP_BOOLEAN,     "foreign_page",     SDF_RD,     "0",        "As the one of C_IEVENT_SRV"),
+SDATA (DTP_STRING,      "http_origin",      SDF_RD,     "https://evil.example.com", "As the one of C_IEVENT_SRV"),
+SDATA (DTP_STRING,      "http_host",        SDF_RD,     "127.0.0.1:1991", "As the one of C_IEVENT_SRV"),
 SDATA (DTP_STRING,      "__username__",     SDF_VOLATIL,"",         "The user of the session"),
 SDATA (DTP_STRING,      "__session_id__",   SDF_VOLATIL,"",         "The session"),
 SDATA (DTP_JSON,        "jwt_payload",      SDF_VOLATIL,"{}",       "The payload of the token of the session"),

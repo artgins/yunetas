@@ -1207,6 +1207,33 @@ PRIVATE json_t *mt_authenticate(hgobj gobj, json_t *kw, hgobj src)
                 return jn_resp;
             }
 
+            if(gobj_has_bottom_attr(src, "foreign_page") && gobj_read_bool_attr(src, "foreign_page")) {
+                /*
+                 *  The address is the one of a browser, and the card is of a
+                 *  page of another web that the browser shows
+                 */
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_AUTH,
+                    "msg",          "%s", "Without JWT/passw the page of a browser is not trusted by its address",
+                    "username",     "%s", username,
+                    "service",      "%s", dst_service,
+                    "peername",     "%s", peername,
+                    "sockname",     "%s", sockname,
+                    "origin",       "%.128s", gobj_read_str_attr(src, "http_origin"),
+                    "host",         "%.128s", gobj_read_str_attr(src, "http_host"),
+                    NULL
+                );
+                json_t *jn_resp = json_pack("{s:i, s:s, s:s, s:s}",
+                    "result", -1,
+                    "comment", "Without JWT/passw the page of a browser is not trusted by its address",
+                    "username", username,
+                    "service", dst_service
+                );
+                KW_DECREF(kw)
+                return jn_resp;
+            }
+
             if(is_ip_allowed(peername)) {
                 /*
                  *  IP autorizada sin user/passw, usa logged user

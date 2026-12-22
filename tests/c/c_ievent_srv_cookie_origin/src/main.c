@@ -113,7 +113,7 @@ PRIVATE char variable_config[]= "\
                 }                                                   \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [1,14],                                \n\
+                '__range__': [1,22],                                \n\
                 '__vars__': {                                       \n\
                 },                                                  \n\
                 '__content__': {                                    \n\
@@ -168,7 +168,7 @@ PRIVATE char variable_config[]= "\
                 }                                                   \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [1,6],                                 \n\
+                '__range__': [1,8],                                 \n\
                 '__vars__': {                                       \n\
                 },                                                  \n\
                 '__content__': {                                    \n\
@@ -270,7 +270,7 @@ PRIVATE char variable_config[]= "\
             'children': [                                           \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [0,11],                                \n\
+                '__range__': [0,19],                                \n\
                 '__vars__': {                                       \n\
                 },                                                  \n\
                 '__content__': {                                    \n\
@@ -303,7 +303,7 @@ PRIVATE char variable_config[]= "\
             'children': [                                           \n\
             ],                                                      \n\
             '[^^children^^]': {                                     \n\
-                '__range__': [0,3],                                 \n\
+                '__range__': [0,5],                                 \n\
                 '__vars__': {                                       \n\
                 },                                                  \n\
                 '__content__': {                                    \n\
@@ -375,7 +375,8 @@ time_measure_t time_measure;
 /***************************************************************************
  *  Authentication without a C_AUTHZ: the user is the `jwt` of the card,
  *  which C_IEVENT_SRV takes from the access_token cookie when the card has
- *  none. No jwt is no user: the gate must not ask for a card it refuses.
+ *  none. No jwt at all is the user of the address, unless the gate says that
+ *  a page of another web opened the websocket (`foreign_page`), as C_AUTHZ.
  ***************************************************************************/
 int authentications = 0;
 
@@ -384,11 +385,14 @@ static json_t *test_authentication_parser(hgobj gobj_service, json_t *kw, hgobj 
     authentications++;
     const char *username = kw_get_str(gobj_service, kw, "jwt", "", 0);
     if(empty_string(username)) {
-        KW_DECREF(kw)
-        return json_pack("{s:i, s:s}",
-            "result", -1,
-            "comment", "test authentication: no jwt"
-        );
+        if(gobj_has_attr(src, "foreign_page") && gobj_read_bool_attr(src, "foreign_page")) {
+            KW_DECREF(kw)
+            return json_pack("{s:i, s:s}",
+                "result", -1,
+                "comment", FOREIGN_COMMENT
+            );
+        }
+        username = LOCAL_USER;
     }
     gobj_write_str_attr(src, "__username__", username);
 
@@ -490,12 +494,12 @@ static void cleaning(void)
         );
         result += -1;
     }
-    if(authentications != ACCEPTED_CARDS) {
+    if(authentications != ACCEPTED_CARDS + FOREIGN_CARDS) {
         printf("%sERROR --> %s: %d (expected %d)%s\n",
             On_Red BWhite,
-            "the authentication is asked for the accepted cards only",
+            "the authentication is not asked for a refused cookie",
             authentications,
-            ACCEPTED_CARDS,
+            ACCEPTED_CARDS + FOREIGN_CARDS,
             Color_Off
         );
         result += -1;
