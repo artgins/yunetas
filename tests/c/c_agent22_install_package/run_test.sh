@@ -27,7 +27,10 @@
 #     4. install-package-status reads the result of root's directory, and
 #        the one an agent22 of 7.31.29 left in /yuneta/agent/install-package
 #        when root's has none.
-#     5. The identity card of this node, which has no sources, does not say
+#     5. A journalctl that does not end (25 s) is killed at
+#        timeout_shell_command (1 s here), and install-package-status
+#        answers without the journal. Up to 7.34.57 agent22 waited for it.
+#     6. The identity card of this node, which has no sources, does not say
 #        runtime_from (7.34.39+; c_agent22_write_tty pins it too). From
 #        7.32.6 to 7.34.38 it said "package".
 #
@@ -87,7 +90,7 @@ printf '127.0.0.1 localhost\n127.0.0.1 %s.sandbox.cc.test\n' "$MACHINE" > "$WORK
 printf '#!/bin/sh\nif [ "$1" = "-n" ]; then\n    shift\nfi\nexec "$@"\n' > "$WORK/sudo"
 printf '#!/bin/sh\necho "$*" >> /yuneta/systemd-run.log\n' > "$WORK/systemd-run"
 printf '#!/bin/sh\nexit 0\n' > "$WORK/systemctl"
-printf '#!/bin/sh\necho "journalctl $*"\n' > "$WORK/journalctl"
+printf '#!/bin/sh\nif [ -e /yuneta/hang ]; then\n    sleep 25\nfi\necho "journalctl $*"\n' > "$WORK/journalctl"
 chmod 0755 "$WORK/sudo" "$WORK/systemd-run" "$WORK/systemctl" "$WORK/journalctl"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=yuneta_agent.yuneta.io" \
     -addext "subjectAltName=DNS:yuneta_agent.yuneta.io" \
@@ -100,6 +103,7 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
         "controlcenter.__json_config_variables__": {
             "__output_url__": "cc.test:19899"
         },
+        "agent22.timeout_shell_command": 1000,
         "authz.master": true,
         "authz.authz_service": "agent",
         "authz.initial_load": {
@@ -170,6 +174,8 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
         'SH echo \"done 0\" > /var/lib/yuneta/install-package/result' \
         'install-package-status' \
         'SH rm -f /var/lib/yuneta/install-package/result; echo \"done 7\" > /yuneta/agent/install-package/result' \
+        'install-package-status' \
+        'SH touch /yuneta/hang' \
         'install-package-status' \
         'help' > '$WORK/cc.out' 2>&1 &
     CC=\$!
@@ -245,6 +251,11 @@ comments "$L_STATUS" 2 | grep -q 'install-package: done 0$' ||
     fail "install-package-status does not read /var/lib/yuneta/install-package/result"
 comments "$L_STATUS" 3 | grep -q 'install-package: done 7$' ||
     fail "install-package-status does not read the result an older agent22 left"
+#   5. a journalctl that does not end
+comments "$L_STATUS" 4 | grep -q 'install-package: done 7$' ||
+    fail "install-package-status waits for a journalctl that does not end"
+[ "$(grep -ac "Command killed: it did not end in its time" "$WORK/agent.log")" = "1" ] ||
+    fail "the journalctl that was killed is not logged once"
 grep -q "^LINE 'help': \[\[\"EV_MT_COMMAND_ANSWER\", 0, null\]\]$" "$WORK/cc.out" || fail "the help at the end was not answered"
 grep -q "^agent exit code 0$" "$WORK/cc.out" || fail "the agent did not end in order (it died?)"
 grep -aq "system memory not free" "$WORK/agent.log" && fail "the agent ended with memory not free"

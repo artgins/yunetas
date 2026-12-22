@@ -151,13 +151,13 @@ PRIVATE BOOL node_builds_from_source(void);
 PRIVATE json_t *binary_role_info(hgobj gobj, const char *path);
 PRIVATE int restart_main_agent(hgobj gobj);
 PRIVATE int queue_main_agent_restart(hgobj gobj);
-PRIVATE long main_agent_unit_pid(void);
+PRIVATE long main_agent_unit_pid(hgobj gobj);
 PRIVATE BOOL main_agent_runs(void);
 PRIVATE int copy_running_main_agent(hgobj gobj, char *path, size_t path_size);
 PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize);
 PRIVATE int write_small_file(hgobj gobj, const char *dir, const char *name, const char *text, int mode);
 PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char *bf, size_t bfsize);
-PRIVATE json_t *command_output_lines(const char *command);
+PRIVATE json_t *command_output_lines(const char *command, json_int_t timeout_ms);
 PRIVATE json_t *refuse_command(hgobj gobj, const char *reason, json_t *jn_comment, json_t *kw);
 PRIVATE json_t *refuse_development_machine(hgobj gobj, json_t *kw);
 PRIVATE void say_read_busy(hgobj gobj, const char *cmd, json_int_t tx_bytes);
@@ -377,6 +377,7 @@ SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            
 SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
 SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
+SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that systemctl, journalctl, dpkg-query or rpm have to end when a command only reads with them (install-package-status, the unit of the main agent): over it the program is killed and its output is taken for empty. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "More user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "Subscriber of output-events. Not a child gobj"),
@@ -1551,7 +1552,7 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
     /*----------------------------------------*
      *  The one that runs, in its unit or not
      *----------------------------------------*/
-    long unit_pid = main_agent_unit_pid();
+    long unit_pid = main_agent_unit_pid(gobj);
     if(unit_pid <= 0 && main_agent_runs()) {
         return refuse_command(gobj, "outside-unit",
             json_sprintf(
@@ -1882,7 +1883,7 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
             kw  // owned
         );
     }
-    if(main_agent_unit_pid() <= 0 && main_agent_runs()) {
+    if(main_agent_unit_pid(gobj) <= 0 && main_agent_runs()) {
         return refuse_command(gobj, "outside-unit",
             json_sprintf(
                 "%s: the main agent runs outside its systemd unit (%s): nothing changed, "
@@ -2306,8 +2307,10 @@ PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *
         );
     }
 
+    json_int_t timeout_ms = gobj_read_integer_attr(gobj, "timeout_shell_command");
     json_t *installed = command_output_lines(
-        "dpkg-query -W -f='${Version}\\n' yuneta-agent 2>/dev/null || rpm -q yuneta-agent 2>/dev/null"
+        "dpkg-query -W -f='${Version}\\n' yuneta-agent 2>/dev/null || rpm -q yuneta-agent 2>/dev/null",
+        timeout_ms
     );
 
     json_t *jn_data = json_pack("{s:s, s:o, s:o, s:o}",
@@ -2315,9 +2318,10 @@ PRIVATE json_t *cmd_install_package_status(hgobj gobj, const char *cmd, json_t *
         "installed", json_string(json_string_value(json_array_get(installed, 0))?
             json_string_value(json_array_get(installed, 0)) : ""),
         "units", command_output_lines(
-            "systemctl list-units '" PACKAGE_UNIT_PREFIX "*' --all --no-legend --plain 2>/dev/null"
+            "systemctl list-units '" PACKAGE_UNIT_PREFIX "*' --all --no-legend --plain 2>/dev/null",
+            timeout_ms
         ),
-        "journal", command_output_lines(journal_cmd)
+        "journal", command_output_lines(journal_cmd, timeout_ms)
     );
     JSON_DECREF(installed)
 
@@ -4147,7 +4151,7 @@ PRIVATE json_t *binary_role_info(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE int restart_main_agent(hgobj gobj)
 {
-    long main_pid = main_agent_unit_pid();
+    long main_pid = main_agent_unit_pid(gobj);
     if(main_pid <= 0) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -4190,9 +4194,12 @@ PRIVATE int queue_main_agent_restart(hgobj gobj)
  *  The MainPID of the unit of the main agent (its watcher): 0 when the
  *  unit does not run it, or there is no systemctl
  ***************************************************************************/
-PRIVATE long main_agent_unit_pid(void)
+PRIVATE long main_agent_unit_pid(hgobj gobj)
 {
-    gbuffer_t *gbuf = run_command("systemctl show -p MainPID --value " MAIN_AGENT_UNIT " 2>/dev/null");
+    gbuffer_t *gbuf = run_command_timeout(
+        "systemctl show -p MainPID --value " MAIN_AGENT_UNIT " 2>/dev/null",
+        (int)gobj_read_integer_attr(gobj, "timeout_shell_command")
+    );
     if(!gbuf) {
         return 0;   // Error already logged
     }
@@ -4238,7 +4245,7 @@ PRIVATE BOOL main_agent_runs(void)
  ***************************************************************************/
 PRIVATE int copy_running_main_agent(hgobj gobj, char *path, size_t path_size)
 {
-    long main_pid = main_agent_unit_pid();
+    long main_pid = main_agent_unit_pid(gobj);
     if(main_pid <= 0) {
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -4397,12 +4404,28 @@ PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char 
 
 /***************************************************************************
  *  The lines of what `command` writes (run by sh -c), as a list of strings:
- *  yours, never NULL (empty when it wrote nothing or did not run).
+ *  yours, never NULL (empty when it wrote nothing, did not run, or was
+ *  killed at `timeout_ms`, logged; 0: no limit).
+ *
+ *  The exit keeps the shell as the parent of the command: the shell is a
+ *  process of the agent, that the kill ends. A program of root (sudo)
+ *  cannot be killed by the agent: it ends by itself, and nobody waits.
  ***************************************************************************/
-PRIVATE json_t *command_output_lines(const char *command)
+PRIVATE json_t *command_output_lines(const char *command, json_int_t timeout_ms)
 {
     json_t *jn_lines = json_array();
-    gbuffer_t *gbuf = run_command(command);
+    char line[PATH_MAX + 256];
+    if(snprintf(line, sizeof(line), "%s; exit $?", command) >= (int)sizeof(line)) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Command too long, not run",
+            "command",      "%.256s", command,
+            NULL
+        );
+        return jn_lines;
+    }
+    gbuffer_t *gbuf = run_command_timeout(line, (int)timeout_ms);
     if(!gbuf) {
         return jn_lines;    // Error already logged
     }
@@ -5276,7 +5299,10 @@ PRIVATE int write_package_install_data(hgobj gobj, const char *key, const char *
 PRIVATE json_t *start_package_install(char *unit, size_t unit_size)
 {
     unit[0] = 0;
-    json_t *output = command_output_lines("/usr/bin/sudo -n " PACKAGE_PROGRAM " start 2>&1");
+    json_t *output = command_output_lines(
+        "/usr/bin/sudo -n " PACKAGE_PROGRAM " start 2>&1",
+        0   // no limit: only its end says if the unit started
+    );
     size_t idx;
     json_t *jn_line;
     json_array_foreach(output, idx, jn_line) {
@@ -5331,7 +5357,7 @@ PRIVATE const char *stored_package_format(const char *name)
 PRIVATE const char *first_output_line(const char *command, char *bf, size_t bfsize)
 {
     bf[0] = 0;
-    json_t *lines = command_output_lines(command);
+    json_t *lines = command_output_lines(command, 0);  // no limit: a version not known loses its package
     const char *first = json_string_value(json_array_get(lines, 0));
     if(first) {
         snprintf(bf, bfsize, "%s", first);

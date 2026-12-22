@@ -546,6 +546,14 @@ and then this one: ask install-package-status when this agent is back
 - `journal`: the end of the journal of those units, with the output of
   `apt-get` or `dnf`.
 
+The programs that read the last three (`dpkg-query` or `rpm`, `systemctl` and
+`journalctl`) have `timeout_shell_command` milliseconds each (default 20000,
+0 for no limit: `"agent22.timeout_shell_command": 60000` in the `global` of
+the config). A program that does not end in its time is killed, its part of
+the answer is empty, and the log has an ERROR *"Command killed: it did not end
+in its time"*. Up to 7.34.57 `agent22` waited for it, and answered nobody
+meanwhile.
+
 The root part of the install is a program of the package,
 `/usr/libexec/yuneta/install-package`. Root owns it, so `yuneta` cannot
 change it. The install has these steps:

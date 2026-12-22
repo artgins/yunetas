@@ -34,7 +34,11 @@ and to read the files.
    `/var/lib/yuneta/install-package`. When that file is not there, it reads
    the `result` that an older `agent22` left in
    `/yuneta/agent/install-package`.
-5. The sandbox has no sources in `/yuneta/development/yunetas`, and the
+5. A `journalctl` that does not end (the stub takes 25 seconds) is killed at
+   `timeout_shell_command` (1 second in this sandbox), and
+   `install-package-status` answers without the journal. Up to 7.34.57
+   `agent22` waited for it and answered nobody.
+6. The sandbox has no sources in `/yuneta/development/yunetas`, and the
    identity card must not say `runtime_from` (7.34.39+). From 7.32.6 to
    7.34.38 it said `"package"`.
 
