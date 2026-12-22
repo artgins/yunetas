@@ -563,6 +563,9 @@ change it. The install has these steps:
    1 GiB, and also when the server sends less than 1 KB/s for 2 minutes.
    After a transient error (a timeout, an HTTP 5xx), `curl` tries 3 more
    times.
+   The user agent is `yuneta-<version of the installed package>`, for
+   example `yuneta-7.34.54` (7.34.55+). So `webstats` knows the request as
+   ours on the node that serves the package.
 5. If the sha256 of the download is not the one given, the unit deletes
    the download and stops. Nothing is installed.
 6. If the download is not the package `yuneta-agent` (`dpkg-deb -f` or

@@ -340,7 +340,9 @@ no configuration:
 
 - A yuno, by its user agent: `yuneta-<version>`, for example
   `yuneta-7.34.53`. The HTTP client and the websocket of the SDK send it. Thus
-  a fleet of 300 nodes needs no list of addresses.
+  a fleet of 300 nodes needs no list of addresses. The download of
+  `install-package` sends it too (7.34.55+). Before, it was a `curl`, and a
+  node that serves packages counted the other nodes as clients.
 - The addresses of the interfaces of the node. The yuno reads them at each
   run.
 - A loopback or link-local address (`127.0.0.1`, `::1`, `169.254.x.x`,

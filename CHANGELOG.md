@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The download of `install-package` is a request of ours.** `curl` now sends
+  the user agent of a yuno (`yuneta-<version of the installed package>`), so
+  `webstats` does not count it as a client. Before, the report of a node that
+  serves packages to the others showed them as clients, with 417 MB each.
+- **How a node gets it:** a package node, with the package. A node that builds
+  from source, with `packages/install-yuneta-root-programs.sh`, as root. The
+  program that is installed does the download. So the change shows from the
+  install after this one.
+
 ## v7.34.54 (2026-12-22)
 
 A lite release. Only `webstats` and `yuneta-webserver`, a program of root of

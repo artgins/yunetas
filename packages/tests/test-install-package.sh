@@ -71,6 +71,7 @@ reset() {
     stub systemd-run ':'
     stub journalctl ':'
     stub dpkg-deb 'echo yuneta-agent'
+    stub dpkg-query 'printf 7.31.28-2'
     stub rpm 'printf yuneta-agent'
     stub apt-get ':'
     stub dnf ':'
@@ -243,11 +244,38 @@ check "run: apt-get install of the download, keeping the configurations" \
 check "run: the download dir is removed" "$(ls -d "${STATE}"/download.* 2>/dev/null | wc -l)" "0"
 curl_line="$(grep '^curl ' "$LOG")"
 for opt in "--globoff" "--proto =https" "--proto-redir =https" "--retry 3" "--connect-timeout 30" \
-        "--speed-limit 1024" "--speed-time 120" "--max-filesize 1073741824"; do
+        "--speed-limit 1024" "--speed-time 120" "--max-filesize 1073741824" \
+        "--user-agent yuneta-7.31.28"; do
     check "run: curl $opt" "$(printf '%s\n' "$curl_line" | grep -c -- " $opt ")" "1"
 done
 check "run: curl downloads into the state dir of root" \
     "$(printf '%s\n' "$curl_line" | grep -c -- "-o ${STATE}/download\.")" "1"
+
+#
+#   The user agent is always one that webstats knows as ours: "yuneta-<digit>"
+#
+user_agent_is() {    # what expected
+    ip run >/dev/null
+    check "$1: result" "$(cat "${STATE}/result")" "done 0"
+    check "$1: user agent" "$(grep -oE -- '--user-agent .* -o ' "$LOG")" "--user-agent $2 -o "
+}
+
+run_ok_setup
+stub dpkg-query 'echo "no packages found" >&2; exit 1'
+user_agent_is "run, no package installed" "yuneta-0"
+run_ok_setup
+stub dpkg-query 'printf "7.31.28 x"'
+user_agent_is "run, a version that is not one" "yuneta-0"
+run_ok_setup
+rm "${STUBS}/dpkg-query"
+user_agent_is "run, no dpkg-query" "yuneta-0"
+
+reset
+printf '%s' "${URL%-1-amd64.deb}-1.el9.x86_64.rpm" > "${DATA}/url"
+ip start >/dev/null
+: > "$LOG"
+stub rpm 'case "$1" in -q) printf 7.31.28;; *) printf yuneta-agent;; esac'
+user_agent_is "run, a .rpm" "yuneta-7.31.28"
 
 run_ok_setup
 stub apt-get 'if [ "$1" = update ]; then exit 100; fi'

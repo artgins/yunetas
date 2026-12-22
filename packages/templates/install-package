@@ -71,7 +71,9 @@
 #        `start`. curl runs with --globoff, and a url with [ ] { } is
 #        refused anyway: curl reads them as a glob, one transfer per match
 #        (https://h/[1-1000000000]/x.deb), and the bounds would be per
-#        transfer.
+#        transfer. The user agent is the one of a yuno, yuneta-<version>
+#        (the version of the installed package), so webstats knows the
+#        download as ours on the node that serves it.
 #     2. The sha256 of the download must be the one given.
 #     3. The package must be yuneta-agent (dpkg-deb -f / rpm -qp).
 #     4. apt: `apt-get update` first (a stale index asks the mirror for a
@@ -397,7 +399,29 @@ cleanup() {
     fi
 }
 
-download_url() {    # url file
+#
+#   yuneta-<version of the installed package>, or yuneta-0 when there is none
+#   (a node that builds from source)
+#
+user_agent() {    # name
+    case "$1" in
+        *.deb)
+            installed="$(dpkg-query -W -f '${Version}' yuneta-agent 2>/dev/null)"
+            ;;
+        *.rpm)
+            installed="$(rpm -q --qf '%{VERSION}' yuneta-agent 2>/dev/null)"
+            ;;
+    esac
+    installed="${installed%%-*}"
+    case "$installed" in
+        [!0-9]*|*[!A-Za-z0-9.+~]*|"")
+            installed="0"
+            ;;
+    esac
+    printf 'yuneta-%s' "$installed"
+}
+
+download_url() {    # url file user_agent
     say "download $1"
     (
         # Over MAX_BYTES a write fails (EFBIG) instead of killing curl: a
@@ -407,7 +431,7 @@ download_url() {    # url file
         ulimit -f $((MAX_BYTES / 512))
         exec curl -fsSL --globoff --proto =https --proto-redir =https --retry 3 \
             --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
-            --max-filesize "$MAX_BYTES" -o "$2" "$1"
+            --max-filesize "$MAX_BYTES" --user-agent "$3" -o "$2" "$1"
     )
     rc=$?
     if [ "$rc" -ne 0 ]; then
@@ -490,7 +514,7 @@ cmd_run() {
     if [ -n "$stored" ]; then
         copy_from_store "$name" "$file"
     else
-        download_url "$url" "$file"
+        download_url "$url" "$file" "$(user_agent "$name")"
     fi
 
     if ! echo "$sha  $file" | sha256sum -c --status; then
