@@ -574,36 +574,10 @@ for any cleanup of that file; otherwise propose the translation first.
 
 ### Documentation site (doc.yuneta.io)
 
-The site is built with **mystmd** (MyST / Jupyter Book 2), deployed via
-`docs/doc.yuneta.io/deploy.sh`. Tooling quirks:
-
-- `myst build --html` does not exit — it boots a dev server, and it writes no
-  `_build/html`: it is a **validation** step (`deploy.sh` does the real build).
-  Validate edits non-interactively with
-  `NODE_OPTIONS=--disable-warning=DEP0169 timeout 30 myst build --html 2>&1 |
-  grep -iE 'warning|error|⚠|fail'`. Without that `NODE_OPTIONS` the grep always
-  hits: on node 24 the book-theme's own bundle calls `url.parse()` while
-  rendering and node prints DEP0169 on every build. It is silenced by code, not
-  with `--no-deprecation`, so any other deprecation still shows. `deploy.sh`
-  exports the same thing.
-  MyST warning lines start with `⚠`, not with the word "warning" — include `⚠`
-  in any grep of build logs.
-  **`timeout` is the whole cleanup**: it terminates the server (exit 124) and
-  leaves no straggler (verified — `pgrep -x node` back to its prior count).
-  **Do NOT chain `pkill -f "myst build"` after it**, as this file used to say:
-  `pkill -f` matches full command **lines**, and the line running the build
-  contains that literal, so the pkill matches its own shell and kills it — the
-  command dies with no output (exit 144) and the grep result is lost. The
-  `[m]yst` bracket trick does NOT save it either: the bracket only stops the
-  *pattern* from matching itself, while the `timeout 30 myst build …` earlier
-  in the same line still matches. If a straggler ever does survive, kill it
-  from a **separate** call, or copy `deploy.sh`'s approach (snapshot
-  `pgrep -x node` before/after, kill only the new PIDs).
-- After any **bulk** edit of `docs/doc.yuneta.io/**.md` (e.g. a release-link
-  repin), run `rm -rf _build/site _build/html` before `deploy.sh` — myst reuses
-  a stale AST cache and ships old content (keep `_build/templates`, the theme
-  cache). Verify with a grep of `_build/html` for the old pattern (also catches
-  the `build/*.md` source-copy artifacts).
+The rules of the site (mystmd, `deploy.sh`) are in
+`docs/doc.yuneta.io/CLAUDE.md`; read it before you build or deploy the docs.
+**Never chain `pkill -f "myst build"` to a build**: `pkill -f` matches the
+command line of its own shell and kills it.
 
 ## Onboarding docs (read these before touching code)
 
@@ -656,31 +630,8 @@ pandoc, formatters): snap confinement only grants `$HOME`, so they cannot read
 
 ## Quick Start
 
-```bash
-# 1. Install the yunetas CLI tool
-pipx install yunetas
-
-# 2. Generate .config (compiler, build type, modules)
-yunetas menuconfig
-
-# 3. Set up environment (source from within the repo)
-source yunetas-env.sh
-
-# 4. Apply compiler selection to external libs (sudo: update-alternatives)
-./set_compiler.sh
-
-# 5. Build external dependency libraries
-cd kernel/c/linux-ext-libs && ./extrae.sh && ./configure-libs.sh && cd ../../..
-
-# 6. Initialize build dirs and generate headers
-yunetas init
-
-# 7. Build everything
-yunetas build
-
-# 8. Run tests
-yunetas test
-```
+The steps from a clone to a tested build are in
+[`docs/doc.yuneta.io/installation.md`](docs/doc.yuneta.io/installation.md).
 
 ## Build Commands
 
@@ -1022,12 +973,6 @@ happens exclusively via events carrying JSON payloads (`json_t *kw`).
   structure and "there's no API, it's static" — implement the missing API;
   don't hack around the static config.
 
-### Multi-Language Implementations
-
-- C is primary.
-- `kernel/js/gobj-js/` — JavaScript framework (Vite).
-- `kernel/js/gobj-ui/` — Yuneta UI Library (reusable GUI components).
-
 ### Layered Build Dependencies
 
 Build order (each layer depends on all above):
@@ -1049,27 +994,6 @@ stress/c/*            ← stress test programs
 ```
 
 ### Key Source Locations
-
-| Path | What's there |
-|------|-------------|
-| `kernel/c/gobj-c/src/gobj.h` | GClass macros, SData types, FSM API |
-| `kernel/c/gobj-c/src/gobj.c` | Core ~12K-line GObject runtime |
-| `kernel/c/yev_loop/` | Non-blocking event loop (io_uring) |
-| `kernel/c/timeranger2/` | Time-series DB (append-only, key-indexed) |
-| `kernel/c/linux-ext-libs/` | External dep libs (OpenSSL, liburing, …) and jansson, Yuneta's own JSON library (`artgins/jansson`, cloned at `TAG_JANSSON`) |
-| `kernel/c/root-linux/src/` | Runtime GClasses (`c_tcp`, `c_timer`, `c_prot_*`, `c_treedb`, …) |
-| `kernel/js/` | JS implementations (gobj-js, gobj-ui) |
-| `yunos/c/mqtt_broker/` | MQTT v3.1.1 + v5.0 broker |
-| `yunos/c/yuno_agent/` | Yuno lifecycle manager (start/stop/update) |
-| `utils/c/ycommand/` | Control-plane CLI |
-| `tests/c/` | Test suites (ctest) |
-| `performance/c/` | Benchmarks (TCP, TLS, ping-pong) |
-| `tools/cmake/` | CMake toolchain files |
-| `packages/deb`, `packages/rpm` | Debian/RPM packaging (used by `release-packages.yml`) |
-| `scripts/` | Utility scripts (added to `PATH` by `yunetas-env.sh`) |
-| `docs/doc.yuneta.io/` | MyST (mystmd) documentation site |
-| `outputs/` | Compiled libs, headers, yuno binaries (created by `yunetas init`) |
-| `outputs_ext/` | Built external libraries |
 
 **The Python deploy tools live in the CLI, not in `tools/`** (since CLI
 0.17.0): `sync_binaries`, `sync_configs` and `set_start_priorities` are
@@ -1246,373 +1170,28 @@ Examples: `c_yui_main.js` (`EV_RESIZE`/`EV_THEME`), `c_yui_window.js`
 
 ## JS framework and GUI rules
 
-### gobj-js gotchas
+**Load the `yuneta-js-gui` skill before you write, change or review code of
+gobj-js, gobj-ui, `yunos/js` or the GUI of an application**
+(`.claude/skills/yuneta-js-gui/SKILL.md`). These hold always:
 
-- `createElement2(["tag", attrs, children])`: the 2nd slot MUST be an attrs
-  object; text/children go in slot 3 (`["p", {}, "msg"]`,
-  `["ul", {}, [li1, li2]]`).
-- **A string in slot 3 of `createElement2` that starts with `<` is MARKUP**
-  (it runs), unless the app called `set_strings_are_text(true)` (gobj-js
-  7.26.3+). Data goes in as a Text node (`text_node()` in gobj-ui); markup
-  you mean goes in `html_markup('<i class="yi-…"></i>')`. gobj-ui (7.26.10+),
-  `yunos/js/*` and the applications run in that mode, and their `prebuild`
-  runs the check gobj-ui publishes
-  (`node_modules/@yuneta/gobj-ui/scripts/check-markup-strings.mjs`; its
-  `acorn` is a dependency of gobj-ui since 7.26.29, so an app need not
-  declare it). So does the
-  project templates' `gui/` scaffold (which takes gobj-ui from npm since
-  2026-10-11; it used to vendor lib-yui). **The default does not flip in 7.x, by decision
-  (2026-10-11):** the reason was an application then frozen on gobj-ui v1,
-  whose markup is plain strings, taking gobj-js through `^7.22.2` -- a
-  flipped default would have reached it by its range and broken it. Since
-  2026-10-15 it is on v2 too and opts in like every v2 app, so that reason
-  is gone; flipping the default is the user's call. Every v2 app opts
-  in at startup instead. **The static check is not enough to turn the mode
-  on:** it cannot see markup a helper RETURNS (an application's
-  `svg(path, size)` drew every icon as text under the mode and failed 11 of
-  30 e2e tests); load the app with the mode on and read the console for the
-  `html_markup()` warnings before deploying it.
-- `gobj_create_default_service()` DOES register in `__jn_services__`, so
-  `gobj_find_service("app")` finds it — this line used to say the opposite, and
-  it was checked and found wrong on 2026-08-28. `gobj_create2()` adds
-  `gobj_flag_service` to a default service before building the gobj, and the
-  registration is keyed off that flag. It matters beyond a lookup: a default
-  service is a legal `src` for an inter-yuno message, so it can subscribe to a
-  backend event and get the answer delivered to it by name (an application's
-  main gclass counting open alarms for the toolbar badge does exactly that).
-- `pure_child` gobjs are not auto-started by `c_yuno.mt_play` — call
-  `gobj_start(child)` explicitly.
-- A pure-child `C_TIMER` or `C_IEVENT_CLI` **publishes** to its parent, which
-  it subscribes in `mt_create` (gobj-js 7.26.22, as in C); up to 7.26.21 it
-  SENT, so a `subscriber` other than the parent never heard it.
-- `c_ievent_cli` contract (C and JS): a **deliberate** `gobj_stop` /
-  `gobj_stop_tree` must still deliver the transport close to the FSM so
-  `EV_ON_CLOSE` reaches subscribers when a session was open. Guard the handler
-  with `gobj_is_destroying(gobj)`; never detach `onclose` to silence a late
-  event.
-- SPA teardown order: `set_remote_log_functions(null)` FIRST, before dropping
-  the websocket or destroying the shell, in every teardown path (logout,
-  open-error, restore-failed) — otherwise every teardown log recurses through
-  the dead socket into *"too much recursion"*.
-
-### JS GUI DOM: logical class names on important blocks
-
-**Mandatory in every JS GUI (gobj-ui and the `yunos/js/*` yunos alike).** When
-a gclass builds DOM, tag its elements so the tree is self-describing in the
-browser Inspector:
-
-- **Root of the view:** the `GCLASS_NAME` class **plus** a logical card name,
-  e.g. `class="C_AGENT_CONSOLE CONSOLE_CARD view-card"`.
-- **Every meaningful child** (status line, response panel, input row, input,
-  button, list…) gets a logical class, **prefixed by the view/feature name**:
-  `CONSOLE_STATUS`, `CONSOLE_COMMENT`, `CONSOLE_RESPONSE`, `CONSOLE_INPUT_ROW`,
-  `CONSOLE_INPUT`, `CONSOLE_EXEC`, …
-
-**Casing: `UPPER_SNAKE`, exactly like the gclass names** — `CONSOLE_COMMENT`,
-never `console-comment`. CSS/styling classes stay lowercase (`view-card`,
-`is-size-7`), so in a `class` attribute the case alone tells the two
-namespaces apart: **uppercase = logical block name, lowercase = styling**.
-Keep the existing Bulma/utility classes; **prepend** the logical name(s).
-
-**Logical names are independent of whatever CSS class names each app uses.**
-They form their own namespace: they identify blocks, they don't style them,
-and they are tied to no CSS framework or app stylesheet (Bulma today, anything
-else tomorrow). Each app keeps its own styling classes alongside them —
-restyling or swapping the CSS layer never renames a logical class, and adding
-a logical class never requires a CSS rule.
-
-**Why:** a bare `<pre class="is-size-7 mb-2">` is unidentifiable in devtools —
-you can't tell it's "the comment line". `CONSOLE_COMMENT` makes the DOM
-self-describing. These are primarily debug aids, but they **may** double as
-real CSS hooks — styling them is fine when useful (e.g. the `.CONSOLE_INPUT_ROW`
-rules in `gui_agent/src/app.css`).
-
-Canonical example: `yunos/js/gui_agent/src/c_agent_console.js` (the full
-`CONSOLE_*` family).
-
-### JS GUI conventions
-
-- **Five principles decide every view** (the user, 2026-12-16), and the rules
-  of GUI below are cases of them: (1) the screen has little space, so use it
-  for what the reader needs; (2) easy, and clear at once, on any device;
-  (3) the attention on what is important; (4) simple, with no filler on the
-  first level; (5) the detail behind a link or a button. When no rule covers
-  a case, they decide it. Apply them to a view when you make it or change it
-  for another reason, never as a pass over every view. The text, with the
-  rules that come from each one, is in gobj-ui's README ("Conventions" ->
-  *The principles of a view*).
-- **EVERY action goes through the FSM — a button click IS an action.** This is
-  the GUI face of the general rule above (*the OS boundary is where events are
-  born*): in a browser the DOM **is** the operating system, so its callbacks —
-  click, `onmessage`, `setTimeout`, `resize`, a resolved promise — are OS
-  notifications and must be turned into Yuneta events. A DOM handler's only job
-  is to **send an event** (`gobj_send_event(gobj,
-  "EV_OPEN_CARD", {...}, gobj)`); the work belongs in the FSM action. Same for
-  anything the view decides to do on its own (re-arm on reconnect, refresh,
-  close). A view whose whole life happens in `ST_IDLE`, with DOM callbacks
-  calling functions directly, throws away Yuneta's main debugging asset: the
-  `machine` trace shows nothing, so failures can only be chased through
-  WebSocket traffic and screenshots. Model the lifecycle as **states** too
-  (e.g. "no topic loaded yet" is a state, not an `if(!priv.x) return` that
-  silently no-ops a button), so an action arriving in the wrong state fails
-  LOUDLY and names its sender. Cards/items do **not** need to be child gobjs —
-  keeping them in the same gclass is fine; what matters is that every action
-  crosses the automaton. Canonical example: `C_TRANGER_VIEW`
-  (`yunos/js/gui_treedb`) — `ST_DISCONNECTED` → `ST_LOADING_TOPICS` →
-  `ST_TOPIC_SELECTED`, with every click/`on_close`/dialog-confirm sent as an
-  event. Widget plumbing that is not an action stays a plain call (Tabulator's
-  `ajaxRequestFunc` must RETURN a Promise — it is a data source, not an event).
-- **A `kw` must be plain JSON — never put a gobj, a widget or a DOM node in
-  it.** The machine trace dumps the kw (`trace_json(kw)`), and those objects
-  are circular: serializing one throws, so the first thing to break is the
-  trace the FSM exists to feed. Pass an IDENTITY instead (`{key, mode}`, an
-  id) and resolve it to the object inside the action — it also makes the trace
-  line readable.
-- **EVERY control carries a `title` AND an `aria-label`, and both are
-  translatable. No exceptions.** A control is any `input`, `select`,
-  `textarea`, `button` or anything that behaves as one. Write all four
-  attributes at the point the control is built:
-
-  ```js
-  ['button', {class: 'FOO_SAVE button',
-              title: t('save'),      'data-i18n-title': 'save',
-              'aria-label': t('save'), 'data-i18n-aria-label': 'save'}, …]
-  ```
-
-  This is a floor, not a preference, and it is the rule the whole ecosystem was
-  swept against: **zero controls without a name**, on the deployed page, in all
-  seven SPAs. The three things it exists to stop, each of which shipped:
-
-  - **A label is not a name.** Bulma's `field` puts the `<label>` BESIDE the
-    control — no `for`, no wrapping — so it names the box for the eye and for
-    nothing else; and `<label for=x>` matched against a control carrying only
-    `name=x` looks right in the source and associates nothing. A `<label>` that
-    WRAPS its control does name it, and is the one shape that needs no
-    `aria-label`.
-  - **A placeholder is not a name** either: it disappears the moment something
-    is typed, and a reader is not obliged to announce it.
-  - **A visible label is not enough**, because it disappears: a button whose
-    text is in an `is-hidden-mobile` span is a bare icon on a phone. And where
-    the visible text is the STATE (`on`/`off`, `validated`/`pending`), the
-    `aria-label` is what says what the control DOES — so it must be there, and
-    it must be a `t()` with its key. A LITERAL `aria-label` beside a visible
-    `i18n` label is worse than none: it OVERRIDES the translated text for a
-    reader.
-
-  Two corollaries. What a WIDGET draws for itself carries no attribute anyone
-  can set — Tabulator's header filters and its row-selection checkbox, Tom
-  Select's box in front of the `<select>` it hides — so it is named after the
-  render, and again on every rebuild (`columnsLoaded`, `renderComplete`). And
-  an `<option>` is text like any other: it carries `data-i18n`, with `value`
-  kept explicit, or a translated option tells the FSM to enter a mode that does
-  not exist.
-
-  **The check is not a grep**: dump `title`/`aria-label` from the DEPLOYED DOM,
-  resolve each control's name the way a reader does, then switch language and
-  diff. A name written onto a widget's DOM is a race with the next render, and
-  only the page shows it.
-
-  **Every key must be visible to `validate-locales`** (published by gobj-ui,
-  run by every SPA's `prebuild`): a key reaches `t()` -- or a key position of
-  a function in gobj-ui's `I18N_KEY_FUNCTIONS` -- as a string literal or a
-  `const` bound to one; a key handed by table or variable is published by its
-  module (`export const <NAME>_I18N_KEYS = [...]`) and the call is marked
-  `/* i18n: <NAME>_I18N_KEYS */` (`/* i18n: data */` for data no locale can
-  list); a translated text is never handed where a key is read. **The rule in
-  full lives in ONE place, gobj-ui's README ("Conventions": *A control without
-  a name is a bug*, *i18n: a string must be able to CHANGE language*)** --
-  what the validator follows, what it refuses, where it gives up, and what
-  stays invisible to it by decision (and must be checked on the page). This
-  file and gobj-ui's `CLAUDE.md` used to carry copies of it, and the three
-  drifted apart every round: change the rule in the README only.
-- **Every text goes through i18n — and must be able to CHANGE language.**
-  Passing a string through `t()` once is NOT enough: `refresh_language()` only
-  re-translates a node that **carries its key**, so anything composed at render
-  time stays in the old language for the life of the view. Text needs
-  `i18n`/`data-i18n`; a `title`/`aria-label` needs `data-i18n-title` /
-  `data-i18n-aria-label`; a composed string (`` `${key} · ${t(mode)}` ``) must be
-  split so the translatable halves carry their own key (`createElement2` **trims**
-  text nodes — space a separator with CSS). What a WIDGET draws (a Tabulator
-  header, its paginator, a formatter) is reachable by no attribute: the view
-  subscribes to the shell's **`EV_LANGUAGE_CHANGED`** (published by
-  `yui_shell_language_changed`, which the app calls after switching its i18next)
-  and re-renders **in the action** — never from a raw
-  `i18next.on("languageChanged")` listener. Tabulator's own chrome goes through
-  `yui_tabulator_lang(t)` / `yui_tabulator_relocalize(table, t)` (gobj-ui).
-  **A missing key is invisible**: i18next answers an unknown key with the key
-  ITSELF, so it renders in lower-case English and never changes language (that is
-  how 46 strings of the treedb editor shipped untranslated); a **duplicate** key
-  in a locale file is silent too (an object literal keeps the last one). Both are
-  caught by the `validate-locales` gobj-ui publishes (7.26.25+): every SPA's
-  `prebuild` runs `node node_modules/@yuneta/gobj-ui/scripts/validate-locales.mjs`
-  and keeps NO copy (the copies had drifted into three families with different
-  rules; only gobj-ui's `test-app`, whose catalog has English as the source,
-  keeps its own). What is particular to an app goes in its `package.json`
-  (`"validate-locales": {"attr_keys", "array_keys"}`), and plurals are
-  compared per language (7.26.26+). It also scans the gobj-ui modules the app mounts, because **the
-  library translates through the APP's i18next**. Details: gobj-ui's README
-  ("Conventions → i18n").
-- **Every SPA has a Preferences page at `/preferences`, with at least
-  Theme, Language and Navigation** (rule of 2026-11-26). It is gobj-ui's
-  page: `C_YUI_PREFERENCES` as the route's gclass, or its parts
-  (`yui_pref_*`) in the app's own view when the app adds fields with
-  actions of their own (gui_agent, gui_treedb). The app registers how it
-  reads and changes its theme and its language once, with
-  `yui_preferences_setup()`. The navigation is ONE for the app and the
-  shell keeps it (`yui_shell_nav_mode`); every `C_YUI_NODE` tree follows
-  it unless it declares a `nav_mode` of its own. A page and not a dialog:
-  linkable, it survives an F5. The rule in full is in gobj-ui's README
-  ("Preferences").
-- **A table of an admin view: a filter on every column, the paginator
-  always, the toolbar in one row** (rule of 2026-11-25). Each column of data
-  has a header filter, the footer shows the paginator also when all the rows
-  fit in one page, the table holds every row in the browser (local
-  pagination), and each toolbar above it is a `yui_toolbar()`: one row that
-  scrolls sideways on a phone, never two. On a phone the paginator itself is
-  one line of icons (`tabulator.css`, gobj-ui 7.32.6). **Every table with a
-  paginator remembers its rows per page** (rule of 2026-12-09, gobj-ui
-  7.33.3), per table and per browser: the same `persist_id` to
-  `yui_table_paging()` and `yui_table_wire()`, or
-  `yui_table_restore_page_size()` + `yui_table_keep_page_size()` for a table
-  that pages from the backend. The admin views are
-  the treedb editor of each app, the accounts views, `gui_treedb` and
-  `gui_agent`. The
-  one exception is the records of a timeranger2 topic, which page from the
-  backend. The rule in full, and the helpers of `yui_table_standard.js`
-  (`yui_table_paging`, `yui_table_filters`, `yui_text_filter` for a cell that
-  shows something else than its value, `yui_tree_filter` for a `dataTree`,
-  `yui_table_wire`), are in gobj-ui's README ("Conventions" -> *A table: a
-  filter on every column, the paginator always, the toolbar in one row*).
-- **A tab does not repeat its name, and a row of controls stays still**
-  (rule of 2026-12-16). The label of a tab names what it shows, so its
-  content does not show the name again as a title. The controls of a row do
-  not move when the reader changes tab or when the data changes: nothing with
-  a width that changes (a name, a count, a state) goes before them in their
-  row. The rule in full, with its example and its check, is in gobj-ui's
-  README ("Conventions" -> *A tab does not repeat its name, and a row of
-  controls stays still*).
-- **Indentation is always FOUR spaces.** Anywhere structure is shown as
-  indentation — a rendered tree (site map, JSON viewer), a `<pre>` dump, any
-  `JSON.stringify` that reaches the screen — one level is four characters:
-  `JSON.stringify(v, null, 4)`, never `2`. Rendered trees indent in **`ch`**
-  (`padding-left: 4ch`), not `rem`, so the guides follow the row's own
-  monospace font instead of drifting from the text at some zoom level. **Why:**
-  the reader is using the indentation to see the shape, and a shape whose width
-  changes between two panels of the same app is one more thing to decode.
-- **No transitions/animations.** Menus, popovers, tooltips and state changes
-  appear instantly — no fade/slide/glide. If a third-party lib injects
-  transition CSS, override it (`transition: none !important`). Don't add
-  decorative animation unless explicitly requested.
-  **A mark of work in progress always moves** (user, 2026-12-02: *"El
-  movimiento de los spin sí está permitido"*): a spinner, Bulma's
-  `is-loading` and a `progress` with no value are not decoration, and a still
-  one says nothing. They move also under `prefers-reduced-motion: reduce` (an
-  Android with "Remove animations" stopped them in an app that honoured it),
-  so no `prefers-reduced-motion` rule and no `animation: none` may reach them.
-  A blanket `animation: none` on `*` stops a `progress` and a `.loader` (not
-  `is-loading`, whose spin is a `::after`): exclude them,
-  `*:not(progress):not(.loader)` (gobj-ui's schema editor).
-- **Buttons in rows: icon required; label optional, icon-only when it doesn't
-  fit.** Every button in a row that gets narrow on mobile carries an icon.
-  **Keep the text label** when the labelled row still fits at the narrowest
-  supported width (~360px) **in the longest supported locale** — a bare icon is
-  always less legible, and two bare icons side by side read as the same
-  control. Drop to icon-only (`<span class="is-hidden-mobile">Label</span>`)
-  only when it would not fit. **Decide this once, at design time, against the
-  longest locale — never measure at runtime:** the width depends on the
-  language (`raw json` vs `JSON crudo`), so a measured rule shows text in
-  English and icons in Spanish in the same toolbar, and flips shape on
-  `EV_LANGUAGE_CHANGED`. The `title` + `aria-label` are mandatory here as
-  everywhere (see the rule above) — icon-only is simply the case where they
-  are the ONLY name. Verify against the real stylesheet — jsdom does not load
-  Bulma, so it cannot catch this.
-  Canonical pair: `C_YUI_TREEDB_TOPICS`'s toolbar never holds more than two
-  buttons, so its labels stay on mobile (a deliberate, commented exception);
-  `C_YUI_TREEDB_GRAPH`'s has many more and keeps `is-hidden-mobile`.
-- **Bulma helpers carry `!important`** (`.is-flex`, `.is-hidden`): a bare
-  inline `style.display = 'none'` loses to them. Toggle `is-hidden`, or use
-  `style.setProperty('display', 'none', 'important')` /
-  `removeProperty('display')`. jsdom tests don't load Bulma CSS and can't
-  catch this — verify display toggles against the real stylesheet.
-- **`yui_icons.css` (gobj-ui) is a small CSS-mask set, not FontAwesome** — an
-  undefined `yi-*` class renders as a solid black square. Grep the real set
-  before using an icon
-  (`grep -oE '^\.yi-[a-z0-9-]+::before' src/yui_icons.css`); a missing glyph
-  is added as a deliberate mask rule, never referenced on hope. **Every icon
-  is 1em TALL** (gobj-ui 7.32.6): a glyph wider than tall goes into the
-  width list of `yui_icons.css` (1.125em for a 576 viewBox, 1.25em for 640),
-  and `yui_icons.test.js` names one that is missing. A glyph of a toolbar
-  goes through `yui_toolbar_icon()`, the one size of every toolbar (1.25rem),
-  in buttons of one height (no `is-small` beside a normal button). **A tab
-  and a menu entry take the same size** (gobj-ui 7.32.7; before, their 16px
-  glyphs looked smaller right under a toolbar): `['span', {class: 'icon'},
-  [yui_toolbar_icon(icon)]]`, never an `icon is-small` with a bare `<i>`.
-  So does the title bar of a `C_YUI_WINDOW` (its icon, and the minimize /
-  maximize / close SVGs in a box of that size) and the header of a shell
-  dialog (back, close), gobj-ui 7.32.9. Import the helper from
-  `yui_toolbar_icon.js` where no toolbar is drawn: `yui_toolbar.js` brings
-  the keys of its scroll arrows to every app. The app bar, the icon bar, the
-  cards and the dock of windows are other bands, with their own sizes.
-- **One icon shape per meaning — never reuse a glyph because it is there.**
-  The shape says what the control does:
-
-  | Shape | Meaning | Icons |
-  |---|---|---|
-  | chevron | opens or closes ONE thing, or scrolls | `yi-chevron-*` (row handle, pill, toolbar scroll, period nav) |
-  | shafted arrow | steps through a sequence, or goes back | `yi-arrow-up/down/left/right` (layout stepper, back) |
-  | tree box | one LEVEL of the whole tree | `yi-square-minus` / `yi-square-plus` (fold stepper) |
-  | double chevron | ALL of it | `yi-angles-down` / `yi-angles-up` (expand / collapse all) |
-
-  **Why:** until gobj-ui `7.23.147` the chevron did four jobs, several in ONE
-  row — the treedb graph's toolbar had four `chevron-down`s (two select
-  carets, next layout, one more level), and "expand all" everywhere was a row
-  handle's chevron rotated 90° by CSS, because it was "the only one
-  available". A new meaning gets its own mask (the paths come from
-  FontAwesome Free, solid; the set already mixes 6.x and 7.x) and never a
-  rotation of an existing one. Before adding a control, look at what else is
-  in the row: two controls with the same shape and different actions is the
-  bug. The native `<select>` caret is a chevron-down too — do not put a
-  chevron-down button beside one.
+- Every action goes through the FSM: a DOM handler only sends an event.
+- Never put a gobj, a widget or a DOM node in a `kw`: plain JSON only.
+- Every control has a translatable `title` AND `aria-label`, no exceptions.
+- Every text goes through i18n and must be able to change language.
+- Data never goes as a string that `createElement2` can read as markup.
+- Never detach `onclose` to silence a late event. In a teardown,
+  `set_remote_log_functions(null)` goes FIRST.
+- No transitions or decorative animation; a mark of work in progress always
+  moves.
+- Never use a `yi-*` icon that `yui_icons.css` does not define, and never
+  reuse a shape for another meaning.
 
 ### Writing tests against the gobj framework
 
-- **`gobj_end()` must run BEFORE any `get_cur_system_memory()` check.**
-  `gobj_start_up()` allocates a small baseline (~104 bytes) only freed by
-  `gobj_end()`. With `CONFIG_DEBUG_TRACK_MEMORY` a leak check before
-  `gobj_end()` always reports that baseline as a leak. Pattern:
-
-  ```c
-  do_test();
-  gobj_end();                      // free baseline FIRST
-  size_t leaked = get_cur_system_memory();
-  if(leaked != 0) { /* real leak */ }
-  ```
-
-  To distinguish a real leak from the baseline, probe across 0 / 1 / N
-  iterations: a constant delta means it belongs to startup, not the loop.
-
-- **`set_expected_results()` + `test_json(NULL)` is strict FIFO.** Every
-  `gobj_log_info` / `gobj_info_msg` emitted must appear in the `error_list`
-  once per emission, in order. If a phase runs twice, every recurring log line
-  must appear twice.
-
-- **`set_expected_results()` / any `json_pack` that `test_json` will DECREF
-  must run inside `register_yuno_and_more`**, not in `main()` before
-  `yuneta_entry_point` — jansson is routed through `gbmem_*` only after the
-  entry point calls `json_set_alloc_funcs`. Earlier allocations are
-  libc-backed and die at cleanup (`dl_delete: DIFFERENT dl_list_t`,
-  `free(): invalid pointer`). Canonical: `tests/c/c_task_authenticate/`.
-
-- **No `static json_t *` caches in library helpers** — anything alive past
-  `gobj_end()` is reported as a leak under `CONFIG_DEBUG_TRACK_MEMORY` and
-  fails ctest. Parse/build per call for rare helpers; for hot paths hand the
-  cache lifetime to the caller via incref/decref (see `topic_cols_desc` in
-  `tr_treedb.c`). A test leaks if a block is still busy when the end audit
-  runs: a foreground `yuneta_entry_point()` then returns -1 (with
-  `CONFIG_DEBUG_TRACK_MEMORY`), and `main()`'s `get_cur_system_memory()`
-  check covers the blocks never freed. The audit's *"system memory not
-  free"* ERROR is not part of the log a test captures, so the exit code is
-  what fails it.
+The rules are in `tests/c/CLAUDE.md`; read it before you write a test, also
+one outside that directory. **`gobj_end()` runs BEFORE any
+`get_cur_system_memory()` check**, and **no `static json_t *` caches in library
+helpers**: anything alive past `gobj_end()` is a leak.
 
 ## Event Loop & Async I/O
 
@@ -1877,184 +1456,20 @@ free"* at the end of the yuno's log; a clean shutdown emits nothing.
 
 ### 3. Deploy an updated binary
 
-**Always go through the agent — never kill processes manually or overwrite a
-running binary directly.**
+**Load the `yuneta-deploy` skill before you deploy or update a yuno, a config
+or an agent** (`.claude/skills/yuneta-deploy/SKILL.md`). These hold always:
 
-#### Same-version hot-patch (debug rebuild, `APP_VERSION` unchanged)
-
-```bash
-# 1. Build
-cd /yuneta/development/yunetas/yunos/c/<yuno>/build && make clean && make install
-
-# 2. Kill the running yuno(s)
-ycommand -c 'kill-yuno yuno_role=<role>'
-
-# 3. Overwrite the same-version slot
-ycommand -c 'update-binary id=<role> content64=$$(<role>)'
-
-# 4. Verify size/date
-ycommand -c 'list-binaries'
-
-# 5. Start the yuno(s), then play them (two steps = one response each)
-ycommand -c 'run-yuno play=0'
-ycommand -c 'play-yuno'
-```
-
-`run-yuno play=0` launches the process(es) without the implicit auto-play, so
-it returns a single aggregated response; `play-yuno` then starts the services
-(also a single response). In a script this keeps each command in sync. Plain
-`run-yuno` (auto-play) still works for interactive use but emits one extra
-async answer per `must_play` yuno.
-
-#### Version bump (`APP_VERSION` in `main.c` changed)
-
-`kill-yuno` + `run-yuno` will re-launch the OLD release: the agent's
-in-memory primary index for the `yunos` topic does not move when a
-new `pkey2` row is appended. The canonical sequence is:
-
-```bash
-# 1. Build (APP_VERSION bumped in main.c)
-cd /yuneta/development/yunetas/yunos/c/<yuno>/build && make clean && make install
-
-# 2. Install into a NEW slot
-ycommand -c 'install-binary id=<role> content64=$$(<role>)'
-
-# 3. Register a yuno-instance row at the new role_version
-ycommand -c 'find-new-yunos create=1'
-
-# 4. Trigger restart_nodes() so the new pkey2 becomes primary
-ycommand -c 'deactivate-snap'
-```
-
-`deactivate-snap` (no args, no active snap) is the supported way to
-make the agent promote the highest `yuno_release` per id, reload the
-treedb, and bring the yunos back on the new release. (The treedb primary
-is the highest-**ROWID** record, not the highest version;
-`restart_nodes()` re-appends the newest release first —
-`promote_highest_release_yunos()` — so the reload promotes it reliably.)
-Since 7.28.11 it restarts **only the yunos whose launch changed** (their
-row, binary, configuration, realm or public services): the rest keep
-running across the reload, and an INFO *"Node restart: only the yunos
-whose launch changed"* lists kept / restarted / stopped. `all=1` restarts
-every yuno, as it always did before. Use `shoot-snap name=<tag>` first if
-you want a rollback point. Full
-flow incl. rollback in
-[`yunos/c/yuno_agent/YUNO_LIFECYCLE.md`](yunos/c/yuno_agent/YUNO_LIFECYCLE.md)
-§6.5 / §6.6.
-
-**CLI shortcut.** Steps 3–4 (plus the optional rollback snapshot) are
-bundled by `yunetas upgrade-yunos`: it previews `find-new-yunos` and stops if
-there is nothing new, asks, THEN shoots the rollback snap (idempotent by name,
-`--no-snap` to skip — never shot for nothing, since 0.19.2), then `create=1`
-and `deactivate-snap`. Steps 1–2 (build + `install-binary`,
-or a `yunetas sync-binaries` push) still come first. Use it after the new
-binaries are installed; the raw `ycommand` sequence above is the manual
-equivalent.
-
-#### Deploy conventions
-
-- **Describe steps by what the agent does**, with the command in parens:
-  `kill-yuno` is an **orderly shutdown** (drain + deregister), not a SIGKILL —
-  "build → orderly shutdown (kill-yuno) → upload binary (update-binary) →
-  verify (list-binaries) → start (run-yuno)".
-- **Never send a deploy step to `/dev/null`.** A step shows what it answers,
-  and somebody reads it. A `db_history` hot-patch once looked done and was
-  not: the shell's *command not found* went down the drain together with the
-  output that would have shown it, and the yuno kept running the old binary
-  while every line of the recipe had "succeeded".
-- **Scope redeploys to actual consumers.** A change in a shared kernel lib
-  does not mean bouncing every yuno that links it — identify which running
-  yunos actually use the changed feature and propose that narrow set; a
-  node-wide bounce of live services has real cost.
-- **On a node that builds from source, the version that counts is the binary's,
-  not the package's.** `dpkg -l` / `rpm -q` reporting an older release next to
-  `<binary> --version` reporting the current one is the **correct** state
-  there, not a pending upgrade — do not "align" it. The package ships whole
-  trees built on the build machine (`/yuneta/bin/nginx`,
-  `outputs/`, `outputs_ext/`, `tools/`), so installing it on such a node
-  replaces a web server that runs with one built against another glibc, and
-  replaces the node's own archives with foreign ones — the provenance trap
-  under *Fully Static Binaries* above. What it delivers is a version string;
-  what it costs is a full rebuild, external libraries FIRST. `preinst` / `%pre`
-  refuse a source node for exactly this reason, and
-  `/etc/yuneta/allow-package-over-source` lifts the refusal, never the damage.
-- **Security defaults cut over hard fail-closed** — no warn-then-enforce or
-  migration windows; outdated peers are allowed to break loudly. On a noisy
-  deploy, **snap-rollback first** (`shoot-snap`/`activate-snap`), analyze
-  offline, redeploy.
-- **Binary and config deploys travel together:** run `sync-configs` right
-  after `sync-binaries` — new runtime + stale config has caused a real
-  incident.
-- **Batch configs** (`yunos/batches/<host>/<yuno>.json`): every edit bumps
-  `__version__` and rewrites `__description__` as **ONE short line saying what
-  that version changes** — operators read it in `list-configs`, and a long one
-  is read by nobody. No chained history of earlier versions, no rationale, no
-  long rollback notes: those go in the commit and the CHANGELOG (an
-  application's descriptions had grown past 7,000 characters that way). Rollback is
-  config-row reassignment, not file reverts.
-  ⚠️ **A bumped version does not reach the yuno on its own, and the reason is
-  not the config's primary index — it is the YUNO's record.** `get_yuno_config()`
-  in `c_agent.c` picks the config by `(id, name_version)`, where `name_version`
-  is a field **of the yuno row**. So a new config row can exist, and
-  `list-configs` can even show it as primary, while the yuno goes on
-  materialising the old one — and what the yuno actually runs is the file the
-  agent writes at launch, `bin/3-<role>^<name>.json`. **That file is the only
-  authority; `list-configs` is not.**
-
-  The order therefore matters and is not the obvious one:
-
-  1. `create-config` (the version travels INSIDE the content, as `__version__`;
-     the command takes only `id` and `content64` — there is no `version`
-     parameter),
-  2. **then** `find-new-yunos create=1` — this is what creates the yuno row
-     carrying the new `name_version`,
-  3. **then** `deactivate-snap` to promote it.
-
-  Run `find-new-yunos` before `create-config` and nothing happens: the config
-  sits in the store and the yuno keeps its old `name_version` for ever.
-
-  For a single-yuno config fix, prefer **overwriting the row in use** with
-  `update-config` — which matches by `(id, __version__)`, so the file must
-  carry the version already installed — and restart just that yuno. Do not
-  bounce a whole node to change one yuno's config.
-
-  ⚠️ **Deleting a config row can leave the index inconsistent**, and then
-  `update-config` answers *"Configuration not found"* for a version that
-  `list-configs-instances` plainly shows: `list-configs` keeps naming the
-  deleted version as primary. A `deactivate-snap` reloads the treedb and
-  settles it. (`delete-config` refuses a version still in use unless
-  `force=1`.)
-- **The agent itself is a standalone daemon, not a managed yuno** —
-  `kill-yuno` / `update-binary` / `run-yuno` do nothing to it. Since the
-  native units (`yuneta_agent.service`, `yuneta_agent22.service`, after
-  7.25.21) deploy it with the new binary moved into place and
-  `sudo systemctl restart yuneta_agent` (or `yuneta_agent22`): a hand-run
-  `--start` puts the agent OUTSIDE its unit, where systemd does not see it
-  and the next boot does not start it. A node still on the SysV script (no
-  `/usr/lib/systemd/system/yuneta_agent.service`) keeps
-  `yuneta_agent --config-file=<its json> --stop` then `--start`. SIGTERM is
-  ignored by design. Every node
-  runs `yuneta_agent` + `yuneta_agent22` (minimal escape hatch) as deliberate
-  redundancy — each can upgrade the other; **never stop or upgrade both at
-  once**. `yunetas restart-agents` restarts both agents of the node it runs
-  on, for any reason (a build replaced the binary, a changed json; CLI 1.6.0,
-  before it only stale ones), in that order (main, check it answers, then
-  agent22), starts an agent that does not run (a stopped spare FIRST), and
-  keeps a replaced running binary first; `yunetas build` warns when they are
-  stale. It runs as the agents' owner, never automatically.
-- **The agents change by adding, not by changing** (rule of 2026-12-12). A
-  change to `yuneta_agent` or `yuneta_agent22` adds a command, a parameter,
-  an attribute or a field of an answer. What the existing ones do stays the
-  same. A change of behavior is the exception, and a command, parameter or
-  attribute that is removed or renamed is a change of behavior too. Such a
-  change gets its own heading in its CHANGELOG section, `### Changed
-  behavior of the agents`. Its release notes ask for staging (`wattyzer`)
-  first, because the operator updates the nodes from the deploy center. A
-  bug fix is not a change of behavior when the agent then does what its
-  documentation says. **Why:** a node does not go back to an older package
-  (no downgrade, decided 2026-12-12). `apt-get install -y` refuses it, and
-  an `agent22` that works can also install a newer package with the fix. So
-  the protection against a regression is an agent that keeps what worked.
+- **Always go through the agent — never kill processes manually or overwrite a
+  running binary directly.**
+- **Never stop or upgrade both agents (`yuneta_agent`, `yuneta_agent22`) at
+  once**: each one is the way back of the other.
+- Never send a deploy step to `/dev/null`: read what each step answers.
+- Never install the package on a node that builds from source.
+- Never bounce a whole node to change one yuno.
+- The agents change by adding: what an existing command, parameter or
+  attribute does stays the same.
+- After a version bump, `kill-yuno` + `run-yuno` starts the OLD release; the
+  sequence is in the skill.
 
 ### 4. Deactivate traces when done
 
@@ -2068,170 +1483,18 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
 
 ## Release checklist
 
-- **Tags have no `v` prefix.** Before creating any tag, run
-  `git tag -l | grep <version>` (catches both prefixed and unprefixed forms);
-  if anything matches, stop and ask — duplicate `7.x.y`/`v7.x.y` tags pointing
-  at different commits is a serious error.
-- **A change that touches only the agent or the controlcenter gets a LITE
-  release while a cycle is open** (rule of 2026-09-29). Bump `YUNETA_VERSION`
-  (`RELEASE` back to 1), write its CHANGELOG section and tag it as usual, but:
-  run only the tests the change affects (not the full suite below), and
-  deploy ONLY the affected binary -- the agent with `systemctl restart` of its
-  unit (`--stop`/`--start` on a node without the units), one
-  agent at a time and a copy of the running one in `/yuneta/agent/backups/`
-  first (none on a development machine); the
-  controlcenter as a new release of 1996/1997 on the company server. No rebuild of every
-  yuno, no `sync-binaries` round over the nodes. **Why:** the full procedure
-  cost hours for two standalone binaries (7.25.13). The full procedure comes back when the
-  cycle is CLOSED, or when it is strictly necessary -- a kernel change that
-  every yuno links is the typical case.
-- **The release suite runs on the dev machine only**: `yunetas test` under
-  `ulimit -Sn 1024`, before the tag. There is no second run on a **staging
-  node** (dropped 2026-10-23), so what only a node shows is nobody's: the dev
-  machine differs from the
-  nodes in `CONFIG_DEBUG_TRACK_MEMORY` (on locally, off on the nodes), the
-  kernel (7.0 has fine-grained ctime and never reuses a removed directory's
-  inode and birth time; Debian's 6.12 does), and the DNS (a local stub that
-  answers at once). A test that fails only on a node shows up after the
-  deploy, so say in the release which machine the suite ran on.
-- **Bumping `YUNETA_VERSION` means resetting `RELEASE` to `1`.** The two files
-  are independent and nothing links them: `RELEASE` is the packaging revision
-  (`yuneta-agent-<VERSION>-<RELEASE>`), it is bumped alone for a repackage, and
-  it does **not** reset itself. Nothing breaks if forgotten (the version is
-  compared first), but the number claims revisions that never existed (7.12.0
-  shipped as `-3`).
-- **Pre-tag audit** (also on any "save" / "save and quit" request), checked
-  against `git log <last-tag>..HEAD`:
-  1. `CHANGELOG.md ## Unreleased` lists every non-docs/test change.
-  2. READMEs of touched modules reflect behavior changes (simple isolated bug
-     fixes are exempt; BREAKING changes never are).
-  3. `docs/doc.yuneta.io/` mirrors them.
-  4. `TODO.md` is pruned of items the commits resolved.
-  5. READMEs/docs scanned for stale content (old versions, removed features,
-     renamed APIs).
-  6. The three checks of the tests pass: `scripts/check_test_ports.py`
-     and `scripts/check_test_databases.py` (both need a built `build/`), and
-     `scripts/check_test_links.py` (an archive linked by a bare name is never
-     relinked when it changes).
-  7. `scripts/check_schema_versions.py` passes: a `treedb_schema_*.c` whose
-     literal changed since the last tag has a higher `schema_version`. With
-     the same number, every node that has a store keeps its old schema and
-     logs a WARNING at each start (7.34.45 did it to the agent). A new
-     store takes the literal, so the test suite does not show it.
-  Surface gaps as a punch list before committing/tagging.
-- **Performance variations are studied, not assumed** (rule of 2026-09-23).
-  Every round of changes that touches a hot path (timeranger2 append/read/open,
-  tr_treedb writes, c_treedb, the event loop, protocols) compares speed
-  against the last STUDIED release (below), and so does a release that
-  carries such a round.
-  `yunetas test` keeps each ctest run in `build/<timestamp>.j<N>.txt` (CLI
-  0.21.1+; older runs have no `.j<N>`). Compare runs of ONE job count: under
-  `-j` only the `RUN_SERIAL` tests (the benchmarks, the
-  `test_topic_pkey_integer` chain) run alone, so the trend of the others is
-  read from serial runs (`yunetas test --serial`): grep the tests that time
-  something (`grep "timeranger2/test_topic_pkey_integer \.\.\." build/*.j1.txt`)
-  and list every test whose time moved more than ~10%. A single run varies
-  ±3-4%, so a suspected loss gets a controlled A/B: build the last studied
-  release in a separate `git worktree` with its own outputs, run both binaries ALTERNATED
-  (8+ rounds), report mean and spread. A real loss is either the price of a named
-  correctness fix, said in the CHANGELOG with its figure, or it is fixed before
-  the tag. Why: `test_topic_pkey_integer` drifted from 1.94 s to 2.03-2.25 s
-  over the unmeasured passes of 7.25.5 before anybody looked.
-- **A study is always against the last release that HAS a study** (rule of
-  2026-10-22) -- the newest `performance/reports/<version>.json` -- never
-  against the tag just before when that tag has none: that leaves the
-  unmeasured releases in between a hole nobody looked at. The `previous` of
-  a report's json names that studied release.
-- **Every release that changes `.c` files carries a study, and a loss is
-  located by release** (rule of 2026-10-22). The A/B against the previous
-  release, its raw `performance/reports/<version>.json`, a section and a row
-  of the trend on the docs' performance page; the selling `.html` (below)
-  only when the change is large. So from now on the previous release is the
-  last studied one, and no study spans unmeasured releases. A release that
-  changes no `.c` (JS, tests, packaging) needs none: it cannot move a C
-  figure. And where a study does span releases (the gaps left before this
-  rule), every figure that got slower outside its noise is BISECTED BY TAG:
-  build the releases in between, measure only that figure on each,
-  alternated, until the release where it appears is named -- then the commit
-  when cheap -- and the report says it ("appeared in 7.27.3, commit ...").
-- **A release with a large change in the `.c` files ships a performance
-  report: an `.html` with charts that SELLS the release** (rule of
-  2026-09-23; a release of small fixes ships no `.html`, only its study and
-  its row, see above). When such a version is generated,
-  collect the performance figures (the A/B against the last studied release, the
-  timing tests of `build/*.txt`, the benchmarks under `performance/c/` —
-  appends/s, TLS round-trips, message rates, binary sizes) and build a
-  good-looking, self-contained `.html` with charts: this release against the
-  previous ones, what each figure means for a user, the machine it was
-  measured on. It is written to show the qualities of Yuneta to someone
-  deciding whether to adopt it — honest numbers, including any loss with its
-  reason — not as an internal log. Keep the raw figures of each release
-  (so the next report can chart the trend), and publish the page with the
-  release. **It must be easy to reach on GitHub**: commit the page as
-  `performance/reports/<version>.html` beside its raw figures
-  (`performance/reports/<version>.json`) and a `performance/reports/README.md`
-  that lists every report, newest first; attach the `.html` to the GitHub
-  release as an asset; and link it from the release body and from the
-  repository `README.md` ("Performance"), which shows the LATEST report only:
-  one sentence and its links, replaced by the next one, never a growing list
-  (rule of 2026-12-14; the list is `performance/reports/README.md`, which
-  keeps every report): the root README is a summary with no padding. GitHub
-  shows an `.html` in the tree
-  as source, so every link names both the file and a rendered view of it. **And it is
-  part of the documented history**: doc.yuneta.io carries a performance page
-  (`docs/doc.yuneta.io/performance.md`, in the toc next to the CHANGELOG) that
-  grows with every release — the figures of each version as a row of its
-  trend charts, the report of each release linked from it — so the site tells
-  how Yuneta's speed evolved, release after release, not only what the last
-  one measured.
-- **A submodule bump of `kernel/js/gobj-js` or `kernel/js/gobj-ui` means
-  running `python3 scripts/verify_js_api_coverage.py --repin`, then `--write`.**
-  Those two packages carry their own tags, so `check_doc_line_refs.py --repin`
-  does not touch their links: it only matches
-  `github.com/artgins/yunetas/blob/`. `--repin` retags every hand-written page
-  and recomputes its `#L` anchors from each entry's `(js_<name>)=` label;
-  `--write` regenerates `api/appendix_js_api_index.md`. Run the script with no
-  flag as a guard before tagging — it exits non-zero on a new undocumented
-  export, a stale anchor, or an index that drifted.
-- **The C API reference is complete before a tag:**
-  `python3 scripts/verify_api_coverage.py` shows no `[!!]` (every public
-  function of the checked headers has its page entry, with an example), and
-  `python3 scripts/api_index.py --check` passes -- the appendix
-  `api/appendix_api_index.md` is WRITTEN by `scripts/api_index.py` from the
-  headers, never edited by hand. A gap found is fixed in the same pass, not listed as
-  pending: the docs are always current and published.
-- **Every release includes the live docs:** repin the `blob/<old>/` /
-  `tree/<old>/` deep links across `docs/doc.yuneta.io/**` and
-  `yunos/c/yuno_agent/*.md` with
-  **`python3 scripts/check_doc_line_refs.py --repin=<NEW_TAG>`** — never a hand
-  `sed` over the URL segment. The tag swap is the easy half: the script also
-  **recomputes every `#L<line>` symbol anchor to the symbol's current def
-  line**, and those drift silently whenever code is inserted above a documented
-  function (a `sed`-only repin once left 210 wrong anchors, and the right tag
-  hid them).
-  Run it with no flag first as a guard (exits non-zero if a ref points past
-  EOF), and leave "since X" prose alone. Then clear the myst cache (a repin is
-  a bulk edit); run `docs/doc.yuneta.io/deploy.sh` and curl-verify the live
-  site. The release is not done until the live site reflects it.
-- **A package uploaded to a release by hand** (a `-2` on the same tag, a
-  riscv64 `.deb`) also needs its line in `SHA256SUMS`, or `install.sh` refuses
-  the release. Upload it WITH its `<package>.sha256` (`sha256sum <file>` run
-  in the directory of the package, so the line has no directory): without
-  it, `checksums_only` writes a `SHA256SUMS` that lacks the package and still
-  passes its checks. Never re-run `release-packages.yml` plainly on a published
-  tag: it rebuilds and REPLACES the packages with other bytes, and every
-  sha256 an operator copied for `install-package` stops matching. Remake only
-  the sums: `gh workflow run release-packages.yml -f release_tag=<tag> -f
-  checksums_only=true` (or by hand: `gh release download <tag> --pattern
-  '*.sha256'`, `cat *.sha256 | sort -k2 > SHA256SUMS`, `gh release upload
-  <tag> --clobber SHA256SUMS`).
-- **GitHub release body from the CHANGELOG:** the section goes in as it is.
-  Its bullets are at column 0 and its sub-bullets at 4 spaces, and GitHub nests
-  them; stripping 4 spaces from every line flattens every sub-bullet into
-  the first level. Strip ONE level only
-  from an old section whose first-level bullets are indented (otherwise GitHub
-  renders it as one code block). When backfilling an older release, restore
-  `gh release edit <newest-tag> --latest` afterwards.
+**Load the `yuneta-release` skill before you bump `YUNETA_VERSION`, tag,
+publish or upload a package, and for the audit of a "save" or "save and quit"**
+(`.claude/skills/yuneta-release/SKILL.md`). These hold always:
+
+- **Tags have no `v` prefix**, and never two tags for one version: run
+  `git tag -l | grep <version>` first; if anything matches, stop and ask.
+- **Never re-run `release-packages.yml` plainly on a published tag**: it
+  replaces the packages with other bytes. Remake only the sums
+  (`checksums_only=true`).
+- Never repin the doc links with a hand `sed`, never edit
+  `api/appendix_api_index.md` by hand: the scripts write them.
+- A loss of performance is measured and explained, never assumed.
 
 ## Environment Variables
 
@@ -2241,13 +1504,3 @@ ycommand -c 'command-yuno id=<id> service=__yuno__ command=set-global-trace leve
 | `YUNETAS_OUTPUTS` | `$YUNETAS_BASE/outputs` — build artefacts (include/lib/bin/yunos) |
 | `YUNETAS_OUTPUTS_EXT` | `$YUNETAS_BASE/outputs_ext` — built external libraries |
 | `YUNETAS_YUNOS` | `$YUNETAS_OUTPUTS/yunos/` — deployed yuno binaries |
-
-## Useful Files
-
-| File | Purpose |
-|------|---------|
-| `YUNETA_VERSION` | Current version (7.34.54) — used to generate `yuneta_version.h` |
-| `Kconfig` | Root Kconfig definition |
-| `TODO.md` | API renames/removals/additions between versions |
-| `CHANGELOG.md` | Release history |
-| `ctest-loop.sh` | Runs `ctest` in a loop until first failure |

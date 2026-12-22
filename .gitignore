@@ -6,6 +6,7 @@ chatgpt/
 .claude/*
 !.claude/settings.json
 !.claude/hooks/
+!.claude/skills/
 Testing/
 assets/
 build_musl/
