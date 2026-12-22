@@ -9,6 +9,10 @@
  *          with 0664 is narrowed to 0660. Up to 7.33.0 the three were
  *          0664.
  *
+ *          And the mode of its yuno.pid: 0644, only its user writes it,
+ *          because yshutdown kills the pid that it says. Up to 7.34.57 it
+ *          was 0666.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -192,6 +196,16 @@ PRIVATE void check_log_mode(hgobj gobj, const char *filename, int expected)
  ***************************************************************************/
 PRIVATE void check_log_files(hgobj gobj)
 {
+    char path[PATH_MAX];
+    struct stat st;
+    if(!yuneta_bin_file(path, sizeof(path), "yuno.pid", FALSE) || stat(path, &st) < 0) {
+        check_failed(gobj, "yuno.pid is not there", path);
+    } else if((st.st_mode & 07777) != 0644) {
+        char detail[80];
+        snprintf(detail, sizeof(detail), "mode %04o, expected 0644", (unsigned)(st.st_mode & 07777));
+        check_failed(gobj, "the mode of yuno.pid", detail);
+    }
+
     check_log_mode(gobj, "new.log", 0660);
     check_log_mode(gobj, "own_mode.log", 0664);
     check_log_mode(gobj, "old.log", 0660);

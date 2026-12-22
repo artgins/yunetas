@@ -22,6 +22,9 @@ ERROR (*"Invalid resource name: '/' and '..' not allowed"*), and `.hidden` was
 taken and wrote `.hidden.json` (red: 5 names taken, the store held
 `client-1.json .hidden.json`).
 
+The file of a record has the mode of the environment, and no other user can
+write it. Up to 7.34.57 it was `0666`.
+
 ## Run
 
 ```bash

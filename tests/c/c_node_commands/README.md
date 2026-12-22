@@ -56,6 +56,8 @@ hook `departments`), users under departments (`users`), items with a pkey2
   `filename` does not fit in a file name with its `.trdb.json` (254 bytes)
   is refused, *"Filename too long"*, and writes no file (it wrote one under
   the name cut at 254 bytes, with no extension).
+  The file is `0660`, because the nodes can hold credentials. Up to 7.34.57 it
+  was `0666`.
 
 What a command names, and the record it hands over, is the peer's data,
 refused with a WARNING that `main.c` lists in order: among them a record whose

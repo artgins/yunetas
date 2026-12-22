@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <limits.h>
+#include <sys/stat.h>
 
 #include <gobj.h>
 #include <g_ev_kernel.h>
@@ -7744,7 +7745,17 @@ PRIVATE int export_treedb(
 
     json_decref(topics_list);
 
-    int ret = json_dump_file(jn_db, path, JSON_INDENT(4));
+    /*
+     *  For the user and the group only, as a log: the nodes can hold credentials
+     */
+    int ret = -1;
+    FILE *file = open_file_to_write(path, yuneta_rpermission() & ~S_IRWXO);
+    if(file) {
+        ret = json_dumpf(jn_db, file, JSON_INDENT(4));
+        if(fclose(file) != 0) {
+            ret = -1;
+        }
+    }
     int err = errno;
     json_decref(jn_db);
     if(ret < 0) {

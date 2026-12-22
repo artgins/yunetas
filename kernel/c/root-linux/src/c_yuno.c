@@ -5836,7 +5836,7 @@ PRIVATE int save_pid_in_file(hgobj gobj)
      */
     unsigned int pid = getpid();
     yuneta_bin_file(pidfile, sizeof(pidfile), "yuno.pid", TRUE);
-    FILE *file = fopen(pidfile, "w");
+    FILE *file = open_file_to_write(pidfile, 0644);    // yshutdown kills the pid that it says
     if(!file) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

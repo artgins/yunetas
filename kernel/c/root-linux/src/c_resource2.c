@@ -768,22 +768,20 @@ PRIVATE int save_record(
         return -1;  // invalid resource name (already logged)
     }
 
-    int ret;
-    if(priv->ignore_private) {
-        json_t *_record = json_deep_copy(record);
-        drop_private_keys(_record);
-        ret = json_dump_file(
-            _record,
-            path,
-            JSON_INDENT(4)
-        );
-        JSON_DECREF(_record)
-    } else {
-        ret = json_dump_file(
-            record,
-            path,
-            JSON_INDENT(4)
-        );
+    int ret = -1;
+    FILE *file = open_file_to_write(path, yuneta_rpermission());
+    if(file) {
+        if(priv->ignore_private) {
+            json_t *_record = json_deep_copy(record);
+            drop_private_keys(_record);
+            ret = json_dumpf(_record, file, JSON_INDENT(4));
+            JSON_DECREF(_record)
+        } else {
+            ret = json_dumpf(record, file, JSON_INDENT(4));
+        }
+        if(fclose(file) != 0) {
+            ret = -1;
+        }
     }
 
     if(ret < 0) {

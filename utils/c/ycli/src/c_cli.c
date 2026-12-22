@@ -1667,7 +1667,7 @@ PRIVATE json_t* cmd_open_output(hgobj gobj, const char* cmd, json_t* kw, hgobj s
         if(priv->file_saving_output) {
             fclose(priv->file_saving_output);
         }
-        priv->file_saving_output = fopen(filename, "w");
+        priv->file_saving_output = open_file_to_write(filename, 0666 & ~umask_of_children());   // the umask of its user
     } else {
         return msg_iev_build_response(
             gobj,

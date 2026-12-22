@@ -1700,7 +1700,7 @@ PRIVATE void mt_create(hgobj gobj)
                 }
             }
         }
-        file = fopen(pidfile, "w");
+        file = open_file_to_write(pidfile, 0644);
         if(file) {
             fprintf(file, "%d\n", getpid());
             fclose(file);

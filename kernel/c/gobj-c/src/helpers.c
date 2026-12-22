@@ -193,6 +193,33 @@ PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite)
 }
 
 /***************************************************************************
+ *  Open a file to write it from its start, as fopen(path, "w"), but with
+ *  its mode: fopen() trusts the umask, a yuno has it at 0, and the file is
+ *  0666. A file that was there gets the mode too, if it is of this user.
+ *
+ *  Return NULL on error, with its errno: the caller logs it, as with fopen().
+ ***************************************************************************/
+PUBLIC FILE *open_file_to_write(const char *path, int rpermission)
+{
+    int fd = newfile(path, rpermission, TRUE);
+    if(fd < 0) {
+        return NULL;
+    }
+#ifdef __linux__
+    if(fchmod(fd, (mode_t)rpermission) < 0) {
+        // a file of another user that this one can write: it keeps its mode
+    }
+#endif
+    FILE *file = fdopen(fd, "w");
+    if(!file) {
+        int err = errno;
+        close(fd);
+        errno = err;
+    }
+    return file;
+}
+
+/***************************************************************************
  *  Open a file as exclusive
  ***************************************************************************/
 PUBLIC int open_exclusive(const char *path, int flags, int rpermission)

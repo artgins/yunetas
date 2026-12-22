@@ -15,6 +15,7 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <sys/stat.h>
 
 #include "c_test_node_commands.h"
 
@@ -554,6 +555,10 @@ PRIVATE int export_and_import(hgobj gobj)
     }
 
     yuneta_realm_file(path, sizeof(path), "temp", "roundtrip.trdb.json", FALSE);
+    struct stat st;
+    if(stat(path, &st) < 0 || (st.st_mode & 07777) != 0660) {
+        result += fail(gobj, "export-db: its file is not 0660 (up to 7.34.57 it was 0666)", NULL);
+    }
     gbuffer_t *gbuf64 = gbuffer_file2base64(path);
     if(!gbuf64) {
         result += fail(gobj, "export-db: the file cannot be read", NULL);

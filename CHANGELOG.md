@@ -34,12 +34,24 @@ The corrections of the review of 7.34.57.
   starter of the yuno, and never write for others: `run_command()`,
   `run_process2()`, `launch_daemon()`, `pty_sync_spawn()`, the console of
   `C_PTY`, `program_runner` and `archive_sender`. Two new functions,
-  `clear_umask()` and `umask_of_children()`. The files that exist keep their
-  mode. On a node where the agent built, correct them one time:
-  `find /yuneta -xdev ! -type l ! -perm -1000 -perm -0002 -exec chmod o-w {} +`.
+  `clear_umask()` and `umask_of_children()`. After the update,
+  restart the two agents with `systemctl`, and then the yunos. A yuno that an
+  old agent started has the umask 0 as its own. Until it starts again, its
+  programs write files that the group can change.
+- **A yuno does not write files that everybody can change.** Some files got no
+  mode, and they were `0666`: `yuno.pid`, the pid files of the two agents, the
+  records of `C_RESOURCE2` and the file of `export-db`, which can hold
+  credentials. `yshutdown` kills the pid that a pid file says. The pid files
+  are `0644` now, and the others have the mode of the environment. The new
+  function `open_file_to_write()` does it.
 - **No file of the `.deb` or of the `.rpm` has write for the group or for
   others.** The packages took the modes of the machine that builds. The
-  packages of 7.34.57 in GitHub are correct.
+  packages of 7.34.57 in GitHub are correct. A package that the agent built on a
+  node has `/yuneta/bin/nginx/sbin/nginx` with the mode `0777`, and so has each
+  node that installed it. The next package corrects the files that it installs.
+- **Correct the files that exist, one time on each node.** Do it after the
+  update, because an old agent makes them again:
+  `find /yuneta -xdev ! -type l ! -perm -1000 -perm -0002 -exec chmod o-w {} +`.
 
 ### Changed
 
@@ -92,10 +104,12 @@ The corrections of the review of 7.34.57.
   acknowledged. With a gate whose queue refused everything, 28 of 100 QoS 1
   messages written in one go were lost. A QoS 0 message has no
   acknowledgement: it is lost, with one WARNING for each connection, and the
-  connection stays open. Up to 7.34.57 it was closed.
+  connection stays open. The new statistic `msgs_lost_qos0` counts them. Up to
+  7.34.57 it was closed.
 - **MQTT broker: a PUBLISH to `$share/a` is a message with no subscribers.** A
   share group with no topic was an ERROR that closed the connection. It is a
-  WARNING now, and the client gets its acknowledgement.
+  WARNING now, one every 10 seconds at most, and the client gets its
+  acknowledgement.
 - **A service that withdraws its subscription does not withdraw the one of
   another service.** When two views of one page subscribed to the same event with
   the same filter, `C_IEVENT_SRV` removed both when the first view closed. The

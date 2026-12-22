@@ -354,6 +354,58 @@ This function sets `umask(0)` to make sure that the specified permissions are ap
 
 ---
 
+(open_file_to_write)=
+## `open_file_to_write()`
+
+`open_file_to_write()` opens a file to write it from its start, as
+`fopen(path, "w")` does, and gives it a mode.
+
+```C
+FILE *open_file_to_write(
+    const char *path,
+    int rpermission
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `path` | `const char *` | The path of the file. |
+| `rpermission` | `int` | The mode of the file (for example `0660`). |
+
+**Returns**
+
+The `FILE *`, or `NULL` on error with its `errno`. It does not log the error.
+
+**Notes**
+
+- Use it in a yuno in place of `fopen(path, "w")` and of `json_dump_file()`. A
+  yuno has the umask 0, so these two make a file with the mode `0666`.
+- A file that exists gets the mode too, if the user of the process owns it.
+
+**Example**
+
+```C
+FILE *file = open_file_to_write(path, yuneta_rpermission());
+if(!file) {
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", "Cannot create the file",
+        "path",         "%s", path,
+        "errno",        "%d", errno,
+        "serrno",       "%s", strerror(errno),
+        NULL
+    );
+    return -1;
+}
+json_dumpf(jn, file, JSON_INDENT(4));
+fclose(file);
+```
+
+---
+
 (clear_umask)=
 ## `clear_umask()`
 

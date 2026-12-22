@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <regex.h>
 #include <inttypes.h>
+#include <stdio.h>
 #include <time.h>
 #include <sys/socket.h>
 
@@ -174,6 +175,7 @@ PUBLIC void clear_umask(void);      // umask 0: every file made takes its mode e
 PUBLIC int umask_of_children(void); // The umask to give to a program that is not a yuno, never writable by others
 PUBLIC int newdir(const char *path, int xpermission);
 PUBLIC int newfile(const char *path, int rpermission, BOOL overwrite);
+PUBLIC FILE *open_file_to_write(const char *path, int rpermission); // fopen(path, "w") with the mode of the file: with umask 0, fopen() gives 0666
 PUBLIC int open_exclusive(const char *path, int flags, int rpermission);  // open exclusive
 
 PUBLIC off_t filesize(const char *path);

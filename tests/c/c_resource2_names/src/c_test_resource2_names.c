@@ -41,6 +41,7 @@
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
 #include "c_test_resource2_names.h"
@@ -416,6 +417,26 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
             "msg",          "%s", "TEST: a record with a gbuffer key was not saved as it is, less its private keys",
+            NULL
+        );
+        bad++;
+    }
+
+    /*
+     *  Its file has the mode of the environment, never write for others.
+     *  Up to 7.34.57 it was 0666.
+     */
+    char dir_gb[PATH_MAX];
+    char path_gb[PATH_MAX];
+    struct stat st_gb;
+    if(dir_of_store(gobj, dir_gb, sizeof(dir_gb)) < 0 ||
+            !build_path(path_gb, sizeof(path_gb), dir_gb, "gb.json", NULL) ||
+            stat(path_gb, &st_gb) < 0 ||
+            (int)(st_gb.st_mode & 07777) != yuneta_rpermission() || (st_gb.st_mode & S_IWOTH)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: the file of a resource has not the mode of the environment",
             NULL
         );
         bad++;

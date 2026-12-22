@@ -14,6 +14,10 @@ Tests the mode of the files of the `file` log handlers of a yuno
 
   Up to 7.33.0 the three files were `0664`.
 
+  The `yuno.pid` of the yuno (it has a `launch_id`, as one that the agent runs)
+  is `0644`: `yshutdown` kills the pid that it says. Up to 7.34.57 it was
+  `0666`.
+
 ## Run
 
 ```bash
