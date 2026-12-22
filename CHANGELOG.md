@@ -1,5 +1,25 @@
 # **Changelog**
 
+## v7.34.56 (unreleased)
+
+### Fixed
+
+- **A `command-agent` through the agent of the control center does not cut the
+  node.** The control center can be reached by the agent of its own node
+  (`command-yuno id=<cc> service=controlcenter command=command-agent
+  agent_id=<node> cmd2agent=...`). It asked the node from its service
+  `agent_client`, and the node answered to that service. The gate
+  (`C_IEVENT_SRV`) refused the answer, because the user of the node has no
+  role there, and closed the session of the node. The operator got no answer.
+  The gate now remembers the services that sent a command or a stats request
+  to the peer in this session, and lets through what the peer sends back to
+  them. A command, a stats request or a subscription to those services is
+  still refused.
+- **An answer that nobody asked for does not close the channel.** The gate
+  drops an `EV_MT_COMMAND_ANSWER` or an `EV_MT_STATS_ANSWER` to a service that
+  asked nothing, with one WARNING. Before, a late answer cut the link of a
+  whole node.
+
 ## v7.34.55 (2026-12-22)
 
 A small release: the command line tools, and `install-package`, a program of

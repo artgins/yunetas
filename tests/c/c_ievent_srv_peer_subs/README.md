@@ -94,6 +94,16 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
    the gate wrote its own label for an anonymous yuno (`^peer-sock`) as
    `dst_yuno`, and the client refused it (*"It's not my name"*).
 
+11. `alice` sends an `EV_MT_COMMAND_ANSWER` and an `EV_MT_STATS_ANSWER` to
+   `tester`, a service that asked her nothing: neither reaches it, no warning
+   more (the kind of 8, capped), and her channel stays. `tester` sends a
+   command and a stats request to `bob` through the gate of his channel: both
+   answers reach it, although `bob` has no role in `tester`, and his channel
+   stays. Then `bob` sends a command to `tester`: a negative answer and one
+   warning, because a peer that was asked gets no right to ask. Up to 7.34.55 each of these answers closed the channel. A control
+   center relays by its link to its own agent, and a `command-agent` sent that
+   way disconnected the node.
+
 `main.c` counts the lines of each of these logs and measures them.
 
 ## Run

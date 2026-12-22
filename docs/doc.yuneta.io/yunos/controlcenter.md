@@ -653,6 +653,11 @@ passthrough form shipped in the controlcenter `README`:
 ycommand -c 'command-yuno id=<cc> service=controlcenter command=list-agents'
 ```
 
+`command-agent` works in the second form from 7.34.56. Before, the control
+center closed the session of the node when its answer came back, and the node
+connected again. With an older control center, use the first form for
+`command-agent`.
+
 **2 — list the connected nodes** with `list-agents` (UUID, hostname, status).
 Connected nodes are discovered live: the control center scans `__input_side__`
 for [`C_IEVENT_SRV`](#gclass-c-ievent-srv) children in state `ST_SESSION` and reads each one's

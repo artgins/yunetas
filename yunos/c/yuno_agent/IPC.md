@@ -471,6 +471,16 @@ only over localhost) now goes through the **same** `get_user_roles()` filter as
 any user instead of a hardcoded empty role set, so it picks up its real `root`
 role and becomes a superuser.
 
+An answer needs no role (7.34.56+). When a service of the server sends a
+command or a stats request to the peer, the peer sends its answer to that
+service by name. The gate remembers the services that asked in this session,
+and lets through what the peer sends back to them. For example, a control
+center relays a `command-agent` that came by the link to its own agent. It
+asks from the service `agent_client`, and the node answers to `agent_client`,
+where its user has no role. A command, a stats request or a subscription of
+the peer to that service is still refused. An answer to a service that asked
+nothing is dropped with one WARNING, and the channel stays open.
+
 After the handshake the channel is fully bidirectional — events flow
 either way.
 

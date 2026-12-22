@@ -91,6 +91,13 @@ PRIVATE json_t *build_srv_ievent_request(
     const char *dst_service
 );
 PRIVATE BOOL is_service_authorized(hgobj gobj, hgobj gobj_service);
+PRIVATE void record_asker(hgobj gobj, hgobj src);
+PRIVATE BOOL is_answer_to_asker(
+    hgobj gobj,
+    const char *msg_type,
+    gobj_event_t event,
+    hgobj gobj_service
+);
 PRIVATE void filter_peer_subscription_config(
     hgobj gobj,
     json_t *iev_kw,     // not owned
@@ -290,6 +297,7 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;
 
     json_t *refused_subscriptions;  // "service`event" -> subscriptions refused (authz, size, cap) (not a kw path)
+    json_t *askers;                 // services of this yuno that asked the peer something in this session
     BOOL subscriptions_capped;      // max_subscriptions was logged, until the peer is under it again
     peer_log_t peer_log[PEER_LOG_KINDS];
     BOOL closing_logged;            // "Transport closing" was logged in this session
@@ -317,6 +325,7 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->refused_subscriptions = json_object();
+    priv->askers = json_object();
 
     /*
      *  CHILD subscription model
@@ -361,6 +370,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     JSON_DECREF(priv->refused_subscriptions)
+    JSON_DECREF(priv->askers)
 }
 
 /***************************************************************************
@@ -452,6 +462,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
     /*
      *      __REQUEST__ __MESSAGE__
      */
+    record_asker(gobj, src);
     json_t *jn_ievent_id = build_srv_ievent_request(
         gobj,
         gobj_name(src),
@@ -530,6 +541,7 @@ PRIVATE json_t *mt_command(hgobj gobj, const char *command, json_t *kw, hgobj sr
     /*
      *      __REQUEST__ __MESSAGE__
      */
+    record_asker(gobj, src);
     json_t *jn_ievent_id = build_srv_ievent_request(
         gobj,
         gobj_name(src),
@@ -974,6 +986,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      */
     gobj_unsubscribe_list(gobj, dl_s, TRUE);
     json_object_clear(priv->refused_subscriptions);
+    json_object_clear(priv->askers);
     priv->subscriptions_capped = FALSE;
     memset(priv->peer_log, 0, sizeof(priv->peer_log));
     priv->closing_logged = FALSE;
@@ -1449,6 +1462,44 @@ PRIVATE int ac_identity_card_in_session(hgobj gobj, gobj_event_t event, json_t *
         TRUE
     );
     return send_static_iev(gobj, EV_IDENTITY_CARD_ACK, kw_answer, src);
+}
+
+/***************************************************************************
+ *  `src` sends a command or a stats request to the peer: the answer comes
+ *  back routed to it by its name. Only a service has a name to route to.
+ ***************************************************************************/
+PRIVATE void record_asker(hgobj gobj, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src && gobj_is_service(src)) {
+        json_object_set_new(priv->askers, gobj_name(src), json_true());
+    }
+}
+
+/***************************************************************************
+ *  Is this event what the peer sends back to a service of this yuno that
+ *  asked it something in this session (record_asker())? The peer has no
+ *  role in that service, and needs none to answer it. Not a request nor a
+ *  subscription: those are what the peer asks, and is_service_authorized()
+ *  decides them.
+ ***************************************************************************/
+PRIVATE BOOL is_answer_to_asker(
+    hgobj gobj,
+    const char *msg_type,
+    gobj_event_t event,
+    hgobj gobj_service
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!gobj_service || event == EV_MT_COMMAND || event == EV_MT_STATS) {
+        return FALSE;
+    }
+    if(strcasecmp(msg_type, "__subscribing__")==0 || strcasecmp(msg_type, "__unsubscribing__")==0) {
+        return FALSE;
+    }
+    return json_object_get(priv->askers, gobj_name(gobj_service))? TRUE : FALSE;
 }
 
 /***************************************************************************
@@ -2570,6 +2621,9 @@ PRIVATE size_t count_frame_values(const char *bf, size_t len, size_t max_values)
  *  forever. So we never return -1 silently:
  *    - command / stats have a natural answer channel: reply with a negative
  *      EV_MT_*_ANSWER and return 0 (channel stays alive, read re-arms).
+ *    - an EV_MT_*_ANSWER is itself an answer: nobody waits for more. The
+ *      frame is dropped and the channel stays. Up to 7.34.55 it was closed,
+ *      and a late answer cut the link of a whole node.
  *    - subscribe / unsubscribe / inject have no answer: drop() the channel so
  *      the peer sees a clean disconnect (the read is intentionally not
  *      re-armed because drop() is closing it).
@@ -2608,6 +2662,12 @@ PRIVATE int reject_unrouted_iev(
         send_static_iev(gobj, answer_event, kw_response, src);
         KW_DECREF(kw)
         return 0;   // channel stays alive: c_tcp re-arms the read only on ret==0
+    }
+
+    if(iev_event == EV_MT_COMMAND_ANSWER || iev_event == EV_MT_STATS_ANSWER) {
+        KW_DECREF(iev_kw)
+        KW_DECREF(kw)
+        return 0;   // the frame dropped, the channel stays
     }
 
     /*
@@ -2904,7 +2964,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  via services_roles at identity_card time). Authentication is per-service
      *  (see c_authz.c mt_authenticate), so a peer must not be able to route
      *  subscribe / unsubscribe / inject at an unauthorized service B by naming
-     *  it in the attacker-controlled routing stack.
+     *  it in the attacker-controlled routing stack. What it sends back to a
+     *  service that asked it something is the exception: the control center
+     *  relays by its link to its own agent, and its nodes answer to that link.
      */
     /*
      *  Both refusals are the peer's to repeat, frame after frame (a command
@@ -2912,7 +2974,8 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
      *  capped. Up to 7.25.4 each frame logged an error with the whole kw,
      *  the authorized services and the routing.
      */
-    if(!is_service_authorized(gobj, gobj_service)) {
+    if(!is_service_authorized(gobj, gobj_service) &&
+            !is_answer_to_asker(gobj, msg_type, iev_event, gobj_service)) {
         json_int_t suppressed = 0;
         if(peer_log_allowed(gobj, PEER_LOG_UNROUTED, &suppressed)) {
             char dump[MAX_LOG_DUMP_SIZE];

@@ -103,6 +103,17 @@
  *                 closed his channel: the gate addressed an anonymous yuno by
  *                 its own label for it ("It's not my name").
  *
+ *              9. `alice` sends two answers to `tester`, which asked her
+ *                 nothing: neither reaches it, no warning more (the kind of
+ *                 7, capped), and her channel stays. `tester` sends a
+ *                 command and a stats request to `bob` by the gate of his
+ *                 channel: both answers reach it, although bob has no role
+ *                 in `tester`, and his channel stays. A command of bob to
+ *                 `tester` is still refused (his own warning): to be asked
+ *                 gives him no right to ask. Up to 7.34.55 each of
+ *                 these answers closed the channel: a command through the
+ *                 link of a control center to its own agent cut the node.
+ *
  *          A wrong result is logged as an error, which the expected-logs
  *          check of main.c does not expect.
  *
@@ -159,6 +170,8 @@ PRIVATE json_t *bins = 0;       // subscriber name -> the bytes of EV_TEST_BIN i
 PRIVATE int bin_refcount_after = -1;    // the gbuffer's refcount when the publish returned
 PRIVATE int bin_subscriptions_added = 0;    // mt_subscription_added of EV_TEST_BIN
 PRIVATE int bin_added_before_repeat = -1;
+PRIVATE int asked_answers = 0;          // 9. answers of the peers to `tester`, by the gate
+PRIVATE int unasked_answers = 0;
 PRIVATE int negative_answers = 0;       // command answers with a negative result
 PRIVATE BOOL alice_closed = FALSE;
 
@@ -695,10 +708,22 @@ PRIVATE int ac_peer_msg(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  The answers of the command and the stats that alice asked
+ *  The answers of the command and the stats that alice asked, and (from
+ *  the gate) of the ones that this gobj asked to the peers
  ***************************************************************************/
 PRIVATE int ac_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src != priv->cli_alice && src != priv->cli_bob) {
+        if(kw_get_bool(gobj, kw, "unasked", 0, 0)) {
+            unasked_answers++;
+        } else {
+            asked_answers++;
+        }
+        KW_DECREF(kw)
+        return 0;
+    }
     if(kw_get_int(gobj, kw, "result", 0, 0) < 0) {
         negative_answers++;
     }
@@ -964,10 +989,50 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     );
                 }
             }
+
+            /*
+             *  9. Answers to a service the peer has no role in: `tester`
+             *  asked alice nothing, and asks bob a command and the stats
+             */
+            send_raw_iev2(gobj, priv->cli_alice, "__answer__", EV_MT_COMMAND_ANSWER,
+                json_pack("{s:i, s:b}", "result", 0, "unasked", 1), "tester", ""
+            );
+            send_raw_iev2(gobj, priv->cli_alice, "__answer__", EV_MT_STATS_ANSWER,
+                json_pack("{s:i, s:b}", "result", 0, "unasked", 1), "tester", ""
+            );
+            {
+                hgobj gate_bob = find_gate_of(gobj, "bob");
+                if(gate_bob) {
+                    json_t *jn_resp = gobj_command(gate_bob, "whoami",
+                        json_pack("{s:s}", "service", "publisher"), gobj
+                    );
+                    check(gobj, "a command sent to bob is answered later", jn_resp == NULL);
+                    JSON_DECREF(jn_resp)
+                    jn_resp = gobj_stats(gate_bob, "whoami",
+                        json_pack("{s:s}", "service", "publisher"), gobj
+                    );
+                    check(gobj, "a stats request sent to bob is answered later", jn_resp == NULL);
+                    JSON_DECREF(jn_resp)
+                }
+            }
             set_timeout(priv->timer, 300);
             break;
 
         case 3:
+            /*
+             *  9b. `tester` asked bob, and that gives him no right to ask
+             */
+            send_raw_iev2(gobj, priv->cli_bob, "__command__", EV_MT_COMMAND,
+                json_pack("{s:s}", "__command__", "help"), "tester", ""
+            );
+            set_timeout(priv->timer, 300);
+            break;
+
+        case 4:
+            check(gobj, "a command to the service that asked him is refused", negative_answers == 7);
+            check(gobj, "bob's two answers reach the service that asked him", asked_answers == 2);
+            check(gobj, "an answer to a service that asked nothing does not reach it", unasked_answers == 0);
+            check(gobj, "an answer to a service that asked nothing does not close the channel", !alice_closed);
             check(gobj, "EV_TEST_OPEN to alice", priv->opens_to_alice == 1);
             /*
              *  The publication sent to her wrote nothing in the routing
@@ -1035,7 +1100,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             set_timeout(priv->timer, 300);
             break;
 
-        case 4:
+        case 5:
             check(gobj, "a frame without routing closes the channel", alice_closed);
             gobj_stop_tree(priv->cli_alice);
             set_timeout(priv->timer, 300);
