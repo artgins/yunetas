@@ -1477,7 +1477,6 @@ PRIVATE const char *secret_name_joined[] = {
     "sessionid",    // __session_id__ of c_ievent_srv / c_prot_mqtt2
     "sessionkey",
     "authdata",     // auth_data of c_prot_mqtt2 (the MQTT 5 auth data)
-    "key64",        // the private key of install-cert, in base64
     0
 };
 
@@ -1493,6 +1492,7 @@ PRIVATE const char *secret_name_segments[] = {
     "pass",
     "pin",
     "otp",
+    "key64",        // the private key of install-cert, in base64
     0
 };
 
