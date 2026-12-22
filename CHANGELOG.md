@@ -27,6 +27,14 @@ The corrections of the review of 7.34.57.
   agent compares one name now. A role with a permission by service must name the
   service in lower case, and the command must name it too.
 
+### Changed
+
+- **`update-realm` and `update-public-service` need an `id`**, as
+  `delete-realm` does. With no `id` they are refused. Up to 7.34.57 they
+  changed every realm, or every public service, of the node and answered
+  *"Updated"*. If a script sends one with no `id`, or `update-public-service`
+  with only a `__filter__`, name each `id`.
+
 ### Added
 
 - **`C_TASK_MANAGER`: a number in `after_group`.** Of the tasks that wait for

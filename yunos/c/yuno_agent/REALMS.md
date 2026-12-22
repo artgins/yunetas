@@ -172,13 +172,12 @@ components are not in the param schema, so you cannot mutate them. To "rename" a
 you must delete it and create it again. That is difficult, because the
 yunos refer to it by `realm_id`, the immutable composed URL.
 
-**Name the realm.** With no `id` (and no `__filter__`) the command selects
-every realm, and writes the `bind_ip` into all of them. That is its bulk form,
-as for the other [commands that are bulk when unfiltered](#agent-bulk-commands).
+**The `id` is required.** Up to 7.34.57, the command with no `id` wrote the
+`bind_ip` and the `range_ports` into every realm of the node. To change all of
+them, send one command for each realm of `list-realms`.
 
 ```bash
-ycommand -c 'update-realm id=stress.example.com bind_ip=10.0.0.5'   # one realm
-ycommand -c 'update-realm bind_ip=10.0.0.5'                                   # EVERY realm
+ycommand -c 'update-realm id=stress.example.com bind_ip=10.0.0.5'
 ycommand -c 'update-realm id=stress.example.com range_ports=[[12100,12199]]'
 ```
 

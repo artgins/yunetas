@@ -1106,6 +1106,17 @@ async def main():
     rows = r.get("data") or []
     check("list-realms gives the empty range: %s" % [x.get("range_ports") for x in rows],
         len(rows) == 1 and rows[0].get("range_ports") == [])
+    for cmd, kw, lister, key in (
+        ("update-realm", {"range_ports": [[12200, 12201]], "bind_ip": "127.0.0.77"}, "list-realms", "bind_ip"),
+        ("update-public-service", {"ip": "127.0.0.77"}, "list-public-services", "ip"),
+    ):
+        r = await ask(ws, cmd, kw)
+        check("%s with no id is refused: %s" % (cmd, r.get("comment")),
+            r.get("result") == -1 and "needs an id" in (r.get("comment") or ""))
+        r = await ask(ws, lister, {})
+        rows = r.get("data") or []
+        check("%s with no id changes none of the %d: %s" % (cmd, len(rows), [x.get(key) for x in rows]),
+            len(rows) > 0 and all(x.get(key) != "127.0.0.77" for x in rows))
     r = await ask(ws, "list-listening-ports", {"all": True})
     rows = r.get("data") or []
     check("list-listening-ports all=1: the 1991 of the agent, held by no yuno: %s" % [

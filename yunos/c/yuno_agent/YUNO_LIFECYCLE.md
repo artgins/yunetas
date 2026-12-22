@@ -282,7 +282,7 @@ ycommand -c 'delete-config version=3'                    # refused: no id
 | Command | Effect |
 |---------|--------|
 | `list-public-services` | `gobj_list_nodes("public_services", filter)`: the services that the yunos of the node publish, each with its `ip`, `port` and `url`. The `id` is a number given at creation. |
-| `update-public-service` | Update `ip`, `port`, `url` of the selected services. With no `id` and no `__filter__` it updates **every** public service (see [bulk when unfiltered](#agent-bulk-commands)). |
+| `update-public-service` | Update `ip`, `port`, `url` of one service. `id=` is **required** (up to 7.34.57, with no id it updated every public service). |
 | `delete-public-service` | `id=` is **required** (up to 7.29.3, with no id it deleted every public service). `force=1` passes the snap guard. |
 
 ```bash
@@ -331,8 +331,6 @@ the command takes (`id`, `realm_id`, `yuno_role`, `yuno_name`,
 | `command-yuno` | sends the command to every running yuno that is not disabled |
 | `stats-yuno`, `authzs-yuno` | asks every running yuno that is not disabled (read-only) |
 | `set-tag`, `set-multiple` | writes the tag, or `yuno_multiple`, into every yuno |
-| `update-realm` | writes `bind_ip` into every realm |
-| `update-public-service` | writes `ip`, `port`, `url` into every public service |
 
 ```bash
 ycommand -c 'kill-yuno id=7601'                    # one yuno
@@ -354,7 +352,7 @@ breaks that hook on every node until the package is upgraded. When
 the hook fails, it runs `restart-yuneta` instead, which restarts every yuno.
 `command-yuno` forwards its whole kw to the yunos, so a flag like `all=1`, if added,
 also reaches the command itself. The commands that **delete** need an
-`id` instead. See [`delete-yuno`](#yuno-lifecycle-delete-yuno) and the
+`id` instead, and so do `update-realm` and `update-public-service`. See [`delete-yuno`](#yuno-lifecycle-delete-yuno) and the
 `delete-*` rows above.
 
 ---

@@ -607,7 +607,7 @@ SDATA_END()
 };
 PRIVATE sdata_desc_t pm_update_realm[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
-SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Id (required)"),
 SDATAPM (DTP_STRING,    "bind_ip",      0,              0,          "Ip to be bind by the Realm"),
 SDATAPM (DTP_JSON,      "range_ports",  0,              0,          "Ports of the public services of the realm: [[first, last], port, ...]; [] to use the agent's range_ports"),
 SDATA_END()
@@ -1040,7 +1040,7 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_update_service[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_JSON,      "__filter__",   0,              0,          "Filter to match records"),
-SDATAPM (DTP_STRING,    "id",           0,              0,          "Id"),
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Id (required)"),
 SDATAPM (DTP_STRING,    "version",      0,              0,          "binary version"),
 SDATAPM (DTP_STRING,    "ip",           0,              0,          "Ip assigned"),
 SDATAPM (DTP_INTEGER,   "port",         0,              0,          "Port assigned"),
@@ -3257,6 +3257,22 @@ PRIVATE json_t *cmd_update_public_service(hgobj gobj, const char *cmd, json_t *k
     char *resource = "public_services";
 
     /*
+     *  The id is required, as in delete-public-service: without it the filter
+     *  selects every public service, and up to 7.34.57 they were all updated
+     */
+    if(empty_string(kw_get_str(gobj, kw, "id", "", 0))) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: update-public-service needs an id: without one it selects every public service",
+                gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    /*
      *  Get a iter of matched resources.
      */
     if(!kw_has_key(kw, "__filter__")) {
@@ -3669,6 +3685,22 @@ PRIVATE json_t *cmd_update_realm(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     char *resource = "realms";
+
+    /*
+     *  The id is required, as in delete-realm: without it the filter
+     *  selects every realm, and up to 7.34.57 they were all updated
+     */
+    if(empty_string(kw_get_str(gobj, kw, "id", "", 0))) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: update-realm needs an id: without one it selects every realm",
+                gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
 
     json_t *refused = refuse_bad_range_ports(gobj, kw);
     if(refused) {

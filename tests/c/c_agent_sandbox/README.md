@@ -187,7 +187,9 @@ has no `websockets`.
     whose first port is above its last, and keeps a good one, which
     `list-realms` gives. The public service of an `emailsender` of that
     realm takes the first port of the range. `update-realm range_ports=[]`
-    clears it. `list-listening-ports all=1` gives the 1991 of the agent,
+    clears it. `update-realm` and `update-public-service` with no `id` are
+    refused and change nothing. Up to 7.34.57 they changed every realm, and
+    every public service. `list-listening-ports all=1` gives the 1991 of the agent,
     which no yuno holds. A binary of the test (a script) has a public service
     with a backtick in its name, and `list-public-services` gives its
     description and schema. Up to 7.34.57 they were empty.
