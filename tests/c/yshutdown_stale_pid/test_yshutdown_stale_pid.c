@@ -12,7 +12,8 @@
  *          And what does not change: a yuno and its watcher (here two forks
  *          of this test, a program that is not of the system) are stopped,
  *          the file of a pid that is gone is removed, and a file with no pid
- *          is left.
+ *          is left. A program of /usr/local is not one of the system: a
+ *          link of /yuneta/repos can point there.
  *
  *          The real yshutdown is never run: it stops the yunos of the
  *          machine. Its source is included, with its main() renamed.
@@ -179,6 +180,19 @@ static void test_no_process(void)
 }
 
 /***************************************************************************
+ *  Which paths are never a yuno
+ ***************************************************************************/
+static void test_paths(void)
+{
+    check("/usr/bin is of the system", is_path_of_system("/usr/bin/bash"));
+    check("/snap is of the system", is_path_of_system("/snap/firefox/1/firefox"));
+    check("/yuneta/bin is no yuno", is_path_of_system("/yuneta/bin/nginx/sbin/nginx"));
+    check("/yuneta/repos is a yuno", !is_path_of_system("/yuneta/repos/x/logcenter/7.34.57/logcenter"));
+    check("/usr/local can be a yuno", !is_path_of_system("/usr/local/repos/x/logcenter/7.34.57/logcenter"));
+    check("/usrlocal is another place", !is_path_of_system("/usrlocal/logcenter"));
+}
+
+/***************************************************************************
  *                      Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -198,6 +212,7 @@ int main(int argc, char *argv[])
     test_program_of_the_system();
     test_yuno();
     test_no_process();
+    test_paths();
 
     unlink(pidfile);
     rmdir(scratch);

@@ -177,23 +177,15 @@ static int read_comm_and_parent(int pid, char *comm, size_t comm_size, int *ppid
 }
 
 /***************************************************************************
- *  Is `pid` a process of a program that is never a yuno: one of the system,
- *  or one of /yuneta/bin (the tools, the web server)? Its path goes in
- *  `program`. FALSE when it cannot be known (gone, or of another user), and
- *  for a program of any other place: a yuno left alive is worse.
+ *  Is `program` (a resolved path) never a yuno: a program of the system, or
+ *  one of /yuneta/bin (the tools, the web server)? FALSE for any other
+ *  place: a yuno left alive is worse. /usr/local is such a place: the
+ *  administrator can keep there what a link of /yuneta points to.
  ***************************************************************************/
-static BOOL is_program_of_system(int pid, char *program, size_t program_size)
+static BOOL is_path_of_system(const char *program)
 {
     static const char *dirs[] = {"/usr", "/bin", "/sbin", "/lib", "/snap", 0};
-    char path[PATH_MAX];
     char yuneta[PATH_MAX];
-
-    snprintf(path, sizeof(path), "/proc/%d/exe", pid);
-    ssize_t n = readlink(path, program, program_size - 1);
-    if(n <= 0) {
-        return FALSE; // the kill that follows says it
-    }
-    program[n] = 0;
 
     if(!realpath("/yuneta", yuneta)) {
         snprintf(yuneta, sizeof(yuneta), "%s", "/yuneta");
@@ -202,6 +194,9 @@ static BOOL is_program_of_system(int pid, char *program, size_t program_size)
     if(strncmp(program, yuneta, len) == 0 && program[len] == '/') {
         return strncmp(program + len, "/bin/", strlen("/bin/")) == 0;
     }
+    if(strncmp(program, "/usr/local/", strlen("/usr/local/")) == 0) {
+        return FALSE;
+    }
     for(int i=0; dirs[i]; i++) {
         len = strlen(dirs[i]);
         if(strncmp(program, dirs[i], len) == 0 && program[len] == '/') {
@@ -209,6 +204,23 @@ static BOOL is_program_of_system(int pid, char *program, size_t program_size)
         }
     }
     return FALSE;
+}
+
+/***************************************************************************
+ *  Is `pid` a process of a program that is never a yuno? Its path goes in
+ *  `program`. FALSE when it cannot be known (gone, or of another user).
+ ***************************************************************************/
+static BOOL is_program_of_system(int pid, char *program, size_t program_size)
+{
+    char path[PATH_MAX];
+
+    snprintf(path, sizeof(path), "/proc/%d/exe", pid);
+    ssize_t n = readlink(path, program, program_size - 1);
+    if(n <= 0) {
+        return FALSE; // the kill that follows says it
+    }
+    program[n] = 0;
+    return is_path_of_system(program);
 }
 
 /***************************************************************************
