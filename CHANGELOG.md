@@ -16,6 +16,16 @@ The corrections of the review of 7.34.57.
   so. A token and a password log in as before. Nothing changes for
   a yuno, `ycommand` or another program that is not a browser. The machines at
   risk are the ones where a person browses the web and an agent runs.
+- **The private key of a certificate is not in the audit of the agent.** Up to
+  7.34.57 `install-cert key64=...` left the key in clear in the audit file. Now
+  the audit hides every parameter that a command declares as secret, whatever
+  its name. A trace hides `key64` too. If you installed a certificate with
+  `install-cert`, its key is in the audit files of that day, in
+  `/yuneta/realms/agent/agent/audit/`.
+- **A role that denies a service denies it by all its names.** With the gate of
+  permissions on, `command-yuno service=AUTHZ` passed a deny of `authz`. The
+  agent compares one name now. A role with a permission by service must name the
+  service in lower case, and the command must name it too.
 
 ### Added
 
@@ -27,6 +37,13 @@ The corrections of the review of 7.34.57.
   the job does not run and its task ends `stopped`, with `why` `group-failed`
   and the failed task in `detail`. The record has a new field, `group_id`. A
   job without these keys does what it did.
+- **`program_runner`: the attribute `output_max_size`** (100 MB, 0 for no limit)
+  bounds `stdout.txt` and `stderr.txt` of a run. The run says it in
+  `output_cut`, and the log says it with one WARNING. They had no limit.
+- **The agents have a limit of time for the programs that they wait for:**
+  `timeout_shell_command` (20 s), and `timeout_unpack_gui` (120 s) in the main
+  agent. A program that does not end held the agent in the commands of the
+  certificates and of the SPAs, and agent22 in `install-package-status`.
 
 ### Fixed
 
@@ -56,6 +73,36 @@ The corrections of the review of 7.34.57.
 - **`yshutdown` sends no signal to a program of the system.** The pid file of a
   yuno that died can hold a pid that is now of another program. Up to 7.34.57
   `yshutdown` killed that program and its parent. Now it removes the pid file.
+- **`ycommand` shows the console of `cmd2agent=open-console name=x`, with no
+  quotes.** From 7.34.0 to 7.34.57 it stayed open in the node, and the operator
+  did not see it.
+- **`upload-gui` looks at the disk.** It refuses a bundle that does not fit, one
+  over 2 GB unpacked, and one with more than 20,000 files and directories. It
+  removes the uploads that were left with no end.
+- **`delete-cert` refuses a certificate that nginx reads from
+  `/etc/letsencrypt/live`**, and also when it cannot read all the files of
+  nginx. `force=1` deletes it.
+- **`list-certbot-certs` says what it does not know.** It fails with the cause,
+  and a certificate that it cannot read has null days and an `error`. It
+  answered 0 certificates, or 0 days.
+- **`delete-store` sees the open files when `/yuneta/store` is a link.** It
+  deleted a store in use.
+- **`watch-yuno-stats node=1`: a new or renewed watch does not change the
+  readings of the others.** The next CPU of a process was 0 % or 200 %.
+- **MQTT broker: the retained messages of a session with no connection have its
+  limits** (`max_queued_messages`, `max_queued_bytes`).
+- **`C_AUTH_BFF`: a login that the IdP did not judge does not count for
+  `max_login_failures`.** After an outage of the IdP, the right password got a
+  `429`. A login whose browser is gone still counts.
+- `C_AUTH_BFF`: the trace `messages` quotes the username and the `redirect_uri`.
+- `program_runner`: a pause after the end of the program does not wait
+  `stop_grace`, and signals no other process. Output that is not UTF-8 does not
+  lose the last line or the summary. The end of a run whose pipes are still held
+  logs no ERROR.
+- The agent logs a directory that it did not remove whole. The name of a public
+  service can have a backtick.
+- The texts of `client_max_tx_bytes` give the limits of today: 512 MB for a
+  message and 4 GB of memory.
 
 ### Performance
 
@@ -65,6 +112,10 @@ The corrections of the review of 7.34.57.
   instead of 3.75 us.
 - **`C_QIOGATE` does not copy a message that nobody else holds** (1 to 2 % less
   CPU for each message).
+- **`upload-gui` reads the bundle by chunks.** With 200 MB, the peak of memory of
+  the agent goes from 257 MB to 52 MB.
+- **`watch-yuno-stats node=1` reads the PSS of a process over 256 MB once each
+  10 s.** The agent waits for that read, which takes 69 ms with 3 GB.
 
 ### The CLI and the JavaScript repositories
 
