@@ -24,6 +24,18 @@
  *                 gate posted on the marker comes while it waits to write.
  *              5. As 3, in MQTT 5: the three PUBACK, DISCONNECT 0x82, then
  *                 the close.
+ *              6. A PUBLISH, one the upper level cannot take (it answers
+ *                 -1, as a gate whose queue refused it) and another, QoS 1:
+ *                 PUBACK of the first, then the close. The second one has
+ *                 no PUBACK and the third is not delivered: the client
+ *                 keeps both. One WARNING.
+ *              7. As 6, in MQTT 5: DISCONNECT 0x83, and the client closes.
+ *              8. As 6, in QoS 2: PUBREC of the first, then the close.
+ *
+ *          Up to 7.34.57 the PUBLISH not taken got its PUBACK in 6 and its
+ *          PUBREC in 8 (the message lost, delivered for the client), and the
+ *          close was said as a malformed packet of the client (DISCONNECT
+ *          0x80 in 7).
  *
  *          A server of MQTT 3.1.1 sends no DISCONNECT: the drop went to the
  *          C_TCP at once, which discards what waits behind its write in
@@ -49,6 +61,8 @@
 #define CLIENT_ID           "cut_cl"
 #define MARKER_PAYLOAD      "cut"
 #define MARKER_FILTER       "cut/#"
+#define NOT_TAKEN_PAYLOAD   "no"
+#define LAST_PHASE          8
 
 /***************************************************************************
  *              Prototypes
@@ -285,18 +299,19 @@ PRIVATE void client_connect(hgobj gobj)
 }
 
 /***************************************************************************
- *  A QoS 1 PUBLISH, appended to bf
+ *  A PUBLISH of QoS 1 or 2, appended to bf
  ***************************************************************************/
-PRIVATE size_t put_publish_qos1(
+PRIVATE size_t put_publish(
     uint8_t *bf,
     BOOL mqtt5,
+    int qos,
     uint16_t mid,
     const char *topic,
     const char *payload
 ) {
     size_t n = 0;
 
-    bf[n++] = 0x32;     // PUBLISH QoS 1
+    bf[n++] = (uint8_t)(0x30 | (qos << 1));     // PUBLISH
     bf[n++] = (uint8_t)(2 + strlen(topic) + 2 + (mqtt5? 1:0) + strlen(payload));
     n += put_string(bf + n, topic);
     bf[n++] = (uint8_t)(mid >> 8);
@@ -351,6 +366,9 @@ PRIVATE void parse_rx(hgobj gobj)
             case 4:     // PUBACK
                 snprintf(line, sizeof(line), "PUBACK %d", mid);
                 break;
+            case 5:     // PUBREC
+                snprintf(line, sizeof(line), "PUBREC %d", mid);
+                break;
             case 14:    // DISCONNECT
                 snprintf(line, sizeof(line), "DISCONNECT %d", remaining >= 1? v[0] : 0);
                 break;
@@ -368,6 +386,9 @@ PRIVATE void parse_rx(hgobj gobj)
         }
         json_array_append_new(priv->got, json_string(line));
         gbuffer_get(priv->rx, 2 + remaining);
+        if(type == 14 && priv->phase == 7) {
+            gobj_post_event(priv->client, EV_DROP, 0, gobj);    // the client closes at a DISCONNECT
+        }
 
         if(type == 2) {
             /*
@@ -378,12 +399,17 @@ PRIVATE void parse_rx(hgobj gobj)
             if(priv->phase == 2) {
                 n += put_subscribe(bf + n, 5, "a/b");
                 n += put_subscribe(bf + n, 6, MARKER_FILTER);
+            } else if(priv->phase >= 6) {
+                int qos = (priv->phase == 8)? 2 : 1;
+                n += put_publish(bf + n, priv->mqtt5, qos, 1, "tele/x/SENSOR", "r1");
+                n += put_publish(bf + n, priv->mqtt5, qos, 2, "tele/x/SENSOR", NOT_TAKEN_PAYLOAD);
+                n += put_publish(bf + n, priv->mqtt5, qos, 3, "tele/x/SENSOR", "r3");
             } else {
-                n += put_publish_qos1(bf + n, priv->mqtt5, 1, "tele/x/SENSOR", "r1");
-                n += put_publish_qos1(bf + n, priv->mqtt5, 2, "tele/x/SENSOR", "r2");
-                n += put_publish_qos1(bf + n, priv->mqtt5, 3, "tele/x/SENSOR", "r3");
+                n += put_publish(bf + n, priv->mqtt5, 1, 1, "tele/x/SENSOR", "r1");
+                n += put_publish(bf + n, priv->mqtt5, 1, 2, "tele/x/SENSOR", "r2");
+                n += put_publish(bf + n, priv->mqtt5, 1, 3, "tele/x/SENSOR", "r3");
                 if(priv->phase == 1 || priv->phase == 4) {
-                    n += put_publish_qos1(bf + n, priv->mqtt5, 4, "tele/x/SENSOR", MARKER_PAYLOAD);
+                    n += put_publish(bf + n, priv->mqtt5, 1, 4, "tele/x/SENSOR", MARKER_PAYLOAD);
                 }
                 if(priv->phase == 3 || priv->phase == 5) {
                     bf[n++] = 0xE1;     // DISCONNECT, flags 1: a protocol error
@@ -464,6 +490,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 3:
         case 4:
         case 5:
+        case 6:
+        case 7:
+        case 8:
             {
                 BOOL with_marker = (priv->phase == 1 || priv->phase == 2 || priv->phase == 4);
                 if((with_marker && !priv->cut) || gobj_is_running(priv->client)) {
@@ -556,8 +585,46 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                         }
                     );
                     break;
+                case 6:
+                    expect(gobj, "6. a QoS 1 PUBLISH that the gate cannot take: what the client got",
+                        priv->got, (const char *[]){
+                            "CONNACK 0",
+                            "PUBACK 1",
+                            "CLOSED",
+                            NULL
+                        }
+                    );
+                    break;
+                case 7:
+                    expect(gobj, "7. MQTT 5, a QoS 1 PUBLISH that the gate cannot take: what the client got",
+                        priv->got, (const char *[]){
+                            "CONNACK 0",
+                            "PUBACK 1",
+                            "DISCONNECT 131",
+                            "CLOSED",
+                            NULL
+                        }
+                    );
+                    break;
+                case 8:
+                    expect(gobj, "8. a QoS 2 PUBLISH that the gate cannot take: what the client got",
+                        priv->got, (const char *[]){
+                            "CONNACK 0",
+                            "PUBREC 1",
+                            "CLOSED",
+                            NULL
+                        }
+                    );
+                    break;
             }
-            if(priv->phase != 1 && priv->phase != 2) {
+            if(priv->phase >= 6) {
+                expect(gobj, "6-8. what the gate took",
+                    priv->taken, (const char *[]){
+                        "MSG tele/x/SENSOR r1",
+                        NULL
+                    }
+                );
+            } else if(priv->phase != 1 && priv->phase != 2) {
                 expect(gobj, "3-5. what the gate took",
                     priv->taken, (const char *[]){
                         "MSG tele/x/SENSOR r1",
@@ -567,9 +634,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     }
                 );
             }
-            if(priv->phase < 5) {
+            if(priv->phase < LAST_PHASE) {
                 priv->phase++;
-                priv->mqtt5 = (priv->phase == 5);
+                priv->mqtt5 = (priv->phase == 5 || priv->phase == 7);
                 priv->cut = FALSE;
                 gobj_start(priv->client);
                 set_timeout(priv->timer, 2000);
@@ -713,6 +780,8 @@ PRIVATE int ac_on_iev_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
             // nothing more is taken
         } else if(len == (int)strlen(MARKER_PAYLOAD) && memcmp(payload, MARKER_PAYLOAD, len) == 0) {
             cut_connection(gobj);
+        } else if(len == (int)strlen(NOT_TAKEN_PAYLOAD) && memcmp(payload, NOT_TAKEN_PAYLOAD, len) == 0) {
+            ret = -1;
         } else {
             json_array_append_new(priv->taken, json_sprintf("MSG %s %.*s",
                 kw_get_str(gobj, kw, "topic", "", KW_REQUIRED), len, payload

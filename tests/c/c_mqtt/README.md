@@ -253,7 +253,12 @@ malformed packet, payload required"*), whose close the `EV_DROP` of the
 marker reaches while it waits. Up to 7.30.26 the three got `[PUBACK 1,
 close]`. A fake transport cannot show it: it writes at once (its
 `EV_TX_READY` comes on the next cycle, as a `C_TCP`'s at the end of its
-writes).
+writes). Three cases are a message that the upper level did not take: the
+driver answers -1 to a PUBLISH whose payload is `no`. The client gets the
+close and no PUBACK (3.1.1, QoS 1), `DISCONNECT 0x83` and no PUBACK (MQTT 5),
+and the close with no PUBREC (3.1.1, QoS 2), with one WARNING *"Mqtt: PUBLISH
+not taken by the upper level: not acknowledged, disconnecting"* each. Up to
+7.34.57 they got the PUBACK (in MQTT 5 with the reason `0x80`) and the PUBREC.
 
 `test_mqtt_gate_flood` (`main_gate_flood.c` + `c_gate_flood.c`) is a peer
 that asks a gate for answers faster than it reads them, over a REAL socket

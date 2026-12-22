@@ -13,7 +13,7 @@ The corrections of the review of 7.34.57.
   that connection). Now `C_IEVENT_SRV` keeps the `Origin` of each connection,
   and `C_AUTHZ` refuses the login by address of a page that is not in
   `allowed_origins`. With no list, only a page of the same machine can log in
-  so. A token and a password log in as before. Nothing changes for
+  so. A list gives both permissions, the cookie and the login by address. A token and a password log in as before. Nothing changes for
   a yuno, `ycommand` or another program that is not a browser. The machines at
   risk are the ones where a person browses the web and an agent runs.
 - **The private key of a certificate is not in the audit of the agent.** Up to
@@ -71,6 +71,13 @@ The corrections of the review of 7.34.57.
   a closed connection. The next connection did not send them, and with the
   window of acks full the queue stopped until the connection ended again. No
   message was lost.
+- **`C_PROT_MQTT2` does not acknowledge a message that its upper level did not
+  take.** When the upper level returns a negative, the server sends no PUBACK
+  or PUBREC, logs one WARNING and closes the connection (MQTT 5: DISCONNECT
+  `0x83`), so the client sends the message again. Up to 7.34.57 it was
+  acknowledged. With a gate whose queue refused everything, 28 of 100 QoS 1
+  messages written in one go were lost. The broker does not return a negative,
+  and nothing changes for it.
 - **`C_QIOGATE` goes on with its queue after an event that was not posted.**
 - *"Tree too deep, cut"* of a `jtree` is a WARNING, not an ERROR.
 - **`node-certs` compares a name of `certs.list` whole.** Up to 7.34.57
@@ -94,7 +101,10 @@ The corrections of the review of 7.34.57.
   removes the uploads that were left with no end.
 - **`delete-cert` refuses a certificate that nginx reads from
   `/etc/letsencrypt/live`**, and also when it cannot read all the files of
-  nginx. `force=1` deletes it.
+  nginx, or when `node-certs` fails and it cannot know if the certificate is of
+  certbot. `force=1` deletes it. On a node where `yuneta` cannot use `sudo`,
+  the delete of a certificate always needs `force=1` now. The answer says
+  first if somebody uses it.
 - **`list-certbot-certs` says what it does not know.** It fails with the cause,
   and a certificate that it cannot read has null days and an `error`. It
   answered 0 certificates, or 0 days.

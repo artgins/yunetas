@@ -123,8 +123,11 @@ static int register_yuno_and_more(void)
      *------------------------------*/
     set_expected_results(
         APP_NAME,
-        json_pack("[{s:s}]",   // nothing waits for timeout_close
-            "msg", "Mqtt malformed packet, payload required"    // 4. the packet of type 0
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",   // nothing of 3.1.1 waits for timeout_close
+            "msg", "Mqtt malformed packet, payload required",   // 4. the packet of type 0
+            "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",     // 6
+            "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",     // 7
+            "msg", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting"      // 8
         ),
         NULL,           // no JSON comparison
         NULL,           // no ignore_keys

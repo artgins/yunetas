@@ -513,7 +513,7 @@ reads the return of the publication:
 | Event | kw | The upper level |
 |---|---|---|
 | `EV_ON_OPEN` | the client: `id`, `protocol_version`, `clean_start`, `peername`, the will (its payload as `gbuffer`) | returns `0`: CONNACK accepted, session present 0. Returns `-2`: CONNACK not authorized, and the connection closes. |
-| `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_MESSAGE` | `topic`, `qos`, `retain`, `gbuffer` (the payload, peer bytes) | takes the message. Returns `1` when it took it (MQTT 5: PUBACK Success). `0` is "no matching subscribers" (`0x10`). |
+| `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_MESSAGE` | `topic`, `qos`, `retain`, `gbuffer` (the payload, peer bytes) | takes the message. Returns `1` when it took it (MQTT 5: PUBACK Success). `0` is "no matching subscribers" (`0x10`). A negative says that it did not take it: no PUBACK or PUBREC goes out, and the connection closes ([below](#mqtt-not-taken)). |
 | `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_SUBSCRIBE` | `subs` (`sub`, `qos`, …), `gbuffer`, `max_subscriptions_per_client` (the broker applies it to the session) | appends ONE reason code per filter of `subs` to the `gbuffer`, in order: the QoS granted, or `>= 0x80` to refuse it. The filters the protocol refused are not in `subs`, and a filter repeated in the packet is in it once. |
 | `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_UNSUBSCRIBE` | `subs`, `gbuffer` | appends ONE reason code per filter of `subs`, in order: `0x00` Success, `0x11` No subscription existed, or `>= 0x80` to refuse it. Every distinct filter of the packet is in `subs`, once: the protocol refuses none. MQTT 3.1.1 has no codes in its UNSUBACK, but the upper level writes them all the same. |
 | `EV_ON_CLOSE` | `client_id`, `peername` | the connection ended. |
@@ -709,6 +709,36 @@ close, so it was going to send the three readings again (the gate had taken them
 close, without the `0x80`. A protocol error of an MQTT 5 client lost its
 answers the same way (`PUBACK 1`, then the close), and an MQTT 5 peer that
 did not read was dropped at once.
+
+(mqtt-not-taken)=
+**A message that the upper level did not take is not acknowledged.** With
+QoS 1 and QoS 2 the client deletes its copy when the PUBACK or the PUBREC
+arrives. So an upper level that did not keep the message (its queue refused
+it, because the disk is full) returns a negative. The server sends no
+acknowledgement and closes the connection, and a client that keeps its
+session sends the message again when it connects. An MQTT 5 client first gets
+a DISCONNECT with the reason `0x83` (implementation specific error). The log
+has one WARNING for each connection:
+
+```text
+Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting
+    client_id=plug1 qos=1 mid=7 peername=...
+```
+
+A decoder over a queue passes the answer of its own upper level:
+
+```c
+int ret = gobj_publish_event(gobj, EV_ON_MESSAGE, kw_frame);
+return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
+```
+
+Do not return a negative for a message that is not good. The client sends
+the same message again at each connection. Take it, log it, and return `0`.
+With QoS 0 there is no acknowledgement, and a negative changes nothing.
+Up to 7.34.57 a negative was acknowledged as a `0`. A decoder that cut the
+connection with `EV_DROP` stopped what came later, but not the messages read
+in the same bytes: of 100 readings written in one go, 28 were acknowledged and
+lost.
 
 **The answers a peer does not read are bounded: backpressure.** Each packet
 a peer sends can queue an answer in the `C_TCP`: a PINGRESP of 2 bytes holds

@@ -7520,6 +7520,34 @@ PRIVATE int handle__unsuback(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  Server: the upper level answered a negative to a PUBLISH, it could not
+ *  take the message (a gate whose queue refused it: the disk full). It is
+ *  not acknowledged, so the client keeps it and sends it again, and the
+ *  connection ends [MQTT-3.3.5-2]: MQTT 3.1.1 has no other way to say it.
+ *  Up to 7.34.57 it was acknowledged (QoS 1 of MQTT 3.1.1, QoS 2 with no
+ *  queues) and lost.
+ ***************************************************************************/
+PRIVATE void refuse_message_not_taken(hgobj gobj, uint8_t qos, uint16_t mid)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(gobj_in_this_state(gobj, ST_DISCONNECTED)) {
+        return; // the upper level closed it already
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_MQTT,
+        "msg",          "%s", "Mqtt: PUBLISH not taken by the upper level: not acknowledged, disconnecting",
+        "client_id",    "%s", SAFE_PRINT(priv->client_id),
+        "qos",          "%d", (int)qos,
+        "mid",          "%d", (int)mid,
+        "peername",     "%s", peer_of(gobj),
+        NULL
+    );
+    ws_close(gobj, MQTT_RC_IMPLEMENTATION_SPECIFIC);
+}
+
+/***************************************************************************
  *  Server without queues (a gate): a QoS 2 message is delivered at its
  *  PUBLISH, and only its packet id waits for the PUBREL (MQTT 3.1.1
  *  4.3.3, the second method). A PUBLISH with that id before the PUBREL is
@@ -7574,6 +7602,10 @@ PRIVATE int deliver_qos2_without_queue(
         EV_ON_IEV_MESSAGE,
         kw_iev
     );
+    if(rc < 0) {
+        refuse_message_not_taken(gobj, 2, mid);
+        return 0; // ws_close already sent DISCONNECT, don't trigger another
+    }
 
     send__pubrec(gobj, mid, 0, NULL);
     return rc;
@@ -8086,9 +8118,11 @@ PRIVATE int handle__publish_s(
                 /*
                  *  Response acknowledge
                  */
-                if(rc > 0 || priv->protocol_version != mqtt_p_mqtt5) {
+                if(rc < 0) {
+                    // Not acknowledged: refuse_message_not_taken(), below
+                } else if(rc > 0 || priv->protocol_version != mqtt_p_mqtt5) {
                     send__puback(gobj, mid, 0, NULL);
-                } else if(rc == 0) {
+                } else {
                     send__puback(gobj, mid, MQTT_RC_NO_MATCHING_SUBSCRIBERS, NULL);
                 }
             }
@@ -8117,6 +8151,11 @@ PRIVATE int handle__publish_s(
     }
 
     kw_decref(kw_mqtt_msg);
+
+    if(rc < 0) {
+        refuse_message_not_taken(gobj, qos, mid);
+        return 0; // ws_close already sent DISCONNECT, don't trigger another
+    }
 
     /*
      *  Pull from input queued list
