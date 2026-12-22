@@ -58,6 +58,11 @@ The corrections of the review of 7.34.57.
   master was writing, the open failed with *"Directory not empty"*, and a
   replica of a treedb stayed as it was until its next start. Two readers that
   open the same id at the same time do not remove the directory of each other.
+- **`C_QIOGATE` sends its queue again after a connection that ends inside a
+  send.** It took the message as sent, and the ones after it too, which went to
+  a closed connection. The next connection did not send them, and with the
+  window of acks full the queue stopped until the connection ended again. No
+  message was lost.
 - **`C_QIOGATE` goes on with its queue after an event that was not posted.**
 - *"Tree too deep, cut"* of a `jtree` is a WARNING, not an ERROR.
 - **`node-certs` compares a name of `certs.list` whole.** Up to 7.34.57

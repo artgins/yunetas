@@ -37,6 +37,9 @@ makes the acks. No port is used. For each gate:
   bottom side opens.
 - `max_pending_acks` 1: of two messages the first is sent, and the second
   when the ack of the first comes.
+- The bottom side closes inside a send, from the queue and after an append:
+  no more messages are sent, none waits for its ack, and they all go when it
+  opens again. Red up to 7.34.57: the gate sent nothing at the next open.
 
 No warning nor error is expected, and the memory is checked at the end.
 

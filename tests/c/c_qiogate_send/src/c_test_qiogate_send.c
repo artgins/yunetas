@@ -43,6 +43,12 @@
  *            read from the disk. With `max_cached_msgs` 0 it is read from
  *            the disk, the same bytes, and so with `max_cached_bytes` 1
  *            (no message fits); `msgs_cached_bytes` counts what is kept.
+ *          - The bottom side closes INSIDE a send, as a C_TCP whose write
+ *            cannot start does: the message is not taken as sent, and no
+ *            more are sent. When it opens again they all go. Up to 7.34.57
+ *            the rest of the window went to the closed bottom side, and
+ *            all were taken as sent: the gate sent nothing until the next
+ *            close.
  *          - BATCH_MESSAGES queued with the bottom side closed go, when it
  *            opens, SENDS_PER_TURN (1000, c_qiogate.c) in that call and the
  *            rest on the next turns of the loop, in order, none read from
@@ -92,6 +98,7 @@ PRIVATE void check_frame(
 );
 PRIVATE void send_ack(hgobj gobj, hgobj q, const char *frame);
 PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata);
+PRIVATE void test_close_inside_a_send(hgobj gobj, hgobj q);
 PRIVATE void start_batch(hgobj gobj, hgobj q);
 PRIVATE void check_batch(hgobj gobj, hgobj q);
 PRIVATE json_int_t frame_rowid(const char *frame);
@@ -130,6 +137,7 @@ typedef struct _PRIVATE_DATA {
     json_t *frames;     // the frames the gates sent, as text, in order
     int phase;          // 0: the gates, 1: the batch sent in turns, 2 and 3: batch frames
     json_int_t batch_disk_reads;    // msgs_read_from_disk before the batch
+    BOOL close_at_next_frame;       // the bottom side closes inside the next send
 } PRIVATE_DATA;
 
 
@@ -623,6 +631,8 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
     }
     gobj_write_integer_attr(q, "max_cached_bytes", 67108864);
 
+    test_close_inside_a_send(gobj, q);
+
     check(gobj, "the queue is empty at the end", gate,
         gobj_read_integer_attr(q, "msgs_in_queue") == 0 &&
         gobj_read_integer_attr(q, "pending_acks") == 0
@@ -630,6 +640,52 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
 
     gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
     gobj_stop_tree(q);
+}
+
+/***************************************************************************
+ *  The bottom side closes inside a send: from the queue, and after an append
+ ***************************************************************************/
+PRIVATE void test_close_inside_a_send(hgobj gobj, hgobj q)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *gate = gobj_name(q);
+
+    gobj_write_integer_attr(q, "max_pending_acks", 3);
+    gobj_send_event(q, EV_ON_CLOSE, 0, gobj);
+    for(int i = 0; i < 3; i++) {
+        gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "n", i), gobj);
+    }
+
+    json_array_clear(priv->frames);
+    priv->close_at_next_frame = TRUE;
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "closed inside a send: no more are sent", gate, json_array_size(priv->frames) == 1);
+    check(gobj, "closed inside a send: nothing waits for its ack", gate,
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+
+    json_array_clear(priv->frames);
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "closed inside a send: all are sent when it opens again", gate,
+        json_array_size(priv->frames) == 3
+    );
+    size_t idx; json_t *jn_frame;
+    json_array_foreach(priv->frames, idx, jn_frame) {
+        send_ack(gobj, q, json_string_value(jn_frame));
+    }
+
+    json_array_clear(priv->frames);
+    priv->close_at_next_frame = TRUE;
+    gobj_send_event(q, EV_SEND_MESSAGE, json_pack("{s:i}", "n", 3), gobj);
+    check(gobj, "closed inside the send of an append: nothing waits for its ack", gate,
+        json_array_size(priv->frames) == 1 &&
+        gobj_read_integer_attr(q, "pending_acks") == 0
+    );
+    gobj_send_event(q, EV_ON_OPEN, 0, gobj);
+    check(gobj, "closed inside the send of an append: sent when it opens again", gate,
+        json_array_size(priv->frames) == 2
+    );
+    send_ack(gobj, q, json_string_value(json_array_get(priv->frames, 0)));
 }
 
 /***************************************************************************
@@ -893,6 +949,10 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             priv->frames,
             json_stringn(gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf))
         );
+    }
+    if(priv->close_at_next_frame) {
+        priv->close_at_next_frame = FALSE;
+        gobj_send_event(src, EV_ON_CLOSE, 0, gobj);
     }
 
     KW_DECREF(kw)

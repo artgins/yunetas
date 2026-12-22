@@ -1481,9 +1481,9 @@ PRIVATE int send_queued_messages(
             if(gobj_trace_level(gobj) & TRACE_QUEUE_PROT) {
                 gobj_trace_msg(gobj, "     (1) ->  - rowid %"PRIu64", t %"PRIu64"", rowid, t);
             }
-            send_message_to_bottom_side(gobj, msg, json_incref(jn_queued));
             priv->pending_acks++;
-            trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);
+            trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);  // before: a close inside the send takes it off
+            send_message_to_bottom_side(gobj, msg, json_incref(jn_queued));
             return 1; // Sent one message
 
         } else {
@@ -1532,11 +1532,14 @@ PRIVATE int send_queued_messages(
                 if(gobj_trace_level(gobj) & TRACE_QUEUE_PROT) {
                     gobj_trace_msg(gobj, "     (-) ->  - rowid %"PRIu64", t %"PRIu64"", rowid, t);
                 }
+                priv->pending_acks++;
+                trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);  // before: a close inside the send takes it off
                 send_message_to_bottom_side(gobj, msg, NULL);
                 sent++;
-                priv->pending_acks++;
-                trq_set_soft_mark(msg, TRQ_MSG_PENDING, TRUE);
-                if(sent >= SENDS_PER_TURN && trq_next_msg(msg)) {
+                if(!priv->bottom_side_opened) {
+                    return sent;    // closed inside the send: its open sends them all again
+                }
+                if(sent >= SENDS_PER_TURN && n) {
                     post_send_from_queue(gobj);    // the rest, on the next turn of the loop
                     return sent;
                 }
