@@ -56,7 +56,8 @@ The report a run publishes (`EV_REPORT_READY`) is the report of the day.
      of the reader (three ERRORs), the lines after it in its chunk were lost,
      and the error line was dropped with no word.
 
-   The error log holds six errors that must
+   The error log holds the notice of a reload and the warning of the `user`
+   directive (no errors), and six errors that must
    each have their signature in the day (`top_n` rows, each with its sample), and the mail of the
    day must build (`preview-report`). nginx writes the error log with no
    escaping, so two of the errors carry text as a visitor asked for it:

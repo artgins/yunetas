@@ -55,8 +55,10 @@
  *                 overflowed the reader's buffer (ERRORs) and the lines
  *                 after it in its chunk were lost, and the error line was
  *                 dropped with no word.
- *             The error log holds the [notice] of a reload and six
- *             errors: a reload is no fault, so the day has ERRORS errors.
+ *             The error log holds the [notice] of a reload, the [warn] of
+ *             the `user` directive that a nginx not run by root ignores,
+ *             and six errors: the first two are no fault, so the day has
+ *             ERRORS errors.
  *             Up to 7.32.13 the notice was one more. Five of the errors
  *             are written by nginx without escaping, as a visitor asks for
  *             them (one is the line that is not UTF-8, above):
@@ -461,6 +463,8 @@ PRIVATE int write_error_log(hgobj gobj)
 
     gbuffer_printf(gbuf, "%s",
         "2026/09/01 10:00:00 [notice] 1234#1234: signal process started\n"
+        "2026/09/01 10:00:00 [warn] 1234#1234: the \"user\" directive makes sense only if the "
+        "master process runs with super-user privileges, ignored in /yuneta/bin/nginx/conf/nginx.conf:24\n"
         "2026/09/01 10:00:01 [error] 1234#1234: *5 open() \"/srv/www/missing.png\" failed "
         "(2: No such file or directory), client: 203.0.113.2, server: example.com, "
         "request: \"GET /missing.png HTTP/1.1\", host: \"example.com\"\n"

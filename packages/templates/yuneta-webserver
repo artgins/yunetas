@@ -94,7 +94,9 @@ give_logs_to_owner() {
 }
 
 #
-#   decide: MODE=yuneta, or MODE=root with REASON
+#   decide: MODE=yuneta, or MODE=root with REASON.
+#   Every test runs with `-e stderr`: without it nginx writes the errors of
+#   the test in logs/error.log, as if the web server had failed.
 #
 decide() {
     MODE="root"
@@ -108,7 +110,7 @@ decide() {
         return 0
     fi
     give_logs_to_owner
-    if out="$(as_owner_binding "$BIN" -t -q 2>&1)"; then
+    if out="$(as_owner_binding "$BIN" -e stderr -t -q 2>&1)"; then
         MODE="$OWNER"
         return 0
     fi
@@ -164,7 +166,7 @@ case "${1:-}" in
         esac
         exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
             --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
-            --reset-env -- "$BIN" -t -q -p "${NGINX_DIR}/" -c "$CONF"
+            --reset-env -- "$BIN" -e stderr -t -q -p "${NGINX_DIR}/" -c "$CONF"
         ;;
     *)
         echo "Usage: $0 {run|test|test-conf <path>}" >&2

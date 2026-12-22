@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.34.54 (2026-12-22)
+
+A lite release. Only `webstats` and `yuneta-webserver`, a program of root of
+the package, change. The tests of webstats ran on the development machine
+(`ctest -R webstats`, 3 of 3), not the full suite. No measured figure runs
+this code, so there is no study.
+
 ### Added
 
 - **`send-today`, a command of `webstats`.** It builds the report of today,
@@ -27,6 +34,23 @@
 - **The report counts the requests of our yunos** in `own_yunos` (record
   version 5), and the mail shows them below the top clients. Anybody can write
   that user agent, so a number that is too high is worth a look.
+- **`webstats` does not count the `user` warning of nginx as an error.**
+  Since 7.34.48 nginx runs as the user of the agents, and it says at each
+  start and reload that it ignores the `user` directive of `nginx.conf`. The
+  reports of 2026-12-21 showed it as a new error on the nodes, up to 23 times.
+  The directive stays, for a nginx that runs as root. Every other `[warn]`
+  still counts.
+
+### Fixed
+
+- **A test of nginx no longer writes in `error.log`.** `yuneta-webserver` runs
+  `nginx -t` with `-e stderr`. Before, an error of a test looked like a
+  failure of the web server, for example *"cannot load certificate"* before a
+  start as root. The reason of a failed test is still in the journal, or in
+  the answer of the agent (`test-webserver`).
+- **How a node gets it:** a package node, with the package of 7.34.54. A node
+  that builds from source, with `packages/install-yuneta-root-programs.sh`,
+  as root.
 
 ## v7.34.53 (2026-12-21)
 

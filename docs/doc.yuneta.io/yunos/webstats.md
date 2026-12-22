@@ -94,7 +94,8 @@ Also: totals and status classes, per hour, per vhost, the top paths / 404s /
 clients / agents / referrers, every 5xx whole, probes (counted, never banned —
 that is `fail2ban`'s job), a latency histogram, and the error log grouped by
 signature. Only a line at `[warn]` or above is an error: the `[notice]` that
-each `nginx -s reload` writes is not.
+each `nginx -s reload` writes is not. Nor is the `[warn]` that nginx writes when it
+does not run as root and ignores the `user` directive.
 
 A signature (at most 511 bytes) and its sample (the first 512 bytes of the
 line) are cut between two characters, never inside one. nginx does not escape

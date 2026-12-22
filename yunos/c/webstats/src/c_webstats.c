@@ -137,6 +137,15 @@ PRIVATE const char *quiet_error_levels[] = {
     "[debug]", "[info]", "[notice]", 0
 };
 
+/*
+ *  A [warn] that is no error. yuneta-webserver runs nginx as the user of the
+ *  agents, and nginx then says, at each start and reload, that it ignores
+ *  the `user` of nginx.conf. The directive stays there for a nginx that runs
+ *  as root.
+ */
+PRIVATE const char *expected_warning =
+    "the \"user\" directive makes sense only if the master process runs with super-user privileges";
+
 /***************************************************************************
  *              Structures
  ***************************************************************************/
@@ -1356,6 +1365,7 @@ PRIVATE BOOL error_line_is_of_day(const char *line, const char *date)
  *  A line of the error log at [warn] or above: an error of the report.
  *  The level follows the stamp: "YYYY/MM/DD HH:MM:SS [level] ". A line
  *  with no level there counts, so that it is shown and not hidden.
+ *  The expected_warning does not count.
  ***************************************************************************/
 PRIVATE BOOL error_line_is_warn_or_above(const char *line)
 {
@@ -1367,6 +1377,9 @@ PRIVATE BOOL error_line_is_warn_or_above(const char *line)
         if(strncmp(line + 20, level, strlen(level))==0) {
             return FALSE;
         }
+    }
+    if(strncmp(line + 20, "[warn] ", 7)==0 && strstr(line, expected_warning)) {
+        return FALSE;
     }
     return TRUE;
 }
