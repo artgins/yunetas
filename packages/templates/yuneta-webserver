@@ -22,14 +22,26 @@
 #        CAP_NET_BIND_SERVICE (ambient): the test binds the ports too. When
 #        it passes, nothing in the configuration needs root: nginx runs as
 #        yuneta, with only that capability, for the ports 80 and 443. The
-#        `user` directive is then ignored (nginx warns).
+#        `user` directive is then ignored (nginx warns). Before that, the
+#        directories of temporary files of nginx (client_body_temp,
+#        proxy_temp, fastcgi_temp, uwsgi_temp, scgi_temp) are given to
+#        yuneta, with what they hold, under the rules of step 1. They are
+#        0700, of the user of the workers of a master that ran as root, and
+#        a nginx that is not root does not change them: a request body or an
+#        answer that needs a temporary file then failed (500, "Permission
+#        denied"), while `nginx -t` passed. Up to 7.34.57. Only the ones of
+#        the default paths: a client_body_temp_path elsewhere is the
+#        operator's.
 #     3. When the test fails, nginx runs as root, as before, and the first
 #        error line goes to the journal. The usual reason is a vhost that
 #        reads its certificate from /etc/letsencrypt/live/ (root's, 0700):
 #        a vhost reads it from the store instead, /yuneta/store/certs/<name>.crt
 #        and /yuneta/store/certs/private/<name>.key (copy-certs.sh keeps
 #        them current). So a node moves to yuneta at the restart that
-#        follows its last vhost moved to the store.
+#        follows its last vhost moved to the store. nginx gives the top of
+#        its temporary directories to its workers, not the levels under it
+#        (proxy_temp/1/00), so the empty ones go first: nginx makes them
+#        again.
 #
 #   The agent (webserver-status) says which user the master runs as, and
 #   refuses to write the configuration while it is root.
@@ -47,21 +59,31 @@
 #                                   (write-webserver-conf): yuneta can read
 #                                   nothing more than without it.
 #
+#   For tests only: run by a user that is not root, with
+#   YUNETA_WEBSERVER_TEST_ROOT set, every path is under that directory. As
+#   root the variable is ignored.
+#
 #           Copyright (c) 2026, ArtGins.
 #           All Rights Reserved.
 #
 set -eu
 
-NGINX_DIR="/yuneta/bin/nginx"
+ROOT=""
+if [ "$(id -u)" != "0" ]; then
+    ROOT="${YUNETA_WEBSERVER_TEST_ROOT:-}"
+fi
+
+NGINX_DIR="${ROOT}/yuneta/bin/nginx"
 BIN="${NGINX_DIR}/sbin/nginx"
 TAG="yuneta-webserver"
+TEMP_DIRS="client_body_temp proxy_temp fastcgi_temp uwsgi_temp scgi_temp"
 
 #
 #   The user of the agents: the owner of /yuneta/agent (yuneta on a node,
 #   the developer on a development machine), never root. The agent then
 #   reloads the web server, and writes its configuration, as that user.
 #
-OWNER="$(stat -c %U /yuneta/agent 2>/dev/null || true)"
+OWNER="$(stat -c %U "${ROOT}/yuneta/agent" 2>/dev/null || true)"
 if [ -z "$OWNER" ] || [ "$OWNER" = "root" ] || [ "$OWNER" = "UNKNOWN" ]; then
     OWNER="yuneta"
 fi
@@ -89,8 +111,44 @@ as_owner_binding() {
 give_logs_to_owner() {
     if [ -d "${NGINX_DIR}/logs" ] && [ ! -L "${NGINX_DIR}/logs" ]; then
         find "${NGINX_DIR}/logs" -xdev -mindepth 1 -maxdepth 1 -type f -links 1 ! -user "$OWNER" \
-            -exec chown -h "${OWNER}:${OWNER}" {} + 2>/dev/null || true
+            -execdir chown -h "${OWNER}:${OWNER}" {} + 2>/dev/null || true
     fi
+}
+
+#
+#   give_temp_to_owner: the temporary directories of nginx and what they
+#   hold. Only when nginx is about to run as the owner: the workers of a
+#   nginx that runs now with another user must keep theirs.
+#   -execdir: yuneta can exchange a directory of the path for a link
+#   between the look of find and the chown, and chown must not follow it.
+#
+give_temp_to_owner() {
+    for name in $TEMP_DIRS; do
+        dir="${NGINX_DIR}/${name}"
+        if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            continue
+        fi
+        if ! find "$dir" -xdev \( -type d -o -type f -links 1 \) ! -user "$OWNER" \
+                -execdir chown -h "${OWNER}:${OWNER}" {} +; then
+            say "cannot give ${dir} to ${OWNER}: a request that needs a temporary file there fails"
+        fi
+    done
+}
+
+#
+#   drop_empty_temp_levels: the empty directories under the temporary ones,
+#   of a nginx that ran as another user. nginx makes them again.
+#
+drop_empty_temp_levels() {
+    for name in $TEMP_DIRS; do
+        dir="${NGINX_DIR}/${name}"
+        if [ ! -d "$dir" ] || [ -L "$dir" ]; then
+            continue
+        fi
+        if ! find "$dir" -xdev -mindepth 1 -type d -empty -delete; then
+            say "cannot remove the empty directories of ${dir}: a request that needs a temporary file there can fail"
+        fi
+    done
 }
 
 #
@@ -132,11 +190,13 @@ case "${1:-}" in
     run)
         decide
         if [ "$MODE" = "$OWNER" ]; then
+            give_temp_to_owner
             say "nginx runs as ${OWNER}"
             exec setpriv --reuid="$OWNER" --regid="$OWNER" --init-groups \
                 --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
                 --reset-env -- "$BIN" -g 'daemon off;'
         fi
+        drop_empty_temp_levels
         say "nginx runs as root: ${REASON}"
         exec "$BIN" -g 'daemon off;'
         ;;

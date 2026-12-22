@@ -218,6 +218,27 @@ packages/tests/test-copy-certs.sh
 these cases:
 
 - There is no pair.
+`templates/node-certs` is the root half of the certificate commands of the
+agent. `tests/test-node-certs.sh` tests it in the same way, with a stub of
+certbot: what an issue adds to `certs.list`, and what a delete takes out:
+
+```bash
+packages/tests/test-node-certs.sh
+```
+
+## The web server
+
+`templates/yuneta-webserver` decides the user of nginx at each start.
+`tests/test-yuneta-webserver.sh` tests it in a fake root, with stubs of
+nginx, `setpriv`, `stat` and `chown`: which files it gives to the user of the
+agents, and which it does not touch. If this machine has a nginx in
+`/yuneta/bin/nginx`, one check runs a second copy of that nginx in the fake
+root, on two free ports of the loopback address:
+
+```bash
+packages/tests/test-yuneta-webserver.sh
+```
+
 - The pair is the pair published with Yuneta up to 7.30.5.
 - The script made the pair for another node uuid, for example on a cloned
   disk. `yuneta_agent.uuid` holds the uuid that each pair was made for. The

@@ -309,9 +309,26 @@ a program of root. The program decides the user of nginx at each start:
    `CAP_NET_BIND_SERVICE`, because the test binds the ports too. When the
    test passes, nothing in the configuration needs root. Then nginx runs as
    that user, with only that ambient capability, for the ports 80 and 443.
-   nginx ignores its `user` directive and warns about it.
+   nginx ignores its `user` directive and warns about it. Before nginx
+   starts, the program gives to that user the directories of temporary files
+   in `/yuneta/bin/nginx/`, with their content: `client_body_temp`,
+   `proxy_temp`, `fastcgi_temp`, `uwsgi_temp` and `scgi_temp`. The rules
+   about links of step 2 apply.
 4. When the test fails, nginx runs as root, and the journal of the unit has
-   the first error line.
+   the first error line. The program removes the empty directories inside
+   the directories of temporary files, because the workers of a nginx of
+   root cannot enter them. nginx makes them again.
+
+Up to 7.34.57 the program did not change the directories of temporary files.
+On a node that moved from root to `yuneta`, they stayed with the user of the
+old workers, mode `0700`. A request with a large body, or a large answer of a
+proxied server, then failed with the error 500, although `nginx -t` passed.
+To see their owner, and to correct it on such a node without an upgrade:
+
+```bash
+ls -ld /yuneta/bin/nginx/*_temp
+sudo chown -R yuneta:yuneta /yuneta/bin/nginx/*_temp   # only when nginx runs as yuneta
+```
 
 `yuneta-webserver test-conf <path of a nginx.conf>` runs `nginx -t` of that
 configuration in the same way, and gives the output and the exit code of
