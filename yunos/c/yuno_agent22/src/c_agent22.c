@@ -550,6 +550,16 @@ PRIVATE void mt_create(hgobj gobj)
         if(file) {
             fprintf(file, "%d\n", getpid());
             fclose(file);
+        } else {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot write the pid file",
+                "path",         "%s", pidfile,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
         }
 
         if (!atexit_registered) {

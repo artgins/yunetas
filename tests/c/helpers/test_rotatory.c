@@ -2009,7 +2009,8 @@ PRIVATE void test_long_path(void)
  *  file that is already there loses the bits that rpermission does not
  *  give (never gains one). Up to 7.33.0 a file kept the mode it was made
  *  with: a yuno log made 0664 stayed readable by every user, also when
- *  its name recurs (it is emptied, not made again).
+ *  its name recurs (it is emptied, not made again). A truncate makes the
+ *  file again if somebody removed it: up to 7.34.57, with 0666.
  ***************************************************************************/
 PRIVATE int mode_of(const char *path)
 {
@@ -2065,6 +2066,9 @@ PRIVATE void test_file_mode(void)
         rotatory_write(hr, LOG_INFO, "record", 6);
         rotatory_flush(hr);
         check(mode_of(path) == cases[i].expected, "and the same after a record");
+        unlink(path);
+        rotatory_truncate(hr);      // it makes the file again
+        check(mode_of(path) == cases[i].rpermission, "a file removed, then truncated: rpermission");
         rotatory_close(hr);
     }
 

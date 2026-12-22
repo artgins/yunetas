@@ -588,7 +588,7 @@ PRIVATE void _rotatory_truncate(rotatory_log_t *hr)
     if(hr->flog) {
         rotatory_flush(hr);
         fclose(hr->flog);
-        hr->flog = fopen(hr->path, "w");
+        hr->flog = open_file_to_write(hr->path, hr->rpermission);   // it can be gone
         if(!hr->flog) {
             // the next record opens it again (appended to), see _rotatory_prepare()
             open_failure(hr, "_rotatory_truncate", "open", hr->path, "file");

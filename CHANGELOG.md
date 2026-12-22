@@ -43,7 +43,8 @@ The corrections of the review of 7.34.57.
   records of `C_RESOURCE2` and the file of `export-db`, which can hold
   credentials. `yshutdown` kills the pid that a pid file says. The pid files
   are `0644` now, and the others have the mode of the environment. The new
-  function `open_file_to_write()` does it.
+  function `open_file_to_write()` does it. A log that somebody removed, and that
+  the yuno truncates later, has the mode of its handler too.
 - **No file of the `.deb` or of the `.rpm` has write for the group or for
   others.** The packages took the modes of the machine that builds. The
   packages of 7.34.57 in GitHub are correct. A package that the agent built on a
