@@ -3,9 +3,9 @@
 ## v7.34.56 (2026-12-22)
 
 The control center and its links. The correction is in `C_IEVENT_SRV`, the
-gate of each yuno, but only the control center uses this route. So the node
-that needs this release is the one that runs the control center. The full
-suite ran on the development machine. One measured figure runs this code, the
+gate of each yuno, and the control center is the yuno that uses this route.
+So the node that needs this release is the one that runs the control center.
+The full suite ran on the development machine. One measured figure runs this code, the
 round trips of inter-yuno events (`perf_ievent`). It did not change: +0.5%
 with an error of 0.5%, in 8 rounds of each version, alternated, against
 7.34.55.

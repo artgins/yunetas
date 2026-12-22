@@ -477,8 +477,13 @@ service by name. The gate remembers the services that asked in this session,
 and lets through what the peer sends back to them. For example, a control
 center relays a `command-agent` that came by the link to its own agent. It
 asks from the service `agent_client`, and the node answers to `agent_client`,
-where its user has no role. A command, a stats request or a subscription of
-the peer to that service is still refused. An answer to a service that asked
+where its user has no role. Any event passes, not only an answer, because a
+console is a stream of events. The name of the service gives the peer nothing
+more: the gate publishes each event to its own subscriber, never to the
+service that the peer names. A subscriber that routes by that name must make
+sure that this service asked this peer, as the control center does. A command,
+a stats request or a subscription of the peer to that service is still
+refused. An answer to a service that asked
 nothing is dropped with one WARNING, and the channel stays open.
 
 After the handshake the channel is fully bidirectional — events flow

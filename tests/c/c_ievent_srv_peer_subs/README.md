@@ -99,7 +99,9 @@ test writes by hand, as a hostile peer does, and `bob`, a plain client.
    more (the kind of 8, capped), and her channel stays. `tester` sends a
    command and a stats request to `bob` through the gate of his channel: both
    answers reach it, although `bob` has no role in `tester`, and his channel
-   stays. Then `bob` sends a command to `tester`: a negative answer and one
+   stays. An event of his that is no answer reaches it too, because the
+   answer to an `open-console` is a stream of events. Then `bob` sends a
+   command to `tester`: a negative answer and one
    warning, because a peer that was asked gets no right to ask. Up to 7.34.55 each of these answers closed the channel. A control
    center relays by its link to its own agent, and a `command-agent` sent that
    way disconnected the node.

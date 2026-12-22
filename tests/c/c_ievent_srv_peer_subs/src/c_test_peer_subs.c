@@ -108,7 +108,9 @@
  *                 7, capped), and her channel stays. `tester` sends a
  *                 command and a stats request to `bob` by the gate of his
  *                 channel: both answers reach it, although bob has no role
- *                 in `tester`, and his channel stays. A command of bob to
+ *                 in `tester`, and his channel stays. So does an event of
+ *                 his that is no answer (a console is a stream of them). A
+ *                 command of bob to
  *                 `tester` is still refused (his own warning): to be asked
  *                 gives him no right to ask. Up to 7.34.55 each of
  *                 these answers closed the channel: a command through the
@@ -1013,6 +1015,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     );
                     check(gobj, "a stats request sent to bob is answered later", jn_resp == NULL);
                     JSON_DECREF(jn_resp)
+                    send_raw_iev2(gobj, priv->cli_bob, "__message__", EV_TEST_PEER_MSG,
+                        json_pack("{s:s}", "what", "stream"), "tester", ""
+                    );
                 }
             }
             set_timeout(priv->timer, 300);
@@ -1031,6 +1036,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         case 4:
             check(gobj, "a command to the service that asked him is refused", negative_answers == 7);
             check(gobj, "bob's two answers reach the service that asked him", asked_answers == 2);
+            check(gobj, "an event that is no answer reaches it too (a console is a stream of them)",
+                strcmp(kw_get_str(gobj, stamped, "event`what", "", 0), "stream")==0
+            );
             check(gobj, "an answer to a service that asked nothing does not reach it", unasked_answers == 0);
             check(gobj, "an answer to a service that asked nothing does not close the channel", !alice_closed);
             check(gobj, "EV_TEST_OPEN to alice", priv->opens_to_alice == 1);
