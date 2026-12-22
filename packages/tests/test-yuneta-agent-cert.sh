@@ -1000,6 +1000,26 @@ done
 #
 if command -v cmake >/dev/null 2>&1; then
     CROOT="${WORK}/croot"
+    ROOT_PROGRAMS="yuneta-webserver node-certs install-package yuneta-node-label yuneta-label-print"
+    #   The unit of the web server, as `systemctl show` gives it: WEB_EXEC is
+    #   the program that it runs, and without it there is no unit
+    STUBS_CMAKE="${WORK}/stubs-cmake"
+    mkdir -p "$STUBS_CMAKE"
+    cat > "${STUBS_CMAKE}/systemctl" <<'EOF'
+#!/bin/sh
+if [ -n "${WEB_EXEC:-}" ]; then
+    case "$*" in
+        *FragmentPath*)
+            echo "/usr/lib/systemd/system/yuneta-webserver.service"
+            ;;
+        *ExecStart*)
+            echo "{ path=${WEB_EXEC} ; argv[]=${WEB_EXEC} run ; }"
+            ;;
+    esac
+fi
+exit 0
+EOF
+    chmod 0755 "${STUBS_CMAKE}/systemctl"
     cmake_warning() {
         {
             echo "set(_yuneta_templates \"${TEMPLATES}\")"
@@ -1008,11 +1028,14 @@ if command -v cmake >/dev/null 2>&1; then
                 | sed '1d;$d' \
                 | sed "s#\"/usr/libexec/#\"${CROOT}/usr/libexec/#g; s#\"/etc/#\"${CROOT}/etc/#g"
         } > "${WORK}/warning.cmake"
-        cmake -P "${WORK}/warning.cmake" 2>&1
+        PATH="${STUBS_CMAKE}:${PATH}" cmake -P "${WORK}/warning.cmake" 2>&1 | tr -s ' \n' ' '
     }
     cmake_root() {
         rm -rf "${CROOT:?}"
         mkdir -p "${CROOT}/usr/libexec/yuneta" "${CROOT}/etc/init.d"
+        for p in $ROOT_PROGRAMS; do
+            cp "${TEMPLATES}/$p" "${CROOT}/usr/libexec/yuneta/"
+        done
     }
     cmake_root
     check "build warning: a node that took neither script: quiet" \
@@ -1032,6 +1055,22 @@ if command -v cmake >/dev/null 2>&1; then
         "$(cmake_warning | grep -c '/etc/init.d/yuneta_agent is not this tree')" "1"
     cp "${SERVICE_DIR}/yuneta_agent" "${CROOT}/etc/init.d/yuneta_agent"
     check "build warning: the SysV script of this tree: quiet" \
+        "$( [ -z "$(cmake_warning)" ] && echo quiet)" "quiet"
+
+    #   The other programs of root (7.34.52)
+    for p in $ROOT_PROGRAMS; do
+        rm -f "${CROOT}/usr/libexec/yuneta/$p"
+        check "build warning: $p missing: said" "$(cmake_warning | grep -c "/$p is missing")" "1"
+        printf '#!/bin/sh\nexit 0\n' > "${CROOT}/usr/libexec/yuneta/$p"
+        check "build warning: another $p: said" "$(cmake_warning | grep -c "/$p is not this tree")" "1"
+        cp "${TEMPLATES}/$p" "${CROOT}/usr/libexec/yuneta/"
+    done
+    check "build warning: the unit runs the web server's program: quiet" \
+        "$( [ -z "$(WEB_EXEC="${CROOT}/usr/libexec/yuneta/yuneta-webserver" cmake_warning)" ] && echo quiet)" "quiet"
+    check "build warning: the unit runs the old wrapper: said" \
+        "$(WEB_EXEC=/yuneta/bin/yuneta-webserver cmake_warning | grep -c 'yuneta-webserver.service does not run')" "1"
+    rm -rf "${CROOT:?}/usr/libexec"
+    check "build warning: a machine with no /usr/libexec/yuneta: quiet" \
         "$( [ -z "$(cmake_warning)" ] && echo quiet)" "quiet"
 else
     echo "skip - no cmake: the build warning is not checked"
