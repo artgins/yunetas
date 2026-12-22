@@ -18,7 +18,8 @@
  *             21200); a realm id or a <role>^<name> at another place owns
  *             nothing; agent, certs, packages and backups are reserved;
  *          4. a process of the user with a file open under the path is
- *             found; a sibling with the same prefix is not the path.
+ *             found, also by a path through a link to the store; a sibling
+ *             with the same prefix is not the path.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -198,6 +199,25 @@ PRIVATE void test_open_by(void)
     }
     check(found, "a process with a file open under the path is found");
     JSON_DECREF(jn_open)
+
+    /*
+     *  The store is a link to another place
+     */
+    char link[PATH_MAX], linked[PATH_MAX];
+    snprintf(link, sizeof(link), "%s-link", store);
+    unlink(link);
+    check(symlink(store, link) == 0, "a link to the store");
+    build_path(linked, sizeof(linked), link, "db/owner/realm1/tracks", NULL);
+    jn_open = store_path_open_by("/proc", geteuid(), linked);
+    found = FALSE;
+    json_array_foreach(jn_open, idx, jn) {
+        if(json_integer_value(json_object_get(jn, "pid")) == getpid()) {
+            found = TRUE;
+        }
+    }
+    check(found, "the same process is found by a path through a link");
+    JSON_DECREF(jn_open)
+    unlink(link);
 
     jn_open = store_path_open_by("/proc", geteuid(), sibling);
     check(jn_open && json_array_size(jn_open) == 0, "a sibling with the same prefix is not the path");

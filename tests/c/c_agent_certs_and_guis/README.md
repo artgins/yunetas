@@ -11,7 +11,7 @@ things that they need fails. The sandbox also has these parts:
 | `/usr/bin/sudo` | `sudo`: runs the program with no root. |
 | `/usr/libexec/yuneta/node-certs` | `node-certs`: no certbot. The file `/yuneta/fake/mode` says if it answers (`ok`), fails (`fail`) or does not end (`hang`). |
 | `/yuneta/bin/nginx/conf` | The configuration files of nginx, which `client.py` writes. No nginx runs. |
-| `/yuneta/gui` | A tmpfs of 64 MB, the disk of the SPAs. |
+| `/yuneta/gui` | A tmpfs of 64 MB and 30000 inodes, the disk of the SPAs. |
 
 `agent.json` gives the programs 2 seconds
 (`"agent.timeout_shell_command": 2000`). `client.py` speaks to the agent's
@@ -35,7 +35,11 @@ things that they need fails. The sandbox also has these parts:
 6. `upload-gui`: a bundle goes in place, and an upload of another SPA left
    two hours ago is removed. A bundle that does not fit in the disk is
    refused with its first part, and one that does not fit when it is unpacked
-   is refused too. Nothing of the two stays in the disk.
+   is refused too. So is one of 19000 files of 1 byte (they take 74 MB of
+   blocks), one of 20001 files, and one with more files than the inodes that
+   the disk has free. Nothing of the five stays in the disk.
+7. A previous version that is not removed (it holds a mount point) is logged
+   once: *"A directory of the agent is not removed whole"*.
 
 At the end the agent is stopped in order (SIGINT). Its log must have no
 *"BAD gbuf_decref()"* and no *"system memory not free"*. The audit of the

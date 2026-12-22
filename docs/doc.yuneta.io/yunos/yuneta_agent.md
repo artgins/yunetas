@@ -1681,8 +1681,11 @@ agent does these steps:
 
 1. It checks the `sha256` of the whole file. Another `sha256` removes the
    file, and nothing changes.
-2. It counts the bytes of the bundle, unpacked. When they are over 2 GiB, or
-   over the room of the disk, the file is removed and nothing changes.
+2. It counts what the bundle takes unpacked. The most that a bundle can have
+   is 2 GiB, and 20000 files and directories. Each file takes a block of the
+   disk (4 KB) and an inode, so many small files take more than their bytes.
+   When the bundle is over a limit, or over the room of the disk, the file is
+   removed and nothing changes.
 3. It unpacks the file into `/yuneta/gui/.<fqdn>.new-<time>/` (`tar`, with
    no owner and no mode of the archive). A bundle with a symbolic link is
    refused, and nothing changes.
@@ -1691,14 +1694,19 @@ agent does these steps:
 5. It keeps the old version as `/yuneta/gui/.<fqdn>.prev-<time>/`, the
    last 3.
 
-The answer says which of the two sizes does not fit:
+When the agent cannot remove a directory of this work (a bundle not taken,
+an old version), its log has an ERROR with the path.
+
+The answer says what does not fit:
 
 ```text
 upload-gui app.example.com: no room for 104857600 bytes in /yuneta/gui: 63762432 can be used (5% of the disk stays free)
 upload-gui app.example.com: the bundle is not taken, nothing changed: unpacked, it is over 60 MB: the room of the disk
+upload-gui app.example.com: the bundle is not taken, nothing changed: it has over 20000 files and directories: the most that a bundle can have
+upload-gui app.example.com: the bundle is not taken, nothing changed: it has 8000 files and directories, and the disk has room for 7493 more (inodes)
 ```
 
-Up to 7.34.57 the agent looked at neither, and a bundle filled the disk of
+Up to 7.34.57 the agent did not look at the disk, and a bundle filled the disk of
 the node. The agent reads the file a chunk at a time for its `sha256`. Up to
 7.34.57 it read the whole file, so a bundle of 200 MB took 200 MB of memory.
 
@@ -2111,7 +2119,7 @@ its `reason` in the `data`:
 | `reserved` | The path is in a directory of the agents and the node: `agent`, `certs`, `packages` or `backups` |
 | `no-owner` | No yuno of this agent owns the path. A yuno owns the stores of its realm, `<service>/<owner>/<realm_id>/...`, with its realm id as the third segment and the owner of that realm as the second one. It also owns a segment below the first one that starts with its `<role>^<name>`, followed by nothing, `-`, `.` or `_` (the queue of a gate: `queues/gate_msgs2/gate_central^2120-0`). A realm id or a `<role>^<name>` at another place owns nothing (since 7.34.30) |
 | `owner-running` | A yuno that owns the path runs, or lives with no channel to the agent. Stop it with `kill-yuno` first |
-| `open-files` | A process of the user of the agent has a file open under the path. The answer names the first one |
+| `open-files` | A process of the user of the agent has a file open under the path. The answer names the first one. Up to 7.34.57 no open file was found when `/yuneta/store` was a link to another disk |
 | `mount-point` | The directory is a mount point, which cannot be renamed |
 
 The agent renames the directory at once, beside itself, to

@@ -54,7 +54,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     mount --bind '$WORK/libexec' /usr/libexec || exit 1
     mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store/certs/private /yuneta/bin
     mkdir -p /yuneta/fake /yuneta/gui /yuneta/bin/nginx/conf/conf.d
-    mount -t tmpfs -o size=64M none /yuneta/gui || exit 1
+    mount -t tmpfs -o size=64M,nr_inodes=30000 none /yuneta/gui || exit 1
     cp '$WORK/yuneta_agent' /yuneta/agent/yuneta_agent
     cp '$WORK/agent.json' /yuneta/agent/yuneta_agent.json
     cd /yuneta/agent
@@ -96,6 +96,11 @@ if [ "$n" != "0" ]; then
 fi
 if grep -aq "system memory not free" "$WORK/agent.log"; then
     echo "TEST FAILED: the agent ended with memory not free"
+    failed=1
+fi
+n=$(grep -ac "A directory of the agent is not removed whole" "$WORK/agent.log")
+if [ "$n" != "1" ]; then
+    echo "TEST FAILED: $n x \"A directory of the agent is not removed whole\", expected 1 (a mount point in it)"
     failed=1
 fi
 #   The two values that client.py sends to install-cert, in base64

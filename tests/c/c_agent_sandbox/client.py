@@ -1075,6 +1075,31 @@ async def main():
         check("the public service of sandbox_e has the first port of the realm's range: %s" % [
             (x.get("service"), x.get("port"), x.get("url")) for x in rows],
             len(rows) == 1 and rows[0].get("port") == 12200 and rows[0].get("url") == "ws://127.0.0.1:12200")
+    #   The name of a service comes from the --print-role of a binary: it is
+    #   a key of its service_descriptor, also with a backtick, the delimiter
+    #   of the kw paths. Up to 7.34.57 it was read as a path, and the
+    #   service had no description, schema nor connector.
+    odd = {
+        "role": "oddservice", "name": "", "alias": "", "version": "1", "date": "", "description": "sandbox",
+        "yuneta_version": "7", "tag": "", "required_services": [], "public_services": ["a`b"],
+        "service_descriptor": {"a`b": {"description": "an odd name", "schema": "ws", "connector": {}}},
+    }
+    script = "#!/bin/sh\ncat <<'EOF'\n%s\nEOF\n" % json.dumps(odd)
+    for cmd, kw in (
+        ("install-binary", {"id": "oddservice", "content64": base64.b64encode(script.encode()).decode()}),
+        ("create-config", {"id": "oddservice.o", "content64": config64}),
+        ("create-yuno", {"id": "sandbox_o", "realm_id": "x.prod.test", "yuno_role": "oddservice",
+            "yuno_name": "o", "must_play": False, "disabled": True}),
+    ):
+        r = await ask(ws, cmd, kw, secs=30)
+        check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "list-public-services", {})
+    rows = [x for x in (r.get("data") or []) if x.get("yuno_name") == "o"]
+    check("a public service with a backtick in its name has its descriptor: %s" % [
+        (x.get("service"), x.get("description"), x.get("schema"), x.get("url")) for x in rows],
+        len(rows) == 1 and rows[0].get("service") == "a`b" and rows[0].get("description") == "an odd name"
+        and rows[0].get("schema") == "ws")
+
     r = await ask(ws, "update-realm", {"id": "x.prod.test", "range_ports": []})
     check("update-realm range_ports=[]: %s" % r.get("comment"), r.get("result") == 0)
     r = await ask(ws, "list-realms", {"id": "x.prod.test"})

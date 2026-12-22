@@ -141,9 +141,9 @@ def b64_of(path):
         return base64.b64encode(f.read()).decode()
 
 
-def bundle(files):
+def bundle(files, level=9):
     bf = io.BytesIO()
-    with tarfile.open(fileobj=bf, mode="w:gz", compresslevel=9) as tar:
+    with tarfile.open(fileobj=bf, mode="w:gz", compresslevel=level) as tar:
         for name, size in files:
             info = tarfile.TarInfo(name)
             info.size = size
@@ -264,9 +264,36 @@ async def guis(ws):
     r = await upload(ws, "bomb.example", bundle([("index.html", 10), ("zeros", 100*1024*1024)]))
     check("a bundle that does not fit when it is unpacked: refused: %s" % comment(r),
         r.get("result") == -1 and "unpacked, it is over" in comment(r))
+
+    #   Many small files take more disk than their bytes: each one takes a
+    #   block and an inode
+    r = await upload(ws, "small.example", bundle([("f%05d" % i, 1) for i in range(19000)], 1))
+    check("19000 files of 1 byte, 74 MB of blocks: refused before the unpack: %s" % comment(r),
+        r.get("result") == -1 and "can take" in comment(r) and "over the room of the disk" in comment(r))
+    r = await upload(ws, "many.example", bundle([("f%05d" % i, 0) for i in range(20001)], 1))
+    check("20001 empty files: refused: %s" % comment(r),
+        r.get("result") == -1 and "over 20000 files and directories" in comment(r))
+    check("many.example is not in place", not os.path.exists(GUI + "/many.example"))
+    os.makedirs(GUI + "/filler")
+    for i in range(21000):
+        os.close(os.open(GUI + "/filler/%d" % i, os.O_CREAT | os.O_WRONLY))
+    r = await upload(ws, "inodes.example", bundle([("f%05d" % i, 0) for i in range(8000)], 1))
+    check("8000 empty files, with fewer inodes than that but the reserve: refused: %s" % comment(r),
+        r.get("result") == -1 and "inodes" in comment(r))
+    subprocess.run(["rm", "-rf", GUI + "/filler", GUI + "/many.example", GUI + "/inodes.example"], check=True)
     left = sorted(name for name in os.listdir(GUI) if name.startswith("."))
-    check("nothing of the two stays in the disk: %s" % left,
+    check("nothing of the five stays in the disk: %s" % left,
         not left and os.statvfs(GUI).f_bavail == free)
+
+    #   A previous version that is not removed is logged (run_test.sh
+    #   counts it): the oldest one holds a mount point
+    for i in range(3):
+        os.makedirs(GUI + "/.app.example.prev-20260101T00000%d.000Z/assets" % i)
+    subprocess.run(["mount", "-t", "tmpfs", "none", GUI + "/.app.example.prev-20260101T000000.000Z/assets"],
+        check=True)
+    r = await upload(ws, "app.example", bundle([("index.html", 20)]))
+    check("a second bundle of the SPA: %s" % comment(r),
+        r.get("result") == 0 and os.path.getsize(GUI + "/app.example/index.html") == 20)
 
 
 async def main():

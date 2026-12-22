@@ -11617,6 +11617,31 @@ PRIVATE int run_shell_rc(hgobj gobj, const char *command, char *out, size_t out_
 }
 
 /***************************************************************************
+ *  rm -rf of a directory that the agent made. `path`: a quotable_path().
+ *  What stays takes disk and nobody sees it, so a failure is logged
+ ***************************************************************************/
+PRIVATE int remove_tree(hgobj gobj, const char *path)
+{
+    char command[PATH_MAX + 32];
+    char out[512];
+    snprintf(command, sizeof(command), "rm -rf '%s'", path);
+    int rc = run_shell_rc(gobj, command, out, sizeof(out));
+    if(rc != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "A directory of the agent is not removed whole",
+            "path",         "%s", path,
+            "rc",           "%d", rc,
+            "output",       "%s", out,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  A path of the web server that a command line of the shell can hold in
  *  single quotes
  ***************************************************************************/
@@ -11845,9 +11870,7 @@ PRIVATE json_t *webserver_change(
             json_sprintf("%s: %s: a path too long", gobj_yuno_role_plus_name(), cmd), 0, 0, kw);
     }
     if(run_shell_rc(gobj, command, out, sizeof(out)) != 0) {
-        snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
-        char ignore[256];
-        run_shell_rc(gobj, command, ignore, sizeof(ignore));
+        remove_tree(gobj, cand_dir);    // Error already logged
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot copy the configuration: %s", gobj_yuno_role_plus_name(), cmd, out),
             0, 0, kw);
@@ -11869,9 +11892,7 @@ PRIVATE json_t *webserver_change(
     if(ret == 0) {
         rc = test_webserver_conf(gobj, cand_nginx_conf, out, sizeof(out));
     }
-    snprintf(command, sizeof(command), "rm -rf '%s'", cand_dir);
-    char ignore[256];
-    run_shell_rc(gobj, command, ignore, sizeof(ignore));
+    remove_tree(gobj, cand_dir);    // Error already logged
     if(ret != 0) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s: cannot change the copy: %s", gobj_yuno_role_plus_name(), cmd, why), 0, 0, kw);
@@ -13063,6 +13084,7 @@ PRIVATE json_t *cmd_install_cert(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 #define GUI_PREVIOUS_KEEP       3
 #define GUI_MAX_BYTES           ((json_int_t)512*1024*1024)     // of a bundle, compressed
 #define GUI_MAX_UNPACKED_BYTES  ((json_int_t)2*1024*1024*1024)  // of a bundle, unpacked
+#define GUI_MAX_ENTRIES         20000       // files and directories of a bundle
 #define GUI_KEEP_FREE_PERCENT   5           // of the disk, that upload-gui does not use
 #define GUI_UPLOAD_STALE_S      (60*60)     // an upload with no new part in this time was left
 
@@ -13124,20 +13146,29 @@ PRIVATE void gui_prune_previous(hgobj gobj, const char *gui_dir, const char *fqd
         char path[PATH_MAX];
         if(build_path(path, sizeof(path), gui_dir, json_string_value(json_array_get(jn_prev, i)), NULL) &&
                 quotable_path(path)) {
-            char command[PATH_MAX + 32];
-            char ignore[256];
-            snprintf(command, sizeof(command), "rm -rf '%s'", path);
-            run_shell_rc(gobj, command, ignore, sizeof(ignore));
+            remove_tree(gobj, path);    // Error already logged
         }
     }
     JSON_DECREF(jn_prev)
 }
 
 /***************************************************************************
- *  The bytes that upload-gui can use of the disk of `gui_dir`: what is free
- *  but GUI_KEEP_FREE_PERCENT of it. -1 when it is not known (logged)
+ *  What upload-gui can use of the disk of `gui_dir`: what is free but
+ *  GUI_KEEP_FREE_PERCENT of it. -1 when it is not known (logged)
  ***************************************************************************/
-PRIVATE json_int_t gui_disk_room(hgobj gobj, const char *gui_dir)
+typedef struct {
+    json_int_t bytes;
+    json_int_t block;       // a file takes whole blocks
+    json_int_t inodes;      // -1: a filesystem with no count of them (btrfs)
+} gui_room_t;
+
+PRIVATE json_int_t free_but_reserve(json_int_t total, json_int_t available)
+{
+    json_int_t room = available - (total / 100) * GUI_KEEP_FREE_PERCENT;
+    return room > 0? room : 0;
+}
+
+PRIVATE int gui_disk_room(hgobj gobj, const char *gui_dir, gui_room_t *room)
 {
     struct statvfs vfs;
     if(statvfs(gui_dir, &vfs) != 0) {
@@ -13153,10 +13184,11 @@ PRIVATE json_int_t gui_disk_room(hgobj gobj, const char *gui_dir)
         );
         return -1;
     }
-    json_int_t unit = (json_int_t)(vfs.f_frsize? vfs.f_frsize : vfs.f_bsize);
-    json_int_t keep = ((json_int_t)vfs.f_blocks / 100) * GUI_KEEP_FREE_PERCENT;
-    json_int_t room = ((json_int_t)vfs.f_bavail - keep) * unit;
-    return room > 0? room : 0;
+    room->block = (json_int_t)(vfs.f_frsize? vfs.f_frsize : vfs.f_bsize);
+    room->bytes = free_but_reserve((json_int_t)vfs.f_blocks, (json_int_t)vfs.f_bavail) * room->block;
+    room->inodes = vfs.f_files == 0? -1 :
+        free_but_reserve((json_int_t)vfs.f_files, (json_int_t)vfs.f_favail);
+    return 0;
 }
 
 /***************************************************************************
@@ -13198,29 +13230,65 @@ PRIVATE void gui_remove_left_uploads(hgobj gobj, const char *gui_dir, const char
 }
 
 /***************************************************************************
- *  Does the bundle fit, unpacked? It is unpacked to count its bytes, up to
- *  the most that it can use. FALSE with `why`
+ *  A number that a command of the shell writes. -1 with `why`
  ***************************************************************************/
-PRIVATE BOOL gui_bundle_fits(hgobj gobj, const char *gui_dir, const char *upload, char *why, size_t why_size)
+PRIVATE json_int_t count_of_bundle(hgobj gobj, const char *command, char *why, size_t why_size)
 {
-    json_int_t room = gui_disk_room(gobj, gui_dir);
-    if(room < 0) {
-        snprintf(why, why_size, "%s", "the free space of the disk is not known (see the log)");
-        return FALSE;   // Error already logged
-    }
-    json_int_t max = room < GUI_MAX_UNPACKED_BYTES? room : GUI_MAX_UNPACKED_BYTES;
-    char command[PATH_MAX + 128];
-    snprintf(command, sizeof(command), "gzip -dc '%s' 2>/dev/null | head -c %lld | wc -c",
-        upload, (long long)max + 1);
     char out[256];
     int rc = run_shell_ms(command, gobj_read_integer_attr(gobj, "timeout_unpack_gui"), out, sizeof(out));
     if(rc != 0) {
         snprintf(why, why_size, "cannot measure the bundle: %s", out);
+        return -1;
+    }
+    return atoll(out);
+}
+
+/***************************************************************************
+ *  Does the bundle fit, unpacked? Its bytes and its entries are counted,
+ *  up to the most that it can have. A file takes whole blocks and an inode,
+ *  so many small files take more disk than their bytes. FALSE with `why`
+ ***************************************************************************/
+PRIVATE BOOL gui_bundle_fits(hgobj gobj, const char *gui_dir, const char *upload, char *why, size_t why_size)
+{
+    gui_room_t room;
+    if(gui_disk_room(gobj, gui_dir, &room) < 0) {
+        snprintf(why, why_size, "%s", "the free space of the disk is not known (see the log)");
+        return FALSE;   // Error already logged
+    }
+    json_int_t max = room.bytes < GUI_MAX_UNPACKED_BYTES? room.bytes : GUI_MAX_UNPACKED_BYTES;
+    char command[PATH_MAX + 128];
+    snprintf(command, sizeof(command), "gzip -dc '%s' 2>/dev/null | head -c %lld | wc -c",
+        upload, (long long)max + 1);
+    json_int_t bytes = count_of_bundle(gobj, command, why, why_size);
+    if(bytes < 0) {
         return FALSE;
     }
-    if(atoll(out) > max) {
+    if(bytes > max) {
         snprintf(why, why_size, "unpacked, it is over %lld MB: %s", (long long)(max / (1024*1024)),
             max < GUI_MAX_UNPACKED_BYTES? "the room of the disk" : "the most that a bundle can have");
+        return FALSE;
+    }
+
+    snprintf(command, sizeof(command), "tar -tzf '%s' 2>/dev/null | head -n %d | wc -l",
+        upload, GUI_MAX_ENTRIES + 1);
+    json_int_t entries = count_of_bundle(gobj, command, why, why_size);
+    if(entries < 0) {
+        return FALSE;
+    }
+    if(entries > GUI_MAX_ENTRIES) {
+        snprintf(why, why_size, "it has over %d files and directories: the most that a bundle can have",
+            GUI_MAX_ENTRIES);
+        return FALSE;
+    }
+    if(bytes + entries * room.block > room.bytes) {
+        snprintf(why, why_size, "unpacked, its %lld files and directories can take %lld MB: over the room of the disk, %lld MB",
+            (long long)entries, (long long)((bytes + entries * room.block) / (1024*1024)),
+            (long long)(room.bytes / (1024*1024)));
+        return FALSE;
+    }
+    if(room.inodes >= 0 && entries > room.inodes) {
+        snprintf(why, why_size, "it has %lld files and directories, and the disk has room for %lld more (inodes)",
+            (long long)entries, (long long)room.inodes);
         return FALSE;
     }
     return TRUE;
@@ -13286,13 +13354,13 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
     if(offset == 0) {
         gui_remove_left_uploads(gobj, gui_dir, upload_name);
-        json_int_t room = gui_disk_room(gobj, gui_dir);
-        if(room >= 0 && size > room) {      // not known: the write says it
+        gui_room_t room;
+        if(gui_disk_room(gobj, gui_dir, &room) == 0 && size > room.bytes) {    // not known: the write says it
             GBUFFER_DECREF(gbuf)
             return msg_iev_build_response(gobj, -1,
                 json_sprintf("%s: upload-gui %s: no room for %lld bytes in %s: %lld can be used "
                     "(%d%% of the disk stays free)", gobj_yuno_role_plus_name(), fqdn,
-                    (long long)size, gui_dir, (long long)room, GUI_KEEP_FREE_PERCENT),
+                    (long long)size, gui_dir, (long long)room.bytes, GUI_KEEP_FREE_PERCENT),
                 0, 0, kw);
         }
     }
@@ -13372,9 +13440,7 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     }
     unlink(upload);
     if(rc != 0) {
-        snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
-        char ignore[256];
-        run_shell_rc(gobj, command, ignore, sizeof(ignore));
+        remove_tree(gobj, new_dir);     // Error already logged
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: upload-gui %s: the bundle is not taken, nothing changed: %s",
                 gobj_yuno_role_plus_name(), fqdn, out),
@@ -13383,9 +13449,7 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
 
     BOOL exchanged;
     if(exchange_dirs(new_dir, target, &exchanged, why, sizeof(why)) < 0) {
-        snprintf(command, sizeof(command), "rm -rf '%s'", new_dir);
-        char ignore[256];
-        run_shell_rc(gobj, command, ignore, sizeof(ignore));
+        remove_tree(gobj, new_dir);     // Error already logged
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -18654,7 +18718,7 @@ PRIVATE int register_public_services(
                 continue;
             }
 
-            json_t *jn_descriptor = kw_get_dict_value(gobj, jn_service_descriptor, service, 0, 0);
+            json_t *jn_descriptor = json_object_get(jn_service_descriptor, service);   // a key, not a path
             const char *description = kw_get_str(gobj, jn_descriptor, "description", "", 0);
             const char *schema = kw_get_str(gobj, jn_descriptor, "schema", "", 0);
             json_t *jn_connector = kw_get_dict_value(gobj, jn_descriptor, "connector", 0, 0);

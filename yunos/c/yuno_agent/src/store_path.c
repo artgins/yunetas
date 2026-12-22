@@ -328,11 +328,25 @@ PUBLIC json_t *store_path_open_by(
     const char *abs_path
 )
 {
-    json_t *jn_list = json_array();
-    size_t abs_len = strlen(abs_path);
-    while(abs_len > 1 && abs_path[abs_len - 1] == '/') {
-        abs_len--;
+    /*
+     *  The links of /proc/<pid>/fd are real paths: with /yuneta/store a
+     *  link to another disk, no one starts as abs_path does
+     */
+    char real_path[PATH_MAX];
+    if(!realpath(abs_path, real_path)) {
+        gobj_log_error(0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot resolve the path to look for its open files",
+            "path",         "%s", abs_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return NULL;
     }
+    json_t *jn_list = json_array();
+    size_t real_len = strlen(real_path);
 
     DIR *dir = opendir(proc_dir);
     if(!dir) {
@@ -384,8 +398,8 @@ PUBLIC json_t *store_path_open_by(
                 continue;   // closed meanwhile
             }
             target[n] = 0;
-            if(strncmp(target, abs_path, abs_len) == 0 &&
-                    (target[abs_len] == '/' || target[abs_len] == 0 || target[abs_len] == ' ')) {
+            if(strncmp(target, real_path, real_len) == 0 &&
+                    (target[real_len] == '/' || target[real_len] == 0 || target[real_len] == ' ')) {
                 char name[64];
                 process_name(proc_dir, dent->d_name, name, sizeof(name));
                 json_array_append_new(jn_list, json_pack("{s:i, s:s, s:s}",
