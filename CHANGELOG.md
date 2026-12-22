@@ -1,9 +1,29 @@
 # **Changelog**
 
-## Unreleased
+## v7.34.55 (2026-12-22)
+
+A small release: the command line tools, and `install-package`, a program of
+root of the package. No yuno changes. The full suite ran on the development
+machine. No measured figure runs the C code that changes, so there is no
+study.
 
 ### Fixed
 
+- **`ycommand -c` and `ystats -c` send the command as you write it.** A
+  `(^^name^^)` in the command is a variable of a configuration, and it is for
+  the peer. Before, both tools replaced it with the value of their own
+  machine, with no message:
+  `ycommand -c '... record={"from":"(^^__hostname__^^)@example.com"}'` stored
+  the name of the machine of the operator. The batches and `sync-configs` use
+  `content64`, so they did not have this defect.
+- **A script that used `(^^__hostname__^^)` in `-c` to name its own machine**
+  must use the shell: `"... from=$(hostname)"`.
+- **`(^^name^^)` is text for `replace_cli_vars()` too.** It took the `^^` for
+  its own `^^(file)` and refused the line. This applies to the interactive
+  mode and the pipe of `ycommand`, and to `ycli`, `ybatch`, `ytests` and
+  `mqtt_tui`. `$$(file)` and `^^(file)` work as before.
+- **`ycommand` says why it does not send a line.** Before, it printed the line
+  in red with no reason, for example for a `$$(file)` that does not exist.
 - **The download of `install-package` is a request of ours.** `curl` now sends
   the user agent of a yuno (`yuneta-<version of the installed package>`), so
   `webstats` does not count it as a client. Before, the report of a node that

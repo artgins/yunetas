@@ -22,7 +22,7 @@ endif()
 
 ##############################################
 #   Test
-#   ycommand from its build dir (this test builds nothing), against a
+#   ycommand (and ystats) from its build dir (this test builds nothing), against a
 #   peer written in python, in a network namespace of its own.
 #   77: what it needs is not on this machine (skipped, said why)
 ##############################################
@@ -30,5 +30,6 @@ add_test(
     NAME ${PROJECT_NAME}
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh
         ${YUNETAS_BASE}/utils/c/ycommand/build/ycommand
+        ${YUNETAS_BASE}/utils/c/ystats/build/ystats
 )
 set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 240)

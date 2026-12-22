@@ -503,6 +503,13 @@ on gbmem: every occurrence replaced left to right without overlaps (`"aaa"`,
 replacement, no occurrence, and NULL (logged) for a missing argument or an
 empty `old` (four ERRORs in the output are expected).
 
+`test_replace_cli_vars` covers `replace_cli_vars()`: `$$(file)` and
+`^^(file)` are the base64 of the file, also twice in a line; `(^^name^^)`, a
+variable of a configuration, is text of the command, alone and beside a
+`$$(file)` (up to 7.34.54 it was refused as a bad `^^(...)`); and `a$$b`,
+`a^^b`, a `(^^name` with no end, an empty name and a file that does not exist
+are refused with a comment that says why.
+
 `test_sha256` covers the sha256 of gobj-c: `sha256_digest()` / `sha256_hex()`
 and the incremental `sha256_init()` / `sha256_update()` / `sha256_final()` /
 `sha256_final_hex()`. The vectors of FIPS 180-4, whole and a byte at a time,

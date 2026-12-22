@@ -11,7 +11,7 @@
 #   uid 0 is `yuneta` (ycommand runs as yuneta only), with HOME in a work
 #   dir.
 #
-#   Usage: run_test.sh <ycommand binary>
+#   Usage: run_test.sh <ycommand binary> <ystats binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
 #   Copyright (c) 2026, ArtGins.
@@ -23,11 +23,13 @@
 #
 HERE=$(dirname "$(readlink -f "$0")")
 YCOMMAND="$1"
+YSTATS="$2"
 skip() {
     echo "SKIPPED: $1"
     exit 77
 }
 [ -x "$YCOMMAND" ] || skip "no ycommand binary at '$YCOMMAND' (built by yunetas build)"
+[ -x "$YSTATS" ] || skip "no ystats binary at '$YSTATS' (built by yunetas build)"
 unshare -rmn true 2>/dev/null || skip "unprivileged namespaces not allowed here"
 
 #
@@ -42,7 +44,7 @@ printf 'yuneta:x:0:yuneta\n' > "$WORK/group"
 timeout 220 unshare -rmn bash -c "
     mount --bind '$WORK/passwd' /etc/passwd || exit 1
     mount --bind '$WORK/group' /etc/group || exit 1
-    python3 -u -I '$WORK/fake_agent.py' '$YCOMMAND' '$WORK'
+    python3 -u -I '$WORK/fake_agent.py' '$YCOMMAND' '$WORK' '$YSTATS'
 "
 rc=$?
 if [ $rc -ne 0 ]; then

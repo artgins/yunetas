@@ -68,6 +68,7 @@ set(SRCS
     test_date_text
     test_spawn_copy
     test_replace_string
+    test_replace_cli_vars
     test_sha256
     test_os_info
     test_exit_code

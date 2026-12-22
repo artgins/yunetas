@@ -12939,6 +12939,28 @@ PUBLIC gbuffer_t *source2base64_for_yunetas(
 }
 
 /***************************************************************************
+ *  The next `prefix` ("$$" or "^^") of `p`, or NULL.
+ *  The "^^" of (^^name^^) are not it: that is a variable of a configuration
+ *  (json_replace_var()), text of the command for who receives it.
+ ***************************************************************************/
+PRIVATE char *next_cli_var(char *p, const char *prefix)
+{
+    char *start = p;
+    char *n;
+    while((n=strstr(p, prefix))) {
+        if(*prefix != '^' || n == start || n[-1] != '(') {
+            return n;
+        }
+        size_t name_len = strcspn(n + 2, "^()");
+        if(name_len == 0 || strncmp(n + 2 + name_len, "^^)", 3) != 0) {
+            return n;
+        }
+        p = n + 2 + name_len + 3;
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  $$ interfere with bash, use ^^ as alternative
  ***************************************************************************/
 PUBLIC gbuffer_t *replace_cli_vars(
@@ -12951,12 +12973,12 @@ PUBLIC gbuffer_t *replace_cli_vars(
     char *p = command_;
 
     const char *prefix = "$$";  // default
-    if(strstr(p, "^^")) {
+    if(next_cli_var(p, "^^")) {
         prefix = "^^";
     }
 
     char *n, *f;
-    while((n=strstr(p, prefix))) {
+    while((n=next_cli_var(p, prefix))) {
         *n = 0;
         gbuffer_append(gbuf, p, strlen(p));
 

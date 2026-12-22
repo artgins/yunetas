@@ -122,6 +122,34 @@ The `;` split is quote/brace aware: a `;` inside `"..."`, `'...'` or `{...}` is
 treated as literal, so JSON-valued parameters like `kw={"a":1;b:2}` pass through
 untouched.
 
+### What `ycommand` replaces in a line
+
+| Text in the line | What the peer gets |
+|------------------|--------------------|
+| `$$(file)` | The base64 of that local file, in quotes |
+| `^^(file)` | The same. Use it where the shell replaces `$$` |
+| `(^^name^^)` | The same text. It is a variable of a configuration, and it is for the peer (7.34.55+) |
+
+```bash
+# The peer stores "(^^__hostname__^^)", and each node replaces it with its own name
+ycommand -c 'command-yuno id=7 service=treedb_x command=update-node topic_name=t record={"id":"a","from":"(^^__hostname__^^)@example.com"}'
+```
+
+To put the name of your own machine in a line, use the shell:
+`"... from=$(hostname)@example.com"`.
+
+If a line has a `$$` or a `^^` with no `(file)` after it, `ycommand` does not
+send the line and prints the reason:
+
+```text
+Bad format of $$: use $$(...) or ^^(...)
+```
+
+Up to 7.34.54, a `(^^name^^)` in the line of `-c` got the value of the machine
+that ran `ycommand`, with no message. So a configuration for another node got
+the wrong host name. In that version, send the text with `content64` and a
+file.
+
 (ycommand-shortcuts)=
 ## Interactive shortcuts
 

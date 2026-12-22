@@ -509,11 +509,28 @@ int main(int argc, char *argv[])
      */
     char *param = NULL;     // in argvs while the yuno runs, freed when it ends
     {
+        /*
+         *  The command goes in base64: json_config() and the creation of the
+         *  service replace the (^^variables^^) of a configuration, and the ones
+         *  of a command are for who receives it.
+         *  It is text of a json later: what is not utf-8 is refused here.
+         */
+        json_t *jn_command = json_string(arguments.command);
+        if(!jn_command) {
+            printf("The command is not utf-8 text\n");
+            exit(-1);
+        }
+        json_decref(jn_command);
+        gbuffer_t *gbuf_command64 = gbuffer_binary_to_base64(arguments.command, strlen(arguments.command));
+        if(!gbuf_command64) {
+            exit(-1);   // Error already logged
+        }
+
         json_t *kw_utility = json_pack(
             "{s:{s:b, s:s, s:i, s:i, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:b, s:s, s:s, s:b}}",
             "global",
             "C_YCOMMAND.verbose", arguments.verbose,
-            "C_YCOMMAND.command", arguments.command,
+            "C_YCOMMAND.command64", (char *)gbuffer_cur_rd_pointer(gbuf_command64),
             "C_YCOMMAND.interactive", arguments.interactive,
             "C_YCOMMAND.wait", arguments.wait,
             "C_YCOMMAND.issuer", arguments.issuer,
@@ -534,6 +551,8 @@ int main(int argc, char *argv[])
             "C_YCOMMAND.ssl_server_name", arguments.ssl_server_name,
             "C_YCOMMAND.ssl_allow_insecure_client", arguments.ssl_allow_insecure_client
         );
+
+        gbuffer_decref(gbuf_command64);
 
         char *param1_ = json_dumps(kw_utility, JSON_COMPACT);
         json_decref(kw_utility);    // here: jansson still allocates with libc

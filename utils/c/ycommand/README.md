@@ -32,6 +32,21 @@ below. For the full list of flags, run `ycommand --help`.
 | `ycommand -i`               | Interactive exploration: prompt, TAB, history, `Ctrl+R`, did-you-mean       | Requires a TTY. You cannot use it in a script                   |
 | `... \| ycommand` (stdin)   | A known sequence of N commands, with no need to read a response first       | No feedback loop: ycommand sends every line, whatever the prior output. Connect + auth paid once |
 
+## Variables in a command
+
+`$$(file)` and `^^(file)` in a line become the base64 of that local file.
+`(^^name^^)` is a variable of a configuration. ycommand sends it as it is, and
+the peer replaces it (7.34.55+):
+
+```bash
+ycommand -c 'create-config id=webstats.a content64=$$(webstats.json)'
+ycommand -c '... record={"id":"a","from":"(^^__hostname__^^)@example.com"}'
+```
+
+`-c` goes to the gclass in base64 (attribute `command64`), because the
+configuration of a yuno replaces its variables. The attribute `command` is for
+a configuration file, where the variables are replaced as in any other one.
+
 ## Authentication (OAuth2 / OIDC)
 
 The default `ws://127.0.0.1:1991` is the plain local control port of the agent.

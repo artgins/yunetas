@@ -2048,16 +2048,35 @@ gbuffer_t *replace_cli_vars(
 | Key | Type | Description |
 |---|---|---|
 | `command` | `const char *` | The command string containing variable placeholders to be replaced. |
-| `comment` | `char *` | Buffer to receive a descriptive comment about the replacements performed. |
+| `comment` | `char *` | Buffer that gets the reason of a failure. |
 | `commentlen` | `int` | Size of the `comment` buffer. |
 
 **Returns**
 
-A `gbuffer_t *` containing the command string with all CLI variable placeholders replaced, or NULL on failure.
+A `gbuffer_t *` with the command, its placeholders replaced. It is yours. NULL on failure, with the reason in `comment`.
 
 **Notes**
 
-Placeholders use the `$$(...)` syntax. The referenced values are read and base64-encoded before substitution into the command string.
+A placeholder is `$$(file)` or `^^(file)`. It becomes the base64 of that local file, in single quotes. If the file is not found, the function looks for it in `outputs/yunos/`. A line with a `$$` or a `^^` that has no `(file)` after it is refused.
+
+`(^^name^^)` is a variable of a configuration, not a placeholder. It stays in the command as it is (7.34.55+).
+
+**Example**
+
+```C
+char comment[512] = {0};
+gbuffer_t *gbuf = replace_cli_vars(
+    "create-config id=a from=(^^__hostname__^^) content64=$$(/tmp/a.json)",
+    comment, sizeof(comment)
+);
+if(!gbuf) {
+    printf("%s\n", comment);    // "source '...' not found"
+    return -1;
+}
+// create-config id=a from=(^^__hostname__^^) content64='eyJhIjoxfQ=='
+const char *command = gbuffer_cur_rd_pointer(gbuf);
+GBUFFER_DECREF(gbuf)
+```
 
 ---
 

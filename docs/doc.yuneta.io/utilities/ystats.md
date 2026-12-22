@@ -45,6 +45,14 @@ Authentication uses the same OAuth2 / OIDC flags as [`ycommand`](#util-ycommand)
 `--client-id`/`-Z`, `--user_id`/`-x`, `--user_passw`/`-X`, `--jwt`/`-j`) — see
 [Authentication (OAuth2 / OIDC)](#ycommand-auth).
 
+The command of `-c` goes to the peer as you write it, also a
+`(^^name^^)`, a variable of a configuration (7.34.55+). `ystats` does not
+replace `$$(file)`: that is only for [`ycommand`](ycommand.md).
+
+```bash
+ystats -t 5 -c 'command-yuno yuno_role=logcenter service=__yuno__ command=info-mem'
+```
+
 ## See also
 
 - [`ycommand`](ycommand.md) — one-shot `stats` / `stats-yuno` requests when you

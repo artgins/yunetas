@@ -131,6 +131,10 @@ a `create-config` on its line). It must do so only for a request it made:
     the variable, which is in no argument and no longer in
     `/proc/<pid>/environ`; with the variable not set, or with `-j` too,
     ycommand says so and sends nothing.
+18. `-c "x from=(^^__hostname__^^)@a.com"`: the peer gets the command as it
+    was written, also from `ystats -c`. Up to 7.34.54 both put their own
+    hostname, role and the rest of the variables of a configuration in it. A
+    line with a bad `^^(...)` is not sent, and ycommand says why.
 
 Mutants killed: no undo of a request refused after "Command sent to 1
 nodes" (10), the command ended before the file was written (9), the peer's
@@ -138,9 +142,9 @@ base64 read with the ERROR decoder (11), no `O_NOFOLLOW` (7, 9, 12), the
 editor opened after a failed write (12), the id of the answer not checked
 (13), a command of the peer cached whatever its names (13).
 
-Skipped (exit 77) without the ycommand binary or unprivileged namespaces.
-The peer brings the loopback of its namespace up itself (up to 7.33.0 the
-test needed `ip`, and was skipped without it).
+Skipped (exit 77) without the ycommand and ystats binaries or unprivileged
+namespaces. The peer brings the loopback of its namespace up itself (up to
+7.33.0 the test needed `ip`, and was skipped without it).
 
 ## Run
 

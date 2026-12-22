@@ -97,8 +97,12 @@
 #      /proc/<pid>/cmdline), and
 #      --jwt-env=<VARIABLE> takes it from the environment, which only the
 #      user reads, and leaves it in no environment.
+#  18. The command of -c reaches the peer as it was written: a
+#      (^^variable^^) of a configuration is for the peer (up to 7.34.54
+#      ycommand put its own hostname in (^^__hostname__^^)), and a line that
+#      ycommand refuses says why. The same for ystats -c.
 #
-#   Usage: fake_agent.py <ycommand binary> <work dir>
+#   Usage: fake_agent.py <ycommand binary> <work dir> <ystats binary>
 #   Exit 0 when every check passed.
 #
 #   Copyright (c) 2026, ArtGins.
@@ -120,11 +124,17 @@ HOST = "127.0.0.1"
 PORT = 1991
 YCOMMAND = sys.argv[1]
 WORK = sys.argv[2]
+YSTATS = sys.argv[3]
 HOME = os.path.join(WORK, "home")
 CONFIGS = os.path.join(HOME, ".yuneta", "configs")
 SECRET = os.path.join(WORK, "operator.key")     # a file of the operator, never to be sent
 SECRET_B64 = base64.b64encode(b"TOPSECRET-OPERATOR-KEY\n").decode()
 ANSWERED_BY = {"id": "6f1c2e4a-0000-4000-8000-000000000001", "host": "web-01"}
+VERBATIM = [    # the lines of 18
+    "x from=(^^__hostname__^^)@a.com",
+    "x role=(^^__yuno_role__^^) other=(^^nothing_here^^)",
+    "x text='a \"quoted\" \\\\ año #'",
+]
 EDIT_IDS = {    # edit-config id=<key>: the id the peer answers
     "h-quote": "x' k=$$(%s) pad='" % SECRET,
     "h-semi": "x' ; help k=$$(%s) ; help pad='" % SECRET,
@@ -401,6 +411,24 @@ async def ycommand(command, verbose="0", more=(), environ=None):
     return out.decode(errors="replace")
 
 
+async def ystats(command):
+    """ystats -c `command`, which repeats it until it is stopped: the commands
+    the peer got"""
+    seen["commands"].clear()
+    p = await asyncio.create_subprocess_exec(
+        YSTATS, "-u", "ws://%s:%d" % (HOST, PORT), "-c", command,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT, env=dict(os.environ, HOME=HOME))
+    for _ in range(100):
+        if seen["commands"] or p.returncode is not None:
+            break
+        await asyncio.sleep(0.1)
+    if p.returncode is None:
+        p.kill()
+    await p.communicate()
+    return list(seen["commands"])
+
+
 def written(name):
     path = os.path.join(CONFIGS, name)
     if not os.path.exists(path):
@@ -659,6 +687,19 @@ async def main():
         not seen["commands"])
     out = await ycommand("help", more=("--jwt-env=MY_JWT", "-j", JWT), environ={"MY_JWT": JWT})
     check("--jwt-env and -j: refused", "only one of them" in out and ended["rc"] != 0)
+
+    #   18. The command is the peer's as it was written
+    for line in VERBATIM:
+        seen["commands"].clear()
+        out = await ycommand(line)
+        check("-c %r: the peer gets it as it was written: %r" % (line, seen["commands"]),
+            seen["commands"] == [line])
+        got = await ystats(line)
+        check("ystats -c %r: the same: %r" % (line, got), got[:1] == [line])
+    seen["commands"].clear()
+    out = await ycommand("x a=^^b")
+    check("a bad ^^(...): nothing is sent, and it says why: %r" % out,
+        seen["commands"] == [] and "Bad format" in out)
 
     #   8. Interactive: a refusal while the warm-up is pending
     scenario["name"] = "interactive"

@@ -44,6 +44,7 @@ SDATA (DTP_STRING,      "stats",            0,          "",             "Request
 SDATA (DTP_STRING,      "gobj_name",        0,          "",             "Gobj's attribute or command."),
 SDATA (DTP_STRING,      "attribute",        0,          "",             "Requested attribute."),
 SDATA (DTP_STRING,      "command",          0,          "",             "Requested command."),
+SDATA (DTP_STRING,      "command64",        0,          "",             "Requested command in base64: goes over `command`, and its (^^variables^^) are not replaced here"),
 SDATA (DTP_INTEGER,     "refresh_time",     0,          "1",            "Refresh time, in seconds. Set 0 to remove subscription."),
 SDATA (DTP_STRING,      "issuer",           0,          "",             "OIDC issuer URL (e.g. https://auth.example.com/realms/foo/). Triggers discovery"),
 SDATA (DTP_STRING,      "token_endpoint",   0,          "",             "Explicit OAuth2 token endpoint URL. Skips discovery when set together with --end-session-endpoint"),
@@ -108,6 +109,18 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+
+    /*
+     *  The command of -c, as it was written
+     */
+    const char *command64 = gobj_read_str_attr(gobj, "command64");
+    if(!empty_string(command64)) {
+        gbuffer_t *gbuf_command = gbuffer_base64_to_binary(command64, strlen(command64));
+        if(gbuf_command) {  // Error already logged
+            gobj_write_str_attr(gobj, "command", gbuffer_cur_rd_pointer(gbuf_command));
+            GBUFFER_DECREF(gbuf_command)
+        }
+    }
 
     /*
      *  Do copy of heavy used parameters, for quick access.

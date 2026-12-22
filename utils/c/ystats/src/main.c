@@ -441,6 +441,23 @@ int main(int argc, char *argv[])
         snprintf(param, l, "--config-file=%s", arguments.config_json_file);
         argvs[idx++] = param;
     } else {
+        /*
+         *  The command goes in base64: json_config() and the creation of the
+         *  service replace the (^^variables^^) of a configuration, and the ones
+         *  of a command are for who receives it.
+         *  It is text of a json later: what is not utf-8 is refused here.
+         */
+        json_t *jn_command = json_string(arguments.command);
+        if(!jn_command) {
+            printf("The command is not utf-8 text\n");
+            exit(-1);
+        }
+        json_decref(jn_command);
+        gbuffer_t *gbuf_command64 = gbuffer_binary_to_base64(arguments.command, strlen(arguments.command));
+        if(!gbuf_command64) {
+            exit(-1);   // Error already logged
+        }
+
         json_t *kw_utility = json_pack(
             "{s:{s:i, s:b, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:b, s:s, s:s, s:b}}",
             "global",
@@ -449,7 +466,7 @@ int main(int argc, char *argv[])
             "C_YSTATS.stats", arguments.stats,
             "C_YSTATS.gobj_name", arguments.gobj_name,
             "C_YSTATS.attribute", arguments.attribute,
-            "C_YSTATS.command", arguments.command,
+            "C_YSTATS.command64", (char *)gbuffer_cur_rd_pointer(gbuf_command64),
             "C_YSTATS.client_id", arguments.client_id,
             "C_YSTATS.issuer", arguments.issuer,
             "C_YSTATS.token_endpoint", arguments.token_endpoint,
@@ -465,6 +482,7 @@ int main(int argc, char *argv[])
             "C_YSTATS.ssl_server_name", arguments.ssl_server_name,
             "C_YSTATS.ssl_allow_insecure_client", arguments.ssl_allow_insecure_client
         );
+        gbuffer_decref(gbuf_command64);
         json_t *jn_ystats = kw_get_dict_value(0, kw_utility, "global", 0, 0);
         if(arguments.yuno_role) {
             json_object_set_new(jn_ystats, "C_YSTATS.yuno_role", json_string(arguments.yuno_role));

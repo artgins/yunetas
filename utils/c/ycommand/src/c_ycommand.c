@@ -223,6 +223,7 @@ SDATA (DTP_BOOLEAN,     "verbose",          0,          "1",            "Verbose
 SDATA (DTP_BOOLEAN,     "interactive",      0,          0,              "Interactive."),
 SDATA (DTP_INTEGER,     "wait",             0,          "1",            "Wait n seconds until exit"),
 SDATA (DTP_STRING,      "command",          0,          "",             "Command."),
+SDATA (DTP_STRING,      "command64",        0,          "",             "Command in base64: goes over `command`, and its (^^variables^^) are not replaced here"),
 SDATA (DTP_STRING,      "url",              0,          "ws://127.0.0.1:1991",  "Url to get Statistics. Can be a ip/hostname or a full url"),
 SDATA (DTP_STRING,      "yuno_name",        0,          "",             "Yuno name"),
 SDATA (DTP_STRING,      "yuno_role",        0,          "yuneta_agent", "Yuno role"),
@@ -334,6 +335,18 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     int interactive = gobj_read_bool_attr(gobj, "interactive");
+
+    /*
+     *  The command of -c, as it was written
+     */
+    const char *command64 = gobj_read_str_attr(gobj, "command64");
+    if(!empty_string(command64)) {
+        gbuffer_t *gbuf_command = gbuffer_base64_to_binary(command64, strlen(command64));
+        if(gbuf_command) {  // Error already logged
+            gobj_write_str_attr(gobj, "command", gbuffer_cur_rd_pointer(gbuf_command));
+            GBUFFER_DECREF(gbuf_command)
+        }
+    }
 
     /*
      *  Input screen size and editline (only needed in interactive mode)
@@ -3229,7 +3242,7 @@ PRIVATE int exec_one_command(hgobj gobj, const char *cmdline)
     char comment[512] = {0};
     gbuffer_t *gbuf_parsed_command = replace_cli_vars(cmdline, comment, sizeof(comment));
     if(!gbuf_parsed_command) {
-        printf("%s%s%s\n", On_Red BWhite, cmdline, Color_Off);
+        printf("%s%s%s\n%s\n", On_Red BWhite, cmdline, Color_Off, comment);
         clear_input_line(gobj);
         return ignore_fail ? 0 : -1;
     }
