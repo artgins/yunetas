@@ -289,7 +289,7 @@ Every reader of the files, which today read them with nothing:
 | A replica yuno, `rt_disk` follower | the same files, by hard link | needs the same key: the agent gives it to the yunos of the realm that declare the store |
 | `C_TRANGER` commands, `gui_treedb` | through the yuno | nothing: the yuno answers plain records, over TLS |
 | `tr2list`, `tr2search`, `tr2keys`, `treedb_list`, `list_queue_msgs2` | open the store read-only from a shell | a `--key-file`, or the key asked to the agent; without it they print the md2 and say that the content is encrypted |
-| `tr2check` | checks contents | without the key it checks frames and sizes, not tags |
+| `tr2check` | checks contents | a `--key-file` (and `--groups-dir`); without them the topic could not be checked: exit 2, not a FAIL |
 | `tr2migrate` | rewrites a store | the tool that encrypts an old store, and that changes a key for good |
 | `archive_sender`, a backup | copies files | nothing, and that is the gain: what leaves the node is ciphertext |
 | `export-db`, `print-tranger` | write plain json | must say so, or keep the frames: a plain export of an encrypted store is the leak (decision 7) |
@@ -673,7 +673,8 @@ ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
 
 # 4. Check
 ycommand -c 'command-yuno id=<master> service=<tranger> command=cipher-info'
-# -> {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
+# -> {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
+#     "not_read": {"no_key": 0, "bad_tag": 0}}
 ```
 
 The order matters. A replica that has not the new key cannot read the records

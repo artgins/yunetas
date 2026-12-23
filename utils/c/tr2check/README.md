@@ -33,7 +33,9 @@ The exit codes are:
 - 0: every check passes.
 - 1: a check failed. A topic with no record fails, because the tool examined nothing.
 - 2: the tool cannot examine the topic. The path is not a topic, or the path
-  does not resolve, or the memory cannot hold all the sequences of a key.
+  does not resolve, or the topic is encrypted and the tool has not its keys
+  (`--key-file`, `--groups-dir`), or the memory cannot hold all the sequences
+  of a key.
   In the last case, the load of the key stops there. A result on part of the
   key is not true, so the tool gives none. Up to 7.25.20 it said PASS in that case.
 
@@ -61,6 +63,8 @@ limit was higher, it made the hard limit lower.
 | `--list-max=N` | `20` | Examples listed per defect |
 | `--per-key` | off | Add the figures of every key |
 | `--output=FILE` | stdout | Write the json result in FILE, and nothing on stdout. FILE is written as FILE.tmp and renamed, so a FILE that exists holds a whole result. On exit 2, FILE says why: `{"result": "ERROR", "error": "..."}` |
+| `--key-file=FILE` | none | The keys of an encrypted store, a file of its owner alone |
+| `--groups-dir=DIR` | none | The files of keys of the groups of an encrypted store. It needs `--key-file` |
 
 The figures are:
 

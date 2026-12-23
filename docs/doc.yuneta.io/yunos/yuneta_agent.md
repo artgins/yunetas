@@ -2277,6 +2277,16 @@ of the topic can run. The user needs the permission `check-store`, also for
 | `seq_scope` | `key` | `key`: one sequence for each key. `topic`: one for the whole topic |
 | `rkey` | | Check only the keys that match this regular expression (POSIX extended) |
 | `list_max` | `5` | The examples listed for each defect |
+| `store_key` | | The name of the keys of an encrypted store, as `list-store-keys` says it |
+
+The topic of an encrypted store needs `store_key`. The agent gives tr2check
+the paths of the files of keys (`<name>.keys`, and `<name>.groups/` when it is
+there), and never a key. Without it the job ends with the `result` `ERROR`
+and the reason, because the topic could not be checked:
+
+```bash
+ycommand -c 'check-store path=mydb/acme/site.prod/raw_tracks store_key=mydb'
+```
 
 The answer comes at once, with the job:
 
@@ -2302,8 +2312,8 @@ One job runs at a time, because tr2check can take most of the free memory.
 A second one is refused with `busy`. The jobs are in
 `/yuneta/agent/check-store/<job>/`, and the agent keeps the last 10. A
 refusal has a `reason` in its `data`: `no-permission`, `bad-path`,
-`not-found`, `not-a-topic`, `bad-option`, `no-tool`, `busy`, `no-job-dir` or
-`launch-failed`, and for `check-store-status` also `bad-job`.
+`not-found`, `not-a-topic`, `bad-option`, `no-keys`, `no-tool`, `busy`,
+`no-job-dir` or `launch-failed`, and for `check-store-status` also `bad-job`.
 
 ### Deleting a directory of the store (`delete-store`)
 

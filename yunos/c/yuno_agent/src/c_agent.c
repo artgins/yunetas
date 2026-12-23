@@ -979,6 +979,7 @@ SDATAPM (DTP_STRING,    "seq_field",    0,              "seq",      "Field with 
 SDATAPM (DTP_STRING,    "seq_scope",    0,              "key",      "key: one sequence per key; topic: one for the whole topic"),
 SDATAPM (DTP_STRING,    "rkey",         0,              "",         "Check only the keys matching this regular expression (POSIX extended)"),
 SDATAPM (DTP_INTEGER,   "list_max",     0,              "5",        "Examples listed per defect"),
+SDATAPM (DTP_STRING,    "store_key",    0,              "",         "Name of the keys of an encrypted store (see list-store-keys). Without it the check of an encrypted topic ends in ERROR"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_check_store_status[] = {
@@ -9299,6 +9300,39 @@ PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
 
     /*
+     *  The keys of an encrypted store: tr2check gets the paths, never a key
+     */
+    const char *store_key = kw_get_str(gobj, kw, "store_key", "", 0);
+    char a_key_file[PATH_MAX + 16] = "";
+    char a_groups_dir[PATH_MAX + 16] = "";
+    if(!empty_string(store_key)) {
+        char keys_path[PATH_MAX];
+        if(!store_key_path(gobj, store_key, "", keys_path, sizeof(keys_path), &jn_why)) {
+            return refuse_with_reason(gobj, "bad-option", jn_why, kw);
+        }
+        if(access(keys_path, F_OK) != 0) {
+            return refuse_with_reason(gobj, "no-keys",
+                json_sprintf("%s: check-store refused: no keys of the store '%s', see list-store-keys",
+                    gobj_yuno_role_plus_name(), store_key),
+                kw  // owned
+            );
+        }
+        snprintf(a_key_file, sizeof(a_key_file), "--key-file=%s", keys_path);
+        char groups_name[NAME_MAX];
+        snprintf(groups_name, sizeof(groups_name), "%s.groups", store_key);
+        if(!build_path(keys_path, sizeof(keys_path),
+                gobj_read_str_attr(gobj, "store_keys_dir"), groups_name, NULL)) {
+            return refuse_with_reason(gobj, "bad-path",
+                json_sprintf("%s: the path of the keys is too long", gobj_yuno_role_plus_name()),
+                kw  // owned
+            );
+        }
+        if(is_directory(keys_path)) {
+            snprintf(a_groups_dir, sizeof(a_groups_dir), "--groups-dir=%s", keys_path);
+        }
+    }
+
+    /*
      *  The tool, and no other job running
      */
     char tool[PATH_MAX];
@@ -9359,18 +9393,22 @@ PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     /*
      *  The options that may be absent go last: a NULL ends the list
      */
-    const char *opt1 = NULL;
-    const char *opt2 = NULL;
+    const char *opts[4] = {NULL, NULL, NULL, NULL};
+    int n_opts = 0;
     if(expected > 0) {
-        opt1 = a_expected;
-        if(!empty_string(rkey)) {
-            opt2 = a_rkey;
-        }
-    } else if(!empty_string(rkey)) {
-        opt1 = a_rkey;
+        opts[n_opts++] = a_expected;
+    }
+    if(!empty_string(rkey)) {
+        opts[n_opts++] = a_rkey;
+    }
+    if(!empty_string(a_key_file)) {
+        opts[n_opts++] = a_key_file;
+    }
+    if(!empty_string(a_groups_dir)) {
+        opts[n_opts++] = a_groups_dir;
     }
 
-    json_t *jn_request = json_pack("{s:s, s:s, s:I, s:I, s:{s:I, s:s, s:s, s:s, s:I}}",
+    json_t *jn_request = json_pack("{s:s, s:s, s:I, s:I, s:{s:I, s:s, s:s, s:s, s:I, s:s}}",
         "job", job,
         "path", abs_path,
         "started_at", (json_int_t)time_in_seconds(),
@@ -9380,7 +9418,8 @@ PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             "seq_field", seq_field,
             "seq_scope", seq_scope,
             "rkey", rkey,
-            "list_max", list_max
+            "list_max", list_max,
+            "store_key", store_key
     );
     if(save_json_to_file(gobj, dir, "request.json",
             yuneta_xpermission(), yuneta_rpermission(), 0, TRUE, FALSE, json_incref(jn_request)) < 0) {
@@ -9394,7 +9433,7 @@ PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         );
     }
     pid_t pid = launch_daemon(TRUE, tool, abs_path,
-        a_output, a_seq_field, a_seq_scope, a_list_max, opt1, opt2, NULL);
+        a_output, a_seq_field, a_seq_scope, a_list_max, opts[0], opts[1], opts[2], opts[3], NULL);
     if(pid <= 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

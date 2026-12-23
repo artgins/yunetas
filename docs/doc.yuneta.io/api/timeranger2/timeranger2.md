@@ -4751,8 +4751,13 @@ json_t *tranger2_keys_info(
 **Returns**
 
 A json that is yours, for example
-`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}`.
+`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}}`.
 `required` says that the store has the marker of a store that encrypts.
+`not_read` counts the reads of an encrypted record that this handle refused:
+`no_key`, it has not the key (or the group of the record is locked), and
+`bad_tag`, the tag did not verify (a damaged record, or the keys of another
+store). With a directory of groups there are also `groups_dir` and `groups`,
+the groups in memory: `[{"group": "dev1", "current": 1}]`.
 
 ---
 

@@ -569,8 +569,11 @@ PUBLIC BOOL tranger2_group_name_ok(const char *group);
 
 /*
    What a tranger does with its keys, never the keys (return is yours):
-       {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
-   `required`: the store has the marker of a store that encrypts. With a
+       {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
+        "not_read": {"no_key": 0, "bad_tag": 0}}
+   `required`: the store has the marker of a store that encrypts.
+   `not_read`: the reads of an encrypted record that this handle refused,
+   for want of its key, or because its tag did not verify. With a
    directory of groups, also `groups_dir` and `groups`, the groups in
    memory: [{"group": "dev1", "current": 1}].
 */

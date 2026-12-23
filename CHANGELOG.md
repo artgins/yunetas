@@ -40,6 +40,14 @@ Encryption at rest of the stores, in three levels: the key of the system
   groups with `--groups-dir=<directory>` too. Example: `tr2list
   /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys
   --groups-dir=/yuneta/agent/keys/mydb.groups`.
+- **`tr2check` and `check-store` check an encrypted store.** `tr2check` has
+  `--key-file` and `--groups-dir` too, and `check-store` of the agent has the
+  new parameter `store_key`, the name that `list-store-keys` says. Without the
+  keys the answer was `FAIL`, as if the topic had defects; now the topic could
+  not be checked: exit 2, and `error` says what to give. Example:
+  `check-store path=mydb/acme/site.prod/raw_tracks store_key=mydb`.
+  `tranger2_keys_info()` has the new `not_read`, the reads refused for want of
+  a key and for a tag that does not verify.
 - **The agent keeps the keys of the encrypted stores.** Four new commands:
   `create-store-key name=<name>` makes `/yuneta/agent/keys/<name>.keys` (mode
   `0600`) with a random key, `rotate-store-key` adds a key version to it,

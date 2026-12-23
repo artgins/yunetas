@@ -2462,12 +2462,15 @@ PUBLIC int tranger2_sync(json_t *tranger)
 PUBLIC json_t *tranger2_keys_info(json_t *tranger)
 {
     tr2_keyring_t *keyring = tranger_keyring(tranger);
-    json_t *jn_info = json_pack("{s:b, s:b, s:b, s:i, s:o}",
+    json_t *jn_info = json_pack("{s:b, s:b, s:b, s:i, s:o, s:{s:I, s:I}}",
         "keys", keyring? 1: 0,
         "encrypt", json_is_true(json_object_get(tranger, "cipher_records"))? 1: 0,
         "required", json_is_true(json_object_get(tranger, "cipher_required"))? 1: 0,
         "current", keyring? cipher_ops->current(keyring): 0,
-        "versions", keyring? cipher_ops->versions(keyring): json_array()
+        "versions", keyring? cipher_ops->versions(keyring): json_array(),
+        "not_read",
+            "no_key", json_integer_value(json_object_get(tranger, "cipher_reads_no_key")),
+            "bad_tag", json_integer_value(json_object_get(tranger, "cipher_reads_bad_tag"))
     );
     const char *groups_dir = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
     if(groups_dir) {
@@ -23104,6 +23107,13 @@ PRIVATE json_t *read_record_content(
             );
         }
         if(opened < 0) {
+            const char *counter = opened == TR2_CIPHER_NO_KEY? "cipher_reads_no_key":
+                opened == TR2_CIPHER_BAD_TAG? "cipher_reads_bad_tag": NULL;
+            if(counter) {
+                json_object_set_new(tranger, counter,
+                    json_integer(json_integer_value(json_object_get(tranger, counter)) + 1)
+                );
+            }
             gobj_log_critical(gobj, 0, // Let continue, will be a message lost
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TRANGER,

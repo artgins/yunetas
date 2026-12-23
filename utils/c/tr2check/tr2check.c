@@ -28,6 +28,11 @@
  *            to the second otherwise (`latency_resolution_ms` says which).
  *          - Rate: records / (last `__t__` - first `__t__`).
  *
+ *          - An encrypted store is read with --key-file (and --groups-dir
+ *            for the records of its groups). A record that this process has
+ *            not the key of is not a defect of the topic: the topic could
+ *            not be checked (exit 2), and the error says which option.
+ *
  *          The result is ONE json document on stdout; logs go to stderr.
  *          Exit code: 0 every check passes, 1 a check failed, 2 the topic
  *          could not be checked.
@@ -99,6 +104,8 @@ struct arguments {
     char *list_max;
     int per_key;
     char *output;
+    char *key_file;
+    char *groups_dir;
 };
 
 typedef struct {
@@ -222,6 +229,10 @@ static struct argp_option options[] = {
 {"per-key",             11,     0,                  0,      "Add the figures of every key.", 6},
 {"output",              12,     "FILE",             0,      "Write the json result in FILE instead of stdout, whole or not at all (FILE.tmp, then renamed). On exit 2 FILE says why: {\"result\": \"ERROR\", \"error\": ...}.", 6},
 
+{0,                     0,      0,                  0,      "Encrypted store",  30},
+{"key-file",            400,    "FILE",             0,      "File with the keys of an encrypted store (of its owner alone, see tranger2_set_keys()). Without it the encrypted records are not read, and the check ends with exit 2.", 30},
+{"groups-dir",          401,    "DIR",              0,      "Directory with the files of keys of the groups of an encrypted store (<group>.keys, of its owner alone, see tranger2_set_groups_dir()). It needs --key-file.", 30},
+
 {0}
 };
 
@@ -290,6 +301,12 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
         break;
     case 12:
         arguments_->output = arg;
+        break;
+    case 400:
+        arguments_->key_file = arg;
+        break;
+    case 401:
+        arguments_->groups_dir = arg;
         break;
 
     case ARGP_KEY_ARG:
@@ -693,6 +710,65 @@ PRIVATE int load_record_callback(
 }
 
 /***************************************************************************
+ *  Give the store its keys. Return -1, said, when they do not load.
+ ***************************************************************************/
+PRIVATE int set_store_keys(json_t *tranger)
+{
+    if(arguments.groups_dir && !arguments.key_file) {
+        say_error("%s: --groups-dir needs --key-file too", NAME);
+        return -1;
+    }
+    if(arguments.key_file &&
+            tranger2_set_keys_from_file(tranger, arguments.key_file) < 0) {
+        say_error("%s: cannot load the keys of the store from '%s'", NAME, arguments.key_file);
+        return -1;
+    }
+    if(arguments.groups_dir &&
+            tranger2_set_groups_dir(tranger, arguments.groups_dir, FALSE) < 0) {
+        say_error("%s: cannot use the keys of the groups of '%s'", NAME, arguments.groups_dir);
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Were there keys not read for want of the keys of the store? That says
+ *  nothing of the topic, so it is not a FAIL. TRUE, said, when the topic
+ *  could not be checked.
+ *  A tag that does not verify is a damaged record, a defect of the topic,
+ *  unless no record at all was read: then the keys are of another store.
+ ***************************************************************************/
+PRIVATE BOOL store_keys_missing(json_t *tranger)
+{
+    if(check.unreadable_keys == 0) {
+        return FALSE;
+    }
+    json_t *jn_info = tranger2_keys_info(tranger);
+    json_t *jn_not_read = json_object_get(jn_info, "not_read");
+    json_int_t no_key = json_integer_value(json_object_get(jn_not_read, "no_key"));
+    json_int_t bad_tag = json_integer_value(json_object_get(jn_not_read, "bad_tag"));
+    JSON_DECREF(jn_info)
+
+    if(no_key > 0 && !arguments.key_file) {
+        say_error("%s: the topic has encrypted records, and %llu of %llu keys are not read: give the keys of the store with --key-file",
+            NAME, (unsigned long long)no_key, (unsigned long long)check.keys);
+        return TRUE;
+    }
+    if(bad_tag > 0 && check.records == 0) {
+        say_error("%s: no record is read with the keys of '%s': they are of another store",
+            NAME, arguments.key_file);
+        return TRUE;
+    }
+    if(no_key > 0) {
+        say_error("%s: %llu of %llu keys are not read with the keys given: a key version that --key-file has not, or a group with no keys (%s)",
+            NAME, (unsigned long long)no_key, (unsigned long long)check.keys,
+            arguments.groups_dir? arguments.groups_dir : "no --groups-dir");
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/***************************************************************************
  *  Walk one key
  ***************************************************************************/
 PRIVATE void check_key(json_t *tranger, const char *topic_name, const char *key)
@@ -818,6 +894,12 @@ PRIVATE int check_topic(char *topic_path)
         return EXIT_ERROR;
     }
 
+    if(set_store_keys(tranger) < 0) {
+        // Error already said
+        tranger2_shutdown(tranger);
+        return EXIT_ERROR;
+    }
+
     json_t *topic = tranger2_open_topic(tranger, topic_name, FALSE);
     if(!topic) {
         say_error("%s: cannot open the topic '%s'", NAME, topic_name);
@@ -851,7 +933,8 @@ PRIVATE int check_topic(char *topic_path)
     }
     JSON_DECREF(jn_keys)
 
-    if(check.load_aborted) {
+    if(check.load_aborted || store_keys_missing(tranger)) {
+        // Error already said
         tranger2_close_topic(tranger, topic_name);
         tranger2_shutdown(tranger);
         return EXIT_ERROR;

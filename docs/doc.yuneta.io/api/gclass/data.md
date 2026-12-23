@@ -203,7 +203,8 @@ same ERROR for its reads. **A lost key is lost data.** The command
 
 ```bash
 command-yuno id=<id> service=<tranger> command=cipher-info
-# -> {"keys": true, "encrypt": true, "required": true, "current": 1, "versions": [1]}
+# -> {"keys": true, "encrypt": true, "required": true, "current": 1, "versions": [1],
+#     "not_read": {"no_key": 0, "bad_tag": 0}}
 ```
 
 The agent of the node makes the file and rotates its key: see

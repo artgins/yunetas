@@ -327,6 +327,16 @@ PRIVATE json_t *reopen(json_t *jn_keys)
  *  What the load of a key logs at its first record that cannot be read:
  *  the load of the key stops there, as at any record that cannot be read
  */
+PRIVATE int check_not_read(json_t *tranger, const char *what, int no_key, int bad_tag)
+{
+    json_t *jn_info = tranger2_keys_info(tranger);
+    json_t *jn_not_read = kw_get_dict(0, jn_info, "not_read", 0, 0);
+    int result = expect_int(what, (long)kw_get_int(0, jn_not_read, "no_key", -1, 0), no_key);
+    result += expect_int(what, (long)kw_get_int(0, jn_not_read, "bad_tag", -1, 0), bad_tag);
+    JSON_DECREF(jn_info)
+    return result;
+}
+
 PRIVATE json_t *not_read(void)
 {
     return json_pack("[{s:s}, {s:s}]", "msg", MSG_NOT_READ, "msg", MSG_LOAD_STOPS);
@@ -372,8 +382,9 @@ PRIVATE int test_encrypted_store(void)
     result += expect_int("1. size of the md2", (long)file_size_of("md2"), 4*ROW);
 
     json_t *jn_info = tranger2_keys_info(tranger);
-    json_t *jn_expected = json_pack("{s:b, s:b, s:b, s:i, s:[i]}",
-        "keys", 1, "encrypt", 1, "required", 1, "current", 1, "versions", 1);
+    json_t *jn_expected = json_pack("{s:b, s:b, s:b, s:i, s:[i], s:{s:i, s:i}}",
+        "keys", 1, "encrypt", 1, "required", 1, "current", 1, "versions", 1,
+        "not_read", "no_key", 0, "bad_tag", 0);
     if(!json_equal(jn_info, jn_expected)) {
         printf("%sERROR%s --> 1: keys info\n", On_Red BWhite, Color_Off);
         gobj_trace_json(0, jn_info, "found");
@@ -432,6 +443,7 @@ PRIVATE int test_without_keys(void)
     set_expected_results("2. a master without the keys", errors, NULL, NULL, 1);
     tranger = reopen(NULL);
     result += check_list(tranger, "2. the list", "");
+    result += check_not_read(tranger, "2. not read, no key", 1, 0);
     if(append(tranger, 4) == 0) {
         printf("%sERROR%s --> 2: an append with no keys was taken\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -472,6 +484,7 @@ PRIVATE int test_wrong_key(void)
     set_expected_results("3. a wrong key reads nothing", not_read(), NULL, NULL, 1);
     tranger = reopen(keys(KEY_1_BAD, NULL, 0, 1));
     result += check_list(tranger, "3. the list", "");
+    result += check_not_read(tranger, "3. not read, bad tag", 0, 1);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
