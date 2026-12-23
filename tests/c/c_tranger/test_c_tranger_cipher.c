@@ -8,6 +8,9 @@
  *        has keys and encrypts, with its key versions and never a key; a
  *        record added by command is not in clear in the content file, and
  *        a list by command reads it back;
+ *      - the file of keys is rotated: the store has the key it read until
+ *        `reload-keys`, then it writes with the new one and reads the
+ *        records of both;
  *      - a C_TRANGER whose `keys_file` does not load: a CRITICAL at its
  *        `on_critical_error`, and its add-record is refused. The store
  *        writes no plain record because its keys were lost.
@@ -206,16 +209,45 @@ PRIVATE int do_test(void)
     check_bool("read back in clear",
         strcmp(kw_get_str(0, json_array_get(jn_records, 0), "content", "", 0), MARK) == 0, TRUE);
     JSON_DECREF(r)
+
+    /*
+     *  The rotation: the store has the key it read until reload-keys
+     */
+    json_t *jn_rotated = tranger2_keys_file_rotate(0, path_keys);
+    check_int("the file of keys is rotated", kw_get_int(0, jn_rotated, "current", 0, 0), 2);
+    JSON_DECREF(jn_rotated)
+    r = gobj_command(yuno, "cipher-info", json_object(), yuno);
+    check_int("before reload-keys the store has the version 1",
+        kw_get_int(0, kw_get_dict(0, r, "data", 0, 0), "current", 0, 0), 1);
+    JSON_DECREF(r)
+    r = gobj_command(yuno, "reload-keys", json_object(), yuno);
+    check_int("reload-keys", kw_get_int(0, r, "result", -999, 0), 0);
+    check_int("after it the store has the version 2",
+        kw_get_int(0, kw_get_dict(0, r, "data", 0, 0), "current", 0, 0), 2);
+    answer = json_dumps(r, JSON_COMPACT);
+    check_bool("reload-keys: no key in the answer", answer && strstr(answer, KEY_1) != NULL, FALSE);
+    if(answer) {
+        gbmem_free(answer);
+    }
+    JSON_DECREF(r)
+    check_int("add-record with the new key", add_record(yuno, 3), 0);
+    r = gobj_command(yuno, "open-list",
+        json_pack("{s:s, s:s, s:s, s:b}",
+            "list_id", "all2", "topic_name", TOPIC_NAME, "key", "A", "return_data", 1), yuno);
+    check_int("the records of both keys are read", json_array_size(kw_get_list(0, r, "data", 0, 0)), 3);
+    JSON_DECREF(r)
+    check_int("no record is in clear in the content file", count_mark(path_database), 0);
     global_result += test_json(NULL);
 
     /*-------------------------------------------------*
      *      A C_TRANGER whose keys do not load
      *-------------------------------------------------*/
     set_expected_results("cipher: a keys_file that does not load",
-        json_pack("[{s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Cannot read the file of keys of the store",
             "msg", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
-            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written",
+            "msg", "Cannot read the file of keys of the store"
         ), NULL, NULL, 1
     );
     hgobj tranger2 = gobj_create_service(
@@ -241,6 +273,9 @@ PRIVATE int do_test(void)
     build_path(path_content, sizeof(path_content),
         path_database2, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
     check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
+    r = gobj_command(tranger2, "reload-keys", json_object(), tranger2);
+    check_int("reload-keys of a file that does not load: refused", kw_get_int(0, r, "result", -999, 0), -1);
+    JSON_DECREF(r)
     global_result += test_json(NULL);
 
     unlink(path_keys);

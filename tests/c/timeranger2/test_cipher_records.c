@@ -34,6 +34,12 @@
  *     10. plain records whose rows carry the flag (a topic created with
  *         sf_cipher_record up to 7.34.57, when the flag did nothing) are
  *         read as the plain records they are.
+ *     11. the files of keys of the keeper: tranger2_keys_file_create()
+ *         makes a file 0600 and never replaces one; after
+ *         tranger2_keys_file_rotate() the store goes on with its key
+ *         until it reads the file again, and then writes with the new
+ *         one and reads the records of both; a file that is no keyring
+ *         is left as it is.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -776,6 +782,117 @@ PRIVATE int test_flagged_plain_records(void)
 }
 
 /***************************************************************************
+ *  11. The files of keys of the keeper: created, rotated, read again
+ ***************************************************************************/
+PRIVATE int test_keys_files(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_root, "tr_cipher_records.keeper.keys", NULL);
+    unlink(path);
+
+    set_expected_results("11. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(NULL, 0);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("11. a file of keys is created, and never replaced",
+        json_pack("[{s:s}]", "msg", "Cannot create the file of keys, it exists"),
+        NULL, NULL, 1
+    );
+    json_t *jn_info = tranger2_keys_file_create(0, path);
+    json_t *jn_expected = json_pack("{s:i, s:[i], s:b, s:s}",
+        "current", 1, "versions", 1, "encrypt", 1, "suite", "aes-256-gcm");
+    if(!json_equal(jn_info, jn_expected)) {
+        printf("%sERROR%s --> 11: info of the new file\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_expected)
+    struct stat st;
+    if(stat(path, &st) < 0 || (st.st_mode & 07777) != 0600) {
+        printf("%sERROR%s --> 11: the file is not 0600\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    off_t size = filesize(path);
+    jn_info = tranger2_keys_file_create(0, path);
+    if(jn_info || filesize(path) != size) {
+        printf("%sERROR%s --> 11: a file that exists was replaced\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    result += test_json(NULL);
+
+    set_expected_results("11. the store writes with the key, and with the next one after a rotation",
+        NULL, NULL, NULL, 1);
+    result += (tranger2_set_keys_from_file(tranger, path) < 0)? -1: 0;
+    result += (append(tranger, 1) < 0)? -1: 0;
+
+    jn_info = tranger2_keys_file_rotate(0, path);
+    jn_expected = json_pack("{s:i, s:[i, i], s:b, s:s}",
+        "current", 2, "versions", 1, 2, "encrypt", 1, "suite", "aes-256-gcm");
+    if(!json_equal(jn_info, jn_expected)) {
+        printf("%sERROR%s --> 11: info of the rotated file\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_expected)
+    if(stat(path, &st) < 0 || (st.st_mode & 07777) != 0600) {
+        printf("%sERROR%s --> 11: the rotated file is not 0600\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+
+    /*
+     *  The store goes on with the key it has until it reads the file again
+     */
+    result += (append(tranger, 2) < 0)? -1: 0;
+    jn_info = tranger2_keys_info(tranger);
+    result += expect_int("11. current before the reload", (long)kw_get_int(0, jn_info, "current", 0, 0), 1);
+    JSON_DECREF(jn_info)
+    result += (tranger2_set_keys_from_file(tranger, path) < 0)? -1: 0;
+    jn_info = tranger2_keys_info(tranger);
+    result += expect_int("11. current after the reload", (long)kw_get_int(0, jn_info, "current", 0, 0), 2);
+    JSON_DECREF(jn_info)
+    result += (append(tranger, 3) < 0)? -1: 0;
+    result += check_list(tranger, "11. the three records", "A@1 A@2 A@3");
+    result += expect_int("11. marks", count_mark(), 0);
+
+    jn_info = tranger2_keys_file_info(0, path);
+    result += expect_int("11. info: current", (long)kw_get_int(0, jn_info, "current", 0, 0), 2);
+    JSON_DECREF(jn_info)
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("11. a file that is no keyring is not rotated",
+        json_pack("[{s:s}]", "msg", "The file of keys of the store is not json"),
+        NULL, NULL, 1
+    );
+    char bad_path[PATH_MAX];
+    build_path(bad_path, sizeof(bad_path), path_root, "tr_cipher_records.bad.keys", NULL);
+    unlink(bad_path);
+    int fd = open(bad_path, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600);
+    if(fd < 0 || write(fd, "not json", 8) != 8) {
+        result += -1;
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    jn_info = tranger2_keys_file_rotate(0, bad_path);
+    if(jn_info || filesize(bad_path) != 8) {
+        printf("%sERROR%s --> 11: a bad file was rotated\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    unlink(bad_path);
+    unlink(path);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -795,6 +912,7 @@ PRIVATE int do_test(void)
     result += test_way_back();
     result += test_refused_keys();
     result += test_flagged_plain_records();
+    result += test_keys_files();
 
     return result;
 }

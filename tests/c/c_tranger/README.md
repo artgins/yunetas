@@ -194,5 +194,7 @@ whose `keys_file` does not load:
   key version, and no key.
 - A record added by command is not in clear in the content file, and a
   one-shot list reads it back in clear.
+- The file of keys is rotated: the store has the version 1 until
+  `reload-keys`, then the version 2, and it reads the records of both.
 - The second `C_TRANGER` logs a CRITICAL (*"The keys of the store do not
   load..."*), and its `add-record` is refused with nothing written.

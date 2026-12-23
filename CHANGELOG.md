@@ -90,6 +90,19 @@ The corrections of the review of 7.34.57.
   and a read 24 % more; a store with no keys costs the same as before. The key
   of a group and the key of the end user are not implemented. See
   `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13.
+- **The agent keeps the keys of the encrypted stores.** Four new commands:
+  `create-store-key name=<name>` makes `/yuneta/agent/keys/<name>.keys` (mode
+  `0600`) with a random key, `rotate-store-key` adds a key version to it,
+  `list-store-keys` lists the files with their versions, and
+  `delete-store-key name=<name> force=1` deletes one, and every record
+  encrypted with it is lost. No answer, log or audit record has a key. The
+  directory is the new attribute `store_keys_dir`. `list-store-keys` is in the
+  role `agent-read`, the other three in `agent-deploy`. `C_TRANGER` has the
+  new command `reload-keys`, which reads its `keys_file` again: after a
+  rotation, reload the replicas first and the master last. New calls of the
+  store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
+  `tranger2_keys_file_rotate()` and `tranger2_keys_file_info()`. See
+  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §14.
 - **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
   `sync_ms` a master asks the kernel, on a timer, to write to the disk what
   the store wrote. A power cut then loses that time at most. The default is 0:

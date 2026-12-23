@@ -27,7 +27,10 @@
  ****************************************************************************/
 #include <string.h>
 #include <limits.h>
+#include <stdio.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
 #include <yuneta_config.h>
@@ -169,6 +172,9 @@ PRIVATE int tr2_cipher_open(
 );
 
 PRIVATE void wipe_json_keys(json_t *jn_keys);
+PRIVATE json_t *load_keys_file(hgobj gobj, const char *path);
+PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file);
+PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys);
 PRIVATE void wipe(void *p, size_t len);
 PRIVATE int hmac_sha256(
     hgobj gobj,
@@ -294,6 +300,60 @@ PUBLIC int tranger2_set_keys_from_file(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
+    json_t *jn_keys = load_keys_file(gobj, path);
+    if(!jn_keys) {
+        return -1;  // Error already logged
+    }
+    return tranger2_set_keys(tranger, jn_keys);
+}
+
+/***************************************************************************
+ *  A new key of a store: 64 hex digits and a NUL. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize)
+{
+    uint8_t raw[TR2_STORE_KEY_SIZE];
+
+    if(!bf || bfsize < 2*TR2_STORE_KEY_SIZE + 1) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Buffer too small for a key of a store",
+            "size",         "%d", (int)bfsize,
+            NULL
+        );
+        return -1;
+    }
+#if !defined(CONFIG_HAVE_OPENSSL) && defined(CONFIG_HAVE_MBEDTLS)
+    if(psa_crypto_init() != PSA_SUCCESS) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "psa_crypto_init() FAILED",
+            NULL
+        );
+        return -1;
+    }
+#endif
+    if(random_bytes(gobj, raw, sizeof(raw)) < 0) {
+        return -1;  // Error already logged
+    }
+    static const char digits[] = "0123456789abcdef";
+    for(int i = 0; i < TR2_STORE_KEY_SIZE; i++) {
+        bf[2*i] = digits[raw[i] >> 4];
+        bf[2*i + 1] = digits[raw[i] & 0x0F];
+    }
+    bf[2*TR2_STORE_KEY_SIZE] = 0;
+    wipe(raw, sizeof(raw));
+    return 0;
+}
+
+/***************************************************************************
+ *  Load a file of keys, with the checks of its owner and its mode.
+ *  Return is yours (wipe_json_keys() before its decref), or NULL (logged).
+ ***************************************************************************/
+PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
+{
     struct stat st;
     if(empty_string(path) || stat(path, &st) < 0) {
         gobj_log_error(gobj, 0,
@@ -305,7 +365,7 @@ PUBLIC int tranger2_set_keys_from_file(
             "serrno",       "%s", strerror(errno),
             NULL
         );
-        return -1;
+        return NULL;
     }
     if(!S_ISREG(st.st_mode) || (st.st_mode & 077)) {
         char mode_text[16];
@@ -318,12 +378,12 @@ PUBLIC int tranger2_set_keys_from_file(
             "mode",         "%s", mode_text,
             NULL
         );
-        return -1;
+        return NULL;
     }
 
     json_error_t error = {0};
     json_t *jn_keys = json_load_file(path, 0, &error);
-    if(!jn_keys) {
+    if(!json_is_object(jn_keys)) {
         /*
          *  The text of the parse error is not logged: it can quote a key
          */
@@ -335,9 +395,251 @@ PUBLIC int tranger2_set_keys_from_file(
             "line",         "%d", error.line,
             NULL
         );
+        JSON_DECREF(jn_keys)
+        return NULL;
+    }
+    return jn_keys;
+}
+
+/***************************************************************************
+ *  Write a file of keys so that it is whole or it is not there: a file
+ *  beside it (0600), synced, then put under its name, and the directory
+ *  synced. With `new_file` the name must not exist (link(), which never
+ *  replaces); else it replaces the file (rename()).
+ *  `jn_keys` is NOT owned. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file)
+{
+    char tmp_path[PATH_MAX];
+    int ln = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%d", path, (int)getpid());
+    if(ln < 0 || (size_t)ln >= sizeof(tmp_path)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Path of the file of keys too long",
+            "path",         "%s", path,
+            NULL
+        );
         return -1;
     }
-    return tranger2_set_keys(tranger, jn_keys);
+
+    char *text = json_dumps(jn_keys, JSON_INDENT(4));
+    if(!text) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "Cannot write the file of keys, json_dumps() FAILED",
+            "path",         "%s", path,
+            NULL
+        );
+        return -1;
+    }
+    size_t text_len = strlen(text);
+
+    int ret = 0;
+    const char *failed = NULL;
+    unlink(tmp_path);   // of a process with this pid that died here
+    int fd = open(tmp_path, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
+    if(fd < 0) {
+        failed = "open";
+    } else if(write(fd, text, text_len) != (ssize_t)text_len) {
+        failed = "write";
+    } else if(fsync(fd) < 0) {
+        failed = "fsync";
+    }
+    int err = errno;
+    if(fd >= 0) {
+        close(fd);
+    }
+    if(!failed) {
+        if(new_file) {
+            if(link(tmp_path, path) < 0) {
+                failed = "link";
+                err = errno;
+            }
+        } else {
+            if(rename(tmp_path, path) < 0) {
+                failed = "rename";
+                err = errno;
+            }
+        }
+    }
+    wipe(text, text_len);
+    gbmem_free(text);
+
+    if(failed) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", (new_file && err == EEXIST)?
+                "Cannot create the file of keys, it exists":
+                "Cannot write the file of keys",
+            "path",         "%s", path,
+            "step",         "%s", failed,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        ret = -1;
+    }
+    unlink(tmp_path);   // with new_file it is a second name; after a rename it is gone
+
+    if(ret == 0) {
+        /*
+         *  The name reaches the disk too
+         */
+        char dir_path[PATH_MAX];
+        snprintf(dir_path, sizeof(dir_path), "%s", path);
+        char *slash = strrchr(dir_path, '/');
+        if(slash && slash != dir_path) {
+            *slash = 0;
+        } else if(slash) {
+            dir_path[1] = 0;
+        } else {
+            snprintf(dir_path, sizeof(dir_path), ".");
+        }
+        int dir_fd = open(dir_path, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+        if(dir_fd < 0 || fsync(dir_fd) < 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot sync the directory of the file of keys",
+                "path",         "%s", dir_path,
+                "errno",        "%d", errno,
+                "serrno",       "%s", strerror(errno),
+                NULL
+            );
+        }
+        if(dir_fd >= 0) {
+            close(dir_fd);
+        }
+    }
+    return ret;
+}
+
+/***************************************************************************
+ *  What a file of keys holds, never the keys: {"current", "versions",
+ *  "encrypt", "suite"}. NULL (logged) when its keys are not a keyring.
+ *  `jn_keys` is NOT owned.
+ ***************************************************************************/
+PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys)
+{
+    tr2_keyring_t *keyring = tr2_keyring_create(gobj, jn_keys);
+    if(!keyring) {
+        return NULL;    // Error already logged
+    }
+    const char *suite = json_string_value(json_object_get(jn_keys, "suite"));
+    json_t *jn_info = json_pack("{s:i, s:o, s:b, s:s}",
+        "current", tr2_keyring_current(keyring),
+        "versions", tr2_keyring_versions(keyring),
+        "encrypt", json_is_false(json_object_get(jn_keys, "encrypt"))? 0: 1,
+        "suite", empty_string(suite)? "aes-256-gcm": suite
+    );
+    tr2_keyring_destroy(keyring);
+    return jn_info;
+}
+
+/***************************************************************************
+ *  Make a new file of keys, with one key. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path)
+{
+    char hex[2*TR2_STORE_KEY_SIZE + 1];
+    if(empty_string(path)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "What file of keys?",
+            NULL
+        );
+        return NULL;
+    }
+    if(tranger2_generate_key(gobj, hex, sizeof(hex)) < 0) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_keys = json_pack("{s:i, s:{s:s}}", "current", 1, "keys", "1", hex);
+    wipe(hex, sizeof(hex));
+
+    json_t *jn_info = NULL;
+    if(jn_keys && save_keys_file(gobj, path, jn_keys, TRUE) == 0) {
+        jn_info = keys_file_summary(gobj, jn_keys);
+    }   // else Error already logged
+    if(jn_keys) {
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+    }
+    return jn_info;
+}
+
+/***************************************************************************
+ *  Add a key version to a file of keys, the new current one. See
+ *  timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
+{
+    json_t *jn_keys = load_keys_file(gobj, path);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+
+    /*
+     *  The file is a good keyring before anything is added to it
+     */
+    json_t *jn_before = keys_file_summary(gobj, jn_keys);
+    if(!jn_before) {
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+        return NULL;    // Error already logged
+    }
+    int highest = 0;
+    int idx;
+    json_t *jn_version;
+    json_array_foreach(json_object_get(jn_before, "versions"), idx, jn_version) {
+        if(json_integer_value(jn_version) > highest) {
+            highest = (int)json_integer_value(jn_version);
+        }
+    }
+    JSON_DECREF(jn_before)
+
+    json_t *jn_info = NULL;
+    char hex[2*TR2_STORE_KEY_SIZE + 1];
+    char name[16];
+    if(highest >= 65535) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The file of keys has its last version (65535): no key can be added",
+            "path",         "%s", path,
+            NULL
+        );
+    } else if(tranger2_generate_key(gobj, hex, sizeof(hex)) == 0) {
+        snprintf(name, sizeof(name), "%d", highest + 1);
+        json_object_set_new(json_object_get(jn_keys, "keys"), name, json_string(hex));
+        json_object_set_new(jn_keys, "current", json_integer(highest + 1));
+        wipe(hex, sizeof(hex));
+        if(save_keys_file(gobj, path, jn_keys, FALSE) == 0) {
+            jn_info = keys_file_summary(gobj, jn_keys);
+        }   // else Error already logged
+    }   // else Error already logged
+
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    return jn_info;
+}
+
+/***************************************************************************
+ *  What a file of keys holds, never the keys. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path)
+{
+    json_t *jn_keys = load_keys_file(gobj, path);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_info = keys_file_summary(gobj, jn_keys);
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    return jn_info;
 }
 
 /***************************************************************************

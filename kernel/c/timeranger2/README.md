@@ -804,6 +804,9 @@ it never writes plain records by accident. A utility reads such a store with
 [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13 has the
 format of the key file, the rotation of a key, the way back, the measured
 cost and what is not implemented (a key of a group, a key of the end user).
+The agent of the node makes and rotates the files of keys (`create-store-key`,
+`rotate-store-key`, `list-store-keys`), and a yuno reads a rotated file with
+the command `reload-keys` of `C_TRANGER`: §14 of the same page.
 
 ## Sync to disk
 

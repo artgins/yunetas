@@ -1,8 +1,8 @@
 # Design: encryption at rest for timeranger2 and treedb
 
-Status: **PHASE 1 IMPLEMENTED** (2026-12-23), the rest is a proposal. §13 says
-what is in the code, the decisions it took, its measured cost and what it
-does not do. The sections before it are the study as it was written, before
+Status: **PHASES 1 AND 2 IMPLEMENTED** (2026-12-23), the rest is a proposal.
+§13 says what is in the code of phase 1, the decisions it took, its measured
+cost and what it does not do. §14 is phase 2: the agent as keeper of the keys. The sections before it are the study as it was written, before
 the code. It
 answers the question *"what does Yuneta lack so that the data in a treedb or
 a timeranger2 store is kept encrypted, post-quantum, with a key of the end
@@ -510,8 +510,8 @@ that the append already has.
   protects a backup or an archive batch that leaves the node without the key
   file. Keep the key file out of the backup of the store.
 - **A lost key is lost data.** The store has no other copy.
-- Phase 2 (the agent as keeper, the key given to the replica yunos), L2 and
-  L3 are not implemented.
+- L2 (the key of a group) and L3 (the key of the end user) are not
+  implemented. Phase 2 is in §14.
 - `tr2migrate` does not encrypt the old records of a store. They stay plain
   until retention takes them.
 - The mbedTLS backend (PSA) was checked with a small program outside the
@@ -520,3 +520,94 @@ that the append already has.
   The test suite itself ran on the OpenSSL build only. On mbedTLS a record
   imports its key again, so it is slower than the figures above.
 - The ESP32 port is not touched.
+
+## 14. Phase 2: the agent keeps the keys
+
+The agent of a node makes the files of keys, rotates them and lists them. The
+operator does not write a key by hand: a typing error in a key is lost data.
+The test is `tests/c/c_agent_store_keys` (the real agent in a sandbox).
+
+### The commands of the agent
+
+| Command | What it does |
+|---|---|
+| `create-store-key name=<name>` | Makes `/yuneta/agent/keys/<name>.keys`, mode `0600`, with one random key. A name that exists is refused |
+| `rotate-store-key name=<name>` | Adds a key version to the file, the new current one. The old versions stay |
+| `list-store-keys` | For each file: its name, its path, its versions and the current one |
+| `delete-store-key name=<name> force=1` | Deletes the file. Every record encrypted with its keys is lost for good |
+
+No answer, log or audit record has a key. A file is written whole or not at
+all: a file beside it, synced, then put under its name.
+
+### A new encrypted store
+
+```bash
+ycommand -c 'create-store-key name=mydb'
+# -> ... keys mydb created. Its path is the keys_file of the tranger ...
+#    {"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 1, "versions": [1], ...}
+```
+
+Put the path in the configuration of the tranger of the yuno, and of each
+replica yuno of the same store:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
+}
+```
+
+Copy the file to a safe place that is not the backup of the store.
+
+### The rotation of a key
+
+```bash
+# 1. A new key version in the file
+ycommand -c 'rotate-store-key name=mydb'
+
+# 2. Each replica yuno reads the file again: it learns the new key
+ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
+
+# 3. The master last: it writes with the new key from then on
+ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
+
+# 4. Check
+ycommand -c 'command-yuno id=<master> service=<tranger> command=cipher-info'
+# -> {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
+```
+
+The order matters. A replica that has not the new key cannot read the records
+that the master writes with it. A yuno that starts reads the file, so a
+restart does the same as `reload-keys`. Copy the rotated file to the safe
+place again: it has a key that the old copy has not.
+
+A rotation does not encrypt the old records again. They stay readable with
+their version, which stays in the file.
+
+### Decisions taken
+
+- **The yuno reads its keys from a file, the agent does not hand them at
+  start.** §5.1 proposed a file descriptor or a first command. Two facts are
+  against it. A yuno that dies is started again by its watcher (`ydaemon`),
+  with no agent in between, and it would come back with no key. And the agent
+  and the yunos run as the same user, so a key in the memory of the agent is
+  no safer from that user than a file of mode `0600`.
+- **The keys are in `/yuneta/agent/keys`, not in `/yuneta/store`.** A backup
+  of the stores then does not carry their keys. The directory is the
+  attribute `store_keys_dir` of the agent, made with mode `0700`.
+- **The roles of a closed leaf.** `list-store-keys` is in `agent-read`. The
+  other three are in `agent-deploy`.
+- **`delete-store-key` is the crypto-shredding of §5.2 for a whole store.**
+  It needs `force=1`. A yuno that has the keys in memory reads its store
+  until it stops.
+
+### What it does not do
+
+- The agent does not send `reload-keys` to the yunos: the operator does, in
+  the order above.
+- A node does not send its keys to another node, and the control center does
+  not keep them.
+- The keys are not sealed to a TPM (§5.1): a file on the same disk does not
+  protect from a stolen disk.

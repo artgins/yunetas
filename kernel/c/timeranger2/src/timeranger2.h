@@ -361,6 +361,38 @@ PUBLIC int tranger2_set_keys_from_file(
 );
 
 /*
+   The files of keys, for their keeper (the agent of the node, with its
+   commands create-store-key, rotate-store-key and list-store-keys). No
+   call returns or logs a key. A file is written whole or not at all (a
+   file beside it, synced, then put under its name), with mode 0600.
+
+   tranger2_generate_key(): a new key, 64 hex digits and a NUL, from the
+   random generator of the crypto library. `bf` has 65 bytes at least.
+   Return 0 or -1 (logged).
+
+   tranger2_keys_file_create(): a NEW file with one key, version 1. A file
+   that exists is never replaced: NULL, with the ERROR "Cannot create the
+   file of keys, it exists".
+
+   tranger2_keys_file_rotate(): adds a key to the file, with the version
+   after its highest one, and makes it the current one. The other keys
+   stay: the records written with them are still read. A store reads the
+   file when it opens (keys_file) and when it is told to (the reload-keys
+   command of C_TRANGER), so the order of a rotation is: rotate the file,
+   reload every replica (they learn the new key), then reload the master
+   (it writes with the new key from then on).
+
+   tranger2_keys_file_info(): what the file holds.
+
+   The three return a json that is yours, or NULL (logged):
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}
+*/
+PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize);
+PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path);
+PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path);
+PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path);
+
+/*
    What a tranger does with its keys, never the keys (return is yours):
        {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
    `required`: the store has the marker of a store that encrypts.

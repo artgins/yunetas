@@ -4030,7 +4030,7 @@ This function must be called when the database is no longer needed to free resou
 ---
 
 (tranger2_set_keys)=
-## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L266)
+## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L272)
 
 Give a tranger the keys of its store: encryption at rest. A store with keys
 writes each new record encrypted (AES-256-GCM by default), and its md2 row
@@ -4096,7 +4096,7 @@ process. On `-1` the tranger keeps the keys it had.
 ---
 
 (tranger2_set_keys_from_file)=
-## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L290)
+## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L296)
 
 [`tranger2_set_keys()`](#tranger2_set_keys) with the keys read from a json
 file. The file must be a regular file that only its owner reads (mode `0600`
@@ -4125,6 +4125,139 @@ json, or the keyring is bad.
 
 Example of the file: `{"keys": {"1": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}}`.
 Make a key with `openssl rand -hex 32`.
+
+---
+
+(tranger2_generate_key)=
+## [`tranger2_generate_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L313)
+
+A new key of a store: 64 hex digits and a NUL, from the random generator of
+the crypto library.
+
+```C
+int tranger2_generate_key(
+    hgobj gobj,
+    char *bf,
+    size_t bfsize
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `bf` | `char *` | Where the key is written. |
+| `bfsize` | `size_t` | The size of `bf`: 65 bytes at least. |
+
+**Returns**
+
+`0`, or `-1` (logged).
+
+**Notes**
+
+Example: `char hex[65]; tranger2_generate_key(gobj, hex, sizeof(hex));`.
+Zero the buffer after its use.
+
+---
+
+(tranger2_keys_file_create)=
+## [`tranger2_keys_file_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L545)
+
+Make a NEW file of keys with one random key, version 1, mode `0600`. A file
+that exists is never replaced.
+
+```C
+json_t *tranger2_keys_file_create(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the new file, for example `/yuneta/agent/keys/mydb.keys`. Its directory exists. |
+
+**Returns**
+
+A json that is yours, and never a key:
+`{"current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm"}`.
+`NULL` (logged) when the file exists (*"Cannot create the file of keys, it
+exists"*) or cannot be written.
+
+**Notes**
+
+The file is written whole or not at all: a file beside it, synced, then put
+under its name. The command `create-store-key` of the agent calls it.
+
+---
+
+(tranger2_keys_file_rotate)=
+## [`tranger2_keys_file_rotate()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L578)
+
+Add a key to a file of keys, with the version after its highest one, and
+make it the current one. The other keys stay, so the records written with
+them are still read.
+
+```C
+json_t *tranger2_keys_file_rotate(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+A json that is yours, for example
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`.
+`NULL` (logged) when the file does not load, is not a keyring or cannot be
+written. The file is then as it was.
+
+**Notes**
+
+- Example: `json_t *jn_info = tranger2_keys_file_rotate(gobj, "/yuneta/agent/keys/mydb.keys");`
+- A store reads the file when it opens and when it is told to
+  ([`tranger2_set_keys_from_file()`](#tranger2_set_keys_from_file), the
+  `reload-keys` command of `C_TRANGER`). The order of a rotation: rotate the
+  file, reload each replica, then reload the master.
+- The command `rotate-store-key` of the agent calls it.
+
+---
+
+(tranger2_keys_file_info)=
+## [`tranger2_keys_file_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L633)
+
+What a file of keys holds, and never the keys.
+
+```C
+json_t *tranger2_keys_file_info(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+A json that is yours, for example
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`,
+or `NULL` (logged) when the file does not load or is not a keyring.
 
 ---
 

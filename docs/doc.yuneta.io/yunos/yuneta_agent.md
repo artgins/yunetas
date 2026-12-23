@@ -1304,7 +1304,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -1644,6 +1644,68 @@ nodes of artgins were in `/yuneta/store/certs/ovh.artgins.ini`, a file of
 `yuneta`. So `read-file` of the agent read them, and with them anybody can
 change the DNS of every domain of the account. `set-certbot-credentials`
 moves them to root.
+
+(yuneta-agent-store-keys)=
+## The keys of the encrypted stores (`create-store-key`, `rotate-store-key`, `list-store-keys`)
+
+A store of timeranger2 writes its records encrypted when its tranger has a
+[`keys_file`](#c-tranger-keys-file). The agent makes that file and rotates
+its key, so nobody writes a key by hand. The files are in
+`/yuneta/agent/keys` (the attribute `store_keys_dir`), a directory of mode
+`0700`, and each file has the mode `0600`. No answer, log or audit record of
+these commands has a key.
+
+```bash
+ycommand -c 'create-store-key name=mydb'
+ycommand -c 'list-store-keys'
+ycommand -c 'rotate-store-key name=mydb'
+ycommand -c 'delete-store-key name=mydb force=1'
+```
+
+| Command | What it does |
+|---|---|
+| `create-store-key name=<name>` | Makes `<name>.keys` with one random key, version 1. The name is of `[A-Za-z0-9._-]`. A name that exists is refused: `-1` *"\<role^name>: the keys mydb exist (rotate-store-key adds a key to them)"* |
+| `rotate-store-key name=<name>` | Adds a key version to the file and makes it the current one. The old versions stay, to read the old records |
+| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt` and `suite`. A file that does not load has an `error` |
+| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused |
+
+`create-store-key` answers the path to put in the configuration of the
+tranger:
+
+```json
+{"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm"}
+```
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
+}
+```
+
+After `rotate-store-key`, each yuno of the store reads the file again. Do the
+replicas first, then the master. The master writes with the new key from
+then on, and a replica without that key cannot read those records:
+
+```bash
+ycommand -c 'rotate-store-key name=mydb'
+ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
+ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
+```
+
+:::{important}
+**A lost file of keys is lost data.** The store has no other copy of its
+keys. Copy the file to a safe place after `create-store-key` and after each
+`rotate-store-key`. Do not keep that copy with the backup of the store: the
+keys are outside `/yuneta/store` for that reason. `delete-store-key` makes
+every record that was encrypted with the file unreadable, in the store and
+in each copy of it.
+:::
+
+On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
+three commands are in `agent-deploy`.
 
 (yuneta-agent-gui)=
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)
