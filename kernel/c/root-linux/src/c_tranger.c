@@ -333,6 +333,8 @@ PRIVATE int publish_rt_callback(
     json_t *jn_record   // must be owned
 );
 
+GOBJ_DECLARE_EVENT(EV_STORE_SYNCED);     // defined with the machine, below
+
 /***************************************************************************
  *          Data: config, public data, private data
  ***************************************************************************/
@@ -370,6 +372,7 @@ PRIVATE void parts_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE void keys_watch_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE json_t *find_keys_watch(hgobj gobj, json_t *entry);
 PRIVATE void drop_handles_of_topic(hgobj gobj, const char *topic_name);
+PRIVATE int start_store_sync(hgobj gobj);
 PRIVATE int ignore_record_callback(
     json_t *tranger,
     json_t *topic,
@@ -727,7 +730,7 @@ SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
-SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
@@ -808,6 +811,11 @@ typedef struct _PRIVATE_DATA {
     json_t *iterators;  // open iterators registry: iterator_id -> integer pointer of the iterator handle
     json_t *rts;        // open realtime feeds registry: rt_id -> integer pointer of the rt handle
     hgobj gobj_sync_timer;  // only with sync_ms > 0 in a master
+    BOOL syncing;           // a sync is on: EV_STORE_SYNCED says its end
+    uint64_t sync_gen;      // what the store had written when it began
+    BOOL tell_synced;       // somebody waits for its end (EV_TRANGER_SYNCED)
+    BOOL sync_again;        // somebody asked after a later write: another at its end
+    BOOL sync_on_stop;      // the store is synced while it works: at its stop too
     BOOL groups_set;        // the groups of the config are in the tranger (or it asks for none)
 
 } PRIVATE_DATA;
@@ -2522,6 +2530,7 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(priv->gobj_sync_timer) {
+        start_store_sync(gobj); // the first one blocks: here, before the store serves
         set_timeout_periodic(priv->gobj_sync_timer, gobj_read_integer_attr(gobj, "sync_ms"));
     }
     return 0;
@@ -2542,9 +2551,60 @@ PRIVATE int mt_stop(hgobj gobj)
     drop_handles_of_topic(gobj, "");
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
-        tranger2_sync(priv->tranger);   // Error already logged
     }
+    if(priv->sync_on_stop) {
+        tranger2_sync(priv->tranger);   // Error already logged. It blocks: nothing is served now
+    }
+    priv->sync_on_stop = FALSE;
+    priv->syncing = FALSE;
+    priv->tell_synced = FALSE;
+    priv->sync_again = FALSE;
     tranger2_stop(priv->tranger);
+    return 0;
+}
+
+/***************************************************************************
+ *  The end of a sync that was on (the callback of tranger2_start_sync()),
+ *  from the loop: an event of this gobj.
+ ***************************************************************************/
+PRIVATE void store_synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+{
+    hgobj gobj = user_data;
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)gen, "result", result);
+    gobj_send_event(gobj, EV_STORE_SYNCED, kw, gobj);
+}
+
+/***************************************************************************
+ *  What the store wrote goes to its disk; with a sync on already, nothing
+ *  is done. Its end is EV_STORE_SYNCED. When there is nothing to wait for
+ *  (all was in the disk, or the first sync, which blocks) the event is
+ *  posted if somebody waits for it (tell_synced), and there is none if not.
+ *
+ *  Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int start_store_sync(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->syncing || !priv->tranger) {
+        return 0;   // no tranger: its open logged it
+    }
+    priv->sync_on_stop = TRUE;
+    priv->sync_gen = tranger2_write_gen();
+    int ret = tranger2_start_sync(priv->tranger, store_synced, gobj);
+    if(ret > 0) {
+        priv->syncing = TRUE;
+        return 0;
+    }
+    if(!priv->tell_synced) {
+        return ret; // Error already logged
+    }
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)priv->sync_gen, "result", ret);
+    if(gobj_post_event(gobj, EV_STORE_SYNCED, kw, gobj) < 0) {
+        priv->tell_synced = FALSE;
+        return -1;  // Error already logged
+    }
+    priv->syncing = TRUE;
     return 0;
 }
 
@@ -6867,6 +6927,78 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
+ *  The sync timer (sync_ms)
+ ***************************************************************************/
+PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    start_store_sync(gobj);     // Error already logged
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  Somebody of this yuno wants to know when what the store has written so
+ *  far is in its disk. The answer is EV_TRANGER_SYNCED, never inside this
+ *  event. Asked while a sync is on that began before the last write: another
+ *  one follows it, one for all who asked meanwhile.
+ *
+ *  Return 0: the answer will come. -1 (logged): it will not.
+ ***************************************************************************/
+PRIVATE int ac_tranger_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    if(!priv->tranger || !gobj_read_bool_attr(gobj, "master") || !gobj_is_running(gobj)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Only a running master syncs its store",
+            "database",     "%s", gobj_read_str_attr(gobj, "database"),
+            "src",          "%s", gobj_short_name(src),
+            NULL
+        );
+        return -1;
+    }
+
+    if(!priv->syncing) {
+        priv->tell_synced = TRUE;
+        return start_store_sync(gobj);
+    }
+    if(priv->sync_gen == tranger2_write_gen()) {
+        priv->tell_synced = TRUE;   // nothing written since it began: its end answers this too
+    } else {
+        priv->sync_again = TRUE;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  A sync ended. Published only when somebody asked (EV_TRANGER_SYNC).
+ ***************************************************************************/
+PRIVATE int ac_store_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL tell = priv->tell_synced;
+    priv->syncing = FALSE;
+    priv->tell_synced = priv->sync_again;
+    priv->sync_again = FALSE;
+    if(priv->tell_synced) {
+        start_store_sync(gobj);     // Error already logged
+    }
+
+    if(tell) {
+        gobj_publish_event(gobj, EV_TRANGER_SYNCED, kw_incref(kw));
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The session that opened handles here is gone.
  *
  *  This is the half mt_subscription_deleted() cannot see: a client that
@@ -6876,19 +7008,6 @@ PRIVATE int mt_subscription_deleted(
  *
  *  The subscription goes with it: this service asked for it when that
  *  session opened its first handle, and there is nothing left to watch.
- ***************************************************************************/
-PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
-{
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
-    tranger2_sync(priv->tranger);   // Error already logged
-
-    KW_DECREF(kw)
-    return 0;
-}
-
-/***************************************************************************
- *
  ***************************************************************************/
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -7041,6 +7160,9 @@ GOBJ_DEFINE_GCLASS(C_TRANGER);
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_TRANGER_ADD_RECORD);
 GOBJ_DEFINE_EVENT(EV_TRANGER_RECORD_ADDED);
+GOBJ_DEFINE_EVENT(EV_TRANGER_SYNC);
+GOBJ_DEFINE_EVENT(EV_TRANGER_SYNCED);
+GOBJ_DEFINE_EVENT(EV_STORE_SYNCED);
 
 /***************************************************************************
  *
@@ -7066,6 +7188,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TRANGER_ADD_RECORD,       ac_tranger_add_record,      0},
         {EV_ON_CLOSE,                 ac_on_close,                0},
         {EV_TIMEOUT_PERIODIC,         ac_sync,                    0},
+        {EV_TRANGER_SYNC,             ac_tranger_sync,            0},
+        {EV_STORE_SYNCED,             ac_store_synced,            0},
         {0,0,0}
     };
     states_t states[] = {
@@ -7081,6 +7205,11 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,                   0},
         /*  The sync timer, a child that exists only with sync_ms > 0  */
         {EV_TIMEOUT_PERIODIC,           0},
+        /*  Asked and answered inside the yuno: an ack that waits for the disk  */
+        {EV_TRANGER_SYNC,               0},
+        {EV_TRANGER_SYNCED,             EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        /*  The end of a sync, from this gobj to itself  */
+        {EV_STORE_SYNCED,               0},
         {0, 0}
     };
 

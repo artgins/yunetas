@@ -201,6 +201,7 @@ PRIVATE const char *yev_flag_s[] = {
     "YEV_FLAG_CONNECTED",
     "YEV_FLAG_ACCEPT_DUP",
     "YEV_FLAG_ACCEPT_DUP2",
+    "YEV_FLAG_DATASYNC",
     0
 };
 
@@ -232,6 +233,7 @@ PRIVATE const char *io_uring_lacks(struct io_uring *ring)
         const char *name;
     } ops[] = {
         {IORING_OP_NOP,             "IORING_OP_NOP"},
+        {IORING_OP_FSYNC,           "IORING_OP_FSYNC"},
         {IORING_OP_POLL_ADD,        "IORING_OP_POLL_ADD"},
         {IORING_OP_SENDMSG,         "IORING_OP_SENDMSG"},
         {IORING_OP_RECVMSG,         "IORING_OP_RECVMSG"},
@@ -517,6 +519,7 @@ PRIVATE void really_free_yev_event(yev_event_t *yev_event)
         case YEV_RECVMSG_TYPE:
         case YEV_SENDMSG_TYPE:
         case YEV_POLL_TYPE:
+        case YEV_FSYNC_TYPE:
             break;
         case YEV_CONNECT_TYPE:
         case YEV_ACCEPT_TYPE:
@@ -1392,6 +1395,14 @@ PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
              *          this cause a log_warning "receive event in stopped state"
              *          the event is ignored
              */
+            if(yev_event->type == YEV_FSYNC_TYPE && cqe_res >= 0) {
+                /*
+                 *  An fsync that the kernel had begun is not canceled: the
+                 *  cancel answered -EALREADY, which stopped the event, and
+                 *  this is the end of the fsync
+                 */
+                return 0;
+            }
             if(cqe_res != -2) {
                 gobj_log_warning(gobj, 0,
                     "function",     "%s", __FUNCTION__,
@@ -1627,6 +1638,7 @@ PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
             break;
 
         case YEV_POLL_TYPE: // cqe ready
+        case YEV_FSYNC_TYPE: // cqe ready
         {
             /*
              *  Call callback
@@ -2851,6 +2863,45 @@ PUBLIC int yev_start_event(
             }
             break;
 
+        case YEV_FSYNC_TYPE: // Summit sqe
+            {
+                if(yev_event->fd <= 0) {
+                    gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_LIBURING,
+                        "msg",          "%s", "Cannot start event: fd negative",
+                        "event_type",   "%s", yev_event_type_name(yev_event),
+                        "yev_state",    "%s", yev_get_state_name(yev_event),
+                        "p",            "%p", yev_event,
+                        NULL
+                    );
+                    return -1;
+                }
+
+                struct io_uring_sqe *sqe = get_sqe(yev_loop);
+                if(!sqe) {
+                    gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_LIBURING,
+                        "msg",          "%s", "No memory to keep a submission: event NOT started",
+                        "event_type",   "%s", yev_event_type_name(yev_event),
+                        "yev_state",    "%s", yev_get_state_name(yev_event),
+                        "p",            "%p", yev_event,
+                        NULL
+                    );
+                    return -1;
+                }
+                track_submit(yev_event, sqe);
+                io_uring_prep_fsync(
+                    sqe,
+                    yev_event->fd,
+                    (yev_event->flag & YEV_FLAG_DATASYNC)? IORING_FSYNC_DATASYNC : 0
+                );
+                io_uring_submit(&yev_loop->ring);
+                yev_set_state(yev_event, YEV_ST_RUNNING);
+            }
+            break;
+
         case YEV_TIMER_TYPE: // Summit sqe
             gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
                 "function",     "%s", __FUNCTION__,
@@ -3087,6 +3138,7 @@ PRIVATE void release_on_stop(yev_event_t *yev_event, hgobj gobj, uint32_t trace_
         case YEV_SENDMSG_TYPE:
         case YEV_ACCEPT_TYPE:
         case YEV_POLL_TYPE:
+        case YEV_FSYNC_TYPE:
             break;
         case YEV_CONNECT_TYPE:
         case YEV_TIMER_TYPE:
@@ -4305,6 +4357,45 @@ PUBLIC yev_event_h yev_create_poll_event( // create a poll event of yev_event->f
 /***************************************************************************
  *
  ***************************************************************************/
+PUBLIC yev_event_h yev_create_fsync_event( // create a fsync event of yev_event->fd
+    yev_loop_h yev_loop_,
+    yev_callback_t callback, // if return -1 the loop in yev_loop_run will break;
+    hgobj gobj,
+    int fd
+) {
+
+    yev_loop_t *yev_loop = (yev_loop_t *)yev_loop_;
+    yev_event_t *yev_event = create_event(yev_loop, callback, gobj, fd);
+    if(!yev_event) {
+        // Error already logged
+        return NULL;
+    }
+
+    yev_event->type = YEV_FSYNC_TYPE;
+
+    if(gobj_trace_level(yev_loop->yuno?gobj:0) & (TRACE_URING)) {
+        json_t *jn_flags = bits2jn_strlist(yev_flag_s, yev_event->flag);
+        gobj_log_debug(yev_loop->yuno?gobj:0, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_YEV_LOOP,
+            "msg",          "%s", "yev_create_fsync_event",
+            "msg2",         "%s", "💥🟦 yev_create_fsync_event",
+            "type",         "%s", yev_event_type_name(yev_event),
+            "yev_state",    "%s", yev_get_state_name(yev_event),
+            "fd",           "%d", fd,
+            "p",            "%p", yev_event,
+            "flag",         "%j", jn_flags,
+            NULL
+        );
+        json_decref(jn_flags);
+    }
+
+    return yev_event;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
 PUBLIC yev_event_h yev_create_read_event(
     yev_loop_h yev_loop_,
     yev_callback_t callback,
@@ -4686,6 +4777,8 @@ PUBLIC const char *yev_event_type_name(yev_event_h yev_event)
             return "YEV_TIMER_TYPE";
         case YEV_POLL_TYPE:
             return "YEV_POLL_TYPE";
+        case YEV_FSYNC_TYPE:
+            return "YEV_FSYNC_TYPE";
         case YEV_SENDMSG_TYPE:
             return "YEV_SENDMSG_TYPE";
         case YEV_RECVMSG_TYPE:

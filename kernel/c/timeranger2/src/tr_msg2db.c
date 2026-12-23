@@ -18,6 +18,7 @@
 #include <gobj.h>
 #include "tr_treedb.h"
 #include "tr_msg2db.h"
+#include "tr2_sync.h"
 
 /***************************************************************
  *              Constants
@@ -222,6 +223,9 @@ PUBLIC json_t *msg2db_open_db(
                 TRUE, // Create file if not exists or overwrite.
                 FALSE, // only_read
                 jn_schema     // owned
+            );
+            tr2_touch_file(
+                tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
             );
 
         } while(0);

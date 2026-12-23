@@ -833,10 +833,11 @@ checked against its fingerprint, which a person reads on the other node.
 
 ## Sync to disk
 
-An append does not wait for the disk. `tranger2_sync()` asks the kernel to
-write what the store wrote, and the attribute `sync_ms` of `C_TRANGER` calls
-it on a timer (default 0: never). It bounds what a power cut loses, and it
-blocks the yuno while the disk writes. See
+An append does not wait for the disk. `tranger2_start_sync()` writes to the
+disk the files that changed, without blocking the yuno, and calls back when
+they are there. The attribute `sync_ms` of `C_TRANGER` does it on a timer
+(default 0: never). It bounds what a power cut loses. `tranger2_sync()` does
+the same and blocks: it is for the stop of a store. See
 [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md) §9.
 
 After a power cut the rows of the last appends can be on the disk without their

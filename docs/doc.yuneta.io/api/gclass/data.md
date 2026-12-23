@@ -312,10 +312,15 @@ command-yuno id=<id> service=<tranger> command=cipher-info
 **`sync_ms`** (`integer`, `SDF_RD`, default `0`) is for a power cut. An
 append does not wait for the disk: the kernel has the bytes and writes them
 some seconds later. So a yuno that dies loses nothing, and a machine that
-loses power loses those seconds. With `sync_ms` a master asks the kernel to
-write what the store wrote, every `sync_ms` milliseconds and at its stop. The
-call (`tranger2_sync()`, a `syncfs()`) blocks the yuno while the disk writes.
-It makes the store safer, not faster. With 0 there is no timer.
+loses power loses those seconds. With `sync_ms` a master writes to the disk
+what the store wrote, every `sync_ms` milliseconds and at its stop. It makes
+the store safer, not faster. With 0 there is no timer.
+
+The timer does not block the yuno: only the files that changed are synced, by
+the event loop
+([`tranger2_start_sync()`](<#tranger2_start_sync>)). Two calls do block, one
+`syncfs()` each: the one at the start of the service, before it serves, and
+the one at its stop.
 
 With any value, the start after a power cut can find rows whose content never
 reached the disk. The master cuts them and says how many, with the ERROR
@@ -334,6 +339,31 @@ power cut can lose up to that second.
     "sync_ms": 1000
 }
 ```
+
+(c-tranger-synced)=
+**When is a record in the disk?** `add-record`, `EV_TRANGER_ADD_RECORD` and
+`tranger2_append_record()` answer when the kernel has the record, not the
+disk. Code of the yuno that must not say "saved" before the disk has it sends
+`EV_TRANGER_SYNC` to the `C_TRANGER`, and hears `EV_TRANGER_SYNCED`
+`{"gen": 1234, "result": 0}` in another turn of the loop. It works with any
+`sync_ms`, 0 too. Many records may wait for one answer:
+
+```C
+/*  A record is saved: its sender waits for the disk  */
+tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_track);
+priv->wait_gen = tranger2_write_gen();
+gobj_send_event(priv->gobj_tranger, EV_TRANGER_SYNC, json_object(), gobj);
+
+/*  The action of EV_TRANGER_SYNCED (subscribe to it)  */
+json_int_t gen = kw_get_int(gobj, kw, "gen", 0, KW_REQUIRED);
+if(kw_get_int(gobj, kw, "result", -1, KW_REQUIRED) == 0 && gen >= priv->wait_gen) {
+    answer_to_the_sender(gobj);
+}
+```
+
+With a `result` of -1 (logged) the records up to `gen` may never reach the
+disk: do not acknowledge them, so their sender sends them again. The event is
+published only when somebody asked for it, and it is not for a remote peer.
 
 (c-tranger-watch-rt-disks)=
 **`watch_rt_disks`** (`boolean`, `SDF_RD`, default `true`) says whether a

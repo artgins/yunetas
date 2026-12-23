@@ -160,13 +160,22 @@ Encryption at rest of the stores, in three levels: the key of the system
   keys, so a share is as sure as the check of their fingerprints by the
   users. It protects from who reads the store, not from who can change the
   JavaScript that the user loads: that one can take the passphrase. See §16.
-- **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
-  `sync_ms` a master asks the kernel, on a timer, to write to the disk what
+- **`tranger2_start_sync()`, `tranger2_sync()` and the attribute `sync_ms` of
+  `C_TRANGER`.** With `sync_ms` a master writes to the disk, on a timer, what
   the store wrote. A power cut then loses that time at most. The default is 0:
-  never, as before. The call blocks the yuno while the disk writes. The timer
-  is checked at each periodic time of the yuno (1 second by default), so the
+  never, as before. The timer does not block the yuno: only the files that
+  changed are synced, by the event loop. The first sync, at the start, and the
+  one of the stop do block (`tranger2_sync()`, one `syncfs()`). The timer is
+  checked at each periodic time of the yuno (1 second by default), so the
   store is not synced more often than that. See
   `kernel/c/timeranger2/DESIGN-deferred-writes.md` §9.
+- **`EV_TRANGER_SYNC` and `EV_TRANGER_SYNCED` of `C_TRANGER`**, inside a yuno:
+  ask when what the store wrote is in its disk, to answer "saved" only then.
+  `EV_TRANGER_SYNCED` `{gen, result}` is published only when somebody asked.
+  `tranger2_write_gen()` gives the number to compare with `gen`.
+- **`yev_create_fsync_event()`** (`yev_loop`): an `fsync()` that does not
+  block the loop, of a file or a directory. `YEV_FLAG_DATASYNC` makes it an
+  `fdatasync()`.
 
 ### Changed
 

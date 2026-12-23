@@ -33,6 +33,7 @@
 #include "fs_watcher.h"
 #include "timeranger2.h"
 #include "tr2_cipher.h"
+#include "tr2_sync.h"
 
 extern void jsonp_free(void *ptr); // json low level
 
@@ -382,6 +383,7 @@ PRIVATE void feed_path_too_long(
 );
 PRIVATE void mark_file_unordered(
     hgobj gobj,
+    json_t *tranger,
     json_t *topic,
     const char *key,
     const char *file_id,
@@ -390,6 +392,7 @@ PRIVATE void mark_file_unordered(
 );
 PRIVATE void mark_file_before_append(
     hgobj gobj,
+    json_t *tranger,
     json_t *topic,
     const char *key,
     const char *file_id,
@@ -417,6 +420,8 @@ PRIVATE int close_fd_wr_files(
     json_t *topic,
     const char *key
 );
+PRIVATE tr2_sync_t *tranger_sync(json_t *tranger);
+PRIVATE void touch_renamed(json_t *tranger, const char *from, const char *to);
 PRIVATE int close_fd_rd_files(
     hgobj gobj,
     json_t *topic,
@@ -1399,6 +1404,9 @@ PUBLIC int tranger2_stop(json_t *tranger)
         json_object_set_new(opened_files, key, json_integer(-1));
     }
     json_object_set_new(tranger, "__closed__", json_true());
+
+    tr2_sync_free(tranger_sync(tranger));
+    json_object_del(tranger, "__sync__");
 
     return 0;
 }
@@ -2422,22 +2430,82 @@ PUBLIC int tranger2_require_keys(json_t *tranger)
 }
 
 /***************************************************************************
- *  Ask the kernel to write to the disk what the store wrote. See the header.
+ *  What the store remembers of its files to sync, or NULL: nobody called
+ *  tranger2_start_sync() yet
  ***************************************************************************/
-PUBLIC int tranger2_sync(json_t *tranger)
+PRIVATE tr2_sync_t *tranger_sync(json_t *tranger)
 {
-    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    return (tr2_sync_t *)(size_t)json_integer_value(json_object_get(tranger, "__sync__"));
+}
 
-    if(!json_is_true(json_object_get(tranger, "master")) ||
-            json_is_true(json_object_get(tranger, "__closed__"))) {
-        return 0;
+/***************************************************************************
+ *  See tr2_sync.h
+ ***************************************************************************/
+PUBLIC void tr2_touch_path(json_t *tranger, const char *path)
+{
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(sync) {
+        tr2_sync_touch(sync, path);
     }
-    json_int_t synced_gen = json_integer_value(json_object_get(tranger, "sync_gen"));
-    if((json_int_t)md_write_gen == synced_gen) {
-        return 0;   // no row written since the last sync
+}
+
+PUBLIC void tr2_touch_file(json_t *tranger, const char *directory, const char *filename)
+{
+    char path[PATH_MAX];
+    if(tranger_sync(tranger) && build_path(path, sizeof(path), directory, filename, NULL)) {
+        tr2_touch_path(tranger, path);
+        tr2_touch_path(tranger, directory);
+    }   // else Error already logged
+}
+
+PUBLIC void tr2_touch_parent(json_t *tranger, const char *path)
+{
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(!sync) {
+        return;
     }
+    const char *slash = strrchr(path, '/');
+    if(!slash || slash == path) {
+        return;     // the root, or a relative name: not a file of a store
+    }
+    char parent[PATH_MAX];
+    snprintf(parent, sizeof(parent), "%.*s", (int)(slash - path), path);
+    tr2_sync_touch(sync, parent);
+}
+
+/***************************************************************************
+ *  A directory of the store has another name: what was touched in it is
+ *  under the new one
+ ***************************************************************************/
+PRIVATE void touch_renamed(json_t *tranger, const char *from, const char *to)
+{
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(sync) {
+        tr2_sync_renamed(sync, from, to);
+        tr2_touch_path(tranger, to);
+        tr2_touch_parent(tranger, from);
+        tr2_touch_parent(tranger, to);
+    }
+}
+
+/***************************************************************************
+ *  Close the files open to write of every topic: the next write of each
+ *  one opens it, and that touches it (get_topic_wr_fd())
+ ***************************************************************************/
+PRIVATE void close_every_wr_file(hgobj gobj, json_t *tranger)
+{
+    const char *topic_name; json_t *topic;
+    json_object_foreach(json_object_get(tranger, "topics"), topic_name, topic) {
+        close_fd_wr_files(gobj, topic, "");
+    }
+}
+
+/***************************************************************************
+ *  One syncfs() on the directory of the store: 0, or -1 (logged)
+ ***************************************************************************/
+PRIVATE int sync_whole_disk(hgobj gobj, json_t *tranger)
+{
     json_int_t gen = (json_int_t)md_write_gen;
-
     const char *directory = json_string_value(json_object_get(tranger, "directory"));
     int fd = open(directory? directory: "", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if(fd < 0 || syncfs(fd) < 0) {
@@ -2457,7 +2525,89 @@ PUBLIC int tranger2_sync(json_t *tranger)
     }
     close(fd);
     json_object_set_new(tranger, "sync_gen", json_integer(gen));
+
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(sync) {
+        close_every_wr_file(gobj, tranger);
+        tr2_sync_all_done(sync);
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Ask the kernel to write to the disk what the store wrote. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_sync(json_t *tranger)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    if(!json_is_true(json_object_get(tranger, "master")) ||
+            json_is_true(json_object_get(tranger, "__closed__"))) {
+        return 0;
+    }
+    json_int_t synced_gen = json_integer_value(json_object_get(tranger, "sync_gen"));
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if((json_int_t)md_write_gen == synced_gen && !(sync && tr2_sync_is_pending(sync))) {
+        return 0;   // nothing written since the last sync
+    }
+    if(sync_whole_disk(gobj, tranger) < 0) {
+        return -1;  // Error already logged
+    }
     return 1;
+}
+
+/***************************************************************************
+ *  The same without blocking. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_start_sync(
+    json_t *tranger,
+    tranger2_sync_callback_t callback,
+    void *user_data
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    if(!json_is_true(json_object_get(tranger, "master")) ||
+            json_is_true(json_object_get(tranger, "__closed__"))) {
+        return 0;
+    }
+
+    tr2_sync_t *sync = tranger_sync(tranger);
+    if(!sync) {
+        /*
+         *  The first time nothing is remembered: neither what this handle
+         *  wrote before, nor what a process that died left in the kernel
+         */
+        if(sync_whole_disk(gobj, tranger) < 0) {
+            return -1;  // Error already logged
+        }
+        yev_loop_h yev_loop = (yev_loop_h)(size_t)json_integer_value(
+            json_object_get(tranger, "yev_loop")
+        );
+        if(yev_loop) {
+            sync = tr2_sync_new(gobj, tranger, yev_loop);
+            if(!sync) {
+                return -1;  // Error already logged
+            }
+            json_object_set_new(tranger, "__sync__", json_integer((json_int_t)(size_t)sync));
+            close_every_wr_file(gobj, tranger);
+        }
+        return 0;
+    }
+
+    if(tr2_sync_is_running(sync)) {
+        return 1;
+    }
+    close_every_wr_file(gobj, tranger);
+    return tr2_sync_start(sync, md_write_gen, callback, user_data);
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC uint64_t tranger2_write_gen(void)
+{
+    return md_write_gen;
 }
 
 /***************************************************************************
@@ -2915,6 +3065,8 @@ PRIVATE int replace_json_file(
             close(dir_fd);
         }
     }
+    tr2_touch_path(tranger, path);
+    tr2_touch_path(tranger, directory);
     return ret;
 }
 
@@ -3096,6 +3248,8 @@ PUBLIC json_t *tranger2_create_topic( // WARNING returned json IS NOT YOURS
             JSON_DECREF(jn_topic_ext)
             return NULL;
         }
+        tr2_touch_parent(tranger, directory);
+        tr2_touch_path(tranger, directory);
 
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -3160,6 +3314,8 @@ PUBLIC json_t *tranger2_create_topic( // WARNING returned json IS NOT YOURS
             topic_desc  // owned
         ) < 0) {
             created = FALSE;    // Error already logged
+        } else {
+            tr2_touch_file(tranger, directory, "topic_desc.json");
         }
 
         if(gobj_global_trace_level() & TRACE_FS) {
@@ -3256,6 +3412,11 @@ PUBLIC json_t *tranger2_create_topic( // WARNING returned json IS NOT YOURS
                 NULL
             );
             created = FALSE;
+        }
+
+        if(created) {
+            tr2_touch_file(tranger, directory, "keys");
+            tr2_touch_file(tranger, directory, "disks");
         }
 
         /*
@@ -4121,7 +4282,9 @@ PUBLIC int tranger2_delete_topic(
     /*
      *  Check if the topic already exists
      */
-    return rmrdir(directory);
+    int ret = rmrdir(directory);
+    tr2_touch_parent(tranger, directory);
+    return ret;
 }
 
 /***************************************************************************
@@ -4189,6 +4352,7 @@ PRIVATE void put_back_topic_not_backed_up(
         );
         return;
     }
+    touch_renamed(tranger, backup_directory, directory);
     reopen_topic_not_backed_up(gobj, tranger, topic_name);
 }
 
@@ -4386,6 +4550,7 @@ PUBLIC json_t *tranger2_backup_topic(
         reopen_topic_not_backed_up(gobj, tranger, topic_name);
         return 0;
     }
+    touch_renamed(tranger, directory, backup_directory);
 
     if(!jn_topic_var) {
         jn_topic_var = json_object();
@@ -4847,6 +5012,7 @@ PRIVATE int create_file(
                     NULL
                 );
             }
+            tr2_touch_parent(tranger, path_key);
         } else {
             gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
                 "function",     "%s", __FUNCTION__,
@@ -4911,6 +5077,7 @@ PRIVATE int create_file(
             return -1;
         }
     }
+    tr2_touch_path(tranger, path_key);
 
     return fp;
 }
@@ -5109,6 +5276,13 @@ PRIVATE int get_topic_wr_fd( // optimized
                 NULL
             );
             return -1;
+        }
+        if(master) {
+            /*
+             *  Once for each open, not for each write: a sync closes the
+             *  files open to write, so the next write of a file comes here
+             */
+            tr2_touch_path(tranger, full_path);
         }
 
         snprintf(relative_path, sizeof(relative_path), "%s`%s", key, filename);
@@ -6318,7 +6492,7 @@ PRIVATE int append_content(
          *  The marker of an out-of-order record goes
          *  down BEFORE its row (see the function)
          *--------------------------------------------*/
-        mark_file_before_append(gobj, topic, key_value, file_id, file_cell, &md_record);
+        mark_file_before_append(gobj, tranger, topic, key_value, file_id, file_cell, &md_record);
 
         /*--------------------------------------------*
          *  write md2 in big endian
@@ -8013,7 +8187,12 @@ PRIVATE void mirror_key_purge_to_disks(
  *  failed half way renumbered it.
  *  Return 0, or -1 (logged) with the key as it was. errno is the cause.
  ***************************************************************************/
-PRIVATE int remove_key_directory(hgobj gobj, const char *topic_dir, const char *path_key)
+PRIVATE int remove_key_directory(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_dir,
+    const char *path_key
+)
 {
     /*
      *  Its name: the pid and the start of this process (a pid comes back
@@ -8054,6 +8233,8 @@ PRIVATE int remove_key_directory(hgobj gobj, const char *topic_dir, const char *
         errno = err;
         return -1;
     }
+    tr2_touch_parent(tranger, path_key);
+    tr2_touch_path(tranger, topic_dir);
 
     if(rmrdir(away) < 0) {
         gobj_log_error(gobj, 0,
@@ -8260,7 +8441,7 @@ PUBLIC int tranger2_delete_key(
     }
 
     if(key_on_disk) {
-        if(remove_key_directory(gobj, topic_dir, path_key)<0) {
+        if(remove_key_directory(gobj, tranger, topic_dir, path_key)<0) {
             gobj_log_critical(gobj, LOG_OPT_TRACE_STACK,
                 "function",     "%s", __FUNCTION__,
                 "path",         "%s", path_key,
@@ -8843,6 +9024,7 @@ PRIVATE json_int_t purge_key_files(
      *  4. Delete
      *-----------------------------------*/
     remove_purged_files(gobj, topic_dir, key, file_ids);   // Errors already logged: removed at the next open
+    tr2_touch_path(tranger, key_dir);
 
     /*-----------------------------------*
      *  5. Tell the followers
@@ -16279,6 +16461,7 @@ PRIVATE void mark_batch_ready(
         return;
     }
     close(fd);
+    tr2_touch_path(tranger, ready_dir);
 }
 
 /***************************************************************************
@@ -17035,6 +17218,7 @@ PRIVATE BOOL marker_fits(
  ***************************************************************************/
 PRIVATE void mark_file_unordered(
     hgobj gobj,
+    json_t *tranger,
     json_t *topic,
     const char *key,
     const char *file_id,
@@ -17097,6 +17281,8 @@ PRIVATE void mark_file_unordered(
     }
     if(fd >= 0) {
         close(fd);
+        tr2_touch_path(tranger, path);
+        tr2_touch_parent(tranger, path);
     }
     if(retry) {
         json_object_del(cache_cell, not_on_disk);
@@ -17120,6 +17306,7 @@ PRIVATE void mark_file_unordered(
  ***************************************************************************/
 PRIVATE void mark_file_before_append(
     hgobj gobj,
+    json_t *tranger,
     json_t *topic,
     const char *key,
     const char *file_id,
@@ -17132,7 +17319,7 @@ PRIVATE void mark_file_before_append(
     }
     if(get_time_t(md_record) < (uint64_t)json_integer_value(json_object_get(cell, "to_t")) ||
             json_is_true(json_object_get(cell, "unordered_not_on_disk"))) {
-        mark_file_unordered(gobj, topic, key, file_id, cell, "unordered");
+        mark_file_unordered(gobj, tranger, topic, key, file_id, cell, "unordered");
     }
 }
 

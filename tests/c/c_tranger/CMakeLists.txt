@@ -57,6 +57,7 @@ set(SRCS
     test_c_tranger_command_records
     test_c_tranger_owner_handles
     test_c_tranger_cipher
+    test_c_tranger_sync
 )
 
 ##############################################
@@ -83,6 +84,10 @@ foreach(test ${SRCS})
         ${DEBUG_LIBS}
     )
     target_link_options(${binary} PUBLIC LINKER:-Map=${binary}.map)
+    if(test STREQUAL "test_c_tranger_sync")
+        # The test counts each syncfs() and each fsync of the loop
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=syncfs" "-Wl,--wrap=yev_start_event")
+    endif()
 
     add_test("${current_directory_name}/${test}" ${binary})
 

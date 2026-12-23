@@ -211,7 +211,8 @@ for that.
 
 ### The sync (§4.3): implemented
 
-A new call, `tranger2_sync()`, and the attribute `sync_ms` of `C_TRANGER`:
+Two calls, `tranger2_start_sync()` and `tranger2_sync()`, and the attribute
+`sync_ms` of `C_TRANGER`:
 
 ```json
 "kw": {
@@ -225,16 +226,31 @@ A new call, `tranger2_sync()`, and the attribute `sync_ms` of `C_TRANGER`:
 - Every `sync_ms` milliseconds the master asks the kernel to write to the
   disk what the store wrote, and it syncs once more at its stop. With the
   default, 0, nothing changes: there is no timer and no call.
-- It is one `syncfs()` on the directory of the store, not an `fdatasync()`
-  per file as §4.3 said. A store writes two files for each key that got a
-  record, and a store with a thousand active keys would make two thousand
-  calls each second. `syncfs()` is one call. Its cost is that it writes
-  everything the FILESYSTEM holds, of other stores too.
-- **It blocks the yuno while the disk writes**: under a millisecond on a
-  good SSD, tens of milliseconds on a slow disk or with much pending. It
-  makes the store safer, not faster. Measure the yuno with it before a
-  production use.
-- A period with no append makes no system call.
+- The timer calls `tranger2_start_sync()`: an `fdatasync()` for each file
+  that changed since the last sync, and an `fsync()` for each directory where
+  a name changed, asked to the kernel by io_uring, 32 at once
+  (`yev_create_fsync_event()`). **The yuno is not blocked.** The first version
+  was one `syncfs()`. It is one call, but it blocks the yuno while the disk
+  writes everything the FILESYSTEM holds, also what other processes wrote:
+  70 ms with a neighbour writing 150 MB, against 0.1 ms now (the table is in
+  the API page of `tranger2_start_sync()`).
+- The store knows the files by its cache of files open to write. At the start
+  of a sync the cache is emptied, so the next write of a file opens it again,
+  and that open notes its path. An append costs the same: only the first one
+  of each file after each sync opens it. Everything else that writes (a new
+  topic, a marker, a json file, a backup, a purge, the files of a treedb)
+  notes its path by hand. The test `test_start_sync` does each of them, and
+  compares what changed in the disk with what was synced. **Code that writes
+  a file of the store in a new place must note it** (`tr2_touch_path()`,
+  `tr2_touch_file()`), and must be added to that test.
+- `tranger2_sync()` is still one `syncfs()` that blocks. It is for the stop of
+  the store. The first sync of a store is one too: the store does not know
+  what changed before it.
+- The feeds in `disks/` are not synced: they are links for the followers of
+  the moment, made again at each start.
+- A period with no write makes no system call.
+- `C_TRANGER` tells when a record is in the disk: `EV_TRANGER_SYNC` asks and
+  `EV_TRANGER_SYNCED` answers.
 
 ### The order of the two files in a power cut
 

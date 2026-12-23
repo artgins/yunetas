@@ -597,16 +597,80 @@ PUBLIC int tranger2_require_keys(json_t *tranger);
    of the store), and returns when it is on the disk. Called once a second,
    a power cut loses one second at most.
 
-   It BLOCKS the caller for the time of the write (under a millisecond to
-   tens of them, by the disk and by what is pending): it makes the store
-   safer, not faster. A call with no md2 row written by this process since
-   the last one does nothing, with no system call. MASTER-only: a replica
-   returns 0.
+   It BLOCKS the caller for the time of the write, and that time includes
+   what the other processes of the machine have to write in the same disk:
+   under a millisecond with a quiet disk, hundreds of them with a busy one.
+   A yuno that serves does not call it on a timer: tranger2_start_sync() is
+   for that. This one is for the stop of the store, and for a program with
+   no event loop. A call with nothing written by this process since the
+   last one does nothing, with no system call. MASTER-only: a replica
+   returns 0. It ends a tranger2_start_sync() that is on, whose callback is
+   not called: all it had to write is on the disk.
 
    Return 1 when it synced, 0 when there was nothing to sync, -1 on error
    (logged).
 */
 PUBLIC int tranger2_sync(json_t *tranger);
+
+/*
+   The same without blocking: the files and directories that the store
+   touched since the last time are written one by one with the fsync() of
+   io_uring, 32 at once, and `callback` is called from the event loop when
+   they are on the disk.
+
+   Return 1 when it is on: `callback` will be called, once.
+          0 when all is on the disk already: `callback` is NOT called.
+         -1 on error (logged): `callback` is NOT called.
+
+   `gen` is the tranger2_write_gen() of the moment of the call: with
+   `result` 0, every append made until then is on the disk. With `result`
+   -1 (logged) some of it may not be, and it may be lost: the kernel gives
+   up the bytes that the disk refused. The next call tries those files
+   again, and its answer is about them as they are then.
+
+   A call while one is on starts nothing and returns 1: the callback to come
+   is the one of the first call. It says up to what `gen` it goes; if that is
+   not enough, call again from there.
+
+   The first call of a handle blocks: it is a syncfs(), for what the handle
+   wrote before, and for what a process that died left in the kernel. It
+   answers 0 or -1. From then on the store remembers what it touches. With
+   no event loop in tranger2_startup() every call is that one.
+
+   `callback` can call this function again, and it can shut the tranger
+   down. tranger2_stop() and tranger2_sync() end the one that is on, and its
+   callback is not called.
+
+        PRIVATE void synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+        {
+            if(result == 0) {
+                // all that was appended up to `gen` is on the disk
+            }
+        }
+
+        tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_track);
+        uint64_t my_gen = tranger2_write_gen();
+        if(tranger2_start_sync(tranger, synced, gobj) == 0) {
+            // on the disk already
+        }
+*/
+typedef void (*tranger2_sync_callback_t)(
+    json_t *tranger,
+    uint64_t gen,
+    int result,
+    void *user_data
+);
+PUBLIC int tranger2_start_sync(
+    json_t *tranger,
+    tranger2_sync_callback_t callback,
+    void *user_data
+);
+
+/*
+   The number of the last write of a row by this process, in any store: each
+   append raises it. See tranger2_start_sync().
+*/
+PUBLIC uint64_t tranger2_write_gen(void);
 
 /*
    Convert string "s|s|s" or "s s s" or "s,s,s"

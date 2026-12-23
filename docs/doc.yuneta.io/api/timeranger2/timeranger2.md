@@ -4824,13 +4824,122 @@ error (logged).
 **Notes**
 
 - It is one `syncfs()` on the directory of the store, and it **blocks** the
-  caller while the disk writes. It makes the store safer, not faster.
-- Example: `tranger2_sync(tranger);` in the action of a periodic timer. The
-  `sync_ms` attribute of `C_TRANGER` does that.
+  caller while the disk writes, also what other processes wrote in the same
+  filesystem. It makes the store safer, not faster.
+- Use it where nothing waits, as the stop of a store. On a timer use
+  [`tranger2_start_sync()`](<#tranger2_start_sync>), which does not block. A
+  sync begun by that call is dropped by this one: its callback is not called.
+- Example: `tranger2_sync(tranger); tranger2_shutdown(tranger);`
 - Without a sync, a power cut can lose the last records, and the rows of some
   can reach the disk without their content. The next open of a master cuts
   those rows (see *Rows whose content never reached the disk* under
   [`tranger2_open_iterator()`](#tranger2_open_iterator)).
+
+---
+
+(tranger2_start_sync)=
+## `tranger2_start_sync()`
+
+Write to the disk what the store wrote, without blocking the yuno: the event
+loop syncs the files and the directories that changed since the last sync,
+and calls you at the end.
+
+```C
+typedef void (*tranger2_sync_callback_t)(
+    json_t     *tranger,
+    uint64_t    gen,
+    int         result,
+    void       *user_data
+);
+
+int tranger2_start_sync(
+    json_t *tranger,
+    tranger2_sync_callback_t callback,
+    void *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger, started with a `yev_loop`. Only a master syncs. |
+| `callback` | `tranger2_sync_callback_t` | Called once, from the loop, when the sync that this call began ends. `result` 0: what the store had written while [`tranger2_write_gen()`](<#tranger2_write_gen>) was `gen`, or less, is in the disk. `result` -1 (logged): some file did not get there, and what it had may be lost. |
+| `user_data` | `void *` | Given back to the callback. |
+
+**Returns**
+
+- `1`: a sync is on. The callback of the call that began it will come: with a
+  sync on already, this call begins nothing and its callback is not called.
+- `0`: all is in the disk (or a replica, or a stopped tranger). There is no
+  callback.
+- `-1`: error (logged). There is no callback.
+
+**Notes**
+
+- **The first call blocks**: one `syncfs()`. The store does not know yet what
+  changed before it. Make it at the start, before the yuno serves.
+- A tranger started with no `yev_loop` has no other way: each call is a
+  `syncfs()`.
+- What is written while a sync is on belongs to the next one.
+- A file whose sync failed is tried again by the next call. The kernel gives
+  up the pages that the disk refused, so a later `result` 0 does not bring
+  back what a `-1` lost: never acknowledge those records.
+- [`tranger2_sync()`](<#tranger2_sync>) and `tranger2_stop()` end a sync that
+  is on, with no callback.
+- The time the yuno is blocked, on an ext4 of a virtual machine, five syncs
+  after one append in each key (20 keys are 40 files):
+
+  | Files | Another process writing 150 MB | `tranger2_sync()` | `tranger2_start_sync()` |
+  |---|---|---|---|
+  | 40 | no | 0.7 ms | 0.1 ms, in the disk after 1.4 ms |
+  | 40 | yes | 70 ms | 0.1 ms, in the disk after 1.9 ms |
+  | 4000 | no | 26 ms | 4 ms, in the disk after 65 ms |
+  | 4000 | yes | 95 ms | 5 ms, in the disk after 68 ms |
+
+**Example**
+
+```C
+PRIVATE void store_synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+{
+    hgobj gobj = user_data;
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)gen, "result", result);
+    gobj_send_event(gobj, EV_STORE_SYNCED, kw, gobj);
+}
+
+/*  The action of a periodic timer  */
+tranger2_start_sync(priv->tranger, store_synced, gobj);   // Error already logged
+```
+
+The `sync_ms` attribute of `C_TRANGER` does this, and its `EV_TRANGER_SYNC`
+event asks for one sync (see
+[When is a record in the disk?](<#c-tranger-synced>)).
+
+---
+
+(tranger2_write_gen)=
+## `tranger2_write_gen()`
+
+The number of rows this process has written, in all its stores. It only
+grows. Keep it after an append, to know which sync has that record in the
+disk.
+
+```C
+uint64_t tranger2_write_gen(void);
+```
+
+**Returns**
+
+The number of the last row written.
+
+**Example**
+
+```C
+tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_track);
+uint64_t mine = tranger2_write_gen();
+// ... in the callback of tranger2_start_sync(): in the disk when
+//     result == 0 && gen >= mine
+```
 
 ---
 

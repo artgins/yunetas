@@ -87,6 +87,7 @@ typedef enum  { // WARNING 16 bits only
     YEV_POLL_TYPE       = 0x20,
     YEV_RECVMSG_TYPE    = 0x40,
     YEV_SENDMSG_TYPE    = 0x80,
+    YEV_FSYNC_TYPE      = 0x100,
 } yev_type_t;
 
 typedef enum  { // WARNING 8 bits only, strings in yev_flag_s[]
@@ -95,6 +96,7 @@ typedef enum  { // WARNING 8 bits only, strings in yev_flag_s[]
     YEV_FLAG_CONNECTED          = 0x04,     // user
     YEV_FLAG_ACCEPT_DUP         = 0x08,
     YEV_FLAG_ACCEPT_DUP2        = 0x10,
+    YEV_FLAG_DATASYNC           = 0x20,     // user, for yev_create_fsync_event()
 } yev_flag_t;
 
 typedef enum  {
@@ -244,7 +246,7 @@ static inline PUBLIC int yev_get_fd(yev_event_h yev_event)
     return yev_event->fd;
 }
 
-static inline void yev_set_fd( // only for yev_create_read_event(), yev_create_write_event(), yev_create_poll_event
+static inline void yev_set_fd( // only for yev_create_read_event(), yev_create_write_event(), yev_create_poll_event(), yev_create_fsync_event()
     yev_event_h yev_event,
     int fd
 ) {
@@ -407,6 +409,26 @@ PUBLIC yev_event_h yev_create_poll_event( // create a poll event of yev_event->f
     hgobj gobj,
     int fd,
     unsigned poll_mask
+);
+
+/*
+ *  Ask the kernel to write to its disk what the file (or the directory) of
+ *  `fd` has: an fsync() that does not block the loop. The callback gets the
+ *  event IDLE with the result 0 when it is on the disk, or STOPPED with
+ *  -errno. With the flag YEV_FLAG_DATASYNC it is an fdatasync().
+ *
+ *  The event does not own `fd`. It serves one file after another: set the
+ *  next one with yev_set_fd() in the callback, and start it again.
+ *
+ *  A stop does not interrupt an fsync that the kernel has begun: the
+ *  callback gets the event STOPPED and the write goes on. The caller may
+ *  close `fd` after the stop, the kernel holds the file.
+ */
+PUBLIC yev_event_h yev_create_fsync_event( // create a fsync event of yev_event->fd
+    yev_loop_h yev_loop,
+    yev_callback_t callback, // if return -1 the loop in yev_loop_run will break;
+    hgobj gobj,
+    int fd
 );
 
 PUBLIC yev_event_h yev_create_read_event(

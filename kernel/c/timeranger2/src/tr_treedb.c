@@ -21,6 +21,7 @@
 #include <gobj.h>
 #include "timeranger2.h"
 #include "tr_treedb.h"
+#include "tr2_sync.h"
 #include "treedb_system_schema.h"
 
 /***************************************************************
@@ -1563,6 +1564,9 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
                 TRUE, // Create file if not exists or overwrite.
                 FALSE, // only_read
                 jn_schema_file     // owned
+            );
+            tr2_touch_file(
+                tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
             );
 
         } while(0);
@@ -19046,12 +19050,14 @@ PRIVATE int write_blob(
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
     char *p = strrchr(dir, '/');
+    BOOL new_dir = FALSE;
     if(p) {
         *p = 0;
         if(!is_directory(dir)) {
             if(mkrdir(dir, (int)kw_get_int(gobj, tranger, "xpermission", 02770, 0))<0) {
                 return -1;  // Error already logged
             }
+            new_dir = TRUE;
         }
     }
 
@@ -19110,6 +19116,18 @@ PRIVATE int write_blob(
         unlink(tmp);
         return -1;
     }
+    tr2_touch_path(tranger, path);
+    tr2_touch_path(tranger, dir);
+    if(new_dir) {
+        /*
+         *  mkrdir() makes up to three: .blobs/<d1>/<d2>
+         */
+        size_t root_len = strlen(json_string_value(json_object_get(tranger, "directory")));
+        while((p = strrchr(dir, '/')) != NULL && (size_t)(p - dir) >= root_len) {
+            *p = 0;
+            tr2_touch_path(tranger, dir);
+        }
+    }
     return 0;
 }
 
@@ -19136,6 +19154,7 @@ PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node)
         );
         return -1;
     }
+    tr2_touch_parent(tranger, path);
     return 0;
 }
 

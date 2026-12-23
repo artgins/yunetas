@@ -217,3 +217,15 @@ whose `keys_file` does not load:
   `keys_file` that is not there, and a directory of groups that others can
   read. When the fault is over, `reload-keys` answers 0 and the next record is
   written with the keys of its group.
+
+`test_c_tranger_sync` is a `C_TRANGER` with `sync_ms`, and one without it. It
+counts each `syncfs()` and each fsync of the loop:
+
+- The start and the stop make one `syncfs()` each. The timer makes none: it
+  syncs the two files of the append by the loop.
+- `EV_TRANGER_SYNC` is answered with one `EV_TRANGER_SYNCED`, never inside the
+  event, whose `gen` is the one of the append. It is answered also with
+  nothing to write. Four requests, two before an append and two after it, get
+  two answers. With nobody asking, nothing is published.
+- A sync that fails answers -1. A replica refuses the request.
+- With no `sync_ms` nothing is synced, unless somebody asks.
