@@ -1071,15 +1071,18 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
  *  The keyrings of the trangers of this process, by the directory of their
  *  store: the checks that have a path and no tranger (the torn tail of a
  *  md2 file) find the keyring of a content file here. See
- *  tranger2_set_keys() and keyring_of_path().
+ *  tranger2_set_keys() and keyring_of_path(). It grows with the stores
+ *  with keys of the process, and it is freed when the last one goes.
  */
-#define KEYRING_TRANGERS    16
+#define KEYRING_TRANGERS    4       // the slots it starts with, and grows by
 #define CIPHER_MARKER       "__timeranger2__.encrypted"
-PRIVATE struct {
+typedef struct {
     char *directory;        // gbmem
     tr2_keyring_t *keyring; // owned by its tranger
     json_t *tranger;        // NOT owned: the tranger of the keyring
-} keyring_registry[KEYRING_TRANGERS];
+} keyring_slot_t;
+PRIVATE keyring_slot_t *keyring_registry = NULL;    // gbmem
+PRIVATE int keyring_registry_size = 0;
 
 /*
  *  The cipher, known only through its functions: set by the first
@@ -1544,7 +1547,7 @@ PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger)
  ***************************************************************************/
 PRIVATE json_t *tranger_of_path(const char *path)
 {
-    for(int i = 0; i < KEYRING_TRANGERS; i++) {
+    for(int i = 0; i < keyring_registry_size; i++) {
         const char *directory = keyring_registry[i].directory;
         if(!directory) {
             continue;
@@ -1562,13 +1565,57 @@ PRIVATE json_t *tranger_of_path(const char *path)
  ***************************************************************************/
 PRIVATE void unregister_keyring(tr2_keyring_t *keyring)
 {
-    for(int i = 0; i < KEYRING_TRANGERS; i++) {
+    BOOL in_use = FALSE;
+    for(int i = 0; i < keyring_registry_size; i++) {
         if(keyring_registry[i].keyring == keyring) {
             GBMEM_FREE(keyring_registry[i].directory)
             keyring_registry[i].keyring = NULL;
             keyring_registry[i].tranger = NULL;
         }
+        if(keyring_registry[i].directory) {
+            in_use = TRUE;
+        }
     }
+    if(!in_use) {
+        GBMEM_FREE(keyring_registry)
+        keyring_registry_size = 0;
+    }
+}
+
+/***************************************************************************
+ *  A slot of the registry for a keyring: the one of `old_keyring`, a free
+ *  one, or a new one (the registry grows). Return -1 with no memory
+ *  (logged).
+ ***************************************************************************/
+PRIVATE int keyring_slot(tr2_keyring_t *old_keyring)
+{
+    int slot = -1;
+    for(int i = 0; i < keyring_registry_size; i++) {
+        if(old_keyring && keyring_registry[i].keyring == old_keyring) {
+            return i;
+        }
+        if(slot < 0 && !keyring_registry[i].directory) {
+            slot = i;
+        }
+    }
+    if(slot >= 0) {
+        return slot;
+    }
+
+    int size = keyring_registry_size + KEYRING_TRANGERS;
+    keyring_slot_t *registry = gbmem_malloc(sizeof(keyring_slot_t) * size);
+    if(!registry) {
+        return -1;  // Error already logged
+    }
+    memset(registry, 0, sizeof(keyring_slot_t) * size);
+    if(keyring_registry) {
+        memcpy(registry, keyring_registry, sizeof(keyring_slot_t) * keyring_registry_size);
+        gbmem_free(keyring_registry);
+    }
+    slot = keyring_registry_size;
+    keyring_registry = registry;
+    keyring_registry_size = size;
+    return slot;
 }
 
 /***************************************************************************
@@ -2157,31 +2204,28 @@ int tranger2_install_keyring(
     tr2_keyring_t *old_keyring = tranger_keyring(tranger);
 
     if(keyring) {
-        int slot = -1;
-        for(int i = 0; i < KEYRING_TRANGERS; i++) {
-            if(old_keyring && keyring_registry[i].keyring == old_keyring) {
-                slot = i;
-                break;
-            }
-            if(slot < 0 && !keyring_registry[i].directory) {
-                slot = i;
-            }
-        }
-        char *directory_copy = (slot >= 0 && directory)? gbmem_strdup(directory): NULL;
-        if(!directory_copy) {
+        /*
+         *  The copy and the slot before anything is taken away: a failure
+         *  leaves the store with the keys it had. The slot of the old
+         *  keyring is taken again, so the registry does not go away
+         *  between its unregister and the new entry.
+         */
+        char *directory_copy = directory? gbmem_strdup(directory): NULL;
+        int slot = directory_copy? keyring_slot(old_keyring): -1;
+        if(slot < 0) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_INTERNAL,
-                "msg",          "%s", "Cannot give the store its keys: too many stores with keys in this process, or no memory",
+                "msg",          "%s", "Cannot give the store its keys: no memory",
                 "directory",    "%s", directory? directory: "",
-                "max",          "%d", KEYRING_TRANGERS,
                 NULL
             );
+            GBMEM_FREE(directory_copy)
             ops->destroy(keyring);
             return -1;
         }
         if(old_keyring) {
-            unregister_keyring(old_keyring);
+            GBMEM_FREE(keyring_registry[slot].directory)
             cipher_ops->destroy(old_keyring);
         }
         cipher_ops = ops;
@@ -17323,7 +17367,7 @@ PRIVATE int md2_row_content_is_whole(
         /*
          *  A frame starts with its version, and a deleted one with a 0.
          *  Another first byte is a plain record that carries the flag (a
-         *  topic created with sf_cipher_record up to 7.34.57): checked
+         *  topic created with sf_cipher_record up to 7.35.0): checked
          *  below as the plain content it is.
          */
         uint8_t first = 0;
@@ -22539,7 +22583,7 @@ PRIVATE json_t *read_record_content(
      *  frame, see tr2_cipher.h. A first byte 0 is not a frame: it is a
      *  payload zeroed by tranger2_delete_instance(), read as the empty
      *  record below. Nor is a content that does not start with the version
-     *  of a frame and ends in a NUL: up to 7.34.57 a topic created with
+     *  of a frame and ends in a NUL: up to 7.35.0 a topic created with
      *  sf_cipher_record wrote plain records with the flag in their rows,
      *  and they are read as what they are (no text of json starts with
      *  that byte). sf_zip_record is not implemented: when it is, decrypt

@@ -34,7 +34,7 @@
  *         digits ("01", " 2", "+3" would be other names of the versions
  *         1, 2 and 3), and a file with a version written twice.
  *     10. plain records whose rows carry the flag (a topic created with
- *         sf_cipher_record up to 7.34.57, when the flag did nothing) are
+ *         sf_cipher_record up to 7.35.0, when the flag did nothing) are
  *         read as the plain records they are.
  *     11. the files of keys of the keeper: tranger2_keys_file_create()
  *         makes a file 0600 and never replaces one; after
@@ -47,6 +47,9 @@
  *         read, what is appended to it is read too, and its torn md2 is
  *         cut back. The frames are bound to the name of topic_desc.json
  *         in the append, in the read and in the check of the torn tail.
+ *     13. many keys written in turn (each one its file, and its data
+ *         key): the cache of the data keys grows with them, and every
+ *         record is read back, in the same handle and after a restart.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -69,6 +72,7 @@
 #define DATABASE    "tr_cipher_records"
 #define TOPIC_NAME  "topic_cipher"
 #define TOPIC_RENAMED "topic_cipher_renamed"
+#define MANY_KEYS   300
 #define DAY1        946684800   // 2000-01-01
 #define ROW         32          // sizeof(md2_record_t)
 #define TORN        13          // the bytes of the torn row
@@ -781,7 +785,7 @@ PRIVATE int test_refused_keys(void)
 
 /***************************************************************************
  *  10. Plain records with the flag in their rows (a topic created with
- *      sf_cipher_record up to 7.34.57, when the flag did nothing)
+ *      sf_cipher_record up to 7.35.0, when the flag did nothing)
  ***************************************************************************/
 PRIVATE int test_flagged_plain_records(void)
 {
@@ -854,6 +858,14 @@ PRIVATE int test_keys_files(void)
     json_t *jn_info = tranger2_keys_file_create(0, path);
     json_t *jn_expected = json_pack("{s:i, s:[i], s:b, s:s}",
         "current", 1, "versions", 1, "encrypt", 1, "suite", "aes-256-gcm");
+    /*
+     *  The fingerprint of the keys: 32 hex digits, another one after a
+     *  rotation, and never a key
+     */
+    char fp1[64];
+    snprintf(fp1, sizeof(fp1), "%s", kw_get_str(0, jn_info, "fingerprint", "", 0));
+    result += expect_int("11. the fingerprint of the keys", (long)strlen(fp1), 32);
+    json_object_del(jn_info, "fingerprint");
     if(!json_equal(jn_info, jn_expected)) {
         printf("%sERROR%s --> 11: info of the new file\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -882,6 +894,12 @@ PRIVATE int test_keys_files(void)
     jn_info = tranger2_keys_file_rotate(0, path);
     jn_expected = json_pack("{s:i, s:[i, i], s:b, s:s}",
         "current", 2, "versions", 1, 2, "encrypt", 1, "suite", "aes-256-gcm");
+    if(strlen(kw_get_str(0, jn_info, "fingerprint", "", 0)) != 32 ||
+            strcmp(kw_get_str(0, jn_info, "fingerprint", "", 0), fp1) == 0) {
+        printf("%sERROR%s --> 11: the fingerprint of the rotated keys\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_object_del(jn_info, "fingerprint");
     if(!json_equal(jn_info, jn_expected)) {
         printf("%sERROR%s --> 11: info of the rotated file\n", On_Red BWhite, Color_Off);
         result += -1;
@@ -1023,6 +1041,78 @@ PRIVATE int test_renamed_topic(void)
 }
 
 /***************************************************************************
+ *  13. Many keys in turn
+ ***************************************************************************/
+PRIVATE int check_many_keys(json_t *tranger, const char *what)
+{
+    int bad = 0;
+    for(int k = 0; k < MANY_KEYS; k++) {
+        char key[32];
+        char expected[128];
+        snprintf(key, sizeof(key), "K%03d", k);
+        snprintf(expected, sizeof(expected), "%s@1 %s@2 %s@3", key, key, key);
+        got[0] = 0;
+        json_t *match_cond = json_pack("{s:s, s:I, s:b, s:I}",
+            "key", key,
+            "to_rowid", (json_int_t)1000000,   // no realtime
+            "backward", 0,
+            "load_record_callback", (json_int_t)(uintptr_t)on_record
+        );
+        json_t *list = tranger2_open_list(tranger, TOPIC_NAME, match_cond, json_object(), "", FALSE, "");
+        if(list) {
+            tranger2_close_list(tranger, list);
+        }
+        if(!list || strcmp(got, expected) != 0) {
+            bad++;
+        }
+    }
+    if(bad) {
+        printf("%sERROR%s --> %s: %d keys of %d were not read back\n",
+            On_Red BWhite, Color_Off, what, bad, MANY_KEYS);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int test_many_keys(void)
+{
+    int result = 0;
+
+    set_expected_results("13. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 0);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("13. many keys written in turn are read back", NULL, NULL, NULL, 1);
+    for(int v = 1; v <= 3; v++) {
+        for(int k = 0; k < MANY_KEYS; k++) {
+            char key[32];
+            snprintf(key, sizeof(key), "K%03d", k);
+            md2_record_ex_t md = {0};
+            if(tranger2_append_record(tranger, TOPIC_NAME, (uint64_t)(DAY1 + v), 0, &md,
+                    json_pack("{s:s, s:I, s:i, s:s}",
+                        "id", key, "tm", (json_int_t)(DAY1 + v), "v", v, "text", MARK)) < 0) {
+                result += -1;
+            }
+        }
+    }
+    if(result < 0) {
+        printf("%sERROR%s --> 13: an append was refused\n", On_Red BWhite, Color_Off);
+    }
+    result += check_many_keys(tranger, "13. in the handle that wrote them");
+    tranger2_shutdown(tranger);
+
+    tranger = reopen(keys(KEY_1, NULL, 0, 1));
+    result += check_many_keys(tranger, "13. after a restart");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -1044,6 +1134,7 @@ PRIVATE int do_test(void)
     result += test_flagged_plain_records();
     result += test_keys_files();
     result += test_renamed_topic();
+    result += test_many_keys();
 
     return result;
 }

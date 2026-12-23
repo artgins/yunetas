@@ -224,6 +224,9 @@ async def main():
     check("rotate-store-key of a group: its version 2, the key 1 kept",
         r.get("result") == 0 and (r.get("data") or {}).get("current") == 2 and
         gkeys["keys"].get("1") == gkey1 and len(gkeys["keys"].get("2", "")) == 64)
+    check("its answer names the group, not only the store",
+        "group dev1 of mydb" in (r.get("comment") or "") and
+        (r.get("data") or {}).get("group") == "dev1")
     check("the keys of the store did not change", keys_of("mydb") == keys)
 
     r = await ask(ws, "list-store-keys", name="mydb")
@@ -246,6 +249,9 @@ async def main():
     r = await ask(ws, "delete-store-key", name="mydb", group="dev1", force=True)
     check("delete-store-key of a group force=1: its file is gone, the keys of the store stay",
         r.get("result") == 0 and not os.path.exists(gpath) and os.path.isfile(path))
+    check("its answer names the group, and says that a running yuno goes on WRITING with its keys",
+        "group dev1 of mydb" in (r.get("comment") or "") and "WRITING" in (r.get("comment") or "") and
+        "reload-keys" in (r.get("comment") or ""))
 
     #
     #   A group named as a key of a topic: with the group "{key}" the store
@@ -283,6 +289,9 @@ async def main():
     check("node-wrap-key: the public key of the node",
         r.get("result") == 0 and public.get("alg") == "X25519MLKEM768" and
         len(public.get("public", "")) > 1000 and "private" not in public)
+    fingerprint = public.get("fingerprint", "")
+    check("node-wrap-key: the fingerprint of the public key, 32 hex digits",
+        len(fingerprint) == 32 and all(c in "0123456789abcdef" for c in fingerprint))
     check("its private key is a file of its owner alone, in a directory of its owner alone",
         os.path.isfile(private_path) and stat.S_IMODE(os.stat(private_path).st_mode) == 0o600 and
         stat.S_IMODE(os.stat(os.path.dirname(private_path)).st_mode) == 0o700)
@@ -294,15 +303,46 @@ async def main():
 
     r = await ask(ws, "export-store-key", name="mydb")
     check("export-store-key with no recipient: refused", r.get("result") == -1)
-    r = await ask(ws, "export-store-key", name="mydb", recipient={"alg": "X25519MLKEM768", "public": "AAAA"})
+    r = await ask(ws, "export-store-key", name="mydb", fingerprint=fingerprint,
+        recipient={"alg": "X25519MLKEM768", "public": "AAAA"})
     check("export-store-key for a bad public key: refused", r.get("result") == -1)
-    r = await ask(ws, "export-store-key", name="nokeys", recipient=public)
+    r = await ask(ws, "export-store-key", name="nokeys", recipient=public, fingerprint=fingerprint)
     check("export-store-key of no keys: refused", r.get("result") == -1)
+
+    #
+    #   The public key is the one of the fingerprint that its node says,
+    #   or the keys are not wrapped. The fingerprint is a parameter of its
+    #   own: the one that comes inside the recipient proves nothing.
+    #
+    bare = {"alg": public.get("alg"), "public": public.get("public")}
     r = await ask(ws, "export-store-key", name="mydb", recipient=public)
+    check("export-store-key with no fingerprint: refused, it says which one to give",
+        r.get("result") == -1 and "fingerprint" in (r.get("comment") or "") and not r.get("data"))
+    other = ("0" if fingerprint[:1] != "0" else "1") + fingerprint[1:]
+    r = await ask(ws, "export-store-key", name="mydb", recipient=bare, fingerprint=other)
+    check("export-store-key with the fingerprint of another key: refused, nothing wrapped",
+        r.get("result") == -1 and "fingerprint" in (r.get("comment") or "") and not r.get("data"))
+    r = await ask(ws, "export-store-key", name="mydb", recipient=public, fingerprint=other)
+    check("the fingerprint inside the recipient does not count: refused",
+        r.get("result") == -1 and not r.get("data"))
+    r = await ask(ws, "export-store-key", name="mydb", recipient=bare, fingerprint=fingerprint.upper())
+    check("export-store-key with the fingerprint in capitals: the same key",
+        r.get("result") == 0 and (r.get("data") or {}).get("wrap") == 1)
+
+    r = await ask(ws, "list-store-keys")
+    listed = {row.get("name"): row for row in (r.get("data") or [])}
+    keys_fingerprint = listed.get("mydb", {}).get("fingerprint", "")
+    check("list-store-keys: the fingerprint of the keys, 32 hex digits",
+        len(keys_fingerprint) == 32 and all(c in "0123456789abcdef" for c in keys_fingerprint))
+
+    r = await ask(ws, "export-store-key", name="mydb", recipient=bare, fingerprint=fingerprint)
     wrapped = r.get("data") or {}
     check("export-store-key: the keys, wrapped",
         r.get("result") == 0 and wrapped.get("wrap") == 1 and
         wrapped.get("alg") == "X25519MLKEM768+AES-256-GCM" and wrapped.get("data"))
+    check("the wrap says who it is for and the fingerprint of its keys",
+        wrapped.get("recipient_fingerprint") == fingerprint and
+        wrapped.get("keys_fingerprint") == keys_fingerprint)
     check("the wrap has no key in clear", not has_a_key(r, seen_keys))
 
     changed = dict(wrapped)
@@ -317,6 +357,8 @@ async def main():
     r = await ask(ws, "import-store-key", name="mydb2", wrapped=wrapped)
     check("import-store-key: the keys are made",
         r.get("result") == 0 and (r.get("data") or {}).get("versions") == [1, 2])
+    check("import-store-key answers the fingerprint of the exported keys",
+        (r.get("data") or {}).get("fingerprint") == keys_fingerprint)
     check("they are the exported ones, in a file of its owner alone",
         keys_of("mydb2") == keys and
         stat.S_IMODE(os.stat(os.path.join(KEYS_DIR, "mydb2.keys")).st_mode) == 0o600)
@@ -328,6 +370,8 @@ async def main():
     r = await ask(ws, "delete-store-key", name="mydb", force=True)
     check("delete-store-key force=1: the file is gone",
         r.get("result") == 0 and not os.path.exists(path))
+    check("its answer says that a running yuno goes on WRITING with the deleted keys",
+        "WRITING" in (r.get("comment") or "") and "stop the yuno" in (r.get("comment") or ""))
     r = await ask(ws, "delete-store-key", name="mydb", force=True)
     check("delete-store-key of no keys: refused", r.get("result") == -1)
 

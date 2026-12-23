@@ -725,7 +725,7 @@ SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
-SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). It makes the store safer, not faster"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
@@ -880,6 +880,34 @@ PRIVATE void mt_create(hgobj gobj)
                 "msgset",       "%s", MSGSET_TRANGER,
                 "msg",          "%s", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
                 "keys_file",    "%s", keys_file,
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        }
+    } else if(priv->tranger) {
+        /*
+         *  A store that encrypted, in a yuno whose config names no keys:
+         *  said once, here, and not at each record that is refused or
+         *  not read.
+         */
+        json_t *jn_keys_info = tranger2_keys_info(priv->tranger);
+        BOOL required = kw_get_bool(gobj, jn_keys_info, "required", 0, 0);
+        JSON_DECREF(jn_keys_info)
+        if(required && gobj_read_bool_attr(gobj, "master")) {
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read and its appends are refused",
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        } else if(required) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read",
                 "path",         "%s", gobj_read_str_attr(gobj, "path"),
                 "database",     "%s", gobj_read_str_attr(gobj, "database"),
                 NULL

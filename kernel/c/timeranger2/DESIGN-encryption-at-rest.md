@@ -429,8 +429,18 @@ tr2list /yuneta/store/myapp/mydb/mytopic --key-file=/yuneta/store/keys/mydb.keys
 ```
 
 `tr2list`, `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and
-`list_queue_msgs2` take it. The command `cipher-info` of `C_TRANGER` says
-whether the store has keys, whether it encrypts, and its key versions:
+`list_queue_msgs2` take it. A store with groups (§15) needs the directory of
+their keys too, with `--groups-dir`. Without it the records of the groups
+are not read, and the utility says so for each one:
+
+```bash
+tr2list /yuneta/store/myapp/mydb/tracks \
+    --key-file=/yuneta/agent/keys/mydb.keys \
+    --groups-dir=/yuneta/agent/keys/mydb.groups
+```
+
+The command `cipher-info` of `C_TRANGER` says whether the store has keys,
+whether it encrypts, and its key versions:
 
 ```bash
 ycommand -c 'command-yuno id=<id> service=<tranger service> command=cipher-info'
@@ -500,9 +510,27 @@ so is a file with a version written twice:
 - **The check of a whole content** (the torn tail of a md2 file) verifies the
   tag of the frame. Without the key it cannot tell, so the md2 file is not
   cut and is flagged: open the store with its keys to repair it.
-- **The data key of a file is kept with its cipher context** in a cache of 64
-  files. A record sets only its nonce. The nonces come from a pool of random
-  bytes, 128 at a time.
+- **The data key of a file is kept with its cipher context** in a cache, so
+  a record sets only its nonce. The cache has one cell for each file in use,
+  in sets of 4. It starts with one set and doubles as the files in use ask
+  for, up to 32 768 cells. In a full set the cell used the longest ago gives
+  its place. A file that is not in the cache costs a derivation and a key
+  schedule, some microseconds. The first cache had 64 cells and one cell for
+  each hash: a store that wrote to more than some tens of keys in turn made
+  its cipher again at almost every record (see *Cost, measured*). The nonces
+  come from a pool of random bytes, 128 at a time.
+- **A cell does not outlive its file by long.** A cell holds a data key and
+  two cipher contexts, about 1.4 KB, and the file of yesterday is not
+  written again. A cell that was not used in a whole minute is released the
+  next time a file is not in the cache (the clock is read only then). A cell
+  that was not used in the last `4 * cells + 32` uses of the keyring gives
+  its place before the cache grows: this measure works when the clock does
+  not move, as in a load of many days in a second. Measured, one key that
+  writes a new file each day, 400 days: without the two measures its
+  keyring held 579 KB at the end; with them, 2.4 KB (24 records a day or
+  more). A load of 400 days in one second with 2 records a day still holds
+  the 579 KB until a minute passes: neither measure tells it from 400 files
+  written in turn.
 - **Only a binary that gives keys to a store links the TLS libraries**
   (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}`). `timeranger2.c` reaches the cipher
   through a table of functions that `tranger2_set_keys()` hands to it, so it
@@ -526,9 +554,44 @@ figures):
 A store with no keys pays nothing: the test is one bit of the `system_flag`
 that the append already has.
 
+The figures above are of ONE key. A store of devices writes to many keys in
+turn, and each key has its file and its data key. `perf_timeranger2 cipher`
+measures that too (`cipher_appends_keys_*`: 200 000 appends over 500 keys in
+turn). The review measured the same appends with the first cache (64 cells)
+and with this one, as instructions for each append (`valgrind
+--tool=callgrind`, the difference of two runs of 2 000 and 12 000 records):
+a count that does not change with the load of the machine.
+
+| Keys written in turn | Plain | Encrypted, cache of 64 | Encrypted, this cache |
+|---|---|---|---|
+| 1 | 16 966 | 20 149 (+18 %) | 20 186 (+18 %) |
+| 64 | 17 022 | 30 950 (+81 %) | 20 182 (+18 %) |
+| 256 | 16 999 | 40 551 (+138 %) | 20 220 (+18 %) |
+| 1 000 | 17 055 | 40 538 (+137 %) | 20 209 (+18 %) |
+
+So the cost of an append does not depend on the number of keys. With the
+first cache, from some tens of keys on, each append derived its data key and
+made its cipher again: twice the work of the append itself. In time, on a
+quiet virtual machine, the same appends cost 16 to 20 % more with this cache
+from 1 key to 2 000, and 48 to 72 % more with the first one from 64 keys on.
+`cipher_appends_keys_encrypted` is the case to watch in a later change of
+the cache.
+
 ### What it does not do
 
 - The md2 rows, the names of the keys and the topic files stay in clear (§4).
+- **It hides the records. It does not protect them from who can WRITE the
+  disk.** The md2 row of a record is in clear and has no tag, and the row
+  says whether its record is encrypted. So who writes the files of a store
+  can take records away, change the times of the rows, or put a plain record
+  in the place of an encrypted one, and the store reads the result as its
+  own. The tag of a frame tells a frame that was damaged, cut, or moved to
+  another place: that one is not read. It does not tell that a record was
+  replaced by a plain one, because a store holds plain and encrypted records
+  together (an old store needs no migration). The adversary of §2 reads a
+  disk, a backup or an archive batch. An adversary that writes the disk of a
+  running node is not this one: against it, the files need a signature that
+  the node cannot make, and that is not here.
 - The key in a file on the same disk does not protect from a stolen disk. It
   protects a backup or an archive batch that leaves the node without the key
   file. Keep the key file out of the backup of the store.
@@ -555,11 +618,24 @@ The test is `tests/c/c_agent_store_keys` (the real agent in a sandbox).
 |---|---|
 | `create-store-key name=<name>` | Makes `/yuneta/agent/keys/<name>.keys`, mode `0600`, with one random key. A name that exists is refused |
 | `rotate-store-key name=<name>` | Adds a key version to the file, the new current one. The old versions stay |
-| `list-store-keys` | For each file: its name, its path, its versions and the current one |
+| `list-store-keys` | For each file: its name, its path, its versions, the current one and its fingerprint |
 | `delete-store-key name=<name> force=1` | Deletes the file. Every record encrypted with its keys is lost for good |
 
 No answer, log or audit record has a key. A file is written whole or not at
 all: a file beside it, synced, then put under its name.
+
+Each answer that describes keys has their **fingerprint**: 32 hex digits
+that are the same for two files with the same keys under the same versions,
+and that say nothing of the keys. It changes at each rotation. Use it to
+check that a copy in the safe place, or the keys of a replica node, are the
+keys of the master:
+
+```bash
+ycommand -c 'list-store-keys'
+# -> [{"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 2,
+#      "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
+#      "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}]
+```
 
 ### A new encrypted store
 
@@ -622,8 +698,13 @@ their version, which stays in the file.
 - **The roles of a closed leaf.** `list-store-keys` is in `agent-read`. The
   other three are in `agent-deploy`.
 - **`delete-store-key` is the crypto-shredding of §5.2 for a whole store.**
-  It needs `force=1`. A yuno that has the keys in memory reads its store
-  until it stops.
+  It needs `force=1`. The command deletes the file, not the keys in the
+  memory of a yuno that runs: that yuno goes on reading AND WRITING with
+  them, and every record it writes from then on is lost when it stops. The
+  answer of the command says so. For the keys of a store, stop the yuno:
+  `reload-keys` keeps the keys it had when their file does not load. For the
+  keys of a group, `reload-keys` is enough: it forgets the keys of the
+  groups, and the group is locked at its next record.
 
 ### What it does not do
 
@@ -633,6 +714,14 @@ their version, which stays in the file.
   not keep them.
 - The keys are not sealed to a TPM (§5.1): a file on the same disk does not
   protect from a stolen disk.
+- **The keys are not hidden from the operators of the node.** The agent and
+  the yunos run as the user `yuneta`, and the files of keys are of that
+  user. So who has a shell of `yuneta` on the node reads every key of its
+  stores and of their groups, and who has the role `agent-deploy` can wrap
+  them for a key of its own (`export-store-key`). L1 and L2 protect what
+  leaves the node: a disk, a backup, an archive batch, a copy on another
+  node that has not the keys. Against the people who run the node, only L3
+  (§16) holds, because its key never reaches the node.
 
 ## 15. L2: the key of a group, and the wrap
 
@@ -755,16 +844,20 @@ question of §3 is. The wrap uses the hybrid KEM **X25519MLKEM768** of OpenSSL
 and then AES-256-GCM with a key derived from its shared secret.
 
 ```bash
-# On the node that will get the keys: its public key (not a secret)
+# On the node that will get the keys: its public key (not a secret), and its fingerprint
 ycommand -c 'node-wrap-key'
-# -> {"alg": "X25519MLKEM768", "public": "<base64>"}
+# -> {"alg": "X25519MLKEM768", "public": "<base64>",
+#     "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}
 
 # On the node that has the keys: wrap them for that public key
-ycommand -c 'export-store-key name=mydb recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
-# -> {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "...", "nonce": "...", "data": "..."}
+ycommand -c 'export-store-key name=mydb fingerprint=8f3a1c9e4b7d2a605e1f8c3b9d4a7e12 recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
+# -> {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "...", "nonce": "...", "data": "...",
+#     "recipient_fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12",
+#     "keys_fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
 
 # On the node that gets them: open the answer with its private key
-ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+AES-256-GCM","kem":"...","nonce":"...","data":"..."}'
+ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+AES-256-GCM","kem":"...","nonce":"...","data":"...","recipient_fingerprint":"...","keys_fingerprint":"..."}'
+# -> {"current": 2, "versions": [1, 2], ..., "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
 ```
 
 The wrapped keys have no secret in clear: they can go by any channel and stay
@@ -777,6 +870,30 @@ and `tranger2_keys_file_unwrap()`.
 Wrapped keys that are for another private key, or whose bytes changed, do
 not open, and nothing is written. An import never replaces keys that exist.
 
+**The two fingerprints are what makes the exchange safe, and a person
+compares them.** A public key is not a secret, and it is not authentic
+either. It goes from one node to the other by a channel, and who controls
+that channel can put a public key of its own in its place: the keys would
+then be wrapped for it. So `export-store-key` needs `fingerprint=`, and it
+wraps only for the public key of that fingerprint. Read the fingerprint ON
+THE NODE OF THE RECIPIENT (the answer of `node-wrap-key` on its console),
+and take it to the other node by a way you trust that is not the channel of
+the public key: read it aloud, or look at both consoles. The command has no
+way to know that you did. A fingerprint copied from the same message as the
+public key proves nothing.
+
+The other direction has the same question. Anybody that has the public key
+of a node can wrap keys for it, so a wrap that opens is not a wrap that came
+from the right node. `export-store-key` answers the fingerprint of the keys
+it wrapped (`keys_fingerprint`), and `import-store-key` answers the
+fingerprint of the keys it made. They must be the same one, and the same
+that `list-store-keys` says on the node of the master.
+
+The fingerprint is 16 bytes of HMAC-SHA256, written as 32 hex digits. The
+wrap is bound to its exchange: the bytes of the KEM and the public key of
+the recipient are authenticated with the keys. A wrap made before this
+(with no `recipient_fingerprint`) does not open: export the keys again.
+
 ### Cost, measured
 
 `perf_timeranger2 cipher`, the best of seven runs on a noisy virtual machine:
@@ -787,9 +904,12 @@ not open, and nothing is written. An import never replaces keys that exist.
 | The load of a record | 1.43 µs | 1.80 µs | 1.87 µs |
 | On disk, per record | | 31 bytes more | 39 bytes more |
 
-A group in use holds its keyring in memory, about 7 KB. A topic with
-`"{key}"` and 10 000 keys in use holds 70 MB. A group is read from its file
-the first time a record of it is written or read.
+A group in use holds its keyring in memory, about 2.4 KB (measured: 1 000
+groups of one key each, the heap of the process with them and without them).
+A topic with `"{key}"` and 10 000 keys in use holds 24 MB. Most of it is the
+pool of nonces of the keyring, 1.5 KB. The first cache of the data keys had
+64 cells in each keyring, and a group then held about 7 KB. A group is read
+from its file the first time a record of it is written or read.
 
 ### What differs from §5.2
 
@@ -817,6 +937,8 @@ the first time a record of it is written or read.
   groups work and the wrap does not.
 - The groups in memory are not dropped by themselves: `reload-keys`, or
   `tranger2_forget_group()`, drops them.
+- A utility reads the records of the groups only with `--groups-dir` (§13).
+- The keys of a group are not hidden from the operators of the node (§14).
 
 ## 16. L3: the key of the end user
 
@@ -847,6 +969,15 @@ editor of gobj-ui.
   on the `id`, or with a `default` (which is a plain value), the topic is
   refused: *"An 'e2e' column is a plain string that the engine never
   reads"*.
+- **It is not a secondary key.** A topic that names an `e2e` column in its
+  `pkey2s` is refused: *"Topic refused: a pkey2 is an 'e2e' column"*. The
+  engine reads a secondary key to index the instances of a node, and the
+  client writes another text at each update of the same value (a new
+  nonce), so each update would be a new instance.
+
+  ```c
+  'pkey2s': 'secret',     /* refused: 'secret' has the flag 'e2e' */
+  ```
 - The server can do nothing with the value: no filter, no sort, no alarm, no
   check of its content.
 - The flag is in the vocabulary of `treedb_system_schema.c`
@@ -856,18 +987,20 @@ editor of gobj-ui.
 
 ```javascript
 // Once for a user: a random data key, wrapped by the passphrase
-const {descriptor, key} = await e2e_create_key("correct horse battery");
+const {descriptor, key} = await e2e_create_key("correct horse battery staple");
 // descriptor: plain JSON with no secret in clear. Store it (the node of the user).
 
 // On any device
-const key2 = await e2e_open_key(descriptor, "correct horse battery");
+const key2 = await e2e_open_key(descriptor, "correct horse battery staple");
 
 // A value of the column
 const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
 const text = await e2e_decrypt(key, value, "notes^n1^secret");
 
 // A new passphrase: no value is encrypted again
-const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse battery", "a new one");
+const descriptor2 = await e2e_change_passphrase(
+    descriptor, "correct horse battery staple", "another long passphrase"
+);
 ```
 
 - **Envelope, as the other levels.** A value is encrypted with a random data
@@ -892,7 +1025,21 @@ const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse batte
 - **A new passphrase** wraps the same data key again. No value changes.
 - **A value is bound to its context**, a string that names where it lives
   (`<topic>^<id>^<column>`). It is authenticated and not stored, so a value
-  that the server moves to another node does not decrypt.
+  that the server moves to another node does not decrypt. The context is
+  not optional: `e2e_encrypt()` and `e2e_decrypt()` refuse an empty one. A
+  value with no context could be put in any other place of the same user.
+- **A value is not bound to its time.** The server keeps every version of a
+  node, and it can give back an old value of the same place: it decrypts,
+  because it is a value of that place. An application that must know the
+  newest one puts a counter or a date INSIDE the plain text.
+- **The descriptor is all that an offline attack needs.** Who has it tries
+  passphrases at its own speed, with no server in between: the platform has
+  it, and so has every backup of it. PBKDF2 makes each try cost 600 000
+  hashes, which stops nothing but a short passphrase. So a NEW passphrase
+  must have 12 characters at least (`e2e_create_key()`,
+  `e2e_change_passphrase()`), and the application should ask for several
+  words. `e2e_open_key()` takes the passphrase that the descriptor was made
+  with, of any length.
 - **Post-quantum as it is**: only symmetric keys of 256 bits (§3).
 - The key in memory is a `CryptoKey` that cannot be exported.
 
@@ -932,6 +1079,26 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
 - The wrap is of the browser, and the wrap of §15 is of the agent. Both use
   the same pair of algorithms. Their formats are not the same, and one does
   not open the other: a key of an end user never goes to a node.
+- **The platform carries the public keys, so it can change them.** This is
+  the limit of L3 with sharing, and the same question as the wrap of §15. A
+  server that gives Alice a public key of its own in the place of Bob's gets
+  the shared key. A server that wraps a key of its own for the public key of
+  Bob makes Bob read and write with a key the server has. The module cannot
+  stop either: it does not know who Bob is. It gives the means to see it:
+
+  ```javascript
+  // What each user reads to the other, by a channel that is not the platform
+  const fp = await e2e_public_key_fingerprint(bob_public_key);
+  // -> "3f9a 02c4 7e1b 55d0 9a6c e2f1 0b48 d7a3"
+  ```
+
+  An application that shares must show the fingerprint of a public key
+  before it wraps for it, and say that a share is as sure as that check.
+  Without it, sharing protects from who reads the store, and not from the
+  platform. The key of a user alone (no sharing) has not this limit.
+- `e2e_open_identity()` checks that the private key it opens is the one of
+  the public key given with it. A public key of another user is refused, so
+  an application cannot publish a public key that its user cannot open.
 
 ### Decisions taken
 
@@ -958,6 +1125,10 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
 - **Nobody is taken out of a shared key.** A user that got a shared key
   keeps what it read. To take one out, the application makes a new shared
   key and writes the new values with it.
+- **The generic form does not create a node whose `e2e` column is
+  `required`.** The form of `C_YUI_TREEDB_TOPIC_WITH_FORM` has no field for
+  the column, so the server refuses the create for the missing value. Such
+  a topic is created by the view of the application, which has the key.
 - **Where the application keeps the descriptor, and when it asks for the
   passphrase**, are of the application.
 - A yuno in C has no function to make or read these values: the level is of

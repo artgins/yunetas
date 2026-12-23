@@ -2769,6 +2769,72 @@ PRIVATE int check_list_ids_of_new_topic(
 }
 
 /***************************************************************************
+ *  The pkey2 of a topic that is an 'e2e' column, said in `bad_name`, or
+ *  NULL. The engine reads a secondary key: its value names an instance.
+ *  The value of an 'e2e' column is another text at each write (its nonce
+ *  is random), so every update would be a new instance, of a name that
+ *  nobody can ask for. `pkey2s` has the shape pkey2s_fault() takes.
+ ***************************************************************************/
+PRIVATE const char *e2e_pkey2_fault(
+    hgobj gobj,
+    json_t *pkey2s, // NOT owned
+    json_t *cols,   // NOT owned
+    char *bad_name,
+    size_t bad_name_size
+)
+{
+    *bad_name = 0;
+    if(!(json_is_string(pkey2s) || json_is_array(pkey2s) || json_is_object(pkey2s))) {
+        return NULL;    // none, or a shape pkey2s_fault() says
+    }
+
+    const char *why = NULL;
+    json_t *names = kwid_get_ids(pkey2s);
+    int idx; json_t *jn_name;
+    json_array_foreach(names, idx, jn_name) {
+        const char *name = json_string_value(jn_name);
+        json_t *col = empty_string(name)? NULL : col_of_cols(cols, name);
+        if(col && kw_has_word(gobj, kw_get_dict_value(gobj, col, "flag", 0, 0), "e2e", 0)) {
+            why = "a pkey2 cannot be an 'e2e' column: the engine reads a secondary key, and the client writes another text at each update";
+            snprintf(bad_name, bad_name_size, "%s", name);
+            break;
+        }
+    }
+    JSON_DECREF(names)
+    return why;
+}
+
+PRIVATE int check_e2e_pkey2s_of_new_topic(
+    hgobj gobj,
+    const char *treedb_name,
+    const char *topic_name,
+    json_t *pkey2s, // NOT owned, already checked by check_pkey2s_of_new_topic()
+    json_t *cols,   // NOT owned
+    const char **p_why
+)
+{
+    char bad_name[NAME_MAX];
+    const char *why = e2e_pkey2_fault(gobj, pkey2s, cols, bad_name, sizeof(bad_name));
+    if(why) {
+        log_data_fault(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TREEDB,
+            "msg",          "%s", "Topic refused: a pkey2 is an 'e2e' column",
+            "treedb_name",  "%s", treedb_name,
+            "topic_name",   "%s", topic_name,
+            "why",          "%s", why,
+            "pkey2",        "%.64s", bad_name,
+            NULL
+        );
+        gobj_log_set_last_message("topic '%.64s' refused: %s", topic_name, why);
+    }
+    if(p_why) {
+        *p_why = why;
+    }
+    return why? -1 : 0;
+}
+
+/***************************************************************************
  *  A topic that is ON DISK already (its directory holds its
  *  topic_desc.json), created outside the window of a peer's data: a C
  *  caller's open of an existing store. Its pkey2s and the ids of the
@@ -2815,6 +2881,9 @@ PRIVATE void say_faults_of_topic_on_disk(
         );
     }
     why = pkey2s_fault(topic_tkey, pkey2s, bad, sizeof(bad));
+    if(!why) {
+        why = e2e_pkey2_fault(gobj, pkey2s, cols, bad, sizeof(bad));
+    }
     if(why) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2945,6 +3014,8 @@ PRIVATE int check_new_topic(
     } else if(check_cols_of_new_topic(gobj, treedb_name, topic_name, cols, &why)<0) {
         // Error already logged, and the last message set
     } else if(check_pkey2s_of_new_topic(gobj, treedb_name, topic_name, topic_tkey, pkey2s, &why)<0) {
+        // Error already logged, and the last message set
+    } else if(check_e2e_pkey2s_of_new_topic(gobj, treedb_name, topic_name, pkey2s, cols, &why)<0) {
         // Error already logged, and the last message set
     }
 

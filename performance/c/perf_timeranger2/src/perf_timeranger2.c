@@ -551,6 +551,74 @@ PRIVATE int cipher_role(int mode)    // 0 plain, 1 the key of the store, 2 the k
     return 0;
 }
 
+/***************************************************************************
+ *  The same appends over many keys in turn. Each key has its file, and
+ *  each file its data key: this is the case of a store of devices, and
+ *  what it measures is the cache of the data keys (tr2_cipher.c). With a
+ *  cache too small for the files in use, each append derives its data key
+ *  and builds its cipher again.
+ ***************************************************************************/
+#define CIPHER_KEYS 500
+
+PRIVATE int cipher_many_keys(BOOL encrypted)
+{
+    char database[NAME_MAX];
+    char path[PATH_MAX];
+    snprintf(database, sizeof(database), "%s_cipher", DATABASE);
+    build_path(path, sizeof(path), path_root, database, NULL);
+    rmrdir(path);
+
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root,
+        "database", database,
+        "master", 1,
+        "on_critical_error", 0
+    ), 0);
+    if(!tranger) {
+        return -1;  // Error already logged
+    }
+    if(encrypted) {
+        if(tranger2_set_keys(tranger, json_pack("{s:{s:s}}",
+                "keys",
+                    "1", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+                )) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;  // Error already logged
+        }
+    }
+    if(!create_topic(tranger, "cipher", 1)) {
+        tranger2_shutdown(tranger);
+        return -1;  // Error already logged
+    }
+
+    /*
+     *  The first record of each key is not timed: it makes its directory
+     *  and its files
+     */
+    char key[32];
+    for(int k = 0; k < CIPHER_KEYS; k++) {
+        snprintf(key, sizeof(key), "key%04d", k);
+        if(append(tranger, "cipher", key, TM0) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;  // Error already logged
+        }
+    }
+    int recs = 10*TM_RECS;
+    double t0 = now_s();
+    for(int r = 0; r < recs; r++) {
+        snprintf(key, sizeof(key), "key%04d", r % CIPHER_KEYS);
+        if(append(tranger, "cipher", key, TM0 + 1 + r/CIPHER_KEYS) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;  // Error already logged
+        }
+    }
+    double seconds = now_s() - t0;
+    tranger2_shutdown(tranger);
+    rmrdir(path);
+    result_line(encrypted? "cipher_appends_keys_encrypted": "cipher_appends_keys_plain", seconds, recs, NULL);
+    return 0;
+}
+
 PRIVATE int phase_cipher(void)
 {
     if(cipher_role(0) < 0) {
@@ -559,7 +627,13 @@ PRIVATE int phase_cipher(void)
     if(cipher_role(1) < 0) {
         return -1;  // Error already logged
     }
-    return cipher_role(2);
+    if(cipher_role(2) < 0) {
+        return -1;  // Error already logged
+    }
+    if(cipher_many_keys(FALSE) < 0) {
+        return -1;  // Error already logged
+    }
+    return cipher_many_keys(TRUE);
 }
 
 PRIVATE int phase_read(void)

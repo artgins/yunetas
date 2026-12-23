@@ -28,6 +28,7 @@
 #include <string.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -67,7 +68,39 @@
 #define TR2_WRAP_PUBLIC_SIZE    1216
 #define TR2_WRAP_PRIVATE_SIZE   2432
 #define TR2_WRAP_KEM_SIZE       1120
-#define DEK_CACHE_SIZE      64      /* data keys kept, one per open file in use */
+/*
+ *  A fingerprint: what two people compare, by a channel they trust, to
+ *  know that two keys are the same one. 16 bytes, written as 32 hex digits
+ */
+#define TR2_FINGERPRINT_SIZE    16
+#define FINGERPRINT_TEXT_SIZE   (2*TR2_FINGERPRINT_SIZE + 1)
+#define WRAP_PUBLIC_LABEL       "tr2-wrap-public"
+#define KEYS_LABEL              "tr2-keys"
+#define KEY_LABEL               "tr2-key-fingerprint"
+/*
+ *  The cache of the data keys: sets of DEK_WAYS cells, one cell for each
+ *  file in use. A keyring starts with one set (the keyring of a group of
+ *  one key needs no more) and doubles its sets as its files in use ask
+ *  for, up to DEK_SETS_MAX: 32768 cells, the files that a tranger keeps
+ *  open at once.
+ *
+ *  A file that is not written any more (the one of yesterday) must not
+ *  hold its cell for ever: a cell holds a data key and two cipher
+ *  contexts, about 1.4 KB. A cell is STALE, by either of two measures:
+ *      - by time: it was not used in a whole period of DEK_STALE_MS. The
+ *        clock is read only when a file is not in the cache; a period
+ *        that ended releases every cell that was not used in the period
+ *        before it.
+ *      - by uses: it was not used in the last DEK_STALE_USES(cells in use)
+ *        uses of the keyring. This one works when the clock does not move:
+ *        a load of many days in a second. Files written in turn are never
+ *        stale by it: each one is used once in as many uses as files.
+ *  A stale cell gives its place before the cache grows.
+ */
+#define DEK_WAYS            4
+#define DEK_SETS_MAX        8192
+#define DEK_STALE_MS        60000
+#define DEK_STALE_USES(n)   (4*(uint64_t)(n) + 32)
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
 #define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
 #define AAD_MAX             (INFO_MAX + 8 + TR2_FRAME_GROUP_HEADER_SIZE)
@@ -81,7 +114,7 @@ typedef struct {
 } store_key_t;
 
 typedef struct {
-    BOOL used;
+    uint64_t used_at;       // 0: a free cell. Else the tick of its last use: the oldest of a full set goes
     uint32_t hash;
     uint16_t version;
     size_t info_len;
@@ -106,7 +139,13 @@ struct tr2_keyring_s {
     int suite;              // suite of the new records
     int n_keys;
     store_key_t *keys;      // gbmem
-    dek_cell_t cache[DEK_CACHE_SIZE];
+    dek_cell_t *cache;      // gbmem: n_sets * DEK_WAYS cells
+    size_t n_sets;          // a power of 2
+    size_t n_cells_used;
+    uint64_t tick;          // raised at each use of a cell
+    uint64_t period_tick;   // the tick when the period of DEK_STALE_MS began
+    uint64_t stale_tick;    // and the period before it: a cell not used since then is stale
+    uint64_t period_end;    // msectimer
     uint8_t nonce_pool[NONCE_POOL_SIZE];
     size_t nonce_pool_left;
 #if defined(CONFIG_HAVE_OPENSSL)
@@ -195,6 +234,14 @@ PRIVATE void wipe_json_keys(json_t *jn_keys);
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path);
 PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file);
 PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys);
+PRIVATE int fingerprint(
+    hgobj gobj,
+    const char *label,
+    const uint8_t *data,
+    size_t data_len,
+    char bf[FINGERPRINT_TEXT_SIZE]
+);
+PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FINGERPRINT_TEXT_SIZE]);
 PRIVATE void wipe(void *p, size_t len);
 PRIVATE int hmac_sha256(
     hgobj gobj,
@@ -213,6 +260,9 @@ PRIVATE size_t build_info(
     const char *key,
     const char *file_id
 );
+PRIVATE void release_dek_cell(dek_cell_t *cell);
+PRIVATE void release_stale_dek_cells(tr2_keyring_t *keyring);
+PRIVATE int grow_dek_cache(tr2_keyring_t *keyring);
 PRIVATE dek_cell_t *get_dek(
     hgobj gobj,
     tr2_keyring_t *keyring,
@@ -561,7 +611,8 @@ PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL n
 
 /***************************************************************************
  *  What a file of keys holds, never the keys: {"current", "versions",
- *  "encrypt", "suite"}. NULL (logged) when its keys are not a keyring.
+ *  "encrypt", "suite", "fingerprint"}. NULL (logged) when its keys are not
+ *  a keyring.
  *  `jn_keys` is NOT owned.
  ***************************************************************************/
 PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys)
@@ -570,12 +621,18 @@ PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys)
     if(!keyring) {
         return NULL;    // Error already logged
     }
+    char fp[FINGERPRINT_TEXT_SIZE];
+    if(keyring_fingerprint(gobj, keyring, fp) < 0) {
+        tr2_keyring_destroy(keyring);
+        return NULL;    // Error already logged
+    }
     const char *suite = json_string_value(json_object_get(jn_keys, "suite"));
-    json_t *jn_info = json_pack("{s:i, s:o, s:b, s:s}",
+    json_t *jn_info = json_pack("{s:i, s:o, s:b, s:s, s:s}",
         "current", tr2_keyring_current(keyring),
         "versions", tr2_keyring_versions(keyring),
         "encrypt", json_is_false(json_object_get(jn_keys, "encrypt"))? 0: 1,
-        "suite", empty_string(suite)? "aes-256-gcm": suite
+        "suite", empty_string(suite)? "aes-256-gcm": suite,
+        "fingerprint", fp
     );
     tr2_keyring_destroy(keyring);
     return jn_info;
@@ -740,9 +797,15 @@ PRIVATE int wrap_key_of_secret(hgobj gobj, const uint8_t *secret, size_t secret_
 
 /***************************************************************************
  *  The key of a wrap key json (a public one, or with `with_private` the
- *  pair of a private file). Return is yours (EVP_PKEY_free), NULL (logged).
+ *  pair of a private file). Its public bytes are written in `pub_out`
+ *  (TR2_WRAP_PUBLIC_SIZE). Return is yours (EVP_PKEY_free), NULL (logged).
  ***************************************************************************/
-PRIVATE EVP_PKEY *wrap_pkey_of_json(hgobj gobj, json_t *jn_key, BOOL with_private)
+PRIVATE EVP_PKEY *wrap_pkey_of_json(
+    hgobj gobj,
+    json_t *jn_key,
+    BOOL with_private,
+    uint8_t pub_out[TR2_WRAP_PUBLIC_SIZE]
+)
 {
     uint8_t pub[TR2_WRAP_PUBLIC_SIZE + 3];    // + the padding a base64 decode writes
     uint8_t priv[TR2_WRAP_PRIVATE_SIZE + 3];
@@ -786,6 +849,9 @@ PRIVATE EVP_PKEY *wrap_pkey_of_json(hgobj gobj, json_t *jn_key, BOOL with_privat
     if(ctx) {
         EVP_PKEY_CTX_free(ctx);
     }
+    if(pkey) {
+        memcpy(pub_out, pub, TR2_WRAP_PUBLIC_SIZE);
+    }
     wipe(priv, sizeof(priv));
     return pkey;
 }
@@ -819,11 +885,13 @@ PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path
     } else {
         char *pub_text = b64_encode(pub, pub_len);
         char *priv_text = b64_encode(priv, priv_len);
-        if(pub_text && priv_text) {
+        char fp[FINGERPRINT_TEXT_SIZE];
+        if(pub_text && priv_text && fingerprint(gobj, WRAP_PUBLIC_LABEL, pub, pub_len, fp) == 0) {
             json_t *jn_private = json_pack("{s:s, s:s, s:s}",
                 "alg", TR2_WRAP_KEM, "public", pub_text, "private", priv_text);
             if(jn_private && save_keys_file(gobj, private_path, jn_private, TRUE) == 0) {
-                jn_public = json_pack("{s:s, s:s}", "alg", TR2_WRAP_KEM, "public", pub_text);
+                jn_public = json_pack("{s:s, s:s, s:s}",
+                    "alg", TR2_WRAP_KEM, "public", pub_text, "fingerprint", fp);
             }   // else Error already logged
             if(jn_private) {
                 volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
@@ -833,7 +901,7 @@ PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path
                 }
                 JSON_DECREF(jn_private)
             }
-        }
+        }   // else Error already logged
         if(priv_text) {
             wipe(priv_text, strlen(priv_text));
         }
@@ -861,16 +929,18 @@ PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path
  ***************************************************************************/
 PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path)
 {
+#if defined(CONFIG_HAVE_OPENSSL)
     json_t *jn_private = load_keys_file(gobj, private_path);
     if(!jn_private) {
         return NULL;    // Error already logged
     }
     const char *alg = json_string_value(json_object_get(jn_private, "alg"));
     const char *pub = json_string_value(json_object_get(jn_private, "public"));
+    uint8_t pub_bytes[TR2_WRAP_PUBLIC_SIZE + 3];    // + the padding a base64 decode writes
+    char fp[FINGERPRINT_TEXT_SIZE];
     json_t *jn_public = NULL;
-    if(alg && pub) {
-        jn_public = json_pack("{s:s, s:s}", "alg", alg, "public", pub);
-    } else {
+    if(!alg || !pub || strcmp(alg, TR2_WRAP_KEM) != 0 ||
+            b64_decode(pub, pub_bytes, sizeof(pub_bytes)) != TR2_WRAP_PUBLIC_SIZE) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -878,7 +948,9 @@ PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path)
             "path",         "%s", private_path,
             NULL
         );
-    }
+    } else if(fingerprint(gobj, WRAP_PUBLIC_LABEL, pub_bytes, TR2_WRAP_PUBLIC_SIZE, fp) == 0) {
+        jn_public = json_pack("{s:s, s:s, s:s}", "alg", alg, "public", pub, "fingerprint", fp);
+    }   // else Error already logged
     volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
     size_t len = json_string_length(json_object_get(jn_private, "private"));
     while(v && len--) {
@@ -886,6 +958,15 @@ PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path)
     }
     JSON_DECREF(jn_private)
     return jn_public;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
 }
 
 /***************************************************************************
@@ -904,12 +985,36 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
         JSON_DECREF(jn_keys)
         return NULL;    // Error already logged: not a keyring
     }
+    char keys_fp[FINGERPRINT_TEXT_SIZE];
+    snprintf(keys_fp, sizeof(keys_fp), "%s",
+        json_string_value(json_object_get(jn_summary, "fingerprint")));
     JSON_DECREF(jn_summary)
     char *plain = json_dumps(jn_keys, JSON_COMPACT);
     wipe_json_keys(jn_keys);
     JSON_DECREF(jn_keys)
-    EVP_PKEY *pkey = wrap_pkey_of_json(gobj, jn_public, FALSE);
-    if(!plain || !pkey) {
+
+    /*
+     *  The public key, and the one its holder says it is: the fingerprint
+     *  that came with it, by a channel that the public key did not take
+     */
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
+    char pub_fp[FINGERPRINT_TEXT_SIZE];
+    EVP_PKEY *pkey = wrap_pkey_of_json(gobj, jn_public, FALSE, pub);
+    const char *said_fp = json_string_value(json_object_get(jn_public, "fingerprint"));
+    BOOL good = (plain && pkey && fingerprint(gobj, WRAP_PUBLIC_LABEL, pub, sizeof(pub), pub_fp) == 0)?
+        TRUE: FALSE;
+    if(good && !empty_string(said_fp) && strcasecmp(said_fp, pub_fp) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The public key is not the one of its fingerprint: the keys are not wrapped for it",
+            "fingerprint",  "%s", said_fp,
+            "of_the_key",   "%s", pub_fp,
+            NULL
+        );
+        good = FALSE;
+    }
+    if(!good) {
         if(plain) {
             wipe(plain, strlen(plain));
             gbmem_free(plain);
@@ -936,6 +1041,11 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
     int final_len = 0;
     const char *aad = TR2_WRAP_ALG;
 
+    /*
+     *  Authenticated with the keys, and not encrypted: the name of the
+     *  wrap, the bytes of the KEM and the public key they are for. The
+     *  wrap is bound to its exchange.
+     */
     if(!data || !ctx || !cctx || !aes ||
             EVP_PKEY_encapsulate_init(ctx, NULL) != 1 ||
             EVP_PKEY_encapsulate(ctx, kem, &kem_len, secret, &secret_len) != 1 ||
@@ -944,6 +1054,8 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
             random_bytes(gobj, nonce, sizeof(nonce)) < 0 ||
             EVP_EncryptInit_ex(cctx, aes, NULL, key, nonce) != 1 ||
             EVP_EncryptUpdate(cctx, NULL, &len, (const unsigned char *)aad, (int)strlen(aad)) != 1 ||
+            EVP_EncryptUpdate(cctx, NULL, &len, kem, (int)kem_len) != 1 ||
+            EVP_EncryptUpdate(cctx, NULL, &len, pub, (int)sizeof(pub)) != 1 ||
             EVP_EncryptUpdate(cctx, data, &len, (const unsigned char *)plain, (int)plain_len) != 1 ||
             EVP_EncryptFinal_ex(cctx, data + len, &final_len) != 1 ||
             EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_GET_TAG, TR2_FRAME_TAG_SIZE, data + plain_len) != 1) {
@@ -958,12 +1070,14 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
         char *nonce_text = b64_encode(nonce, sizeof(nonce));
         char *data_text = b64_encode(data, plain_len + TR2_FRAME_TAG_SIZE);
         if(kem_text && nonce_text && data_text) {
-            jn_wrapped = json_pack("{s:i, s:s, s:s, s:s, s:s}",
+            jn_wrapped = json_pack("{s:i, s:s, s:s, s:s, s:s, s:s, s:s}",
                 "wrap", 1,
                 "alg", TR2_WRAP_ALG,
                 "kem", kem_text,
                 "nonce", nonce_text,
-                "data", data_text
+                "data", data_text,
+                "recipient_fingerprint", pub_fp,
+                "keys_fingerprint", keys_fp
             );
         }
         GBMEM_FREE(kem_text)
@@ -1032,8 +1146,10 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         return NULL;
     }
 
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
+    char pub_fp[FINGERPRINT_TEXT_SIZE];
     json_t *jn_private = load_keys_file(gobj, private_path);
-    EVP_PKEY *pkey = jn_private? wrap_pkey_of_json(gobj, jn_private, TRUE): NULL;
+    EVP_PKEY *pkey = jn_private? wrap_pkey_of_json(gobj, jn_private, TRUE, pub): NULL;
     if(jn_private) {
         volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
         size_t len = json_string_length(json_object_get(jn_private, "private"));
@@ -1042,9 +1158,30 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         }
         JSON_DECREF(jn_private)
     }
-    if(!pkey) {
+    if(!pkey || fingerprint(gobj, WRAP_PUBLIC_LABEL, pub, sizeof(pub), pub_fp) < 0) {
+        if(pkey) {
+            EVP_PKEY_free(pkey);
+        }
         GBMEM_FREE(data)
         return NULL;    // Error already logged
+    }
+
+    /*
+     *  Wrapped for another holder: said before the keys are tried
+     */
+    const char *for_fp = json_string_value(json_object_get(jn_wrapped, "recipient_fingerprint"));
+    if(!empty_string(for_fp) && strcasecmp(for_fp, pub_fp) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The wrapped keys are for another holder: its fingerprint is not the one of this private key",
+            "wrapped_for",  "%s", for_fp,
+            "this_holder",  "%s", pub_fp,
+            NULL
+        );
+        EVP_PKEY_free(pkey);
+        GBMEM_FREE(data)
+        return NULL;
     }
 
     json_t *jn_info = NULL;
@@ -1065,6 +1202,8 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
             wrap_key_of_secret(gobj, secret, secret_len, key) < 0 ||
             EVP_DecryptInit_ex(cctx, aes, NULL, key, nonce) != 1 ||
             EVP_DecryptUpdate(cctx, NULL, &len, (const unsigned char *)alg, (int)strlen(alg)) != 1 ||
+            EVP_DecryptUpdate(cctx, NULL, &len, kem, kem_len) != 1 ||
+            EVP_DecryptUpdate(cctx, NULL, &len, pub, (int)sizeof(pub)) != 1 ||
             EVP_DecryptUpdate(cctx, (unsigned char *)plain, &len, data, (int)plain_len) != 1 ||
             EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_TAG, TR2_FRAME_TAG_SIZE, data + plain_len) != 1 ||
             EVP_DecryptFinal_ex(cctx, (unsigned char *)plain + len, &final_len) != 1) {
@@ -1082,11 +1221,22 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         plain[plain_len] = 0;
         json_t *jn_keys = json_loadb(plain, plain_len, JSON_REJECT_DUPLICATES, NULL);
         json_t *jn_summary = jn_keys? keys_file_summary(gobj, jn_keys): NULL;
+        const char *said_fp = json_string_value(json_object_get(jn_wrapped, "keys_fingerprint"));
+        const char *keys_fp = json_string_value(json_object_get(jn_summary, "fingerprint"));
         if(!jn_summary) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
                 "msg",          "%s", "The wrapped keys are not the keys of a store",
+                NULL
+            );
+        } else if(!empty_string(said_fp) && strcasecmp(said_fp, keys_fp? keys_fp: "") != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "The wrapped keys are not the keys of their fingerprint: nothing made",
+                "fingerprint",  "%s", said_fp,
+                "of_the_keys",  "%s", keys_fp? keys_fp: "",
                 NULL
             );
         } else if(save_keys_file(gobj, keys_path, jn_keys, TRUE) == 0) {
@@ -1192,10 +1342,14 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
     memset(keyring, 0, sizeof(tr2_keyring_t));
     keyring->suite = suite;
     keyring->keys = gbmem_malloc(sizeof(store_key_t) * json_object_size(jn_dict));
-    if(!keyring->keys) {
+    keyring->cache = gbmem_malloc(sizeof(dek_cell_t) * DEK_WAYS);
+    if(!keyring->keys || !keyring->cache) {
         tr2_keyring_destroy(keyring);
         return NULL;    // Error already logged
     }
+    memset(keyring->cache, 0, sizeof(dek_cell_t) * DEK_WAYS);
+    keyring->n_sets = 1;
+    keyring->period_end = start_msectimer(DEK_STALE_MS);
 
     const uint8_t zero_salt[32] = {0};
     int highest = 0;
@@ -1322,15 +1476,13 @@ PRIVATE void tr2_keyring_destroy(tr2_keyring_t *keyring)
     if(!keyring) {
         return;
     }
-#if defined(CONFIG_HAVE_OPENSSL)
-    for(int i = 0; i < DEK_CACHE_SIZE; i++) {
-        if(keyring->cache[i].seal_ctx) {
-            EVP_CIPHER_CTX_free(keyring->cache[i].seal_ctx);
+    if(keyring->cache) {
+        for(size_t i = 0; i < keyring->n_sets * DEK_WAYS; i++) {
+            release_dek_cell(&keyring->cache[i]);
         }
-        if(keyring->cache[i].open_ctx) {
-            EVP_CIPHER_CTX_free(keyring->cache[i].open_ctx);
-        }
+        gbmem_free(keyring->cache);
     }
+#if defined(CONFIG_HAVE_OPENSSL)
     if(keyring->aes) {
         EVP_CIPHER_free(keyring->aes);
     }
@@ -1338,11 +1490,6 @@ PRIVATE void tr2_keyring_destroy(tr2_keyring_t *keyring)
         EVP_CIPHER_free(keyring->chacha);
     }
 #endif
-    for(int i = 0; i < DEK_CACHE_SIZE; i++) {
-        if(keyring->cache[i].info) {
-            gbmem_free(keyring->cache[i].info);
-        }
-    }
     if(keyring->keys) {
         wipe(keyring->keys, sizeof(store_key_t) * keyring->n_keys);
         gbmem_free(keyring->keys);
@@ -1557,6 +1704,13 @@ PRIVATE tr2_keyring_t *tr2_keyring_load(hgobj gobj, const char *path, const char
 {
 #if !defined(CONFIG_HAVE_OPENSSL) && defined(CONFIG_HAVE_MBEDTLS)
     if(psa_crypto_init() != PSA_SUCCESS) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "psa_crypto_init() FAILED",
+            "path",         "%s", path,
+            NULL
+        );
         return NULL;
     }
 #endif
@@ -1599,6 +1753,77 @@ PRIVATE int tr2_keys_file_make(hgobj gobj, const char *path)
 
 
 
+
+/***************************************************************************
+ *  A fingerprint: the first TR2_FINGERPRINT_SIZE bytes of
+ *  HMAC-SHA256(label, data), in hex. The label says what it is the
+ *  fingerprint of. Return 0, or -1 (logged) with an empty text.
+ ***************************************************************************/
+PRIVATE int fingerprint(
+    hgobj gobj,
+    const char *label,
+    const uint8_t *data,
+    size_t data_len,
+    char bf[FINGERPRINT_TEXT_SIZE]
+)
+{
+    static const char digits[] = "0123456789abcdef";
+    uint8_t digest[32];
+
+    bf[0] = 0;
+    if(hmac_sha256(gobj, (const uint8_t *)label, strlen(label), data, data_len, digest) < 0) {
+        return -1;  // Error already logged
+    }
+    for(int i = 0; i < TR2_FINGERPRINT_SIZE; i++) {
+        bf[2*i] = digits[digest[i] >> 4];
+        bf[2*i + 1] = digits[digest[i] & 0x0F];
+    }
+    bf[2*TR2_FINGERPRINT_SIZE] = 0;
+    return 0;
+}
+
+/***************************************************************************
+ *  The fingerprint of the keys of a keyring: two holders with the same
+ *  fingerprint have the same keys under the same versions. It says nothing
+ *  of the keys: each one enters as HMAC(its key, a label), and no data key
+ *  is derived with that label. The order of the keys in their json does
+ *  not change it. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int compare_store_keys(const void *a, const void *b)
+{
+    return (int)(*(const store_key_t * const *)a)->version - (int)(*(const store_key_t * const *)b)->version;
+}
+
+PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FINGERPRINT_TEXT_SIZE])
+{
+    const uint8_t label[] = KEY_LABEL;
+    size_t item = 2 + 32;
+    int ret = -1;
+
+    bf[0] = 0;
+    store_key_t **sorted = gbmem_malloc(sizeof(store_key_t *) * keyring->n_keys);
+    uint8_t *data = gbmem_malloc(item * keyring->n_keys);
+    if(sorted && data) {
+        for(int i = 0; i < keyring->n_keys; i++) {
+            sorted[i] = &keyring->keys[i];
+        }
+        qsort(sorted, keyring->n_keys, sizeof(store_key_t *), compare_store_keys);
+        ret = 0;
+        for(int i = 0; i < keyring->n_keys && ret == 0; i++) {
+            uint8_t *p = data + item*i;
+            p[0] = (uint8_t)(sorted[i]->version >> 8);
+            p[1] = (uint8_t)(sorted[i]->version & 0xFF);
+            ret = hmac_sha256(gobj, sorted[i]->prk, sizeof(sorted[i]->prk), label, sizeof(label) - 1, p + 2);
+        }
+        if(ret == 0) {
+            ret = fingerprint(gobj, KEYS_LABEL, data, item * keyring->n_keys, bf);
+        }   // else Error already logged
+        wipe(data, item * keyring->n_keys);
+    }   // else Error already logged
+    GBMEM_FREE(sorted)
+    GBMEM_FREE(data)
+    return ret;
+}
 
 /***************************************************************************
  *  Zero memory that held a key (a plain memset before a free can be
@@ -1755,9 +1980,97 @@ PRIVATE size_t build_info(
 }
 
 /***************************************************************************
+ *  Empty a cell of the cache: its cipher contexts, its info and its data
+ *  key
+ ***************************************************************************/
+PRIVATE void release_dek_cell(dek_cell_t *cell)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    if(cell->seal_ctx) {
+        EVP_CIPHER_CTX_free(cell->seal_ctx);
+    }
+    if(cell->open_ctx) {
+        EVP_CIPHER_CTX_free(cell->open_ctx);
+    }
+#endif
+    if(cell->info) {
+        gbmem_free(cell->info);
+    }
+    wipe(cell, sizeof(dek_cell_t));
+}
+
+/***************************************************************************
+ *  A period of DEK_STALE_MS ended: release every cell that was not used
+ *  in the period before it, and begin another period
+ ***************************************************************************/
+PRIVATE void release_stale_dek_cells(tr2_keyring_t *keyring)
+{
+    keyring->stale_tick = keyring->period_tick;
+    keyring->period_tick = keyring->tick;
+    keyring->period_end = start_msectimer(DEK_STALE_MS);
+
+    size_t cells = keyring->n_sets * DEK_WAYS;
+    for(size_t i = 0; i < cells; i++) {
+        dek_cell_t *cell = &keyring->cache[i];
+        if(cell->used_at && cell->used_at < keyring->stale_tick) {
+            release_dek_cell(cell);
+            keyring->n_cells_used--;
+        }
+    }
+}
+
+/***************************************************************************
+ *  Double the sets of the cache. A cell stays in its set or goes to the
+ *  new set above it (its hash has one bit more), so no set gets more
+ *  cells than the set they come from had. Return 0, or -1 when the cache
+ *  cannot grow: it is at its largest, a block of its new size is not
+ *  allowed (MEM_MAX_BLOCK), or there is no memory (logged). The cache then
+ *  stays as it is, and its oldest cells give their place.
+ ***************************************************************************/
+PRIVATE int grow_dek_cache(tr2_keyring_t *keyring)
+{
+    size_t n_sets = keyring->n_sets * 2;
+    size_t size = sizeof(dek_cell_t) * n_sets * DEK_WAYS;
+    if(n_sets > DEK_SETS_MAX || size > gbmem_get_maximum_block()) {
+        return -1;
+    }
+    dek_cell_t *cache = gbmem_malloc(size);
+    if(!cache) {
+        return -1;  // Error already logged
+    }
+    memset(cache, 0, size);
+
+    size_t old_cells = keyring->n_sets * DEK_WAYS;
+    for(size_t i = 0; i < old_cells; i++) {
+        dek_cell_t *cell = &keyring->cache[i];
+        if(!cell->used_at) {
+            continue;
+        }
+        dek_cell_t *set = &cache[(cell->hash & (n_sets - 1)) * DEK_WAYS];
+        for(int way = 0; way < DEK_WAYS; way++) {
+            if(!set[way].used_at) {
+                set[way] = *cell;
+                break;
+            }
+        }
+    }
+    wipe(keyring->cache, sizeof(dek_cell_t) * old_cells);
+    gbmem_free(keyring->cache);
+    keyring->cache = cache;
+    keyring->n_sets = n_sets;
+    return 0;
+}
+
+/***************************************************************************
  *  The data key of a file: HKDF-Expand of the store key with the info of
- *  the file, kept in a small cache (an append and a read stay on the same
- *  few files). Return NULL when the library fails (logged).
+ *  the file, kept in a cache with its cipher contexts (a record then sets
+ *  only its nonce). A file that is not there takes a free cell of its set.
+ *  With none, the cell of the set that was used the longest ago gives its
+ *  place when it is stale (see DEK_STALE_MS). Else the cache grows when a
+ *  quarter of its cells are in use: the files in use are many. Else, and
+ *  at its largest size, that oldest cell gives its place all the same: a
+ *  miss costs a derivation and a key schedule, some microseconds.
+ *  Return NULL when the library fails (logged).
  ***************************************************************************/
 PRIVATE dek_cell_t *get_dek(
     hgobj gobj,
@@ -1775,10 +2088,46 @@ PRIVATE dek_cell_t *get_dek(
     hash ^= store_key->version;
     hash *= 16777619u;
 
-    dek_cell_t *cell = &keyring->cache[hash % DEK_CACHE_SIZE];
-    if(cell->used && cell->hash == hash && cell->version == store_key->version &&
-            cell->info_len == info_len && memcmp(cell->info, info, info_len) == 0) {
-        return cell;
+    dek_cell_t *cell = NULL;
+    BOOL can_grow = TRUE;
+    while(!cell) {
+        dek_cell_t *set = &keyring->cache[(hash & (keyring->n_sets - 1)) * DEK_WAYS];
+        dek_cell_t *free_cell = NULL;
+        dek_cell_t *oldest = &set[0];
+        for(int way = 0; way < DEK_WAYS; way++) {
+            dek_cell_t *c = &set[way];
+            if(!c->used_at) {
+                if(!free_cell) {
+                    free_cell = c;
+                }
+                continue;
+            }
+            if(c->hash == hash && c->version == store_key->version &&
+                    c->info_len == info_len && memcmp(c->info, info, info_len) == 0) {
+                c->used_at = ++keyring->tick;
+                return c;
+            }
+            if(c->used_at < oldest->used_at) {
+                oldest = c;
+            }
+        }
+        if(test_msectimer(keyring->period_end)) {
+            release_stale_dek_cells(keyring);
+            continue;   // the set of the file can have a free cell now
+        }
+        if(free_cell) {
+            cell = free_cell;
+        } else if(oldest->used_at >= keyring->stale_tick &&
+                keyring->tick - oldest->used_at <= DEK_STALE_USES(keyring->n_cells_used) &&
+                can_grow && keyring->n_cells_used * 4 >= keyring->n_sets * DEK_WAYS &&
+                grow_dek_cache(keyring) == 0) {
+            continue;   // look in the set the file has now
+        } else {
+            can_grow = FALSE;
+            release_dek_cell(oldest);
+            keyring->n_cells_used--;
+            cell = oldest;
+        }
     }
 
     /*
@@ -1792,22 +2141,8 @@ PRIVATE dek_cell_t *get_dek(
     if(!cell_info) {
         return NULL;    // Error already logged
     }
-    cell->used = FALSE;
-    if(cell->info) {
-        gbmem_free(cell->info);
-        cell->info = NULL;
-    }
-#if defined(CONFIG_HAVE_OPENSSL)
-    if(cell->seal_ctx) {
-        EVP_CIPHER_CTX_free(cell->seal_ctx);
-        cell->seal_ctx = NULL;
-    }
-    if(cell->open_ctx) {
-        EVP_CIPHER_CTX_free(cell->open_ctx);
-        cell->open_ctx = NULL;
-    }
-#endif
     if(hmac_sha256(gobj, store_key->prk, sizeof(store_key->prk), expand, info_len + 1, cell->dek) < 0) {
+        wipe(cell->dek, sizeof(cell->dek));
         gbmem_free(cell_info);
         return NULL;    // Error already logged
     }
@@ -1816,7 +2151,8 @@ PRIVATE dek_cell_t *get_dek(
     cell->info_len = info_len;
     cell->hash = hash;
     cell->version = store_key->version;
-    cell->used = TRUE;
+    cell->used_at = ++keyring->tick;
+    keyring->n_cells_used++;
     return cell;
 }
 

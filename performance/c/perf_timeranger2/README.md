@@ -29,6 +29,7 @@ as a replica.
 | `cipher_appends_plain`, `cipher_appends_encrypted` | 200 000 appends to one key (10 daily files), in a plain store and in a store with keys (`tranger2_set_keys()`): what encryption at rest costs an append. A database of its own. |
 | `cipher_appends_group`, `cipher_load_group` | The same with the key of a group (`tranger2_set_groups_dir()`, the group `"{key}"`): what a group frame costs over a frame of the store. |
 | `cipher_load_plain`, `cipher_load_encrypted` | The load of those records by a keyless list, per record: what it costs a read. |
+| `cipher_appends_keys_plain`, `cipher_appends_keys_encrypted` | 200 000 appends over 500 keys in turn, each key its file and each file its data key: what encryption at rest costs a store of many keys. It measures the cache of the data keys (`tr2_cipher.c`); with a cache too small for the files in use, each append builds its cipher again. Run it with a limit of open files above 1 100. |
 
 ## Run
 

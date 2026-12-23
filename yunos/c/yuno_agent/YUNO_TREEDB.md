@@ -210,13 +210,13 @@ typedef struct {
 | `sf_t_ms`         | `__t__` in milliseconds (default: seconds).            |
 | `sf_tm_ms`        | `__tm__` in milliseconds.                              |
 | `sf_zip_record`   | Declared, NOT implemented: both the writer and the reader carry the branch as `// TODO`. A topic created with it stores the bit and writes plain records. |
-| `sf_cipher_record`| The record is encrypted on disk (after 7.34.57). A store with keys sets it in the row of each new record, in every topic. A topic created with it encrypts by itself. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13. |
+| `sf_cipher_record`| The record is encrypted on disk (after 7.35.0). A store with keys sets it in the row of each new record, in every topic. A topic created with it encrypts by itself. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13. |
 
 `sf_zip_record` is a dead flag, reachable since 7.21.0, when
 `tranger2_str2system_flag()` started mapping each name to its own bit (before,
 every name landed on the bit of the one before it). Do not declare it: the bit
 is persisted, and the day the branch is written, it can apply to a store
-written plain. `sf_cipher_record` was dead up to 7.34.57, and a topic created
+written plain. `sf_cipher_record` was dead up to 7.35.0, and a topic created
 with it then wrote plain records with the bit in their rows. A read takes them
 for what they are: a frame starts with the byte 1, and no json text does.
 
@@ -777,7 +777,7 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 | `inherit`    | Inherits a value from a related node.                                   |
 | `time`/`now` | The column holds an instant (an integer epoch). `now` means the CLOCK writes it, whatever the kw says, on EVERY write — the create and every update, `writable` or not, persistent or volatile: *when this record was last written*. A `time` column WITHOUT `now` gets the clock at the create when the kw brings no value, and an update leaves it alone: *when this record was born*. (7.24.0 stamped a `now` column on an update only if it was `writable`. Since after 7.24.1, `writable` plays no part.) |
 | `version`  | The column holds a version, for example `"7.32.11-1"` or `"2.24.9-7.34.19"`. The store keeps it as a string. A frontend sorts it part by part, as `version_cmp()` compares two versions: `7.32.4` comes before `7.32.11`. A schema with this flag opens only on an SDK of 7.34.20 or later. An older SDK refuses the flag, and the yuno stops at `mt_play`. Example: `'version': {'header': 'Version', 'type': 'string', 'flag': ['persistent', 'version']}`. |
-| `e2e`      | The column holds a value that only its end user reads. The CLIENT encrypts it (`e2e_encrypt()` of gobj-js) and the treedb keeps the text it is given, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no key. A plain value is refused at the create and at the update (*"Value of an 'e2e' column is not encrypted by the client..."*), so a client with a fault never leaves in clear what its owner wanted encrypted. Only on a plain `string`: with `hook`, `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or with a `default`, the topic is refused. The server cannot filter, sort nor check the value. A schema with this flag opens only on an SDK after 7.34.57. Example: `'secret': {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. |
+| `e2e`      | The column holds a value that only its end user reads. The CLIENT encrypts it (`e2e_encrypt()` of gobj-js) and the treedb keeps the text it is given, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no key. A plain value is refused at the create and at the update (*"Value of an 'e2e' column is not encrypted by the client..."*), so a client with a fault never leaves in clear what its owner wanted encrypted. Only on a plain `string`: with `hook`, `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or with a `default`, the topic is refused. It is not a secondary key either: a topic that names it in its `pkey2s` is refused (*"Topic refused: a pkey2 is an 'e2e' column"*), because the client writes another text at each update of the same value. The server cannot filter, sort nor check the value. A schema with this flag opens only on an SDK that has it (after 7.35.0). Example: `'secret': {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. |
 
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
 in-memory only.

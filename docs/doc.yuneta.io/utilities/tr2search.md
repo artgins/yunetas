@@ -23,6 +23,25 @@ tr2search PATH [options]
 | `--from-rowid` / `--to-rowid` | Rowid range |
 | `--user-flag-set` / `--system-flag-set` (+ `…-not-set`) | Flag filters |
 | `--fields`, `--mode form\|table`, `--show_md2`, `--recursive`, `--verbose`/`-l` | As in [`tr2list`](#util-tr2list) |
+| `--key-file=FILE` | The file of keys of an encrypted store (`keys_file` of [`C_TRANGER`](#gclass-c-tranger)). Without it the encrypted records are not read |
+| `--groups-dir=DIR` | The directory of the keys of the groups of the store (`groups_keys_dir`). It needs `--key-file`. Without it the records of the groups are not read |
+
+## An encrypted store
+
+A store with [encryption at rest](#c-tranger-keys-file) is read with its
+file of keys, and the records of its groups with the directory of their
+keys too. Both are files of the user `yuneta`:
+
+```bash
+tr2search /yuneta/store/myapp/mydb/tracks --search-content-text=alarm --key-file=/yuneta/agent/keys/mydb.keys
+tr2search /yuneta/store/myapp/mydb/tracks --search-content-text=alarm --key-file=/yuneta/agent/keys/mydb.keys --groups-dir=/yuneta/agent/keys/mydb.groups
+```
+
+A record that cannot be decrypted is not shown, and the log says *"Cannot
+read the record, it is encrypted and it cannot be decrypted"*: the key file
+is missing, it is not the one of the store, or the record is of a group and
+`--groups-dir` is missing. `--groups-dir` with no `--key-file` is refused:
+*"Can't use the keys of the groups of DIR (it needs --key-file too)"*.
 
 ## See also
 

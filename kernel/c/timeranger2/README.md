@@ -800,10 +800,17 @@ tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key_of_64_dig
 
 A store that encrypted refuses its appends when it is opened with no keys, so
 it never writes plain records by accident. A utility reads such a store with
-`--key-file`. A lost key is lost data.
+`--key-file`, and the records of its groups with `--groups-dir` too:
+
+```bash
+tr2list /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys --groups-dir=/yuneta/agent/keys/mydb.groups
+```
+
+A lost key is lost data. Encryption at rest hides the records from who reads
+the disk; it does not protect them from who can write it.
 [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13 has the
 format of the key file, the rotation of a key, the way back, the measured
-cost and what is not implemented (a key of a group, a key of the end user).
+cost and what it does not do.
 The agent of the node makes and rotates the files of keys (`create-store-key`,
 `rotate-store-key`, `list-store-keys`), and a yuno reads a rotated file with
 the command `reload-keys` of `C_TRANGER`: §14 of the same page.
@@ -815,7 +822,9 @@ with no other group touched (`tranger2_set_groups_dir()`, or the attributes
 never written with the key of the store: a group with no file of keys, or a
 group said with no directory of groups, refuses its appends. A file of keys goes to
 another node wrapped for its public key, post-quantum (X25519MLKEM768):
-`export-store-key` and `import-store-key` of the agent. §15 of the same page.
+`export-store-key` and `import-store-key` of the agent. The public key is
+checked against its fingerprint, which a person reads on the other node.
+§15 of the same page.
 
 ## Sync to disk
 
