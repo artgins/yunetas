@@ -264,6 +264,27 @@ Encryption at rest of the stores, in three levels: the key of the system
   `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
   `yuneta` wrote there. A SPA published before gets the new modes when
   you publish it again. Test: `test_c_agent_certs_and_guis`.
+- **`agent22` lists the newest package first also when two are of the same
+  second.** `list-stored-packages` and `list-built-packages` compared the
+  seconds of the files. So two packages of one second came in the order of the
+  directory. Now they compare the nanoseconds. The fields of the answer are the
+  same. Test: `test_c_agent22_stored_packages`, which failed on a riscv64
+  board.
+- **The packages for development include `python3-websockets`.** Six tests of
+  the agent use it, and `yunetas test` skips them on a machine without it. It
+  is now in `install-dependencies.sh`, in `install-yuneta-dev-deps.sh` of the
+  `.deb` and of the `.rpm`, and in the lists of the installation page. A node
+  that only runs yunos does not need it. On a machine that builds from source,
+  install it one time: `sudo apt install python3-websockets`, or
+  `sudo dnf install python3-websockets`.
+- **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
+  new functions are the help of a view (`yui_help_spec()`), a window of a view
+  (`yui_window_open()`), a table of a view (`yui_table_create()`) and the
+  checks of a page in a real browser (`src/yui_page_checks.js`). The build of
+  an app can now fail on the `title` of a `C_YUI_WINDOW`, because
+  `validate-locales` reads it as an i18n key. For a title that is data, use
+  `title_prefix`. gui_agent 1.8.7, gui_treedb 1.6.3 and the project template
+  take gobj-ui 7.35.5. The detail is in the CHANGELOG of gobj-ui.
 
 ## v7.35.0 (2026-12-23)
 

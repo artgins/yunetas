@@ -28,7 +28,8 @@ with `upload-package`, one chunk a request, as a deploy center does.
    the version installed. It removes the others: with 7.34.18 installed,
    7.34.19 and then 7.34.20 uploaded, 7.34.19 is removed.
    `list-stored-packages` gives 7.34.20 and then 7.34.18, with their
-   versions, and says which one is installed.
+   versions, and says which one is installed. The newest is the first also
+   when the two files are of the same second.
 3. Each refusal of `upload-package` has its reason in `data.reason`:
    `bad-file`, `bad-size`, `bad-sha256`, `no-upload`, `bad-offset` (with
    `expected_offset`), `other-upload`, `bad-chunk` (not base64, or more

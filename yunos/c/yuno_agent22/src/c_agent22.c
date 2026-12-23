@@ -195,6 +195,7 @@ PRIVATE const char *package_file_version(hgobj gobj, const char *format, const c
 PRIVATE const char *installed_package_version(const char *format, char *bf, size_t bfsize);
 PRIVATE void prune_package_store(hgobj gobj, const char *keep, json_t *jn_removed);
 PRIVATE void forget_upload(hgobj gobj, BOOL remove_file);
+PRIVATE void insert_newest_first(json_t *jn_list, json_t *jn_times, json_t *jn_item, const struct stat *st);
 
 /***************************************************************************
  *              Resources
@@ -2368,6 +2369,7 @@ PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw
     }
 
     json_t *jn_packages = json_array();
+    json_t *jn_times = json_array();
     int others = 0;
     DIR *d = opendir(STORE_DIR);
     if(!d) {
@@ -2427,18 +2429,11 @@ PRIVATE json_t *cmd_list_stored_packages(hgobj gobj, const char *cmd, json_t *kw
                 "version", version,
                 "installed", (!empty_string(version) && strcmp(version, installed) == 0)? 1 : 0
             );
-            size_t idx = 0;
-            while(idx < json_array_size(jn_packages)) {
-                json_t *jn_other = json_array_get(jn_packages, idx);
-                if(json_integer_value(json_object_get(jn_other, "mtime")) < (json_int_t)st.st_mtime) {
-                    break;
-                }
-                idx++;
-            }
-            json_array_insert_new(jn_packages, idx, jn_package);
+            insert_newest_first(jn_packages, jn_times, jn_package, &st);
         }
         closedir(d);
     }
+    JSON_DECREF(jn_times)
 
     json_t *jn_comment;
     if(priv->upload_active) {
@@ -3064,6 +3059,7 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
     }
 
     json_t *jn_packages = json_array();
+    json_t *jn_times = json_array();
     int others = 0;
     const char *formats[] = {"deb", "rpm", NULL};
     for(int i = 0; formats[i]; i++) {
@@ -3108,18 +3104,11 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
                 "mtime", (json_int_t)st.st_mtime,
                 "sha256", sha256
             );
-            size_t idx = 0;
-            while(idx < json_array_size(jn_packages)) {
-                json_t *jn_other = json_array_get(jn_packages, idx);
-                if(json_integer_value(json_object_get(jn_other, "mtime")) < (json_int_t)st.st_mtime) {
-                    break;
-                }
-                idx++;
-            }
-            json_array_insert_new(jn_packages, idx, jn_package);
+            insert_newest_first(jn_packages, jn_times, jn_package, &st);
         }
         closedir(d);
     }
+    JSON_DECREF(jn_times)
 
     size_t n = json_array_size(jn_packages);
     return msg_iev_build_response(
@@ -4684,6 +4673,28 @@ PRIVATE json_t *directory_entry(const char *dir, const char *name, json_t *ids)
 PRIVATE int compare_names(const void *a, const void *b)
 {
     return strcmp(*(char * const *)a, *(char * const *)b);
+}
+
+/***************************************************************************
+ *  Insert `jn_item` (owned) in a list of files, newest first. `jn_times`
+ *  goes with the list and keeps the mtimes in nanoseconds: the "mtime" of
+ *  an item has only the seconds, and two files can be of the same second.
+ ***************************************************************************/
+PRIVATE void insert_newest_first(
+    json_t *jn_list,
+    json_t *jn_times,
+    json_t *jn_item,    // owned
+    const struct stat *st
+)
+{
+    json_int_t t = (json_int_t)st->st_mtim.tv_sec * 1000000000 + st->st_mtim.tv_nsec;
+    size_t idx = 0;
+    while(idx < json_array_size(jn_times) &&
+            json_integer_value(json_array_get(jn_times, idx)) >= t) {
+        idx++;
+    }
+    json_array_insert_new(jn_times, idx, json_integer(t));
+    json_array_insert_new(jn_list, idx, jn_item);
 }
 
 /***************************************************************************

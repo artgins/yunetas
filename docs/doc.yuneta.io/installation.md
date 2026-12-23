@@ -1490,7 +1490,7 @@ sudo apt -y install --no-install-recommends \
   git mercurial make cmake ninja-build \
   gcc clang g++ \
   python3-dev python3-pip python3-setuptools \
-  python3-tk python3-wheel python3-venv \
+  python3-tk python3-wheel python3-venv python3-websockets \
   libjansson-dev libpcre2-dev liburing-dev \
   zlib1g-dev libssl-dev \
   perl dos2unix tree curl wget \
@@ -1524,7 +1524,7 @@ sudo dnf -y install \
   git mercurial make cmake ninja-build \
   gcc clang gcc-c++ \
   python3-devel python3-pip python3-setuptools \
-  python3-tkinter python3-wheel \
+  python3-tkinter python3-wheel python3-websockets \
   jansson-devel pcre2-devel liburing-devel \
   zlib-devel openssl-devel \
   perl dos2unix tree wget \
