@@ -94,8 +94,8 @@ It asks for less than the word suggests, and the page should not oversell it.
   of 256 bits is already post-quantum.** Grover's algorithm halves the
   strength: AES-256-GCM or ChaCha20-Poly1305 keep 128 bits against a quantum
   computer. Nothing changes in the record cipher.
-- **A key derived from a passphrase is symmetric too** (Argon2id, or PBKDF2 as
-  `C_AUTHZ` uses today): post-quantum as it is.
+- **A key derived from a passphrase is symmetric too** (Argon2id in L3;
+  `C_AUTHZ` uses PBKDF2 for the passwords): post-quantum as it is.
 - **The post-quantum question is only where a key is wrapped for a PUBLIC
   key**: a data key given to a group of people, a record that a user shares
   with another, a node that receives its key from the control center. RSA and
@@ -261,10 +261,20 @@ offset  size  field
 16+n    16    tag
 ```
 
-- **Associated data** (authenticated, not stored): the topic name, the key,
-  the file id and `__offset__`. A record copied to another key, another file
-  or another place of its file does not verify. The md2 row itself is not in
-  it, because `user_flag` changes in place (`tranger2_write_user_flag()`).
+- **Associated data** (authenticated, not stored in the frame): the topic
+  name, the key, the file id, and `__offset__`, `__t__` and `__tm__` of the
+  md2 row (8 bytes each, big-endian; of each time, the 44 bits that a row
+  keeps). A record copied to another key, another file or another place of its
+  file does not verify, nor does one whose row says another time. Example: who
+  adds one hour to the `__t__` of a row on the disk gets a record that is
+  refused, *"its tag does not verify: another key, a record moved, or its
+  bytes or its time changed"*.
+- **What of the md2 row is not authenticated.** The flags, because they change
+  in place after the append (`tranger2_write_user_flag()`,
+  `tranger2_delete_instance()`): who writes the files can mark a message of a
+  queue as delivered. And the row is only checked when its record is read: a
+  list of metadata only (`only_md`), and a filter by time that leaves a record
+  out, believe the row. Nor is a row that was taken away seen.
 - **The nonce is random**, 96 bits. A counter made from `__offset__` looks
   free and is wrong: `cut_back_content()` gives an offset back after a failed
   append, and the next record would reuse the nonce with another content,
@@ -1051,14 +1061,16 @@ const descriptor2 = await e2e_change_passphrase(
 
 - **Envelope, as the other levels.** A value is encrypted with a random data
   key of 256 bits (AES-256-GCM, a random nonce for each value). The data key
-  is wrapped by a key derived from the passphrase (PBKDF2-HMAC-SHA256,
-  600 000 iterations) in a **descriptor** with no secret in clear:
+  is wrapped by a key derived from the passphrase (Argon2id, RFC 9106) in a
+  **descriptor** with no secret in clear:
 
   ```json
   {
       "e2e": 1,
-      "kdf": "PBKDF2-SHA256",
-      "iterations": 600000,
+      "kdf": "Argon2id",
+      "memory_kib": 65536,
+      "passes": 3,
+      "lanes": 4,
       "salt": "<base64>",
       "key_id": "<8 hex digits>",
       "wrapped_key": "<base64 nonce>:<base64 ciphertext>"
@@ -1080,8 +1092,9 @@ const descriptor2 = await e2e_change_passphrase(
   newest one puts a counter or a date INSIDE the plain text.
 - **The descriptor is all that an offline attack needs.** Who has it tries
   passphrases at its own speed, with no server in between: the platform has
-  it, and so has every backup of it. PBKDF2 makes each try cost 600 000
-  hashes, which stops nothing but a short passphrase. So a NEW passphrase
+  it, and so has every backup of it. Argon2id makes each try fill 64 MiB
+  of memory three times, so a graphics card tries few at once. That does not
+  save a passphrase that is in a list. So a NEW passphrase
   must have 12 characters at least (`e2e_create_key()`,
   `e2e_change_passphrase()`), and the application should ask for several
   words. `e2e_open_key()` takes the passphrase that the descriptor was made
@@ -1156,13 +1169,29 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
 | 4. The name and the rules of the flag | `e2e`, with the rules above. A `required` column is allowed: the server checks that a value is there, not what it says |
 | 5. Recovery | **None by default: a lost passphrase is lost data.** An organisation that wants a recovery keeps a second descriptor of the same data key, made with `e2e_change_passphrase()` and another passphrase. Then the holder of that passphrase reads the values, and it is not L3 for them any more. The application must say which of the two it does to its users |
 
-- **PBKDF2 and not Argon2id.** WebCrypto has PBKDF2 and has no Argon2id,
-  which would be a library in WASM to vendor and to pin. PBKDF2 with 600 000
-  iterations is what `C_AUTHZ` uses for the passwords. The descriptor names
-  its `kdf`, so another one can be added.
-- **A descriptor cannot ask for any cost.** The client refuses fewer than
-  100 000 iterations and more than 10 000 000: a descriptor that the server
-  changed cannot hang the browser nor weaken the key.
+- **Argon2id and not PBKDF2** (user, 2026-12-23). The descriptor is attacked
+  offline, so what counts is the price of one try for the attacker. PBKDF2
+  costs only computing, and a graphics card has thousands of cores for it.
+  Argon2id also needs 64 MiB of memory for each try, and a card of 24 GiB has
+  room for some 380 at once. The cost is the second recommended option of
+  RFC 9106 §4: 64 MiB, 3 passes, 4 lanes, a salt of 128 bits.
+- **Argon2id is JavaScript, not WASM.** WebCrypto has no Argon2id.
+  `@noble/hashes` was already in the bundle, under `@noble/post-quantum`, and
+  it needs no change in the `Content-Security-Policy` of an application, as
+  WASM would. The price is speed: some 0.5 s in a computer and 2 to 3 s in a
+  slow phone, where native code takes 0.1 s on one core. It is paid once for
+  a session, and never for a value.
+- **The derivation goes behind the page.** It runs as a background task
+  (`scheduler.postTask()`). With the normal priority the library gave its turn
+  only to itself in Chrome: no timer and no message of the websocket ran
+  until it ended.
+- **A descriptor cannot ask for any cost.** The client refuses less than 19
+  MiB and 2 passes (the minimum of OWASP), and more than 256 MiB, 10 passes
+  or 16 lanes: a descriptor that the server changed cannot take all the memory
+  of a phone.
+- **`C_AUTHZ` keeps PBKDF2** for the passwords of its users. It is another
+  problem: the check runs inside the loop of the yuno, where 64 MiB and 0.1 s
+  for each login are not free, and the mbedTLS build has no Argon2id.
 
 ### What it does not do
 

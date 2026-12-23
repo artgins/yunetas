@@ -167,9 +167,10 @@ build "$WORK/sktutil"
 #   one's timer fires, nothing is logged as an error. Up to 7.28.6
 #   js_gclass imported from "yunetas", a package that does not exist, and
 #   could not load at all; js_gclass_service did not exist.
-#   Its src/ is copied beside a double of the one package it imports
-#   (@noble/post-quantum, of e2e.js, which npm builds into dist/): no
-#   template uses it, and a tree with no `npm install` has it not.
+#   Its src/ is copied beside a double of the two packages it imports
+#   (@noble/post-quantum and @noble/hashes, of e2e.js, which npm builds into
+#   dist/): no template uses them, and a tree with no `npm install` has them
+#   not.
 #
 JSDIR="$WORK/js"
 mkdir -p "$JSDIR/node_modules/@yuneta/gobj-js"
@@ -188,6 +189,9 @@ if [ -f "$JSDIR/c_sktjs.js" ] && [ -f "$JSDIR/c_sktjsvc.js" ]; then
         mkdir -p "$JSDIR/node_modules/@noble/post-quantum"
         printf '{"type": "module"}\n' > "$JSDIR/node_modules/@noble/post-quantum/package.json"
         printf 'export const ml_kem768 = null;\n' > "$JSDIR/node_modules/@noble/post-quantum/ml-kem.js"
+        mkdir -p "$JSDIR/node_modules/@noble/hashes"
+        printf '{"type": "module"}\n' > "$JSDIR/node_modules/@noble/hashes/package.json"
+        printf 'export const argon2idAsync = null;\n' > "$JSDIR/node_modules/@noble/hashes/argon2.js"
         cat > "$JSDIR/run.mjs" <<'JS'
 import {
     gobj_start_up, gobj_create_yuno, gobj_create, gobj_create_service,

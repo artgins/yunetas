@@ -1059,6 +1059,8 @@ PRIVATE int cipher_open(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const uint8_t *frame,
     size_t frame_len,
     char *plain
@@ -2012,6 +2014,8 @@ PRIVATE int cipher_open(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const uint8_t *frame,
     size_t frame_len,
     char *plain
@@ -2033,7 +2037,7 @@ PRIVATE int cipher_open(
     if(!keyring) {
         return TR2_CIPHER_NO_KEY;
     }
-    return cipher_ops->open(gobj, keyring, topic_name, key, file_id, offset, frame, frame_len, plain);
+    return cipher_ops->open(gobj, keyring, topic_name, key, file_id, offset, t, tm, frame, frame_len, plain);
 }
 
 /***************************************************************************
@@ -6086,6 +6090,8 @@ PRIVATE int append_content(
                     key_value,
                     file_id,
                     (uint64_t)__offset__,
+                    get_time_t(&md_record),
+                    get_time_tm(&md_record),
                     content,
                     content_len,
                     frame
@@ -17380,6 +17386,8 @@ PRIVATE int md2_row_frame_is_whole(
                 key,
                 file_id,
                 row->__offset__,
+                get_time_t(row),
+                get_time_tm(row),
                 p,
                 (size_t)row->__size__,
                 NULL
@@ -17415,8 +17423,8 @@ PRIVATE int md2_row_frame_is_whole(
  *  frame (tr2_cipher.h), with no NUL at its end. It is whole when it is
  *  inside the content file, its header is the header of a frame, and its
  *  tag verifies with the key of the store: a stronger check than a parse.
- *  The tag covers the topic, the key, the file and the offset, so a frame
- *  that another row names does not verify. Without the key of the frame
+ *  The tag covers the topic, the key, the file, the offset and the two
+ *  times of the row, so a frame that another row names does not verify. Without the key of the frame
  *  (a store with no keys, another key version) the check cannot tell:
  *  CONTENT_NO_KEY. A frame whose tag does not verify is CONTENT_BAD_TAG:
  *  its bytes changed, or the row names another place, or this process was
@@ -23101,6 +23109,8 @@ PRIVATE json_t *read_record_content(
                 key,
                 file_id,
                 md_record_ex->__offset__,
+                md_record_ex->__t__,
+                md_record_ex->__tm__,
                 (const uint8_t *)p,
                 text_size,
                 plain

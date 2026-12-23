@@ -51,6 +51,11 @@
  *     13. many keys written in turn (each one its file, and its data
  *         key): the cache of the data keys grows with them, and every
  *         record is read back, in the same handle and after a restart.
+ *     14. the times of the row are authenticated with the record: a row
+ *         whose __t__ or __tm__ was changed in the md2 file names a
+ *         frame that does not verify, and the load of the key stops
+ *         there. The flags of the row are not: a record whose user_flag
+ *         was changed is read.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -1146,6 +1151,84 @@ PRIVATE int test_many_keys(void)
 }
 
 /***************************************************************************
+ *  14. The times of the row are authenticated, its flags are not
+ ***************************************************************************/
+/*
+ *  Add one second to a time of the row `rowid`: `field` is 0 for __t__ and
+ *  1 for __tm__, the first two of the four big-endian fields of a row
+ */
+PRIVATE int change_row_time(int rowid, int field)
+{
+    char path[PATH_MAX];
+    int fd = open(file_path(path, sizeof(path), "md2"), O_RDWR|O_CLOEXEC);
+    uint64_t value = 0;
+    off_t at = (off_t)((rowid - 1)*32 + field*8);
+    int result = 0;
+    if(fd < 0 || pread(fd, &value, sizeof(value), at) != sizeof(value)) {
+        result = -1;
+    } else {
+        value = htonll(ntohll(value) + 1);
+        if(pwrite(fd, &value, sizeof(value), at) != sizeof(value)) {
+            result = -1;
+        }
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    if(result < 0) {
+        printf("%sERROR%s --> 14: cannot change a time of %s\n", On_Red BWhite, Color_Off, path);
+    }
+    return result;
+}
+
+PRIVATE int test_changed_time(void)
+{
+    int result = 0;
+
+    for(int field = 0; field < 2; field++) {
+        const char *what = field == 0?
+            "14. a changed __t__ does not verify":
+            "14. a changed __tm__ does not verify";
+        set_expected_results("14. setup", NULL, NULL, NULL, 0);
+        json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 3);
+        if(!tranger) {
+            return -1;
+        }
+        tranger2_shutdown(tranger);
+        discard_expected_results();
+
+        result += change_row_time(2, field);
+
+        set_expected_results(what, not_read(), NULL, NULL, 1);
+        tranger = reopen(keys(KEY_1, NULL, 0, 1));
+        result += check_list(tranger, what, "A@1");
+        result += check_not_read(tranger, what, 0, 1);
+        tranger2_shutdown(tranger);
+        result += test_json(NULL);
+    }
+
+    set_expected_results("14. setup of the flag", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 3);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("14. a changed user_flag is read", NULL, NULL, NULL, 1);
+    result += tranger2_write_user_flag(tranger, TOPIC_NAME, "A", (uint64_t)(DAY1 + 2), 2, 0x0123);
+    result += check_list(tranger, "14. the flag, in the same handle", "A@1 A@2 A@3");
+    tranger2_shutdown(tranger);
+    tranger = reopen(keys(KEY_1, NULL, 0, 1));
+    result += expect_int("14. the flag was written",
+        (long)tranger2_read_user_flag(tranger, TOPIC_NAME, "A", (uint64_t)(DAY1 + 2), 2), 0x0123);
+    result += check_list(tranger, "14. the flag, after a restart", "A@1 A@2 A@3");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -1168,6 +1251,7 @@ PRIVATE int do_test(void)
     result += test_keys_files();
     result += test_renamed_topic();
     result += test_many_keys();
+    result += test_changed_time();
 
     return result;
 }

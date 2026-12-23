@@ -31,8 +31,11 @@ extern "C"{
  *      16      n     ciphertext of the content (the json text, no NUL)
  *      16+n    16    tag
  *
- *  Associated data, authenticated and not stored: the topic name, the key,
- *  the file id and the offset of the frame in its file.
+ *  Associated data, authenticated and not stored in the frame: the topic
+ *  name, the key, the file id, the offset of the frame in its file, and the
+ *  two times of its md2 row, __t__ and __tm__ (the 44 bits of each one that
+ *  a row keeps). The flags of the row are not: they change after the append
+ *  (tranger2_write_user_flag(), tranger2_delete_instance()).
  */
 #define TR2_FRAME_VERSION       1
 #define TR2_FRAME_HEADER_SIZE   16
@@ -121,6 +124,8 @@ typedef struct {
         const char *key,
         const char *file_id,
         uint64_t offset,
+        uint64_t t,
+        uint64_t tm,
         const char *plain,
         size_t plain_len,
         uint8_t *frame
@@ -132,6 +137,8 @@ typedef struct {
         const char *key,
         const char *file_id,
         uint64_t offset,
+        uint64_t t,
+        uint64_t tm,
         const uint8_t *frame,
         size_t frame_len,
         char *plain
@@ -219,7 +226,7 @@ static inline const char *tr2_cipher_strerror(int error)
         case TR2_CIPHER_NO_KEY:
             return "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked";
         case TR2_CIPHER_BAD_TAG:
-            return "its tag does not verify: another key, a record moved, or changed bytes";
+            return "its tag does not verify: another key, a record moved, or its bytes or its time changed";
         case TR2_CIPHER_FAILED:
             return "the crypto library failed";
         case TR2_CIPHER_NO_GROUPS_DIR:

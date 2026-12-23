@@ -103,7 +103,8 @@
 #define DEK_STALE_USES(n)   (4*(uint64_t)(n) + 32)
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
 #define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
-#define AAD_MAX             (INFO_MAX + 8 + TR2_FRAME_GROUP_HEADER_SIZE)
+#define AAD_PLACE_SIZE      24      // offset, __t__ and __tm__, 8 bytes each
+#define AAD_MAX             (INFO_MAX + AAD_PLACE_SIZE + TR2_FRAME_GROUP_HEADER_SIZE)
 
 /***************************************************************
  *              Structures
@@ -204,6 +205,8 @@ PRIVATE int tr2_cipher_seal(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const char *plain,
     size_t plain_len,
     uint8_t *frame
@@ -222,6 +225,8 @@ PRIVATE int tr2_cipher_open(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const uint8_t *frame,
     size_t frame_len,
     char *plain
@@ -263,6 +268,7 @@ PRIVATE size_t build_info(
     const char *key,
     const char *file_id
 );
+PRIVATE size_t build_place(uint8_t *place, uint64_t offset, uint64_t t, uint64_t tm);
 PRIVATE void release_dek_cell(dek_cell_t *cell);
 PRIVATE void release_stale_dek_cells(tr2_keyring_t *keyring);
 PRIVATE int grow_dek_cache(tr2_keyring_t *keyring);
@@ -1691,6 +1697,8 @@ PRIVATE int tr2_cipher_seal(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const char *plain,
     size_t plain_len,
     uint8_t *frame
@@ -1718,9 +1726,7 @@ PRIVATE int tr2_cipher_seal(
     if(!cell) {
         return TR2_CIPHER_FAILED;   // Error already logged
     }
-    uint64_t be_offset = htonll(offset);
-    memcpy(aad + info_len, &be_offset, 8);
-    size_t aad_len = info_len + 8;
+    size_t aad_len = info_len + build_place(aad + info_len, offset, t, tm);
 
     if(keyring->nonce_pool_left < NONCE_SIZE) {
         if(random_bytes(gobj, keyring->nonce_pool, NONCE_POOL_SIZE) < 0) {
@@ -1778,6 +1784,8 @@ PRIVATE int tr2_cipher_open(
     const char *key,
     const char *file_id,
     uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
     const uint8_t *frame,
     size_t frame_len,
     char *plain
@@ -1800,9 +1808,7 @@ PRIVATE int tr2_cipher_open(
     if(!cell) {
         return TR2_CIPHER_FAILED;   // Error already logged
     }
-    uint64_t be_offset = htonll(offset);
-    memcpy(aad + info_len, &be_offset, 8);
-    size_t aad_len = info_len + 8;
+    size_t aad_len = info_len + build_place(aad + info_len, offset, t, tm);
     if(group_id) {
         memcpy(aad + aad_len, frame, 4 + TR2_GROUP_ID_SIZE);
         aad_len += 4 + TR2_GROUP_ID_SIZE;
@@ -2135,6 +2141,21 @@ PRIVATE size_t build_info(
         }
     }
     return len;
+}
+
+/***************************************************************************
+ *  The rest of the associated data of a record, after its info: where its
+ *  frame is and when it is, as its md2 row says them. Return its length.
+ ***************************************************************************/
+PRIVATE size_t build_place(uint8_t *place, uint64_t offset, uint64_t t, uint64_t tm)
+{
+    uint64_t be[3] = {
+        htonll(offset),
+        htonll(t & TRANGER2_MAX_TIME),
+        htonll(tm & TRANGER2_MAX_TIME)
+    };
+    memcpy(place, be, AAD_PLACE_SIZE);
+    return AAD_PLACE_SIZE;
 }
 
 /***************************************************************************

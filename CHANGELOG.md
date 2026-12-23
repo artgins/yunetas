@@ -17,7 +17,9 @@ Encryption at rest of the stores, in three levels: the key of the system
   `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
   files stay in clear. A record is bound to its topic (the name in its
   `topic_desc.json`, so a topic whose directory was renamed is still read),
-  its key, its file and its offset. A version of a key is written as its
+  its key, its file, its offset and the two times of its md2 row, `__t__` and
+  `__tm__`: a record whose row says another time is refused. A version of a
+  key is written as its
   decimal digits (`"1"`, not `"01"`). A store holds plain and encrypted
   records together, so an old store needs no migration. A store that
   encrypted and is opened with no keys refuses every append: it never writes
@@ -27,9 +29,11 @@ Encryption at rest of the stores, in three levels: the key of the system
   whether the store has keys and its key versions. **A lost key is lost
   data.** See §13.
 - **It hides the records from who reads the disk. It does not protect them
-  from who can write it.** The md2 row of a record is in clear and has no
-  tag, so who writes the files of a store can take records away or put a
-  plain record in the place of an encrypted one. The keys are files of the
+  from who can write it.** The md2 row of a record is in clear. Its times are
+  authenticated with the record, and its flags are not, because they change
+  after the append. So who writes the files of a store can take records away,
+  change a `user_flag`, or put a plain record in the place of an encrypted
+  one. The keys are files of the
   user `yuneta`: who has a shell of that user on the node, or the role
   `agent-deploy`, reads them. L1 and L2 protect a disk, a backup or an
   archive batch that leaves the node. Only L3 holds against the people who
