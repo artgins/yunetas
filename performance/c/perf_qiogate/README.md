@@ -18,6 +18,7 @@ One case per timeout of the timer of `C_PERF_QIOGATE`, `messages`
 |---|---|
 | `ack_each` | Each message is acked before the next one is sent: one pending ack at most. |
 | `ack_batch` | The acks arrive in batches of `batch` (100): the gate holds up to 100 pending acks. |
+| `save_batch_20`, `save_batch_100` | As `ack_batch`, with the attribute `save_batch_msgs` of the gate at 20 and at 100: that many messages in each write of the queue. |
 
 ## Run
 

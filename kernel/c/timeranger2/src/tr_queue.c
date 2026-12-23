@@ -690,6 +690,52 @@ PUBLIC q_msg_t *trq_append2(
 }
 
 /***************************************************************************
+    Append several messages, in one call
+ ***************************************************************************/
+PUBLIC int trq_append_msgs(
+    tr_queue_t * trq,
+    json_int_t t,           // __t__ if 0 then the time will be set by TimeRanger with now time
+    json_t *jn_msgs,        // owned, a list of messages
+    uint16_t user_flag,     // extra flags in addition to TRQ_MSG_PENDING
+    q_msg_t **msgs          // as many as messages, to return them; NULL: not wanted
+) {
+    hgobj gobj = 0;
+
+    size_t n = json_array_size(jn_msgs);    // 0 for what is not a list: the append says it
+    md2_record_ex_t *md_records = gbmem_calloc(n + 1, sizeof(md2_record_ex_t));
+    if(!md_records) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MEMORY,
+            "msg",          "%s", "No memory for the metadata of the messages",
+            "topic",        "%s", trq->topic_name,
+            "messages",     "%ld", (long)n,
+            NULL
+        );
+        JSON_DECREF(jn_msgs)
+        return -1;
+    }
+
+    int appended = tranger2_append_records(
+        trq->tranger,
+        trq->topic_name,
+        t,                              // __t__
+        user_flag | TRQ_MSG_PENDING,    // __flag__
+        md_records,
+        jn_msgs // owned
+    );  // less than all: Error already logged
+
+    for(int i = 0; i < appended; i++) {
+        q_msg_t *msg = new_msg(trq, (json_int_t)md_records[i].rowid, &md_records[i], NULL);
+        if(msgs) {
+            msgs[i] = msg;  // NULL: Error already logged
+        }
+    }
+    gbmem_free(md_records);
+    return appended;
+}
+
+/***************************************************************************
     Get a message from iter by his rowid
  ***************************************************************************/
 PUBLIC q_msg_t *trq_get_by_rowid(tr_queue_t * trq, uint64_t rowid)

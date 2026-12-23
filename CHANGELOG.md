@@ -211,6 +211,19 @@ Encryption at rest of the stores, in three levels: the key of the system
 - **`yev_create_fsync_event()`** (`yev_loop`): an `fsync()` that does not
   block the loop, of a file or a directory. `YEV_FLAG_DATASYNC` makes it an
   `fdatasync()`.
+- **Several records in one append: `tranger2_append_records()`.** It takes a
+  list of records, and writes the ones that go one after the other to the same
+  key with two system calls, not four for each. The store is the same as with one
+  append for each record. In a topic with one key a record goes from 2.35 to
+  1.20 microseconds in lists of 20, and to 1.03 in lists of 100.
+  `trq_append_msgs()` is the same for a queue.
+- **`C_QIOGATE` can save the messages of a burst together: `save_batch_msgs`.**
+  The default is 1: each message is saved when it arrives, as always. With more,
+  the messages of a turn of the loop are saved with one write at the end of the
+  turn. A message through the gate costs 15 % less CPU with 20 in each save, and
+  21 % less with 100. The return of `EV_SEND_MESSAGE` then says that the gate
+  took the message, not that it is saved: a sender that must know uses
+  `EV_QUEUE_SYNCED`. The new stat `batch_saves` counts those saves.
 
 ### Changed
 
@@ -236,9 +249,8 @@ Encryption at rest of the stores, in three levels: the key of the system
   and their times. A replica does not count them. Only the shape of a power
   cut is cut: when the content file was modified after the md2, or it is
   missing, no row is cut, and an append into that file is refused until it is
-  repaired. The open of a store reads the size of each content file: about
-  1.2 µs for each file (6 ms for 5 000 keys). A store already damaged in this
-  way by an earlier version is not detected. Test:
+  repaired. What it costs at the open is in *Performance*. A store already
+  damaged in this way by an earlier version is not detected. Test:
   `test_rows_without_content`.
 - **The `.unordered` marker of a file had no permissions** (mode `0000`), also
   in 7.35.0 and before: it took them from a field that a topic does not have.
@@ -289,6 +301,16 @@ Encryption at rest of the stores, in three levels: the key of the system
   each day holds 2.4 KB after 400 days, and 579 KB without that. The first
   cache had 64 cells: with 256 keys written in turn an append then cost 138 %
   more instructions. The table is in §13.
+- **The open of a store costs 1 to 5 microseconds more for each key.** It looks
+  for the rows that a power cut left without content (see *Fixed*). To look at
+  the content of every file made the open of a store of 20 000 files 24 %
+  slower. So the open looks only at the files that a power cut can reach: the
+  last file of each key, and the ones written less than an hour before it. With
+  10 files in each key the open is 7 to 10 % slower than in 7.35.0
+  (`perf_timeranger2 open`), and with more files in each key the difference is
+  smaller. A content that somebody cut by hand in an older file is found by the
+  read of its records, as always, and by the first append into that file, which
+  is refused.
 
 ## v7.35.1 (unreleased)
 

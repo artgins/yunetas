@@ -544,6 +544,84 @@ tranger2_append_record(tranger, "topic", t_day2, 0, &md, rec_v9); // counts day 
 
 ---
 
+(tranger2_append_records)=
+## `tranger2_append_records()`
+
+Appends several records of one topic in one call: the messages that arrived
+together to a queue, the rows of a frame. **Master-only.** The records of the
+list that go one after the other to the same key and the same file are written
+with two system calls, one for their contents and one for their md2 rows. One by
+one, each record takes four.
+
+```C
+int tranger2_append_records(
+    json_t *tranger,
+    const char *topic_name,
+    uint64_t __t__,
+    uint16_t user_flag,
+    md2_record_ex_t *md_records,
+    json_t *jn_records
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | Pointer to the TimeRanger database instance. |
+| `topic_name` | `const char *` | Name of the topic. |
+| `__t__` | `uint64_t` | Timestamp of all the records. If set to 0, the current time is used. |
+| `user_flag` | `uint16_t` | User-defined flag of all the records. |
+| `md_records` | `md2_record_ex_t *` | An array with as many items as records, which gets their metadata. This field is required. |
+| `jn_records` | `json_t *` | The list of records. Ownership is transferred to the function. |
+
+**Returns**
+
+How many records were appended, counted from the first. Less than the size of the
+list is an error, already logged. `-1` when `jn_records` is not a list or
+`md_records` is NULL: nothing was done.
+
+**Example**
+
+```C
+json_t *jn_msgs = json_pack("[{s:s, s:i}, {s:s, s:i}]",
+    "id", "DEV-1", "n", 1,
+    "id", "DEV-1", "n", 2
+);
+md2_record_ex_t md[2];
+if(tranger2_append_records(tranger, "msgs", 0, 0, md, jn_msgs) != 2) {
+    // Error already logged: the first ones are in the topic, the others not
+}
+```
+
+**Notes**
+
+The store is the same as with one
+[`tranger2_append_record()`](<#tranger2_append_record>) for each record: the same
+bytes, the same order, and the same calls to the realtime lists. It loses nothing
+either. When the call returns, the kernel has the records, as after an append.
+
+The records are appended in order, and the first one that cannot be appended
+ends the call. If a write of several records fails (a full disk), what it left
+is cut back, with one ERROR, and those records are appended one by one. So the
+ones that fit are in the topic.
+
+What a record costs, in a topic with one key and records of 300 bytes
+(`perf_timeranger2 batch`, 200 000 records):
+
+| Records in each call | Time per record |
+|---|---|
+| 1 | 2.35 µs |
+| 5 | 1.52 µs |
+| 20 | 1.20 µs |
+| 100 | 1.03 µs |
+
+A list whose records all have different keys costs the same as one append for
+each. `C_QIOGATE` uses this call when its
+[`save_batch_msgs`](#c-qiogate-save-batch) is more than 1.
+
+---
+
 (tranger2_append_record_text)=
 ## [`tranger2_append_record_text()`](https://github.com/artgins/yunetas/blob/7.35.0/kernel/c/timeranger2/src/timeranger2.c#L5569)
 
@@ -2838,6 +2916,11 @@ ERROR: Records lost in a power cut, the content of the last rows of the md2 file
        first_lost_t=946771209 last_lost_t=946771212
        content_size=276 content_expected=460 old_size=320 new_size=192
 ```
+
+The open looks at the `.json` of the files that a power cut can reach: the last
+file of the key, and the ones whose `.md2` was written less than an hour before
+the last one. The kernel had already written the others to the disk. A copy of a
+store that does not keep the times of its files is looked at whole.
 
 A REPLICA writes nothing: it does not count those rows, and logs a WARNING
 (*"...: a replica does not count them, the master cuts them at its open"*).

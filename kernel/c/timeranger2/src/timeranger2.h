@@ -1309,6 +1309,39 @@ PUBLIC int tranger2_append_record(
 );
 
 /*
+    Append several records of one topic in one call: a burst that the caller
+    has in hand (the messages of a queue, the rows of a frame). The records
+    that go one after the other to the same key are written with one write of
+    contents and one of md2 rows, not four system calls each. The records of a
+    list whose keys all differ cost the same as one tranger2_append_record()
+    each.
+    It loses nothing: when it returns, each record is where
+    tranger2_append_record() leaves it, with the same bytes, cache, metadata
+    and realtime lists, in the order of the list.
+    The records are appended in order and the first one that cannot be
+    appended ends the call (logged): the ones before it are in the topic, that
+    one and the ones after it are not.
+    Return: how many records were appended, from the first; less than the size
+    of the list is an error, already logged. -1: no list, nothing done.
+
+    Example:
+        md2_record_ex_t md[3];
+        json_t *jn_msgs = json_pack("[{s:s}, {s:s}, {s:s}]",
+            "id", "a", "id", "a", "id", "a");
+        if(tranger2_append_records(tranger, "msgs", 0, 0, md, jn_msgs) != 3) {
+            // Error already logged
+        }
+*/
+PUBLIC int tranger2_append_records(
+    json_t *tranger,
+    const char *topic_name,
+    uint64_t __t__,         // of all the records; 0: now
+    uint16_t user_flag,     // of all the records
+    md2_record_ex_t *md_records, // required, an array of as many as records, to return their metadata
+    json_t *jn_records      // JSON owned, a list of records
+);
+
+/*
     Append a record whose content is already TEXT: one json object, as a
     peer sent it, written as it is -- no parse, no dump. The store reads
     what it needs from the text (json_scan_object_members()): it checks

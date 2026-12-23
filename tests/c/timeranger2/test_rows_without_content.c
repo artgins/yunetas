@@ -32,6 +32,10 @@
  *         append.
  *      6. Rows with no content that are not in order: not cut, a CRITICAL.
  *      7. The case 1 with the records encrypted.
+ *      8. An old file, its md2 written more than an hour before the last md2
+ *         of the key: a power cut does not reach it, and the open does not
+ *         look at its content. A content cut from outside is found by the
+ *         first late append into the file, which is refused.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -382,7 +386,7 @@ PRIVATE int test_file_lost(void)
 /***************************************************************************
  *  4 and 5: the content cut, or removed, from outside
  ***************************************************************************/
-PRIVATE int test_from_outside(const char *case_name, BOOL missing)
+PRIVATE int test_from_outside(const char *case_name, BOOL missing, BOOL old)
 {
     int result = 0;
     char test[128];
@@ -402,6 +406,19 @@ PRIVATE int test_from_outside(const char *case_name, BOOL missing)
         unlink(path);
     } else if(cut_content(end, TRUE) < 0) {
         return -1;
+    }
+    if(old) {
+        /*  FILE2 is not the last file of the key, which has the time of now  */
+        char path_md2[PATH_MAX];
+        struct timespec times[2] = {{time(NULL) - 2*3600, 0}, {time(NULL) - 2*3600, 0}};
+        file_of_a(path_md2, sizeof(path_md2), FILE2, "md2");
+        utimensat(AT_FDCWD, path_md2, times, 0);
+        set_expected_results("8. setup", NULL, NULL, NULL, 0);
+        json_t *setup = startup(TRUE, FALSE);
+        open_topic(setup);
+        result += expect_int("a record in a later file", append(setup, 2, 2000), 0);
+        tranger2_shutdown(setup);
+        discard_expected_results();
     }
 
     snprintf(test, sizeof(test), "%s: open", case_name);
@@ -444,7 +461,7 @@ PRIVATE int test_from_outside(const char *case_name, BOOL missing)
     close(fd_saved);
     unlink(path_saved);
     result += expect_int("append", append(tranger, 1, 1001), 0);
-    result += expect(test, load(tranger), numbers(1, 12, "1001 2001"));
+    result += expect(test, load(tranger), numbers(1, 12, old? "1001 2000 2001": "1001 2001"));
     tranger2_shutdown(tranger);
     result += test_json(NULL);
     return result;
@@ -510,8 +527,9 @@ PRIVATE int do_test(void)
     result += test_tail_lost("1. the last contents lost", 12, 8, FALSE);
     result += test_tail_lost("2. many contents lost", 402, 100, FALSE);
     result += test_file_lost();
-    result += test_from_outside("4. cut from outside", FALSE);
-    result += test_from_outside("5. missing", TRUE);
+    result += test_from_outside("4. cut from outside", FALSE, FALSE);
+    result += test_from_outside("5. missing", TRUE, FALSE);
+    result += test_from_outside("8. an old file, cut from outside", FALSE, TRUE);
     result += test_not_in_order();
 
     unlink(path_keys);

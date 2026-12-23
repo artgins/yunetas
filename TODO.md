@@ -740,11 +740,11 @@ application's gate (one application).
 - **Compressed records (`sf_zip_record`)**: not implemented, on purpose
   (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
   §6 on three real stores; it also adds an external library to every binary.
-- **A batch append** (`kernel/c/timeranger2/DESIGN-deferred-writes.md` §9):
-  the system calls are 27 % of an append, below the bar the study set, and a
-  batch helps only records of the same key and day. A queue is that case (all
-  its messages have one key), and the study did not look at it: a prototype
-  for the queues, measured with a real ingest, is pending.
+- **Acks of a queue in batches** (`kernel/c/timeranger2/DESIGN-deferred-writes.md`
+  §9): each ack reads and writes its md2 row. A frame of acks (`__trq_acks__`)
+  names rows that go one after the other, and one read and one write can clear
+  them all. About 8 % of a message through a gate, only for a gate whose peer
+  acks in batches.
 - **`remove-snap` asks if the snap is active in this treedb's copy of `__snaps__`.**
   Two treedbs open on ONE tranger share the topic and not the copy: one can remove a
   snap the other activated. `C_TREEDB` makes a `C_TRANGER` per treedb, so no yuno has

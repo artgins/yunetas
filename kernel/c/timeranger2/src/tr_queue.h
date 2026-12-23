@@ -145,6 +145,33 @@ PUBLIC q_msg_t * trq_append2(
 );
 
 /**
+    Append several messages to the queue, in one call: the ones that arrived
+    together. The store writes them together (tranger2_append_records()), so
+    each one costs less than a trq_append2().
+
+    They are appended in the order of the list, and the first one that cannot
+    be saved ends the call (logged): the ones before it are in the queue, that
+    one and the ones after it are not.
+
+    Return how many are in the queue. `msgs`, if not NULL, is an array of as
+    many as messages: it gets the ones appended.
+
+    Example:
+        q_msg_t *msgs[2];
+        json_t *jn_msgs = json_pack("[{s:i}, {s:i}]", "n", 1, "n", 2);
+        if(trq_append_msgs(trq, 0, jn_msgs, 0, msgs) != 2) {
+            // Error already logged
+        }
+*/
+PUBLIC int trq_append_msgs(
+    tr_queue_t * trq,
+    json_int_t t,       // __t__ if 0 then the time will be set by TimeRanger with now time
+    json_t *jn_msgs,    // owned, a list of messages
+    uint16_t user_flag, // extra flags in addition to TRQ_MSG_PENDING
+    q_msg_t **msgs      // as many as messages, to return them; NULL: not wanted
+);
+
+/**
     Append a new message to queue with the current time.
 */
 static inline q_msg_t *trq_append(

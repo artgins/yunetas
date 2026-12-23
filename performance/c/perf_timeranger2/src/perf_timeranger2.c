@@ -49,6 +49,9 @@
  *                     key, in turn. Each line says the descriptors the
  *                     process holds open after it ("fds_open"): a master
  *                     keeps the files of the keys it wrote.
+ *            batch    BT_RECS records of some 300 bytes to one key, as a queue
+ *                     saves its messages: one by one (tranger2_append_record())
+ *                     and in lists of 5, 20 and 100 (tranger2_append_records())
  *          --small divides every size by 10 (for ctest: it checks that the
  *          benchmark builds and runs, its figures are not the reference).
  *
@@ -73,6 +76,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <errno.h>
 
 #include <yuneta_version.h>
 #include <yuneta_config.h>
@@ -109,6 +114,7 @@ PRIVATE int RK_COSTLY_KEYS = 20;
 PRIVATE int RK_NEW_KEYS = 200;
 PRIVATE int RK_LOAD_KEYS = 3000;
 PRIVATE int MK_KEYS = 4000;
+PRIVATE int BT_RECS = 200000;  // batch: records of each case
 PRIVATE int MK_LOADS = 10;
 /*
  *  Under the limits of a position, and costly at all of them: the worst
@@ -209,6 +215,53 @@ PRIVATE int count_record(
 {
     records_seen++;
     JSON_DECREF(jn_record)
+    return 0;
+}
+
+/***************************************************************************
+ *  Appends to one key, one by one (batch 1) and in lists. The records are
+ *  made in the timed part in both, as a caller makes them.
+ ***************************************************************************/
+PRIVATE int phase_batch(void)
+{
+    static const int sizes[] = {1, 5, 20, 100, 0};
+    static char text[241];
+    memset(text, 'x', sizeof(text) - 1);
+    md2_record_ex_t md[100];
+
+    for(int k = 0; sizes[k]; k++) {
+        int size = sizes[k];
+        rmrdir(path_database);
+        json_t *tranger = start_tranger(TRUE);
+        if(!tranger || !create_topic(tranger, "batch", 1)) {
+            return -1;  // Error already logged
+        }
+        int done = 0;
+        double t0 = now_s();
+        while(done < BT_RECS) {
+            if(size == 1) {
+                if(tranger2_append_record(tranger, "batch", TM0, 0, md,
+                        json_pack("{s:s, s:I, s:s}", "id", "key0", "tm", TM0 + done, "content", text)) < 0) {
+                    return -1;  // Error already logged
+                }
+            } else {
+                json_t *jn_records = json_array();
+                for(int i = 0; i < size; i++) {
+                    json_array_append_new(jn_records,
+                        json_pack("{s:s, s:I, s:s}", "id", "key0", "tm", TM0 + done + i, "content", text));
+                }
+                if(tranger2_append_records(tranger, "batch", TM0, 0, md, jn_records) != size) {
+                    return -1;  // Error already logged
+                }
+            }
+            done += size;
+        }
+        double seconds = now_s() - t0;
+        char name[64];
+        snprintf(name, sizeof(name), "batch_appends_%d", size);
+        result_line(name, seconds, done, NULL);
+        tranger2_shutdown(tranger);
+    }
     return 0;
 }
 
@@ -372,6 +425,26 @@ PRIVATE int phase_open(void)
     int n = KEYS*FILES*RECS;
     result_line("build_appends", now_s() - t0, n, NULL);
     tranger2_shutdown(tranger);
+
+    /*
+     *  The files with the time of their day, as a store in service has them
+     */
+    for(int k = 0; k < KEYS; k++) {
+        for(int f = 0; f < FILES; f++) {
+            time_t day = (time_t)(TM0 + (json_int_t)f*DAY);
+            struct tm tm;
+            struct timespec times[2] = {{day, 0}, {day, 0}};
+            char name[32];
+            char path[PATH_MAX];
+            strftime(name, sizeof(name), "%Y-%m-%d.md2", gmtime_r(&day, &tm));
+            snprintf(key, sizeof(key), "key%05d", k);
+            build_path(path, sizeof(path), path_database, "many", "keys", key, name, NULL);
+            if(utimensat(AT_FDCWD, path, times, 0) < 0) {
+                printf("Cannot set the time of %s: %s\n", path, strerror(errno));
+                return -1;
+            }
+        }
+    }
 
     for(int master = 1; master >= 0; master--) {
         double sum = 0;
@@ -978,6 +1051,7 @@ int main(int argc, char *argv[])
     BOOL do_open = FALSE, do_create = FALSE, do_tm = FALSE, do_read = FALSE, do_rkey = FALSE, any = FALSE;
     BOOL do_keys = FALSE;
     BOOL do_cipher = FALSE;
+    BOOL do_batch = FALSE;
     for(int i = 1; i < argc; i++) {
         if(strcmp(argv[i], "--small") == 0) {
             KEYS /= 10;
@@ -988,6 +1062,7 @@ int main(int argc, char *argv[])
             RK_RECS /= 10;
             RK_LOAD_KEYS /= 10;
             MK_KEYS /= 10;
+            BT_RECS /= 10;
             MK_LOADS = 3;
         } else if(strcmp(argv[i], "open") == 0) {
             do_open = TRUE;
@@ -1010,18 +1085,21 @@ int main(int argc, char *argv[])
         } else if(strcmp(argv[i], "cipher") == 0) {
             do_cipher = TRUE;
             any = TRUE;
+        } else if(strcmp(argv[i], "batch") == 0) {
+            do_batch = TRUE;
+            any = TRUE;
         } else if(strncmp(argv[i], "--rkey=", 7) == 0) {
             rk_unanchored = argv[i] + 7;
         } else if(strncmp(argv[i], "--rkey-compiled-max=", 20) == 0) {
             rk_compiled_max = atoi(argv[i] + 20);
         } else {
-            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys] [cipher]\n", argv[0]);
+            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys] [cipher] [batch]\n", argv[0]);
             gobj_end();
             return -1;
         }
     }
     if(!any) {
-        do_open = do_create = do_tm = do_read = do_rkey = do_keys = do_cipher = TRUE;
+        do_open = do_create = do_tm = do_read = do_rkey = do_keys = do_cipher = do_batch = TRUE;
     }
 
     build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
@@ -1076,6 +1154,9 @@ int main(int argc, char *argv[])
     }
     if(do_cipher && ret == 0) {
         ret = phase_cipher();
+    }
+    if(do_batch && ret == 0) {
+        ret = phase_batch();
     }
     rmrdir(path_database);
 

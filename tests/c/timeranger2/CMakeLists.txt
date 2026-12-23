@@ -89,6 +89,7 @@ set(SRCS
     test_open_list_history
     test_unreadable_at_open
     test_uncommitted_append
+    test_append_records
     test_torn_md2_tail
     test_rows_without_content
     test_md2_read_error

@@ -1,8 +1,8 @@
 # Design: timeranger2 writing to disk once a second
 
-Status: **MEASURED, §4.3 IMPLEMENTED** (2026-12-23). §9 has the measure, what
-was implemented (the sync, §4.3) and why the batch append (§4.1) and the
-buffer (§4.2) were not. The sections before it are the study as it was
+Status: **MEASURED, §4.1 and §4.3 IMPLEMENTED** (2026-12-23). §9 has the
+measure, what was implemented (the batch append, §4.1, and the sync, §4.3) and
+why the buffer (§4.2) was not. The sections before it are the study as it was
 written. It answers the question
 *"could timeranger2 write to disk every second, to go faster, and would that
 cost reliability?"*. The short answer is in §1. Line numbers are those of
@@ -187,39 +187,41 @@ whose owner accepts the loss in writing.
 §6.1 put the bar at a third: *"if the three system calls are less than a third
 of the time, none of this is worth its risk"*. The measure is below it.
 
-### The batch append (§4.1): not implemented
+### The batch append (§4.1): implemented
 
-- The most a batch can save is those 27 %, and only for the records that go
-  to the SAME file: the same key and the same day. A message of a controller
-  with 500 variables is 500 keys, so 500 files, and a `writev()` per file
-  saves nothing there.
-- The append is one piece of a real path (5 µs of 21, §2): 27 % of it is
-  about 6 % of the path.
-- The write half of an append (`append_content()`) carries the cut of a torn
-  md2 row, the marker of an out-of-order record, the cut back of a content
-  whose row failed, and the feed of the realtime lists, for each record. A
-  batch must keep each of them for a write that fails in the middle of N
-  records. That is new code in the most delicate function of the store.
+The measure of above looked at a message of a controller with 500 variables. It
+is 500 keys, so 500 files, and a batch saves nothing there. **A queue is the
+other case**: all its messages have one key (`__rowid__`), so a batch of them
+goes to one file.
 
-The gain does not pay for that risk in a message of 500 keys.
+`tranger2_append_records()` takes a list of records. The first record of each
+run of the same key and file goes by `append_content()`, with all its checks:
+the torn row, the flagged file, the purged period, the content cut from outside.
+The records after it go together, one `writev()` of contents and one `write()`
+of rows. A record that is out of the usual (another key, another file, a time
+lower than the last one) ends the run and goes by the usual append. If a write
+of the run fails, the two files are cut back and its records go one by one. So
+no rule of the append has two copies.
 
-**A queue is the case that this measure did not look at.** All the messages of
-a queue have one key (`__rowid__`), so a batch of them goes to one file. The
-system calls alone, with records of 200 bytes on an ext4 (a program outside
-the SDK, three rounds):
-
-| Writes | Time per record |
+| Records in each call | Time per record, one key, 300 bytes |
 |---|---|
-| As today, four calls for each record | 0.88 µs |
-| `writev()` of 5 records | 0.28 µs |
-| `writev()` of 20 records | 0.15 µs |
-| `writev()` of 100 records | 0.10 µs |
+| 1 (`tranger2_append_record()`) | 2.35 µs |
+| 5 | 1.52 µs |
+| 20 | 1.20 µs |
+| 100 | 1.03 µs |
 
-An append is about 2.65 µs on that machine, so a batch of 20 can save some
-28 % of it. Two things are not measured: a real ingest (§6.2) and a prototype
-(§6.3). Nor is the work in user mode that a batch can do once and not for each
-record: to find the topic, the key and its files. So the batch append is open
-for the queues, not discarded.
+`C_QIOGATE` uses it with its attribute `save_batch_msgs`, 1 by default, which is
+the gate of always. The whole path of a message, saved, sent and acked
+(`perf_qiogate`), goes from 15.1 µs to 12.8 with 20 messages in each save, and to
+11.9 with 100. It is off by default because it changes what the return of a send
+says: the message is taken, not saved. The API page of `C_QIOGATE`, *Saves in
+batches*, has the contract.
+
+**The acks are the other half, and are not done.** Each ack reads its md2 row
+and writes it, two more system calls and a seek. A frame of acks
+(`__trq_acks__`) names rows that go one after the other, so one read and one
+write can clear them all. That is about 1.2 µs of the 15, and only for a gate
+whose peer acks in batches (`TODO.md`).
 
 ### The buffer (§4.2): not implemented
 

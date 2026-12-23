@@ -23,6 +23,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/file.h>
+#include <sys/uio.h>
 
 #define PCRE2_STATIC
 #define PCRE2_CODE_UNIT_WIDTH 8
@@ -56,6 +57,18 @@ extern void jsonp_free(void *ptr); // json low level
 #define RKEY_LOAD_BUDGET_MS     2000    /* the time of the judgements of the load of a list */
 #define RKEY_MEMO_MAX           16384   /* verdicts a list keeps; a costly one is kept past it */
 #define RKEY_OUT_OF_TIME        (-10000) /* rkey_judge(): its time spent, the key not judged */
+
+/*
+ *  The kernel writes to the disk what waits in its memory after 30 s
+ *  (vm.dirty_expire_centisecs). See time_of_contents_on_disk()
+ */
+#define CONTENTS_ON_DISK_S      3600
+
+/*
+ *  The most of one write of tranger2_append_records()
+ */
+#define BATCH_MAX_ROWS          256
+#define BATCH_MAX_BYTES         (1024*1024)
 
 /*
  *  The levels tranger2_view_json() masks down: past them, or at a container
@@ -528,7 +541,8 @@ PRIVATE json_t *load_cache_cell_from_disk(
     json_t *known_cell, // the cell this file already has in memory, or NULL
     const dir_array_t *key_files,   // the key directory, listed and sorted, or NULL (see the function)
     BOOL master,        // a master cuts a torn last row back, a replica reads the whole rows
-    int md2_fd          // the md2 already open, or -1: opened by its path
+    int md2_fd,         // the md2 already open, or -1: opened by its path
+    time_t written_after // the content of a md2 older than this is on the disk, 0: not known. See time_of_contents_on_disk()
 );
 PRIVATE BOOL key_file_listed(const dir_array_t *key_files, const char *name);
 PRIVATE json_int_t load_first_and_last_record_md(
@@ -539,6 +553,7 @@ PRIVATE json_int_t load_first_and_last_record_md(
     BOOL master,
     int md2_fd,     // the md2 already open (not closed here), or -1: opened by its path
     BOOL *pcontent_short,   // NULL: the content file is not asked. See size_of_rows_with_content()
+    time_t written_after,   // nor is it when the md2 is older than this. See time_of_contents_on_disk()
     md2_record_t *md_first_record,
     md2_record_t *md_last_record
 );
@@ -548,6 +563,15 @@ PRIVATE int check_content_before_append(
     const char *key,
     json_t *key_cache,
     const char *file_id
+);
+PRIVATE BOOL old_file_is_short(
+    hgobj gobj,
+    json_t *key_cache,
+    const char *file_id,
+    json_t *file_cell,
+    int md2_fd,
+    off_t md2_size,
+    off_t content_size
 );
 PRIVATE int check_torn_md2_tail(
     hgobj gobj,
@@ -1080,6 +1104,7 @@ PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic);
  *              Data
  ***************************************************************/
 PRIVATE uint64_t md_write_gen = 0;  // raised by every write of md2 rows: see md_block_t
+PRIVATE BOOL old_files_not_looked_at = FALSE;    // the open of some key skipped old files: time_of_contents_on_disk()
 PRIVATE BOOL content_short_seen = FALSE;    // some file of this process had less content than its rows say
 PRIVATE uint8_t small_frame[2048];  // the frame of a usual encrypted record: no block for it
 PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see feed_closed()
@@ -3274,7 +3299,7 @@ PRIVATE int replace_topic_var(
         return -1;  // Error already logged
     }
 
-    json_t *topic = kw_get_subdict_value(gobj, tranger, "topics", topic_name, 0, 0);
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
     if(topic) {
         kw_update_except(gobj, topic, jn_topic_var, topic_fields); // data from topic disk are inmutable!
     }
@@ -3863,7 +3888,7 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
         return NULL;
     }
 
-    json_t *topic = kw_get_subdict_value(gobj, tranger, "topics", topic_name, 0, 0);
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
     if(topic) {
         return topic;
     }
@@ -4334,7 +4359,7 @@ PUBLIC int tranger2_close_topic(
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
 
-    json_t *topic = kw_get_subdict_value(gobj, tranger, "topics", topic_name, 0, 0);
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
     if(!topic) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -4930,7 +4955,7 @@ PUBLIC int tranger2_write_topic_cols(
         return -1;  // Error already logged
     }
 
-    json_t *topic = kw_get_subdict_value(gobj, tranger, "topics", topic_name, 0, 0);
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
     if(topic) {
         json_object_set(topic, "cols", jn_topic_cols);
     }
@@ -6282,6 +6307,89 @@ PRIVATE __attribute__((noinline)) uint8_t *seal_content(
 }
 
 /***************************************************************************
+ *  Give a record just appended to the realtime lists of its topic that
+ *  want its key.
+ *  `record` is NOT owned: its json, or NULL for an append of a text
+ ***************************************************************************/
+PRIVATE void feed_realtime_lists(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *topic_name,
+    const char *key_value,
+    md2_record_ex_t *md_record_ex,
+    const char *content,
+    size_t content_len,
+    json_t *record
+)
+{
+    /*
+     *  The caller has the metadata in md_record_ex. The record gets a
+     *  __md_tranger__ only when a realtime list below takes it (it wants
+     *  the key and not only its metadata), built once, before the first.
+     */
+    BOOL md_attached = FALSE;
+    json_t *jn_parsed = NULL;   // a text append's record, parsed for the first list that wants it
+    BOOL unparsable = FALSE;    // ...and that parse failed: the lists that only want md still get it
+
+    /*--------------------------------------------*
+     *      FEED the lists
+     *      Call callbacks of realtime lists
+     *--------------------------------------------*/
+    json_t *lists = json_object_get(topic, "lists");
+    int idx;
+    json_t *list;
+    json_array_foreach(lists, idx, list) {
+        if(list_wants_key(list, key_value)) {
+            tranger2_load_record_callback_t load_record_callback =
+                (tranger2_load_record_callback_t)(size_t)json_integer_value(
+                    json_object_get(list, "load_record_callback")
+                );
+
+            if(load_record_callback) {
+                BOOL only_md = feed_wants_only_md(list);
+                if(!only_md && !record) {
+                    if(unparsable) {
+                        continue;   // Error already logged
+                    }
+                    jn_parsed = json_loadb(content, content_len, RECORD_LOAD_FLAGS, 0);
+                    if(!jn_parsed) {
+                        gobj_log_error(gobj, 0,
+                            "function",     "%s", __FUNCTION__,
+                            "msgset",       "%s", MSGSET_JSON,
+                            "msg",          "%s", "Appended record cannot be parsed for its realtime lists: the lists that want the record do not get it",
+                            "topic",        "%s", topic_name,
+                            "key",          "%s", key_value,
+                            "g_rowid",      "%ld", (long)md_record_ex->g_rowid,
+                            NULL
+                        );
+                        unparsable = TRUE;
+                        continue;
+                    }
+                    record = jn_parsed;
+                }
+                if(!only_md && !md_attached) {
+                    json_object_set_new(record, "__md_tranger__", md2json(md_record_ex));
+                    md_attached = TRUE;
+                }
+                // Inform to the user list: record real time from memory
+                load_record_callback(
+                    tranger,
+                    topic,
+                    key_value,
+                    list,
+                    (json_int_t)md_record_ex->g_rowid,
+                    md_record_ex,
+                    only_md? NULL : json_incref(record)
+                );
+            }
+        }
+    }
+
+    JSON_DECREF(jn_parsed)
+}
+
+/***************************************************************************
  *  The part of an append that writes: the content (`content_len` bytes
  *  of json text and the NUL after them, written whole), its md2 row, the
  *  cache, and the realtime lists. Both appends end here, a json record
@@ -6701,6 +6809,19 @@ PRIVATE int append_content(
         json_t *file_cell = find_cell_in_key_cache(key_cache, file_id, &file_base, &insert_idx);
 
         /*--------------------------------------------*
+         *  An old file of the key, whose content the
+         *  open did not look at
+         *--------------------------------------------*/
+        if(old_files_not_looked_at && file_cell &&
+                (size_t)insert_idx + 1 < json_array_size(json_object_get(key_cache, "files"))) {
+            if(old_file_is_short(gobj, key_cache, file_id, file_cell, md2_fd, offset, __offset__)) {
+                cut_back_content(gobj, topic, key_value, file_id, __offset__);
+                check_content_before_append(gobj, topic, key_value, key_cache, file_id);    // it says it
+                return -1;
+            }
+        }
+
+        /*--------------------------------------------*
          *  The marker of an out-of-order record goes
          *  down BEFORE its row (see the function)
          *--------------------------------------------*/
@@ -6815,70 +6936,11 @@ PRIVATE int append_content(
     md_record_ex->rowid = i_rowid;
     md_record_ex->g_rowid = g_rowid;
 
-    /*
-     *  The caller has the metadata in md_record_ex. The record gets a
-     *  __md_tranger__ only when a realtime list below takes it (it wants
-     *  the key and not only its metadata), built once, before the first.
-     */
-    BOOL md_attached = FALSE;
-    json_t *jn_parsed = NULL;   // a text append's record, parsed for the first list that wants it
-    BOOL unparsable = FALSE;    // ...and that parse failed: the lists that only want md still get it
-
-    /*--------------------------------------------*
-     *      FEED the lists
-     *      Call callbacks of realtime lists
-     *--------------------------------------------*/
-    json_t *lists = json_object_get(topic, "lists");
-    int idx;
-    json_t *list;
-    json_array_foreach(lists, idx, list) {
-        if(list_wants_key(list, key_value)) {
-            tranger2_load_record_callback_t load_record_callback =
-                (tranger2_load_record_callback_t)(size_t)json_integer_value(
-                    json_object_get(list, "load_record_callback")
-                );
-
-            if(load_record_callback) {
-                BOOL only_md = feed_wants_only_md(list);
-                if(!only_md && !record) {
-                    if(unparsable) {
-                        continue;   // Error already logged
-                    }
-                    jn_parsed = json_loadb(content, content_len, RECORD_LOAD_FLAGS, 0);
-                    if(!jn_parsed) {
-                        gobj_log_error(gobj, 0,
-                            "function",     "%s", __FUNCTION__,
-                            "msgset",       "%s", MSGSET_JSON,
-                            "msg",          "%s", "Appended record cannot be parsed for its realtime lists: the lists that want the record do not get it",
-                            "topic",        "%s", topic_name,
-                            "key",          "%s", key_value,
-                            "g_rowid",      "%ld", (long)g_rowid,
-                            NULL
-                        );
-                        unparsable = TRUE;
-                        continue;
-                    }
-                    record = jn_parsed;
-                }
-                if(!only_md && !md_attached) {
-                    json_object_set_new(record, "__md_tranger__", md2json(md_record_ex));
-                    md_attached = TRUE;
-                }
-                // Inform to the user list: record real time from memory
-                load_record_callback(
-                    tranger,
-                    topic,
-                    key_value,
-                    list,
-                    g_rowid,
-                    md_record_ex,
-                    only_md? NULL : json_incref(record)
-                );
-            }
-        }
+    if(json_array_size(json_object_get(topic, "lists")) > 0) {
+        feed_realtime_lists(
+            gobj, tranger, topic, topic_name, key_value, md_record_ex, content, content_len, record
+        );
     }
-
-    JSON_DECREF(jn_parsed)
     return 0;
 }
 
@@ -7059,6 +7121,361 @@ PUBLIC int tranger2_append_record(
     jsonp_free(srecord);
     JSON_DECREF(record)
     return ret;
+}
+
+/***************************************************************************
+ *  The key of a record as the append takes it, or NULL
+ ***************************************************************************/
+PRIVATE const char *key_of_record(
+    json_t *topic,
+    system_flag2_t system_flag,
+    json_t *record,
+    char *key_int,
+    size_t key_int_size
+)
+{
+    json_t *jn_key = json_object_get(record, json_string_value(json_object_get(topic, "pkey")));
+    switch(system_flag & KEY_TYPE_MASK2) {
+        case sf_string_key:
+            return json_string_value(jn_key);
+        case sf_int_key:
+            build_int_key(key_int, key_int_size, json_integer_value(jn_key));
+            return key_int;
+        case sf_rowid_key:
+            return "__rowid__";
+        default:
+            return NULL;    // the append of the record says it
+    }
+}
+
+/***************************************************************************
+ *  The records of a batch that follow one just appended and go to its same
+ *  file, written with one write of contents and one of md2 rows.
+ *
+ *  That first record went by the usual append, which checked the key and the
+ *  file (listed, readable, not purged, no torn tail). What this function finds
+ *  out of the usual is not its work: it writes nothing and returns, and the
+ *  record goes by the usual append too, which does it, or refuses it and says
+ *  why. So does each record when a write here fails: what it left is cut back.
+ *
+ *  Return how many records it appended, or -1 (logged) when a write failed.
+ ***************************************************************************/
+PRIVATE int append_records_to_same_file(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_name,
+    uint64_t __t__,
+    uint16_t user_flag,
+    md2_record_ex_t *md_records,    // of the whole batch
+    json_t *jn_records,             // not owned
+    int first                       // the record after the one just appended
+)
+{
+    json_t *topic = json_object_get(json_object_get(tranger, "topics"), topic_name);
+    if(!topic) {
+        return 0;   // a list closed it: the next append says it
+    }
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+
+    char key_int[NAME_MAX+1];
+    char other_int[NAME_MAX+1];
+    const char *key_value = key_of_record(
+        topic, system_flag, json_array_get(jn_records, first - 1), key_int, sizeof(key_int)
+    );
+    if(!key_value) {
+        return 0;
+    }
+
+    if(!__t__) {
+        __t__ = (system_flag & sf_t_ms)? time_in_milliseconds(): time_in_seconds();
+    }
+    char file_id[NAME_MAX];
+    char last_file_id[NAME_MAX];
+    uint64_t last_t = md_records[first - 1].__t__;
+    if(__t__ > TRANGER2_MAX_TIME ||
+            !get_file_id(file_id, sizeof(file_id), tranger, topic,
+                (system_flag & sf_t_ms)? __t__/1000: __t__) ||
+            !get_file_id(last_file_id, sizeof(last_file_id), tranger, topic,
+                (system_flag & sf_t_ms)? last_t/1000: last_t) ||
+            strcmp(file_id, last_file_id) != 0) {
+        return 0;
+    }
+
+    json_t *key_cache = json_object_get(json_object_get(topic, "cache"), key_value);
+    if(!key_cache || json_object_get(key_cache, "unlisted") ||
+            json_array_size(json_object_get(key_cache, "unreadable")) > 0 ||
+            (content_short_seen && json_object_get(key_cache, "content_short"))) {
+        return 0;
+    }
+    json_int_t file_base = 0;
+    int insert_idx = 0;
+    json_t *file_cell = find_cell_in_key_cache(key_cache, file_id, &file_base, &insert_idx);
+    if(!file_cell ||
+            __t__ < (uint64_t)json_integer_value(json_object_get(file_cell, "to_t")) ||
+            json_is_true(json_object_get(file_cell, "unordered_not_on_disk"))) {
+        return 0;   // see mark_file_before_append()
+    }
+
+    tr2_keyring_t *keyring = NULL;
+    if(system_flag & sf_cipher_record) {
+        int why = TR2_CIPHER_NO_KEY;
+        keyring = keyring_of_append(gobj, tranger, topic, topic_name, key_value, &why);
+        if(!keyring) {
+            return 0;
+        }
+    }
+
+    int content_fd = get_topic_wr_fd(gobj, tranger, topic, key_value, TRUE, file_id, FALSE);
+    int md2_fd = content_fd < 0? -1:
+        get_topic_wr_fd(gobj, tranger, topic, key_value, FALSE, file_id, TRUE);
+    if(content_fd < 0 || md2_fd < 0) {
+        return 0;   // Error already logged
+    }
+    if(get_topic_wr_fd(gobj, tranger, topic, key_value, TRUE, file_id, FALSE) != content_fd ||
+            md2_fd == content_fd) {
+        /*
+         *  Out of descriptors, the open of the md2 closed the content
+         *  (get_topic_wr_fd()), and its number can be the one of the md2.
+         *  One by one, a record writes its content before that open.
+         */
+        return 0;
+    }
+    off_t content_size = lseek(content_fd, 0, SEEK_END);
+    off_t md2_size = lseek(md2_fd, 0, SEEK_END);
+    if(content_size < 0 || md2_size < 0 || md2_size % (off_t)sizeof(md2_record_t) != 0) {
+        return 0;
+    }
+
+    /*--------------------------------------------*
+     *  The contents and the rows, in memory
+     *--------------------------------------------*/
+    struct iovec contents[BATCH_MAX_ROWS];
+    md2_record_t rows[BATCH_MAX_ROWS];
+    md2_record_t rows_be[BATCH_MAX_ROWS];
+    int n = 0;
+    size_t batch_size = 0;
+    int n_records = (int)json_array_size(jn_records);
+    const char *tkey = json_string_value(json_object_get(topic, "tkey"));
+
+    while(n < BATCH_MAX_ROWS && first + n < n_records && batch_size < BATCH_MAX_BYTES) {
+        json_t *record = json_array_get(jn_records, first + n);
+        const char *key = json_is_object(record)?
+            key_of_record(topic, system_flag, record, other_int, sizeof(other_int)): NULL;
+        if(!key || strcmp(key, key_value) != 0) {
+            break;
+        }
+
+        BOOL tm_wrapped;
+        BOOL tm_not_a_date;
+        const char *tm_why;
+        uint64_t __tm__ = tkey_time_of_record(
+            tkey, system_flag, record, &tm_wrapped, &tm_not_a_date, &tm_why
+        );
+        if(tm_not_a_date || tm_wrapped || __tm__ > TRANGER2_MAX_TIME) {
+            break;
+        }
+
+        if((system_flag & KEY_TYPE_MASK2) == sf_rowid_key) {
+            json_object_set_new(record, "__rowid__", json_string("__rowid__"));
+        }
+        json_object_del(record, "__md_tranger__");
+        char *text = json_dumps(record, JSON_COMPACT|JSON_ENCODE_ANY);
+        if(!text) {
+            break;
+        }
+        size_t size = strlen(text) + 1; // with the final null
+
+        md2_record_t *row = &rows[n];
+        memset(row, 0, sizeof(*row));
+        row->__t__ = __t__;
+        row->__tm__ = __tm__;
+        row->__offset__ = content_size + batch_size;
+        if(keyring) {
+            uint8_t *frame = seal_content(
+                gobj, topic, keyring, topic_name, key_value, file_id, (off_t)row->__offset__,
+                row, text, size - 1, &size
+            );
+            jsonp_free(text);
+            if(!frame) {
+                break;      // Error already logged
+            }
+            if(frame == small_frame) {
+                frame = gbmem_malloc(size);     // each record of the batch has its own
+                if(!frame) {
+                    break;      // Error already logged
+                }
+                memcpy(frame, small_frame, size);
+            }
+            text = (char *)frame;
+        }
+        row->__size__ = size;
+        set_user_flag(row, user_flag);
+        set_system_flag(row, system_flag & ~NOT_INHERITED_MASK);
+
+        rows_be[n].__t__ = htonll(row->__t__);
+        rows_be[n].__tm__ = htonll(row->__tm__);
+        rows_be[n].__offset__ = htonll(row->__offset__);
+        rows_be[n].__size__ = htonll(row->__size__);
+        contents[n].iov_base = text;
+        contents[n].iov_len = size;
+        batch_size += size;
+        n++;
+    }
+
+    /*--------------------------------------------*
+     *  The contents first, their rows after
+     *--------------------------------------------*/
+    const char *failed = NULL;
+    int err = 0;
+    if(n > 0) {
+        ssize_t ln = writev(content_fd, contents, n);
+        if(ln != (ssize_t)batch_size) {
+            err = ln < 0? errno: 0;
+            failed = "contents";
+        } else {
+            size_t rows_size = (size_t)n * sizeof(md2_record_t);
+            md_write_gen += (uint64_t)n;
+            ln = write(md2_fd, rows_be, rows_size);
+            if(ln != (ssize_t)rows_size) {
+                err = ln < 0? errno: 0;
+                failed = "md2 rows";
+                if(ftruncate(md2_fd, md2_size) < 0) {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_SYSTEM,
+                        "msg",          "%s", "Cannot cut back the md2 of a batch whose rows were not written whole",
+                        "topic",        "%s", topic_name,
+                        "key",          "%s", key_value,
+                        "file_id",      "%s", file_id,
+                        "errno",        "%d", errno,
+                        "serrno",       "%s", strerror(errno),
+                        NULL
+                    );
+                }
+            }
+        }
+    }
+    if(failed) {
+        cut_back_content(gobj, topic, key_value, file_id, content_size);
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Batch of records not written: it was cut back, and its records are appended one by one",
+            "what",         "%s", failed,
+            "topic",        "%s", topic_name,
+            "key",          "%s", key_value,
+            "file_id",      "%s", file_id,
+            "records",      "%d", n,
+            "errno",        "%d", err,
+            "serrno",       "%s", err? strerror(err): "short write: the file size limit or the disk is full",
+            NULL
+        );
+    }
+
+    /*--------------------------------------------*
+     *  All in the files: the cache, the metadata
+     *--------------------------------------------*/
+    if(!failed) {
+        for(int i = 0; i < n; i++) {
+            md2_record_ex_t *md_record_ex = &md_records[first + i];
+            json_int_t g_rowid = update_new_record_from_mem(
+                gobj, topic, key_value, key_cache, file_id, file_cell, file_base, insert_idx, &rows[i]
+            );
+            md_record_ex->__t__ = get_time_t(&rows[i]);
+            md_record_ex->__tm__ = get_time_tm(&rows[i]);
+            md_record_ex->__offset__ = rows[i].__offset__;
+            md_record_ex->__size__ = rows[i].__size__;
+            md_record_ex->system_flag = get_system_flag(&rows[i]);
+            md_record_ex->user_flag = get_user_flag(&rows[i]);
+            md_record_ex->rowid = md2_size/(off_t)sizeof(md2_record_t) + 1 + i;
+            md_record_ex->g_rowid = g_rowid;
+        }
+    }
+
+    for(int i = 0; i < n; i++) {
+        if(keyring) {
+            gbmem_free(contents[i].iov_base);
+        } else {
+            jsonp_free(contents[i].iov_base);
+        }
+    }
+    if(failed) {
+        return -1;
+    }
+
+    /*--------------------------------------------*
+     *  The realtime lists, record by record. A
+     *  list can close or delete the topic.
+     *--------------------------------------------*/
+    if(json_array_size(json_object_get(topic, "lists")) > 0) {
+        snprintf(other_int, sizeof(other_int), "%s", key_value);    // the record of the key can change
+        json_incref(topic);
+        for(int i = 0; i < n; i++) {
+            if(json_object_get(json_object_get(tranger, "topics"), topic_name) != topic) {
+                break;
+            }
+            feed_realtime_lists(
+                gobj, tranger, topic, topic_name, other_int, &md_records[first + i],
+                NULL, 0, json_array_get(jn_records, first + i)
+            );
+        }
+        json_decref(topic);
+    }
+
+    return n;
+}
+
+/***************************************************************************
+ *  Append several records in one call. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_append_records(
+    json_t *tranger,
+    const char *topic_name,
+    uint64_t __t__,         // if 0 then the time will be set by TimeRanger with now time
+    uint16_t user_flag,
+    md2_record_ex_t *md_records, // required: as many as records, to return their metadata
+    json_t *jn_records      // owned, a list of records
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    if(!json_is_array(jn_records) || !md_records) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot append records, they are not a list or there is no place for their metadata",
+            "topic",        "%s", topic_name,
+            NULL
+        );
+        JSON_DECREF(jn_records)
+        return -1;
+    }
+
+    int n_records = (int)json_array_size(jn_records);
+    int done = 0;
+    BOOL one_by_one = FALSE;    // a write of a batch failed: the disk is full, not tried at each record
+    while(done < n_records) {
+        if(tranger2_append_record(
+            tranger, topic_name, __t__, user_flag, &md_records[done],
+            json_incref(json_array_get(jn_records, done))
+        ) < 0) {
+            break;      // Error already logged
+        }
+        done++;
+        if(done < n_records && !one_by_one) {
+            int n = append_records_to_same_file(
+                gobj, tranger, topic_name, __t__, user_flag, md_records, jn_records, done
+            );
+            if(n < 0) {
+                one_by_one = TRUE;  // Error already logged
+            } else {
+                done += n;
+            }
+        }
+    }
+
+    JSON_DECREF(jn_records)
+    return done;
 }
 
 /***************************************************************************
@@ -14420,7 +14837,8 @@ PRIVATE json_int_t update_new_records_from_disk(
         cur_cache_cell,
         NULL,       // no listing: the markers are looked for on disk
         json_is_true(json_object_get(tranger, "master")),
-        life_md2_fd // the md2 of the life of the link, or -1: by its path
+        life_md2_fd,// the md2 of the life of the link, or -1: by its path
+        0
     );
     if(!new_cache_cell) {
         // Error already logged
@@ -15718,7 +16136,8 @@ PRIVATE int recount_flagged_file(
         NULL,       // the file has no cell: it was flagged
         NULL,       // no listing: the markers are looked for on disk
         json_is_true(json_object_get(tranger, "master")),
-        -1
+        -1,
+        0
     );
     if(!cache_cell) {
         return -1;  // Error already logged, the file is still flagged
@@ -16742,6 +17161,41 @@ PRIVATE BOOL purged_while_listed(
 }
 
 /***************************************************************************
+ *  The time before which a md2 of the key was written with its contents
+ *  already on the disk, or 0 when it is not known.
+ *
+ *  A power cut leaves rows without content (size_of_rows_with_content()) only
+ *  in the files written in its last seconds: the kernel writes the rest to the
+ *  disk before. The last file of the key, written at its mtime, says that the
+ *  machine was alive then, so a file written an hour before it is not one of
+ *  those, and its content file is not looked at: a stat() for each file is
+ *  some 20% of the open of a store with many (measured, 7.36.0). The last file
+ *  is always looked at.
+ *  A copy that does not keep the times gives all of them the same one: every
+ *  file is looked at.
+ ***************************************************************************/
+PRIVATE time_t time_of_contents_on_disk(const char *key_directory, const dir_array_t *key_files)
+{
+    const char *last = NULL;
+    int md2_files = 0;
+    for(int i = (int)key_files->count - 1; i >= 0 && md2_files < 2; i--) {
+        size_t ln = strlen(key_files->items[i]);
+        if(ln > 4 && strcmp(key_files->items[i] + ln - 4, ".md2") == 0) {
+            md2_files++;
+            last = last? last: key_files->items[i];
+        }
+    }
+    char path[PATH_MAX];
+    struct stat st;
+    if(md2_files < 2 ||     // the only one is looked at
+            !build_path(path, sizeof(path), key_directory, last, NULL) ||
+            stat(path, &st) < 0) {
+        return 0;   // not an error: every file is looked at
+    }
+    return st.st_mtim.tv_sec - CONTENTS_ON_DISK_S;
+}
+
+/***************************************************************************
  *  Get range time of a key
  *
  *  A md2 file that cannot be counted is not a file of 0 rows: its rows
@@ -16897,6 +17351,11 @@ PRIVATE json_t *load_key_cache_from_disk(
         }
     }
 
+    time_t written_after = time_of_contents_on_disk(full_path, &da);
+    if(written_after) {
+        old_files_not_looked_at = TRUE;
+    }
+
     for(int i=0; i<da.count; i++) {
         char *filename = da.items[i];
         size_t filename_len = strlen(filename);
@@ -16925,7 +17384,8 @@ PRIVATE json_t *load_key_cache_from_disk(
             NULL,       // no cell yet: the cache is being built
             master? &da: NULL,
             master,
-            -1
+            -1,
+            written_after
         );
         if(!cache_cell) {
             // Error already logged, the cause
@@ -17142,7 +17602,8 @@ PRIVATE json_t *load_cache_cell_from_disk(
     json_t *known_cell, // the cell this file already has in memory, or NULL
     const dir_array_t *key_files,   // the key directory, listed and sorted, or NULL (see the function)
     BOOL master,        // a master cuts a torn last row back, a replica reads the whole rows
-    int md2_fd          // the md2 already open, or -1: opened by its path
+    int md2_fd,         // the md2 already open, or -1: opened by its path
+    time_t written_after // the content of a md2 older than this is on the disk, 0: not known. See time_of_contents_on_disk()
 )
 {
     /*----------------------------------*
@@ -17160,6 +17621,7 @@ PRIVATE json_t *load_cache_cell_from_disk(
         master,
         md2_fd,
         known_cell? NULL: &content_short,   // a file already counted: only its new rows are read
+        written_after,
         &md_first_record,
         &md_last_record
     );
@@ -18581,6 +19043,44 @@ PRIVATE off_t size_of_rows_with_content(
 }
 
 /***************************************************************************
+ *  An append into a file that is not the last of its key: TRUE when the open
+ *  did not look at its content, too old for a power cut
+ *  (time_of_contents_on_disk()), and it is shorter than its rows say: cut by
+ *  a hand, a tool. The append is refused (check_content_before_append()).
+ *  Once the file takes an append its time is new, and its row is not read
+ *  again for an hour.
+ ***************************************************************************/
+PRIVATE BOOL old_file_is_short(
+    hgobj gobj,
+    json_t *key_cache,
+    const char *file_id,
+    json_t *file_cell,
+    int md2_fd,
+    off_t md2_size,         // of whole rows
+    off_t content_size      // before the append
+)
+{
+    /*
+     *  An hour before now is not before an hour before the last file of the
+     *  key: what the open did not look at is older than this
+     */
+    time_t looked_from = (time_t)time_in_seconds() - CONTENTS_ON_DISK_S;
+    struct stat md2_st;
+    md2_record_t last_row = {0};
+    if(md2_size == 0 ||
+            fstat(md2_fd, &md2_st) < 0 || md2_st.st_mtim.tv_sec >= looked_from ||
+            read_md2_row(gobj, md2_fd, file_id, md2_size - (off_t)sizeof(md2_record_t),
+                &last_row, NULL, "last") < 0 ||     // Error already logged
+            row_content_is_inside(&last_row, (uint64_t)content_size)) {
+        return FALSE;
+    }
+    json_object_set_new(file_cell, "content_short", json_true());
+    json_object_set_new(key_cache, "content_short", json_true());
+    content_short_seen = TRUE;
+    return TRUE;
+}
+
+/***************************************************************************
  *  An append into a file whose rows name contents past the end of its
  *  content file, that no power cut left (size_of_rows_with_content()): the
  *  new content would go where those rows point, and they would read it as
@@ -18706,6 +19206,7 @@ PRIVATE json_int_t load_first_and_last_record_md(
     BOOL master,
     int md2_fd,     // the md2 already open (not closed here), or -1: opened by its path
     BOOL *pcontent_short,   // NULL: the content file is not asked. See size_of_rows_with_content()
+    time_t written_after,   // nor is it when the md2 is older than this. See time_of_contents_on_disk()
     md2_record_t *md_first_record,
     md2_record_t *md_last_record
 )
@@ -18772,13 +19273,12 @@ PRIVATE json_int_t load_first_and_last_record_md(
      *      The size
      *---------------------------*/
     struct stat st_md2;
-    off_t size = own_fd? lseek(fd, 0, SEEK_END) :     // a shared descriptor keeps its offset
-        (fstat(fd, &st_md2) == 0? st_md2.st_size : -1);
+    off_t size = fstat(fd, &st_md2) == 0? st_md2.st_size : -1;
     if(size < 0) {
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot read last record, lseek() FAILED",
+            "msg",          "%s", "Cannot read last record, fstat() FAILED",
             "path",         "%s", full_path,
             "errno",        "%d", errno,
             "serrno",       "%s", strerror(errno),
@@ -18870,7 +19370,7 @@ PRIVATE json_int_t load_first_and_last_record_md(
         }
         return -1;
     }
-    if(pcontent_short && own_fd) {
+    if(pcontent_short && own_fd && st_md2.st_mtim.tv_sec >= written_after) {
         /*
          *  Asked only of a file opened by its path: a descriptor given is
          *  the md2 a live master notifies, whose contents it wrote before

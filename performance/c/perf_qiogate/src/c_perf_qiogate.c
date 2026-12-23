@@ -40,7 +40,7 @@
  ***************************************************************************/
 #define BENCH       "perf_qiogate"
 #define DATABASE    "perf_qiogate"  // under ~/tests_yuneta
-#define STEPS       2
+#define STEPS       4
 
 /***************************************************************************
  *              Structures
@@ -167,6 +167,7 @@ PRIVATE void mt_create(hgobj gobj)
     if(priv->batch < 1) {
         priv->batch = 1;
     }
+    priv->messages -= priv->messages % 100;     // whole batches in save_batch_100
 }
 
 /***************************************************************************
@@ -345,11 +346,13 @@ PRIVATE json_t *one_message(json_int_t n)
 
 /***************************************************************************
  *  One case: `messages` messages sent to the gate, their acks told in
- *  rounds of `batch`
+ *  rounds of `batch`, and saved by it `save_batch` in each write
  ***************************************************************************/
-PRIVATE void run_case(hgobj gobj, const char *name, int batch)
+PRIVATE void run_case(hgobj gobj, const char *name, int batch, int save_batch)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_write_integer_attr(priv->gobj_gate, "save_batch_msgs", save_batch);
 
     json_int_t received0 = gobj_read_integer_attr(priv->gobj_sink, "received");
     int failed = 0;
@@ -418,10 +421,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     switch(priv->step) {
         case 0:
-            run_case(gobj, "ack_each", 1);
+            run_case(gobj, "ack_each", 1, 1);
             break;
         case 1:
-            run_case(gobj, "ack_batch", priv->batch);
+            run_case(gobj, "ack_batch", priv->batch, 1);
+            break;
+        case 2:
+            run_case(gobj, "save_batch_20", priv->batch, 20);
+            break;
+        case 3:
+            run_case(gobj, "save_batch_100", priv->batch, 100);
             break;
         default:
             gobj_log_error(gobj, 0,

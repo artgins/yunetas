@@ -737,6 +737,51 @@ Returns a `q_msg_t *` handle to the appended message, or `NULL` on failure.
 
 ---
 
+(trq_append_msgs)=
+## `trq_append_msgs()`
+
+Appends several messages to the queue in one call, the ones that arrived
+together. The store writes them together
+([`tranger2_append_records()`](<#tranger2_append_records>)), so each one costs
+less than one `trq_append2()`.
+
+```C
+int trq_append_msgs(
+    tr_queue_t * trq,
+    json_int_t t,
+    json_t *jn_msgs,
+    uint16_t user_flag,
+    q_msg_t **msgs
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `trq` | `tr_queue_t *` | The queue instance to append the messages to. |
+| `t` | `json_int_t` | Timestamp of all the messages. Pass `0` to use the current time. |
+| `jn_msgs` | `json_t *` | The list of messages. Ownership is transferred to the queue. |
+| `user_flag` | `uint16_t` | Optional user-defined flags of all the messages. |
+| `msgs` | `q_msg_t **` | An array with as many items as messages, which gets the appended ones. `NULL` if you do not want them. |
+
+**Returns**
+
+How many messages are in the queue, counted from the first. Less than the size of
+the list is an error, already logged.
+
+**Example**
+
+```C
+q_msg_t *msgs[2];
+json_t *jn_msgs = json_pack("[{s:i}, {s:i}]", "n", 1, "n", 2);
+if(trq_append_msgs(trq, 0, jn_msgs, 0, msgs) != 2) {
+    // Error already logged
+}
+```
+
+---
+
 (trq_load_all_by_time)=
 ## [`trq_load_all_by_time()`](https://github.com/artgins/yunetas/blob/7.35.0/kernel/c/timeranger2/src/tr_queue.c#L601)
 

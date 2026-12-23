@@ -289,6 +289,8 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `batch_msgs` | `integer` | Messages sent in one frame (default `1`, 7.34.26+): `{"__trq_batch__": [msg, ...]}`, each message as a plain frame sends it, with its `__md_trq__`. `1`: one frame each, as always. Raise it only when the peer reads batches ([`trq_frame_msgs()`](<#trq_frame_msgs>)): a peer that does not takes a batch for one strange message. With more than 1, a new message goes at the end of the turn of the loop, with the others of that turn. It is also in the stats (7.34.37+), next to `batch_frames`. Example: `'kw': {'batch_msgs': 100}`. |
 | `batch_max_bytes` | `integer` | The most bytes of the messages of one batch, counted as their size in the queue's store (default `1048576`): a batch ends at `batch_msgs` messages or at this size. A batch of one message goes as a plain frame. Example: `'kw': {'batch_max_bytes': 262144}`. |
 | `batch_frames` | `integer` (stats) | Frames of more than one message sent, since the yuno started. |
+| `save_batch_msgs` | `integer` | Messages saved in the store of the queue with one write (default `1`: each one is saved when it arrives). See [*Saves in batches*](#c-qiogate-save-batch). It is also in the stats, next to `batch_saves`. Example: `'kw': {'save_batch_msgs': 100}`. |
+| `batch_saves` | `integer` (stats) | Saves of more than one message, since the yuno started. |
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
 | `msgs_cached_bytes` | `integer` (stats) | Their size in the queue's store: a gauge, up to `max_cached_bytes`. |
 | `msgs_read_from_disk` | `integer` (stats) | Messages sent with their json read back from the disk, since the yuno started: a backlog bigger than `max_cached_msgs`, the messages loaded at the start, and the messages sent again after the bottom side closed. |
@@ -464,6 +466,48 @@ ycommand -c 'stats-yuno id=<id> service=__output_side__'
 
 `tests/c/c_qiogate_stats` (`exitOnError` `0`) and
 `tests/c/c_tcp_s_addr_in_use`'s `test_exit_on_error` (the default exits).
+
+(c-qiogate-save-batch)=
+### Saves in batches
+
+By default the gate saves each message when it arrives, before its
+`EV_SEND_MESSAGE` returns. With `save_batch_msgs` above 1 the messages of a turn
+of the loop wait in memory. The gate saves them with one write at the end of the
+turn, or when they are `save_batch_msgs`, and then it sends them:
+
+```json
+"kw": {
+    "tranger_path": "/yuneta/store/queues",
+    "tranger_database": "output-q",
+    "topic_name": "msgs",
+    "save_batch_msgs": 100
+}
+```
+
+`save_batch_msgs` is a limit, not a size. The gate never waits for a message that
+has not arrived. So it gains only when messages arrive in bursts: a frame with
+several messages, or an input that brings many in one read. What a message costs,
+saved, sent and acked (`perf_qiogate`):
+
+| Case | CPU time per message |
+|---|---|
+| `save_batch_msgs` 1 | 15.1 µs |
+| 20 messages in each save | 12.8 µs (-15 %) |
+| 100 messages in each save | 11.9 µs (-21 %) |
+
+**The price is the answer of the send.** `EV_SEND_MESSAGE` returns 0 when the gate
+takes the message, and at that moment the message is not saved yet:
+
+- A yuno that dies inside that turn of the loop loses the messages that wait. An
+  orderly stop saves them.
+- A message that cannot be saved (a full disk) is counted in `dropped_msgs`, and
+  the ERROR *"Queue refuses new messages"* says it. Its sender got a 0.
+
+A sender that must know puts an `ack` in its message, and
+[`EV_QUEUE_SYNCED`](#c-qiogate-synced) gives it back: with result `0` when the
+message is in the disk, and with `-1` when it was not saved. So with
+`save_batch_msgs` above 1, acknowledge a peer from that event and not from the
+return of the send.
 
 (c-qiogate-synced)=
 ### When is a message in the disk?

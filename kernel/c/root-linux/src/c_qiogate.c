@@ -105,6 +105,9 @@ PRIVATE void start_refusing_messages(hgobj gobj, const char *cause, int free_per
 PRIVATE json_int_t queue_alert_level(hgobj gobj);
 PRIVATE void lower_alert_level(hgobj gobj);
 PRIVATE void wait_for_the_disk(hgobj gobj, json_t *jn_ack);
+PRIVATE void save_messages(hgobj gobj);
+PRIVATE int post_save_messages(hgobj gobj);
+GOBJ_DECLARE_EVENT(EV_SAVE_MESSAGES);       // defined with the machine, below
 
 
 /***************************************************************************
@@ -166,6 +169,7 @@ SDATA (DTP_INTEGER,     "max_cached_msgs",  SDF_WR|SDF_PERSIST, "50000",    "Mes
 SDATA (DTP_INTEGER,     "max_cached_bytes", SDF_WR|SDF_PERSIST, "67108864", "The most bytes of those messages kept in memory, counted as their size in the queue's store (the json in memory takes more). A message that does not fit is read back from the disk at its send. 0: none kept"),
 SDATA (DTP_INTEGER,     "batch_msgs",       SDF_WR|SDF_PERSIST|SDF_STATS, "1",  "Messages sent in one frame, {\"__trq_batch__\": [msg, ...]}, which the peer may ack in one frame, {\"__trq_acks__\": [...]}. 1: one frame each, as always. More only when the peer reads batches (trq_frame_msgs()). A new message then goes at the end of the turn of the loop, with the others of that turn. Also in the stats, beside batch_frames"),
 SDATA (DTP_INTEGER,     "batch_max_bytes",  SDF_WR|SDF_PERSIST, "1048576",  "The most bytes of the messages of one batch, counted as their size in the queue's store: a batch ends at batch_msgs messages or at this size"),
+SDATA (DTP_INTEGER,     "save_batch_msgs",  SDF_WR|SDF_PERSIST|SDF_STATS, "1", "Messages saved in the queue's store with one write. 1: each one is saved when it arrives, before its EV_SEND_MESSAGE returns, as always. More: the messages of a turn of the loop wait in memory and are saved together at the end of the turn, or when they are this many, and then they are sent. It costs less for each message when they arrive in bursts, and a yuno that dies inside the turn loses the ones that wait: a sender that must know uses __temp__`ack. Also in the stats, beside batch_saves"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_WR|SDF_PERSIST, "1000000",  "Do backup at this size"),
 SDATA (DTP_INTEGER,     "alert_queue_size", SDF_WR|SDF_PERSIST, "2000",     "Alert (ERROR and email) at each step of this size the queue climbs; again only after it went half a step below. 0: no alert"),
 SDATA (DTP_INTEGER,     "timeout_ack",      SDF_WR|SDF_PERSIST, "60",       "Timeout ack in seconds"),
@@ -183,6 +187,7 @@ SDATA (DTP_INTEGER,     "msgs_cached",      SDF_RD|SDF_STATS,   "0",        "Mes
 SDATA (DTP_INTEGER,     "msgs_cached_bytes",SDF_RD|SDF_STATS,   "0",        "Their size in the queue's store (a gauge, up to max_cached_bytes)"),
 SDATA (DTP_INTEGER,     "msgs_read_from_disk",SDF_RD|SDF_STATS, "0",        "Messages sent with their json read back from the queue's disk, since the yuno started: a backlog bigger than max_cached_msgs, or a send again after the bottom side closed"),
 SDATA (DTP_INTEGER,     "batch_frames",     SDF_RD|SDF_STATS,   "0",        "Frames of more than one message sent (batch_msgs > 1), since the yuno started"),
+SDATA (DTP_INTEGER,     "batch_saves",      SDF_RD|SDF_STATS,   "0",        "Saves of more than one message (save_batch_msgs > 1), since the yuno started"),
 SDATA (DTP_INTEGER,     "acks_waiting",     SDF_RD|SDF_STATS,   "0",        "Messages queued whose sender waits to hear that they are in the disk (__temp__`ack of its EV_SEND_MESSAGE, a gauge)"),
 SDATA (DTP_BOOLEAN,     "queue_ready",      SDF_RD|SDF_STATS,   0,          "The persistent queue is open. False while stopped, and when it could not be opened at the start with exitOnError 0: the gate refuses messages (dropped_msgs), says it with ONE ERROR, and tries to open it again (from 1 s up to each 60 s); the yuno goes on"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,          "user data"),
@@ -240,6 +245,12 @@ typedef struct _PRIVATE_DATA {
     json_t *batch;                  // the frames of the batch being made, in order
     json_int_t batch_bytes;         // their size in the store
     json_int_t batch_frames;
+    uint32_t save_batch_msgs;
+    json_t *unsaved_msgs;           // messages accepted in this turn and not saved yet, in order
+    json_t *unsaved_acks;           // [{"idx", "ack"}]: the ones of them whose sender waits for the disk
+    json_t *acks_not_saved;         // the "ack" of the messages that could not be saved, to say it
+    BOOL save_messages_posted;      // EV_SAVE_MESSAGES waits in the loop
+    json_int_t batch_saves;
 
     json_int_t min_free_disk_percentage;
     BOOL refusing_msgs;
@@ -307,11 +318,15 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(max_cached_bytes,          gobj_read_integer_attr)
     SET_PRIV(batch_msgs,                gobj_read_integer_attr)
     SET_PRIV(batch_max_bytes,           gobj_read_integer_attr)
+    SET_PRIV(save_batch_msgs,           gobj_read_integer_attr)
     SET_PRIV(disable_alert,             gobj_read_bool_attr)
     SET_PRIV(min_free_disk_percentage,  gobj_read_integer_attr)
 
     priv->unsent_msgs = json_object();
     priv->batch = json_array();
+    priv->unsaved_msgs = json_array();
+    priv->unsaved_acks = json_array();
+    priv->acks_not_saved = json_array();
     priv->acks_waiting = json_array();
 }
 
@@ -341,6 +356,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
         }
     ELIF_EQ_SET_PRIV(batch_msgs,            gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(batch_max_bytes,       gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(save_batch_msgs,       gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(disable_alert,         gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(min_free_disk_percentage, gobj_read_integer_attr)
         priv->t_disk_check = 0;     // checked against the new one at once
@@ -357,6 +373,9 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->unsent_msgs)
     JSON_DECREF(priv->batch)
     JSON_DECREF(priv->acks_waiting)
+    JSON_DECREF(priv->unsaved_msgs)
+    JSON_DECREF(priv->unsaved_acks)
+    JSON_DECREF(priv->acks_not_saved)
 }
 
 /***************************************************************************
@@ -409,6 +428,7 @@ PRIVATE int mt_stop(hgobj gobj)
     clear_timeout(priv->timer);
     priv->queue_retry_ms = 0;   // a stop takes back the tries of its start
 
+    save_messages(gobj);    // the ones of this turn: they go out at the next start
     close_queue(gobj);
 
     return 0;
@@ -442,6 +462,9 @@ PRIVATE SData_Value_t mt_reading(hgobj gobj, const char *name)
     } else if(strcmp(name, "batch_frames")==0) {
         v.found = 1;
         v.v.i = priv->batch_frames;
+    } else if(strcmp(name, "batch_saves")==0) {
+        v.found = 1;
+        v.v.i = priv->batch_saves;
     } else if(strcmp(name, "msgs_cached_bytes")==0) {
         v.found = 1;
         v.v.i = priv->unsent_bytes;
@@ -878,6 +901,7 @@ PRIVATE int close_queue(hgobj gobj)
     priv->unsent_bytes = 0;
     json_array_clear(priv->batch);
     priv->batch_bytes = 0;
+    json_array_clear(priv->acks_not_saved);
     json_array_clear(priv->acks_waiting);   // never answered: their senders send them again
 
     /*----------------------------------*
@@ -1063,26 +1087,34 @@ PRIVATE void lower_alert_level(hgobj gobj)
 }
 
 /***************************************************************************
- *  Enqueue message
+ *  FALSE when the queue takes no message now: the one refused is counted
  ***************************************************************************/
-PRIVATE q_msg_t *enqueue_message(
-    hgobj gobj,
-    json_t *kw,         // not owned
-    json_t **jn_queued  // the message as the queue saved it, YOURS; NULL when it is not queued
-)
+PRIVATE BOOL queue_takes_message(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
-    *jn_queued = NULL;
+
     if(!priv->trq_msgs) {
         priv->dropped_msgs++;
-        return 0;   // Logged once, when the queue could not be opened (queue_not_ready())
+        return FALSE;   // Logged once, when the queue could not be opened (queue_not_ready())
     }
 
     if(queue_refuses_messages(gobj)) {
         priv->dropped_msgs++;
         priv->dropped_while_refusing++;
-        return 0;   // Logged once, when the queue started to refuse them
+        return FALSE;   // Logged once, when the queue started to refuse them
     }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The json that the queue saves of a message: YOURS
+ ***************************************************************************/
+PRIVATE json_t *message_to_save(
+    hgobj gobj,
+    json_t *kw          // not owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     /*
      *  The queue keeps JSON, and frees it with json_decref(): a binary field
@@ -1108,24 +1140,53 @@ PRIVATE q_msg_t *enqueue_message(
     }
     kw_serialize(gobj, kw_clean_clone);
 
-    /*
-     *  The json the queue saves is kept for the send that follows the
-     *  append (ac_send_message()): it is what trq_msg_json() would read
-     *  back and parse, without the read and the parse. It is json by now
-     *  (kw_serialize()), so its reference is a json one.
-     */
-    q_msg_t *msg = trq_append(
-        priv->trq_msgs,
-        json_incref(kw_clean_clone)
-    );
-    if(!msg) {
-        JSON_DECREF(kw_clean_clone)
-        // The cause is logged by timeranger2; the state is logged once
-        start_refusing_messages(gobj, "the queue cannot save a message", -1);
-        priv->dropped_msgs++;
-        priv->dropped_while_refusing++;
-        return 0;
+    return kw_clean_clone;
+}
+
+/***************************************************************************
+ *  The json of a message just saved, as trq_msg_json() gives it: without
+ *  what the append wrote in it.
+ *  If somebody else holds it, a copy of the top level: the json the queue
+ *  saved is the one the live lists of its topic received (a C_TRANGER of the
+ *  store, a GUI on it), and the send writes `__md_trq__` in what it gets.
+ *  NULL: the send reads it from the queue.
+ ***************************************************************************/
+PRIVATE json_t *message_to_send(
+    json_t *jn_saved    // owned
+)
+{
+    json_t *queued = jn_saved;
+    if(jn_saved->refcount > 1) {
+        queued = json_copy(jn_saved);
+        JSON_DECREF(jn_saved)
     }
+    if(queued) {
+        json_object_del(queued, "__md_tranger__");
+        json_object_del(queued, "__rowid__");
+    }
+    return queued;
+}
+
+/***************************************************************************
+ *  `n` messages that the queue could not save
+ ***************************************************************************/
+PRIVATE void drop_unsaved_messages(hgobj gobj, int n)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    // The cause is logged by timeranger2; the state is logged once
+    start_refusing_messages(gobj, "the queue cannot save a message", -1);
+    priv->dropped_msgs += n;
+    priv->dropped_while_refusing += n;
+}
+
+/***************************************************************************
+ *  One ERROR and one email at each step of alert_queue_size that the queue
+ *  climbs
+ ***************************************************************************/
+PRIVATE void alert_of_queue_size(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_int_t level = queue_alert_level(gobj);
     if(level > priv->alert_level) {
@@ -1183,26 +1244,166 @@ PRIVATE q_msg_t *enqueue_message(
             send_alert(gobj, subject, alert);
         }
     }
+}
+
+/***************************************************************************
+ *  Enqueue message
+ ***************************************************************************/
+PRIVATE q_msg_t *enqueue_message(
+    hgobj gobj,
+    json_t *kw,         // not owned
+    json_t **jn_queued  // the message as the queue saved it, YOURS; NULL when it is not queued
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    *jn_queued = NULL;
+    if(!queue_takes_message(gobj)) {
+        return 0;
+    }
 
     /*
-     *  As trq_msg_json() gives it: without what the append wrote in it.
-     *  If somebody else holds it, a copy of the top level: the json the
-     *  queue saved is the one the live lists of its topic received (a
-     *  C_TRANGER of the store, a GUI on it), and the send writes
-     *  `__md_trq__` in what it gets.
+     *  The json the queue saves is kept for the send that follows the
+     *  append (ac_send_message()): it is what trq_msg_json() would read
+     *  back and parse, without the read and the parse. It is json by now
+     *  (kw_serialize()), so its reference is a json one.
      */
-    json_t *queued = kw_clean_clone;
-    if(kw_clean_clone->refcount > 1) {
-        queued = json_copy(kw_clean_clone);
-        JSON_DECREF(kw_clean_clone)
+    json_t *jn_msg = message_to_save(gobj, kw);
+    q_msg_t *msg = trq_append(
+        priv->trq_msgs,
+        json_incref(jn_msg)
+    );
+    if(!msg) {
+        JSON_DECREF(jn_msg)
+        drop_unsaved_messages(gobj, 1);
+        return 0;
     }
-    if(queued) {
-        json_object_del(queued, "__md_tranger__");
-        json_object_del(queued, "__rowid__");
-    }
-    *jn_queued = queued;    // NULL: the send reads it from the queue
+
+    alert_of_queue_size(gobj);
+    *jn_queued = message_to_send(jn_msg);
 
     return msg;
+}
+
+/***************************************************************************
+ *  save_batch_msgs > 1: the message waits in memory for the end of the turn
+ *  of the loop (EV_SAVE_MESSAGES, posted to itself), to be saved with the
+ *  others of the turn, or until they are save_batch_msgs.
+ *  Return -1 if the queue takes no message now
+ ***************************************************************************/
+PRIVATE int save_message_in_batch(
+    hgobj gobj,
+    json_t *kw          // not owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!queue_takes_message(gobj)) {
+        return -1;
+    }
+
+    json_t *jn_ack = kw_get_dict_value(gobj, kw, "__temp__`ack", 0, 0);
+    if(!json_absent(jn_ack)) {
+        json_array_append_new(priv->unsaved_acks, json_pack("{s:I, s:O}",
+            "idx", (json_int_t)json_array_size(priv->unsaved_msgs),
+            "ack", jn_ack
+        ));
+    }
+    json_array_append_new(priv->unsaved_msgs, message_to_save(gobj, kw));
+
+    if(json_array_size(priv->unsaved_msgs) >= priv->save_batch_msgs) {
+        save_messages(gobj);
+        if(priv->bottom_side_opened) {
+            send_batch_messages(gobj, 0, NULL);
+        }
+    } else if(post_save_messages(gobj) < 0) {
+        save_messages(gobj);    // Error already logged
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  EV_SAVE_MESSAGES at the end of this turn of the loop, once
+ ***************************************************************************/
+PRIVATE int post_save_messages(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->save_messages_posted) {
+        if(gobj_post_event(gobj, EV_SAVE_MESSAGES, 0, gobj) < 0) {
+            return -1;  // Error already logged
+        }
+        priv->save_messages_posted = TRUE;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Save the messages that wait in memory (save_batch_msgs), in one write.
+ *  Their json is kept for the send. A sender that waits for the disk hears of
+ *  a message that was not saved in ac_save_messages(), with a result of -1.
+ ***************************************************************************/
+PRIVATE void save_messages(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int n = (int)json_array_size(priv->unsaved_msgs);
+    if(n == 0) {
+        return;
+    }
+
+    /*
+     *  Taken out first: a live list of the topic can send another message
+     */
+    json_t *jn_msgs = priv->unsaved_msgs;
+    json_t *jn_acks = priv->unsaved_acks;
+    priv->unsaved_msgs = json_array();
+    priv->unsaved_acks = json_array();
+
+    int saved = 0;
+    q_msg_t **msgs = gbmem_calloc((size_t)n, sizeof(q_msg_t *));
+    if(msgs && priv->trq_msgs) {
+        saved = trq_append_msgs(priv->trq_msgs, 0, json_incref(jn_msgs), 0, msgs);
+        if(saved < 0) {
+            saved = 0;  // Error already logged
+        }
+    }
+
+    if(saved > 1) {
+        priv->batch_saves++;
+    }
+    for(int i = 0; i < saved; i++) {
+        json_t *jn_saved = json_incref(json_array_get(jn_msgs, (size_t)i));
+        json_array_set_new(jn_msgs, (size_t)i, json_null());    // so the reference is ours alone
+        json_t *jn_queued = message_to_send(jn_saved);
+        if(msgs[i]) {
+            keep_unsent_msg(gobj, msgs[i], jn_queued);
+        }
+        JSON_DECREF(jn_queued)
+    }
+    gbmem_free(msgs);
+
+    if(saved > 0) {
+        alert_of_queue_size(gobj);
+    }
+    if(saved < n) {
+        drop_unsaved_messages(gobj, n - saved);
+    }
+
+    int idx; json_t *jn_waiting;
+    json_array_foreach(jn_acks, idx, jn_waiting) {
+        json_t *jn_ack = json_object_get(jn_waiting, "ack");
+        if(json_integer_value(json_object_get(jn_waiting, "idx")) < saved) {
+            wait_for_the_disk(gobj, jn_ack);
+        } else {
+            json_array_append(priv->acks_not_saved, jn_ack);
+        }
+    }
+    JSON_DECREF(jn_msgs)
+    JSON_DECREF(jn_acks)
+
+    if(json_array_size(priv->acks_not_saved) > 0) {
+        post_save_messages(gobj);   // said there, never inside a send
+    }
 }
 
 /***************************************************************************
@@ -1962,6 +2163,12 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->save_batch_msgs > 1 || json_array_size(priv->unsaved_msgs) > 0) {
+        int ret = save_message_in_batch(gobj, kw);
+        KW_DECREF(kw);
+        return ret;
+    }
+
     json_t *jn_queued = NULL;
     q_msg_t *msg = enqueue_message(
         gobj,
@@ -1992,6 +2199,32 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     }
 
     JSON_DECREF(jn_queued)
+    KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  End of the turn of the loop: the messages that arrived in it are saved
+ *  together, and sent
+ ***************************************************************************/
+PRIVATE int ac_save_messages(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->save_messages_posted = FALSE;
+    save_messages(gobj);
+    if(priv->trq_msgs && priv->bottom_side_opened) {
+        send_batch_messages(gobj, 0, NULL);
+    }
+
+    if(json_array_size(priv->acks_not_saved) > 0) {
+        json_t *jn_acks = priv->acks_not_saved;
+        priv->acks_not_saved = json_array();
+        gobj_publish_event(gobj, EV_QUEUE_SYNCED,
+            json_pack("{s:i, s:o}", "result", -1, "acks", jn_acks)
+        );
+    }
+
     KW_DECREF(kw);
     return 0;
 }
@@ -2110,6 +2343,7 @@ GOBJ_DEFINE_GCLASS(C_QIOGATE);
  *      Events
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_SEND_FROM_QUEUE);
+GOBJ_DEFINE_EVENT(EV_SAVE_MESSAGES);
 GOBJ_DEFINE_EVENT(EV_QUEUE_SYNCED);
 
 /***************************************************************************
@@ -2139,6 +2373,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,           ac_on_close,            0},
         {EV_TIMEOUT,            ac_timeout,             0},
         {EV_SEND_FROM_QUEUE,    ac_send_from_queue,     0},
+        {EV_SAVE_MESSAGES,      ac_save_messages,       0},
         {EV_TRANGER_SYNCED,     ac_tranger_synced,      0},
         {EV_STOPPED,            ac_stopped,             0},
         {0,0,0}
@@ -2157,6 +2392,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         // bottom input
         {EV_TIMEOUT,            0},
         {EV_SEND_FROM_QUEUE,    0},
+        {EV_SAVE_MESSAGES,      0},
         {EV_TRANGER_SYNCED,     0},
         {EV_QUEUE_SYNCED,       EVF_OUTPUT_EVENT},
         {EV_STOPPED,            0},
