@@ -50,6 +50,7 @@ its raw figures in `<version>.json`, a section and a column on
 
 | Release | Against | Raw figures |
 |---------|---------|-------------|
+| 7.35.0 | 7.34.57 | [7.35.0.json](7.35.0.json) |
 | 7.34.57 | 7.34.15 | [7.34.57.json](7.34.57.json) |
 | 7.34.15 | 7.34.0 | [7.34.15.json](7.34.15.json) |
 | 7.33.0 | 7.32.3 | [7.33.0.json](7.33.0.json) |

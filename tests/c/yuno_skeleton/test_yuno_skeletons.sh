@@ -96,7 +96,10 @@ grep -q "src/c_sktsvc.c" "$WORK/sktstd/CMakeLists.txt" || fail "the gclass sourc
 if build "$WORK/sktstd"; then
     # 8 s and not 3: under ctest -j8 a yuno can take seconds to start. Its output
     # is buffered until it exits, so the log cannot be watched for the Timeout.
-    timeout -s INT 8 "$WORK/sktstd/build/sktstd" -l 1 > "$WORK/run.log" 2>&1
+    # --foreground: without it, timeout sends the signal to the yuno and again to
+    # its group. A yuno in the foreground takes a second SIGINT as "now": it
+    # leaves with _exit(), and the buffered output is lost.
+    timeout --foreground -s INT 8 "$WORK/sktstd/build/sktstd" -l 1 > "$WORK/run.log" 2>&1
     grep -q "^Timeout" "$WORK/run.log" || { fail "the standalone yuno's timer did not fire"; head -20 "$WORK/run.log"; }
 fi
 
@@ -131,7 +134,7 @@ sed -i 's|printf("Timeout\\n");|printf("Timeout child\\n");|' "$WORK/sktstd/src/
 grep -q "register_c_sktsvc();" "$MAIN" && grep -q "'gclass': 'C_SKTSVC'" "$MAIN" && grep -q "C_SKTCHILD" "$MAIN" \
     || fail "the service and the child were not put in the standalone yuno"
 if build "$WORK/sktstd"; then
-    timeout -s INT 8 "$WORK/sktstd/build/sktstd" -l 1 > "$WORK/run2.log" 2>&1
+    timeout --foreground -s INT 8 "$WORK/sktstd/build/sktstd" -l 1 > "$WORK/run2.log" 2>&1
     grep -q "^Timeout$" "$WORK/run2.log" || { fail "the gclass_service's timer did not reach its ac_timeout"; head -20 "$WORK/run2.log"; }
     grep -q "^Timeout child$" "$WORK/run2.log" || { fail "the gclass_child's timer did not reach its ac_timeout"; head -20 "$WORK/run2.log"; }
 fi

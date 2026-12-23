@@ -7,7 +7,7 @@ together the three tools that do the work:
 
 | Tool | What it is | Where it lives |
 |------|------------|----------------|
-| [`yunetas`](yunetas-cli.md) | The CLI that manages and builds (`pipx install yunetas`). It is the front end for everything below. | [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.34.57/utils/python/tui_yunetas) (git submodule, published on PyPI) |
+| [`yunetas`](yunetas-cli.md) | The CLI that manages and builds (`pipx install yunetas`). It is the front end for everything below. | [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.35.0/utils/python/tui_yunetas) (git submodule, published on PyPI) |
 | [`sync_binaries.py`](tools/sync_binaries.md) | Compares the built binaries with the agent's installed set, then pushes the differences. | ships **inside the CLI** (`yunetas.agent_tools`) since 0.17.0 |
 | [`sync_configs.py`](tools/sync_configs.md) | Compares a directory of `*.json` yuno configs with the agent's installed set, then pushes the differences. | ships **inside the CLI** (`yunetas.agent_tools`) since 0.17.0 |
 
@@ -345,7 +345,7 @@ Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
 or `restarted` (its watcher launched it again: it crashed). See
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
-check, and exits with 1 when a yuno is not ok. After CLI 1.7.7 it exits with 1
+check, and exits with 1 when a yuno is not ok. From CLI 1.7.8 it exits with 1
 also when it cannot make the check.
 
 The preview has one line for each yuno that has a newer binary or
@@ -764,7 +764,7 @@ Everything above targets the **local** agent over `ws://127.0.0.1:1991`. To
 drive a remote agent (TLS port, OAuth2-gated), register it as a node once and
 give the password in the environment. The tools log in once and use the token
 again on every `ycommand` call. They log in again when the token is near its
-end (after CLI 1.7.7):
+end (from CLI 1.7.8):
 
 ```bash
 yunetas register-node prod --url wss://<node>:1993 \

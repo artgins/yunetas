@@ -20,4 +20,4 @@ Tabs become 4 spaces and control characters become `\ooo` octal escapes.
 
 ## See also
 
-- [`utils/c/yscapec/README.md`](https://github.com/artgins/yunetas/blob/7.34.57/utils/c/yscapec/README.md).
+- [`utils/c/yscapec/README.md`](https://github.com/artgins/yunetas/blob/7.35.0/utils/c/yscapec/README.md).

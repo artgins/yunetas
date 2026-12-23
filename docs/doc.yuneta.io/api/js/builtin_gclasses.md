@@ -4,7 +4,7 @@
 register each one before it can create a GObject of that type.
 
 (js_register_c_yuno)=
-## [`C_YUNO`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_yuno.js#L556)
+## [`C_YUNO`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_yuno.js#L556)
 
 The application root. Always the first GClass registered.
 `register_c_yuno()` registers it.
@@ -21,7 +21,7 @@ register_c_yuno();
 `node_uuid`, `__username__`.
 
 (js_register_c_timer)=
-## [`C_TIMER`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_timer.js#L326)
+## [`C_TIMER`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_timer.js#L326)
 
 Manages timeouts and periodic timers. Delivers `EV_TIMEOUT` (one-shot)
 or `EV_TIMEOUT_PERIODIC` to its subscriber. `register_c_timer()` registers it.
@@ -67,17 +67,17 @@ set_timeout(timer, 15000);
 ```
 
 (js_set_timeout)=
-### [`set_timeout(gobj, msec)`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_timer.js#L355)
+### [`set_timeout(gobj, msec)`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_timer.js#L355)
 
 Arms a timer of one shot. It publishes `EV_TIMEOUT` when the time passes.
 
 (js_set_timeout_periodic)=
-### [`set_timeout_periodic(gobj, msec)`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_timer.js#L373)
+### [`set_timeout_periodic(gobj, msec)`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_timer.js#L373)
 
 Arms a periodic timer. It publishes `EV_TIMEOUT_PERIODIC` at each period.
 
 (js_clear_timeout)=
-### [`clear_timeout(gobj)`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_timer.js#L391)
+### [`clear_timeout(gobj)`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_timer.js#L391)
 
 Stops the timer.
 
@@ -94,7 +94,7 @@ Refresh from an action of the user, or subscribe to an event of the producer.
 :::
 
 (js_register_c_task)=
-## [`C_TASK`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_task.js#L700)
+## [`C_TASK`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_task.js#L703)
 
 Runs a list of jobs, one after the other. Each job has an action, a result
 and a time limit. `register_c_task()` registers it (gobj-js 7.34.0+). It is
@@ -179,18 +179,18 @@ that method belongs to the run before. Jobs in parallel are several tasks.
 **Trace levels:** `messages`, `messages2`
 
 (js_CONTINUE_TASK)=
-### [`CONTINUE_TASK`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_task.js#L142)
+### [`CONTINUE_TASK`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_task.js#L143)
 
 The answer of a method that lets the task go on: 0.
 
 (js_STOP_TASK)=
-### [`STOP_TASK`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_task.js#L143)
+### [`STOP_TASK`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_task.js#L144)
 
 The answer of a method that stops the task: -1. The task ends with
 `result` -1 and `last_job` at the job that stopped it.
 
 (js_register_c_ievent_cli)=
-## [`C_IEVENT_CLI`](https://github.com/artgins/gobj-js/blob/7.34.1/src/c_ievent_cli.js#L1813)
+## [`C_IEVENT_CLI`](https://github.com/artgins/gobj-js/blob/7.34.2/src/c_ievent_cli.js#L1813)
 
 Inter-event client. It carries a remote Yuneta service over a websocket, so it
 looks like a local gobj. It is the way to speak to a backend yuno.

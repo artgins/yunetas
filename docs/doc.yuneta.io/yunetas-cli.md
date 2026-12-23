@@ -19,7 +19,7 @@ yunetas version                 # print the installed CLI version
 > framework runtime. The runtime is the `.deb`, the `.rpm`, or a source build. The
 > CLI drives that build and talks to the local agent. The two version
 > independently. Source for the CLI lives in
-> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.34.57/utils/python/tui_yunetas)
+> [`utils/python/tui_yunetas`](https://github.com/artgins/yunetas/tree/7.35.0/utils/python/tui_yunetas)
 > (a git submodule). For development you can install it editable instead of
 > from PyPI.
 
@@ -672,7 +672,7 @@ CLI itself, for example in `upgrade-yunos`, also log in once and send only the
 token.
 
 A token lives some minutes (5 by default in Keycloak), and a command can take
-longer, for example `publish-gui` on a slow line. After CLI 1.7.7 the CLI and
+longer, for example `publish-gui` on a slow line. From CLI 1.7.8 the CLI and
 the tools log in again before a call when the token has less than 30 seconds
 left. If that login fails, they say so and go on with the token that they
 have. They do not renew a `$YUNETA_OAUTH_JWT`, because only its owner can.
