@@ -276,8 +276,9 @@ of their keys are plain, as every new record of the store.
 A group with no file of keys is locked: its records are not read, and its
 appends are refused. Delete the keys of a group
 (`delete-store-key name=mydb group=<group> force=1`, then `reload-keys`), and
-its whole history is unreadable, in the store and in each copy of it. No
-other group is touched. Until that `reload-keys` the yuno reads and writes
+its whole history is unreadable, in the store and in each copy of it, when no
+copy of the file of keys is left (the safe copy, a backup of the node, another
+node that has the keys). No other group is touched. Until that `reload-keys` the yuno reads and writes
 the records of the group with the keys it has in memory. A group in use
 holds about 2.4 KB of memory.
 

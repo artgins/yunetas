@@ -95,7 +95,8 @@ Encryption at rest of the stores, in three levels: the key of the system
   the store (a device, a user, a tenant) whose records are encrypted with a
   keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
   group and its whole history is unreadable, in the store and in each copy,
-  with no other group touched. A group with no file of keys is locked: its
+  with no other group touched. The copies of the file of keys (the safe one, a
+  backup, another node) must be deleted too: they still open it. A group with no file of keys is locked: its
   records are not read and its appends are refused. A record of a group is
   never written with the key of the store: a group said with no directory of
   groups refuses the appends of its keys too, and `topic_groups` with no
@@ -131,8 +132,7 @@ Encryption at rest of the stores, in three levels: the key of the system
   keys, and `import-store-key` must answer the same one. New calls:
   `tranger2_wrap_keypair_create()`, `tranger2_wrap_public_key()`,
   `tranger2_keys_file_wrap()` and `tranger2_keys_file_unwrap()`. It needs the
-  OpenSSL backend. `node-wrap-key` is in the role `agent-read`, the other two
-  in `agent-deploy`. See §15.
+  OpenSSL backend. The three commands are in the role `agent-deploy`. See §15.
 - **The column flag `e2e` of a treedb: a value that only its end user
   reads.** The client encrypts the value (`e2e.js` of gobj-js) and the treedb
   keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no
@@ -149,7 +149,8 @@ Encryption at rest of the stores, in three levels: the key of the system
   share a value with a shared key, wrapped for the public key of each one
   with X25519 and ML-KEM-768 (gobj-js). The platform carries those public
   keys, so a share is as sure as the check of their fingerprints by the
-  users. See §16.
+  users. It protects from who reads the store, not from who can change the
+  JavaScript that the user loads: that one can take the passphrase. See §16.
 - **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
   `sync_ms` a master asks the kernel, on a timer, to write to the disk what
   the store wrote. A power cut then loses that time at most. The default is 0:

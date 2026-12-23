@@ -1711,7 +1711,10 @@ keys. Copy the file to a safe place after `create-store-key` and after each
 `rotate-store-key`. Do not keep that copy with the backup of the store: the
 keys are outside `/yuneta/store` for that reason. `delete-store-key` makes
 every record that was encrypted with the file unreadable, in the store and
-in each copy of it.
+in each copy of it, **when no copy of the file of keys is left**. A copy in
+the safe place, in a backup of the node or in another node
+(`import-store-key`) still opens them. To destroy the records for good,
+delete those copies too.
 :::
 
 :::{warning}
@@ -1757,7 +1760,8 @@ ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
 `create-store-key` answers the `groups_keys_dir` to put in the configuration
 of the tranger. `list-store-keys name=<name>` lists the groups of that store;
 with no name it lists the stores. `delete-store-key` of a group makes the
-history of that group unreadable and touches no other group. After it, or
+history of that group unreadable on this node and touches no other group.
+Who has a copy of the file of keys of the group still reads it. After it, or
 after a rotation, send `reload-keys` to the tranger of the yuno: until then
 the yuno reads and writes the records of the group with the keys it has in
 memory. The answers of the commands name the group (*"keys of the group
@@ -1839,8 +1843,9 @@ place, and the keys would be wrapped for it.
 Use it for a replica yuno of the store on another node, and for a safe copy:
 export the keys for the public key of a machine that is kept apart.
 
-On a closed leaf, `list-store-keys` and `node-wrap-key` are in the role
-`agent-read`. The other commands are in `agent-deploy`.
+On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
+commands are in `agent-deploy`, `node-wrap-key` too: its first call makes the
+private key of the node.
 
 (yuneta-agent-gui)=
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)

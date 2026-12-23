@@ -283,6 +283,7 @@ PRIVATE char variable_config[]= "\
                             'create-store-key',                     \n\
                             'rotate-store-key',                     \n\
                             'delete-store-key',                     \n\
+                            'node-wrap-key',                        \n\
                             'export-store-key',                     \n\
                             'import-store-key',                     \n\
                             'set-certbot-account',                  \n\
@@ -395,7 +396,6 @@ PRIVATE char variable_config[]= "\
                             'cert-sync-status',                     \n\
                             'info-certs',                           \n\
                             'list-store-keys',                      \n\
-                            'node-wrap-key',                        \n\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\
                             'list-webserver-backups',               \n\

@@ -206,7 +206,8 @@ wrapping a DEK again, never encrypting the data again.
 - **Crypto-shredding** comes free and is worth the level by itself: deleting
   the group key (or the key of one device or one user) makes its whole history
   unreadable at once, in the store, in every backup and in every archive batch
-  already sent. Today the only erase is `tranger2_delete_key()` on the live
+  already sent. That is true when every copy of the key is deleted, not only
+  the one of the live node (§15). Today the only erase is `tranger2_delete_key()` on the live
   store, which no backup hears.
 - The yuno holds the group keys it has unlocked, in memory. A group that
   nobody unlocked is ciphertext for the yuno too: it can store its records
@@ -837,6 +838,21 @@ What a group gives:
   ycommand -c 'command-yuno id=<id> service=<tranger> command=reload-keys'
   ```
 
+  **This is as true as the copies of the keys are few.** `delete-store-key`
+  deletes the file of this node. These copies still open the history:
+
+  | Copy | How it is deleted |
+  |---|---|
+  | The safe copy that §13 asks for | by its keeper |
+  | A backup of the node or of `/yuneta/agent` that has the file | when that backup expires |
+  | Another node that got the keys (`export-store-key`) | `delete-store-key` there too, and `reload-keys` |
+  | A yuno that has the keys in memory | `reload-keys`, or a restart |
+  | The core dump of a yuno (`/var/crash`) | §14, *The core dumps* |
+
+  Nobody can prove that a copy does not exist. So an application that promises
+  the erase of a user (a right to be forgotten) must keep a list of the places
+  its keys go to, and delete each one.
+
 - **A locked group.** A group with no file of keys is locked: its records are
   not read, and its appends are refused with the ERROR of an append that
   cannot be encrypted. They are never written with the key of the store.
@@ -988,10 +1004,31 @@ from its file the first time a record of it is written or read.
 
 ## 16. L3: the key of the end user
 
-A value that the platform cannot read: not its yunos, not its operators, not
-`root`. The client encrypts it, and the server keeps a text. Three pieces:
-a column flag of the treedb, a module of gobj-js, and one line in the schema
-editor of gobj-ui.
+A value that the platform cannot read **from what it stores**: not its yunos,
+not its operators, not `root` of the node of the store. The client encrypts
+it, and the server keeps a text. Three pieces: a column flag of the treedb, a
+module of gobj-js, and one line in the schema editor of gobj-ui.
+
+**The limit: who serves the SPA can read it.** The code that asks for the
+passphrase and encrypts is JavaScript, and the browser gets it from the web
+server of the platform at each load. Who can change that bundle (an operator
+with `upload-gui`, `root` of the web server, a dependency of the build with
+bad code) can serve one that sends the passphrase, and the user sees nothing
+strange. Encryption in the browser does not remove that trust. What it does is
+to make a copy of the store useless alone: the attacker must change the SPA
+too, and wait for the user to type the passphrase.
+
+| Who | Reads the value? |
+|---|---|
+| A thief of the disk, of a backup or of an archive batch | no |
+| An operator or a yuno that reads the treedb | no |
+| Who has the descriptor and guesses the passphrase | yes: see the passphrase below |
+| Who changes the JavaScript that the user loads | yes, from the next load |
+
+To take that trust out, the code must come from somebody else: an application
+that is installed (a signed package, a browser extension), or a bundle served
+by another party. No function of gobj-js can do it. Say this limit to who asks
+for the level.
 
 ### The column
 
@@ -1158,7 +1195,8 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
   An application that shares must show the fingerprint of a public key
   before it wraps for it, and say that a share is as sure as that check.
   Without it, sharing protects from who reads the store, and not from the
-  platform. The key of a user alone (no sharing) has not this limit.
+  platform. The key of a user alone (no sharing) has not this limit. It has
+  the other one, of who serves the SPA (above).
 - `e2e_open_identity()` checks that the private key it opens is the one of
   the public key given with it. A public key of another user is refused, so
   an application cannot publish a public key that its user cannot open.

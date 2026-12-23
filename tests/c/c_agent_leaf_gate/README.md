@@ -26,13 +26,14 @@ loopback, root) and as each user with a password.
 1. Root runs everything with the gate on, and sets the passwords of the
    users (`set-user-pwd` of the service `authz` through `command-agent`).
 2. `reader` runs the reads (`help`, `list-yunos`, `list-binaries`,
-   `check-yunos`, `snaps`, and `get-global-trace` of `__yuno__`). It gets
-   -403 for `install-binary`, `read-file` (a read of configurations),
-   `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`,
+   `check-yunos`, `snaps`, `list-store-keys`, and `get-global-trace` of
+   `__yuno__`). It gets -403 for `install-binary`, `read-file` (a read of
+   configurations), `node-wrap-key` (its first call makes the private key of
+   the node), `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`,
    `command-agent` and `stats-agent` (they can send on the link of the agent
    to its control center, so on a leaf they are for root only).
 3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
-   -403), shoots a snap and removes it (the child role `agent-deploy-store`
+   -403), runs `node-wrap-key`, shoots a snap and removes it (the child role `agent-deploy-store`
    gives `create` and `delete` in the treedb of the agent), and gets -403 for
    `list-yunos` (no `agent-read`) and `command-yuno`.
    `promoter` runs the three commands of a promotion (`shoot-snap`,
@@ -54,7 +55,7 @@ loopback, root) and as each user with a password.
    `__yuno__`, `x` and no service.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
-*"BAD gbuf_decref()"*, no *"system memory not free"*, 14 ERRORs *"No
+*"BAD gbuf_decref()"*, no *"system memory not free"*, 15 ERRORs *"No
 permission to execute command"* (the refusals of the gate), 15 *"No
 permission to command-yuno of the command"* and one *"... of a command that
 is not a plain name"*.

@@ -168,7 +168,7 @@ async def main():
     #   2. reader (agent-read): the reads, not what changes the node, nor
     #      the inner commands of other roles through command-agent
     ws = sessions["reader"]
-    for line in ("help", "list-yunos", "list-binaries", "check-yunos", "snaps"):
+    for line in ("help", "list-yunos", "list-binaries", "check-yunos", "snaps", "list-store-keys"):
         r = await ask(ws, line)
         check("reader: %s runs: %s" % (line, r.get("comment")), r.get("result") == 0)
     r = await ask(ws, "get-global-trace", "__yuno__")
@@ -176,6 +176,7 @@ async def main():
     for line, dst in (("install-binary id=x content64=aGk=", "agent"),
                       ("read-file filename=/yuneta/agent/yuneta_agent.json", "agent"),
                       ("run-yuno id=nosuch", "agent"),
+                      ("node-wrap-key", "agent"),
                       ("set-global-trace level=machine set=1", "__yuno__"),
                       ("command-agent service=authz command=users", "agent"),
                       ("stats-agent", "agent")):
@@ -188,6 +189,9 @@ async def main():
     r = await ask(ws, "install-binary id=x content64=aGk=")
     check("deployer: install-binary passes the gate (a bad binary): %s" % r.get("comment"),
         runs(r) and r.get("result") == -1)
+    #   it makes the private key of the node at its first call
+    r = await ask(ws, "node-wrap-key")
+    check("deployer: node-wrap-key runs: %s" % r.get("comment"), r.get("result") == 0)
     r = await ask(ws, "list-yunos")
     check("deployer: list-yunos refused (no agent-read): %s" % r.get("comment"), refused(r))
     r = await ask(ws, "command-yuno service=__root__ command=get-global-trace")
