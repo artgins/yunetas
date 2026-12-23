@@ -15,7 +15,7 @@
     "dependencies": {
         "@antv/g6": "^5.1.1",
         "@yuneta/gobj-js": "^7.34.2",
-        "@yuneta/gobj-ui": "^7.34.9",
+        "@yuneta/gobj-ui": "^7.35.1",
         "bulma": "^1.0.4",
         "i18next": "^27.2.16",
         "maplibre-gl": "^6.23.1",
