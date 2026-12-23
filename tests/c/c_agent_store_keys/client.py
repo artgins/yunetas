@@ -248,6 +248,31 @@ async def main():
         r.get("result") == 0 and not os.path.exists(gpath) and os.path.isfile(path))
 
     #
+    #   A group named as a key of a topic: with the group "{key}" the store
+    #   makes <key>.keys by itself, so the agent names every group that the
+    #   store can make (tranger2_group_name_ok()), to rotate it and to
+    #   delete it. The name of a store stays of [A-Za-z0-9._-].
+    #
+    for group in ["AA:BB:CC:01", "user@example.com", "tenant 1"]:
+        kpath = os.path.join(gdir, group + ".keys")
+        r = await ask(ws, "create-store-key", name="mydb", group=group)
+        check("create-store-key group=%r: done" % group,
+            r.get("result") == 0 and os.path.isfile(kpath) and
+            (r.get("data") or {}).get("group") == group)
+        r = await ask(ws, "rotate-store-key", name="mydb", group=group)
+        check("rotate-store-key group=%r: its version 2" % group,
+            r.get("result") == 0 and (r.get("data") or {}).get("current") == 2)
+        r = await ask(ws, "list-store-keys", name="mydb")
+        check("list-store-keys name=mydb names the group %r" % group,
+            [row.get("group") for row in (r.get("data") or [])] == [group])
+        r = await ask(ws, "delete-store-key", name="mydb", group=group, force=True)
+        check("delete-store-key group=%r force=1: its file is gone" % group,
+            r.get("result") == 0 and not os.path.exists(kpath))
+    r = await ask(ws, "create-store-key", name="my:db")
+    check("create-store-key name='my:db': refused, the name of a store is of [A-Za-z0-9._-]",
+        r.get("result") == -1 and not os.path.exists(os.path.join(KEYS_DIR, "my:db.keys")))
+
+    #
     #   The wrap of the keys for a public key
     #
     r = await ask(ws, "import-store-key", name="early", wrapped={"wrap": 1})

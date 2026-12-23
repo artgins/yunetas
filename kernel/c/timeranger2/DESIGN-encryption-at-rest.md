@@ -451,6 +451,21 @@ files stay readable while their version is in the file:
 
 To go back to a plain store, give the keys with `"encrypt": false`. The old
 records are read, the new ones are plain, and the marker (below) is removed.
+In a store with groups (§15) the directory of the groups stays: their old
+records are read with it, and the new records of their keys are plain too.
+
+A version is written as its decimal digits. `"02"`, `"+2"` or `" 2"` would be
+other names of the version 2, so a keyring with one of them is refused, and
+so is a file with a version written twice:
+
+```json
+{
+    "keys": {
+        "1": "<a key>",
+        "01": "<another key>"
+    }
+}
+```
 
 ### Decisions taken
 
@@ -474,6 +489,12 @@ records are read, the new ones are plain, and the marker (below) is removed.
   next key.
 - **The content of an encrypted record has no NUL at its end.** A frame is
   `content_len + 32` bytes; a plain content is `content_len + 1`.
+- **The topic of a frame is the `topic_name` of its `topic_desc.json`**, not
+  the name of its directory nor the name it was opened with. The append, the
+  read and the check of the torn tail take it from there. So a topic whose
+  directory was renamed (`tranger2_backup_topic()` does it, and its
+  `topic_desc.json` keeps the name) is still read, and what is appended to
+  it is read too.
 - **A zeroed payload** is read as the empty record only when its row is a
   deleted instance.
 - **The check of a whole content** (the torn tail of a md2 file) verifies the
@@ -636,8 +657,28 @@ Which group a key is of, in this order:
 | A keyring for each key | `tranger2_set_topic_group(tranger, "tracks", "{key}")` |
 | A function of the application | `tranger2_set_group_resolver(tranger, resolver, user_data)` |
 
-A key that nobody names is of the store. In a yuno, with the configuration
-of its tranger:
+A key that nobody names is of the store. A group is named as the file of its
+keys: no `/`, not starting with `.`, 247 bytes at most
+(`tranger2_group_name_ok()`). With `"{key}"` the names are those of the keys
+of the topic: `AA:BB:CC:01`, `user@example.com`.
+
+**A key with a group needs the directory of the groups.** In a tranger where
+a group was said and no directory was given, the appends of that key are
+refused, with the ERROR of an append that cannot be encrypted. They are never
+written with the key of the store:
+
+```c
+tranger2_set_keys(tranger, jn_keys);
+tranger2_set_topic_group(tranger, "tracks", "{key}");   // and no tranger2_set_groups_dir()
+tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_record);
+// -> -1, "Cannot append record, it must be encrypted and it cannot be: nothing written"
+//    cause: "its key is of a group, and the store has no directory of the keys of the groups..."
+```
+
+In a yuno, `topic_groups` with no `groups_keys_dir` is a critical error of
+`C_TRANGER` (`on_critical_error`), and the store refuses its appends.
+
+In a yuno, with the configuration of its tranger:
 
 ```json
 "kw": {
@@ -661,6 +702,11 @@ ycommand -c 'create-store-key name=mydb group=dev-17'
 ycommand -c 'list-store-keys name=mydb'
 ycommand -c 'rotate-store-key name=mydb group=dev-17'
 ```
+
+The agent names every group that the store can make, also those that the
+master made by itself from a key (`group=AA:BB:CC:01`,
+`group=user@example.com`). The name of the store (`name=`) is of
+`[A-Za-z0-9._-]`.
 
 What a group gives:
 
@@ -755,7 +801,9 @@ the first time a record of it is written or read.
   version. A holder that does not get the new file reads the old records and
   not the new ones.
 - **The groups need the keys of the store.** A store with groups and no keys
-  of its own is refused: a key with no group would be written plain.
+  of its own is refused: a key with no group would be written plain. Keys
+  that say `"encrypt": false` are enough to read: on the way back to a plain
+  store the groups stay, and only read.
 
 ### What it does not do
 

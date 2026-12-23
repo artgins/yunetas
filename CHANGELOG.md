@@ -80,8 +80,11 @@ The corrections of the review of 7.34.57.
   written. Set the new attribute `keys_file` of `C_TRANGER` to the path of a
   json file, mode `0600`: `{"keys": {"1": "<64 hex digits>"}}`. From C, call
   `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
-  files stay in clear. A store holds plain and encrypted records together, so
-  an old store needs no migration. A store that encrypted and is opened with
+  files stay in clear. A record is bound to its topic (the name in its
+  `topic_desc.json`, so a topic whose directory was renamed is still read),
+  its key, its file and its offset. A version of a key is written as its
+  decimal digits (`"1"`, not `"01"`). A store holds plain and encrypted
+  records together, so an old store needs no migration. A store that encrypted and is opened with
   no keys refuses every append: it never writes plain records because a key
   file was lost. `tr2list`, `tr2search`, `tr2keys`, `treedb_list`,
   `msg2db_list` and `list_queue_msgs2` read such a store with `--key-file`.
@@ -108,13 +111,19 @@ The corrections of the review of 7.34.57.
   keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
   group and its whole history is unreadable, in the store and in each copy,
   with no other group touched. A group with no file of keys is locked: its
-  records are not read and its appends are refused. New attributes of
+  records are not read and its appends are refused. A record of a group is
+  never written with the key of the store: a group said with no directory of
+  groups refuses the appends of its keys too, and `topic_groups` with no
+  `groups_keys_dir` is a critical error of `C_TRANGER`. New attributes of
   `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
   (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
   `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
-  `tranger2_set_key_group()`, `tranger2_set_group_resolver()` and
-  `tranger2_forget_group()`. The commands of the keys of the agent take
-  `group=<group>`. Not for a topic of a treedb.
+  `tranger2_set_key_group()`, `tranger2_set_group_resolver()`,
+  `tranger2_forget_group()` and `tranger2_group_name_ok()`. The commands of
+  the keys of the agent take `group=<group>`, with any name that the store
+  can give a group (with `"{key}"` it is a key: `AA:BB:CC:01`,
+  `user@example.com`). With keys that say `"encrypt": false` the groups only
+  read. Not for a topic of a treedb.
 - **Keys go to another node wrapped for its public key, post-quantum.** New
   commands of the agent: `node-wrap-key` answers the public key of the node
   (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768), `export-store-key

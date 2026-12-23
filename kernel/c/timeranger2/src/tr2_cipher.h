@@ -71,6 +71,11 @@ extern "C"{
 #define TR2_CIPHER_NO_KEY       (-2)    /* no keyring, or not the key version of the frame */
 #define TR2_CIPHER_BAD_TAG      (-3)    /* the tag does not verify: other key, other place, or changed bytes */
 #define TR2_CIPHER_FAILED       (-4)    /* the library failed (logged) */
+/*
+ *  Only from the seal of timeranger2.c: the key of the record has a group,
+ *  and the tranger has no directory of the keys of the groups
+ */
+#define TR2_CIPHER_NO_GROUPS_DIR (-5)
 
 /***************************************************************
  *              Structures
@@ -202,6 +207,8 @@ static inline const char *tr2_cipher_strerror(int error)
             return "its tag does not verify: another key, a record moved, or changed bytes";
         case TR2_CIPHER_FAILED:
             return "the crypto library failed";
+        case TR2_CIPHER_NO_GROUPS_DIR:
+            return "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store";
         default:
             return "";
     }

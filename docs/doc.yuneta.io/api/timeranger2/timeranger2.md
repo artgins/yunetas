@@ -4067,7 +4067,7 @@ int tranger2_set_keys(
 
 | Key | Meaning |
 |---|---|
-| `keys` | The keys of the store by version (1 to 65535), 32 bytes each. Never logged, never returned. |
+| `keys` | The keys of the store by version (1 to 65535), 32 bytes each. Never logged, never returned. A version is written as its decimal digits: `"01"`, `"+1"` or `" 1"` are refused (they would be other names of the version 1). |
 | `current` | The version that new records are written with. Default: the highest. |
 | `suite` | `"aes-256-gcm"` (default) or `"chacha20-poly1305"`, for the new records. |
 | `encrypt` | Default `true`: every new record of every topic is encrypted. `false`: the keys only read, and the new records are plain (the way back). |
@@ -4087,6 +4087,11 @@ process. On `-1` the tranger keeps the keys it had.
 - A master that encrypts leaves the marker `__timeranger2__.encrypted` in the
   store. A master that opens the store with no keys refuses every append.
   Only keys with `"encrypt": false` remove the marker.
+- A frame is bound to its topic, key, file and offset. The topic is the
+  `topic_name` of its `topic_desc.json`, not the name of its directory: a
+  topic whose directory was renamed
+  ([`tranger2_backup_topic()`](#tranger2_backup_topic) does it) is still
+  read, and what is appended to it is read too.
 - Every reader of the files needs the keys: the master, each replica, the
   utilities (`--key-file`).
 - A binary that calls it links the TLS libraries (`${OPENSSL_LIBS}
@@ -4119,7 +4124,8 @@ int tranger2_set_keys_from_file(
 **Returns**
 
 `0`, or `-1` (logged): the file is not there, its mode is refused, it is not
-json, or the keyring is bad.
+json, it has a name twice (the parser would keep the last one), or the
+keyring is bad.
 
 **Notes**
 
@@ -4279,18 +4285,20 @@ int tranger2_set_groups_dir(
 | Key | Type | Description |
 |---|---|---|
 | `tranger` | `json_t *` | The tranger. |
-| `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the groups are taken away. |
+| `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the directory is taken away, and the appends of a key with a group are refused until a directory is given again. |
 | `autocreate` | `BOOL` | A master makes the file of keys of a group at its first record. |
 
 **Returns**
 
-`0`, or `-1` (logged): not a directory, a directory that others can read, or a store that has no keys or does not encrypt.
+`0`, or `-1` (logged): not a directory, a directory that others can read, or a store that has no keys.
 
 **Notes**
 
 - Example: `tranger2_set_groups_dir(tranger, "/yuneta/agent/keys/mydb.groups", TRUE);`
-- Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on a store that encrypts.
+- Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on the keys of the store.
+- With keys that say `"encrypt": false` (the way back to a plain store) the groups only read: their old records are read, and the new records of their keys are plain, as every new record of the store.
 - A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store.
+- A key with a group needs this directory. In a tranger where a group was said ([`tranger2_set_topic_group()`](#tranger2_set_topic_group), [`tranger2_set_key_group()`](#tranger2_set_key_group), a resolver) and no directory was given, the appends of that key are refused: `-1`, the ERROR *"Cannot append record, it must be encrypted and it cannot be: nothing written"*, with the cause *"its key is of a group, and the store has no directory of the keys of the groups..."*.
 - A record of a group carries the id of its group, so a read finds its file of keys whatever is said now.
 - Not for a topic of a treedb.
 
@@ -4315,7 +4323,7 @@ int tranger2_set_topic_group(
 |---|---|---|
 | `tranger` | `json_t *` | The tranger. |
 | `topic_name` | `const char *` | The topic. It need not be open. |
-| `group` | `const char *` | The group, a file name (no `/`, no leading `.`). `"{key}"` is the group named as the key itself: a keyring for each key. `""` or `NULL` takes it back. |
+| `group` | `const char *` | The group, a file name (no `/`, no leading `.`: [`tranger2_group_name_ok()`](#tranger2_group_name_ok)). `"{key}"` is the group named as the key itself: a keyring for each key. `""` or `NULL` takes it back. |
 
 **Returns**
 
@@ -4323,7 +4331,7 @@ int tranger2_set_topic_group(
 
 **Notes**
 
-Example: `tranger2_set_topic_group(tranger, "tracks", "{key}");`. It is of the handle, not of the store: say it at each start, before the first append.
+Example: `tranger2_set_topic_group(tranger, "tracks", "{key}");`. It is of the handle, not of the store: say it at each start, before the first append. It needs the directory of the groups ([`tranger2_set_groups_dir()`](#tranger2_set_groups_dir)): without it the appends of the topic are refused, never written with the key of the store.
 
 ---
 
@@ -4417,6 +4425,35 @@ Always `0`.
 **Notes**
 
 Example: `tranger2_forget_group(tranger, "dev-17");`. The `reload-keys` command of `C_TRANGER` forgets them all.
+
+---
+
+(tranger2_group_name_ok)=
+## [`tranger2_group_name_ok()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1603)
+
+Can a text be the name of a group? A group is named as the file of its keys, `<group>.keys`.
+
+```C
+BOOL tranger2_group_name_ok(
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `group` | `const char *` | The name. |
+
+**Returns**
+
+`TRUE` when the name is not empty, has no `/`, does not start with `.`, and has `NAME_MAX - 8` bytes at most (247). `FALSE` for any other, and for `NULL`.
+
+**Notes**
+
+- Example: `tranger2_group_name_ok("AA:BB:CC:01")` is `TRUE`; `tranger2_group_name_ok("../x")` and `tranger2_group_name_ok(".hidden")` are `FALSE`.
+- With the group `"{key}"` of a topic every key is a group, so the names of the groups are those of the keys: a MAC, an email, a name with a blank.
+- The keeper of the files of keys asks this function, so it names every group that the store can make: `create-store-key`, `rotate-store-key` and `delete-store-key` of the agent take any such `group=`.
 
 ---
 

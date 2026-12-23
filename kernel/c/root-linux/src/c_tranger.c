@@ -722,9 +722,9 @@ SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
-SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
+SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
-SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store"),
+SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
@@ -889,18 +889,42 @@ PRIVATE void mt_create(hgobj gobj)
 
     /*
      *  The groups, on top of the keys. Groups that were asked for and
-     *  cannot be set never leave their records to the key of the store.
+     *  cannot be set never leave their records to the key of the store:
+     *  nor do groups asked for with no directory for their keys, or with
+     *  a group that is not a name.
      */
     const char *groups_keys_dir = gobj_read_str_attr(gobj, "groups_keys_dir");
-    if(priv->tranger && !empty_string(groups_keys_dir)) {
-        int ret = tranger2_set_groups_dir(
-            priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")
-        );
+    json_t *jn_topic_groups = gobj_read_json_attr(gobj, "topic_groups");
+    if(priv->tranger && (!empty_string(groups_keys_dir) || json_object_size(jn_topic_groups) > 0)) {
+        int ret = 0;
+        if(empty_string(groups_keys_dir)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+            ret = -1;
+        } else if(tranger2_set_groups_dir(
+                priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")) < 0) {
+            ret = -1;   // Error already logged
+        }
         const char *topic_name;
         json_t *jn_group;
-        json_object_foreach(gobj_read_json_attr(gobj, "topic_groups"), topic_name, jn_group) {
-            if(tranger2_set_topic_group(
-                    priv->tranger, topic_name, json_string_value(jn_group)) < 0) {
+        json_object_foreach(jn_topic_groups, topic_name, jn_group) {
+            const char *group = json_string_value(jn_group);
+            if(empty_string(group)) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "topic_groups: the group of a topic is a name, a string that is not empty",
+                    "topic",        "%s", topic_name,
+                    NULL
+                );
+                ret = -1;
+            } else if(tranger2_set_topic_group(priv->tranger, topic_name, group) < 0) {
                 ret = -1;   // Error already logged
             }
         }

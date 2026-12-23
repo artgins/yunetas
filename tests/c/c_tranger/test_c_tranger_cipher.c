@@ -19,6 +19,10 @@
  *        of keys of a group is made at its first record
  *        (`groups_autocreate`), `cipher-info` names the group, and after
  *        the file is deleted and `reload-keys` its records are not read.
+ *      - a C_TRANGER with `topic_groups` and no `groups_keys_dir`, and one
+ *        whose group of a topic is not a name: a CRITICAL at its
+ *        `on_critical_error`, and its add-record is refused. A record of
+ *        a group is never written with the key of the store.
  *
  *  The first C_TRANGER is the yuno; the others are services of it, on
  *  other stores.
@@ -351,6 +355,87 @@ PRIVATE int do_test(void)
     check_bool("the records of the group are not read any more",
         kw_get_int(0, r, "result", 0, 0) < 0 || json_array_size(kw_get_list(0, r, "data", 0, 0)) == 0, TRUE);
     JSON_DECREF(r)
+    global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      Groups asked for with no directory for their keys
+     *-------------------------------------------------*/
+    set_expected_results("cipher: topic_groups with no groups_keys_dir",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
+            "msg", "The groups of the store cannot be set: its appends are refused",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+        ), NULL, NULL, 1
+    );
+    char path_database4[PATH_MAX];
+    build_path(path_database4, sizeof(path_database4), path_root, DATABASE "4", NULL);
+    rmrdir(path_database4);
+    hgobj tranger4 = gobj_create_service(
+        "tranger4",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i, s:s, s:{s:s}}",
+            "path", path_root,
+            "database", DATABASE "4",
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK,
+            "keys_file", path_keys,
+            "topic_groups",
+                TOPIC_NAME, "{key}"
+        ),
+        yuno
+    );
+    if(!tranger4) {
+        printf("%s: FAIL (the fourth C_TRANGER)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(tranger4, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_bool("add-record of a group with no directory of groups: refused",
+        add_record(tranger4, 1) < 0, TRUE);
+    build_path(path_content, sizeof(path_content),
+        path_database4, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
+    check_bool("nothing was written, with the key of the store neither",
+        access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
+    global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      A group of a topic that is not a name
+     *-------------------------------------------------*/
+    set_expected_results("cipher: topic_groups with a group that is not a name",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", "topic_groups: the group of a topic is a name, a string that is not empty",
+            "msg", "The groups of the store cannot be set: its appends are refused",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+        ), NULL, NULL, 1
+    );
+    char path_database5[PATH_MAX];
+    build_path(path_database5, sizeof(path_database5), path_root, DATABASE "5", NULL);
+    rmrdir(path_database5);
+    hgobj tranger5 = gobj_create_service(
+        "tranger5",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i, s:s, s:s, s:{s:i}}",
+            "path", path_root,
+            "database", DATABASE "5",
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK,
+            "keys_file", path_keys,
+            "groups_keys_dir", path_groups,
+            "topic_groups",
+                TOPIC_NAME, 5
+        ),
+        yuno
+    );
+    if(!tranger5) {
+        printf("%s: FAIL (the fifth C_TRANGER)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(tranger5, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_bool("add-record with a group that is not a name: refused", add_record(tranger5, 1) < 0, TRUE);
+    build_path(path_content, sizeof(path_content),
+        path_database5, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
+    check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
     global_result += test_json(NULL);
     rmrdir(path_groups);
 

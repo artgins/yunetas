@@ -1598,15 +1598,52 @@ PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic)
 
 /***************************************************************************
  *  A name of a group is the name of its file of keys: not empty, no '/',
- *  no leading '.', and room for ".keys"
+ *  no leading '.', and room for ".keys". See the header.
  ***************************************************************************/
-PRIVATE BOOL group_name_ok(const char *group)
+PUBLIC BOOL tranger2_group_name_ok(const char *group)
 {
     if(empty_string(group) || group[0] == '.' || strchr(group, '/') ||
             strlen(group) > NAME_MAX - 8) {
         return FALSE;
     }
     return TRUE;
+}
+
+/***************************************************************************
+ *  The name of a topic in its encrypted records (the info of their data
+ *  key and their associated data): the "topic_name" of its topic_desc.json.
+ *  It is not the name of its directory, nor the name it was opened with:
+ *  a directory that was renamed (tranger2_backup_topic() does it) keeps
+ *  its topic_desc.json, and its records are still read. The append, the
+ *  read and the check of a torn tail take the name from here, so that
+ *  they agree in every topic.
+ ***************************************************************************/
+PRIVATE const char *cipher_topic_name(json_t *topic)
+{
+    const char *name = json_string_value(json_object_get(topic, "topic_name"));
+    return name? name: "";
+}
+
+/***************************************************************************
+ *  cipher_topic_name() of the open topic of a directory, for the checks
+ *  that have a path and no topic. `tranger`: the one of the store, or NULL.
+ *  `topic_name` is the answer when the tranger has no such topic open.
+ ***************************************************************************/
+PRIVATE const char *cipher_topic_name_of_directory(
+    json_t *tranger,
+    const char *topic_directory,
+    const char *topic_name
+)
+{
+    const char *name;
+    json_t *topic;
+    json_object_foreach(json_object_get(tranger, "topics"), name, topic) {
+        const char *directory = json_string_value(json_object_get(topic, "directory"));
+        if(directory && strcmp(directory, topic_directory) == 0) {
+            return cipher_topic_name(topic);
+        }
+    }
+    return topic_name;
 }
 
 /***************************************************************************
@@ -1685,7 +1722,7 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
         return keyring;
     }
     const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
-    if(empty_string(directory) || !cipher_ops || !jn_keyrings || !group_name_ok(group)) {
+    if(empty_string(directory) || !cipher_ops || !jn_keyrings || !tranger2_group_name_ok(group)) {
         return NULL;
     }
 
@@ -1824,9 +1861,13 @@ PRIVATE void forget_group_keyrings(json_t *tranger)
 /***************************************************************************
  *  Encrypt a content with the keys of a tranger: with the keyring of the
  *  group of its key when it has one, else with the keyring of the store.
- *  A group that is locked refuses: its records are never written with
- *  the key of the store. Return the length of the frame, or a
- *  TR2_CIPHER_* below 0.
+ *  A key with a group is never written with the key of the store: a group
+ *  that is locked refuses, and so does a group that was said in a tranger
+ *  with no directory of groups ("cipher_by_group" is there when a
+ *  directory was given or a group was said: a store with no groups asks
+ *  nothing more). `topic_name` is the name the groups were said for; the
+ *  frame is bound to cipher_topic_name(). Return the length of the frame,
+ *  or a TR2_CIPHER_* below 0.
  ***************************************************************************/
 PRIVATE int cipher_seal(
     hgobj gobj,
@@ -1845,21 +1886,25 @@ PRIVATE int cipher_seal(
     if(!keyring || !cipher_ops) {
         return TR2_CIPHER_NO_KEY;
     }
-    if(json_object_get(tranger, "cipher_groups_dir")) {
+    const char *record_topic_name = cipher_topic_name(topic);
+    if(json_object_get(tranger, "cipher_by_group")) {
         char bf[NAME_MAX + 1];
         const char *group = resolve_group(tranger, topic, topic_name, key, bf, sizeof(bf));
         if(group) {
+            if(!json_object_get(tranger, "cipher_groups_dir")) {
+                return TR2_CIPHER_NO_GROUPS_DIR;
+            }
             tr2_keyring_t *group_kr = group_keyring(gobj, tranger, group, TRUE);
             if(!group_kr) {
                 return TR2_CIPHER_NO_KEY;
             }
             return cipher_ops->seal(
-                gobj, group_kr, topic_name, key, file_id, offset, plain, plain_len, frame
+                gobj, group_kr, record_topic_name, key, file_id, offset, plain, plain_len, frame
             );
         }
     }
     return cipher_ops->seal(
-        gobj, keyring, topic_name, key, file_id, offset, plain, plain_len, frame
+        gobj, keyring, record_topic_name, key, file_id, offset, plain, plain_len, frame
     );
 }
 
@@ -1952,14 +1997,16 @@ int tranger2_install_groups_dir(
         return -1;
     }
     /*
-     *  The groups sit on a store that encrypts: without it the records of
-     *  a group would be written plain
+     *  The groups sit on the keys of the store: without them a key with
+     *  no group would be written plain. Keys that do not encrypt (the way
+     *  back to a plain store) take the directory too: the records of the
+     *  groups are still read with it.
      */
-    if(!tranger_keyring(tranger) || !json_is_true(json_object_get(tranger, "cipher_records"))) {
+    if(!tranger_keyring(tranger)) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "The groups need a store that encrypts: give it its keys first (tranger2_set_keys)",
+            "msg",          "%s", "The groups need the keys of the store: give them first (tranger2_set_keys)",
             "path",         "%s", directory,
             NULL
         );
@@ -1969,6 +2016,7 @@ int tranger2_install_groups_dir(
         cipher_ops = ops;
     }
     json_object_set_new(tranger, "cipher_groups_dir", json_string(directory));
+    json_object_set_new(tranger, "cipher_by_group", json_true());
     json_object_set_new(tranger, "cipher_groups_autocreate", autocreate? json_true(): json_false());
     if(!json_object_get(tranger, "__group_keyrings__")) {
         json_object_set_new(tranger, "__group_keyrings__", json_object());
@@ -1984,7 +2032,7 @@ PUBLIC int tranger2_set_topic_group(json_t *tranger, const char *topic_name, con
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
     if(empty_string(topic_name) ||
-            (!empty_string(group) && strcmp(group, "{key}") != 0 && !group_name_ok(group))) {
+            (!empty_string(group) && strcmp(group, "{key}") != 0 && !tranger2_group_name_ok(group))) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -2007,6 +2055,7 @@ PUBLIC int tranger2_set_topic_group(json_t *tranger, const char *topic_name, con
         json_object_set_new(tranger, "cipher_topic_groups", jn_map);
     }
     json_object_set_new(jn_map, topic_name, json_string(group));
+    json_object_set_new(tranger, "cipher_by_group", json_true());
     return 0;
 }
 
@@ -2018,7 +2067,7 @@ PUBLIC int tranger2_set_key_group(
 )
 {
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
-    if(empty_string(topic_name) || empty_string(key) || (group && group[0] && !group_name_ok(group))) {
+    if(empty_string(topic_name) || empty_string(key) || (group && group[0] && !tranger2_group_name_ok(group))) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -2049,6 +2098,7 @@ PUBLIC int tranger2_set_key_group(
         json_object_set_new(jn_topics, topic_name, jn_map);
     }
     json_object_set_new(jn_map, key, json_string(group));
+    json_object_set_new(tranger, "cipher_by_group", json_true());
     return 0;
 }
 
@@ -2065,6 +2115,7 @@ PUBLIC int tranger2_set_group_resolver(
     }
     json_object_set_new(tranger, "__group_resolver__", json_integer((json_int_t)(size_t)resolver));
     json_object_set_new(tranger, "__group_resolver_data__", json_integer((json_int_t)(size_t)user_data));
+    json_object_set_new(tranger, "cipher_by_group", json_true());
     return 0;
 }
 
@@ -2150,21 +2201,34 @@ int tranger2_install_keyring(
         }
     }
     json_object_set_new(tranger, "cipher_records", encrypt? json_true(): json_false());
-    if(!encrypt && json_object_get(tranger, "cipher_groups_dir")) {
+    if(!keyring && json_object_get(tranger, "cipher_groups_dir")) {
         /*
-         *  A store that does not encrypt has no groups: their records
-         *  would be written plain
+         *  A store with no keys has no groups: a key with no group would
+         *  be written plain
          */
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The store does not encrypt any more: its groups are taken away",
+            "msg",          "%s", "The keys of the store were taken away: its groups are taken away too",
             "directory",    "%s", directory? directory: "",
             NULL
         );
         forget_group_keyrings(tranger);
         json_object_del(tranger, "cipher_groups_dir");
         json_object_del(tranger, "cipher_groups_autocreate");
+    } else if(!encrypt && json_object_get(tranger, "cipher_groups_dir")) {
+        /*
+         *  The way back to a plain store: the directory of the groups
+         *  stays, because their records are read with it. The new records
+         *  are plain, those of the keys of a group too.
+         */
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The store does not encrypt any more: the keys of its groups only read",
+            "directory",    "%s", directory? directory: "",
+            NULL
+        );
     }
 
     /*
@@ -17643,6 +17707,13 @@ PRIVATE int check_torn_md2_tail(
     }
     const char *topic_name = strrchr(topic_directory, '/');
     topic_name = topic_name? topic_name + 1: topic_directory;
+    /*
+     *  The frames of the topic are bound to the name its read gives them,
+     *  which is not the name of a directory that was renamed
+     */
+    topic_name = cipher_topic_name_of_directory(
+        tranger_of_path(content_path), topic_directory, topic_name
+    );
 
     int content_fd = open(content_path, O_RDONLY|O_CLOEXEC, 0);
     struct stat content_st;
@@ -22489,7 +22560,7 @@ PRIVATE json_t *read_record_content(
             opened = cipher_open(
                 gobj,
                 tranger,
-                tranger2_topic_name(topic),
+                cipher_topic_name(topic),
                 key,
                 file_id,
                 md_record_ex->__offset__,

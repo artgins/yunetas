@@ -22,13 +22,22 @@
  *      6. the rotation of the key of a group: after
  *         tranger2_forget_group() the new records use the new version,
  *         and the records of both are read.
- *      7. a directory of groups that others can read, and a store that
- *         does not encrypt, are refused.
+ *      7. a directory of groups that others can read, and a store with
+ *         no keys, are refused.
  *      8. the wrap of a file of keys for a public key (X25519MLKEM768):
  *         no key is in clear in the wrap, another holder and changed
  *         bytes do not open it, its holder gets the same keys in a new
  *         file 0600, a file of keys is never replaced, and a store
  *         written with the keys is read with their opened copy.
+ *      9. a group said in a tranger with no directory of groups: the
+ *         appends of its keys are refused and nothing is written, never
+ *         a frame of the store. With the directory they are written, and
+ *         refused again when the directory is taken away.
+ *     10. the way back to a plain store ("encrypt" false) with groups:
+ *         the directory of the groups stays, the old records of a group
+ *         are read, and the new ones are plain. At a restart too.
+ *     11. the names of the groups: tranger2_group_name_ok(), and a key
+ *         that is a MAC or an email as the group of itself ("{key}").
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -57,6 +66,8 @@
 #define MSG_NOT_READ "Cannot read the record, it is encrypted and it cannot be decrypted"
 #define MSG_LIST_REFUSED "Cannot load the history of the list's key"
 #define MSG_NOT_APPENDED "Cannot append record, it must be encrypted and it cannot be: nothing written"
+#define CAUSE_NO_GROUPS_DIR "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store"
+#define MSG_GROUPS_ONLY_READ "The store does not encrypt any more: the keys of its groups only read"
 
 /***************************************************************
  *              Data
@@ -164,6 +175,35 @@ PRIVATE long content_size(const char *key)
     return access(path, F_OK) == 0? (long)filesize(path): 0;
 }
 
+/*  How many times the mark of a plain record is in the content file of a key  */
+PRIVATE int count_mark(const char *key)
+{
+    char path[PATH_MAX];
+    content_path(path, sizeof(path), key);
+    long size = content_size(key);
+    if(size <= 0) {
+        return 0;
+    }
+    char *p = gbmem_malloc((size_t)size);
+    if(!p) {
+        return -1;
+    }
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t ln = (fd >= 0)? read(fd, p, (size_t)size): -1;
+    if(fd >= 0) {
+        close(fd);
+    }
+    int count = 0;
+    size_t mark_len = strlen(MARK);
+    for(ssize_t i = 0; i + (ssize_t)mark_len <= ln; i++) {
+        if(memcmp(p + i, MARK, mark_len) == 0) {
+            count++;
+        }
+    }
+    gbmem_free(p);
+    return count;
+}
+
 PRIVATE int expect(const char *what, const char *found, const char *expected)
 {
     if(strcmp(found, expected) != 0) {
@@ -213,12 +253,12 @@ PRIVATE int check_key(json_t *tranger, const char *key, const char *what, const 
     return result;
 }
 
-PRIVATE json_t *new_store(BOOL autocreate)
+PRIVATE json_t *new_store_with(BOOL groups, BOOL autocreate)
 {
     rmrdir(path_database);
     rmrdir(path_groups);
     mkrdir(path_groups, 0700);
-    json_t *tranger = startup(TRUE, TRUE, autocreate);
+    json_t *tranger = startup(TRUE, groups, autocreate);
     if(!tranger || !tranger2_create_topic(
             tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key,
             json_pack("{s:s, s:I, s:I, s:s}",
@@ -231,6 +271,11 @@ PRIVATE json_t *new_store(BOOL autocreate)
         return NULL;
     }
     return tranger;
+}
+
+PRIVATE json_t *new_store(BOOL autocreate)
+{
+    return new_store_with(TRUE, autocreate);
 }
 
 PRIVATE json_t *reopen(BOOL groups)
@@ -494,7 +539,7 @@ PRIVATE int test_refused(void)
 
     set_expected_results("7. refused directories of groups",
         json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
-            "msg", "The groups need a store that encrypts: give it its keys first (tranger2_set_keys)",
+            "msg", "The groups need the keys of the store: give them first (tranger2_set_keys)",
             "msg", "The directory of the keys of the groups must be of its owner alone (0700): refused",
             "msg", "The directory of the keys of the groups is not a directory",
             "msg", "Cannot set the group of a topic: no topic, or a name that is not one of a file"
@@ -682,6 +727,203 @@ PRIVATE int test_wrap(void)
 }
 
 /***************************************************************************
+ *  9. A group said, and no directory of groups
+ ***************************************************************************/
+PRIVATE int test_group_without_directory(void)
+{
+    int result = 0;
+
+    set_expected_results("9. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store_with(FALSE, FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("9. a group and no directory of groups: refused, never a frame of the store",
+        json_pack("[{s:s, s:s}, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}]",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_GROUPS_DIR,
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_GROUPS_DIR,
+            "msg", "Keys of a group created at its first record", "group", "A",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_GROUPS_DIR
+        ), NULL, NULL, 1
+    );
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += tranger2_set_key_group(tranger, TOPIC_NAME, "K", "tenant1");
+    result += tranger2_set_key_group(tranger, TOPIC_NAME, "S", "");
+    if(append(tranger, "A", 1) == 0) {
+        printf("%sERROR%s --> 9: the append of a group of the topic was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(append(tranger, "K", 1) == 0) {
+        printf("%sERROR%s --> 9: the append of a group of the key was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += expect_int("9. nothing written for A", content_size("A"), 0);
+    result += expect_int("9. nothing written for K", content_size("K"), 0);
+
+    /*
+     *  A key said to be of the store has no group: it needs no directory
+     */
+    result += (append(tranger, "S", 1) < 0)? -1: 0;
+    result += expect_int("9. S: a frame of the store", first_byte("S"), 1);
+
+    /*
+     *  With the directory the group is written; without it again, refused
+     */
+    result += tranger2_set_groups_dir(tranger, path_groups, TRUE);
+    result += (append(tranger, "A", 1) < 0)? -1: 0;
+    result += expect_int("9. A: a group frame", first_byte("A"), 2);
+    long size = content_size("A");
+    result += tranger2_set_groups_dir(tranger, "", FALSE);
+    if(append(tranger, "A", 2) == 0) {
+        printf("%sERROR%s --> 9: the append was taken after the directory was taken away\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += expect_int("9. nothing more written for A", content_size("A"), size);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  10. The way back to a plain store, with groups
+ ***************************************************************************/
+PRIVATE int test_way_back_with_groups(void)
+{
+    int result = 0;
+
+    set_expected_results("10. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(TRUE);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("10. keys that do not encrypt: the groups stay, and only read",
+        json_pack("[{s:s, s:s}, {s:s}]",
+            "msg", "Keys of a group created at its first record", "group", "dev1",
+            "msg", MSG_GROUPS_ONLY_READ
+        ), NULL, NULL, 1
+    );
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "dev1", 1) < 0)? -1: 0;
+    result += expect_int("10. a group frame", first_byte("dev1"), 2);
+    result += expect_int("10. no plain record yet", count_mark("dev1"), 0);
+
+    result += tranger2_set_keys(tranger, json_pack("{s:b, s:{s:s}}",
+        "encrypt", 0, "keys", "1", KEY_STORE));
+    json_t *jn_info = tranger2_keys_info(tranger);
+    if(json_is_true(json_object_get(jn_info, "encrypt")) || !json_object_get(jn_info, "groups_dir")) {
+        printf("%sERROR%s --> 10: the store encrypts, or it lost its directory of groups\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    result += check_key(tranger, "dev1", "10. the record of the group is read", "dev1@1");
+    result += (append(tranger, "dev1", 2) < 0)? -1: 0;
+    result += expect_int("10. the new record is plain", count_mark("dev1"), 1);
+    result += check_key(tranger, "dev1", "10. the record of the group and the plain one", "dev1@1 dev1@2");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("10. at a restart with keys that do not encrypt", NULL, NULL, NULL, 1);
+    tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
+        "path", path_root, "database", DATABASE, "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK, "filename_mask", "%Y-%m-%d"), 0);
+    result += tranger2_set_keys(tranger, json_pack("{s:b, s:{s:s}}",
+        "encrypt", 0, "keys", "1", KEY_STORE));
+    result += tranger2_set_groups_dir(tranger, path_groups, FALSE);
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += check_key(tranger, "dev1", "10. both records after the restart", "dev1@1 dev1@2");
+    result += (append(tranger, "dev1", 3) < 0)? -1: 0;
+    result += expect_int("10. two plain records", count_mark("dev1"), 2);
+    result += check_key(tranger, "dev1", "10. the three records", "dev1@1 dev1@2 dev1@3");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  11. The names of the groups
+ ***************************************************************************/
+PRIVATE int test_group_names(void)
+{
+    int result = 0;
+    char long_name[NAME_MAX + 1];
+
+    static const struct {
+        const char *name;
+        BOOL good;
+    } names[] = {
+        {"dev-17",              TRUE},
+        {"tenant 1",            TRUE},
+        {"AA:BB:CC:01",         TRUE},
+        {"user@example.com",    TRUE},
+        {"a.b",                 TRUE},
+        {"",                    FALSE},
+        {".hidden",             FALSE},
+        {"..",                  FALSE},
+        {"a/b",                 FALSE},
+        {"/abs",                FALSE},
+        {0, 0}
+    };
+    for(int i = 0; names[i].name; i++) {
+        if(tranger2_group_name_ok(names[i].name) != names[i].good) {
+            printf("%sERROR%s --> 11: tranger2_group_name_ok(\"%s\") is not %s\n",
+                On_Red BWhite, Color_Off, names[i].name, names[i].good? "TRUE": "FALSE");
+            result += -1;
+        }
+    }
+    if(tranger2_group_name_ok(NULL)) {
+        printf("%sERROR%s --> 11: tranger2_group_name_ok(NULL)\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    /*
+     *  Room for ".keys" in the name of its file
+     */
+    memset(long_name, 'g', sizeof(long_name));
+    long_name[NAME_MAX - 8] = 0;
+    result += expect_int("11. the longest name", tranger2_group_name_ok(long_name), TRUE);
+    long_name[NAME_MAX - 8] = 'g';
+    long_name[NAME_MAX - 7] = 0;
+    result += expect_int("11. a name too long", tranger2_group_name_ok(long_name), FALSE);
+
+    set_expected_results("11. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(TRUE);
+    if(!tranger) {
+        return -1;
+    }
+    discard_expected_results();
+
+    set_expected_results("11. keys that are a MAC and an email, each one its group",
+        json_pack("[{s:s, s:s}, {s:s, s:s}]",
+            "msg", "Keys of a group created at its first record", "group", "AA:BB:CC:01",
+            "msg", "Keys of a group created at its first record", "group", "user@example.com"
+        ), NULL, NULL, 1
+    );
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "AA:BB:CC:01", 1) < 0)? -1: 0;
+    result += (append(tranger, "user@example.com", 1) < 0)? -1: 0;
+    char path[PATH_MAX];
+    result += expect_int("11. the file of keys of the MAC",
+        access(group_path(path, sizeof(path), "AA:BB:CC:01"), F_OK), 0);
+    result += expect_int("11. the file of keys of the email",
+        access(group_path(path, sizeof(path), "user@example.com"), F_OK), 0);
+    result += expect_int("11. a group frame", first_byte("AA:BB:CC:01"), 2);
+    result += check_key(tranger, "AA:BB:CC:01", "11. the MAC", "AA:BB:CC:01@1");
+    result += check_key(tranger, "user@example.com", "11. the email", "user@example.com@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -698,6 +940,9 @@ PRIVATE int do_test(void)
     result += test_group_rotation();
     result += test_refused();
     result += test_wrap();
+    result += test_group_without_directory();
+    result += test_way_back_with_groups();
+    result += test_group_names();
 
     rmrdir(path_groups);
     return result;
