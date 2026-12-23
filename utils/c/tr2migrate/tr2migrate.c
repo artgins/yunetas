@@ -58,6 +58,7 @@ struct arguments {
     int verbose;
     char *source;
     char *destine;
+    char *key_file;             /* the keys of an encrypted destination */
 };
 
 const char *argp_program_version = APP " " VERSION;
@@ -76,6 +77,7 @@ static char args_doc[] = "PATH_TRANGER PATH_TRANGER2";
 static struct argp_option options[] = {
 /*-name-----------------key-----arg-----------------flags---doc-----------------group */
 {"verbose",             'l',    "LEVEL",            0,      "Verbose", 0},
+{"key-file",            400,    "FILE",             0,      "Encrypt the destination: the file with the keys of its store (json, mode 0600, see tranger2_set_keys()). Give the same file to the yuno that will use it (keys_file).", 30},
 {0}
 };
 
@@ -92,6 +94,10 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
         if(arg) {
             arguments_->verbose = atoi(arg);
         }
+        break;
+
+    case 400:
+        arguments_->key_file = arg;
         break;
 
     case ARGP_KEY_ARG:
@@ -363,6 +369,21 @@ PRIVATE BOOL copy_files_first_level_cb(
             yev_loop
         );
         if(!tranger2) {
+            exit(-1);
+        }
+        if(!empty_string(arguments.key_file) &&
+                tranger2_set_keys_from_file(tranger2, arguments.key_file) < 0) {
+            exit(-1);   // Error already logged: never a plain record in a store asked encrypted
+        }
+        if(!empty_string(arguments.key_file) &&
+                !json_is_true(json_object_get(tranger2, "cipher_records"))) {
+            gobj_log_error(0, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "The file of keys says \"encrypt\": false, the records would be written plain: nothing is migrated",
+                "path",         "%s", arguments.key_file,
+                NULL
+            );
             exit(-1);
         }
         return TRUE; // to continue
