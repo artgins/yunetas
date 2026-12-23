@@ -58,6 +58,7 @@ set(SRCS
     test_c_tranger_owner_handles
     test_c_tranger_cipher
     test_c_tranger_sync
+    test_c_tranger_compress
 )
 
 ##############################################

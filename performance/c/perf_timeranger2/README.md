@@ -30,12 +30,17 @@ as a replica.
 | `cipher_appends_group`, `cipher_load_group` | The same with the key of a group (`tranger2_set_groups_dir()`, the group `"{key}"`): what a group frame costs over a frame of the store. |
 | `cipher_load_plain`, `cipher_load_encrypted` | The load of those records by a keyless list, per record: what it costs a read. |
 | `cipher_appends_keys_plain`, `cipher_appends_keys_encrypted` | 200 000 appends over 500 keys in turn, each key its file and each file its data key: what encryption at rest costs a store of many keys. It measures the cache of the data keys (`tr2_cipher.c`); with a cache too small for the files in use, each append builds its cipher again. Run it with a limit of open files above 1 100. |
+| `batch_appends_1`, `batch_appends_5`, `batch_appends_20`, `batch_appends_100` | 200 000 records of some 300 bytes to one key, one by one (`tranger2_append_record()`) and in lists (`tranger2_append_records()`), per record. |
+| `compress_open_<state>` | The open of a topic of 1 key x 10 daily files x 20 000 records of a device. `<state>` is `plain`, before its files are compressed, or `compressed`. |
+| `compress_load_<state>` | The load of its 200 000 records in order, per record. |
+| `compress_page_1_<state>` | Pages of 1 row in turn through all the files, mean of 20 000: each one expands a block that is not in memory. |
+| `compress_files`, `compress_expand` | The compression of the ten files, and the way back, per record, with `bytes_before` and `bytes_after`. |
 
 ## Run
 
 ```bash
 $YUNETAS_OUTPUTS/bin/perf_timeranger2            # every phase, the reference sizes
-$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read, rkey, keys or cipher
+$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read, rkey, keys, cipher, batch or compress
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --small    # sizes / 10: what ctest runs
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 '--rkey=(*NO_JIT)(?:a?|b?)(?:~?){30000}(?!)' rkey   # another pattern for the two unanchored cases
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --rkey-compiled-max=1024 rkey   # their lists with the cap of a peer's list

@@ -1,168 +1,267 @@
-# Design: compressed records in timeranger2
+# Design: compressed files in timeranger2
 
-Status: **STUDY / PROPOSAL** (2026-12-23). **Not implemented, on purpose**: §9
-says why, after the encryption of the companion page was implemented. No
-figure is measured: §6 says what to measure first. It is the companion of
+Status: **IMPLEMENTED** (2026-12-23), and off by default. The master of a store
+compresses the content of the old files of a topic, in blocks. A program that
+reads the store sees no difference. It is the companion of
 [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): the two
-features share their place in the code and their order (compress first,
-encrypt second). Line numbers are those of `timeranger2.c` at `43033e5b7`.
+features work together, with compression first and encryption second.
 
-## 1. What exists today
+## 1. Use it
 
-A record is the text of a json value and one NUL, written as it is. The store
-has the bit for a compressed record since its first design, and never wired it:
+In a yuno, name the topics and the days in the configuration of its
+`C_TRANGER`:
 
-```c
-/*  timeranger2.h  */
-sf_zip_record           = 0x0010,
-
-/*  timeranger2.c l. 4994, the writer, and l. 21395, the reader  */
-// TODO       if(system_flag & sf_zip_record) { ... topic->compress_callback ... }
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "master": true,
+    "compress_after_days": {"tracks": 7}
+}
 ```
 
-The bit is in the inherited band (`0x0FFF`), so **each md2 row carries it**: a
-topic can hold plain and compressed records at once, and the reader decides
-record by record.
+By hand, with a command. The work goes on in the background, and
+`compress-info` says how it goes:
 
-**The SDK links no compression library today.** zlib was added to
-`linux-ext-libs` and taken out again (`configure-libs.sh`, entries 26 and 54).
-Whatever is chosen is a new external library, with its `TAG_`, its `COMMIT_`,
-a new `VERSION` of the scripts and a rebuild of every binary.
+```bash
+ycommand -c 'command-yuno id=<id> service=<tranger> command=compress-key-files topic_name=tracks before=2026-12-01'
+ycommand -c 'command-yuno id=<id> service=<tranger> command=compress-info'
+ycommand -c 'command-yuno id=<id> service=<tranger> command=expand-key-files topic_name=tracks'
+```
 
-## 2. Why the obvious way gains little
+From C, with `tranger2_open_compress()`:
 
-The records of Yuneta are small: a telemetry frame, a node of a treedb, a
-message of a queue are 100 to 500 bytes of json. A general compressor needs
-some text to learn from, and one small record gives it almost none:
+```c
+tranger2_compress_t *job = tranger2_open_compress(
+    tranger, "tracks", "", time_in_seconds() - 7*24*60*60, TRANGER2_COMPRESS
+);
+while(tranger2_compress_step(job, 5) > 0) {     // 5 milliseconds
+    // let the yuno work: come back in the next turn of the loop
+}
+tranger2_close_compress(job);
+```
 
-| Way | What a record of ~200 bytes of json becomes (typical, to be measured) |
+**Before you compress a store, read this:**
+
+- **Update first every program that reads the store.** An SDK of 7.35 or
+  before does not know the compressed files. It reads the rows of the md2 and
+  does not find their content.
+- **Before you go back to such an SDK, expand the store** with
+  `expand-key-files`. Take the topic out of `compress_after_days` first. If you
+  do not, the next pass compresses it again.
+- **Do not copy a live store with `cp`.** A file can disappear while the copy
+  is on, because its compressed file took its place. Use the archive of
+  `tranger2_archive_key_files()`, or stop the yuno.
+
+## 2. What was measured
+
+Four real stores of this machine, 12 MB of each one, zstd at level 1. The
+figure is how many times smaller the content becomes:
+
+| Store | One record alone | One record, with a dictionary of 32 KB | Blocks of 20 records | Blocks of 100 records | Blocks of 64 KB |
+|---|---|---|---|---|---|
+| Telemetry A | 1.5 | 3.6 | 4.9 | 5.7 | 5.8 |
+| Telemetry B | 1.5 | 6.4 | 14.0 | 21.4 | 21.5 |
+| Telemetry C | 1.5 | 5.9 | 11.4 | 16.5 | 16.7 |
+| Queue | 1.8 | 14.7 | 23.0 | 63.7 | 58.3 |
+
+A block of 64 KB costs 0.24 to 0.82 microseconds per record to compress, and
+0.14 to 0.30 to expand. The md2 files are 4 to 6 % of these stores, and they
+are not compressed.
+
+**Level 1 is the level.** On nine files of real stores, levels 2 and 3 won 4 %
+of size at most, and lost up to 8 % in other files. Level 6 won up to 19 % in
+four files and lost up to 8 % in the other five, and it was two to nine times
+slower.
+
+`perf_timeranger2 compress` measures the feature: 200 000 records of a device
+in one key and ten files, with positions made at random.
+
+| | Plain | Compressed |
+|---|---|---|
+| Size of the content | 39.1 MB | 4.4 MB |
+| Load of the key in order, per record | 2.81 µs | 2.63 µs |
+| One record here and one there | 7.2 µs | 41 µs |
+| Open of the topic | 136 µs | 159 µs |
+
+To compress them costs 0.52 microseconds per record, one time. To expand them
+costs 0.65.
+
+A store that compresses nothing pays nothing. An append makes the same
+instructions as before the change. The time of an append in 100 keys moves by
+4 % with the place of the code in the binary, in the two versions. With the
+functions of the two aligned in the same way, the new one is 1.5 % faster. The
+reads are between -1.7 % and +1.1 %. A binary grows by 1 MB (0.4 MB of code).
+
+## 3. Why blocks of closed files
+
+Three shapes were studied:
+
+1. **Record by record.** The records are small, and one small record gives a
+   compressor almost nothing to learn from: 1.5 times smaller. A dictionary
+   for each topic helps, but blocks are better in the four stores. It also
+   costs each append, and somebody must train the dictionary.
+2. **Closed files, in blocks.** The appends do not change, because the file of
+   today is plain. It has the best ratio of the three. This is the one that is
+   implemented.
+3. **Outside the store.** A file system that compresses, or the compression of
+   the archive batches by the process that sends them. Both need no code, and
+   both are still possible.
+
+`sf_zip_record`, the bit of the md2 row for a record compressed alone, is
+still not implemented. Do not declare it in a topic.
+
+## 4. The file
+
+`<file_id>.zjson` takes the place of `<file_id>.json`. The md2 file does not
+change, not one byte. So the offsets, the pages, the times, the flags and the
+`g_rowid` of each record are the same.
+
+```text
+header    16   magic "TR2ZJSON", version, codec, flags
+blocks         one after another
+table          one entry of 24 bytes per block, packed as a block
+trailer   32   offset of the table, its size, number of blocks,
+               size of the content, magic "NOSJZ2RT"
+```
+
+A block holds whole records, up to 64 KB of the content. A larger record has a
+block of its own. Each block has a checksum. To read a record, the reader looks
+for its offset in the table and expands one block. The last eight blocks stay
+in memory, so a read in order expands each block one time.
+
+The file is written with another name (`<file_id>.zjson.new`), synced to the
+disk and renamed. Nothing changes it after that. The format is in
+`src/tr2_zip.h`.
+
+## 5. What happens to a compressed file
+
+| What | What the store does |
 |---|---|
-| deflate or zstd, record by record, no dictionary | 10 to 30 % smaller; a very short one can grow |
-| zstd, record by record, **with a dictionary trained on the topic** | 3 to 5 times smaller: the keys of the json, which repeat in every record, are in the dictionary |
-| a whole file of a day, compressed as one stream | 5 to 10 times smaller, and no record can be read without the ones before it |
+| A late record (its time is of an old day) | A new `<file_id>.json` holds it. The file starts with a hole of the size of the compressed content, so the offsets go on, and the hole takes no disk. When its records pass 64 KB, the next pass joins the two files. |
+| `tranger2_delete_instance()` with `zero_payload` | The record is wiped: the file is written again without it, and the other blocks are copied as they are. The call returns when the new file is on the disk. That is 1 to 2 ms for each MB of the compressed file, 85 ms for one of 57 MB. It needs room for that copy. When it fails (a full disk), it answers -1 with a CRITICAL, the content stays, and the same call can be done again. |
+| `tranger2_delete_key_files()`, `tranger2_archive_key_files()` | They take the `.zjson` file as the others. A batch of the archive holds it compressed. |
+| A follower (another process) with the old file open | It reads the records it knows from the old file. When a row is not there, it opens the path again. |
+| `tranger2_expand_key_files()` | The `.json` has the same bytes as before the compression. In a store with keys each record is encrypted again. |
 
-So "set `sf_zip_record` and call a compressor" is the wiring that the stub
-asks for, and by itself it disappoints. The gain is in the dictionary, or in
-the files that are no longer written.
+A crash loses nothing. At each step the store has the content whole in one
+file, or in two:
 
-## 3. Three shapes, and what each one costs
+| The process ends | What is on the disk | Who cleans it |
+|---|---|---|
+| While the file is written | The `.json`, and a `.zjson.new` with no end | The next open of the topic by a master removes the `.new` |
+| After the rename, before the `.json` is removed | The content in the two files | The next pass, also when a late record went after it. The reads are good meanwhile |
+| While the file of a late record is made | The `.zjson`, and a `.json.new` | The next open of the topic by a master |
 
-### 3.1 Record by record, with a dictionary of the topic
+**Two kinds of files are not compressed because there is nothing to gain**: one
+of 4096 bytes or less, and a file of late records of less than 64 KB. The
+report does not count them.
 
-- The frame of a compressed record: one byte of version, two bytes with the id
-  of the dictionary, the compressed bytes. `__size__` is its exact length; the
-  md2 row does not change, so `__offset__`, the pages, the time ranges and the
-  `g_rowid` work as today, and a follower reads a record alone.
-- The dictionary is a file of the topic, `dict.<id>`, written once and never
-  changed: a record names the one it was written with. A new dictionary (the
-  shape of the records changed) is a new id; the old ones stay while a record
-  names them, and retention takes them with the last file that uses them.
-- **Who trains it** is the open point: the master, from the first N records of
-  the topic or of each key, or an operator with a command
-  (`train-dictionary`), from a sample. A topic with no dictionary yet writes
-  plain records, which the per-record bit allows.
-- Cost per record: zstd at a low level compresses a small record in about a
-  microsecond and expands it in a fraction of one. An append takes 2.3 µs
-  today, so **the appends per second would drop by a quarter or more, for a
-  store 3 to 5 times smaller**. Whether that is a good trade depends on the
-  topic: yes for a history that is written once and kept for years, no for a
-  queue whose records live seconds.
+**A file is left as it is, and the report counts it in `files_left`,** in these
+cases. The report names the first 20 with the cause:
 
-### 3.2 Closed files, compressed in blocks
+- It was written in the last 10 seconds, or while the job was on.
+- It does not get smaller.
+- A check of its rows, its content or its keys fails.
+- It has records of two groups of keys (§7).
+- Another job has it in hand.
 
-- The files are cut by day. A file whose day is over is never written again
-  (but for a late record, which the `.unordered` marker already handles). It
-  can be rewritten once as a sequence of independent blocks of some tens of
-  KB, with a table that says in which block each `__offset__` falls.
-- A read of one record expands one block. A scan of the file, which is the
-  common read of a history, expands each block once: about as fast as today,
-  with less disk read.
-- The write path does not change at all: the file of today is plain. **No
-  loss of appends per second.**
-- What it touches is more delicate than §3.1: the hard links of the followers
-  (a follower that holds the old file must hear that it was replaced), the
-  retention and the archive (which hard-link files into batches), and the
-  check of a whole content. It is a job of the master on closed files, with
-  the same care as `tranger2_delete_key_files()` (`DESIGN-retention.md`).
+After an `expand-key-files`, read `files_left` before you go back to an SDK of
+7.35 or before. If it is not 0, wait 10 seconds and expand the topic again.
 
-### 3.3 Outside the store
+Each block is decrypted, decompressed and compared with the content before it
+is written. The `fsync()` of the file says if the disk took it. Then the old
+files are looked at again: if somebody wrote in them meanwhile, the new file is
+dropped and the next pass tries again.
 
-- **A file system that compresses** (btrfs or ZFS with zstd) gives much of
-  §3.2 with no code, on the nodes where the file system can be chosen.
-- **The archive.** `tranger2_archive_key_files()` hands the old files to
-  another process as a batch. Compressing a batch whole before it is sent is
-  the cheapest gain of all, and it is outside the store: a whole file of json
-  compresses 5 to 10 times.
+**The old bytes stay in free blocks of the disk.** To compress, to expand and
+to wipe a record of a compressed file, the store writes a new file and removes
+the old one. Nothing writes over the blocks of the old one, and a tool that
+reads the raw disk can find them until the disk uses them again. The wipe of a
+record in a plain file writes zeros in its place. If you must erase a person's
+data also from the raw disk, use a group of keys for that person and delete its
+keys, or an encrypted disk.
 
-## 4. What does not compress
+**A damaged block loses its records, and only them.** Each record of the block
+that is read gives a CRITICAL in the log. The records of the other blocks are
+read as always. If the whole `.zjson` file is lost and the `.json` of its late
+records is there, the late records are read. Each one of the others gives a
+CRITICAL.
 
-The md2 files (32 bytes per record, already binary), the directory of each
-key, and the json of the topic. In a topic of very small records the md2 is a
-real part of the disk: a record of 60 bytes has an index of half its size.
-Compression does nothing for it.
+## 6. The job
 
-## 5. With encryption
+The master does it, in its own loop. There is no thread. A slice works about 5
+milliseconds and leaves 20 to the yuno. One unit of work is 64 KB of content,
+or the sync of a file that is finished, so a slow disk can make a slice longer.
+No lock is held between two slices.
 
-Compress first, encrypt second, as the comment of the stub asks. The frame of
-[`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §6 wraps the
-compressed bytes, and the two bits of the row say what to undo and in which
-order. One thing to know: a store that is compressed and encrypted leaks, by
-the size of each record, something of its content. For data at rest that is
-an accepted cost; it is said here so that nobody finds it later.
+The store can change between two slices, and then the job leaves the file that
+it has in hand and begins it again. It does that in these cases:
 
-The blocks of §3.2 and encryption do not fit together as easily: a block would
-be encrypted as a block, and its tag checked when any of its records is read.
+- A record of the file is wiped, or a late record makes its new `.json`.
+- The keys of the store or of a group change (`reload-keys`).
+- The topic is closed. If it is open again in the next slice, the job goes on.
+  If it is not, the job ends, and the report has `failed` true.
 
-## 6. What to measure before choosing
+`C_TRANGER` makes a pass 10 seconds after its start, and then one each hour.
+A work asked by command does not put the pass off. Only the topics of
+`compress_after_days` that are open are looked at. A pass does not look again
+at a file that the same process looked at before, compressed or left as it is.
+It looks at it again in these cases:
 
-1. Take three real stores (a history of telemetry, a treedb, a queue) and
-   measure, with a script outside the SDK, the size with: zstd per record with
-   no dictionary, zstd per record with a dictionary trained on 10 000 records,
-   blocks of 64 KB, and the whole file. That table decides between §3.1 and
-   §3.2, and it costs an afternoon.
-2. The md2 share of each store (§4).
-3. `perf_timeranger2` with a compressor in the write half, to turn the guess
-   of §3.1 into a figure.
+- A late record goes to the file, or a record of it is wiped.
+- The files of keys are read again (`reload-keys`).
+- The file was left for a cause that goes away: another job had it, somebody
+  wrote it, no memory, no free descriptors, a read that failed.
+- The keys of its records are not here. They can come back with no notice, for
+  example with a disk that is mounted late. So each pass looks for them, and a
+  WARNING says it one time. It costs some 30 microseconds for each file.
 
-## 7. Decisions for the user
+If you say the group of a key, no file is looked at again. The keyring of a
+file comes from its records, not from the group of today.
 
-1. **Is the disk the problem, or the transfer?** If it is what the archive
-   sends, §3.3 answers it first.
-2. **§3.1 or §3.2.** A cost on every append and a simple format, or no cost on
-   the append and a job on closed files.
-3. **Which library**: zstd (BSD, fast, dictionaries: the one this page
-   assumes) or zlib (smaller, slower, weak on small records).
-4. **Who trains a dictionary, and when**, if §3.1 is chosen.
+If a
+topic is not open, `C_TRANGER` looks for it again each minute, four times. If it
+is still not open, a WARNING says it one time, and each hourly pass looks for
+it. `compress-info` lists these topics in `not_open`.
 
-## 8. Recommendation
+Only a topic whose file ids sort as time has old files
+(`tranger2_mask_sorts_as_time()`). The queues have a fixed file name, so they
+are not compressed: their records live a short time.
 
-Measure first (§6). With the sizes of today's records, the likely order is:
-compress the archive batches (outside the store), then §3.2 for the histories
-that are kept for years, and §3.1 only if a topic is found whose appends can
-pay for it. Wiring the stub alone, with no dictionary, is the one thing not
-to do: it costs every append and saves little.
+## 7. With encryption
 
-## 9. Why it is not implemented
+In a store that encrypts, each block is encrypted after it is compressed. The
+table is encrypted too. The rows of the md2 do not change.
 
-The encryption of the companion page is in the code (its §13). Compression is
-not, and it stays a proposal, for three reasons:
+Six things to know:
 
-1. **§8 says what not to do, and it is the only thing that could be done
-   without a measure**: wiring `sf_zip_record` to a compressor per record,
-   with no dictionary. It costs every append and saves 10 to 30 %.
-2. **The choice between §3.1 and §3.2 needs the table of §6**, made on real
-   stores: a history of telemetry, a treedb, a queue. No such store was at
-   hand when the encryption was written.
-3. **It adds an external library to every binary** (zstd): a new `TAG_` and
-   `COMMIT_` in `linux-ext-libs`, a new `VERSION` of its scripts, and a
-   rebuild of the SDK on every node that builds from source. That is a
-   decision of §7, not a detail of the code.
+- **A compressed file keeps the keys of its records.** If they were written
+  with the keys of a group, the file is encrypted with the keys of that group,
+  also when the key belongs to another group today. So when you delete the keys
+  of a group, its compressed files are lost with the others, and no other file
+  is. A file with records of two groups (the day that you changed the group) is
+  left as it is. Its cause is "its records are of two groups of keys, and a
+  compressed file is of one".
+- **A file of plain records is encrypted with the key of the store**, also when
+  its key has a group today: no record of it was written for that group. If the
+  file has plain records and encrypted ones, all of them go with the keys of
+  the encrypted ones.
+- **A store with `"encrypt": false` has its keys only to read.** A file with
+  plain records is compressed plain, and it is read with no keys. A file with
+  one encrypted record or more is encrypted whole, so nothing that was
+  encrypted goes plain to the disk.
+- **A file that was compressed before the store had keys stays plain.** Expand
+  it and compress it again, and it is encrypted. A late record that is joined
+  to it does the same.
+- **To wipe a record, the store needs the key of the file**, because the block
+  is written again. In a group whose key is gone there is nothing to wipe: no
+  record of the group can be read.
+- **The size of a block says something of its content.** Text that repeats
+  itself gives a smaller block. For data at rest that is a known and accepted
+  cost.
 
-What the encryption leaves ready for it: the two bits are independent, the
-reader decides row by row, and the frame of an encrypted record wraps
-whatever bytes it is given. A compressed record would be compressed first
-and then put in the frame, with no change to the frame.
+## 8. The library
 
-Until then, the two ways of §3.3 need no code: a file system that
-compresses, where it can be chosen, and the compression of the archive
-batches by the process that ships them.
+zstd v1.6.0 (BSD), static, in `linux-ext-libs`. It is built with no threads,
+with no legacy formats, and with the fast compressor alone. zlib was the other
+candidate: it is slower, and it gives less.

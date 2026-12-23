@@ -255,7 +255,7 @@ PRIVATE void directory_of(const char *path, char *bf, size_t bfsize);
 PRIVATE void remove_dead_tmp_files(hgobj gobj, const char *directory);
 PRIVATE int check_it_is_the_file(hgobj gobj, const char *path);
 PRIVATE int gone_mark_path(hgobj gobj, const char *path, char *bf, size_t bfsize);
-PRIVATE int gone_last_version(hgobj gobj, const char *path);
+PRIVATE int gone_last_version(hgobj gobj, const char *path, json_t **jn_fingerprints);
 PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys);
 PRIVATE int fingerprint(
     hgobj gobj,
@@ -796,11 +796,16 @@ PRIVATE int gone_mark_path(hgobj gobj, const char *path, char *bf, size_t bfsize
 
 /***************************************************************************
  *  The last version of the keys that were deleted under this path: 0 when
- *  none were, -1 (logged) when their mark does not read
+ *  none were, -1 (logged) when their mark does not read.
+ *  `jn_fingerprints` (can be NULL): the fingerprint of each deleted version
+ *  that the mark says, {"1": "<32 hex digits>"}, yours, or NULL.
  ***************************************************************************/
-PRIVATE int gone_last_version(hgobj gobj, const char *path)
+PRIVATE int gone_last_version(hgobj gobj, const char *path, json_t **jn_fingerprints)
 {
     char mark_path[PATH_MAX];
+    if(jn_fingerprints) {
+        *jn_fingerprints = NULL;
+    }
     if(gone_mark_path(gobj, path, mark_path, sizeof(mark_path)) < 0) {
         return -1;  // Error already logged
     }
@@ -814,6 +819,9 @@ PRIVATE int gone_last_version(hgobj gobj, const char *path)
     json_t *jn_last = json_object_get(jn_mark, "last_version");
     json_int_t last = json_integer_value(jn_last);
     BOOL good = json_is_integer(jn_last) && last >= 0 && last <= 65535;
+    if(good && jn_fingerprints && json_is_object(json_object_get(jn_mark, "fingerprints"))) {
+        *jn_fingerprints = json_incref(json_object_get(jn_mark, "fingerprints"));
+    }
     JSON_DECREF(jn_mark)
     if(!good) {
         gobj_log_error(gobj, 0,
@@ -827,6 +835,62 @@ PRIVATE int gone_last_version(hgobj gobj, const char *path)
     }
     return (int)last;
 }
+
+/***************************************************************************
+ *  The fingerprint of each version of a file of keys, yours, or NULL
+ *  (logged). `jn_keys` is NOT owned.
+ ***************************************************************************/
+PRIVATE json_t *keys_file_fingerprints(hgobj gobj, json_t *jn_keys)
+{
+    tr2_keyring_t *keyring = tr2_keyring_create(gobj, jn_keys);
+    if(!keyring) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_fingerprints = tr2_keyring_fingerprints(gobj, keyring);
+    tr2_keyring_destroy(keyring);
+    return jn_fingerprints;
+}
+
+#if defined(CONFIG_HAVE_OPENSSL)     // only tranger2_keys_file_unwrap() asks for it
+/***************************************************************************
+ *  Can these keys take a name whose keys were deleted? The same keys can
+ *  (a copy brings its records back). Another key under a deleted version
+ *  cannot: the old records of that version would say that their bytes
+ *  changed. Return 0, or -1 (logged). `jn_keys` is NOT owned.
+ ***************************************************************************/
+PRIVATE int check_deleted_keys(hgobj gobj, const char *path, json_t *jn_keys)
+{
+    json_t *jn_gone;
+    if(gone_last_version(gobj, path, &jn_gone) < 0) {
+        return -1;  // Error already logged
+    }
+    if(!jn_gone) {
+        return 0;
+    }
+    json_t *jn_given = keys_file_fingerprints(gobj, jn_keys);
+    int ret = jn_given? 0: -1;  // Error already logged
+    const char *version;
+    json_t *jn_fingerprint;
+    json_object_foreach(jn_given, version, jn_fingerprint) {
+        json_t *jn_deleted = json_object_get(jn_gone, version);
+        if(jn_deleted && !json_equal(jn_deleted, jn_fingerprint)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "Other keys were deleted under this name with the same version: these ones cannot take it",
+                "path",         "%s", path,
+                "version",      "%s", version,
+                NULL
+            );
+            ret = -1;
+            break;
+        }
+    }
+    JSON_DECREF(jn_given)
+    JSON_DECREF(jn_gone)
+    return ret;
+}
+#endif /* CONFIG_HAVE_OPENSSL */
 
 /***************************************************************************
  *  What a file of keys holds, never the keys: {"current", "versions",
@@ -877,7 +941,7 @@ PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path)
      *  versions: the new keys go on from the last one, so an old record
      *  says that its key is not here, and not that its bytes changed
      */
-    int last = gone_last_version(gobj, path);
+    int last = gone_last_version(gobj, path, NULL);
     if(last < 0) {
         return NULL;    // Error already logged
     }
@@ -935,7 +999,17 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
         JSON_DECREF(jn_keys)
         return NULL;    // Error already logged
     }
-    int highest = 0;
+    /*
+     *  An old copy of deleted keys can lack their last versions: the new
+     *  one goes after them too
+     */
+    int highest = gone_last_version(gobj, path, NULL);
+    if(highest < 0) {
+        JSON_DECREF(jn_before)
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+        return NULL;    // Error already logged
+    }
     int idx;
     json_t *jn_version;
     json_array_foreach(json_object_get(jn_before, "versions"), idx, jn_version) {
@@ -993,29 +1067,40 @@ PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path)
     }
 
     /*
-     *  The last version, of these keys and of others deleted before them. A
-     *  file (or a mark) that does not load is deleted all the same: its
-     *  versions are not known, and that is in the log.
+     *  The last version and the fingerprints, of these keys and of others
+     *  deleted before them. A file (or a mark) that does not load is
+     *  deleted all the same: its versions are not known, and that is in
+     *  the log.
      */
-    int last = gone_last_version(gobj, path);
+    json_t *jn_fingerprints;
+    int last = gone_last_version(gobj, path, &jn_fingerprints);
     if(last < 0) {
         last = 0;   // Error already logged
     }
-    json_t *jn_info = tranger2_keys_file_info(gobj, path);  // NULL: Error already logged
-    int idx;
-    json_t *jn_version;
-    json_array_foreach(json_object_get(jn_info, "versions"), idx, jn_version) {
-        if(json_integer_value(jn_version) > last) {
-            last = (int)json_integer_value(jn_version);
+    if(!jn_fingerprints) {
+        jn_fingerprints = json_object();
+    }
+    json_t *jn_keys = load_keys_file(gobj, path);
+    json_t *jn_these = jn_keys? keys_file_fingerprints(gobj, jn_keys): NULL;    // NULL: Error already logged
+    if(jn_keys) {
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+    }
+    const char *version;
+    json_t *jn_fingerprint;
+    json_object_foreach(jn_these, version, jn_fingerprint) {
+        if(atoi(version) > last) {
+            last = atoi(version);
         }
     }
-    JSON_DECREF(jn_info)
+    json_object_update(jn_fingerprints, jn_these);
+    JSON_DECREF(jn_these)
 
     /*
      *  The mark first: a machine that dies between the two has a mark and
      *  its keys, which are in use as before
      */
-    json_t *jn_mark = json_pack("{s:i}", "last_version", last);
+    json_t *jn_mark = json_pack("{s:i, s:o}", "last_version", last, "fingerprints", jn_fingerprints);
     int ret = jn_mark? save_keys_file(gobj, mark_path, jn_mark, FALSE): -1;
     JSON_DECREF(jn_mark)
     if(ret < 0) {
@@ -1550,7 +1635,8 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
                 "of_the_keys",  "%s", keys_fp? keys_fp: "",
                 NULL
             );
-        } else if(save_keys_file(gobj, keys_path, jn_keys, TRUE) == 0) {
+        } else if(check_deleted_keys(gobj, keys_path, jn_keys) == 0 &&
+                save_keys_file(gobj, keys_path, jn_keys, TRUE) == 0) {
             jn_info = jn_summary;
             jn_summary = NULL;
         }   // else Error already logged

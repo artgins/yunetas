@@ -35,6 +35,7 @@
 #include "timeranger2.h"
 #include "tr2_cipher.h"
 #include "tr2_sync.h"
+#include "tr2_zip.h"
 
 extern void jsonp_free(void *ptr); // json low level
 
@@ -707,6 +708,14 @@ PRIVATE json_t *read_record_content(
     const char *file_id,
     md2_record_ex_t *md_record_ex
 );
+PRIVATE json_t *parse_record_content(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    const md2_record_ex_t *md_record_ex,
+    const char *p,
+    size_t text_size
+);
 PRIVATE json_int_t first_segment_row(
     json_t *segments,
     json_t *cache_total,
@@ -1072,6 +1081,7 @@ PRIVATE int scan_content_in_parts(
     BOOL *pnul,
     BOOL *pnonzero
 );
+static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t content_size);
 PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger);
 PRIVATE tr2_keyring_t *keyring_of_append(
     hgobj gobj,
@@ -1097,8 +1107,84 @@ PRIVATE int cipher_open(
 PRIVATE json_t *tranger_of_path(const char *path);
 PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *group, BOOL make);
 PRIVATE void forget_group_keyrings(json_t *tranger);
+PRIVATE json_t *load_known_group(hgobj gobj, json_t *tranger, const char *id_text);
+PRIVATE int save_known_group(hgobj gobj, json_t *tranger, const char *id_text, json_t *jn_fingerprints);
+PRIVATE int check_known_keys(
+    hgobj gobj,
+    const char *directory,
+    const char *group,
+    const char *known_by,
+    json_t *jn_given,
+    json_t *jn_known
+);
 PRIVATE void unregister_keyring(tr2_keyring_t *keyring);
 PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic);
+
+/*
+ *  The place of the blocks of a compressed file, for its cipher
+ */
+typedef struct {
+    json_t *tranger;            // NULL: a store with no keys
+    const char *topic_name;     // cipher_topic_name()
+    const char *key;
+    char file_id[NAME_MAX + 8]; // the name of the .zjson: no record has it
+    tr2_keyring_t *keyring;     // the one that seals, NULL to read
+    int opened;                 // what the last open of a block answered
+} zip_place_t;
+PRIVATE void set_zip_place(
+    zip_place_t *place,
+    tr2_zip_crypt_t *crypt,
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *file_id
+);
+PRIVATE BOOL zjson_path_of(
+    char *bf,
+    size_t bfsize,
+    const char *topic_directory,
+    const char *key,
+    const char *file_id
+);
+PRIVATE tr2_zfile_t *open_compressed_content(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_directory,
+    const char *topic_name,     // cipher_topic_name()
+    const char *key,
+    const char *file_id
+);
+PRIVATE int open_tail_of_compressed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    const char *content_path
+);
+PRIVATE int stat_content(const char *content_path, struct stat *st);
+PRIVATE int wipe_compressed_payload(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    uint64_t size
+);
+PRIVATE void remove_unfinished_file(hgobj gobj, const char *directory, const char *filename);
+PRIVATE void take_file_from_zip_jobs(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id
+);
+PRIVATE BOOL a_zip_job_writes(const char *path);
+PRIVATE void keys_change_for_zip_jobs(json_t *tranger);
+PRIVATE void zip_look_again(json_t *tranger);
+PRIVATE json_t *find_zip_cell(json_t *topic, const char *key, const char *file_id);
+PRIVATE BOOL zip_job_nothing_changed(tranger2_compress_t *job);
+PRIVATE int fsync_directory(hgobj gobj, const char *directory);
 
 /***************************************************************
  *              Data
@@ -1118,6 +1204,7 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
  */
 #define KEYRING_TRANGERS    4       // the slots it starts with, and grows by
 #define CIPHER_MARKER       "__timeranger2__.encrypted"
+#define KNOWN_GROUPS_DIR    ".timeranger2.groups"   // hidden: a directory of a store with another name is a topic
 typedef struct {
     char *directory;        // gbmem
     tr2_keyring_t *keyring; // owned by its tranger
@@ -1819,13 +1906,69 @@ PRIVATE BOOL group_is_gone(json_t *tranger, const char *group)
 }
 
 /***************************************************************************
+ *  The text of the id of a group. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int id_text_of_group(hgobj gobj, const char *group, char *bf, size_t bfsize)
+{
+    uint8_t id[TR2_GROUP_ID_SIZE];
+    if(cipher_ops->group_id(gobj, group, id) < 0) {
+        return -1;  // Error already logged
+    }
+    group_id_text(id, bf, bfsize);
+    return 0;
+}
+
+/***************************************************************************
+ *  Did the store use the keys of a group before? Then a group with no file
+ *  of keys is not a new one: its file was lost (another directory, a disk
+ *  that is not mounted, a file deleted by hand, an old copy). What cannot
+ *  be read counts as used.
+ ***************************************************************************/
+PRIVATE BOOL group_is_known(hgobj gobj, json_t *tranger, const char *group)
+{
+    char id_text[2*TR2_GROUP_ID_SIZE + 1];
+    if(!cipher_ops || !tranger2_group_name_ok(group) ||
+            id_text_of_group(gobj, group, id_text, sizeof(id_text)) < 0) {
+        return FALSE;
+    }
+    json_t *jn_known = load_known_group(gobj, tranger, id_text);
+    BOOL known = (!jn_known || json_object_size(jn_known) > 0)? TRUE: FALSE;
+    JSON_DECREF(jn_known)
+    return known;
+}
+
+/***************************************************************************
+ *  Why has a group no keyring? A TR2_CIPHER_* for the log of the append
+ ***************************************************************************/
+PRIVATE int why_group_is_locked(hgobj gobj, json_t *tranger, const char *group)
+{
+    if(group_is_gone(tranger, group)) {
+        return TR2_CIPHER_GROUP_GONE;
+    }
+    char filename[NAME_MAX + 1];
+    char path[PATH_MAX];
+    const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    snprintf(filename, sizeof(filename), "%s" TR2_KEYS_SUFFIX, group);
+    if(directory && tranger2_group_name_ok(group) &&
+            build_path(path, sizeof(path), directory, filename, NULL) &&
+            access(path, F_OK) != 0 &&
+            group_is_known(gobj, tranger, group)) {
+        return TR2_CIPHER_GROUP_LOST;
+    }
+    return TR2_CIPHER_NO_KEY;
+}
+
+/***************************************************************************
  *  The keyring of a group, loaded from its file of keys the first time
  *  (<cipher_groups_dir>/<group>.keys) and kept. With `make` (an append)
  *  and the autocreate of the directory, a NEW group with no file gets one.
- *  A group whose keys were deleted does not: new keys under the same id
- *  and version make its old records look changed, and each new record would
- *  be acknowledged behind a history that no list loads.
- *  NULL: the group is locked (no file), or its file does not load (logged).
+ *  A group whose keys were deleted does not, nor one whose keys this store
+ *  used and are not there: new keys under the same id and version make its
+ *  old records look changed, and each new record would be acknowledged
+ *  behind a history that no list loads. Keys that are not the ones the
+ *  store used are refused for the same reason.
+ *  NULL: the group is locked (no file), or its file does not load, or it
+ *  has other keys (logged).
  ***************************************************************************/
 PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *group, BOOL make)
 {
@@ -1850,7 +1993,8 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
     if(access(path, F_OK) != 0) {
         if(!make || !json_is_true(json_object_get(tranger, "cipher_groups_autocreate")) ||
                 !json_is_true(json_object_get(tranger, "master")) ||
-                group_is_gone(tranger, group)) {
+                group_is_gone(tranger, group) ||
+                group_is_known(gobj, tranger, group)) {
             return NULL;    // a locked group
         }
         if(cipher_ops->make_file(gobj, path) < 0) {
@@ -1866,12 +2010,10 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
         );
     }
 
-    uint8_t id[TR2_GROUP_ID_SIZE];
     char id_text[2*TR2_GROUP_ID_SIZE + 1];
-    if(cipher_ops->group_id(gobj, group, id) < 0) {
+    if(id_text_of_group(gobj, group, id_text, sizeof(id_text)) < 0) {
         return NULL;    // Error already logged
     }
-    group_id_text(id, id_text, sizeof(id_text));
     const char *same_id = json_string_value(
         json_object_get(json_object_get(tranger, "cipher_group_ids"), id_text)
     );
@@ -1891,6 +2033,26 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
     if(!keyring) {
         return NULL;    // Error already logged
     }
+    json_t *jn_given = cipher_ops->fingerprints(gobj, keyring);
+    json_t *jn_known = jn_given? load_known_group(gobj, tranger, id_text): NULL;
+    char known_by[NAME_MAX + 1];    // in the directory of the store
+    snprintf(known_by, sizeof(known_by), KNOWN_GROUPS_DIR "/%s.json", id_text);
+    if(!jn_known || check_known_keys(gobj, directory, group, known_by, jn_given, jn_known) < 0) {
+        // Error already logged
+        JSON_DECREF(jn_given)
+        JSON_DECREF(jn_known)
+        cipher_ops->destroy(keyring);
+        return NULL;
+    }
+    if(json_is_true(json_object_get(tranger, "master")) &&
+            json_is_true(json_object_get(tranger, "cipher_records"))) {
+        json_object_update_missing(jn_given, jn_known);
+        if(!json_equal(jn_given, jn_known)) {
+            save_known_group(gobj, tranger, id_text, jn_given);     // Error already logged
+        }
+    }
+    JSON_DECREF(jn_given)
+    JSON_DECREF(jn_known)
     json_object_set_new(jn_keyrings, group, json_integer((json_int_t)(size_t)keyring));
     json_object_set_new(json_object_get(tranger, "cipher_group_ids"), id_text, json_string(group));
     return keyring;
@@ -1976,6 +2138,7 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
  ***************************************************************************/
 PRIVATE void forget_group_keyrings(json_t *tranger)
 {
+    keys_change_for_zip_jobs(tranger);
     json_t *jn_keyrings = json_object_get(tranger, "__group_keyrings__");
     const char *group;
     json_t *jn_keyring;
@@ -2030,7 +2193,7 @@ PRIVATE tr2_keyring_t *keyring_of_append(
             }
             keyring = group_keyring(gobj, tranger, group, TRUE);
             if(!keyring) {
-                *pwhy = group_is_gone(tranger, group)? TR2_CIPHER_GROUP_GONE: TR2_CIPHER_NO_KEY;
+                *pwhy = why_group_is_locked(gobj, tranger, group);
             }
         }
     }
@@ -2038,9 +2201,24 @@ PRIVATE tr2_keyring_t *keyring_of_append(
 }
 
 /***************************************************************************
+ *  The keyring that the header of a frame names: the one of the group of
+ *  its id, or the one of the store. NULL: it is not here.
+ ***************************************************************************/
+PRIVATE tr2_keyring_t *keyring_of_frame(hgobj gobj, json_t *tranger, const uint8_t *frame)
+{
+    if(!tranger || !cipher_ops) {
+        return NULL;
+    }
+    if(frame[0] == TR2_FRAME_VERSION_GROUP) {
+        const char *group = group_of_id(gobj, tranger, frame + 4);
+        return group? group_keyring(gobj, tranger, group, FALSE): NULL;
+    }
+    return tranger_keyring(tranger);
+}
+
+/***************************************************************************
  *  Decrypt a frame with the keys of a tranger (NULL: no keys), or only
- *  verify it: a frame of a group with the keyring of the group that its
- *  id names, a frame of the store with the keyring of the store.
+ *  verify it
  ***************************************************************************/
 PRIVATE int cipher_open(
     hgobj gobj,
@@ -2059,16 +2237,7 @@ PRIVATE int cipher_open(
     if(tr2_cipher_check_frame(frame, frame_len) < 0) {
         return TR2_CIPHER_BAD_FRAME;
     }
-    if(!tranger || !cipher_ops) {
-        return TR2_CIPHER_NO_KEY;
-    }
-    tr2_keyring_t *keyring;
-    if(frame[0] == TR2_FRAME_VERSION_GROUP) {
-        const char *group = group_of_id(gobj, tranger, frame + 4);
-        keyring = group? group_keyring(gobj, tranger, group, FALSE): NULL;
-    } else {
-        keyring = tranger_keyring(tranger);
-    }
+    tr2_keyring_t *keyring = keyring_of_frame(gobj, tranger, frame);
     if(!keyring) {
         return TR2_CIPHER_NO_KEY;
     }
@@ -2256,6 +2425,7 @@ PUBLIC int tranger2_forget_group(json_t *tranger, const char *group)
         forget_group_keyrings(tranger);
         return 0;
     }
+    keys_change_for_zip_jobs(tranger);
     json_t *jn_keyrings = json_object_get(tranger, "__group_keyrings__");
     tr2_keyring_t *keyring = (tr2_keyring_t *)(size_t)json_integer_value(
         json_object_get(jn_keyrings, group)
@@ -2272,14 +2442,15 @@ PUBLIC int tranger2_forget_group(json_t *tranger, const char *group)
 /***************************************************************************
  *  The marker of a store that encrypts (CIPHER_MARKER) says which keys it
  *  was written with, {"fingerprints": {"1": "<32 hex digits>"}}: a
- *  fingerprint of each key version, never a key.
+ *  fingerprint of each key version, never a key. What the store knows of
+ *  the keys of a group is a file with the same format.
  *  Return the fingerprints, yours: an empty dict when there is no marker,
  *  or it is empty. NULL (logged): there is one and it cannot be read.
  ***************************************************************************/
-PRIVATE json_t *load_marker(hgobj gobj, const char *directory)
+PRIVATE json_t *load_marker(hgobj gobj, const char *directory, const char *filename)
 {
     char path[PATH_MAX];
-    if(!build_path(path, sizeof(path), directory, CIPHER_MARKER, NULL)) {
+    if(!build_path(path, sizeof(path), directory, filename, NULL)) {
         return NULL;    // Error already logged
     }
     int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -2333,13 +2504,17 @@ PRIVATE int save_marker(
     hgobj gobj,
     json_t *tranger,
     const char *directory,
+    const char *filename,
+    const char *what_fails,     // the message of the log
     json_t *jn_fingerprints     // NOT owned
 )
 {
     char path[PATH_MAX];
     char tmp_path[PATH_MAX];
-    if(!build_path(path, sizeof(path), directory, CIPHER_MARKER, NULL) ||
-            !build_path(tmp_path, sizeof(tmp_path), directory, CIPHER_MARKER ".tmp", NULL)) {
+    char tmp_name[NAME_MAX + 1];
+    snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", filename);
+    if(!build_path(path, sizeof(path), directory, filename, NULL) ||
+            !build_path(tmp_path, sizeof(tmp_path), directory, tmp_name, NULL)) {
         return -1;  // Error already logged
     }
 
@@ -2371,7 +2546,7 @@ PRIVATE int save_marker(
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
+            "msg",          "%s", what_fails,
             "path",         "%s", path,
             "step",         "%s", failed,
             "errno",        "%d", err,
@@ -2404,12 +2579,101 @@ PRIVATE int save_marker(
 }
 
 /***************************************************************************
+ *  What the store knows of the keys of a group, with the format of its
+ *  marker: <store>/.timeranger2.groups/<id of the group>.json. A file for
+ *  each group, written when a master uses its keys the first time, and
+ *  again after a rotation. It has the id and not the name, which can be
+ *  the one of a person. Return as load_marker() and save_marker().
+ ***************************************************************************/
+PRIVATE BOOL known_group_path(
+    json_t *tranger,
+    const char *id_text,
+    char *directory,        // PATH_MAX
+    char *filename,         // NAME_MAX + 1
+    size_t filename_size
+)
+{
+    const char *store = json_string_value(json_object_get(tranger, "directory"));
+    snprintf(filename, filename_size, "%s.json", id_text);
+    return build_path(directory, PATH_MAX, store? store: "", KNOWN_GROUPS_DIR, NULL)? TRUE: FALSE;
+}
+
+PRIVATE json_t *load_known_group(hgobj gobj, json_t *tranger, const char *id_text)
+{
+    char directory[PATH_MAX];
+    char filename[NAME_MAX + 1];
+    if(!known_group_path(tranger, id_text, directory, filename, sizeof(filename))) {
+        return NULL;    // Error already logged
+    }
+    return load_marker(gobj, directory, filename);
+}
+
+PRIVATE int save_known_group(hgobj gobj, json_t *tranger, const char *id_text, json_t *jn_fingerprints)
+{
+    char directory[PATH_MAX];
+    char filename[NAME_MAX + 1];
+    if(!known_group_path(tranger, id_text, directory, filename, sizeof(filename))) {
+        return -1;      // Error already logged
+    }
+    if(!is_directory(directory) &&
+            mkrdir(directory, (int)kw_get_int(gobj, tranger, "xpermission", 02770, 0)) < 0) {
+        return -1;      // Error already logged
+    }
+    return save_marker(gobj, tranger, directory, filename,
+        "Cannot write what the store knows of the keys of a group: if their file is lost, other keys can be made in its place",
+        jn_fingerprints
+    );
+}
+
+/***************************************************************************
+ *  The versions that the store was written with and its keys have not: the
+ *  records of those versions are not read. An old copy of the file of keys,
+ *  or versions that somebody took away. They are in tranger2_keys_info().
+ ***************************************************************************/
+PRIVATE void say_lacking_versions(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *jn_given,           // NOT owned
+    json_t *jn_known            // NOT owned
+)
+{
+    json_t *jn_lacking = json_array();
+    const char *version;
+    json_t *jn_fingerprint;
+    json_object_foreach(jn_known, version, jn_fingerprint) {
+        if(!json_object_get(jn_given, version)) {
+            json_array_append_new(jn_lacking, json_integer(atoi(version)));
+        }
+    }
+    if(json_array_size(jn_lacking) == 0) {
+        JSON_DECREF(jn_lacking)
+        json_object_del(tranger, "cipher_versions_lacking");
+        return;
+    }
+    char *versions = json2uglystr(jn_lacking);
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "The keys of this store lack versions it was written with: the records of those versions are not read",
+        "directory",    "%s", json_string_value(json_object_get(tranger, "directory")),
+        "versions",     "%s", versions? versions: "",
+        NULL
+    );
+    GBMEM_FREE(versions)
+    json_object_set_new(tranger, "cipher_versions_lacking", jn_lacking);
+}
+
+/***************************************************************************
  *  Has a version of the keys given another fingerprint in the marker?
  *  Return 0, or -1 (logged). A version that the marker has not is new.
+ *  `group`: the keys are the ones of a group, or NULL. `known_by`: the
+ *  file that has `jn_known`, for the log.
  ***************************************************************************/
 PRIVATE int check_known_keys(
     hgobj gobj,
     const char *directory,
+    const char *group,
+    const char *known_by,
     json_t *jn_given,           // NOT owned
     json_t *jn_known            // NOT owned
 )
@@ -2423,8 +2687,12 @@ PRIVATE int check_known_keys(
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TRANGER,
-                "msg",          "%s", "These are not the keys of this store: a version of them is another key than the one it was written with. Refused",
+                "msg",          "%s", group?
+                    "These are not the keys of this group: a version of them is another key than the one the store used. Refused":
+                    "These are not the keys of this store: a version of them is another key than the one it was written with. Refused",
                 "directory",    "%s", directory,
+                "group",        "%s", group? group: "",
+                "known_by",     "%s", known_by,
                 "version",      "%s", version,
                 "fingerprint",  "%s", json_string_value(jn_fingerprint),
                 "expected",     "%s", expected? expected: "",
@@ -2455,6 +2723,12 @@ int tranger2_install_keyring(
     tr2_keyring_t *old_keyring = tranger_keyring(tranger);
 
     /*
+     *  A job of compression keeps the keyring of the file it has in hand,
+     *  and the blocks read with the old keys are in memory
+     */
+    keys_change_for_zip_jobs(tranger);
+
+    /*
      *  Other keys under a version the store was written with (the file of
      *  another store, or a lost file made again) are refused, before
      *  anything changes: what they write is lost with the good ones, and
@@ -2464,8 +2738,8 @@ int tranger2_install_keyring(
     json_t *jn_known = NULL;    // the same, of the marker of the store
     if(keyring && directory) {
         jn_given = ops->fingerprints(gobj, keyring);
-        jn_known = jn_given? load_marker(gobj, directory): NULL;
-        if(!jn_known || check_known_keys(gobj, directory, jn_given, jn_known) < 0) {
+        jn_known = jn_given? load_marker(gobj, directory, CIPHER_MARKER): NULL;
+        if(!jn_known || check_known_keys(gobj, directory, NULL, CIPHER_MARKER, jn_given, jn_known) < 0) {
             // Error already logged
             JSON_DECREF(jn_given)
             JSON_DECREF(jn_known)
@@ -2508,8 +2782,10 @@ int tranger2_install_keyring(
         json_object_set_new(
             tranger, "__keyring__", json_integer((json_int_t)(size_t)keyring)
         );
+        say_lacking_versions(gobj, tranger, jn_given, jn_known);
     } else {
         encrypt = FALSE;
+        json_object_del(tranger, "cipher_versions_lacking");
         forget_group_keyrings(tranger);
         if(old_keyring) {
             unregister_keyring(old_keyring);
@@ -2564,7 +2840,10 @@ int tranger2_install_keyring(
                  */
                 json_object_update_missing(jn_given, jn_known);
                 if(access(marker_path, F_OK) != 0 || !json_equal(jn_given, jn_known)) {
-                    save_marker(gobj, tranger, directory, jn_given);    // Error already logged
+                    save_marker(gobj, tranger, directory, CIPHER_MARKER,
+                        "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
+                        jn_given
+                    );  // Error already logged
                 }
                 json_object_set_new(tranger, "cipher_required", json_true());
             } else if(keyring && json_is_true(json_object_get(tranger, "cipher_required"))) {
@@ -2816,6 +3095,10 @@ PUBLIC json_t *tranger2_keys_info(json_t *tranger)
         if(jn_fingerprint) {
             json_object_set_new(jn_info, "fingerprint", jn_fingerprint);
         }   // else Error already logged
+    }
+    json_t *jn_lacking = json_object_get(tranger, "cipher_versions_lacking");
+    if(jn_lacking) {
+        json_object_set(jn_info, "versions_lacking", jn_lacking);
     }
     const char *groups_dir = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
     if(groups_dir) {
@@ -4372,6 +4655,7 @@ PUBLIC int tranger2_close_topic(
         return -1;
     }
 
+    take_file_from_zip_jobs(tranger, topic, NULL, NULL);
     close_fd_opened_files(gobj, topic, NULL);
 
     // MONITOR Master Unwatching (MI) topic /disks/
@@ -5464,6 +5748,15 @@ PRIVATE int get_topic_wr_fd( // optimized
                     close_fd_wr_files(gobj, topic, "");
                     fd = open(full_path, O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0);
                 }
+                if(fd < 0 && for_data && errno == ENOENT) {
+                    /*
+                     *  Its content can be compressed: this one goes on after it
+                     */
+                    fd = open_tail_of_compressed(gobj, tranger, topic, key, file_id, full_path);
+                    if(fd < 0 && errno != ENOENT) {
+                        return -1;  // Error already logged
+                    }
+                }
                 if(fd < 0) {
                     fd = create_file(gobj, tranger, topic, key, full_path, keep_running);
                 }
@@ -5491,6 +5784,14 @@ PRIVATE int get_topic_wr_fd( // optimized
              *  files open to write, so the next write of a file comes here
              */
             tr2_touch_path(tranger, full_path);
+
+            /*
+             *  A late record: its file is looked at again by the next
+             *  compression, that closed it when it looked at it
+             */
+            if(for_data && json_object_get(tranger, "zip_looked")) {
+                json_object_del(find_zip_cell(topic, key, file_id), "zip_looked");
+            }
         }
 
         snprintf(relative_path, sizeof(relative_path), "%s`%s", key, filename);
@@ -5585,6 +5886,21 @@ PRIVATE int get_topic_rd_fd(
                 fd = open(full_path, O_RDONLY|O_CLOEXEC, 0);
             }
         }
+        if(fd < 0 && for_data && errno == ENOENT) {
+            /*
+             *  Its content can be compressed (DESIGN-compression.md)
+             */
+            tr2_zfile_t *zfile = open_compressed_content(
+                gobj, tranger, topic_dir, cipher_topic_name(topic), key, file_id
+            );
+            if(zfile) {
+                fd = tr2_zfile_fd(zfile);
+            } else if(errno != ENOENT) {
+                return -1;  // Error already logged
+            } else {
+                fd = open(full_path, O_RDONLY|O_CLOEXEC, 0);    // expanded in between
+            }
+        }
         if(fd<0) {
             /*
              *  A failed READ never leaves the process, on_critical_error or
@@ -5676,6 +5992,20 @@ PRIVATE int last_content_fd = -1;
 PRIVATE uint64_t last_content_size = 0;
 
 /***************************************************************************
+ *  Close a descriptor kept to read or to write. The one of a compressed
+ *  content closes what goes with it.
+ ***************************************************************************/
+PRIVATE void close_kept_fd(int fd)
+{
+    tr2_zfile_t *zfile = tr2_zfiles_opened? tr2_zfile_of_fd(fd): NULL;
+    if(zfile) {
+        tr2_zfile_close(zfile);
+    } else {
+        close(fd);
+    }
+}
+
+/***************************************************************************
  *  Close the descriptors of one key (`jn_value`: its files, by name) and
  *  forget it
  ***************************************************************************/
@@ -5696,14 +6026,14 @@ PRIVATE void close_key_fd_files(
             /*  The value of the iteration (a file name is a key, not a path)  */
             int fd = json_is_integer(jn_value2)? (int)json_integer_value(jn_value2) : -1;
             if(fd >= 0) {
-                close(fd);
+                close_kept_fd(fd);
             }
             json_object_del(jn_value, key2);
         }
     } else {
         int fd = (int)json_integer_value(jn_value);
         if(json_is_integer(jn_value) && fd >= 0) {
-            close(fd);
+            close_kept_fd(fd);
         }
     }
     json_object_del(fd_files, key);
@@ -5905,7 +6235,7 @@ PRIVATE void trim_fd_files(
                         }
                         int fd = json_is_integer(jn_fd)? (int)json_integer_value(jn_fd) : -1;
                         if(fd >= 0) {
-                            close(fd);
+                            close_kept_fd(fd);
                         }
                         last_content_fd = -1;   // a closed number can be another file's next
                         json_object_del(files, filename);
@@ -6592,8 +6922,7 @@ PRIVATE int append_content(
         /*
          *  Saving: an encrypted record (sf_cipher_record) is written as a
          *  frame (tr2_cipher.h), and nothing is written when it cannot be
-         *  encrypted. sf_zip_record is not implemented: when it is,
-         *  compress first, encrypt second.
+         *  encrypted.
          */
         const char *wr_content = content;
         size_t wr_size = content_len + 1; // put the final null
@@ -10314,23 +10643,29 @@ PUBLIC int tranger2_delete_instance(
         return -1;
     }
     if(system_flag & sf_deleted_instance) {
-        // Already dead. Nothing to do, but not an error.
-        return 0;
-    }
-    system_flag |= sf_deleted_instance;
-    set_system_flag(&md_record, system_flag);
+        /*
+         *  Already dead, not an error. Its payload can be there: it was
+         *  deleted with no wipe, or the wipe failed
+         */
+        if(!zero_payload) {
+            return 0;
+        }
+    } else {
+        system_flag |= sf_deleted_instance;
+        set_system_flag(&md_record, system_flag);
 
-    if(rewrite_md_to_file(
-        gobj,
-        tranger,
-        topic,
-        key,
-        md_fd,
-        offset,
-        &md_record
-    )<0) {
-        // Error already logged
-        return -1;
+        if(rewrite_md_to_file(
+            gobj,
+            tranger,
+            topic,
+            key,
+            md_fd,
+            offset,
+            &md_record
+        )<0) {
+            // Error already logged
+            return -1;
+        }
     }
 
     /*----------------------------------------*
@@ -10347,6 +10682,12 @@ PUBLIC int tranger2_delete_instance(
         )) {
             // Error already logged
             return -1;
+        }
+        int wiped = wipe_compressed_payload(
+            gobj, tranger, topic, key, file_id, payload_offset, payload_size
+        );
+        if(wiped != 0) {
+            return wiped < 0? -1: 0;    // Error already logged
         }
         int data_fd = get_topic_wr_fd(gobj, tranger, topic, key, TRUE, file_id, FALSE);
         if(data_fd < 0) {
@@ -13178,6 +13519,36 @@ PRIVATE BOOL path_is_file(const char *path, const struct stat *st_file)
 }
 
 /***************************************************************************
+ *  CLIENT: is the content kept open the one at its path (`data_path`, the
+ *  .json)? A compressed content is at another path, and what goes on after
+ *  it is at `data_path`: it is opened now, while the md2 is known to be
+ *  the one of this life.
+ ***************************************************************************/
+PRIVATE BOOL content_fd_is_in_place(int data_fd, const char *data_path, const struct stat *st_data)
+{
+    tr2_zfile_t *zfile = tr2_zfiles_opened? tr2_zfile_of_fd(data_fd): NULL;
+    if(!zfile) {
+        return path_is_file(data_path, st_data);
+    }
+    char zjson_path[PATH_MAX + 8];
+    snprintf(zjson_path, sizeof(zjson_path), "%.*s%s",
+        (int)(strlen(data_path) - strlen("json")), data_path, TR2_ZIP_EXT);
+    if(!path_is_file(zjson_path, st_data)) {
+        return FALSE;
+    }
+    struct stat st_tail;
+    int tail_fd = tr2_zfile_tail(zfile);
+    if(tail_fd >= 0) {
+        return (fstat(tail_fd, &st_tail) == 0 && path_is_file(data_path, &st_tail))? TRUE: FALSE;
+    }
+    tail_fd = open(data_path, O_RDONLY|O_CLOEXEC);
+    if(tail_fd >= 0) {
+        tr2_zfile_set_tail(zfile, tail_fd);
+    }
+    return TRUE;
+}
+
+/***************************************************************************
  *  CLIENT: the read descriptor kept of `file_id` of the key, its md2 or its
  *  content, named as get_topic_rd_fd() names it; 0 if none is kept
  ***************************************************************************/
@@ -13301,7 +13672,7 @@ PRIVATE BOOL keys_are_the_life_of(
                 return FALSE;   // Error already logged
             }
             if(fstat(data_fd, &st_data) == 0 &&
-                    path_is_file(data_path, &st_data) &&
+                    content_fd_is_in_place(data_fd, data_path, &st_data) &&
                     path_is_file(md2_path, pin)) {
                 json_t *fd_life = json_object_get(topic, "rd_fd_life");
                 if(!fd_life) {
@@ -16577,7 +16948,9 @@ PRIVATE int remove_purged_files(
     json_t *file_ids    // not owned
 )
 {
-    static const char *suffixes[] = {".json", ".md2", ".unordered", ".tm_unordered", NULL};
+    static const char *suffixes[] = {
+        ".json", "." TR2_ZIP_EXT, ".md2", ".unordered", ".tm_unordered", NULL
+    };
 
     int failed = remove_purged_links(gobj, topic_directory, key, file_ids);
     if(failed > 0) {
@@ -16803,7 +17176,9 @@ PRIVATE int archive_purged_files(
     size_t batch_path_size
 )
 {
-    static const char *suffixes[] = {".json", ".md2", ".unordered", ".tm_unordered", NULL};
+    static const char *suffixes[] = {
+        ".md2", ".json", "." TR2_ZIP_EXT, ".unordered", ".tm_unordered", NULL
+    };
     static const char *topic_files[] = {"topic_desc.json", "topic_cols.json", NULL};
     const char *topic_name = tranger2_topic_name(topic);
     const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
@@ -16893,8 +17268,8 @@ PRIVATE int archive_purged_files(
     }
 
     /*
-     *  The links: the content and the md2 of every file must be there, the
-     *  markers only if they are
+     *  The links: the md2 of every file and its content (plain, compressed,
+     *  or both) must be there, the markers only if they are
      */
     const char *failed = NULL;
     int err = 0;    // the errno of a link() that failed; 0 for a path too long (build_path() logged it)
@@ -16903,6 +17278,7 @@ PRIVATE int archive_purged_files(
     int idx; json_t *jn_file_id;
     json_array_foreach(file_ids, idx, jn_file_id) {
         const char *file_id = json_string_value(jn_file_id);
+        BOOL content_linked = FALSE;
         for(int i = 0; suffixes[i] && !failed; i++) {
             char filename[NAME_MAX + 1];
             if(snprintf(filename, sizeof(filename), "%s%s", file_id, suffixes[i]) >= (int)sizeof(filename)) {
@@ -16914,7 +17290,10 @@ PRIVATE int archive_purged_files(
                 failed = "the path of a file is too long";
                 break;
             }
-            if(link(src, dst) < 0 && !(errno == ENOENT && i >= 2)) {
+            BOOL is_content = (i == 1 || i == 2)? TRUE: FALSE;
+            if(link(src, dst) == 0) {
+                content_linked = (content_linked || is_content)? TRUE: FALSE;
+            } else if(errno != ENOENT || i == 0 || (i == 2 && !content_linked)) {
                 err = errno;
                 failed = "link() of a file FAILED";
             }
@@ -17321,7 +17700,9 @@ PRIVATE json_t *load_key_cache_from_disk(
      */
     json_t *purge_left = NULL;
     if(master && purged_upto) {
-        static const char *suffixes[] = {".md2", ".json", ".unordered", ".tm_unordered", NULL};
+        static const char *suffixes[] = {
+            ".md2", ".json", "." TR2_ZIP_EXT, ".unordered", ".tm_unordered", NULL
+        };
         for(int i=0; i<da.count; i++) {
             const char *filename = da.items[i];
             if(filename[0] == '.') {
@@ -17361,6 +17742,10 @@ PRIVATE json_t *load_key_cache_from_disk(
         size_t filename_len = strlen(filename);
         if(filename_len < sizeof(".md2") - 1 ||
                 strcmp(filename + filename_len - (sizeof(".md2") - 1), ".md2") != 0) {
+            if(master && filename_len > sizeof("json.new") - 1 &&
+                    strcmp(filename + filename_len - (sizeof("json.new") - 1), "json.new") == 0) {
+                remove_unfinished_file(gobj, full_path, filename);
+            }
             continue;   // a content file, a marker: the listing of a master has them all
         }
         char file_id[NAME_MAX];
@@ -18271,6 +18656,67 @@ PRIVATE int md2_row_frame_is_whole(
 }
 
 /***************************************************************************
+ *  md2_row_content_is_whole() for a row whose content is compressed: see
+ *  there. The content is plain whatever the row says, the text of a json
+ *  value and at least one NUL (tr2_zip.h).
+ ***************************************************************************/
+PRIVATE int md2_row_compressed_is_whole(
+    hgobj gobj,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    tr2_zfile_t *zfile,
+    const char *content_path,
+    const md2_record_t *row,
+    uint16_t system_flag
+)
+{
+    zip_place_t place;
+    tr2_zip_crypt_t crypt;
+    const char *why = "";
+    set_zip_place(&place, &crypt, tranger_of_path(content_path), topic_name, key, file_id);
+    const char *p = tr2_zfile_read(gobj, zfile, row->__offset__, row->__size__, &crypt, &why);
+    if(!p) {
+        if(place.opened == TR2_CIPHER_NO_KEY) {
+            return CONTENT_NO_KEY;
+        }
+        if(place.opened == TR2_CIPHER_BAD_TAG) {
+            return CONTENT_BAD_TAG;
+        }
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot check the torn tail of a md2 file, its compressed content cannot be read: not cut",
+            "cause",        "%s", why,
+            "path",         "%s", content_path,
+            "offset",       "%lu", (unsigned long)row->__offset__,
+            NULL
+        );
+        return -1;
+    }
+    size_t size = (size_t)row->__size__;
+    size_t text = strnlen(p, size);
+    for(size_t i = text; i < size; i++) {
+        if(p[i] != 0) {
+            return CONTENT_NOT_WHOLE;
+        }
+    }
+    if(text == 0) {
+        return (system_flag & sf_deleted_instance)? CONTENT_WHOLE: CONTENT_NOT_WHOLE;
+    }
+    if(text == size) {
+        return CONTENT_NOT_WHOLE;
+    }
+    json_error_t error = {0};
+    json_t *jn = json_loadb(p, text, RECORD_LOAD_FLAGS, &error);
+    if(!jn) {
+        return parse_failed_for_memory(&error)? CONTENT_TOO_LARGE: CONTENT_NOT_WHOLE;
+    }
+    JSON_DECREF(jn)
+    return CONTENT_WHOLE;
+}
+
+/***************************************************************************
  *  Is the content that `row` names WHOLE: what an append wrote for it?
  *  An append writes the text of a json value and one NUL after it (see
  *  tranger2_append_record: json_dumps() and __size__ = its length + 1), so
@@ -18292,8 +18738,8 @@ PRIVATE int md2_row_frame_is_whole(
  *  its bytes changed, or the row names another place, or this process was
  *  given the keys of another store. A frame larger than the largest memory
  *  block is CONTENT_TOO_LARGE when its header is good.
- *  sf_zip_record is not implemented: an append writes no other content.
- *  If it is implemented, this check must know its content too.
+ *  A content that is compressed (`zfile`) is read from there, see
+ *  md2_row_compressed_is_whole(). An append writes no other content.
  *
  *  A content that this process cannot parse is not a content that is not
  *  a record. MEM_MAX_BLOCK is set per yuno, and the yuno that wrote the
@@ -18322,13 +18768,19 @@ PRIVATE int md2_row_content_is_whole(
     const char *content_path,
     const md2_record_t *row,
     uint16_t system_flag,
-    uint64_t content_size
+    uint64_t content_size,
+    tr2_zfile_t *zfile      // the content compressed, NULL if none
 )
 {
     if(row->__size__ < 2 ||
             row->__offset__ > content_size ||
             row->__size__ > content_size - row->__offset__) {
         return CONTENT_NOT_WHOLE;
+    }
+    if(zfile && row_content_is_inside(row, tr2_zfile_content_size(zfile))) {
+        return md2_row_compressed_is_whole(
+            gobj, topic_name, key, file_id, zfile, content_path, row, system_flag
+        );
     }
 
     if(system_flag & sf_cipher_record) {
@@ -18472,7 +18924,8 @@ PRIVATE int check_torn_md2_rows(
     off_t md2_size,
     int content_fd,
     const char *content_path,
-    uint64_t content_size
+    uint64_t content_size,
+    tr2_zfile_t *zfile      // the content compressed, NULL if none
 )
 {
     off_t row_size = (off_t)sizeof(md2_record_t);
@@ -18493,7 +18946,7 @@ PRIVATE int check_torn_md2_rows(
         end_cause = "its content ends the content file";
     } else {
         int whole = md2_row_content_is_whole(
-            gobj, topic_name, key, file_id, content_fd, content_path, &end_row, end_flag, content_size
+            gobj, topic_name, key, file_id, content_fd, content_path, &end_row, end_flag, content_size, zfile
         );
         if(whole < 0) {
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
@@ -18541,7 +18994,7 @@ PRIVATE int check_torn_md2_rows(
     md2_record_t *bad_row = &last_row;
     md2_record_t prev_row;
     int whole = md2_row_content_is_whole(
-        gobj, topic_name, key, file_id, content_fd, content_path, &last_row, last_flag, content_size
+        gobj, topic_name, key, file_id, content_fd, content_path, &last_row, last_flag, content_size, zfile
     );
     if(whole < 0) {
         return TORN_TAIL_NOT_CHECKED;  // Error already logged
@@ -18569,7 +19022,7 @@ PRIVATE int check_torn_md2_rows(
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
         }
         whole = md2_row_content_is_whole(
-            gobj, topic_name, key, file_id, content_fd, content_path, &prev_row, prev_flag, content_size
+            gobj, topic_name, key, file_id, content_fd, content_path, &prev_row, prev_flag, content_size, zfile
         );
         if(whole < 0) {
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
@@ -18741,8 +19194,21 @@ PRIVATE int check_torn_md2_tail(
     );
 
     int content_fd = open(content_path, O_RDONLY|O_CLOEXEC, 0);
-    struct stat content_st;
-    if(content_fd < 0 || (content_end < 0 && fstat(content_fd, &content_st) < 0)) {
+    int content_errno = errno;
+    tr2_zfile_t *zfile = open_compressed_content(
+        gobj, tranger_of_path(content_path), topic_directory, topic_name, key, file_id
+    );
+    if(!zfile && errno != ENOENT) {
+        if(content_fd >= 0) {
+            close(content_fd);
+        }
+        return TORN_TAIL_NOT_CHECKED;  // Error already logged
+    }
+    struct stat content_st = {0};
+    if(content_fd < 0 && content_errno == ENOENT && zfile) {
+        content_st.st_size = (off_t)tr2_zfile_content_size(zfile);  // all of it is compressed
+    } else if(content_fd < 0 || (content_end < 0 && fstat(content_fd, &content_st) < 0)) {
+        errno = content_fd < 0? content_errno: errno;
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -18758,6 +19224,9 @@ PRIVATE int check_torn_md2_tail(
         if(content_fd >= 0) {
             close(content_fd);
         }
+        if(zfile) {
+            tr2_zfile_close(zfile);
+        }
         return TORN_TAIL_NOT_CHECKED;
     }
     uint64_t content_size = (uint64_t)(content_end < 0? content_st.st_size: content_end);
@@ -18772,9 +19241,15 @@ PRIVATE int check_torn_md2_tail(
         md2_size,
         content_fd,
         content_path,
-        content_size
+        content_size,
+        zfile
     );
-    close(content_fd);
+    if(content_fd >= 0) {
+        close(content_fd);
+    }
+    if(zfile) {
+        tr2_zfile_close(zfile);
+    }
     return ret;
 }
 
@@ -18922,7 +19397,7 @@ PRIVATE off_t size_of_rows_with_content(
     memcpy(content_path + ln - 4, ".json", sizeof(".json"));
 
     struct stat content_st;
-    if(stat(content_path, &content_st) < 0) {
+    if(stat_content(content_path, &content_st) < 0) {
         /*
          *  Not logged here: the read of a record says it, and an append is
          *  refused. For a replica it can be a key deleted under the reader
@@ -19139,7 +19614,7 @@ PRIVATE int check_content_before_append(
     }
     close(fd);
 
-    if(stat(content_path, &content_st) == 0 &&
+    if(stat_content(content_path, &content_st) == 0 &&
             row_content_is_inside(&last_row, (uint64_t)content_st.st_size)) {
         json_object_del(file_cell, "content_short");    // repaired by hand
         return 0;
@@ -23835,6 +24310,1915 @@ PUBLIC json_t *tranger2_read_record_content( // return is yours
 }
 
 /***************************************************************************
+ *
+ *      THE COMPRESSED CONTENT OF A FILE (DESIGN-compression.md)
+ *
+ *  A file of a key that takes no more records can have its content in
+ *  `<file_id>.zjson` (tr2_zip.h) and not in `<file_id>.json`. Its md2 does
+ *  not change: the rows name the same offsets and sizes.
+ *
+ *  A record appended later goes to a new `<file_id>.json` that starts with a
+ *  hole of the size of the compressed content (its TAIL), so its offset goes
+ *  on from there and an append does nothing special. With the two files,
+ *  what is inside the size of the .zjson is read from it.
+ *
+ *  Nobody pays for it but who meets it: a reader looks for a .zjson when
+ *  there is no .json, or when a content starts with a 0 (a hole, or a
+ *  deleted record).
+ ***************************************************************************/
+
+/***************************************************************************
+ *  The cipher of the blocks: the one of the records, in a place that no
+ *  record has
+ ***************************************************************************/
+PRIVATE int seal_zip_block(
+    hgobj gobj,
+    void *user_data,
+    uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
+    const char *plain,
+    size_t plain_len,
+    uint8_t *frame
+)
+{
+    zip_place_t *place = user_data;
+    if(!place->keyring || !cipher_ops) {
+        return TR2_CIPHER_NO_KEY;
+    }
+    return cipher_ops->seal(
+        gobj, place->keyring, place->topic_name, place->key, place->file_id,
+        offset, t, tm, plain, plain_len, frame
+    );
+}
+
+PRIVATE int open_zip_block(
+    hgobj gobj,
+    void *user_data,
+    uint64_t offset,
+    uint64_t t,
+    uint64_t tm,
+    const uint8_t *frame,
+    size_t frame_len,
+    char *plain
+)
+{
+    zip_place_t *place = user_data;
+    place->opened = cipher_open(
+        gobj, place->tranger, place->topic_name, place->key, place->file_id,
+        offset, t, tm, frame, frame_len, plain
+    );
+    return place->opened;
+}
+
+PRIVATE void set_zip_place(
+    zip_place_t *place,
+    tr2_zip_crypt_t *crypt,
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *file_id
+)
+{
+    place->tranger = tranger;
+    place->topic_name = topic_name;
+    place->key = key;
+    place->keyring = NULL;
+    place->opened = 0;
+    build_file_name(place->file_id, sizeof(place->file_id), file_id, TR2_ZIP_EXT);
+    crypt->user_data = place;
+    crypt->seal = seal_zip_block;
+    crypt->open = open_zip_block;
+}
+
+/***************************************************************************
+ *  A read that failed for its key or its tag counts as the one of a record
+ ***************************************************************************/
+PRIVATE void count_cipher_failure(json_t *tranger, int opened)
+{
+    const char *counter = opened == TR2_CIPHER_NO_KEY? "cipher_reads_no_key":
+        opened == TR2_CIPHER_BAD_TAG? "cipher_reads_bad_tag": NULL;
+    if(counter && tranger) {
+        json_object_set_new(tranger, counter,
+            json_integer(json_integer_value(json_object_get(tranger, counter)) + 1)
+        );
+    }
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL zjson_path_of(
+    char *bf,
+    size_t bfsize,
+    const char *topic_directory,
+    const char *key,
+    const char *file_id
+)
+{
+    char name[NAME_MAX + 8];
+    snprintf(name, sizeof(name), "%s.%s", file_id, TR2_ZIP_EXT);
+    return build_path(bf, bfsize, topic_directory, "keys", key, name, NULL)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Open the compressed content of a file of a key. NULL with errno ENOENT:
+ *  it has none. NULL with another errno: logged.
+ ***************************************************************************/
+PRIVATE tr2_zfile_t *open_compressed_content(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_directory,
+    const char *topic_name,     // cipher_topic_name()
+    const char *key,
+    const char *file_id
+)
+{
+    char path[PATH_MAX];
+    if(!zjson_path_of(path, sizeof(path), topic_directory, key, file_id)) {
+        errno = ENAMETOOLONG;
+        return NULL;    // Error already logged
+    }
+    zip_place_t place;
+    tr2_zip_crypt_t crypt;
+    const char *why = "";
+    set_zip_place(&place, &crypt, tranger, topic_name, key, file_id);
+    tr2_zfile_t *zfile = tr2_zfile_open(gobj, path, &crypt, &why);
+    if(!zfile && errno != ENOENT) {
+        int err = errno;
+        count_cipher_failure(tranger, place.opened);
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot open the compressed content of a file of a key: its records are not read",
+            "cause",        "%s", why,
+            "path",         "%s", path,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        errno = err;
+    }
+    return zfile;
+}
+
+/***************************************************************************
+ *  stat() of the content of a file of a key, by the path of its .json. With
+ *  no .json its content can be compressed: the size is then the one of the
+ *  content, and the rest is of the .zjson. Return 0, or -1 with errno.
+ ***************************************************************************/
+PRIVATE int stat_content(const char *content_path, struct stat *st)
+{
+    if(stat(content_path, st) == 0) {
+        return 0;
+    }
+    size_t ln = strlen(content_path);
+    if(errno != ENOENT || ln < sizeof("json")) {
+        return -1;
+    }
+    char path[PATH_MAX + 8];
+    uint64_t content_size = 0;
+    snprintf(path, sizeof(path), "%.*s%s", (int)(ln - strlen("json")), content_path, TR2_ZIP_EXT);
+    if(stat(path, st) < 0 || tr2_zip_content_size(path, &content_size) < 0) {
+        return -1;
+    }
+    st->st_size = (off_t)content_size;
+    return 0;
+}
+
+/***************************************************************************
+ *  A file made with another name, `<name>.new`: nobody else has it open. One
+ *  that a crash left is removed first.
+ ***************************************************************************/
+PRIVATE int open_new_file(const char *new_path, int permission)
+{
+    if(unlink(new_path) < 0 && errno != ENOENT) {
+        return -1;
+    }
+    return open(new_path, O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, permission);
+}
+
+/***************************************************************************
+ *  MASTER: the first append into a file whose content is compressed. Make
+ *  the .json that goes on after it: a hole of its size. It is made with
+ *  another name and renamed, so a crash leaves no .json of another size,
+ *  where a record would be written on top of the ones compressed.
+ *
+ *  Return its descriptor, to write. -1 with errno ENOENT: the content is
+ *  not compressed. -1 with another errno: logged.
+ ***************************************************************************/
+PRIVATE int open_tail_of_compressed(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    const char *content_path
+)
+{
+    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
+    char zjson_path[PATH_MAX];
+    if(!zjson_path_of(zjson_path, sizeof(zjson_path), topic_dir, key, file_id)) {
+        errno = ENAMETOOLONG;
+        return -1;  // Error already logged
+    }
+    uint64_t content_size = 0;
+    if(tr2_zip_content_size(zjson_path, &content_size) < 0) {
+        int err = errno;
+        if(err != ENOENT) {
+            gobj_log_critical(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot append into a file whose content is compressed: the size of that content cannot be read",
+                "path",         "%s", zjson_path,
+                "errno",        "%d", err,
+                "serrno",       "%s", strerror(err),
+                NULL
+            );
+            errno = err;
+        }
+        return -1;
+    }
+
+    /*
+     *  A job that expands this file writes one with the same name
+     */
+    take_file_from_zip_jobs(tranger, topic, key, file_id);
+
+    char new_path[PATH_MAX + 8];
+    snprintf(new_path, sizeof(new_path), "%s.new", content_path);
+    int permission = (int)kw_get_int(gobj, tranger, "rpermission", 0660, KW_REQUIRED);
+    int fd = open_new_file(new_path, permission);
+    if(fd < 0 || fchmod(fd, permission) < 0 || ftruncate(fd, (off_t)content_size) < 0 ||
+            rename(new_path, content_path) < 0) {
+        int err = errno;
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot append into a file whose content is compressed: the file of its new records cannot be made",
+            "path",         "%s", content_path,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+            unlink(new_path);
+        }
+        errno = (err == ENOENT)? EIO: err;
+        return -1;
+    }
+    tr2_touch_parent(tranger, content_path);
+    return fd;
+}
+
+/***************************************************************************
+ *  MASTER: a file made with another name and never renamed: the process
+ *  ended before (`<file_id>.zjson.new`, `<file_id>.json.new`)
+ ***************************************************************************/
+PRIVATE void remove_unfinished_file(hgobj gobj, const char *directory, const char *filename)
+{
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), directory, filename, NULL)) {
+        return;     // Error already logged
+    }
+    if(a_zip_job_writes(path)) {
+        return;     // it is not finished yet
+    }
+    if(unlink(path) < 0 && errno != ENOENT) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot remove a file of a compression that did not finish, unlink() FAILED",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "File of a compression that did not finish removed: the content is where it was",
+        "path",         "%s", path,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  Nothing but zeros? The first byte says that a content was wiped, and not
+ *  that the wipe came to its end
+ ***************************************************************************/
+PRIVATE BOOL only_zeros(const char *bf, size_t size)
+{
+    return (size == 0 || (bf[0] == 0 && memcmp(bf, bf + 1, size - 1) == 0))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Is nothing of a record in a .json? There is no file, or it has only zeros
+ *  there: the hole of a tail, or a record that was wiped in it already.
+ ***************************************************************************/
+PRIVATE BOOL nothing_in_content(const char *path, uint64_t offset, uint64_t size)
+{
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        return errno == ENOENT? TRUE: FALSE;
+    }
+    char bf[4096];
+    BOOL nothing = TRUE;
+    while(size > 0) {
+        ssize_t ln = pread(fd, bf, size < sizeof(bf)? (size_t)size: sizeof(bf), (off_t)offset);
+        if(ln <= 0 || !only_zeros(bf, (size_t)ln)) {
+            nothing = FALSE;    // with a read that failed the wipe goes on, and says why it cannot
+            break;
+        }
+        offset += (uint64_t)ln;
+        size -= (uint64_t)ln;
+    }
+    close(fd);
+    return nothing;
+}
+
+/***************************************************************************
+ *  MASTER: zero the content of a record that is compressed: its file is
+ *  written again, with every other block copied as it is. The time is the
+ *  one of the copy of the file.
+ *
+ *  Return 1 when it is done, and there is no other copy of the content; 0
+ *  when the content has to be wiped in the .json (it is not compressed, or a
+ *  crash left it in the two files); -1 logged.
+ ***************************************************************************/
+PRIVATE int wipe_compressed_payload(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    uint64_t size
+)
+{
+    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
+    const char *topic_name = cipher_topic_name(topic);
+    tr2_zfile_t *zfile = open_compressed_content(gobj, tranger, topic_dir, topic_name, key, file_id);
+    if(!zfile) {
+        return errno == ENOENT? 0: -1;  // Error already logged
+    }
+    uint64_t content_size = tr2_zfile_content_size(zfile);
+    if(offset > content_size || size > content_size - offset) {
+        tr2_zfile_close(zfile);
+        return 0;   // it was appended later
+    }
+
+    /*
+     *  A job that has this file in hand writes one with the same name, and
+     *  it copies the content that goes away
+     */
+    take_file_from_zip_jobs(tranger, topic, key, file_id);
+
+    zip_place_t place;
+    tr2_zip_crypt_t crypt;
+    set_zip_place(&place, &crypt, tranger, topic_name, key, file_id);
+    const char *why = "";
+    int ret = -1;
+    char zjson_path[PATH_MAX] = "";
+    char new_path[PATH_MAX + 8] = "";
+    char key_directory[PATH_MAX] = "";
+    char *content = NULL;
+    tr2_zwriter_t *zwriter = NULL;
+    do {
+        if(!zjson_path_of(zjson_path, sizeof(zjson_path), topic_dir, key, file_id) ||
+                !build_path(key_directory, sizeof(key_directory), topic_dir, "keys", key, NULL)) {
+            why = "the path is too long";
+            break;
+        }
+        if(tr2_zfile_is_sealed(zfile)) {
+            place.keyring = keyring_of_frame(gobj, tranger, tr2_zfile_seal_head(zfile));
+            if(!place.keyring) {
+                why = tr2_cipher_strerror(TR2_CIPHER_NO_KEY);
+                break;
+            }
+        }
+        char content_path[PATH_MAX + 8];
+        snprintf(content_path, sizeof(content_path), "%.*s%s",
+            (int)(strlen(zjson_path) - strlen(TR2_ZIP_EXT)), zjson_path, "json");
+        const char *now = tr2_zfile_read(gobj, zfile, offset, size, &crypt, &why);
+        if(!now) {
+            break;
+        }
+        if(only_zeros(now, size)) {
+            /*
+             *  It was wiped before: the file is changed in one step, but
+             *  that step can be not durable yet
+             */
+            if(fsync_directory(gobj, key_directory) < 0) {
+                why = "the directory cannot be synced: after a power cut the content can be there again";
+                break;
+            }
+            ret = nothing_in_content(content_path, offset, size)? 1: 0;
+            break;
+        }
+        snprintf(new_path, sizeof(new_path), "%s.new", zjson_path);
+        zwriter = tr2_zwriter_open(
+            gobj, new_path, (int)kw_get_int(gobj, tranger, "rpermission", 0660, KW_REQUIRED),
+            tr2_zfile_is_sealed(zfile), &why
+        );
+        if(!zwriter) {
+            break;
+        }
+        uint32_t n_blocks = tr2_zfile_blocks(zfile);
+        uint32_t idx;
+        BOOL found = FALSE;
+        for(idx = 0; idx < n_blocks; idx++) {
+            uint64_t block_offset;
+            size_t block_size;
+            tr2_zfile_block_place(zfile, idx, &block_offset, &block_size);
+            if(offset < block_offset || offset - block_offset >= block_size) {
+                if(tr2_zwriter_copy(zwriter, zfile, idx, &why) < 0) {
+                    break;
+                }
+                continue;
+            }
+            const char *block = tr2_zfile_read_block(
+                gobj, zfile, idx, &block_offset, &block_size, &crypt, &why
+            );
+            if(!block) {
+                break;
+            }
+            if(size > block_size - (offset - block_offset)) {
+                why = "the record is not whole in its block";
+                break;
+            }
+            content = gbmem_malloc(block_size);
+            if(!content) {
+                why = "no memory";
+                break;
+            }
+            memcpy(content, block, block_size);
+            memset(content + (offset - block_offset), 0, size);
+            if(tr2_zwriter_add(zwriter, block_offset, content, block_size, &crypt, &why) < 0) {
+                break;
+            }
+            found = TRUE;
+        }
+        if(idx < n_blocks) {
+            break;
+        }
+        if(!found) {
+            why = "no block has the record";
+            break;
+        }
+        int64_t written = tr2_zwriter_finish(zwriter, content_size, &crypt, &why);
+        zwriter = NULL;
+        if(written < 0) {
+            break;
+        }
+        if(rename(new_path, zjson_path) < 0) {
+            why = "rename() FAILED";
+            unlink(new_path);
+            break;
+        }
+        close_fd_rd_files(gobj, topic, key);
+        json_object_del(find_zip_cell(topic, key, file_id), "zip_looked");  // its zeros can make it smaller
+        if(fsync_directory(gobj, key_directory) < 0) {
+            why = "the directory cannot be synced: after a power cut the content can be there again";
+            break;
+        }
+        ret = nothing_in_content(content_path, offset, size)? 1: 0;
+    } while(0);
+
+    if(ret < 0) {
+        /*
+         *  Not `on_critical_error`: it needs room for a copy of the file, a
+         *  full disk is a cause of every day, and nothing changed in the
+         *  store. The caller is told, and can ask again.
+         */
+        gobj_log_critical(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot wipe the content of a record, it is compressed and its file cannot be written again",
+            "cause",        "%s", why,
+            "topic",        "%s", tranger2_topic_name(topic),
+            "key",          "%s", key,
+            "path",         "%s", zjson_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+    if(content) {
+        gbmem_free(content);
+    }
+    if(zwriter) {
+        tr2_zwriter_abort(zwriter);
+    }
+    tr2_zfile_close(zfile);
+    return ret;
+}
+
+/***************************************************************************
+ *
+ *      THE JOB THAT COMPRESSES (OR EXPANDS) THE OLD FILES OF A TOPIC
+ *
+ *  It works in slices, tranger2_compress_step(), and nothing in the store
+ *  changes until a file is whole with another name. Then its sources are
+ *  looked at again: a file that somebody wrote meanwhile (a late append, a
+ *  wipe) is left for another pass. So the job holds no lock, and the yuno
+ *  goes on between two slices.
+ ***************************************************************************/
+#define ZIP_DISK_BLOCK      4096
+#define ZIP_MIN_CONTENT     ZIP_DISK_BLOCK      // nothing to gain
+#define ZIP_MIN_TAIL        TR2_ZIP_BLOCK_SIZE  // a tail this small stays as it is
+#define ZIP_QUIET_S         10                  // a file written this recently is left for another pass
+#define ZIP_ROWS_READ       1024                // rows of the md2 read at once
+#define ZIP_CAUSES_KEPT     20                  // files left that the report names
+
+typedef enum {
+    ZIP_NEXT = 0,       // the unit of work is done, there is more
+    ZIP_FILE_DONE,      // the file in hand is finished, or left
+    ZIP_STOP            // a write failed: the job ends
+} zip_unit_t;
+
+struct tranger2_compress_s {
+    tranger2_compress_t *next;  // zip_jobs
+    json_t *tranger;            // not owned
+    char topic_name[NAME_MAX + 1];
+    tranger2_compress_op_t op;
+    char cut_id[NAME_MAX];      // the files before this one
+    BOOL finished;
+    BOOL failed;
+
+    json_t *jn_keys;            // the keys to look at
+    size_t key_idx;
+    json_t *jn_file_ids;        // the files of the key in hand, NULL: no key in hand
+    size_t file_idx;
+    BOOL later;                 // the file in hand must be looked at again by the next pass
+    char key[NAME_MAX + 1];
+
+    json_int_t files;           // what was done
+    json_int_t files_left;
+    json_int_t rows;
+    json_int_t bytes_before;
+    json_int_t bytes_after;
+    json_t *jn_left;            // the first causes
+
+    /*
+     *  The file in hand
+     */
+    BOOL in_hand;               // take_file_from_zip_jobs() can take it, between two slices
+    json_t *topic;              // not owned: the close of the topic takes the file
+    char file_id[NAME_MAX];
+    char key_directory[PATH_MAX];
+    char json_path[PATH_MAX];
+    char zjson_path[PATH_MAX];
+    char md2_path[PATH_MAX];
+    char new_path[PATH_MAX + 8];
+    int json_fd;                // -1: there is no .json
+    int md2_fd;
+    int out_fd;                 // the .json that an expand writes
+    struct stat st_json;
+    struct stat st_md2;
+    struct stat st_zjson;       // of zfile
+    tr2_zfile_t *zfile;         // what is compressed already
+    uint64_t zipped;            // its size of content, 0 with none
+    BOOL twice;                 // a crash left that content in the .json too
+    uint64_t content_size;      // of the file when it is finished
+    BOOL seal;                  // it has encrypted records: begin it again, encrypted
+    uint8_t seal_head[TR2_FRAME_HEADER_SIZE];   // of the first one: it names the keyring
+    BOOL sealed;
+    tr2_zwriter_t *zwriter;
+    zip_place_t place;
+    tr2_zip_crypt_t crypt;
+    uint32_t block_idx;         // blocks of zfile done
+    uint64_t row;               // rows done
+    uint64_t n_rows;
+    uint64_t content_end;       // where the last row done ends
+    uint64_t copied;            // expand: of the tail
+    char *content;
+    size_t content_size_bf;
+    md2_record_t md2_rows[ZIP_ROWS_READ];
+    uint64_t rows_first;        // the row of md2_rows[0]
+    uint64_t rows_read;
+};
+
+PRIVATE tranger2_compress_t *zip_jobs = NULL;   // the ones open in this process
+
+/***************************************************************************
+ *  A buffer of the job of at least `size` bytes
+ ***************************************************************************/
+PRIVATE BOOL zip_job_buffer(tranger2_compress_t *job, size_t size)
+{
+    if(size <= job->content_size_bf) {
+        return TRUE;
+    }
+    GBMEM_FREE(job->content)
+    job->content_size_bf = 0;
+    job->content = gbmem_malloc(size);
+    if(!job->content) {
+        return FALSE;   // Error already logged
+    }
+    job->content_size_bf = size;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  Leave the file in hand: what was written of the new one goes
+ ***************************************************************************/
+PRIVATE void zip_job_drop_file(tranger2_compress_t *job)
+{
+    if(job->zwriter) {
+        tr2_zwriter_abort(job->zwriter);
+        job->zwriter = NULL;
+    }
+    if(job->out_fd >= 0) {
+        close(job->out_fd);
+        unlink(job->new_path);
+        job->out_fd = -1;
+    }
+    if(job->zfile) {
+        tr2_zfile_close(job->zfile);
+        job->zfile = NULL;
+    }
+    if(job->json_fd >= 0) {
+        close(job->json_fd);
+        job->json_fd = -1;
+    }
+    if(job->md2_fd >= 0) {
+        close(job->md2_fd);
+        job->md2_fd = -1;
+    }
+    job->in_hand = FALSE;
+}
+
+/***************************************************************************
+ *  MASTER: somebody is going to write a file, or to take away what a job
+ *  borrows (the keyring, the topic). The jobs leave the file they have in
+ *  hand, and take it again, from its beginning, in their next slice.
+ *  NULL: any topic, any key, any file.
+ ***************************************************************************/
+PRIVATE void take_file_from_zip_jobs(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id
+)
+{
+    for(tranger2_compress_t *job = zip_jobs; job; job = job->next) {
+        if(job->in_hand && job->tranger == tranger &&
+                (!topic || job->topic == topic) &&
+                (!key || strcmp(job->key, key) == 0) &&
+                (!file_id || strcmp(job->file_id, file_id) == 0)) {
+            zip_job_drop_file(job);
+        }
+    }
+}
+
+/***************************************************************************
+ *  Is `path` the file that a job writes now?
+ ***************************************************************************/
+PRIVATE BOOL a_zip_job_writes(const char *path)
+{
+    for(tranger2_compress_t *job = zip_jobs; job; job = job->next) {
+        if((job->zwriter || job->out_fd >= 0) && strcmp(job->new_path, path) == 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  A file that a pass looked at has the mark "zip_looked" in its cell of the
+ *  cache, and TRANGER2_COMPRESS_NEW does not look at it again. The mark goes
+ *  when the file is opened to write (get_topic_wr_fd(): so who marks a file
+ *  closes it), and none is good after a change of the keys: a file can be
+ *  left for a version of its key that was not in them.
+ ***************************************************************************/
+PRIVATE void zip_look_again(json_t *tranger)
+{
+    json_t *looked = json_object_get(tranger, "zip_looked");
+    if(looked) {
+        json_object_set_new(tranger, "zip_looked", json_integer(json_integer_value(looked) + 1));
+    }
+}
+
+/***************************************************************************
+ *  The cell of a file, or NULL
+ ***************************************************************************/
+PRIVATE json_t *find_zip_cell(json_t *topic, const char *key, const char *file_id)
+{
+    json_t *cells = json_object_get(json_object_get(json_object_get(topic, "cache"), key), "files");
+    size_t first = 0;
+    size_t end = json_array_size(cells);
+    while(first < end) {
+        size_t middle = first + (end - first)/2;
+        json_t *cell = json_array_get(cells, middle);
+        const char *id = json_string_value(json_object_get(cell, "id"));
+        int cmp = cmp_file_ids(id? id: "", file_id);
+        if(cmp == 0) {
+            return cell;
+        }
+        if(cmp < 0) {
+            first = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  The keys of the store or of a group are going to change: the jobs leave
+ *  the file in hand, whose keyring they keep, and the blocks read with the
+ *  old keys are forgotten
+ ***************************************************************************/
+PRIVATE void keys_change_for_zip_jobs(json_t *tranger)
+{
+    take_file_from_zip_jobs(tranger, NULL, NULL, NULL);
+    tr2_zip_forget_blocks();
+    zip_look_again(tranger);
+}
+
+/***************************************************************************
+ *  A file that stays as it is, in the report
+ ***************************************************************************/
+PRIVATE void zip_job_count_left(tranger2_compress_t *job, const char *file_id, const char *why)
+{
+    job->files_left++;
+    if(json_array_size(job->jn_left) < ZIP_CAUSES_KEPT) {
+        json_array_append_new(job->jn_left, json_pack("{s:s, s:s, s:s}",
+            "key", job->key, "file_id", file_id, "cause", why
+        ));
+    }
+}
+
+/***************************************************************************
+ *  Somebody writes the file in hand: it is for another pass. `why` NULL: it
+ *  is not there any more, and nothing is left.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_file_later(tranger2_compress_t *job, const char *why)
+{
+    job->later = TRUE;
+    if(why) {
+        zip_job_count_left(job, job->file_id, why);
+    }
+    zip_job_drop_file(job);
+    return ZIP_FILE_DONE;
+}
+
+/***************************************************************************
+ *  The file in hand cannot be done, and it is not the disk: its content is
+ *  where it was. It is said once: the next pass does not look at it until
+ *  somebody writes it, or the keys change. If somebody wrote it since the job
+ *  took it, that cause was of the file it was.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_leave_file(hgobj gobj, tranger2_compress_t *job, const char *why)
+{
+    if(job->in_hand && job->n_rows > 0 && !zip_job_nothing_changed(job)) {
+        return zip_job_file_later(job, "it was written while the job was on");
+    }
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", job->op == TRANGER2_EXPAND?
+            "File of a key not expanded: it is left as it is":
+            "File of a key not compressed: it is left as it is",
+        "cause",        "%s", why,
+        "topic",        "%s", job->topic_name,
+        "key",          "%s", job->key,
+        "file_id",      "%s", job->file_id,
+        NULL
+    );
+    zip_job_count_left(job, job->file_id, why);
+    zip_job_drop_file(job);
+    return ZIP_FILE_DONE;
+}
+
+/***************************************************************************
+ *  The same, for a cause that goes away by itself (no memory, no more
+ *  descriptors, a read that failed): the next pass tries again
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_try_again(hgobj gobj, tranger2_compress_t *job, const char *why)
+{
+    job->later = TRUE;
+    return zip_job_leave_file(gobj, job, why);
+}
+
+/***************************************************************************
+ *  The keys of the file in hand are not here. They can come back with no
+ *  notice (the disk of their file is mounted, a descriptor is free), so each
+ *  pass asks for them, that is little work, and it is said once.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_no_key(hgobj gobj, tranger2_compress_t *job)
+{
+    const char *why = tr2_cipher_strerror(TR2_CIPHER_NO_KEY);
+    json_t *cell = find_zip_cell(job->topic, job->key, job->file_id);
+    if(json_object_get(cell, "zip_no_key")) {
+        return zip_job_file_later(job, why);
+    }
+    json_object_set_new(cell, "zip_no_key", json_true());
+    return zip_job_try_again(gobj, job, why);
+}
+
+/***************************************************************************
+ *  Its compressed file cannot be opened: it is not a good one, or it is the
+ *  process that can open nothing now
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_not_opened(hgobj gobj, tranger2_compress_t *job, int err)
+{
+    if(err == EMFILE || err == ENFILE || err == ENOMEM || err == EIO) {
+        return zip_job_try_again(gobj, job, "its compressed content cannot be opened");
+    }
+    return zip_job_leave_file(gobj, job, "its compressed content is not a good file");
+}
+
+/***************************************************************************
+ *  A write failed, a full disk most of the times: no other file is tried
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_stop(hgobj gobj, tranger2_compress_t *job, const char *why)
+{
+    int err = errno;
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_SYSTEM,
+        "msg",          "%s", job->op == TRANGER2_EXPAND?
+            "Expansion of the files of a topic stopped, a file cannot be written: the content is where it was":
+            "Compression of the files of a topic stopped, a file cannot be written: the content is where it was",
+        "cause",        "%s", why,
+        "topic",        "%s", job->topic_name,
+        "path",         "%s", job->new_path,
+        "errno",        "%d", err,
+        "serrno",       "%s", strerror(err),
+        NULL
+    );
+    zip_job_count_left(job, job->file_id, why);
+    job->failed = TRUE;
+    job->later = TRUE;
+    zip_job_drop_file(job);
+    return ZIP_STOP;
+}
+
+/***************************************************************************
+ *  Row `row` of the md2 in hand. FALSE: it cannot be read
+ ***************************************************************************/
+PRIVATE BOOL zip_job_row(tranger2_compress_t *job, uint64_t row, md2_record_t *md2)
+{
+    if(row < job->rows_first || row - job->rows_first >= job->rows_read) {
+        uint64_t n = job->n_rows - row;
+        size_t size = (size_t)(n < ZIP_ROWS_READ? n: ZIP_ROWS_READ) * sizeof(md2_record_t);
+        job->rows_read = 0;
+        ssize_t ln = pread(job->md2_fd, job->md2_rows, size, (off_t)(row * sizeof(md2_record_t)));
+        if(ln != (ssize_t)size) {
+            return FALSE;
+        }
+        job->rows_first = row;
+        job->rows_read = size / sizeof(md2_record_t);
+    }
+    const md2_record_t *p = &job->md2_rows[row - job->rows_first];
+    md2->__t__ = ntohll(p->__t__);
+    md2->__tm__ = ntohll(p->__tm__);
+    md2->__offset__ = ntohll(p->__offset__);
+    md2->__size__ = ntohll(p->__size__);
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The keyring that encrypts the file in hand: the one that its records are
+ *  encrypted with already, whatever the group of the key is now. So they go
+ *  away with the keys that were said for them, and only with them. With
+ *  nothing encrypted yet it is the one of the store, also for a key with a
+ *  group: no record of the file was written for that group.
+ *  FALSE: it is not here
+ ***************************************************************************/
+PRIVATE BOOL zip_job_keyring(hgobj gobj, tranger2_compress_t *job)
+{
+    if(job->zfile && tr2_zfile_is_sealed(job->zfile)) {
+        job->place.keyring = keyring_of_frame(gobj, job->tranger, tr2_zfile_seal_head(job->zfile));
+    } else if(job->seal) {
+        job->place.keyring = keyring_of_frame(gobj, job->tranger, job->seal_head);
+    } else {
+        job->place.keyring = tranger_keyring(job->tranger);
+    }
+    return job->place.keyring? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  The first encrypted record of the file in hand says its keyring. Some
+ *  rows in each call: a file of a store that had no keys then has none.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_find_keyring(hgobj gobj, tranger2_compress_t *job)
+{
+    for(int n = 0; job->row < job->n_rows && n < ZIP_ROWS_READ; n++, job->row++) {
+        md2_record_t md2;
+        if(!zip_job_row(job, job->row, &md2)) {
+            return zip_job_try_again(gobj, job, "its md2 file cannot be read");
+        }
+        if(!(get_system_flag(&md2) & sf_cipher_record) || md2.__offset__ < job->zipped ||
+                md2.__size__ < sizeof(job->seal_head) ||
+                !row_content_is_inside(&md2, job->content_size)) {
+            continue;
+        }
+        if(pread(job->json_fd, job->seal_head, sizeof(job->seal_head), (off_t)md2.__offset__) !=
+                (ssize_t)sizeof(job->seal_head)) {
+            return zip_job_try_again(gobj, job, "its content cannot be read");
+        }
+        if(job->seal_head[0] == 0) {
+            continue;   // it was wiped
+        }
+        if(tr2_cipher_check_frame(job->seal_head, (size_t)md2.__size__) < 0) {
+            return zip_job_leave_file(gobj, job, tr2_cipher_strerror(TR2_CIPHER_BAD_FRAME));
+        }
+        job->seal = TRUE;
+        break;
+    }
+    if(!job->seal && job->row < job->n_rows) {
+        return ZIP_NEXT;
+    }
+    job->row = 0;
+    return zip_job_keyring(gobj, job)? ZIP_NEXT: zip_job_no_key(gobj, job);
+}
+
+/***************************************************************************
+ *  A late record went after a content that a crash left in the two files:
+ *  the .json is whole, and it has not the hole of a tail (whose data begin
+ *  in the block of the disk where the compressed content ends)
+ ***************************************************************************/
+PRIVATE BOOL zip_job_content_twice(tranger2_compress_t *job)
+{
+    int fd = open(job->json_path, O_RDONLY|O_CLOEXEC);
+    if(fd < 0) {
+        return FALSE;   // the job opens it next, and says it
+    }
+    off_t data = lseek(fd, 0, SEEK_DATA);
+    close(fd);
+    return (data >= 0 && (uint64_t)data + ZIP_DISK_BLOCK <= job->zipped)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Take the next file of the key in hand, and look at whether there is
+ *  something to do with it
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_take_file(hgobj gobj, tranger2_compress_t *job, json_t *topic)
+{
+    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
+    const char *topic_name = cipher_topic_name(topic);
+    BOOL expand = job->op == TRANGER2_EXPAND;
+    snprintf(job->file_id, sizeof(job->file_id), "%s",
+        json_string_value(json_array_get(job->jn_file_ids, job->file_idx)));
+
+    if(!build_path(job->key_directory, sizeof(job->key_directory), topic_dir, "keys", job->key, NULL) ||
+            !build_md2_and_data_paths(gobj, topic_dir, job->key, job->file_id,
+                job->md2_path, job->json_path, PATH_MAX) ||
+            !zjson_path_of(job->zjson_path, sizeof(job->zjson_path), topic_dir, job->key, job->file_id)) {
+        return ZIP_FILE_DONE;   // Error already logged
+    }
+    for(tranger2_compress_t *other = zip_jobs; other; other = other->next) {
+        if(other->in_hand && strcmp(other->zjson_path, job->zjson_path) == 0) {
+            return zip_job_file_later(job, "another job has it in hand");
+        }
+    }
+
+    /*
+     *  What there is, by its size: most of the times nothing is to be done
+     */
+    BOOL has_json = TRUE;
+    BOOL has_zjson = TRUE;
+    if(stat(job->json_path, &job->st_json) < 0) {
+        if(errno != ENOENT) {
+            return zip_job_try_again(gobj, job, "stat() of its content FAILED");
+        }
+        has_json = FALSE;
+    }
+    job->zipped = 0;
+    errno = 0;
+    if(tr2_zip_content_size(job->zjson_path, &job->zipped) < 0) {
+        if(errno != ENOENT) {
+            return zip_job_not_opened(gobj, job, errno);
+        }
+        has_zjson = FALSE;
+    }
+    if(!has_json && !has_zjson) {
+        return zip_job_file_later(job, NULL);   // purged, or deleted, since the key was taken
+    }
+    if(expand? !has_zjson: !has_json) {
+        return ZIP_FILE_DONE;
+    }
+    job->content_size = has_json? (uint64_t)job->st_json.st_size: job->zipped;
+    if(has_json && has_zjson && job->content_size < job->zipped) {
+        return zip_job_leave_file(gobj, job, "its new content begins inside the compressed one");
+    }
+    job->twice = has_json && has_zjson && job->content_size > job->zipped && zip_job_content_twice(job);
+    if(!expand) {
+        if(!has_zjson && job->content_size <= ZIP_MIN_CONTENT) {
+            return ZIP_FILE_DONE;
+        }
+        if(has_zjson && job->content_size > job->zipped &&
+                job->content_size - job->zipped < ZIP_MIN_TAIL && !job->twice) {
+            return ZIP_FILE_DONE;   // when it grows it is looked at again
+        }
+    }
+    if(has_json && time_in_seconds() - (uint64_t)job->st_json.st_mtime < ZIP_QUIET_S) {
+        return zip_job_file_later(job, "it was written a moment ago");
+    }
+
+    /*
+     *  Open what there is
+     */
+    job->in_hand = TRUE;
+    job->topic = topic;
+    job->block_idx = 0;
+    job->row = 0;
+    job->content_end = 0;
+    job->copied = job->zipped;
+    job->rows_read = 0;
+    job->n_rows = 0;            // not 0: the three files are open, and what they are is known
+    if(has_zjson) {
+        uint8_t seal_head[TR2_FRAME_HEADER_SIZE];
+        if(tr2_zip_seal_head(job->zjson_path, seal_head) > 0 &&
+                !keyring_of_frame(gobj, job->tranger, seal_head)) {
+            return zip_job_no_key(gobj, job);
+        }
+        errno = 0;
+        job->zfile = open_compressed_content(gobj, job->tranger, topic_dir, topic_name, job->key, job->file_id);
+        if(!job->zfile || fstat(tr2_zfile_fd(job->zfile), &job->st_zjson) < 0) {
+            return zip_job_not_opened(gobj, job, errno);
+        }
+        job->zipped = tr2_zfile_content_size(job->zfile);
+    }
+    if(has_json) {
+        job->json_fd = open(job->json_path, O_RDONLY|O_CLOEXEC);
+        if(job->json_fd < 0) {
+            return zip_job_try_again(gobj, job, "its content cannot be opened");
+        }
+    }
+    job->md2_fd = open(job->md2_path, O_RDONLY|O_CLOEXEC);
+    if(job->md2_fd < 0 || fstat(job->md2_fd, &job->st_md2) < 0) {
+        return zip_job_try_again(gobj, job, "its md2 file cannot be opened");
+    }
+    if(job->st_md2.st_size % (off_t)sizeof(md2_record_t)) {
+        return zip_job_leave_file(gobj, job, "its md2 file has a torn tail");
+    }
+    job->n_rows = (uint64_t)job->st_md2.st_size / sizeof(md2_record_t);
+
+    if(!expand && has_zjson && job->content_size == job->zipped) {
+        return ZIP_NEXT;    // the same content twice: only the end of the work was cut
+    }
+
+    /*
+     *  The keys, and the file to write. A store that encrypts writes it
+     *  encrypted. So does one that has the keys only to read, when something
+     *  in the file is encrypted already: that never goes to the disk plain.
+     */
+    system_flag2_t topic_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    set_zip_place(&job->place, &job->crypt, job->tranger, topic_name, job->key, job->file_id);
+    job->sealed = !expand && (job->seal || (topic_flag & sf_cipher_record) ||
+        (job->zfile && tr2_zfile_is_sealed(job->zfile)));
+    if(job->sealed && (job->seal || (job->zfile && tr2_zfile_is_sealed(job->zfile)))) {
+        if(!zip_job_keyring(gobj, job)) {
+            return zip_job_no_key(gobj, job);
+        }
+    }   // else zip_job_find_keyring()
+
+    int permission = (int)kw_get_int(gobj, job->tranger, "rpermission", 0660, KW_REQUIRED);
+    snprintf(job->new_path, sizeof(job->new_path), "%s.new", expand? job->json_path: job->zjson_path);
+    if(expand) {
+        job->out_fd = open_new_file(job->new_path, permission);
+        if(job->out_fd < 0 || fchmod(job->out_fd, permission) < 0 ||
+                ftruncate(job->out_fd, (off_t)job->content_size) < 0) {
+            return zip_job_stop(gobj, job, "the new file cannot be made");
+        }
+    } else {
+        const char *why = "";
+        job->zwriter = tr2_zwriter_open(gobj, job->new_path, permission, job->sealed, &why);
+        if(!job->zwriter) {
+            return zip_job_stop(gobj, job, why);
+        }
+    }
+    return ZIP_NEXT;
+}
+
+/***************************************************************************
+ *  A block of what was compressed already
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_old_block(hgobj gobj, tranger2_compress_t *job)
+{
+    const char *why = "";
+    if(tr2_zfile_is_sealed(job->zfile) == job->sealed) {
+        if(tr2_zwriter_copy(job->zwriter, job->zfile, job->block_idx, &why) < 0) {
+            return zip_job_stop(gobj, job, why);
+        }
+    } else {
+        /*
+         *  The store has keys now, and it had none then (or the reverse,
+         *  and then its key is needed to read it)
+         */
+        uint64_t offset;
+        size_t size;
+        const char *block = tr2_zfile_read_block(
+            gobj, job->zfile, job->block_idx, &offset, &size, &job->crypt, &why
+        );
+        if(!block) {
+            return zip_job_leave_file(gobj, job, why);
+        }
+        if(tr2_zwriter_add(job->zwriter, offset, block, size, &job->crypt, &why) < 0) {
+            return zip_job_stop(gobj, job, why);
+        }
+    }
+    job->block_idx++;
+    return ZIP_NEXT;
+}
+
+/***************************************************************************
+ *  The next block of the .json: whole rows, up to TR2_ZIP_BLOCK_SIZE, or one
+ *  larger. What is between two rows is of an append that was never
+ *  acknowledged: nobody reads it, and it goes as 0.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_new_block(hgobj gobj, tranger2_compress_t *job)
+{
+    uint64_t first_row = 0;
+    uint64_t start = 0;
+    uint64_t end = 0;
+    md2_record_t md2;
+
+    for(; job->row < job->n_rows; job->row++) {
+        if(!zip_job_row(job, job->row, &md2)) {
+            return zip_job_try_again(gobj, job, "its md2 file cannot be read");
+        }
+        if(md2.__size__ == 0 || md2.__offset__ < job->content_end ||
+                !row_content_is_inside(&md2, job->content_size) ||
+                md2.__size__ > 0x7FFFFFFF) {
+            return zip_job_leave_file(gobj, job, "its rows do not follow one another inside its content");
+        }
+        uint64_t row_end = md2.__offset__ + md2.__size__;
+        if(md2.__offset__ < job->zipped) {
+            if(row_end > job->zipped) {
+                return zip_job_leave_file(gobj, job, "a record begins inside the compressed content and ends out of it");
+            }
+            job->content_end = row_end;
+            continue;   // compressed already
+        }
+        if(end == 0) {
+            first_row = job->row;
+            start = md2.__offset__;
+        } else if(row_end - start > TR2_ZIP_BLOCK_SIZE) {
+            break;
+        }
+        end = row_end;
+        job->content_end = row_end;
+    }
+    if(end == 0) {
+        return ZIP_NEXT;    // no more rows
+    }
+
+    /*
+     *  Its bytes, with each encrypted record as its text
+     */
+    size_t size = (size_t)(end - start);
+    if(!zip_job_buffer(job, size)) {
+        return zip_job_try_again(gobj, job, "no memory");
+    }
+    ssize_t ln = pread(job->json_fd, job->content, size, (off_t)start);
+    if(ln != (ssize_t)size) {
+        return zip_job_try_again(gobj, job, "its content cannot be read");
+    }
+    uint64_t done = start;
+    for(uint64_t row = first_row; row < job->row; row++) {
+        if(!zip_job_row(job, row, &md2)) {
+            return zip_job_try_again(gobj, job, "its md2 file cannot be read");
+        }
+        char *p = job->content + (md2.__offset__ - start);
+        memset(job->content + (done - start), 0, (size_t)(md2.__offset__ - done));
+        done = md2.__offset__ + md2.__size__;
+        if(p[0] == 0) {
+            memset(p, 0, (size_t)md2.__size__);     // it was wiped, maybe not to its end
+            continue;
+        }
+        if(!(get_system_flag(&md2) & sf_cipher_record)) {
+            continue;   // a text
+        }
+        tr2_keyring_t *keyring = tr2_cipher_check_frame((const uint8_t *)p, (size_t)md2.__size__) < 0? NULL:
+            keyring_of_frame(gobj, job->tranger, (const uint8_t *)p);
+        if(keyring && keyring != job->place.keyring) {
+            if(job->seal || (job->zfile && tr2_zfile_is_sealed(job->zfile))) {
+                return zip_job_leave_file(gobj, job,
+                    "its records are of two groups of keys, and a compressed file is of one"
+                );
+            }
+            job->seal = TRUE;
+            memcpy(job->seal_head, p, sizeof(job->seal_head));
+            zip_job_drop_file(job);
+            return ZIP_NEXT;    // the same file again, with the keyring of its records
+        }
+        char *plain = gbmem_malloc((size_t)md2.__size__);
+        if(!plain) {
+            return zip_job_try_again(gobj, job, "no memory");  // Error already logged
+        }
+        int opened = cipher_open(
+            gobj, job->tranger, job->place.topic_name, job->key, job->file_id,
+            md2.__offset__, get_time_t(&md2), get_time_tm(&md2),
+            (const uint8_t *)p, (size_t)md2.__size__, plain
+        );
+        if(opened >= 0) {
+            memcpy(p, plain, (size_t)opened);
+            memset(p + opened, 0, (size_t)md2.__size__ - (size_t)opened);
+        }
+        gbmem_free(plain);
+        if(opened < 0) {
+            return zip_job_leave_file(gobj, job, tr2_cipher_strerror(opened));
+        }
+    }
+
+    const char *why = "";
+    if(tr2_zwriter_add(job->zwriter, start, job->content, size, &job->crypt, &why) < 0) {
+        return zip_job_stop(gobj, job, why);
+    }
+    return ZIP_NEXT;
+}
+
+/***************************************************************************
+ *  Expand: write the rows of a stretch of the compressed content where they
+ *  were. A record that was encrypted is encrypted again, with the keyring of
+ *  the file, that is the one it had: so it has the size that its row says.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_expand_rows(hgobj gobj, tranger2_compress_t *job)
+{
+    md2_record_t md2;
+    uint64_t bytes = 0;
+    for(; job->row < job->n_rows && bytes < TR2_ZIP_BLOCK_SIZE; job->row++) {
+        if(!zip_job_row(job, job->row, &md2)) {
+            return zip_job_try_again(gobj, job, "its md2 file cannot be read");
+        }
+        if(md2.__offset__ >= job->zipped) {
+            continue;   // in the .json
+        }
+        const char *why = "";
+        const char *p = !row_content_is_inside(&md2, job->zipped)? NULL: tr2_zfile_read(
+            gobj, job->zfile, md2.__offset__, md2.__size__, &job->crypt, &why
+        );
+        if(!p) {
+            return zip_job_leave_file(gobj, job, *why? why: "a row names content that is not there");
+        }
+        size_t size = (size_t)md2.__size__;
+        if((get_system_flag(&md2) & sf_cipher_record) && p[0] != 0) {
+            if(!tr2_zfile_is_sealed(job->zfile)) {
+                return zip_job_leave_file(gobj, job, "a record was encrypted, and its compressed file is not");
+            }
+            if(!job->place.keyring && !zip_job_keyring(gobj, job)) {
+                return zip_job_no_key(gobj, job);
+            }
+            size_t overhead = tr2_zfile_seal_head(job->zfile)[0] == TR2_FRAME_VERSION_GROUP?
+                TR2_FRAME_GROUP_OVERHEAD: TR2_FRAME_OVERHEAD;
+            if(size <= overhead || strnlen(p, size) > size - overhead) {
+                return zip_job_leave_file(gobj, job, "the size of a row is not the one of its record");
+            }
+            if(!zip_job_buffer(job, size + TR2_FRAME_MAX_OVERHEAD)) {
+                return zip_job_try_again(gobj, job, "no memory");
+            }
+            int sealed = cipher_ops->seal(
+                gobj, job->place.keyring, job->place.topic_name, job->key, job->file_id,
+                md2.__offset__, get_time_t(&md2), get_time_tm(&md2),
+                p, size - overhead, (uint8_t *)job->content
+            );
+            if(sealed < 0 || (size_t)sealed != size) {
+                return zip_job_leave_file(gobj, job, "a record cannot be encrypted again");
+            }
+            p = job->content;
+        }
+        if(pwrite(job->out_fd, p, size, (off_t)md2.__offset__) != (ssize_t)size) {
+            return zip_job_stop(gobj, job, "write FAILED");
+        }
+        bytes += size;
+    }
+    return ZIP_NEXT;
+}
+
+/***************************************************************************
+ *  Expand: what was appended after the compressed content, as it is
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_copy_tail(hgobj gobj, tranger2_compress_t *job)
+{
+    uint64_t size = job->content_size - job->copied;
+    size = size < TR2_ZIP_BLOCK_SIZE? size: TR2_ZIP_BLOCK_SIZE;
+    if(!zip_job_buffer(job, (size_t)size)) {
+        return zip_job_try_again(gobj, job, "no memory");
+    }
+    if(pread(job->json_fd, job->content, (size_t)size, (off_t)job->copied) != (ssize_t)size) {
+        return zip_job_try_again(gobj, job, "its content cannot be read");
+    }
+    if(pwrite(job->out_fd, job->content, (size_t)size, (off_t)job->copied) != (ssize_t)size) {
+        return zip_job_stop(gobj, job, "write FAILED");
+    }
+    job->copied += size;
+    return ZIP_NEXT;
+}
+
+/***************************************************************************
+ *  Are the files at their paths the ones that were read, with nothing
+ *  written since?
+ ***************************************************************************/
+PRIVATE BOOL zip_job_nothing_changed(tranger2_compress_t *job)
+{
+    struct stat st;
+    if(stat(job->md2_path, &st) < 0 || st.st_ino != job->st_md2.st_ino ||
+            st.st_dev != job->st_md2.st_dev || st.st_size != job->st_md2.st_size) {
+        return FALSE;
+    }
+    if(job->json_fd < 0) {
+        if(stat(job->json_path, &st) == 0 || errno != ENOENT) {
+            return FALSE;
+        }
+    } else if(stat(job->json_path, &st) < 0 || st.st_ino != job->st_json.st_ino ||
+            st.st_dev != job->st_json.st_dev || st.st_size != job->st_json.st_size ||
+            st.st_mtim.tv_sec != job->st_json.st_mtim.tv_sec ||
+            st.st_mtim.tv_nsec != job->st_json.st_mtim.tv_nsec) {
+        return FALSE;
+    }
+    if(!job->zfile) {
+        return (stat(job->zjson_path, &st) < 0 && errno == ENOENT)? TRUE: FALSE;
+    }
+    return (stat(job->zjson_path, &st) == 0 && st.st_ino == job->st_zjson.st_ino &&
+        st.st_dev == job->st_zjson.st_dev)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  The new file is whole: make it durable, put it in its place, and then
+ *  remove the one it replaces. A crash in between leaves the content in the
+ *  two files, and any of them serves it.
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_finish_file(hgobj gobj, tranger2_compress_t *job, json_t *topic)
+{
+    BOOL expand = job->op == TRANGER2_EXPAND;
+    int64_t new_size = -1;
+    int64_t old_size = 0;
+    if(job->json_fd >= 0) {
+        old_size += (int64_t)job->st_json.st_size;
+        if(!job->twice) {
+            old_size -= (int64_t)job->zipped;
+        }
+    }
+    if(job->zfile) {
+        old_size += (int64_t)job->st_zjson.st_size;
+    }
+
+    BOOL written = FALSE;
+    if(job->zwriter) {
+        const char *why = "";
+        new_size = tr2_zwriter_finish(job->zwriter, job->content_size, &job->crypt, &why);
+        job->zwriter = NULL;
+        if(new_size < 0) {
+            return zip_job_stop(gobj, job, why);
+        }
+        written = TRUE;
+        if(new_size >= old_size) {
+            unlink(job->new_path);
+            return zip_job_leave_file(gobj, job, "it does not get smaller");
+        }
+    } else if(job->out_fd >= 0) {
+        if(fsync(job->out_fd) < 0) {
+            return zip_job_stop(gobj, job, "fsync() FAILED");
+        }
+        close(job->out_fd);
+        job->out_fd = -1;
+        written = TRUE;
+        new_size = (int64_t)job->content_size;
+    }
+
+    if(!zip_job_nothing_changed(job)) {
+        if(written) {
+            unlink(job->new_path);
+        }
+        return zip_job_file_later(job, "it was written while the job was on");
+    }
+    if(written && rename(job->new_path, expand? job->json_path: job->zjson_path) < 0) {
+        zip_unit_t ret = zip_job_stop(gobj, job, "rename() FAILED");
+        unlink(job->new_path);
+        return ret;
+    }
+    close_fd_opened_files(gobj, topic, job->key);
+    if(fsync_directory(gobj, job->key_directory) < 0) {
+        return zip_job_stop(gobj, job, "the directory of the key cannot be synced");
+    }
+    if(unlink(expand? job->zjson_path: job->json_path) < 0 && errno != ENOENT) {
+        return zip_job_stop(gobj, job, "unlink() of the file replaced FAILED");
+    }
+
+    if(written) {
+        job->files++;
+        job->rows += (json_int_t)job->n_rows;
+        job->bytes_before += (json_int_t)old_size;
+        job->bytes_after += (json_int_t)new_size;
+    }
+    zip_job_drop_file(job);
+    return ZIP_FILE_DONE;
+}
+
+/***************************************************************************
+ *  A slice of work on the file in hand
+ ***************************************************************************/
+PRIVATE zip_unit_t zip_job_work(hgobj gobj, tranger2_compress_t *job, json_t *topic)
+{
+    if(job->zwriter) {
+        if(job->sealed && !job->place.keyring) {
+            return zip_job_find_keyring(gobj, job);
+        }
+        if(job->zfile && job->block_idx < tr2_zfile_blocks(job->zfile)) {
+            return zip_job_old_block(gobj, job);
+        }
+        if(job->row < job->n_rows) {
+            return zip_job_new_block(gobj, job);
+        }
+    } else if(job->out_fd >= 0) {
+        if(job->row < job->n_rows) {
+            return zip_job_expand_rows(gobj, job);
+        }
+        if(job->copied < job->content_size) {
+            return zip_job_copy_tail(gobj, job);
+        }
+    }
+    return zip_job_finish_file(gobj, job, topic);
+}
+
+/***************************************************************************
+ *  Take the next key: its files before the cut. With none, no key is in hand
+ ***************************************************************************/
+PRIVATE void zip_job_take_key(tranger2_compress_t *job, json_t *topic)
+{
+    snprintf(job->key, sizeof(job->key), "%s",
+        json_string_value(json_array_get(job->jn_keys, job->key_idx)));
+    job->key_idx++;
+    json_t *key_cache = json_object_get(json_object_get(topic, "cache"), job->key);
+    if(!key_cache) {
+        return;     // deleted since
+    }
+    if(json_object_get(key_cache, "unlisted")) {
+        zip_job_count_left(job, "", "the files of the key could not be listed: see the log");
+        return;
+    }
+    json_t *looked = json_object_get(job->tranger, "zip_looked");
+    json_t *jn_file_ids = json_array();
+    int idx; json_t *cell;
+    json_array_foreach(json_object_get(key_cache, "files"), idx, cell) {
+        const char *file_id = json_string_value(json_object_get(cell, "id"));
+        if(!file_id || cmp_file_ids(file_id, job->cut_id) >= 0) {
+            break;
+        }
+        if(job->op == TRANGER2_COMPRESS_NEW && looked &&
+                json_equal(json_object_get(cell, "zip_looked"), looked)) {
+            continue;
+        }
+        if(json_object_get(cell, "content_short")) {
+            zip_job_count_left(job, file_id, "its content is shorter than its rows say: see the log");
+            continue;
+        }
+        json_array_append_new(jn_file_ids, json_string(file_id));
+    }
+    if(json_array_size(jn_file_ids) == 0) {
+        JSON_DECREF(jn_file_ids)
+        return;
+    }
+    job->jn_file_ids = jn_file_ids;
+    job->file_idx = 0;
+    job->later = FALSE;
+}
+
+/***************************************************************************
+ *  A file of the key in hand is over: see zip_look_again()
+ ***************************************************************************/
+PRIVATE void zip_job_file_over(hgobj gobj, tranger2_compress_t *job, json_t *topic)
+{
+    json_t *cell = find_zip_cell(topic, job->key, job->file_id);
+    if(!cell) {
+        // purged, or deleted
+    } else if(job->later || job->op == TRANGER2_EXPAND) {
+        json_object_del(cell, "zip_looked");
+    } else {
+        if(!json_object_get(job->tranger, "zip_looked")) {
+            json_object_set_new(job->tranger, "zip_looked", json_integer(1));
+        }
+        json_object_set(cell, "zip_looked", json_object_get(job->tranger, "zip_looked"));
+        json_object_del(cell, "zip_no_key");
+        char filename[NAME_MAX + 8];
+        snprintf(filename, sizeof(filename), "%s.json", job->file_id);
+        if(json_object_get(json_object_get(json_object_get(topic, "wr_fd_files"), job->key), filename)) {
+            close_fd_wr_files(gobj, topic, job->key);
+        }
+    }
+    job->later = FALSE;
+    job->seal = FALSE;
+    job->file_idx++;
+    if(job->file_idx >= json_array_size(job->jn_file_ids)) {
+        JSON_DECREF(job->jn_file_ids)
+        job->jn_file_ids = NULL;
+    }
+}
+
+/***************************************************************************
+ *  Compress, or expand, the old files of a topic. See the header.
+ ***************************************************************************/
+PUBLIC tranger2_compress_t *tranger2_open_compress(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t,
+    tranger2_compress_op_t op
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    const char *why = NULL;
+    json_t *topic = NULL;
+    char cut_id[NAME_MAX] = "";
+    char now_id[NAME_MAX] = "";
+
+    if(!tranger_is_master(gobj, tranger)) {
+        why = "only the master can";
+    } else if(!(topic = tranger2_topic(tranger, topic_name))) {
+        why = "topic not found";
+    } else {
+        const char *filename_mask = json_string_value(json_object_get(topic, "filename_mask"));
+        if(empty_string(filename_mask)) {
+            filename_mask = json_string_value(json_object_get(tranger, "filename_mask"));
+        }
+        system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+        if(!tranger2_mask_sorts_as_time(filename_mask)) {
+            why = "the file ids of the file name mask of its topic do not sort as time";
+        } else if(!get_file_id(cut_id, sizeof(cut_id), tranger, topic,
+                    (system_flag & sf_t_ms)? before_t/1000 : before_t) ||
+                !get_file_id(now_id, sizeof(now_id), tranger, topic, time_in_seconds())) {
+            why = "the time of the cut names no file";
+        } else if(cmp_file_ids(cut_id, now_id) > 0) {
+            why = "the cut is in the future: the file being written would be taken";
+        } else if(!empty_string(key) &&
+                !json_object_get(json_object_get(topic, "cache"), key)) {
+            why = "key not found";
+        }
+    }
+    if(why) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot compress or expand the old files of a topic",
+            "cause",        "%s", why,
+            "topic",        "%s", topic_name? topic_name: "",
+            "key",          "%s", key? key: "",
+            "before_t",     "%" PRIu64, before_t,
+            NULL
+        );
+        return NULL;
+    }
+
+    tranger2_compress_t *job = gbmem_calloc(1, sizeof(tranger2_compress_t));
+    if(!job) {
+        return NULL;    // Error already logged
+    }
+    job->tranger = tranger;
+    snprintf(job->topic_name, sizeof(job->topic_name), "%s", topic_name);
+    snprintf(job->cut_id, sizeof(job->cut_id), "%s", cut_id);
+    job->op = op;
+    job->json_fd = -1;
+    job->md2_fd = -1;
+    job->out_fd = -1;
+    job->jn_left = json_array();
+    job->jn_keys = empty_string(key)?
+        tranger2_list_keys(tranger, topic_name): json_pack("[s]", key);
+    job->next = zip_jobs;
+    zip_jobs = job;
+    return job;
+}
+
+/***************************************************************************
+ *  Work up to `max_ms` milliseconds, 0: to the end
+ ***************************************************************************/
+PUBLIC int tranger2_compress_step(tranger2_compress_t *job, int max_ms)
+{
+    if(!job || job->finished) {
+        return 0;
+    }
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(job->tranger, "gobj"));
+    /*
+     *  The topic as it is, never opened again: who closed it did not ask
+     *  for that
+     */
+    BOOL master = tranger_is_master(gobj, job->tranger);
+    json_t *topic = master?
+        json_object_get(json_object_get(job->tranger, "topics"), job->topic_name): NULL;
+    if(!topic) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The compression of the old files of a topic stops",
+            "cause",        "%s", master? "the topic was closed": "the store is not of this process any more",
+            "topic",        "%s", job->topic_name,
+            NULL
+        );
+        zip_job_drop_file(job);
+        job->failed = TRUE;
+        job->finished = TRUE;
+        return 0;
+    }
+
+    uint64_t t = max_ms > 0? start_msectimer((uint64_t)max_ms): 0;
+    do {
+        zip_unit_t unit;
+        if(job->in_hand) {
+            unit = zip_job_work(gobj, job, topic);
+        } else if(job->jn_file_ids) {
+            unit = zip_job_take_file(gobj, job, topic);
+        } else if(job->key_idx < json_array_size(job->jn_keys)) {
+            zip_job_take_key(job, topic);
+            continue;
+        } else {
+            job->finished = TRUE;
+            break;
+        }
+        if(unit != ZIP_NEXT) {
+            zip_job_file_over(gobj, job, topic);
+        }
+        if(unit == ZIP_STOP) {
+            job->finished = TRUE;
+            break;
+        }
+    } while(!test_msectimer(t));
+
+    return job->finished? 0: 1;
+}
+
+/***************************************************************************
+ *  What was done until now
+ ***************************************************************************/
+PUBLIC json_t *tranger2_compress_report(tranger2_compress_t *job)
+{
+    if(!job) {
+        return NULL;
+    }
+    return json_pack("{s:s, s:b, s:b, s:I, s:I, s:I, s:I, s:I, s:I, s:O}",
+        "topic_name", job->topic_name,
+        "finished", job->finished,
+        "failed", job->failed,
+        "keys", (json_int_t)job->key_idx,
+        "files", job->files,
+        "rows", job->rows,
+        "bytes_before", job->bytes_before,
+        "bytes_after", job->bytes_after,
+        "files_left", job->files_left,
+        "left", job->jn_left
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC void tranger2_close_compress(tranger2_compress_t *job)
+{
+    if(!job) {
+        return;
+    }
+    zip_job_drop_file(job);
+    for(tranger2_compress_t **p = &zip_jobs; *p; p = &(*p)->next) {
+        if(*p == job) {
+            *p = job->next;
+            break;
+        }
+    }
+    JSON_DECREF(job->jn_keys)
+    JSON_DECREF(job->jn_file_ids)
+    JSON_DECREF(job->jn_left)
+    GBMEM_FREE(job->content)
+    gbmem_free(job);
+}
+
+/***************************************************************************
+ *  The whole job in one call
+ ***************************************************************************/
+PRIVATE json_t *run_compress(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t,
+    tranger2_compress_op_t op
+)
+{
+    tranger2_compress_t *job = tranger2_open_compress(tranger, topic_name, key, before_t, op);
+    if(!job) {
+        return NULL;    // Error already logged
+    }
+    tranger2_compress_step(job, 0);
+    json_t *jn_report = tranger2_compress_report(job);
+    tranger2_close_compress(job);
+    return jn_report;
+}
+
+PUBLIC json_t *tranger2_compress_key_files(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t
+)
+{
+    return run_compress(tranger, topic_name, key, before_t, TRANGER2_COMPRESS);
+}
+
+PUBLIC json_t *tranger2_expand_key_files(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t
+)
+{
+    return run_compress(tranger, topic_name, key, before_t, TRANGER2_EXPAND);
+}
+
+/***************************************************************************
+ *  A FOLLOWER keeps the content of a file open, and the master can put
+ *  another file in its place meanwhile (it compressed it). The records it
+ *  has are the same ones; the ones appended later are not in it. Forget
+ *  the descriptor, so that the path is opened again: only when the md2 kept
+ *  is the one at its path, or the content there is of another life of the
+ *  key (keys_are_the_life_of()).
+ ***************************************************************************/
+PRIVATE BOOL forget_replaced_content(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id
+)
+{
+    if(json_is_true(json_object_get(tranger, "master"))) {
+        return FALSE;   // who replaces a file closes it
+    }
+    char content_name[NAME_MAX + 8];
+    char md2_name[NAME_MAX + 8];
+    build_file_name(content_name, sizeof(content_name), file_id, "json");
+    build_file_name(md2_name, sizeof(md2_name), file_id, "md2");
+    json_t *files = json_object_get(json_object_get(topic, "rd_fd_files"), key);
+    int content_fd = (int)json_integer_value(json_object_get(files, content_name));
+    int md2_fd = (int)json_integer_value(json_object_get(files, md2_name));
+    if(content_fd <= 0) {
+        return FALSE;
+    }
+    if(md2_fd > 0) {
+        char md2_path[PATH_MAX];
+        struct stat st;
+        if(!md2_path_of(md2_path, sizeof(md2_path),
+                json_string_value(json_object_get(topic, "directory")), key, file_id) ||
+                fstat(md2_fd, &st) < 0 || !path_is_file(md2_path, &st)) {
+            return FALSE;
+        }
+    }
+    close_kept_fd(content_fd);
+    json_object_del(files, content_name);
+    last_content_fd = -1;
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The content of a record when `*pfd`, the descriptor kept of its file, is
+ *  the one of a compressed content, or of a .json where the record is a hole.
+ *
+ *  Return its bytes, `__size__` of them: the text of a json and at least one
+ *  NUL, or all of them 0. They are good until the next read of a compressed
+ *  content. NULL with `*pfd` -1: logged. NULL with a descriptor in `*pfd`: the
+ *  record is not compressed, it is there.
+ ***************************************************************************/
+PRIVATE __attribute__((noinline)) const char *read_compressed_record(
+    hgobj gobj,
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    const md2_record_ex_t *md_record_ex,
+    int *pfd
+)
+{
+    const char *topic_dir = json_string_value(json_object_get(topic, "directory"));
+    tr2_zfile_t *zfile = tr2_zfile_of_fd(*pfd);
+    if(!zfile) {
+        zfile = open_compressed_content(
+            gobj, tranger, topic_dir, cipher_topic_name(topic), key, file_id
+        );
+        if(!zfile) {
+            if(errno != ENOENT) {
+                *pfd = -1;  // Error already logged
+            }
+            return NULL;
+        }
+        /*
+         *  From now on the descriptor kept is the one of the compressed
+         *  content, and it has this one as its tail
+         */
+        char name[NAME_MAX + 8];
+        build_file_name(name, sizeof(name), file_id, "json");
+        tr2_zfile_set_tail(zfile, *pfd);
+        json_object_set_new(
+            json_object_get(json_object_get(topic, "rd_fd_files"), key), name,
+            json_integer(tr2_zfile_fd(zfile))
+        );
+        last_content_fd = -1;
+    }
+
+    uint64_t content_size = tr2_zfile_content_size(zfile);
+    if(md_record_ex->__offset__ > content_size ||
+            md_record_ex->__size__ > content_size - md_record_ex->__offset__) {
+        int tail_fd = tr2_zfile_tail(zfile);
+        if(tail_fd < 0) {
+            char name[NAME_MAX + 8];
+            char path[PATH_MAX];
+            snprintf(name, sizeof(name), "%s.json", file_id);
+            if(!build_path(path, sizeof(path), topic_dir, "keys", key, name, NULL)) {
+                *pfd = -1;  // Error already logged
+                return NULL;
+            }
+            tail_fd = open(path, O_RDONLY|O_CLOEXEC);
+            if(tail_fd >= 0) {
+                tr2_zfile_set_tail(zfile, tail_fd);
+            } else if(errno != ENOENT) {
+                gobj_log_critical(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_SYSTEM,
+                    "msg",          "%s", "Cannot open file to read",
+                    "path",         "%s", path,
+                    "errno",        "%d", errno,
+                    "serrno",       "%s", strerror(errno),
+                    NULL
+                );
+                *pfd = -1;
+                return NULL;
+            }
+        }
+        if(tail_fd >= 0) {
+            *pfd = tail_fd;
+        }
+        return NULL;    // with no tail, the size of the .zjson says that it is not there
+    }
+
+    zip_place_t place;
+    tr2_zip_crypt_t crypt;
+    const char *why = "";
+    set_zip_place(&place, &crypt, tranger, cipher_topic_name(topic), key, file_id);
+    const char *p = tr2_zfile_read(
+        gobj, zfile, md_record_ex->__offset__, md_record_ex->__size__, &crypt, &why
+    );
+    if(!p) {
+        count_cipher_failure(tranger, place.opened);
+        gobj_log_critical(gobj, 0, // Let continue, will be a message lost
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot read the record, its content is compressed and its block cannot be read",
+            "cause",        "%s", why,
+            "topic",        "%s", tranger2_topic_name(topic),
+            "key",          "%s", key,
+            "file_id",      "%s", file_id,
+            "__t__",        "%lu", (unsigned long)md_record_ex->__t__,
+            "__size__",     "%lu", (unsigned long)md_record_ex->__size__,
+            "__offset__",   "%lu", (unsigned long)md_record_ex->__offset__,
+            NULL
+        );
+        *pfd = -1;
+    }
+    return p;
+}
+
+/***************************************************************************
+ *  A record that reads as 0, with no compressed content that has it: is it
+ *  one that was wiped? Its row says so on the disk (the one of the caller
+ *  can be of before). If not, and the file starts with a 0, the record is in
+ *  the hole of a file that goes on after a compressed content, and that one
+ *  is not there. Any other content is read as always.
+ ***************************************************************************/
+PRIVATE BOOL record_is_in_a_hole(
+    json_t *topic,
+    const char *key,
+    const char *file_id,
+    const md2_record_ex_t *md_record_ex,
+    int content_fd
+)
+{
+    char first = 1;
+    if((md_record_ex->system_flag & sf_deleted_instance) ||
+            pread(content_fd, &first, 1, 0) != 1 || first != 0) {
+        return FALSE;
+    }
+    char path[PATH_MAX];
+    if(!md2_path_of(path, sizeof(path),
+            json_string_value(json_object_get(topic, "directory")), key, file_id)) {
+        return FALSE;   // Error already logged
+    }
+    md2_record_t md_record = {0};
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t ln = -1;
+    if(fd >= 0) {
+        ln = pread(fd, &md_record, sizeof(md_record),
+            (off_t)((md_record_ex->rowid - 1) * sizeof(md2_record_t)));
+        close(fd);
+    }
+    if(ln != (ssize_t)sizeof(md_record) ||
+            ntohll(md_record.__offset__) != md_record_ex->__offset__) {
+        return TRUE;    // the row is not there any more, or it is of another life
+    }
+    md_record.__tm__ = ntohll(md_record.__tm__);
+    return (get_system_flag(&md_record) & sf_deleted_instance)? FALSE: TRUE;
+}
+
+/***************************************************************************
  *   Read record data
  ***************************************************************************/
 PRIVATE json_t *read_record_content(
@@ -23851,6 +26235,9 @@ PRIVATE json_t *read_record_content(
      *  Get file handler
      */
     //const char *file_id = json_string_value(json_object_get(segment, "id"));
+    const char *unzipped = NULL;    // the content, when it is compressed
+    BOOL opened_again = FALSE;
+open_content:;
     int fd = get_topic_rd_fd(
         gobj,
         tranger,
@@ -23861,6 +26248,17 @@ PRIVATE json_t *read_record_content(
     );
     if(fd<0) {
         return NULL;
+    }
+    if(tr2_zfiles_opened && tr2_zfile_of_fd(fd)) {
+        unzipped = read_compressed_record(gobj, tranger, topic, key, file_id, md_record_ex, &fd);
+        if(unzipped) {
+            return parse_record_content(
+                gobj, topic, key, md_record_ex, unzipped, (size_t)md_record_ex->__size__
+            );
+        }
+        if(fd < 0) {
+            return NULL;    // Error already logged
+        }
     }
 
     /*
@@ -23902,6 +26300,10 @@ PRIVATE json_t *read_record_content(
     if(md_record_ex->__size__ == 0 ||
             md_record_ex->__offset__ > last_content_size ||
             md_record_ex->__size__ > last_content_size - md_record_ex->__offset__) {
+        if(!opened_again && forget_replaced_content(tranger, topic, key, file_id)) {
+            opened_again = TRUE;
+            goto open_content;
+        }
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -23980,6 +26382,40 @@ PRIVATE json_t *read_record_content(
     }
 
     /*
+     *  No content starts with a 0 but the one of a deleted record. It can
+     *  be the hole of a .json that goes on after a compressed content.
+     */
+    if(p[0] == 0) {
+        unzipped = read_compressed_record(gobj, tranger, topic, key, file_id, md_record_ex, &fd);
+        if(unzipped || fd < 0) {
+            gbmem_free(p);
+            return unzipped? parse_record_content(
+                gobj, topic, key, md_record_ex, unzipped, (size_t)md_record_ex->__size__
+            ): NULL;    // Error already logged
+        }
+        if(record_is_in_a_hole(topic, key, file_id, md_record_ex, fd)) {
+            gbmem_free(p);
+            if(!opened_again && forget_replaced_content(tranger, topic, key, file_id)) {
+                opened_again = TRUE;
+                goto open_content;  // the master expanded the file since
+            }
+            gobj_log_critical(gobj, 0, // Let continue, will be a message lost
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot read the record, its content was compressed and the compressed file is not there",
+                "topic",        "%s", tranger2_topic_name(topic),
+                "key",          "%s", key,
+                "file_id",      "%s", file_id,
+                "__t__",        "%lu", (unsigned long)md_record_ex->__t__,
+                "__size__",     "%lu", (unsigned long)md_record_ex->__size__,
+                "__offset__",   "%lu", (unsigned long)md_record_ex->__offset__,
+                NULL
+            );
+            return NULL;
+        }
+    }
+
+    /*
      *  Restoring: an encrypted record (sf_cipher_record in its row) is a
      *  frame, see tr2_cipher.h. A first byte 0 is not a frame: it is a
      *  payload zeroed by tranger2_delete_instance(), read as the empty
@@ -23987,8 +26423,7 @@ PRIVATE json_t *read_record_content(
      *  of a frame and ends in a NUL: up to 7.35.0 a topic created with
      *  sf_cipher_record wrote plain records with the flag in their rows,
      *  and they are read as what they are (no text of json starts with
-     *  that byte). sf_zip_record is not implemented: when it is, decrypt
-     *  first, decompress second.
+     *  that byte).
      */
     size_t text_size = md_record_ex->__size__;
     if((md_record_ex->system_flag & sf_cipher_record) &&
@@ -24017,13 +26452,7 @@ PRIVATE json_t *read_record_content(
             );
         }
         if(opened < 0) {
-            const char *counter = opened == TR2_CIPHER_NO_KEY? "cipher_reads_no_key":
-                opened == TR2_CIPHER_BAD_TAG? "cipher_reads_bad_tag": NULL;
-            if(counter) {
-                json_object_set_new(tranger, counter,
-                    json_integer(json_integer_value(json_object_get(tranger, counter)) + 1)
-                );
-            }
+            count_cipher_failure(tranger, opened);
             gobj_log_critical(gobj, 0, // Let continue, will be a message lost
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TRANGER,
@@ -24048,6 +26477,23 @@ PRIVATE json_t *read_record_content(
         text_size = (size_t)opened + 1;
     }
 
+    json_t *record = parse_record_content(gobj, topic, key, md_record_ex, p, text_size);
+    gbmem_free(p);
+    return record;
+}
+
+/***************************************************************************
+ *  The record that a content says: the text of a json, or an empty one
+ ***************************************************************************/
+PRIVATE json_t *parse_record_content(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    const md2_record_ex_t *md_record_ex,
+    const char *p,
+    size_t text_size
+)
+{
     json_t *record;
     json_error_t error = {0};
     if(empty_string(p)) {
@@ -24057,8 +26503,6 @@ PRIVATE json_t *read_record_content(
         // record need not be NUL-terminated, so bound the scan to the buffer.
         record = json_loadb(p, strnlen(p, text_size), RECORD_LOAD_FLAGS, &error);
     }
-
-    gbmem_free(p);
 
     if(!record) {
         /*

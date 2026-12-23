@@ -59,7 +59,9 @@ Three facts about those stubs decide most of this design:
   at once, and a store is migrated by writing new records encrypted, with no
   rewrite of the old ones.
 - **The order asked in the comment is right**: compress first, encrypt second.
-  A ciphertext does not compress.
+  A ciphertext does not compress. The compression that was implemented later
+  works on whole old files and not on one record, in that same order
+  ([`DESIGN-compression.md`](DESIGN-compression.md) §7).
 - **The check of a whole content must learn the new shape.** Its header says so
   (l. 16185): *"sf_zip_record and sf_cipher_record are not implemented: an
   append writes no other content. If they are implemented, this check must know
@@ -535,10 +537,18 @@ so is a file with a version written twice:
   rm /yuneta/store/myapp/mydb/__timeranger2__.encrypted
   ```
 
-- **The directory of the groups has no such check.** A directory that was lost
-  or that is of another store, with `groups_autocreate`, gets new keys for
-  each group, under the version 1 again. Give `groups_keys_dir` the same care
-  as `keys_file`.
+- **Keys that lack a version are taken, and said.** An old copy of the file
+  opens the store, and the records of the version that it lacks are not read.
+  The log has the WARNING *"The keys of this store lack versions it was
+  written with..."*, `cipher-info` has them in `versions_lacking`, and the
+  answer of `reload-keys` says it too.
+- **The store knows the keys of its groups too.** It keeps the fingerprint of
+  each version that a group used in a small file for each group,
+  `<store>/.timeranger2.groups/<id of the group>.json`. The file has no key,
+  and the id in the place of the name, which can be the one of a person. With
+  another directory (a wrong path, a disk that is not mounted, an old copy), a
+  group that the store used is locked. `groups_autocreate` does not make its
+  keys again. Other keys under a version that the group used are refused.
 - **A record that cannot be decrypted stops the load of its key**, as a record
   that is not json does today: one CRITICAL, and the list goes on with the
   next key.
@@ -795,16 +805,19 @@ their version, which stays in the file.
   keys of a group, `reload-keys` is enough: it forgets the keys of the
   groups, and the group is locked at its next record.
 - **A delete leaves a mark**, `<name>.gone` beside the file (for a group,
-  `<group>.gone`), mode `0600`, with the last version of the deleted keys and
-  no key:
+  `<group>.gone`), mode `0600`, with the last version of the deleted keys,
+  the fingerprint of each one, and no key:
 
   ```json
-  {"last_version": 2}
+  {"last_version": 2, "fingerprints": {"1": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35", "2": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}}
   ```
 
   It tells a deleted group from a new one (§15), and `create-store-key` makes
   the next keys of that name with the version after it (3 here). So an old
   record says that its key is not here, and never that its bytes changed.
+  `import-store-key` compares the fingerprints: it takes a copy of the deleted
+  keys, and refuses other keys with a deleted version. `rotate-store-key` of
+  that copy makes the version after the last deleted one.
 - **`reload-keys` sets the groups again too**, as the start does
   (`groups_keys_dir`, `topic_groups`). A store that started with no file of
   keys, or whose directory of groups was refused, gets its groups when the
@@ -960,7 +973,8 @@ In a yuno, with the configuration of its tranger:
 ```
 
 With `groups_autocreate` the master makes the file of keys of a NEW group at
-its first record. A group whose keys were deleted is not made again (below).
+its first record. A group whose keys were deleted is not made again, nor is a
+group that the store used and whose file is not there (below).
 Without it, the keeper makes each one:
 
 ```bash
@@ -978,7 +992,9 @@ What a group gives:
 
 - **Crypto-shredding.** Delete the keys of a group, and its whole history is
   unreadable at once, in the store, in each backup and in each archive batch
-  already sent. No other group is touched.
+  already sent. No other group is touched. It is the same for the compressed
+  files: each one keeps the keys that its records were written with
+  (`DESIGN-compression.md` §7).
 
   ```bash
   ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
@@ -1017,8 +1033,19 @@ What a group gives:
 
   The mark is made by `delete-store-key` (`tranger2_keys_file_delete()`). A
   file taken away by hand (`rm`), or a directory of groups that was lost,
-  leaves no mark, and with `groups_autocreate` the group is then a new one.
-  Delete the keys of a group with the agent only.
+  leaves no mark. The group is locked too, because the store knows that it
+  used its keys. Bring the file back.
+- **Keys that are lost for good.** With no mark, `create-store-key` makes the
+  version 1 again, and the store refuses it: *"These are not the keys of this
+  group..."*. To use the name again, take the old records of its keys away
+  (`delete-key`). Then delete the file of the store that the ERROR names in
+  `known_by`, and send `reload-keys`:
+
+  ```bash
+  rm /yuneta/store/myapp/mydb/.timeranger2.groups/9f2c41d07be35a68.json
+  ```
+
+  Delete the keys of a group with the agent, and this is not necessary.
 - **A read does not depend on what is said now.** A record of a group is a
   frame with the id of its group (the first 8 bytes of
   HMAC-SHA256("tr2-group", name)). The store finds the file of keys by that

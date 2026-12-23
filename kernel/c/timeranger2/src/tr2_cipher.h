@@ -84,11 +84,18 @@ extern "C"{
  *  record were deleted (its mark is there, see TR2_GONE_SUFFIX)
  */
 #define TR2_CIPHER_GROUP_GONE   (-6)
+/*
+ *  And too: the store used the keys of the group, and their file is not
+ *  there
+ */
+#define TR2_CIPHER_GROUP_LOST   (-7)
 
 /*
  *  A file of keys, and the mark that its delete leaves beside it: the same
  *  name with another suffix of the same length. The mark holds the last
- *  version of the deleted keys, {"last_version": 2}, never a key. While it
+ *  version of the deleted keys and the fingerprint of each one,
+ *  {"last_version": 1, "fingerprints": {"1": "<32 hex digits>"}}, never a
+ *  key. While it
  *  is there and the file of keys is not, no master makes the group again by
  *  itself, and the keys that its keeper makes go on from that version.
  */
@@ -235,6 +242,8 @@ static inline const char *tr2_cipher_strerror(int error)
             return "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store";
         case TR2_CIPHER_GROUP_GONE:
             return "the keys of its group were deleted, so the group is locked: only its keeper makes new ones (create-store-key of the agent)";
+        case TR2_CIPHER_GROUP_LOST:
+            return "the store used the keys of its group, and their file is not in the directory of the groups: bring it back, no other keys are made in its place";
         default:
             return "";
     }

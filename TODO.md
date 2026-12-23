@@ -167,9 +167,23 @@ application's gate (one application).
 - **No test cuts the power.** What a power cut leaves is made by hand in the
   files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
   from the kernel's word.
-- **The whole suite has not been run on an SDK built with mbedTLS alone**
-  after the encryption at rest: only its own tests, the ones of the sync and
-  of the gates, and two of the agent. They pass.
+- **18 tests fail on an SDK built with mbedTLS alone** (whole suite of
+  2026-12-23, 7.35.0 fails the same 18). They have three causes, and no node
+  runs such an SDK:
+    - `libjwt` loads no EC key with mbedTLS (*"MBedTLS does not yet implement
+      EC JWK"*), so nothing verifies an `ES256` token. That is the signature of
+      the operator assertions of the control center: `libjwt`, `c_ievent_cli`,
+      `authz_login`, `c_controlcenter`.
+    - mbedTLS does not take a name with an underscore as a DNS name when the
+      certificate has a `subjectAltName`, and the certificate of the control
+      center is of `yuneta_agent.yuneta.io`. The agent refuses it (*"The
+      certificate Common Name (CN) does not match with the expected CN"*), and
+      its link does not open: `c_agent22_*`, `c_agent_controlcenter_link`.
+      The same certificate with no `subjectAltName` is accepted, and OpenSSL
+      accepts the two.
+    - `archive_shipping/test1` gets one WARNING that it does not expect: the
+      mbedTLS server logs a client with no certificate (*"Certificate was
+      missing"*), and the OpenSSL one does not.
 - **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
   both inside runs of several suites, never alone; not once in the 75 runs
   logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not
@@ -717,15 +731,16 @@ application's gate (one application).
 
 - **Encryption at rest: what is not done**
   (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`, the ends of §13 to
-  §16). The store key sealed to a TPM. The old plain records of a store
-  encrypted by `tr2migrate`. Write-only ingestion for a locked group (a
+  §16). The store key sealed to a TPM. The old plain records of a
+  timeranger2 store encrypted in place (`tr2migrate --key-file` does it from a
+  timeranger v1). Write-only ingestion for a locked group (a
   wrapped data key beside each file). Groups in a topic of a treedb. The
   wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
   gobj-ui reading and writing an `e2e` column with the key of the user. The
   agent sending `reload-keys` to the yunos after a rotation. `keys_file` in
   the gclasses that make a `C_TRANGER` of their own and do not pass it:
   `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
-  `program_runner`, `webstats`. The keys in locked pages: a machine with swap
+  `program_runner`, `webstats`, `mqtt_tui`. The keys in locked pages: a machine with swap
   needs it encrypted (§14). Integrity against who can write the disk: the tag
   of a record covers its times and not its flags, a plain record can take the
   place of an encrypted one, and a row taken away is not seen (§13, §14). Public keys that
@@ -737,9 +752,6 @@ application's gate (one application).
   `C_PROT_MQTT2`). `dba_postgres` answers its queue when the database says
   that the row is in, and also when it says that it is not
   (`result_add_row()`, `result == 0 || 1`).
-- **Compressed records (`sf_zip_record`)**: not implemented, on purpose
-  (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
-  §6 on three real stores; it also adds an external library to every binary.
 - **Acks of a queue in batches** (`kernel/c/timeranger2/DESIGN-deferred-writes.md`
   §9): each ack reads and writes its md2 row. A frame of acks (`__trq_acks__`)
   names rows that go one after the other, and one read and one write can clear

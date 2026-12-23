@@ -13511,7 +13511,8 @@ PRIVATE json_t *cmd_import_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     if(!jn_info) {
         // Error already logged
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: the wrapped keys do not open with the wrap key of this node, nothing was made (see the log)",
+            json_sprintf("%s: nothing was made: the wrapped keys do not open with the wrap key of this node, "
+                "or other keys were deleted here under this name (see the log)",
                 gobj_yuno_role_plus_name()),
             0, 0, kw);
     }

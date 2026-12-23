@@ -203,6 +203,17 @@ does not). C code of the yuno is not bounded, nor a one-shot open-list
 (return_data), which leaves nothing open. 0, the default, is no limit, as
 every release up to 7.33.0: a deployment sets it.
 
+The old files of a topic can be compressed (DESIGN-compression.md of
+timeranger2): attribute compress_after_days, {"<topic>": <days>}, empty by
+default. A child C_TIMER0 (made at the first work, so a store that compresses
+nothing has no timer) gives EV_TIMEOUT: ac_compress() works COMPRESS_SLICE_MS
+and arms it again, after COMPRESS_REST_MS while there is work and at the next
+pass with none. One work is on at a time, the others wait in compress_waiting:
+
+command-yuno id=1911 service=tranger command=compress-key-files topic_name=pp before=2026-12-01
+command-yuno id=1911 service=tranger command=compress-info
+command-yuno id=1911 service=tranger command=expand-key-files topic_name=pp
+
 A master watches the `disks/` directory of EACH topic it opens, to feed the
 realtime readers of other processes (rt_by_disk followers: a replica yuno,
 `tr2list --follow`): one inotify instance per open topic, of the yuno's user
@@ -241,6 +252,7 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 
 #include "msg_ievent.h"
 #include "c_timer.h"
+#include "c_timer0.h"
 #include "c_yuno.h"
 #include "c_ievent_srv.h"
 #include "c_ievent_cli.h"
@@ -264,6 +276,18 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
             gobj_log_error((gobj_), LOG_OPT_TRACE_STACK, __VA_ARGS__);  \
         }                                                               \
     } while(0)
+
+/*
+ *  The compression of the old files (compress_after_days, compress-key-files)
+ */
+#define COMPRESS_SLICE_MS       5               /* of work */
+#define COMPRESS_REST_MS        20              /* for the rest of the yuno, after each slice */
+#define COMPRESS_FIRST_MS       (10*1000)       /* the first pass, after the start */
+#define COMPRESS_PASS_MS        (60*60*1000)    /* from the end of a pass to the next one */
+#define COMPRESS_NOT_OPEN_MS    (60*1000)       /* the same, when a topic was not open */
+#define COMPRESS_NOT_OPEN_TRIES 5               /* these many times, and it is said */
+#define COMPRESS_MAX_WAITING    1000            /* works asked by command */
+#define COMPRESS_MAX_DAYS       36500
 
 /*
  *  The cost of a peer's rkey regex (match_topic_keys())
@@ -352,6 +376,9 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_delete_key(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_archive_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_compress_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_expand_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL archive);
 PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_close_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -373,6 +400,9 @@ PRIVATE void keys_watch_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE json_t *find_keys_watch(hgobj gobj, json_t *entry);
 PRIVATE void drop_handles_of_topic(hgobj gobj, const char *topic_name);
 PRIVATE int start_store_sync(hgobj gobj);
+PRIVATE BOOL compress_days_ok(json_t *jn_days);
+PRIVATE void start_compress_timer(hgobj gobj, int ms);
+PRIVATE void stop_compress(hgobj gobj);
 PRIVATE int ignore_record_callback(
     json_t *tranger,
     json_t *topic,
@@ -484,6 +514,7 @@ PRIVATE const char *feed_id_of_command(
 );
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
+PRIVATE int ac_compress(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -567,6 +598,13 @@ PRIVATE sdata_desc_t pm_archive_key_files[] = {
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
 SDATAPM (DTP_STRING,    "key",          0,              0,          "Key whose old files are archived; empty: every key of the topic"),
 SDATAPM (DTP_JSON,      "before",       0,              0,          "Archive the files of the records appended before this time: an integer (topic unit of t), or a date string"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_compress_key_files[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
+SDATAPM (DTP_STRING,    "key",          0,              0,          "Key whose old files are taken; empty: every key of the topic"),
+SDATAPM (DTP_JSON,      "before",       0,              0,          "The files of the records appended before this time: an integer (topic unit of t), or a date string. Empty: every file but the one of now"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_add_record[] = {
@@ -696,6 +734,9 @@ SDATACM2 (DTP_SCHEMA,   "delete-topic",     SDF_AUTHZ_X,    0,      pm_delete_to
 SDATACM2 (DTP_SCHEMA,   "delete-key",       SDF_AUTHZ_X,    0,      pm_delete_key,      cmd_delete_key,     "Delete a whole key (primary key) and every record it holds. Irrecoverable, master-only; force=1 when the key is not empty"),
 SDATACM2 (DTP_SCHEMA,   "delete-key-files", SDF_AUTHZ_X,    0,      pm_delete_key_files, cmd_delete_key_files, "Delete the old files of a key (every key without key=): the records appended before `before`, with every g_rowid kept. Irrecoverable, master-only"),
 SDATACM2 (DTP_SCHEMA,   "archive-key-files",SDF_AUTHZ_X,    0,      pm_archive_key_files, cmd_archive_key_files, "As delete-key-files, and the files taken out of the topic are kept, in a batch of the archive_directory attribute, for another process. Master-only"),
+SDATACM2 (DTP_SCHEMA,   "compress-key-files",SDF_AUTHZ_X,   0,      pm_compress_key_files, cmd_compress_key_files, "Compress the content of the old files of a key (every key without key=). No record is lost, and they are read as always. It works in the background: see compress-info. Master-only; permission 'write'"),
+SDATACM2 (DTP_SCHEMA,   "expand-key-files", SDF_AUTHZ_X,    0,      pm_compress_key_files, cmd_expand_key_files, "Undo compress-key-files, in the background too: before a program that does not know the compressed files reads the store. Take the topic out of compress_after_days first. Master-only; permission 'write'"),
+SDATACM2 (DTP_SCHEMA,   "compress-info",    SDF_AUTHZ_X,    0,      0,                  cmd_compress_info,  "The compression of the old files: what is compressed by the configuration, the work that is on, how much is waiting, and the last report of each topic (permission 'read')"),
 
 SDATACM2 (DTP_SCHEMA,   "open-list",        SDF_AUTHZ_X,    0,      pm_open_list,       cmd_open_list,      "Open list. With return_data=1 loads and returns the matching records, auto-closing (one-shot read); else the list stays open collecting appends until close-list"),
 SDATACM2 (DTP_SCHEMA,   "close-list",       SDF_AUTHZ_X,    0,      pm_close_list,      cmd_close_list,     "Close list"),
@@ -730,6 +771,7 @@ SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
+SDATA (DTP_DICT,        "compress_after_days",SDF_RD,           "{}",           "Compress the content of the old files of a topic, in the background: {\"<topic>\": <days>}. The files of today and of the <days> days before it stay as they are (0: only the ones of today), the older ones are compressed: at the start and then each hour, a few milliseconds at a time. Its records are read, and appended, as always. Only a master does it, only on a topic that is open, and only when the ids of its files sort as time (not a queue). Empty, the default: nothing is compressed. Every program that reads the store must be of an SDK that knows the compressed files. See compress-key-files, expand-key-files and compress-info"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
@@ -817,6 +859,15 @@ typedef struct _PRIVATE_DATA {
     BOOL sync_again;        // somebody asked after a later write: another at its end
     BOOL sync_on_stop;      // the store is synced while it works: at its stop too
     BOOL groups_set;        // the groups of the config are in the tranger (or it asks for none)
+
+    hgobj gobj_compress_timer;      // made at the first work of compression
+    tranger2_compress_t *compress_job;  // the one that is on
+    json_t *compress_waiting;       // [{topic_name, key, before, op}]
+    json_t *compress_reports;       // topic_name -> the last report
+    json_t *compress_not_open;      // topic_name -> passes that found it not open, one after another
+    int compress_pass_ms;           // from the end of a pass to the next one
+    BOOL compress_pass_on;          // the works of a pass are not all done
+    uint64_t t_compress_pass;       // msectimer of the next pass, 0: none
 
 } PRIVATE_DATA;
 
@@ -954,6 +1005,9 @@ PRIVATE void mt_create(hgobj gobj)
     priv->lists = json_object();
     priv->iterators = json_object();
     priv->rts = json_object();
+    priv->compress_waiting = json_array();
+    priv->compress_reports = json_object();
+    priv->compress_not_open = json_object();
 
     /*
      *  Do copy of heavy-used parameters, for quick access.
@@ -2486,6 +2540,14 @@ PRIVATE void mt_destroy(hgobj gobj)
      *  belong to. A handle whose topic is already closed was freed with it:
      *  live_handle() returns NULL and the entry is just dropped.
      */
+    if(priv->compress_job) {
+        tranger2_close_compress(priv->compress_job);
+        priv->compress_job = NULL;
+    }
+    JSON_DECREF(priv->compress_waiting)
+    JSON_DECREF(priv->compress_reports)
+    JSON_DECREF(priv->compress_not_open)
+
     if(priv->lists) {
         const char *list_id; json_t *jn_entry; void *tmp;
         json_object_foreach_safe(priv->lists, tmp, list_id, jn_entry) {
@@ -2533,6 +2595,25 @@ PRIVATE int mt_start(hgobj gobj)
         start_store_sync(gobj); // the first one blocks: here, before the store serves
         set_timeout_periodic(priv->gobj_sync_timer, gobj_read_integer_attr(gobj, "sync_ms"));
     }
+    if(json_object_size(gobj_read_json_attr(gobj, "compress_after_days")) > 0 &&
+            priv->tranger && gobj_read_bool_attr(gobj, "master")) {
+        const char *topic_name;
+        json_t *jn_days;
+        json_object_foreach(gobj_read_json_attr(gobj, "compress_after_days"), topic_name, jn_days) {
+            if(!compress_days_ok(jn_days)) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "compress_after_days: the days of a topic are a number, 0 or more: it is not compressed",
+                    "topic",        "%s", topic_name,
+                    "days",         "%j", jn_days,
+                    NULL
+                );
+            }
+        }
+        priv->t_compress_pass = start_msectimer(COMPRESS_FIRST_MS);
+        start_compress_timer(gobj, COMPRESS_FIRST_MS);
+    }
     return 0;
 }
 
@@ -2549,6 +2630,7 @@ PRIVATE int mt_stop(hgobj gobj)
      *  still live, drop them all.
      */
     drop_handles_of_topic(gobj, "");
+    stop_compress(gobj);
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
     }
@@ -2561,6 +2643,145 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->sync_again = FALSE;
     tranger2_stop(priv->tranger);
     return 0;
+}
+
+/***************************************************************************
+ *  The compression of the old files works on a timer: a slice of
+ *  COMPRESS_SLICE_MS, and COMPRESS_REST_MS for the rest of the yuno. With no
+ *  work left the timer is the one of the next pass of compress_after_days.
+ ***************************************************************************/
+PRIVATE void start_compress_timer(hgobj gobj, int ms)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_compress_timer) {
+        priv->gobj_compress_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+    }
+    if(!gobj_is_running(priv->gobj_compress_timer)) {
+        gobj_start(priv->gobj_compress_timer);
+    }
+    set_timeout0(priv->gobj_compress_timer, ms);
+}
+
+/***************************************************************************
+ *  No more compression until the next start. A file that is not finished
+ *  stays as it was
+ ***************************************************************************/
+PRIVATE void end_compress(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->compress_job) {
+        tranger2_close_compress(priv->compress_job);
+        priv->compress_job = NULL;
+    }
+    json_array_clear(priv->compress_waiting);
+    json_object_clear(priv->compress_not_open);
+    priv->compress_pass_on = FALSE;
+    priv->t_compress_pass = 0;
+}
+
+PRIVATE void stop_compress(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_compress_timer && gobj_is_running(priv->gobj_compress_timer)) {
+        clear_timeout0(priv->gobj_compress_timer);
+        gobj_stop(priv->gobj_compress_timer);
+    }
+    end_compress(gobj);
+}
+
+/***************************************************************************
+ *  The days of a topic in compress_after_days: up to a hundred years
+ ***************************************************************************/
+PRIVATE BOOL compress_days_ok(json_t *jn_days)
+{
+    json_int_t days = json_integer_value(jn_days);
+    return (json_is_integer(jn_days) && days >= 0 && days <= COMPRESS_MAX_DAYS)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A pass of compress_after_days: a work for each of its topics. One that is
+ *  not open is looked for again in the next minutes, because the yuno can
+ *  open it later. After COMPRESS_NOT_OPEN_TRIES it is said, once, and each
+ *  pass goes on looking for it.
+ *  Return the milliseconds until the next pass.
+ ***************************************************************************/
+PRIVATE int add_compress_pass(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int pass_ms = COMPRESS_PASS_MS;
+    json_t *jn_topics = json_object_get(priv->tranger, "topics");
+    const char *topic_name;
+    json_t *jn_days;
+    json_object_foreach(gobj_read_json_attr(gobj, "compress_after_days"), topic_name, jn_days) {
+        json_t *topic = json_object_get(jn_topics, topic_name);
+        if(!topic) {
+            json_int_t tries = json_integer_value(
+                json_object_get(priv->compress_not_open, topic_name)
+            ) + 1;
+            json_object_set_new(priv->compress_not_open, topic_name, json_integer(tries));
+            if(tries < COMPRESS_NOT_OPEN_TRIES) {
+                pass_ms = COMPRESS_NOT_OPEN_MS;
+            } else if(tries == COMPRESS_NOT_OPEN_TRIES) {
+                gobj_log_warning(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "compress_after_days names a topic that is not open: its old files are not compressed",
+                    "topic",        "%s", topic_name,
+                    "directory",    "%s", kw_get_str(gobj, priv->tranger, "directory", "", 0),
+                    NULL
+                );
+            }
+            continue;
+        }
+        json_object_del(priv->compress_not_open, topic_name);
+        if(!compress_days_ok(jn_days)) {
+            continue;   // Error already logged, at the start
+        }
+        json_int_t before = (json_int_t)time_in_seconds() - json_integer_value(jn_days) * 24*60*60;
+        before = MAX(before, 0);
+        if((system_flag2_t)json_integer_value(json_object_get(topic, "system_flag")) & sf_t_ms) {
+            before *= 1000;
+        }
+        json_array_append_new(priv->compress_waiting, json_pack("{s:s, s:s, s:I, s:i}",
+            "topic_name", topic_name,
+            "key", "",
+            "before", before,
+            "op", TRANGER2_COMPRESS_NEW
+        ));
+    }
+    return pass_ms;
+}
+
+/***************************************************************************
+ *  A work is over: what it did
+ ***************************************************************************/
+PRIVATE void end_compress_job(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_report = tranger2_compress_report(priv->compress_job);
+    tranger2_close_compress(priv->compress_job);
+    priv->compress_job = NULL;
+
+    const char *topic_name = kw_get_str(gobj, jn_report, "topic_name", "", KW_REQUIRED);
+    if(kw_get_int(gobj, jn_report, "files", 0, KW_REQUIRED) > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Old files of a topic compressed or expanded",
+            "topic",        "%s", topic_name,
+            "files",        "%ld", (long)kw_get_int(gobj, jn_report, "files", 0, KW_REQUIRED),
+            "bytes_before", "%ld", (long)kw_get_int(gobj, jn_report, "bytes_before", 0, KW_REQUIRED),
+            "bytes_after",  "%ld", (long)kw_get_int(gobj, jn_report, "bytes_after", 0, KW_REQUIRED),
+            NULL
+        );
+    }
+    json_object_set_new(jn_report, "t", json_integer((json_int_t)time_in_seconds()));
+    json_object_set_new(priv->compress_reports, topic_name, jn_report);
 }
 
 /***************************************************************************
@@ -2869,12 +3090,24 @@ PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
     priv->groups_set = TRUE;
 
+    /*
+     *  An old copy of the file, or versions that somebody took away: the
+     *  store works, and the records of those versions are not read
+     */
+    json_t *jn_info = tranger2_keys_info(priv->tranger);
+    char *lacking = json_object_get(jn_info, "versions_lacking")?
+        json2uglystr(json_object_get(jn_info, "versions_lacking")): NULL;
+    json_t *jn_comment = lacking?
+        json_sprintf("%s: keys of the store '%s' read again, and they LACK versions the store was written with: %s. The records of those versions are not read",
+            gobj_yuno_role_plus_name(), gobj_name(gobj), lacking):
+        json_sprintf("%s: keys of the store '%s' read again", gobj_yuno_role_plus_name(), gobj_name(gobj));
+    GBMEM_FREE(lacking)
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: keys of the store '%s' read again", gobj_yuno_role_plus_name(), gobj_name(gobj)),
+        jn_comment,
         0,
-        tranger2_keys_info(priv->tranger),
+        jn_info,
         kw  // owned
     );
 }
@@ -3461,6 +3694,201 @@ PRIVATE json_t *cmd_archive_key_files(hgobj gobj, const char *cmd, json_t *kw, h
 }
 
 /***************************************************************************
+ *  The time of a parameter `before`: an integer in the unit of t of the topic,
+ *  or a text (see purge_key_files_by_command()). 0 when it is no time, or
+ *  one in the future.
+ ***************************************************************************/
+PRIVATE json_int_t time_in_the_past(json_t *jn_before, system_flag2_t system_flag)
+{
+    json_int_t before = 0;
+    if(json_is_integer(jn_before)) {
+        before = json_integer_value(jn_before);
+    } else if(json_is_string(jn_before)) {
+        if(tranger2_time_of_json_text(
+                jn_before,
+                (system_flag & sf_t_ms)? TRUE : FALSE,
+                FALSE,
+                &before,
+                NULL) < 0) {
+            return 0;
+        }
+    }
+    json_int_t now = (system_flag & sf_t_ms)?
+        (json_int_t)time_in_milliseconds() : (json_int_t)time_in_seconds();
+    return (before <= 0 || before > now)? 0: before;
+}
+
+/***************************************************************************
+ *  compress-key-files and expand-key-files: the work goes to the queue of the
+ *  compression, and the answer does not wait for it. A topic of a treedb is
+ *  taken too: no record changes.
+ ***************************************************************************/
+PRIVATE json_t *compress_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL expand)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *command = expand? "expand-key-files": "compress-key-files";
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "write";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    BOOL peer = command_is_external(kw);
+    const char *topic_name = kw_get_str(gobj, kw, "topic_name", "", 0);
+    const char *key = kw_get_str(gobj, kw, "key", "", 0);
+    json_t *jn_before = json_object_get(kw, "before");
+    json_t *topic = NULL;
+    json_t *jn_refusal = NULL;
+    json_int_t before = 0;
+
+    if(!gobj_is_running(gobj)) {
+        jn_refusal = json_sprintf("%s: tranger '%s' is stopped: %s works on a timer of it",
+            gobj_yuno_role_plus_name(), gobj_name(gobj), command);
+    } else if(empty_string(topic_name)) {
+        jn_refusal = json_sprintf("%s: What topic_name?", gobj_yuno_role_plus_name());
+    } else if(refuse_peer_topic_name(gobj, peer, topic_name)) {
+        jn_refusal = json_sprintf("%s: Topic not found: '%.*s'",
+            gobj_yuno_role_plus_name(), utf8_prefix_len(topic_name, 64), topic_name);
+    } else if(refuse_peer_key(gobj, peer, topic_name, key)) {
+        jn_refusal = json_sprintf("%s: key '%.*s' is not one directory component",
+            gobj_yuno_role_plus_name(), utf8_prefix_len(key, 64), key);
+    } else if(!(topic = tranger2_topic(priv->tranger, topic_name))) {
+        jn_refusal = json_sprintf("%s: cannot open topic '%s' (see the log)",
+            gobj_yuno_role_plus_name(), topic_name);
+    } else if(!gobj_read_bool_attr(gobj, "master")) {
+        jn_refusal = json_sprintf("%s: tranger '%s' is READ-ONLY, this yuno is not its master: "
+            "%s runs on the master", gobj_yuno_role_plus_name(), gobj_name(gobj), command);
+    } else {
+        system_flag2_t system_flag = (system_flag2_t)json_integer_value(
+            json_object_get(topic, "system_flag")
+        );
+        const char *filename_mask = json_string_value(json_object_get(topic, "filename_mask"));
+        if(empty_string(filename_mask)) {
+            filename_mask = json_string_value(json_object_get(priv->tranger, "filename_mask"));
+        }
+        if(empty_json(jn_before) && !json_is_integer(jn_before)) {
+            before = (system_flag & sf_t_ms)?
+                (json_int_t)time_in_milliseconds(): (json_int_t)time_in_seconds();
+        } else {
+            before = time_in_the_past(jn_before, system_flag);
+        }
+        if(!tranger2_mask_sorts_as_time(filename_mask)) {
+            log_refusal(gobj, peer,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "topic whose files do not sort as time, refused",
+                "topic_name",   "%s", topic_name,
+                "filename_mask","%s", filename_mask? filename_mask : "",
+                NULL
+            );
+            jn_refusal = json_sprintf("%s: the files of topic '%s' do not sort as time (filename_mask '%s'): "
+                "its old files cannot be told apart",
+                gobj_yuno_role_plus_name(), topic_name, filename_mask? filename_mask : "");
+        } else if(before <= 0) {
+            log_refusal(gobj, peer,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "before that is no time in the past, refused",
+                "topic_name",   "%s", topic_name,
+                "before",       "%j", jn_before? jn_before : json_null(),
+                NULL
+            );
+            jn_refusal = json_sprintf("%s: What before? A time in the past: an integer in the unit of t "
+                "of topic '%s', or a date", gobj_yuno_role_plus_name(), topic_name);
+        } else if(!empty_string(key) && !json_object_get(json_object_get(topic, "cache"), key)) {
+            jn_refusal = json_sprintf("%s: Key not found in topic '%s': '%s'",
+                gobj_yuno_role_plus_name(), topic_name, key);
+        } else if(json_array_size(priv->compress_waiting) >= COMPRESS_MAX_WAITING) {
+            jn_refusal = json_sprintf("%s: there are %d works of compression waiting: see compress-info",
+                gobj_yuno_role_plus_name(), COMPRESS_MAX_WAITING);
+        }
+    }
+    if(jn_refusal) {
+        return msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw);
+    }
+
+    json_array_append_new(priv->compress_waiting, json_pack("{s:s, s:s, s:I, s:i}",
+        "topic_name", topic_name,
+        "key", key,
+        "before", before,
+        "op", expand? TRANGER2_EXPAND: TRANGER2_COMPRESS
+    ));
+    if(!priv->compress_job) {
+        start_compress_timer(gobj, COMPRESS_REST_MS);
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %s of topic '%s' started: follow it with compress-info",
+            gobj_yuno_role_plus_name(), command, topic_name),
+        0,
+        0,
+        kw  // owned
+    );
+}
+
+PRIVATE json_t *cmd_compress_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    return compress_by_command(gobj, kw, src, FALSE);
+}
+
+PRIVATE json_t *cmd_expand_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    return compress_by_command(gobj, kw, src, TRUE);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "read";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        json_pack("{s:O, s:O, s:o, s:I, s:O}",
+            "compress_after_days", gobj_read_json_attr(gobj, "compress_after_days"),
+            "not_open", priv->compress_not_open,
+            "working", priv->compress_job?
+                tranger2_compress_report(priv->compress_job): json_null(),
+            "waiting", (json_int_t)json_array_size(priv->compress_waiting),
+            "last", priv->compress_reports
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *  delete-key-files and archive-key-files
  ***************************************************************************/
 PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL archive)
@@ -3625,22 +4053,8 @@ PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BO
         json_object_get(topic, "system_flag")
     );
     json_t *jn_before = json_object_get(kw, "before");
-    json_int_t before = 0;
-    if(json_is_integer(jn_before)) {
-        before = json_integer_value(jn_before);
-    } else if(json_is_string(jn_before)) {
-        if(tranger2_time_of_json_text(
-                jn_before,
-                (system_flag & sf_t_ms)? TRUE : FALSE,
-                FALSE,
-                &before,
-                NULL) < 0) {
-            before = 0;     // refused below
-        }
-    }
-    json_int_t now = (system_flag & sf_t_ms)?
-        (json_int_t)time_in_milliseconds() : (json_int_t)time_in_seconds();
-    if(before <= 0 || before > now) {
+    json_int_t before = time_in_the_past(jn_before, system_flag);
+    if(before <= 0) {
         log_refusal(gobj, peer,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -6927,6 +7341,58 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
+ *  A slice of the compression of the old files
+ ***************************************************************************/
+PRIVATE int ac_compress(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!gobj_read_bool_attr(gobj, "master")) {
+        end_compress(gobj);     // it lost the lock of the store, and that was logged
+        KW_DECREF(kw)
+        return 0;
+    }
+
+    if(!priv->compress_job && json_array_size(priv->compress_waiting) == 0 &&
+            priv->t_compress_pass > 0) {
+        priv->compress_pass_ms = add_compress_pass(gobj);
+        priv->compress_pass_on = TRUE;
+    }
+    if(!priv->compress_job && json_array_size(priv->compress_waiting) > 0) {
+        json_t *jn_work = json_incref(json_array_get(priv->compress_waiting, 0));
+        json_array_remove(priv->compress_waiting, 0);
+        priv->compress_job = tranger2_open_compress(
+            priv->tranger,
+            kw_get_str(gobj, jn_work, "topic_name", "", KW_REQUIRED),
+            kw_get_str(gobj, jn_work, "key", "", KW_REQUIRED),
+            (uint64_t)kw_get_int(gobj, jn_work, "before", 0, KW_REQUIRED),
+            (tranger2_compress_op_t)kw_get_int(gobj, jn_work, "op", 0, KW_REQUIRED)
+        );  // NULL: Error already logged
+        JSON_DECREF(jn_work)
+    }
+    if(priv->compress_job && tranger2_compress_step(priv->compress_job, COMPRESS_SLICE_MS) == 0) {
+        end_compress_job(gobj);
+    }
+
+    if(priv->compress_job || json_array_size(priv->compress_waiting) > 0) {
+        start_compress_timer(gobj, COMPRESS_REST_MS);
+    } else if(priv->t_compress_pass > 0) {
+        /*
+         *  A work asked by command does not put the next pass off
+         */
+        if(priv->compress_pass_on) {
+            priv->compress_pass_on = FALSE;
+            priv->t_compress_pass = start_msectimer((uint64_t)priv->compress_pass_ms);
+        }
+        uint64_t now = time_in_milliseconds_monotonic();
+        start_compress_timer(gobj, priv->t_compress_pass > now? (int)(priv->t_compress_pass - now): 1);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The sync timer (sync_ms)
  ***************************************************************************/
 PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -7192,6 +7658,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TRANGER_ADD_RECORD,       ac_tranger_add_record,      0},
         {EV_ON_CLOSE,                 ac_on_close,                0},
         {EV_TIMEOUT_PERIODIC,         ac_sync,                    0},
+        {EV_TIMEOUT,                  ac_compress,                0},
+        {EV_STOPPED,                  0,                          0},     // the timer of the compression: nothing waits for it
         {EV_TRANGER_SYNC,             ac_tranger_sync,            0},
         {EV_STORE_SYNCED,             ac_store_synced,            0},
         {0,0,0}
@@ -7209,6 +7677,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,                   0},
         /*  The sync timer, a child that exists only with sync_ms > 0  */
         {EV_TIMEOUT_PERIODIC,           0},
+        /*  The timer of the compression, a child made at its first work  */
+        {EV_TIMEOUT,                    0},
+        {EV_STOPPED,                    0},
         /*  Asked and answered inside the yuno: an ack that waits for the disk  */
         {EV_TRANGER_SYNC,               0},
         {EV_TRANGER_SYNCED,             EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},

@@ -139,6 +139,7 @@ instances.
 | Whole record (key + all instances) | **`tranger2_delete_key`** (was `tranger2_delete_record` before 2026-05-25. The legacy alias stays in `timeranger2.h`) | `keys/<key>/` moved out of `keys/` whole (a `rename()`), then removed + drop from `topic_cache` + propagate to in-process subscribers + a delete signal `disks/<rt_id>/.d<seq>.<key>` (the topic's delete sequence) for `rt_by_disk` followers. Irrecoverable. |
 | The old files of a key | **`tranger2_delete_key_files`** (7.27.5) | Retention: deletes every file of the key whose id sorts before the file of `before_t`, and keeps every `g_rowid` where it was. The rows deleted go to the base of the key, `keys/<key>/.purged`, made durable before any file goes. Followers hear `disks/<rt_id>/.p.<key>`. Master-only. See [Retention](#retention-the-old-files-of-a-key) below. |
 | The old files of a key, kept | **`tranger2_archive_key_files`** (after 7.28.11) | The same purge, and the files taken out of the topic are hard-linked into a batch of an archive directory, for another process to send or read. See [Archive](#archive-keeping-the-old-files) below. |
+| The old files of a key, smaller | **`tranger2_compress_key_files`** (after 7.35.0) | No record goes: the content of the old files is compressed in blocks, and read as always. `tranger2_expand_key_files` is the way back, and `tranger2_open_compress` does it in slices. See [`DESIGN-compression.md`](DESIGN-compression.md). |
 | One instance | **`tranger2_delete_instance`** (2026-05-26) | Mutates the `.md2` row in place with `sf_deleted_instance = 0x0400` (inherited side, followers see the same tombstone). Optional `zero_payload` overwrites the matching bytes in the data `.json` for sensitive-data wipes. Read paths skip dead rows. Rowids do NOT renumber. Master-only, idempotent. |
 
 ### Retention: the old files of a key
@@ -853,8 +854,9 @@ refused until it is repaired.
   encrypted on disk with a key of the system (implemented, §13 and §14), of
   a group (implemented, §15) or of the end user (implemented, §16: the
   column flag `e2e`, and the client in gobj-js).
-- [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
-  wiring of `sf_zip_record`). Not implemented: §9 says why.
+- [`DESIGN-compression.md`](DESIGN-compression.md): the old files of a topic,
+  compressed in blocks (implemented, off by default: `compress_after_days` of
+  `C_TRANGER`, or `tranger2_compress_key_files()`).
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
   once a second. Measured: the batch append and the buffer are not
   implemented, the sync is (§9).

@@ -140,11 +140,25 @@ Encryption at rest of the stores, in three levels: the key of the system
   of memory. Not for a topic of a treedb. See §15.
 - **A group whose keys were deleted stays locked, with `groups_autocreate`
   too.** `delete-store-key` leaves a mark beside the file, `<group>.gone`,
-  with the last version of the deleted keys and no key. Before, the master
+  with the last version of the deleted keys, their fingerprints and no key.
+  `import-store-key` takes a copy of those keys, and refuses other keys with a
+  deleted version. Before, the master
   made new keys at the next record, with the same id and version: each new
   record was answered 0, and no list of that key loaded again. To use the name
   again: `delete-key` of its keys in the tranger, `create-store-key`, and
   `reload-keys`. The new keys go on from the version after the deleted ones.
+- **A group whose keys the store used is never made again by itself.** The
+  store keeps the fingerprint of each version that its groups used, in
+  `<store>/.timeranger2.groups/`. With another directory of the groups (a
+  wrong path, a disk that is not mounted) `groups_autocreate` made new keys
+  under the same version, with no error. Now those groups are locked until
+  their files are back, and other keys under a version they used are refused.
+- **Keys of the store that lack a version it was written with are said**: a
+  WARNING, `versions_lacking` in `cipher-info`, and the answer of
+  `reload-keys`. Before, an old copy of the file of keys was taken with no log.
+- **`tr2migrate --key-file=FILE` writes an encrypted destination**, with the
+  keys of that file. If the file does not load, or it says `"encrypt": false`,
+  nothing is migrated.
 - **Keys go to another node wrapped for its public key, post-quantum.** New
   commands of the agent: `node-wrap-key` answers the public key of the node
   (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768) and its fingerprint,
@@ -224,6 +238,29 @@ Encryption at rest of the stores, in three levels: the key of the system
   21 % less with 100. The return of `EV_SEND_MESSAGE` then says that the gate
   took the message, not that it is saved: a sender that must know uses
   `EV_QUEUE_SYNCED`. The new stat `batch_saves` counts those saves.
+- **The old files of a topic can be compressed.** Set the new attribute
+  `compress_after_days` of `C_TRANGER`, for example `{"tracks": 7}`. The default
+  is `{}`: nothing is compressed. The master compresses, in the background, the
+  content of the files older than those days. The content of three real stores
+  of telemetry became 6, 17 and 21 times smaller, and the one of a queue 58
+  times. No reader sees a difference: the records, their `g_rowid`, the lists
+  and the pages are the same. A load in order costs the same, and a record read
+  alone goes from 7 to 41 microseconds. A store with keys encrypts the
+  compressed files too, with the keys that their records were written with. So
+  the files of a group are lost when you delete its keys. The commands
+  `compress-key-files`, `expand-key-files` and `compress-info` do it by hand
+  and say how it goes. From C, call
+  `tranger2_open_compress()` or `tranger2_compress_key_files()`. **An SDK of
+  7.35 or before does not read a compressed file**: update every reader of the
+  store first, and expand the store before you go back. The design is in
+  `kernel/c/timeranger2/DESIGN-compression.md`.
+- **`tranger2_delete_instance()` with `zero_payload` wipes an instance that is
+  already deleted.** Up to 7.35.0 it answered `0` and wiped nothing. So a wipe
+  that failed (a full disk) stayed not done, and a record deleted with
+  no wipe kept its content for ever. Test: `test_compress`.
+- **zstd v1.6.0 is a new external library** (`configure-libs.sh` 1.39). Every
+  binary links it and grows by 1 MB. Every node that builds from source must
+  run `./extrae.sh && ./configure-libs.sh` in `kernel/c/linux-ext-libs`.
 
 ### Changed
 
@@ -295,8 +332,9 @@ Encryption at rest of the stores, in three levels: the key of the system
 - **What encryption at rest costs.** A store with no keys costs the same as
   before: +0.4 % in an append, the mean of four links of each version. The
   place of the code in the binary moves the same code of 7.35.0 by 15 % (2.13
-  to 2.46 µs), so one link of each version compares nothing. With keys, an append costs 14 to 20 % more in time, and 18 % more
-  instructions, with one key and with 1 000 keys written in turn. The load of
+  to 2.46 µs), so one link of each version compares nothing. With keys, an
+  append costs 14 to 20 % more in time, and 18 % more instructions, with one key
+  and with 1 000 keys written in turn. The load of
   a record costs 24 % more. `perf_timeranger2 cipher` measures it, with the
   new cases `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted`
   (200 000 appends over 500 keys). The data key of each file in use is kept
@@ -310,11 +348,18 @@ Encryption at rest of the stores, in three levels: the key of the system
   the content of every file made the open of a store of 20 000 files 24 %
   slower. So the open looks only at the files that a power cut can reach: the
   last file of each key, and the ones written less than an hour before it. With
-  10 files in each key the open is 7 to 10 % slower than in 7.35.0
+  10 files in each key the open is 7 to 11 % slower than in 7.35.0
   (`perf_timeranger2 open`), and with more files in each key the difference is
   smaller. A content that somebody cut by hand in an older file is found by the
   read of its records, as always, and by the first append into that file, which
   is refused.
+- **What the compression costs a store that does not use it: nothing that can
+  be measured.** An append makes 0.3 % more instructions than in 7.35.0, with
+  the encryption and the compression together. The time of an append in 100 keys
+  moves by 4 % with the place of the code, also in 7.35.0. With the functions of
+  the two versions aligned in the same way, the new one is 1.5 % faster. The
+  reads are between -1.7 % and +1.1 %. The new phase `compress` of
+  `perf_timeranger2` measures a store that uses it.
 
 ## v7.35.1 (unreleased)
 

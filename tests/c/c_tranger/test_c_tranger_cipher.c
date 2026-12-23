@@ -390,6 +390,31 @@ PRIVATE int do_test(void)
     check_bool("and no new keys", access(path_group_a, F_OK) != 0, TRUE);
     global_result += test_json(NULL);
 
+    /*
+     *  An old copy of the file of keys: taken, and the answer says the
+     *  version that it lacks
+     */
+    set_expected_results("cipher: reload-keys of an old copy of the keys", NULL, NULL, NULL, 1);
+    char path_keys3[PATH_MAX];
+    char copy_keys[3*PATH_MAX];
+    build_path(path_keys3, sizeof(path_keys3), path_root, DATABASE "3.keys", NULL);
+    snprintf(copy_keys, sizeof(copy_keys), "cp -p '%s' '%s'", path_keys, path_keys3);
+    check_int("a copy of the keys", system(copy_keys), 0);
+    json_t *jn_rotated3 = tranger2_keys_file_rotate(0, path_keys3);
+    json_int_t new_version = kw_get_int(0, jn_rotated3, "current", 0, 0);
+    JSON_DECREF(jn_rotated3)
+    gobj_write_str_attr(tranger3, "keys_file", path_keys3);
+    check_int("reload-keys after a rotation", command_result(tranger3, "reload-keys", json_object()), 0);
+    check_int("the old copy again", system(copy_keys), 0);
+    r = gobj_command(tranger3, "reload-keys", json_object(), tranger3);
+    check_int("reload-keys of the old copy: taken", kw_get_int(0, r, "result", -999, 0), 0);
+    check_bool("and its answer says it", strstr(kw_get_str(0, r, "comment", "", 0), "LACK") != NULL, TRUE);
+    json_t *jn_lacking = kw_get_list(0, kw_get_dict(0, r, "data", 0, 0), "versions_lacking", 0, 0);
+    check_int("with one version", json_array_size(jn_lacking), 1);
+    check_int("the new one", json_integer_value(json_array_get(jn_lacking, 0)), new_version);
+    JSON_DECREF(r)
+    global_result += test_json(NULL);
+
     /*-------------------------------------------------*
      *      Groups asked for with no directory for their keys
      *-------------------------------------------------*/

@@ -52,6 +52,12 @@
  *            batch    BT_RECS records of some 300 bytes to one key, as a queue
  *                     saves its messages: one by one (tranger2_append_record())
  *                     and in lists of 5, 20 and 100 (tranger2_append_records())
+ *            compress 1 key x CZ_FILES daily files x CZ_RECS records of some
+ *                     250 bytes, as a device sends them. The reads of the
+ *                     topic as it is (all of it in order, pages of 1 row in
+ *                     turn through the files, the open of the store), its
+ *                     compression ("bytes_before", "bytes_after"), the same
+ *                     reads of the compressed files, and the expansion.
  *          --small divides every size by 10 (for ctest: it checks that the
  *          benchmark builds and runs, its figures are not the reference).
  *
@@ -74,6 +80,7 @@
 #include <limits.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -116,6 +123,9 @@ PRIVATE int RK_LOAD_KEYS = 3000;
 PRIVATE int MK_KEYS = 4000;
 PRIVATE int BT_RECS = 200000;  // batch: records of each case
 PRIVATE int MK_LOADS = 10;
+PRIVATE int CZ_FILES = 10;
+PRIVATE int CZ_RECS = 20000;    // compress: records of a file
+PRIVATE int CZ_PAGES = 20000;   // compress: pages of 1 row
 /*
  *  Under the limits of a position, and costly at all of them: the worst
  *  found for timeranger2's judgement (rkey_judge())
@@ -261,6 +271,150 @@ PRIVATE int phase_batch(void)
         snprintf(name, sizeof(name), "batch_appends_%d", size);
         result_line(name, seconds, done, NULL);
         tranger2_shutdown(tranger);
+    }
+    return 0;
+}
+
+PRIVATE int read_page(json_t *tranger, json_t *iterator, json_int_t from, size_t limit);
+
+/***************************************************************************
+ *  What a reader pays for the topic "compress": a load in order, records
+ *  taken one here and one there, and the open of the store
+ ***************************************************************************/
+PRIVATE int compress_reads(const char *what)
+{
+    char name[64];
+    int records = CZ_FILES * CZ_RECS;
+
+    json_t *tranger = start_tranger(TRUE);
+    double t0 = now_s();
+    if(!tranger || !tranger2_open_topic(tranger, "compress", TRUE)) {
+        return -1;  // Error already logged
+    }
+    snprintf(name, sizeof(name), "compress_open_%s", what);
+    result_line(name, now_s() - t0, 1, NULL);
+
+    records_seen = 0;
+    t0 = now_s();
+    json_t *iterator = tranger2_open_iterator(
+        tranger, "compress", "key0", NULL, count_record, "load", BENCH, NULL, NULL
+    );
+    if(!iterator) {
+        return -1;  // Error already logged
+    }
+    snprintf(name, sizeof(name), "compress_load_%s", what);
+    result_line(name, now_s() - t0, records, NULL);
+    if(records_seen != records) {
+        printf("{\"bench\": \"%s\", \"error\": \"load of %d records gave %d\"}\n",
+            BENCH, records, records_seen
+        );
+        return -1;
+    }
+
+    t0 = now_s();
+    for(int i = 0; i < CZ_PAGES; i++) {
+        json_int_t rowid = 1 + ((json_int_t)i * 7919) % records;
+        if(read_page(tranger, iterator, rowid, 1) < 0) {
+            return -1;  // Error already said
+        }
+    }
+    snprintf(name, sizeof(name), "compress_page_1_%s", what);
+    result_line(name, now_s() - t0, CZ_PAGES, NULL);
+    tranger2_close_iterator(tranger, iterator);
+    tranger2_shutdown(tranger);
+    return 0;
+}
+
+PRIVATE int compress_job(tranger2_compress_op_t op, const char *name)
+{
+    json_t *tranger = start_tranger(TRUE);
+    if(!tranger || !tranger2_open_topic(tranger, "compress", TRUE)) {
+        return -1;  // Error already logged
+    }
+    /*
+     *  A file written a moment ago is left for another time
+     */
+    json_t *topic = tranger2_topic(tranger, "compress");
+    struct timeval long_ago[2] = {{TM0, 0}, {TM0, 0}};
+    for(int f = 0; f < CZ_FILES; f++) {
+        char file[NAME_MAX];
+        char path[PATH_MAX];
+        time_t t = TM0 + (time_t)f*DAY;
+        struct tm tm;
+        gmtime_r(&t, &tm);
+        strftime(file, sizeof(file), op == TRANGER2_EXPAND? "%Y-%m-%d.zjson": "%Y-%m-%d.json", &tm);
+        if(!build_path(path, sizeof(path),
+                kw_get_str(0, topic, "directory", "", KW_REQUIRED), "keys", "key0", file, NULL)) {
+            return -1;  // Error already logged
+        }
+        if(utimes(path, long_ago) < 0) {
+            printf("{\"bench\": \"%s\", \"error\": \"%s: %s\"}\n", BENCH, path, strerror(errno));
+            return -1;
+        }
+    }
+
+    double t0 = now_s();
+    tranger2_compress_t *job = tranger2_open_compress(
+        tranger, "compress", "key0", (uint64_t)time_in_seconds(), op
+    );
+    tranger2_compress_step(job, 0);
+    double seconds = now_s() - t0;
+    json_t *jn_report = tranger2_compress_report(job);
+    tranger2_close_compress(job);
+
+    int files = (int)kw_get_int(0, jn_report, "files", 0, KW_REQUIRED);
+    char extra[128];
+    snprintf(extra, sizeof(extra), "\"bytes_before\": %ld, \"bytes_after\": %ld",
+        (long)kw_get_int(0, jn_report, "bytes_before", 0, KW_REQUIRED),
+        (long)kw_get_int(0, jn_report, "bytes_after", 0, KW_REQUIRED)
+    );
+    JSON_DECREF(jn_report)
+    result_line(name, seconds, CZ_FILES * CZ_RECS, extra);
+    tranger2_shutdown(tranger);
+    if(files != CZ_FILES) {
+        printf("{\"bench\": \"%s\", \"error\": \"%s: %d files of %d\"}\n", BENCH, name, files, CZ_FILES);
+        return -1;
+    }
+    return 0;
+}
+
+PRIVATE int phase_compress(void)
+{
+    rmrdir(path_database);
+    json_t *tranger = start_tranger(TRUE);
+    if(!tranger || !create_topic(tranger, "compress", 1)) {
+        return -1;  // Error already logged
+    }
+    srandom(1);     // the same records in every run
+    for(int f = 0; f < CZ_FILES; f++) {
+        for(int i = 0; i < CZ_RECS; i++) {
+            json_int_t t = TM0 + (json_int_t)f*DAY + i*4;
+            md2_record_ex_t md;
+            if(tranger2_append_record(tranger, "compress", (uint64_t)t, 0, &md,
+                    json_pack("{s:s, s:I, s:s, s:f, s:f, s:f, s:i, s:i, s:i, s:b, s:s}",
+                        "id", "key0",
+                        "tm", t,
+                        "event", "position",
+                        "latitude", 40.0 + (double)(random() % 1000000) / 1e6,
+                        "longitude", -3.0 - (double)(random() % 1000000) / 1e6,
+                        "altitude", 600.0 + (double)(random() % 1000) / 10,
+                        "speed", (int)(random() % 120),
+                        "heading", (int)(random() % 360),
+                        "satellites", (int)(4 + random() % 12),
+                        "ignition", (int)(random() % 2),
+                        "firmware", "device-a v1.2.3"
+                    )) < 0) {
+                return -1;  // Error already logged
+            }
+        }
+    }
+    tranger2_shutdown(tranger);
+
+    if(compress_reads("plain") < 0 ||
+            compress_job(TRANGER2_COMPRESS, "compress_files") < 0 ||
+            compress_reads("compressed") < 0 ||
+            compress_job(TRANGER2_EXPAND, "compress_expand") < 0) {
+        return -1;  // Error already said
     }
     return 0;
 }
@@ -1052,6 +1206,7 @@ int main(int argc, char *argv[])
     BOOL do_keys = FALSE;
     BOOL do_cipher = FALSE;
     BOOL do_batch = FALSE;
+    BOOL do_compress = FALSE;
     for(int i = 1; i < argc; i++) {
         if(strcmp(argv[i], "--small") == 0) {
             KEYS /= 10;
@@ -1064,6 +1219,8 @@ int main(int argc, char *argv[])
             MK_KEYS /= 10;
             BT_RECS /= 10;
             MK_LOADS = 3;
+            CZ_RECS /= 10;
+            CZ_PAGES /= 10;
         } else if(strcmp(argv[i], "open") == 0) {
             do_open = TRUE;
             any = TRUE;
@@ -1088,18 +1245,21 @@ int main(int argc, char *argv[])
         } else if(strcmp(argv[i], "batch") == 0) {
             do_batch = TRUE;
             any = TRUE;
+        } else if(strcmp(argv[i], "compress") == 0) {
+            do_compress = TRUE;
+            any = TRUE;
         } else if(strncmp(argv[i], "--rkey=", 7) == 0) {
             rk_unanchored = argv[i] + 7;
         } else if(strncmp(argv[i], "--rkey-compiled-max=", 20) == 0) {
             rk_compiled_max = atoi(argv[i] + 20);
         } else {
-            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys] [cipher] [batch]\n", argv[0]);
+            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys] [cipher] [batch] [compress]\n", argv[0]);
             gobj_end();
             return -1;
         }
     }
     if(!any) {
-        do_open = do_create = do_tm = do_read = do_rkey = do_keys = do_cipher = do_batch = TRUE;
+        do_open = do_create = do_tm = do_read = do_rkey = do_keys = do_cipher = do_batch = do_compress = TRUE;
     }
 
     build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
@@ -1157,6 +1317,9 @@ int main(int argc, char *argv[])
     }
     if(do_batch && ret == 0) {
         ret = phase_batch();
+    }
+    if(do_compress && ret == 0) {
+        ret = phase_compress();
     }
     rmrdir(path_database);
 

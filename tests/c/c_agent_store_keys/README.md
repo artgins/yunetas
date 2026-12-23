@@ -43,8 +43,8 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   and for those of a group. Its answer says that a yuno that has the keys
   in memory goes on WRITING with them, and how to end that: stop the yuno
   (the keys of a store), or `reload-keys` (the keys of a group).
-  It leaves the mark `<group>.gone` beside the file, with the last version
-  and no key. `list-store-keys` does not list it, and `create-store-key` of
+  It leaves the mark `<group>.gone` beside the file, with the last version,
+  the fingerprints and no key. `list-store-keys` does not list it, and `create-store-key` of
   the same group makes the version after it.
 - `delete-store-key` of a store with two groups says that the keys of the two
   are still there, and `list-store-keys` lists the store with `groups` 2 and an

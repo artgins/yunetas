@@ -209,7 +209,7 @@ typedef struct {
 | `sf_rowid_key`    | pkey is auto-generated rowid. `g_rowid == i_rowid` enforced. |
 | `sf_t_ms`         | `__t__` in milliseconds (default: seconds).            |
 | `sf_tm_ms`        | `__tm__` in milliseconds.                              |
-| `sf_zip_record`   | Declared, NOT implemented: both the writer and the reader carry the branch as `// TODO`. A topic created with it stores the bit and writes plain records. |
+| `sf_zip_record`   | Declared, NOT implemented: both the writer and the reader carry the branch as `// TODO`. A topic created with it stores the bit and writes plain records. To compress a topic, use `compress_after_days` of `C_TRANGER`: it works on whole old files and needs no flag (`kernel/c/timeranger2/DESIGN-compression.md`). |
 | `sf_cipher_record`| The record is encrypted on disk (after 7.35.0). A store with keys sets it in the row of each new record, in every topic. A topic created with it encrypts by itself. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13. |
 
 `sf_zip_record` is a dead flag, reachable since 7.21.0, when

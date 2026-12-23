@@ -650,8 +650,12 @@ PRIVATE int test_mixed_and_rotation(void)
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
+    json_t *jn_said = not_read();
+    json_array_insert_new(jn_said, 0, json_pack("{s:s}",
+        "msg", "The keys of this store lack versions it was written with: the records of those versions are not read"
+    ));
     set_expected_results("5. version 2 alone reads its own and the plain ones",
-        not_read(), NULL, NULL, 1);
+        jn_said, NULL, NULL, 1);
     tranger = reopen(keys(NULL, KEY_2, 0, 1));
     result += check_list(tranger, "5. version 2 alone", "A@1 A@2");
     tranger2_shutdown(tranger);

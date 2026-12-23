@@ -403,8 +403,10 @@ async def main():
     check("and that the group stays locked, with groups_autocreate too",
         "groups_autocreate" in (r.get("comment") or ""))
     gone = os.path.join(gdir, "dev1.gone")
-    check("the delete leaves a mark with the last version and no key, of its owner alone",
-        os.path.isfile(gone) and json.load(open(gone)) == {"last_version": 2} and
+    mark = json.load(open(gone)) if os.path.isfile(gone) else {}
+    check("the delete leaves a mark with the last version, the fingerprints and no key, of its owner alone",
+        sorted(mark) == ["fingerprints", "last_version"] and mark["last_version"] == 2 and
+        sorted(mark["fingerprints"]) == ["1", "2"] and
         stat.S_IMODE(os.stat(gone).st_mode) == 0o600)
     r = await ask(ws, "list-store-keys", name="mydb")
     check("the mark is not listed as a group", r.get("result") == 0 and r.get("data") == [])

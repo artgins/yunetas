@@ -46,6 +46,8 @@ set (SRCS
     src/tr2_secret.h
     src/tr2_sync.c
     src/tr2_sync.h
+    src/tr2_zip.c
+    src/tr2_zip.h
     src/tr_msg.c
     src/tr_msg2db.c
     src/tr_queue.c

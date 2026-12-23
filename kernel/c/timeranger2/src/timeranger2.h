@@ -403,10 +403,12 @@ PUBLIC int tranger2_set_keys_from_file(
    tranger2_keys_file_delete(): deletes the file. Every record encrypted
    with its keys is lost for good. It leaves a mark beside it, the same name
    ended in ".gone" (<group>.gone for <group>.keys), with the last version
-   of the deleted keys and no key. The mark says that the group is deleted
-   and not new: with `autocreate` no master makes it again, so its appends
-   are refused. tranger2_keys_file_create() makes keys under that name
-   again, and their version is the one after the deleted ones. A file taken
+   of the deleted keys, the fingerprint of each one, and no key. The mark
+   says that the group is deleted and not new: with `autocreate` no master
+   makes it again, so its appends are refused. tranger2_keys_file_create()
+   makes keys under that name again, and their version is the one after the
+   deleted ones. tranger2_keys_file_unwrap() takes a copy of the deleted
+   keys, and refuses other keys with a deleted version. A file taken
    away in another way (rm) leaves no mark. Return 0 or -1 (logged): the
    file is there as it was.
 
@@ -511,7 +513,12 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
    master makes the file of a group at its first record, and the
    directory when it is not there; without it, the keeper makes each one.
    A group deleted with tranger2_keys_file_delete() is not made again: it
-   is locked until its keeper makes its keys.
+   is locked until its keeper makes its keys. Nor is a group whose keys
+   this store used and are not there (another directory, a disk that is not
+   mounted, a file deleted by hand): it is locked until its file is back.
+   The store keeps the fingerprint of each version it used, a small file
+   for each group in <store>/.timeranger2.groups/, and refuses other keys
+   under a version it used.
    An empty directory name takes the directory away. Return 0 or -1
    (logged).
 
@@ -1527,6 +1534,96 @@ PUBLIC json_int_t tranger2_archive_key_files(
 );
 
 /*
+    Compress the content of the old files of a key, or of all the keys of a
+    topic (`key` empty): every file whose id sorts before the id of the file
+    that `before_t` would go to. MASTER-ONLY, and nothing is compressed until
+    somebody asks for it. See DESIGN-compression.md.
+
+    The content of a file, `<file_id>.json`, is replaced by
+    `<file_id>.zjson`. Its md2 does not change: g_rowid, the flags, the
+    iterators, the lists and the pages are the same, and a record is read and
+    appended as always (an append into a compressed file goes to a new
+    `<file_id>.json` that the next pass merges). With keys in the store the
+    file is encrypted too.
+
+    Refused (NULL, logged): not the master, a topic or a key that does not
+    exist, a cut in the future, and a mask whose ids do not sort as time
+    (tranger2_mask_sorts_as_time()). With nothing to gain, and not counted: a
+    file of 4096 bytes or less, and a late tail of less than 64 KB. Left as
+    they are, counted in "files_left" and the first ones named with the
+    cause: a file written in the last 10 seconds or while the job was on, one
+    that another job has in hand, one that does not get smaller, one with
+    records of two groups of keys, and one whose rows, content or keys are
+    not good (all but the first two with a WARNING).
+
+    The file is encrypted when the store encrypts, or when something in it
+    is encrypted already: with the keyring of its records, whatever the group
+    of the key is now, so it goes away with the keys of that group. With no
+    encrypted record in it, with the key of the store.
+
+    A program that reads the store must know the format: one of 7.35 or
+    before does not find the content. tranger2_expand_key_files() goes back.
+
+    The job works in slices, for a yuno that cannot stop meanwhile:
+
+        tranger2_compress_t *job = tranger2_open_compress(
+            tranger, "tracks", "", time_in_seconds() - 30*24*60*60, TRANGER2_COMPRESS
+        );
+        while(tranger2_compress_step(job, 5) > 0) {     // 5 milliseconds
+            // let the yuno work: come back in the next turn of the loop
+        }
+        json_t *jn_report = tranger2_compress_report(job);
+        tranger2_close_compress(job);       // before the shutdown of the tranger
+
+    A slice ends after `max_ms` and the unit of work in hand: 64 KB of
+    content, or the fsync() of a file that is finished.
+    Between two slices the store can be used as always. A wipe in the file in
+    hand, a late append that makes a new .json for it, other keys
+    (tranger2_set_keys(), tranger2_forget_group()) or the close of the topic
+    make the job begin that file again.
+    The report: {"topic_name", "finished", "failed" (a file could not be
+    written: the job stopped), "keys", "files", "rows", "bytes_before",
+    "bytes_after", "files_left", "left": [{"key", "file_id", "cause"}]}.
+*/
+typedef struct tranger2_compress_s tranger2_compress_t;
+typedef enum {
+    TRANGER2_COMPRESS = 0,
+    TRANGER2_COMPRESS_NEW,  // skips what this process looked at and nobody wrote since: for a pass that is repeated
+    TRANGER2_EXPAND
+} tranger2_compress_op_t;
+
+PUBLIC tranger2_compress_t *tranger2_open_compress(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,            // empty: all the keys of the topic
+    uint64_t before_t,          // in the unit of the topic (sf_t_ms: milliseconds)
+    tranger2_compress_op_t op
+);
+PUBLIC int tranger2_compress_step(  // 1: there is more to do, 0: finished
+    tranger2_compress_t *job,
+    int max_ms                  // 0: to the end
+);
+PUBLIC json_t *tranger2_compress_report(tranger2_compress_t *job);  // return is yours
+PUBLIC void tranger2_close_compress(tranger2_compress_t *job);
+
+/*
+    The same job in one call, to the end. Return the report (yours), NULL
+    when it is refused.
+*/
+PUBLIC json_t *tranger2_compress_key_files(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t
+);
+PUBLIC json_t *tranger2_expand_key_files(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    uint64_t before_t
+);
+
+/*
     Do the file ids of a file name mask (strftime(), the `filename_mask` of a
     topic) sort as time? They are compared as strings, so only when every
     field is numeric and of a fixed width, the year FIRST, and each field the
@@ -1593,6 +1690,13 @@ PUBLIC BOOL tranger2_record_in_purged_period(
     overwritten with zeros (sensitive-data wipe). Opt-in because
     the JSON file is no longer a parseable concatenation after the
     hole — only the .md2 index makes sense of it.
+    An instance that is deleted already is wiped too: a wipe that failed, or
+    that was not asked for, is done by the next call.
+    In a compressed file the other blocks are copied to a new file, and the
+    call returns when it is on the disk: 1 to 2 ms for each MB of it. It
+    needs room for that copy: with a full disk it answers -1 (a CRITICAL that
+    does not end the process, whatever on_critical_error says), nothing
+    changed but the mark of the row, and it can be called again.
 
     Irrecoverable. Master-only.
 */

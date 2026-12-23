@@ -1946,6 +1946,267 @@ tranger2_archive_key_files(dev1, before_t = 2000-01-03T00:00:00, ...)   -> 3
 
 ---
 
+(tranger2_open_compress)=
+## `tranger2_open_compress()`
+
+Compresses the content of the **old files** of a key, or of every key of a
+topic, a slice at a time. **Master-only.** Each old `<file_id>.json` becomes a
+`<file_id>.zjson`, a file of zstd blocks. The md2 files do not change, so the
+`g_rowid`, the flags, the iterators, the lists and the pages are the same. A
+record is read and appended as always. In a store with keys the compressed
+file is encrypted too. Nothing is compressed until somebody asks for it. The
+format, the measures and what a crash leaves are in
+`kernel/c/timeranger2/DESIGN-compression.md`. Added after 7.35.0.
+
+A yuno sets `compress_after_days` of
+[`C_TRANGER`](#c-tranger-compress-after-days) and does not call these
+functions.
+
+```C
+typedef enum {
+    TRANGER2_COMPRESS = 0,
+    TRANGER2_COMPRESS_NEW,
+    TRANGER2_EXPAND
+} tranger2_compress_op_t;
+
+tranger2_compress_t *tranger2_open_compress(
+    json_t      *tranger,
+    const char  *topic_name,
+    const char  *key,
+    uint64_t    before_t,
+    tranger2_compress_op_t op
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The TimeRanger database. It must be the master. |
+| `topic_name` | `const char *` | The topic. Its file ids must sort as time ([`tranger2_mask_sorts_as_time()`](#tranger2_mask_sorts_as_time)). |
+| `key` | `const char *` | The key whose old files are taken. Empty: every key of the topic. |
+| `before_t` | `uint64_t` | The cut, in the topic's unit of `t`: the files whose id sorts before the id of this time. The file of today is never taken. |
+| `op` | `tranger2_compress_op_t` | `TRANGER2_COMPRESS`, or `TRANGER2_EXPAND` to go back. `TRANGER2_COMPRESS_NEW` compresses too, and does not look again at a file that this process looked at before, until somebody writes in it or the keys change. It is for a pass that is repeated. |
+
+**Returns**
+
+The job, or `NULL` (logged) when it is refused: not the master, a topic or a
+key that is not there, a cut in the future, or file ids that do not sort as
+time. Do the work with
+[`tranger2_compress_step()`](#tranger2_compress_step), read what it did with
+[`tranger2_compress_report()`](#tranger2_compress_report), and end it always
+with [`tranger2_close_compress()`](#tranger2_close_compress).
+
+**Notes**
+
+Between two slices you can use the store as always. If you wipe a record of
+the file in hand, append a late record that makes a new `.json` for it, change
+the keys, or close and open the topic, the job begins that file again. If two
+jobs want the same file, the second one leaves it and counts it.
+
+An encrypted file keeps the keys of its records. If they were written with the
+keys of a group, only those keys open the compressed file, also when the key
+belongs to another group today. A file with records of two groups is left as it
+is. A file with no encrypted record is encrypted with the key of the store.
+
+**Example**
+
+```C
+tranger2_compress_t *job = tranger2_open_compress(
+    tranger, "tracks", "", time_in_seconds() - 7*24*60*60, TRANGER2_COMPRESS
+);
+while(tranger2_compress_step(job, 5) > 0) {     // 5 milliseconds
+    // let the yuno work: come back in the next turn of the loop
+}
+json_t *jn_report = tranger2_compress_report(job);
+tranger2_close_compress(job);
+```
+
+:::{warning}
+Update every program that reads the store before you compress it. An SDK of
+7.35 or before does not find the content of a compressed file. Before you go
+back to such an SDK, use `TRANGER2_EXPAND` on each topic.
+:::
+
+---
+
+(tranger2_compress_step)=
+## `tranger2_compress_step()`
+
+Does one slice of the job that
+[`tranger2_open_compress()`](#tranger2_open_compress) opened.
+
+```C
+int tranger2_compress_step(
+    tranger2_compress_t *job,
+    int                 max_ms
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_compress_t *` | The job. |
+| `max_ms` | `int` | The milliseconds of the slice. `0`: to the end. A slice ends after the unit of work in hand: 64 KB of content, or the `fsync()` of a file that is finished. |
+
+**Returns**
+
+`1` when there is more to do, and `0` when the job is finished.
+
+**Example**
+
+```C
+PRIVATE int ac_compress(hgobj gobj, const char *event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(tranger2_compress_step(priv->job, 5) > 0) {
+        gobj_post_event(gobj, EV_COMPRESS, json_object());  // the next slice, in the next turn
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+---
+
+(tranger2_compress_report)=
+## `tranger2_compress_report()`
+
+Says what the job did until now. You can call it between two slices and at the
+end.
+
+```C
+json_t *tranger2_compress_report(
+    tranger2_compress_t *job
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_compress_t *` | The job. |
+
+**Returns**
+
+A dict that is yours:
+
+```json
+{
+    "topic_name": "tracks", "finished": true, "failed": false,
+    "keys": 312, "files": 1204, "rows": 24310022,
+    "bytes_before": 4861230112, "bytes_after": 412200310,
+    "files_left": 1,
+    "left": [{"key": "dev-17", "file_id": "2026-12-01", "cause": "it does not get smaller"}]
+}
+```
+
+`failed` is true when the job stopped before its end: a file cannot be written
+(a full disk), the topic was closed, or the process lost the store. The file
+in hand stays as it was. `files_left` counts the files that were left as they
+are, and `left` names the first 20 with the cause. A file written in the last
+10 seconds is one of them. After an expansion, `files_left` must be 0 before
+you go back to an SDK of 7.35 or before.
+
+**Example**
+
+```C
+json_t *jn_report = tranger2_compress_report(job);
+if(kw_get_int(gobj, jn_report, "files_left", 0, KW_REQUIRED) > 0) {
+    gobj_trace_json(gobj, jn_report, "files left as they are");
+}
+JSON_DECREF(jn_report)
+```
+
+---
+
+(tranger2_close_compress)=
+## `tranger2_close_compress()`
+
+Ends the job and frees it. Close it always, before the shutdown of the
+tranger. You can close it before it is finished: the file in hand stays as it
+was, and the files that are done stay done. `NULL` does nothing.
+
+```C
+void tranger2_close_compress(
+    tranger2_compress_t *job
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_compress_t *` | The job. Do not use it after the call. |
+
+**Example**
+
+```C
+if(priv->job) {
+    tranger2_close_compress(priv->job);
+    priv->job = NULL;
+}
+tranger2_shutdown(priv->tranger);
+```
+
+---
+
+(tranger2_compress_key_files)=
+## `tranger2_compress_key_files()`
+
+[`tranger2_open_compress()`](#tranger2_open_compress) in one call, to the end:
+for a program that has nothing else to do meanwhile. `key` empty is every key
+of the topic. Returns the report, which is yours, or `NULL` (logged) when it is
+refused.
+
+```C
+json_t *tranger2_compress_key_files(
+    json_t      *tranger,
+    const char  *topic_name,
+    const char  *key,
+    uint64_t    before_t
+);
+```
+
+```C
+json_t *jn_report = tranger2_compress_key_files(tranger, "tracks", "dev-17", time_in_seconds());
+if(!jn_report) {
+    return -1;  // Error already logged
+}
+printf("%lld files compressed\n", (long long)kw_get_int(0, jn_report, "files", 0, KW_REQUIRED));
+JSON_DECREF(jn_report)
+```
+
+---
+
+(tranger2_expand_key_files)=
+## `tranger2_expand_key_files()`
+
+The way back of
+[`tranger2_compress_key_files()`](#tranger2_compress_key_files): each
+`<file_id>.zjson` older than the cut becomes a `<file_id>.json` with the same
+bytes as before. In a store with keys each record is encrypted again. The
+parameters and the answer are the same.
+
+```C
+json_t *tranger2_expand_key_files(
+    json_t      *tranger,
+    const char  *topic_name,
+    const char  *key,
+    uint64_t    before_t
+);
+```
+
+```C
+/*  Before a program of SDK 7.35 reads the store  */
+json_t *jn_report = tranger2_expand_key_files(tranger, "tracks", "", time_in_seconds());
+JSON_DECREF(jn_report)
+```
+
+---
+
 (tranger2_mask_sorts_as_time)=
 ## [`tranger2_mask_sorts_as_time()`](https://github.com/artgins/yunetas/blob/7.35.0/kernel/c/timeranger2/src/timeranger2.c#L7332)
 
@@ -2135,8 +2396,20 @@ Side effects to be aware of:
   refreshed. If the deleted instance was the min/max t/tm of its file,
   the cell rollup can lie. Cheap to fix on next cold reload. Expensive
  to fix incrementally. Deferred until a consumer needs it.
+- With `zero_payload`, an instance that is already deleted is wiped too. So
+  you can wipe a record that was deleted without it, and repeat a wipe that
+  failed. Up to 7.35.0 the second call answered `0` and wiped nothing. The
+  second call finishes a wipe that was cut part way, also when the file was
+  compressed after the first call.
+- In a [compressed file](#tranger2_open_compress) the wipe writes the file
+  again with the other blocks copied. The call returns when the new file is on
+  the disk: 1 to 2 ms for each MB of the compressed file. It needs room for
+  that copy. With a full disk it answers `-1` with a CRITICAL that does not end
+  the process, and you can call it again. The old bytes stay in free blocks of
+  the disk until the disk uses them again.
 - With `zero_payload`, the row is marked deleted BEFORE the wipe. A wipe
-  that fails answers `-1` with the row already dead. A wipe cut part way
+  that fails answers `-1` with the row already dead. Call it again with the same
+  parameters when the cause is gone. A wipe cut part way
   (the file size limit, a full disk) is logged as *"Cannot zero the
   payload, short write: the file size limit or the disk is full"*, with the
   bytes `written` and `expected`, not with an `errno`.
@@ -4483,7 +4756,11 @@ The file is then as it was.
 **Notes**
 
 - The mark is the same name ended in `.gone`, mode `0600`. It has the last
-  version of the deleted keys and no key: `{"last_version": 2}`.
+  version of the deleted keys, the fingerprint of each one, and no key:
+  `{"last_version": 2, "fingerprints": {"1": "<32 hex digits>", "2": "<32 hex digits>"}}`.
+- `tranger2_keys_file_unwrap()` refuses other keys with a deleted version, and
+  takes a copy of the deleted ones. `tranger2_keys_file_rotate()` makes the
+  version after the last deleted one.
 - While the mark is there and the file of keys is not, a master with
   `autocreate` does not make the group again
   ([`tranger2_set_groups_dir()`](#tranger2_set_groups_dir)), and the appends of
@@ -4514,7 +4791,7 @@ int tranger2_set_groups_dir(
 |---|---|---|
 | `tranger` | `json_t *` | The tranger. |
 | `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the directory is taken away, and the appends of a key with a group are refused until a directory is given again. |
-| `autocreate` | `BOOL` | A master makes the file of keys of a new group at its first record. A group whose keys were deleted (`tranger2_keys_file_delete()`) stays locked. |
+| `autocreate` | `BOOL` | A master makes the file of keys of a new group at its first record. A group whose keys were deleted (`tranger2_keys_file_delete()`) stays locked, and so does a group that the store used and whose file is not there. |
 
 **Returns**
 
@@ -4526,6 +4803,7 @@ int tranger2_set_groups_dir(
 - Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on the keys of the store.
 - With keys that say `"encrypt": false` (the way back to a plain store) the groups only read: their old records are read, and the new records of their keys are plain, as every new record of the store.
 - A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store, and a refused append makes no file: a key with no record is not listed.
+- The store keeps the fingerprint of each version that a group used, in `<store>/.timeranger2.groups/<id of the group>.json`, with no key and no name. Other keys under a version that the group used are refused: *"These are not the keys of this group: a version of them is another key than the one the store used. Refused"*, with the file that knows them in `known_by`.
 - When the directory cannot be listed, the ERROR is *"Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"*, with its `path` and `errno`. The groups already used go on.
 - A key with a group needs this directory. In a tranger where a group was said ([`tranger2_set_topic_group()`](#tranger2_set_topic_group), [`tranger2_set_key_group()`](#tranger2_set_key_group), a resolver) and no directory was given, the appends of that key are refused: `-1`, the ERROR *"Cannot append record, it must be encrypted and it cannot be: nothing written"*, with the cause *"its key is of a group, and the store has no directory of the keys of the groups..."*.
 - A record of a group carries the id of its group, so a read finds its file of keys whatever is said now.
@@ -4811,7 +5089,7 @@ json_t *tranger2_keys_file_unwrap(
 
 **Returns**
 
-What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`. `NULL` (logged), with nothing written, when the wrap is for another private key (*"The wrapped keys are for another holder..."*), its bytes changed, its keys are not those of its `keys_fingerprint`, or the file exists.
+What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`. `NULL` (logged), with nothing written, when the wrap is for another private key (*"The wrapped keys are for another holder..."*), its bytes changed, its keys are not those of its `keys_fingerprint`, the file exists, or other keys were deleted under its name with the same version (see [`tranger2_keys_file_delete()`](#tranger2_keys_file_delete)).
 
 **Notes**
 
@@ -4847,7 +5125,8 @@ for the same keys, and it is not there with no keys. `required` says that the st
 `not_read` counts the reads of an encrypted record that this handle refused:
 `no_key`, it has not the key (or the group of the record is locked), and
 `bad_tag`, the tag did not verify (a damaged record, or the keys of another
-store). With a directory of groups there are also `groups_dir` and `groups`,
+store). `versions_lacking` (`[2]`) is there when the store was written with
+versions that its keys have not. With a directory of groups there are also `groups_dir` and `groups`,
 the groups in memory: `[{"group": "dev1", "current": 1}]`. There is also
 `topic_groups`, the group said for each topic:
 `[{"topic": "tracks", "group": "{key}", "open": true}]`. `open` false is a topic

@@ -236,3 +236,18 @@ counts each `syncfs()` and each fsync of the loop:
   the next sync. It is the same when the sync that failed was the one of the
   timer. A replica refuses the request.
 - With no `sync_ms` nothing is synced, unless somebody asks.
+
+`test_c_tranger_compress` is a `C_TRANGER` with `compress_after_days`, and one
+without it. What a compressed file is has its own test,
+`tests/c/timeranger2/test_compress.c`:
+
+- With no `compress_after_days` there is no timer, and nothing is compressed.
+- With it, a pass compresses the old files of its topic, a slice in each turn.
+  A topic that is not open waits, and a WARNING says it one time at the fifth
+  pass. Days that are not a number are an ERROR, and the other topics go on.
+- `expand-key-files` and `compress-key-files` answer before the work is done,
+  and `compress-info` says how it goes. They do not put the next pass off. They are refused with no topic, with a
+  key that is not there, with a time in the future, on a queue, on a replica
+  and in a service that is stopped.
+- A stop in the middle of a file leaves the store as it was. So does a topic
+  closed in the middle, and the work does not open it again.

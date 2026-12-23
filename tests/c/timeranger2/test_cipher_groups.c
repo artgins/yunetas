@@ -37,6 +37,9 @@
  *         public key that is not the one of the fingerprint said with
  *         it. The keys have a fingerprint too, the same before the wrap
  *         and after it.
+ *         8b. Keys opened under a name whose keys were deleted: other
+ *         keys with a deleted version are refused, a copy of the deleted
+ *         ones is taken, and the next version goes after all of them.
  *      9. a group said in a tranger with no directory of groups: the
  *         appends of its keys are refused and nothing is written, never
  *         a frame of the store. With the directory they are written, and
@@ -50,10 +53,19 @@
  *         restart does not list a key that has no record.
  *     13. a directory of the groups that cannot be listed says so, and
  *         the records of a group not used yet are not read.
+ *     14. a group whose keys the store used is not a new one: with
+ *         autocreate and another directory (or its file taken away) it is
+ *         locked, and a new group gets its keys. Other keys under a
+ *         version that the store used are refused. What the store knows
+ *         has no key, and names the group by its id.
+ *     15. keys of the store that lack a version it was written with (an
+ *         old copy) are taken with a WARNING, and tranger2_keys_info()
+ *         says the versions.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
+#include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <limits.h>
@@ -81,6 +93,8 @@
 #define CAUSE_NO_GROUPS_DIR "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store"
 #define CAUSE_GROUP_GONE "the keys of its group were deleted, so the group is locked: only its keeper makes new ones (create-store-key of the agent)"
 #define CAUSE_NO_KEY "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked"
+#define CAUSE_GROUP_LOST "the store used the keys of its group, and their file is not in the directory of the groups: bring it back, no other keys are made in its place"
+#define MSG_OTHER_GROUP_KEYS "These are not the keys of this group: a version of them is another key than the one the store used. Refused"
 #define MSG_CANNOT_LIST_GROUPS "Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"
 #define MSG_GROUPS_ONLY_READ "The store does not encrypt any more: the keys of its groups only read"
 
@@ -472,13 +486,16 @@ PRIVATE int test_deleted_group(void)
         result += -1;
     }
     json_t *jn_mark = json_load_file(mark_path, 0, NULL);
-    json_t *jn_only = json_pack("{s:i}", "last_version", 2);
-    if(!json_equal(jn_mark, jn_only)) {
-        printf("%sERROR%s --> 4b: the mark is not the last version alone\n", On_Red BWhite, Color_Off);
+    json_t *jn_fps = json_object_get(jn_mark, "fingerprints");
+    if(json_object_size(jn_mark) != 2 || json_object_size(jn_fps) != 2 ||
+            kw_get_int(0, jn_mark, "last_version", 0, 0) != 2 ||
+            json_string_length(json_object_get(jn_fps, "1")) != 32 ||
+            json_string_length(json_object_get(jn_fps, "2")) != 32) {
+        printf("%sERROR%s --> 4b: the mark is not the last version and the two fingerprints\n",
+            On_Red BWhite, Color_Off);
         result += -1;
     }
     JSON_DECREF(jn_mark)
-    JSON_DECREF(jn_only)
     result += tranger2_forget_group(tranger, NULL);     // reload-keys
     if(append(tranger, "A", 3) == 0) {
         printf("%sERROR%s --> 4b: the append of a deleted group was taken\n", On_Red BWhite, Color_Off);
@@ -695,6 +712,82 @@ PRIVATE int test_refused(void)
 }
 
 #if defined(CONFIG_HAVE_OPENSSL)
+/***************************************************************************
+ *  8b. Keys opened under a name whose keys were deleted
+ ***************************************************************************/
+PRIVATE json_t *wrapped_keys_of(const char *path, json_t *jn_public)
+{
+    json_t *jn_wrapped = tranger2_keys_file_wrap(0, path, jn_public);
+    if(!jn_wrapped) {
+        printf("%sERROR%s --> 8b: the keys were not wrapped\n", On_Red BWhite, Color_Off);
+    }
+    return jn_wrapped;
+}
+
+PRIVATE int test_unwrap_over_deleted(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    char other_path[PATH_MAX];
+    char private1[PATH_MAX];
+
+    set_expected_results("8b. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    tranger2_shutdown(tranger);
+    group_path(path, sizeof(path), "D");
+    group_path(other_path, sizeof(other_path), "other");
+    build_path(private1, sizeof(private1), path_groups, "holder1.private", NULL);
+    json_t *jn_public = tranger2_wrap_keypair_create(0, private1);
+    json_t *jn_info = tranger2_keys_file_create(0, path);
+    JSON_DECREF(jn_info)
+    json_t *jn_old_copy = wrapped_keys_of(path, jn_public);         // the version 1
+    jn_info = tranger2_keys_file_rotate(0, path);
+    JSON_DECREF(jn_info)
+    json_t *jn_full_copy = wrapped_keys_of(path, jn_public);        // the versions 1 and 2
+    jn_info = tranger2_keys_file_create(0, other_path);
+    JSON_DECREF(jn_info)
+    json_t *jn_other = wrapped_keys_of(other_path, jn_public);      // another version 1
+    result += expect_int("8b. the delete", tranger2_keys_file_delete(0, path), 0);
+    discard_expected_results();
+
+    set_expected_results("8b. other keys with a deleted version are refused",
+        json_pack("[{s:s, s:s}]",
+            "msg", "Other keys were deleted under this name with the same version: these ones cannot take it",
+            "version", "1"
+        ), NULL, NULL, 1
+    );
+    jn_info = tranger2_keys_file_unwrap(0, jn_other, private1, path);
+    if(jn_info || access(path, F_OK) == 0) {
+        printf("%sERROR%s --> 8b: other keys took the name of the deleted ones\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    result += test_json(NULL);
+
+    set_expected_results("8b. a copy of the deleted keys is taken", NULL, NULL, NULL, 1);
+    jn_info = tranger2_keys_file_unwrap(0, jn_old_copy, private1, path);
+    result += expect_int("8b. the old copy", (long)kw_get_int(0, jn_info, "current", 0, 0), 1);
+    JSON_DECREF(jn_info)
+    jn_info = tranger2_keys_file_rotate(0, path);
+    result += expect_int("8b. its next version goes after the deleted ones",
+        (long)kw_get_int(0, jn_info, "current", 0, 0), 3);
+    JSON_DECREF(jn_info)
+    result += expect_int("8b. the second delete", tranger2_keys_file_delete(0, path), 0);
+    jn_info = tranger2_keys_file_unwrap(0, jn_full_copy, private1, path);
+    result += expect_int("8b. the full copy", (long)kw_get_int(0, jn_info, "current", 0, 0), 2);
+    JSON_DECREF(jn_info)
+    result += test_json(NULL);
+
+    JSON_DECREF(jn_old_copy)
+    JSON_DECREF(jn_full_copy)
+    JSON_DECREF(jn_other)
+    JSON_DECREF(jn_public)
+    return result;
+}
+
 /***************************************************************************
  *  8. The wrap of a file of keys for a public key
  ***************************************************************************/
@@ -1114,6 +1207,156 @@ PRIVATE int test_group_names(void)
 }
 
 /***************************************************************************
+ *  14. The keys of a group that the store used are lost, or are others
+ ***************************************************************************/
+PRIVATE int test_lost_keys_of_group(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    char away[PATH_MAX + 8];
+    char known[PATH_MAX];
+    char command[3*PATH_MAX];
+
+    set_expected_results("14. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(TRUE);
+    if(!tranger) {
+        return -1;
+    }
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "A", 1) < 0)? -1: 0;
+    result += (append(tranger, "C", 1) < 0)? -1: 0;
+    tranger2_shutdown(tranger);
+    snprintf(away, sizeof(away), "%s.away", path_groups);
+    rmrdir(away);
+    result += rename(path_groups, away);
+    discard_expected_results();
+
+    set_expected_results("14. another directory of the groups: a group that the store used is not made again",
+        json_pack("[{s:s, s:s}, {s:s, s:s}]",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_GROUP_LOST,
+            "msg", "Keys of a group created at its first record", "group", "B"
+        ), NULL, NULL, 1
+    );
+    tranger = startup(TRUE, TRUE, TRUE);
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    long size = content_size("A");
+    if(append(tranger, "A", 2) == 0) {
+        printf("%sERROR%s --> 14: the append of a group with lost keys was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += expect_int("14. nothing written", content_size("A"), size);
+    result += expect_int("14. and no new keys", access(group_path(path, sizeof(path), "A"), F_OK), -1);
+    result += (append(tranger, "B", 1) < 0)? -1: 0;     // a new group is made
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("14. its directory again", NULL, NULL, NULL, 1);
+    rmrdir(path_groups);
+    result += rename(away, path_groups);
+    tranger = startup(TRUE, TRUE, TRUE);
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "A", 2) < 0)? -1: 0;
+    result += check_key(tranger, "A", "14. the good keys", "A@1 A@2");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("14. other keys under the version that the store used are refused",
+        json_pack("[{s:s, s:s}, {s:s, s:s}, {s:s, s:s}, {s:s}, {s:s}]",
+            "msg", MSG_OTHER_GROUP_KEYS, "group", "A",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_KEY,
+            "msg", MSG_OTHER_GROUP_KEYS, "group", "A",
+            "msg", MSG_NOT_READ,
+            "msg", MSG_LIST_REFUSED
+        ), NULL, NULL, 1
+    );
+    unlink(group_path(path, sizeof(path), "A"));
+    json_t *jn_info = tranger2_keys_file_create(0, path);
+    JSON_DECREF(jn_info)
+    tranger = startup(TRUE, TRUE, TRUE);
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    size = content_size("A");
+    if(append(tranger, "A", 3) == 0) {
+        printf("%sERROR%s --> 14: a record was written with other keys\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += expect_int("14. nothing written with other keys", content_size("A"), size);
+    result += check_key(tranger, "A", "14. other keys", NULL);
+    result += check_key(tranger, "C", "14. the other group", "C@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  What the store knows: a file for each group, named by its id
+     */
+    build_path(known, sizeof(known), path_database, ".timeranger2.groups", NULL);
+    snprintf(command, sizeof(command), "test \"$(ls '%s' | wc -l)\" = 3", known);
+    result += expect_int("14. a file for each group that the store used", system(command), 0);
+    snprintf(command, sizeof(command), "grep -q -E '\"[0-9a-f]{64}\"' '%s'/*.json", known);
+    result += expect_int("14. and no key in them", WEXITSTATUS(system(command)), 1);
+    return result;
+}
+
+/***************************************************************************
+ *  15. Keys of the store that lack a version it was written with
+ ***************************************************************************/
+PRIVATE int test_lacking_versions(void)
+{
+    int result = 0;
+    char old_copy[PATH_MAX];
+    char command[3*PATH_MAX];
+
+    set_expected_results("15. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    tranger2_shutdown(tranger);
+    rmrdir(path_database);
+    group_path(old_copy, sizeof(old_copy), "old-copy");
+    char keys_path[PATH_MAX];
+    group_path(keys_path, sizeof(keys_path), "of-the-store");
+    json_t *jn_info = tranger2_keys_file_create(0, keys_path);
+    JSON_DECREF(jn_info)
+    snprintf(command, sizeof(command), "cp -p '%s' '%s'", keys_path, old_copy);
+    result += system(command);
+    jn_info = tranger2_keys_file_rotate(0, keys_path);
+    JSON_DECREF(jn_info)
+    tranger = startup(FALSE, FALSE, FALSE);
+    result += tranger2_set_keys_from_file(tranger, keys_path);
+    jn_info = tranger2_keys_info(tranger);
+    if(json_object_get(jn_info, "versions_lacking")) {
+        printf("%sERROR%s --> 15: the good keys lack nothing\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    discard_expected_results();
+
+    set_expected_results("15. an old copy of the keys is taken, and said",
+        json_pack("[{s:s, s:s}]",
+            "msg", "The keys of this store lack versions it was written with: the records of those versions are not read",
+            "versions", "[2]"
+        ), NULL, NULL, 1
+    );
+    result += expect_int("15. the old copy", tranger2_set_keys_from_file(tranger, old_copy), 0);
+    jn_info = tranger2_keys_info(tranger);
+    json_t *jn_lacking = json_object_get(jn_info, "versions_lacking");
+    result += expect_int("15. one version", (long)json_array_size(jn_lacking), 1);
+    result += expect_int("15. the version 2", (long)json_integer_value(json_array_get(jn_lacking, 0)), 2);
+    JSON_DECREF(jn_info)
+    result += expect_int("15. the good keys again", tranger2_set_keys_from_file(tranger, keys_path), 0);
+    jn_info = tranger2_keys_info(tranger);
+    result += expect_int("15. nothing lacks",
+        (long)json_array_size(json_object_get(jn_info, "versions_lacking")), 0);
+    JSON_DECREF(jn_info)
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 /***************************************************************************
@@ -1228,6 +1471,7 @@ PRIVATE int do_test(void)
     result += test_refused();
 #if defined(CONFIG_HAVE_OPENSSL)
     result += test_wrap();
+    result += test_unwrap_over_deleted();
 #else
     printf("8. SKIPPED: the wrap of the keys needs OpenSSL\n");
 #endif
@@ -1236,6 +1480,8 @@ PRIVATE int do_test(void)
     result += test_group_names();
     result += test_no_ghost_key();
     result += test_unlistable_groups();
+    result += test_lost_keys_of_group();
+    result += test_lacking_versions();
 
     rmrdir(path_groups);
     return result;
