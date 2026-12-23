@@ -7,6 +7,14 @@
   `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
   `yuneta` wrote there. A SPA published before gets the new modes when
   you publish it again. Test: `test_c_agent_certs_and_guis`.
+- **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
+  new functions are the help of a view (`yui_help_spec()`), a window of a view
+  (`yui_window_open()`), a table of a view (`yui_table_create()`) and the
+  checks of a page in a real browser (`src/yui_page_checks.js`). The build of
+  an app can now fail on the `title` of a `C_YUI_WINDOW`, because
+  `validate-locales` reads it as an i18n key. For a title that is data, use
+  `title_prefix`. gui_agent 1.8.7, gui_treedb 1.6.3 and the project template
+  take gobj-ui 7.35.5. The detail is in the CHANGELOG of gobj-ui.
 
 ## v7.35.0 (2026-12-23)
 
