@@ -92,6 +92,11 @@ Each row now says whether its instance at the new release exists.
 
 ## Run
 
+`run_test.sh` runs the binary in a network namespace of its own. The agent does
+not give a port that a process listens on, and the test expects the port 11102,
+which a yuno of the node can have. If the system does not allow namespaces, the
+test runs in the network of the node, and it fails when that port is taken.
+
 ```bash
 ctest -R test_c_agent_find_new_yunos --output-on-failure --test-dir build
 ```

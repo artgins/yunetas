@@ -84,4 +84,9 @@ target_link_libraries(${PROJECT_NAME}
 ##############################################
 #   Test
 ##############################################
-add_test(NAME ${PROJECT_NAME} COMMAND ${PROJECT_NAME})
+# In a network of its own: the agent does not give a port that a process
+# of the node listens on, and the test expects the first ones of a range
+add_test(
+    NAME ${PROJECT_NAME}
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh $<TARGET_FILE:${PROJECT_NAME}>
+)

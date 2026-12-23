@@ -2,7 +2,8 @@
 #
 #   The node of the sandbox of c_agent22_build_package, inside the
 #   namespaces that run_test.sh opens (user, mount, network, pid): a tmpfs
-#   on /yuneta, and the test's own passwd, group, hosts and os-release.
+#   on /yuneta, the test's own passwd, group, hosts and os-release, and
+#   stubs on systemctl and sudo (the node has its own main agent).
 #   Then the control center (control_center.py) with the lines given, and
 #   agent22.
 #
@@ -41,6 +42,11 @@ ip link set lo up || exit 1
 mount -t tmpfs none /yuneta || exit 1
 for f in passwd group hosts os-release; do
     mount --bind "$WORK/$f" "/etc/$f" || exit 1
+done
+for f in systemctl sudo; do
+    if [ -e "/usr/bin/$f" ]; then
+        mount --bind "$WORK/fake-$f" "/usr/bin/$f" || exit 1
+    fi
 done
 mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store /yuneta/bin /yuneta/.local/bin /yuneta/.yuneta
 cp "$WORK/fake-yunetas" /yuneta/.local/bin/yunetas

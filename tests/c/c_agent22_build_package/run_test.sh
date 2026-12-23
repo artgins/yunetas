@@ -209,6 +209,12 @@ SH_702="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.1 && /yune
 SH_702B="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.1 && cmp -s /yuneta/agent/yuneta_agent $WORK/fake-agent-7.0.2b"
 SH_703="/yuneta/agent/backups/yuneta_agent --print-role | grep -q 7.0.2 && /yuneta/agent/yuneta_agent --print-role | grep -q 7.0.3 && ! ls /yuneta/agent | grep -q bak- && ! ls -A /yuneta/agent/upgrade | grep -q ."
 SH_DEV="test ! -e /yuneta/agent/backups && /yuneta/agent/yuneta_agent --print-role | grep -q 7.0.2 && ! ls -A /yuneta/agent/upgrade | grep -q ."
+#   The machine of the sandbox has no unit of the main agent. The real
+#   systemctl answers from inside the namespaces with some systemd (252; 257
+#   refuses): agent22 got the pid of the main agent of the node, and asked
+#   sudo to restart it. sudo writes down who calls it: nobody must
+printf '#!/bin/sh\nexit 1\n' > "$WORK/fake-systemctl"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$WORK/sudo.calls" > "$WORK/fake-sudo"
 chmod +x "$WORK"/fake-*
 cp "$HERE/sandbox.sh" "$WORK/"
 
@@ -495,6 +501,7 @@ refused "build-package tag=$TAG_NEXT jobs=10" package-node
 refused "build-package-status lines=20" package-node
 refused "upgrade-agent content64=AA" package-node
 #   5b. upgrade-agent: one copy of the old main agent, in backups/
+[ ! -e "$WORK/sudo.calls" ] || fail "agent22 called sudo: $(cat "$WORK/sudo.calls")"
 [ "$(result_of "$UP_702")" = "0" ] || fail "upgrade-agent 7.0.1 -> 7.0.2 did not answer 0"
 data_has "$UP_702" "d['backup'] == '/yuneta/agent/backups/yuneta_agent' and not d['backup_was_there'] and d['old_version'] == '7.0.1' and d['new_version'] == '7.0.2'"
 grep -qF "SH '$SH_702': exit 0" "$OUT" || fail "upgrade-agent 7.0.1 -> 7.0.2 did not keep 7.0.1 in backups/"
