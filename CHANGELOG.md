@@ -136,7 +136,8 @@ The corrections of the review of 7.34.57.
   the value. The meta-schema moves to `schema_version` 20 (`topic_version`
   13 of `cols`). Example: `'secret': {'header': 'Private notes', 'fillspace':
   30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. A lost
-  passphrase is lost data. Sharing a value between users is not done. See
+  passphrase is lost data. Users share a value with a shared key, wrapped for
+  the public key of each one with X25519 and ML-KEM-768 (gobj-js). See
   `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §16.
 - **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
   `sync_ms` a master asks the kernel, on a timer, to write to the disk what

@@ -1,8 +1,7 @@
 # Design: encryption at rest for timeranger2 and treedb
 
-Status: **L1, L2 AND THE FIRST PART OF L3 IMPLEMENTED** (2026-12-23). Of L3,
-the key of the end user, the column flag and the client are done; sharing a
-value between users is a proposal (§16). §13 says what is in the code of phase 1, the decisions it took,
+Status: **L1, L2 AND L3 IMPLEMENTED** (2026-12-23). What stays a proposal is
+said at the end of §13, §14, §15 and §16. §13 says what is in the code of phase 1, the decisions it took,
 its measured cost and what it does not do. §14 is phase 2: the agent as keeper
 of the keys. §15 is L2: the key of a group, and the post-quantum wrap. §16 is
 L3: the key of the end user. The sections before it are the study as it was written, before
@@ -849,6 +848,43 @@ const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse batte
 - **Post-quantum as it is**: only symmetric keys of 256 bits (§3).
 - The key in memory is a `CryptoKey` that cannot be exported.
 
+### Sharing with another user
+
+A value that several users read is encrypted with a **shared key**, a data
+key as the one of a user that can be given to others. It is given wrapped
+for the public key of each reader, and the server carries the wraps and
+opens none.
+
+```javascript
+// Once for each user: its key pair
+const {public_key, private_key, identity} = await e2e_create_identity(key);
+// public_key: plain JSON to publish. private_key: an e2e value of the user.
+
+// Alice shares with Bob
+const shared = await e2e_create_shared_key();
+const wrap_alice = await e2e_share_key(shared, alice_public_key);
+const wrap_bob = await e2e_share_key(shared, bob_public_key);
+const value = await e2e_encrypt(shared, "for alice and bob", "rooms^r1^text");
+
+// Bob
+const shared_of_bob = await e2e_open_shared_key(wrap_bob, bob_identity);
+const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
+```
+
+- This is the one place of L3 with a public key, so here the wrap is
+  post-quantum (§3): **X25519 and ML-KEM-768 together**. The two shared
+  secrets go through HKDF-SHA256, bound to everything public of the
+  exchange, and the result wraps the shared key with AES-256-GCM. The wrap
+  holds while either of the two holds.
+- X25519 is of WebCrypto. ML-KEM-768 is not: it comes from the library
+  `@noble/post-quantum` 0.8.1 (MIT), pinned and built into the bundle of
+  gobj-js, which grows 8 kB gzipped.
+- The private key of a user is stored as an e2e value of that user. The key
+  of a user itself is never given to another: only a shared key is wrapped.
+- The wrap is of the browser, and the wrap of §15 is of the agent. Both use
+  the same pair of algorithms. Their formats are not the same, and one does
+  not open the other: a key of an end user never goes to a node.
+
 ### Decisions taken
 
 | Decision of §11 | Taken |
@@ -866,13 +902,14 @@ const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse batte
 
 ### What it does not do
 
-- **Sharing a value with another user.** It needs a public key for each
-  user, and the hybrid wrap of §3 in the browser: ML-KEM is not in WebCrypto,
-  so it is a library in JavaScript or WASM to vendor. Not done.
-- **The views of gobj-ui do not encrypt nor decrypt.** The tables and the
-  forms of the treedb views show the stored text of an `e2e` column, and a
-  plain value written through them is refused by the server. An application
-  reads and writes such a column in its own view.
+- **The views of gobj-ui do not encrypt nor decrypt.** They have no key of
+  the end user. The table of `C_YUI_TREEDB_TOPIC_WITH_FORM` draws a mask for
+  an `e2e` column that holds a value, with no filter, no sort and no editor,
+  and its form does not have the field. An application reads and writes
+  such a column in its own view.
+- **Nobody is taken out of a shared key.** A user that got a shared key
+  keeps what it read. To take one out, the application makes a new shared
+  key and writes the new values with it.
 - **Where the application keeps the descriptor, and when it asks for the
   passphrase**, are of the application.
 - A yuno in C has no function to make or read these values: the level is of
