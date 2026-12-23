@@ -785,3 +785,18 @@ with the defects found after the implementation (§16).
 `tr_treedb_failed_save`, `tr_treedb_link_events`, `tr_treedb_files`,
 `tr_treedb_hook_hygiene`, ...), and, through `C_TREEDB`,
 `tests/c/c_treedb_literal_wins`. `tests/c/README.md` lists them all.
+
+## Design proposals (not implemented)
+
+Three studies of features that the store does not have. Each one says what
+exists today, what the feature would cost, what must be measured first and
+which decisions it waits for:
+
+- [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
+  encrypted on disk, post-quantum, with a key of the system, of a group or of
+  the end user (the wiring of `sf_cipher_record`).
+- [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
+  wiring of `sf_zip_record`), and why a dictionary or closed files give more
+  than a compressor per record.
+- [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
+  once a second, what it would gain and the reliability it would cost.

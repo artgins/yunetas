@@ -1,0 +1,380 @@
+# Design: encryption at rest for timeranger2 and treedb
+
+Status: **STUDY / PROPOSAL** (2026-12-23). Nothing here is implemented. It
+answers the question *"what does Yuneta lack so that the data in a treedb or
+a timeranger2 store is kept encrypted, post-quantum, with a key of the end
+user that only its owner can open, or with a key of a higher level (system,
+group)?"*. Every figure of cost is an estimate, not a measure: §10 says what
+must be measured before a line is written. Line numbers are those of
+`timeranger2.c` at `43033e5b7` (after 7.34.57).
+
+## 1. What exists today
+
+A record is written to disk as it is: the text of a json value and one NUL
+(`append_content()`, l. 4833). What protects it is around the store, not in it:
+
+| Protection | What it covers | What it does not cover |
+|---|---|---|
+| File modes (`rpermission`, no file for others after 7.34.57) | another local user of the node | `root`, a copy of the disk, a backup, an archive batch on another machine |
+| The sealed node (`NODE_SEALING.md`, proposal) | a person with no console | the disk itself |
+| The `hidden` column flag of a treedb (7.34.x) | a peer with `read` and without `update` | the file |
+| `tranger2_delete_instance(..., zero_payload)` | one record that must go | every other record |
+| A full-disk or a directory encryption of the OS (LUKS, fscrypt) | a stolen or a returned disk, with no code of ours | everything else: see §12 |
+
+**The store already has the place for this, and it was never wired.** The
+`system_flag` of a topic has two bits that the original design declared and
+that both the writer and the reader carry as a `// TODO`:
+
+```c
+/*  timeranger2.h  */
+sf_zip_record           = 0x0010,
+sf_cipher_record        = 0x0020,
+```
+
+```c
+/*  timeranger2.c l. 4994, in append_content(): the writer  */
+/*
+ *  Saving: first compress, second encrypt (sure this order?)
+ */
+// TODO       if(system_flag & sf_zip_record) { ... topic->compress_callback ... }
+//        if(system_flag & sf_cipher_record) { ... topic->encrypt_callback ... }
+
+/*  l. 21395, in the read of a record: the reader  */
+/*
+ *  Restoring: first decrypt, second decompress
+ */
+// TODO   if(system_flag & sf_cipher_record) { ... topic->decrypt_callback ... }
+```
+
+Three facts about those stubs decide most of this design:
+
+- **The two bits are in the inherited band** (`0x0FFF`, see
+  `NOT_INHERITED_MASK`): each md2 row carries them. So the flag is **per
+  record**, not per topic. A topic can hold plain records and encrypted records
+  at once, and a store is migrated by writing new records encrypted, with no
+  rewrite of the old ones.
+- **The order asked in the comment is right**: compress first, encrypt second.
+  A ciphertext does not compress.
+- **The check of a whole content must learn the new shape.** Its header says so
+  (l. 16185): *"sf_zip_record and sf_cipher_record are not implemented: an
+  append writes no other content. If they are implemented, this check must know
+  their content too."* The cache build uses that check to cut a content that a
+  crash left without its row.
+
+So the rule *"restore, don't redesign"* applies: the question is which wiring
+is missing, and the answer is the rest of this page.
+
+## 2. Who the adversary is
+
+A design of encryption that does not name its adversary protects nothing in
+particular. Four cases, from the cheapest to the hardest:
+
+| # | Adversary | Example | Level that answers it |
+|---|---|---|---|
+| A | Somebody with the disk and not the running node | a disk returned to the provider, a backup, an archive batch sent to another machine, a snapshot of a VM | L1, the key of the system |
+| B | An operator of the platform who must not read the data of one customer | a node shared by several realms or tenants; a group of devices of one owner | L2, the key of a group |
+| C | The platform itself, its administrators and its `root` | the end user wants that nobody but them reads a field | L3, the key of the end user |
+| D | Somebody who records the ciphertext today and has a quantum computer in 15 years | "harvest now, decrypt later" | the post-quantum part of every level (§3) |
+
+What no level covers, and the page must say it: a yuno that runs has the keys
+of L1 and L2 in its memory, and the plain records in its treedb. Encryption at
+rest does not protect from a yuno that is compromised, from its traces
+(`ev_kw`, `messages`), nor from what the store leaves in clear on purpose (§4).
+
+## 3. What "post-quantum" asks for here
+
+It asks for less than the word suggests, and the page should not oversell it.
+
+- **The cipher of the records is symmetric, and a symmetric cipher with a key
+  of 256 bits is already post-quantum.** Grover's algorithm halves the
+  strength: AES-256-GCM or ChaCha20-Poly1305 keep 128 bits against a quantum
+  computer. Nothing changes in the record cipher.
+- **A key derived from a passphrase is symmetric too** (Argon2id, or PBKDF2 as
+  `C_AUTHZ` uses today): post-quantum as it is.
+- **The post-quantum question is only where a key is wrapped for a PUBLIC
+  key**: a data key given to a group of people, a record that a user shares
+  with another, a node that receives its key from the control center. RSA and
+  elliptic curves fall to Shor's algorithm. There the wrap uses **ML-KEM**
+  (FIPS 203, the standard that came from Kyber), and the prudent form is the
+  **hybrid**: X25519 and ML-KEM-768 together, so that the wrap holds while
+  either of the two holds (the construction of X-Wing and of the hybrid groups
+  of TLS 1.3).
+- **A signature is not needed for confidentiality.** The AEAD tag gives the
+  integrity of each record. ML-DSA (FIPS 204) would enter only to sign who
+  wrote a record, which is another feature.
+
+What the SDK links today:
+
+| Primitive | OpenSSL 3.6.5 (the default backend) | mbedTLS 4.3.0 (off by default, the small build) |
+|---|---|---|
+| AES-256-GCM, ChaCha20-Poly1305, HKDF | yes | yes (PSA) |
+| X25519 | yes | yes |
+| ML-KEM-512/768/1024 | yes, since 3.5 | **to be verified**: not in the PSA API that I know of |
+| Argon2id | yes, since 3.2 | no (PBKDF2 only) |
+
+So L1 works on both backends. The public-key wrap of L2 and L3 needs OpenSSL,
+or a small vendored ML-KEM (the reference `mlkem-native`) for the mbedTLS
+build. That is decision 6 of §11.
+
+## 4. What the store can encrypt, and what it cannot
+
+This is the hard part, and it comes from what timeranger2 is: a key-value
+store over flat files where **the index is the file system**.
+
+| Piece | On disk | Can it be encrypted? |
+|---|---|---|
+| The content of a record | `keys/<key>/<file>.json`, `__size__` bytes at `__offset__` | **Yes.** It is the whole of this design |
+| The md2 row | 32 bytes: `__t__`, `__tm__`, `__offset__`, `__size__`, flags | **No.** It is the index: a range of time, a page, the `g_rowid` are computed from it without reading a record. It leaks when a record was written and how long it is |
+| The key | the NAME of the directory `keys/<key>/` | **Not without losing the store.** A keyed hash in its place breaks `list-keys`, the `rkey` filters, a human who reads the directory, and in a treedb every `id` and every fkey reference |
+| `topic_desc.json`, `topic_cols.json`, `topic_var.json` | json | No: the names of the columns are the schema |
+| The `disks/<rt_id>/` hard links | links to the same files | Nothing to do: a follower reads the same bytes, so it needs the same key (§7) |
+
+For a **treedb** there is one more constraint. A treedb loads every node into
+memory at its open and rebuilds the hooks from the fkeys of the children
+(`YUNO_TREEDB.md` §4.10). So:
+
+- With a key that **the yuno holds** (L1, L2) the whole record can be
+  encrypted: the yuno decrypts each one as it loads it, and nothing above
+  `tranger2_append_record()` changes.
+- With a key that **the yuno does not hold** (L3) the record cannot be
+  encrypted whole: the engine needs `id`, the `pkey2s` and every `fkey` in
+  clear to build the graph. Only **some columns** can be opaque, and the server
+  can then do nothing with them: no filter, no sort, no alarm, no `inherit`,
+  no validation of their type.
+
+That is why the three levels are not one mechanism with three keys. L1 and L2
+are the wiring of `sf_cipher_record` in timeranger2. L3 is a column flag of
+treedb and code in the client.
+
+## 5. The three levels
+
+```
+L1  system    one key per store (or per node)      the yuno holds it       whole records
+L2  group     one key per group (realm, tenant,    the yuno holds it       whole records of the
+              device group, treedb group)          while the group is       keys of that group
+                                                   unlocked
+L3  end user  one key per user, made in the        the yuno NEVER has it   chosen columns
+              client                                                        of chosen topics
+```
+
+All three are **envelope encryption**: a record is encrypted with a data key
+(DEK), and the DEK is what the level protects. Changing who can read is
+wrapping a DEK again, never encrypting the data again.
+
+### 5.1 L1, the key of the system
+
+- One **store key** of 256 bits per tranger. The data key of each file is
+  derived from it, never stored:
+  `DEK = HKDF-SHA256(store_key, "tr2|" topic "|" key "|" file_id)`. No new file
+  beside the `.md2`, no new inode, and the hard links of the followers are not
+  touched. The files are cut by day (`filename_mask`), so a DEK protects one
+  day of one key.
+- **Where the store key lives is the real decision** (decision 2 of §11), and
+  it is a trade between protection and autonomy:
+
+  | Where | Protects from | Cost |
+  |---|---|---|
+  | A file `0600` of `yuneta` on the same disk | a backup or an archive batch that leaves the node; not a stolen disk | none: the node starts alone |
+  | Sealed to the TPM of the machine | a disk taken out of its machine | needs a TPM; a new motherboard needs the recovery key |
+  | Given by the control center at each start, kept only in memory | a stolen disk, a returned VM | **a node cannot start its yunos without its control center**: against the rule that a node survives alone |
+  | A passphrase typed by an operator at each start | the same | a node does not come back from a reboot by itself |
+
+  The agent is the natural keeper: it already starts every yuno and gives it
+  its configuration. A yuno would get its store key from the agent at start,
+  by a file descriptor or by the first command, never in its command line nor
+  in a batch (the rule of the repo: no credential in a config).
+- **Rotation without rewriting**: the frame of a record names the version of
+  the store key (§6). A new version encrypts the new files; the old versions
+  stay in the keyring to read the old files, until retention takes them.
+
+### 5.2 L2, the key of a group
+
+- The unit of a group in timeranger2 is **the key** (`keys/<key>/`): a device,
+  a user, a tenant. A group key is the store key of a set of keys:
+  `DEK = HKDF(group_key, ...)` for the keys of that group, and the map
+  *key → group* is data of the application (in a treedb it is already there:
+  `device_groups`, the realm, the owner of a node).
+- The group key is wrapped, once for each member that can open it, for the
+  **public key of that member**: this is where the hybrid X25519 + ML-KEM-768
+  of §3 is used. Adding a member wraps the group key once more. Removing one
+  makes a new group key for the new files.
+- **Crypto-shredding** comes free and is worth the level by itself: deleting
+  the group key (or the key of one device or one user) makes its whole history
+  unreadable at once, in the store, in every backup and in every archive batch
+  already sent. Today the only erase is `tranger2_delete_key()` on the live
+  store, which no backup hears.
+- The yuno holds the group keys it has unlocked, in memory. A group that
+  nobody unlocked is ciphertext for the yuno too: it can store its records
+  (with the public key of the group) and cannot read them back. That is a
+  useful shape for a gate: **write-only ingestion**.
+
+### 5.3 L3, the key of the end user
+
+- A new column flag of treedb, `e2e` (the name is decision 4): the value of the
+  column is a string made by the client, `"e2e:1:<key id>:<nonce>:<ciphertext>"`,
+  and the treedb stores it as it stores any string. Example of the declaration:
+
+  ```c
+  'notes': {
+      'header': 'Private notes',
+      'fillspace': 30,
+      'type': 'string',
+      'flag': ['persistent', 'writable', 'e2e']
+  }
+  ```
+
+- The key is made **in the client** (gobj-js in the browser), from a passphrase
+  (Argon2id) or kept in the device, and never leaves it in clear. The server
+  keeps, per user, the public key and the private key wrapped by the
+  passphrase, so that a second device of the same user can open the data.
+- A user **shares** a value by wrapping its data key for the public key of the
+  other user (hybrid, as in L2). The server only carries the wraps.
+- What the flag forbids, checked by `parse_schema()`: `e2e` together with
+  `hook`, `fkey`, `inherit`, `enum`, `required` with a default, on `id` or on a
+  `pkey2s` column. The engine never looks inside the value.
+- **A lost passphrase is lost data.** There is no recovery by the platform,
+  which is the point of the level. An organisation that wants one keeps a
+  recovery key of L2 over the same columns, and then it is not L3 any more.
+  This must be said to whoever asks for the feature (decision 5).
+- The browser side is the least certain part. WebCrypto has AES-GCM, HKDF and
+  X25519; ML-KEM and Argon2id need a library in JavaScript or WASM, vendored
+  and pinned like the other dependencies of gobj-ui. To be verified when the
+  work starts.
+
+## 6. The frame of an encrypted record
+
+Today a content is `<json text> NUL`. With `sf_cipher_record` in its md2 row
+it is a binary frame, and `__size__` is its exact length:
+
+```
+offset  size  field
+0       1     frame version (1)
+1       1     suite: 1 = AES-256-GCM, 2 = ChaCha20-Poly1305
+2       2     key version (which store or group key, see the keyring)
+4       12    nonce
+16      n     ciphertext of the content (compressed first, if sf_zip_record)
+16+n    16    tag
+```
+
+- **Associated data** (authenticated, not stored): the topic name, the key,
+  the file id and `__offset__`. A record copied to another key, another file
+  or another place of its file does not verify. The md2 row itself is not in
+  it, because `user_flag` changes in place (`tranger2_write_user_flag()`).
+- **The nonce is random**, 96 bits. A counter made from `__offset__` looks
+  free and is wrong: `cut_back_content()` gives an offset back after a failed
+  append, and the next record would reuse the nonce with another content,
+  which breaks GCM. With one DEK per file and per day, the 2^32 records that
+  bound a random nonce are far away.
+- 32 bytes more per record: 16 of header and nonce, 16 of tag. A record of
+  200 bytes grows 16 %.
+- `tranger2_delete_instance(zero_payload)` works as it is: the row is flagged
+  deleted and its bytes are zeros.
+- The check of a whole content (§1) becomes: the frame is inside the file, its
+  version and suite are known, and **its tag verifies**. That is a stronger
+  check than the json parse of today, and it needs the key: a master always
+  has it.
+
+## 7. Who must have the key
+
+Every reader of the files, which today read them with nothing:
+
+| Reader | How it reads today | With L1 |
+|---|---|---|
+| The master yuno | its own files | gets the key at start |
+| A replica yuno, `rt_disk` follower | the same files, by hard link | needs the same key: the agent gives it to the yunos of the realm that declare the store |
+| `C_TRANGER` commands, `gui_treedb` | through the yuno | nothing: the yuno answers plain records, over TLS |
+| `tr2list`, `tr2search`, `tr2keys`, `treedb_list`, `list_queue_msgs2` | open the store read-only from a shell | a `--key-file`, or the key asked to the agent; without it they print the md2 and say that the content is encrypted |
+| `tr2check` | checks contents | without the key it checks frames and sizes, not tags |
+| `tr2migrate` | rewrites a store | the tool that encrypts an old store, and that changes a key for good |
+| `archive_sender`, a backup | copies files | nothing, and that is the gain: what leaves the node is ciphertext |
+| `export-db`, `print-tranger` | write plain json | must say so, or keep the frames: a plain export of an encrypted store is the leak (decision 7) |
+
+## 8. What changes in the code
+
+Kept small on purpose. The API of `tranger2_append_record()` and of the reads
+does not change.
+
+- `timeranger2.c`: the two stubs (writer l. 4994, reader l. 21395), the check
+  of a whole content (l. 16185), `tranger2_append_record_text()` (the same
+  write half), and the keyring of a tranger (`tranger2_set_keys()`, a new call:
+  the store never reads a key file by itself).
+- A new file of gobj-c or ytls with the five primitives behind the two
+  backends, as `c_authz.c` already does for PBKDF2: AEAD seal and open, HKDF,
+  random, and the hybrid wrap.
+- `tr_treedb.c`: nothing for L1 and L2. For L3, the flag `e2e` in the
+  vocabulary of `treedb_system_schema.c` and its checks in `parse_schema()`.
+- `tr_queue.c`, `tr_msg2db.c`: nothing; they go through the same append.
+- `c_tranger.c`: `system_flag` already lists `sf_cipher_record` as *future*
+  (l. 531); `create-topic` takes it, and a command shows the key versions in
+  use.
+- The agent: keeps the keys of the node and gives them to the yunos (§5.1).
+  New commands, existing ones unchanged.
+- The utilities of §7.
+- gobj-js and gobj-ui, only for L3.
+
+## 9. Cost, estimated
+
+Not measured. To be measured with `perf_timeranger2` before and after, as
+every change of this store is.
+
+- AES-256-GCM with AES-NI runs at 1 to 4 GB/s. A record of 200 bytes is well
+  under 0.5 µs with a context kept per open file; an append takes 2.3 µs today
+  (433 860 per second in 7.34.57). **Guess: 10 to 20 % fewer appends per
+  second, and the same on a read.**
+- HKDF once per file opened, kept with its descriptor.
+- The ML-KEM operations (tens of µs) happen when a key is unlocked, never per
+  record.
+- A treedb pays once, at its load: every node decrypted. 100 000 nodes, some
+  tens of ms more.
+- On disk, 32 bytes per record.
+- The mbedTLS build is slower, and an ESP32 has its AES in hardware; neither
+  is studied here.
+
+## 10. Phases
+
+| Phase | What | Depends on |
+|---|---|---|
+| 0 | Say in the docs what protects a store today, and that the encryption of the OS (LUKS, or fscrypt on `/yuneta/store`) answers adversary A with no code | nothing |
+| 1 | L1: the frame, the two stubs, the whole-content check, the keyring call, the primitives, a key in a file, `tr2migrate`, the utilities. Tests: the differential ones of the store with the flag on, a crash in the middle of an append, a wrong key, a record moved | decisions 1, 2, 3 |
+| 2 | The agent as keeper, key versions and rotation, the replica yunos | phase 1 |
+| 3 | L2: group keys, the hybrid wrap, crypto-shredding | decision 6 |
+| 4 | L3: the `e2e` flag and the client | decisions 4, 5 |
+
+Phase 1 is the one with a clear size: some hundreds of lines in the store and
+its tests. Phases 3 and 4 are products, not patches: they need a model of who
+belongs to a group and of what a user does when a passphrase is lost.
+
+## 11. Decisions for the user
+
+1. **Is adversary A enough for now?** If the need is "a stolen disk or a
+   backup", phase 0 (the OS) or phase 1 answers it, and the rest can wait for a
+   customer that asks for it.
+2. **Where the key of the system lives**: on the node (it starts alone), in a
+   TPM, or given by the control center (a stolen disk is useless, and a node
+   does not start without its control center). The rule that a node survives
+   alone points to the first two.
+3. **Per-record flag, as the bits allow, or a whole topic at once.** Per
+   record lets a store migrate by itself; a whole topic is simpler to reason
+   about ("this topic is encrypted").
+4. **The name and the exact rules of the L3 column flag.**
+5. **L3 with no recovery at all, or with a recovery key of the organisation.**
+6. **ML-KEM from OpenSSL only** (L2 and L3 need the OpenSSL backend), or a
+   vendored ML-KEM so that the mbedTLS build has them too.
+7. **What `export-db` and the traces do with an encrypted store.**
+
+## 12. Alternatives looked at
+
+- **Only the encryption of the OS** (LUKS on the volume, fscrypt on a
+  directory). It covers adversary A completely, it is post-quantum as it is
+  (symmetric, with a passphrase or a TPM), it costs no code and it loses no
+  performance that the store can see. It does not cover a backup or an archive
+  that leaves the node in clear, a tenant, a user, nor crypto-shredding. It is
+  the right phase 0, and for many nodes it may be all that is needed.
+- **Encrypting the whole data file as a stream.** It breaks the random read of
+  a record by `__offset__` and the append, and a follower could not read a
+  record without the ones before it. Refused.
+- **A DEK per file, stored wrapped beside the md2.** One more file per data
+  file (a store of 20 000 md2 files gets 20 000 more) and one more thing for
+  the followers and the retention to carry. Deriving the DEK with HKDF gives
+  the same separation with no file.
+- **Encrypting the key names.** See §4: it costs the store its index.
