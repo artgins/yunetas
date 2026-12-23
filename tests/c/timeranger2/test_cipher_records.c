@@ -23,8 +23,9 @@
  *         both versions read them all, and the new one alone stops at
  *         the first record of the old one.
  *      6. the md2 torn after encrypted records: the master with keys
- *         cuts it back, and the master without keys does not (it cannot
- *         check the rows before it).
+ *         cuts it back, and the master without keys, or with the keys of
+ *         another store, does not (it cannot check the rows before it):
+ *         it says that the keys are missing, not to repair the file.
  *      7. a deleted instance with its payload zeroed reads as an empty
  *         record, as a plain one does.
  *      8. keys with "encrypt" false: the old records are read and the
@@ -87,7 +88,10 @@
 #define MSG_NOT_READ "Cannot read the record, it is encrypted and it cannot be decrypted"
 #define MSG_NOT_APPENDED "Cannot append record, it must be encrypted and it cannot be: nothing written"
 #define MSG_LOAD_STOPS "Cannot load the whole history of a key of the list: the records read before the failure were handed, the list goes on with the next key"
-#define MSG_NOT_CUT "md2 file of the key ends in a part of a row after a last whole row that is not valid: not cut, repair it by hand"
+#define MSG_NOT_CUT "md2 file of the key ends in a part of a row, and its last whole rows cannot be checked with the keys of this process: not cut, give the store its keys and open it again"
+#define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
+#define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
+#define CAUSE_BAD_TAG "the content of the row is the frame of an encrypted record, and its tag does not verify: the keys given are of another store, or the content is damaged"
 #define MSG_BAD_KEY "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}"
 
 /***************************************************************
@@ -584,11 +588,27 @@ PRIVATE int test_torn_md2(void)
      *  Without the keys the rows before the torn one cannot be checked:
      *  the file is not cut
      */
-    set_expected_results("6. a master without the keys does not cut", NULL, NULL, NULL, 1);
+    set_expected_results("6. a master without the keys does not cut",
+        json_pack("[{s:s, s:s, s:i}, {s:s}]",
+            "msg", MSG_NOT_CUT, "cause", CAUSE_NO_KEY_ROW, "md2_size", 3*ROW + TORN,
+            "msg", MSG_UNREADABLE_CACHE
+        ), NULL, NULL, 1
+    );
     tranger = reopen(NULL);
     tranger2_shutdown(tranger);
-    discard_expected_results();
+    result += test_json(NULL);
     result += expect_int("6. md2 size, not cut", (long)file_size_of("md2"), 3*ROW + TORN);
+
+    set_expected_results("6. nor a master with the keys of another store",
+        json_pack("[{s:s, s:s, s:i}, {s:s}]",
+            "msg", MSG_NOT_CUT, "cause", CAUSE_BAD_TAG, "md2_size", 3*ROW + TORN,
+            "msg", MSG_UNREADABLE_CACHE
+        ), NULL, NULL, 1
+    );
+    tranger = reopen(keys(KEY_1_BAD, NULL, 0, 1));
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    result += expect_int("6. md2 size, not cut either", (long)file_size_of("md2"), 3*ROW + TORN);
 
     set_expected_results("6. the master with the keys cuts the torn row back",
         json_pack("[{s:s, s:s, s:s, s:i, s:i}]",

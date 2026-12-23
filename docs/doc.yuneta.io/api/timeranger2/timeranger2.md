@@ -2945,6 +2945,24 @@ the content of the whole row before it (MEM_MAX_BLOCK): it cannot be
 checked"* (for these two, `row_at` is that row), and *"its content starts
 before the end of the content of the row before it"*.
 
+In an encrypted store the last whole rows are checked with their keys. When
+this process cannot, the file is not cut and there is nothing to repair yet:
+
+```text
+CRITICAL: md2 file of the key ends in a part of a row, and its last whole rows
+          cannot be checked with the keys of this process: not cut, give the
+          store its keys and open it again
+          cause="the content of the row is the frame of an encrypted record,
+                 and its tag does not verify: the keys given are of another
+                 store, or the content is damaged"
+          topic=devices key=A file_id=2000-01-02 ... row_at=64
+```
+
+The other `cause` is that this process has not the key (`tranger2_set_keys()`).
+Open the store with its own keys: the torn row is then cut as in a plain
+store. Only when the keys are the good ones, a tag that does not verify is a
+damaged content.
+
 Example: a master with a block of 64 KiB opens a file that 7.25.4 left, whose
 last row names a record of 100 KiB, written by a yuno with a larger block.
 The file is flagged, and no row is lost. The same when the record is a string
@@ -4417,7 +4435,8 @@ int tranger2_set_groups_dir(
 - Example: `tranger2_set_groups_dir(tranger, "/yuneta/agent/keys/mydb.groups", TRUE);`
 - Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on the keys of the store.
 - With keys that say `"encrypt": false` (the way back to a plain store) the groups only read: their old records are read, and the new records of their keys are plain, as every new record of the store.
-- A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store.
+- A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store, and a refused append makes no file: a key with no record is not listed.
+- When the directory cannot be listed, the ERROR is *"Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"*, with its `path` and `errno`. The groups already used go on.
 - A key with a group needs this directory. In a tranger where a group was said ([`tranger2_set_topic_group()`](#tranger2_set_topic_group), [`tranger2_set_key_group()`](#tranger2_set_key_group), a resolver) and no directory was given, the appends of that key are refused: `-1`, the ERROR *"Cannot append record, it must be encrypted and it cannot be: nothing written"*, with the cause *"its key is of a group, and the store has no directory of the keys of the groups..."*.
 - A record of a group carries the id of its group, so a read finds its file of keys whatever is said now.
 - Not for a topic of a treedb.

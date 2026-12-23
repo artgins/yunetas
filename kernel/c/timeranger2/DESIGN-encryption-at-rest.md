@@ -1012,6 +1012,10 @@ editor of gobj-ui.
   ```c
   'pkey2s': 'secret',     /* refused: 'secret' has the flag 'e2e' */
   ```
+
+  The save of a schema in `__system__` refuses it too, in the write of the
+  topic and in the write of the column: *"Schema refused: a pkey2 is an 'e2e'
+  column"*.
 - **The flag encrypts nothing by itself.** On a column that already has
   values, they stay in clear until the client writes them encrypted. Each open
   of the treedb says it with one WARNING for each column, with the number of

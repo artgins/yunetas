@@ -5491,6 +5491,85 @@ PRIVATE int refuse_tkey_time_past_max(
 }
 
 /***************************************************************************
+ *  A stored schema where an 'e2e' column is a pkey2 of its topic: the open
+ *  refuses the new topic. The two halves are in two nodes, so it is asked
+ *  in the write of each one: `topics` with its pkey2s, and `cols` with its
+ *  flag. Only a fault that the write makes: a node that had it already can
+ *  be changed in the rest. TRUE, logged, when the write must be refused.
+ ***************************************************************************/
+PRIVATE BOOL stored_e2e_pkey2_fault(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name,     // "topics" or "cols" of the system schema
+    json_t *node,               // NOT owned, the node as it would be stored
+    json_t *previous            // NOT owned, NULL on create
+)
+{
+    char bad[NAME_MAX];
+    const char *why = NULL;
+    const char *stored_topic = "";
+    if(strcmp(topic_name, "topics")==0) {
+        json_t *pkey2s = json_object_get(node, "pkey2s");
+        if(!previous || json_equal(pkey2s, json_object_get(previous, "pkey2s"))) {
+            return FALSE;   // a new topic has no columns yet
+        }
+        json_t *cols = json_object();   // the columns by their bare name
+        const char *col_id; json_t *col;
+        json_object_foreach(json_object_get(node, "cols"), col_id, col) {
+            const char *name = json_string_value(json_object_get(col, "value"));
+            if(!empty_string(name)) {
+                json_object_set(cols, name, col);
+            }
+        }
+        why = e2e_pkey2_fault(gobj, pkey2s, cols, bad, sizeof(bad));
+        JSON_DECREF(cols)
+        stored_topic = kw_get_str(gobj, node, "value", "", 0);
+
+    } else {
+        const char *name = kw_get_str(gobj, node, "value", "", 0);
+        if(empty_string(name) ||
+                !kw_has_word(gobj, kw_get_dict_value(gobj, node, "flag", 0, 0), "e2e", 0) ||
+                (previous && kw_has_word(
+                    gobj, kw_get_dict_value(gobj, previous, "flag", 0, 0), "e2e", 0))) {
+            return FALSE;
+        }
+        /*
+         *  Its topic, by the id: `<id of the topic>.<name>`. The fkey of
+         *  a node being created is empty: its link comes after
+         */
+        const char *id = kw_get_str(gobj, node, "id", "", 0);
+        size_t id_len = strlen(id);
+        size_t name_len = strlen(name);
+        char topic_id[NAME_MAX];
+        if(id_len <= name_len + 1 || id_len - name_len - 1 >= sizeof(topic_id) ||
+                id[id_len - name_len - 1] != '.' || strcmp(id + id_len - name_len, name)!=0) {
+            return FALSE;   // not a qualified id: it names no topic
+        }
+        snprintf(topic_id, sizeof(topic_id), "%.*s", (int)(id_len - name_len - 1), id);
+        json_t *stored = treedb_get_node(tranger, treedb_name, "topics", topic_id);
+        json_t *cols = json_object();
+        json_object_set(cols, name, node);
+        why = e2e_pkey2_fault(gobj, json_object_get(stored, "pkey2s"), cols, bad, sizeof(bad));
+        JSON_DECREF(cols)
+        stored_topic = kw_get_str(gobj, stored, "value", "", 0);
+    }
+    if(!why) {
+        return FALSE;
+    }
+    log_data_fault(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TREEDB,
+        "msg",          "%s", "Schema refused: a pkey2 is an 'e2e' column",
+        "topic",        "%s", stored_topic,
+        "why",          "%s", why,
+        "pkey2",        "%.64s", bad,
+        NULL
+    );
+    return TRUE;
+}
+
+/***************************************************************************
  *  Guard a write that defines a schema.
  *
  *  The __system__ treedb stores treedb schemas as data (topics `treedbs` ->
@@ -5512,6 +5591,7 @@ PRIVATE int refuse_tkey_time_past_max(
  *  Return 0 if the write may proceed, -1 if it must be refused.
  ***************************************************************************/
 PRIVATE int check_system_schema_write(
+    json_t *tranger,
     const char *treedb_name,
     const char *topic_name,
     json_t *node,       // NOT owned, the node as it would be stored
@@ -5572,6 +5652,10 @@ PRIVATE int check_system_schema_write(
             }
         }
 
+        if(stored_e2e_pkey2_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
+            return -1;  // Error already logged
+        }
+
         return 0;
     }
 
@@ -5598,7 +5682,8 @@ PRIVATE int check_system_schema_write(
         if(check_file_column(gobj, treedb_name, topic_name, col_name, user_col)<0 ||
                 col_is_hook_and_fkey(gobj, topic_name, col_name, user_col) ||
                 col_e2e_fault(gobj, topic_name, col_name, user_col) ||
-                !link_col_type_is_valid(gobj, col_name, user_col)) {
+                !link_col_type_is_valid(gobj, col_name, user_col) ||
+                stored_e2e_pkey2_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
             // Error already logged
             JSON_DECREF(user_col)
             log_data_fault(gobj, 0,
@@ -9347,7 +9432,7 @@ PUBLIC json_t *treedb_create_node( // WARNING Return is NOT YOURS, pure node
         return 0;
     }
 
-    if(check_system_schema_write(treedb_name, topic_name, node, NULL)<0) {
+    if(check_system_schema_write(tranger, treedb_name, topic_name, node, NULL)<0) {
         // Error already logged
         JSON_DECREF(pkey2_list)
         JSON_DECREF(kw)
@@ -11713,7 +11798,7 @@ PRIVATE json_t *prepare_node_update(
     if(ret == 0 && strcmp(treedb_name, TREEDB_SYSTEM_SCHEMA_NAME)==0) {
         json_t *candidate = json_deep_copy(node);
         json_object_update(candidate, updates);
-        ret = check_system_schema_write(treedb_name, topic_name, candidate, node);
+        ret = check_system_schema_write(tranger, treedb_name, topic_name, candidate, node);
         JSON_DECREF(candidate)
     }
 
@@ -20213,7 +20298,13 @@ PRIVATE BOOL col_e2e_fault(
     } else if(col_name && strcmp(col_name, "id") == 0) {
         why = "it is the id";
     } else if(jn_default && !json_is_null(jn_default) &&
-            !(json_is_string(jn_default) && json_string_length(jn_default) == 0)) {
+            !(json_is_string(jn_default) && json_string_length(jn_default) == 0) &&
+            !(json_is_object(jn_default) && json_object_size(jn_default) == 0) &&
+            !(json_is_array(jn_default) && json_array_size(jn_default) == 0)) {
+        /*
+         *  A column stored in the __system__ treedb with no default has a
+         *  {} there: `default` is a blob
+         */
         why = "it has a default, which is a plain value";
     } else {
         for(int i = 0; not_with[i]; i++) {

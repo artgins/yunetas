@@ -261,6 +261,10 @@ typedef struct {
 #define CONTENT_WHOLE           1
 #define CONTENT_TOO_LARGE       2   // it can be whole, this process cannot parse it
 #define CONTENT_NO_KEY          3   // it is the frame of an encrypted record, and this process has not its key
+#define CONTENT_BAD_TAG         4   // it is the frame of an encrypted record, and its tag does not verify
+
+#define CAUSE_BAD_TAG \
+    "the content of the row is the frame of an encrypted record, and its tag does not verify: the keys given are of another store, or the content is damaged"
 
 /*
  *  The part of a content read at a time when it is too large to read whole
@@ -1040,17 +1044,13 @@ PRIVATE int scan_content_in_parts(
     BOOL *pnonzero
 );
 PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger);
-PRIVATE int cipher_seal(
+PRIVATE tr2_keyring_t *keyring_of_append(
     hgobj gobj,
     json_t *tranger,
     json_t *topic,
     const char *topic_name,
     const char *key,
-    const char *file_id,
-    uint64_t offset,
-    const char *plain,
-    size_t plain_len,
-    uint8_t *frame
+    int *pwhy
 );
 PRIVATE int cipher_open(
     hgobj gobj,
@@ -1876,7 +1876,19 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
 
     const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
     struct stat st;
-    if(empty_string(directory) || !cipher_ops || !jn_ids || stat(directory, &st) < 0) {
+    if(empty_string(directory) || !cipher_ops || !jn_ids) {
+        return NULL;    // a store with no groups: its caller says it
+    }
+    if(stat(directory, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot list the directory of the keys of the groups: the records of a group not used yet are not read",
+            "path",         "%s", directory,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
         return NULL;
     }
     json_int_t stamp = (json_int_t)st.st_mtim.tv_sec*1000000000LL + (json_int_t)st.st_mtim.tv_nsec;
@@ -1886,6 +1898,15 @@ PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
 
     DIR *dp = opendir(directory);
     if(!dp) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot list the directory of the keys of the groups: the records of a group not used yet are not read",
+            "path",         "%s", directory,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
         return NULL;
     }
     struct dirent *entry;
@@ -1938,53 +1959,45 @@ PRIVATE void forget_group_keyrings(json_t *tranger)
 }
 
 /***************************************************************************
- *  Encrypt a content with the keys of a tranger: with the keyring of the
- *  group of its key when it has one, else with the keyring of the store.
+ *  The keyring that encrypts the records of a key: the one of the group of
+ *  the key when it has one, else the one of the store.
  *  A key with a group is never written with the key of the store: a group
  *  that is locked refuses, and so does a group that was said in a tranger
  *  with no directory of groups ("cipher_by_group" is there when a
  *  directory was given or a group was said: a store with no groups asks
- *  nothing more). `topic_name` is the name the groups were said for; the
- *  frame is bound to cipher_topic_name(). Return the length of the frame,
- *  or a TR2_CIPHER_* below 0.
+ *  nothing more). `topic_name` is the name the groups were said for.
+ *  NULL when there is none, with a TR2_CIPHER_* in `*pwhy`. An append asks
+ *  for it before it makes any file.
  ***************************************************************************/
-PRIVATE int cipher_seal(
+PRIVATE tr2_keyring_t *keyring_of_append(
     hgobj gobj,
     json_t *tranger,
     json_t *topic,
     const char *topic_name,
     const char *key,
-    const char *file_id,
-    uint64_t offset,
-    const char *plain,
-    size_t plain_len,
-    uint8_t *frame
+    int *pwhy
 )
 {
     tr2_keyring_t *keyring = tranger_keyring(tranger);
     if(!keyring || !cipher_ops) {
-        return TR2_CIPHER_NO_KEY;
+        *pwhy = TR2_CIPHER_NO_KEY;
+        return NULL;
     }
-    const char *record_topic_name = cipher_topic_name(topic);
     if(json_object_get(tranger, "cipher_by_group")) {
         char bf[NAME_MAX + 1];
         const char *group = resolve_group(tranger, topic, topic_name, key, bf, sizeof(bf));
         if(group) {
             if(!json_object_get(tranger, "cipher_groups_dir")) {
-                return TR2_CIPHER_NO_GROUPS_DIR;
+                *pwhy = TR2_CIPHER_NO_GROUPS_DIR;
+                return NULL;
             }
-            tr2_keyring_t *group_kr = group_keyring(gobj, tranger, group, TRUE);
-            if(!group_kr) {
-                return group_is_gone(tranger, group)? TR2_CIPHER_GROUP_GONE: TR2_CIPHER_NO_KEY;
+            keyring = group_keyring(gobj, tranger, group, TRUE);
+            if(!keyring) {
+                *pwhy = group_is_gone(tranger, group)? TR2_CIPHER_GROUP_GONE: TR2_CIPHER_NO_KEY;
             }
-            return cipher_ops->seal(
-                gobj, group_kr, record_topic_name, key, file_id, offset, plain, plain_len, frame
-            );
         }
     }
-    return cipher_ops->seal(
-        gobj, keyring, record_topic_name, key, file_id, offset, plain, plain_len, frame
-    );
+    return keyring;
 }
 
 /***************************************************************************
@@ -5995,6 +6008,29 @@ PRIVATE int append_content(
     }
 
     /*------------------------------------------------------*
+     *  The keyring of an encrypted record, asked before the
+     *  file is made: a refused append leaves no empty file,
+     *  which the next open would list as a key
+     *------------------------------------------------------*/
+    tr2_keyring_t *keyring = NULL;
+    if(system_flag & sf_cipher_record) {
+        int why = TR2_CIPHER_NO_KEY;
+        keyring = keyring_of_append(gobj, tranger, topic, topic_name, key_value, &why);
+        if(!keyring) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot append record, it must be encrypted and it cannot be: nothing written",
+                "cause",        "%s", tr2_cipher_strerror(why),
+                "topic",        "%s", topic_name,
+                "key",          "%s", key_value,
+                NULL
+            );
+            return -1;
+        }
+    }
+
+    /*------------------------------------------------------*
      *  Save content, to file
      *------------------------------------------------------*/
     int content_fp = get_topic_wr_fd(gobj, tranger, topic, key_value, TRUE, file_id, FALSE);
@@ -6040,11 +6076,10 @@ PRIVATE int append_content(
                 frame = gbmem_malloc(content_len + TR2_FRAME_MAX_OVERHEAD);
             }
             if(frame) {
-                sealed = cipher_seal(
+                sealed = cipher_ops->seal(
                     gobj,
-                    tranger,
-                    topic,
-                    topic_name,
+                    keyring,
+                    cipher_topic_name(topic),
                     key_value,
                     file_id,
                     (uint64_t)__offset__,
@@ -17350,6 +17385,8 @@ PRIVATE int md2_row_frame_is_whole(
                 whole = CONTENT_WHOLE;
             } else if(opened == TR2_CIPHER_NO_KEY) {
                 whole = CONTENT_NO_KEY;
+            } else if(opened == TR2_CIPHER_BAD_TAG) {
+                whole = CONTENT_BAD_TAG;
             } else if(opened == TR2_CIPHER_FAILED) {
                 gbmem_free(p);
                 return -1;  // Error already logged
@@ -17378,8 +17415,10 @@ PRIVATE int md2_row_frame_is_whole(
  *  The tag covers the topic, the key, the file and the offset, so a frame
  *  that another row names does not verify. Without the key of the frame
  *  (a store with no keys, another key version) the check cannot tell:
- *  CONTENT_NO_KEY. A frame larger than the largest memory block is
- *  CONTENT_TOO_LARGE when its header is good.
+ *  CONTENT_NO_KEY. A frame whose tag does not verify is CONTENT_BAD_TAG:
+ *  its bytes changed, or the row names another place, or this process was
+ *  given the keys of another store. A frame larger than the largest memory
+ *  block is CONTENT_TOO_LARGE when its header is good.
  *  sf_zip_record is not implemented: an append writes no other content.
  *  If it is implemented, this check must know its content too.
  *
@@ -17397,7 +17436,8 @@ PRIVATE int md2_row_frame_is_whole(
  *  The caller does not cut on CONTENT_TOO_LARGE.
  *
  *  Return CONTENT_WHOLE, CONTENT_NOT_WHOLE, CONTENT_TOO_LARGE,
- *  CONTENT_NO_KEY, or -1 (a CRITICAL logged) when the check cannot run: the
+ *  CONTENT_NO_KEY, CONTENT_BAD_TAG, or -1 (a CRITICAL logged) when the
+ *  check cannot run: the
  *  content file cannot be read, or no memory.
  ***************************************************************************/
 PRIVATE int md2_row_content_is_whole(
@@ -17623,6 +17663,7 @@ PRIVATE int check_torn_md2_rows(
         return TORN_TAIL_NOT_CHECKED;  // Error already logged
     }
     const char *cause = NULL;
+    BOOL why_not_checked = FALSE;   // for want of the good keys: nothing to repair yet
     off_t bad_at = last_at;
     md2_record_t *bad_row = &last_row;
     md2_record_t prev_row;
@@ -17636,6 +17677,10 @@ PRIVATE int check_torn_md2_rows(
         cause = "this process has not the memory to parse its content (MEM_MAX_BLOCK): it cannot be checked";
     } else if(whole == CONTENT_NO_KEY) {
         cause = "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked";
+        why_not_checked = TRUE;
+    } else if(whole == CONTENT_BAD_TAG) {
+        cause = CAUSE_BAD_TAG;
+        why_not_checked = TRUE;
     } else if(whole == CONTENT_NOT_WHOLE) {
         if(last_row.__size__ == 0 ||
                 last_row.__offset__ > content_size ||
@@ -17662,6 +17707,12 @@ PRIVATE int check_torn_md2_rows(
             bad_row = &prev_row;
         } else if(whole == CONTENT_NO_KEY) {
             cause = "the content of the whole row before it is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked";
+            why_not_checked = TRUE;
+            bad_at = last_at - row_size;
+            bad_row = &prev_row;
+        } else if(whole == CONTENT_BAD_TAG) {
+            cause = CAUSE_BAD_TAG;
+            why_not_checked = TRUE;
             bad_at = last_at - row_size;
             bad_row = &prev_row;
         } else if(whole == CONTENT_NOT_WHOLE) {
@@ -17676,7 +17727,9 @@ PRIVATE int check_torn_md2_rows(
         gobj_log_critical(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "md2 file of the key ends in a part of a row after a last whole row that is not valid: not cut, repair it by hand",
+            "msg",          "%s", why_not_checked?
+                "md2 file of the key ends in a part of a row, and its last whole rows cannot be checked with the keys of this process: not cut, give the store its keys and open it again" :
+                "md2 file of the key ends in a part of a row after a last whole row that is not valid: not cut, repair it by hand",
             "cause",        "%s", cause,
             "topic",        "%s", topic_name,
             "key",          "%s", key,

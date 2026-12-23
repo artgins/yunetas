@@ -46,6 +46,10 @@
  *         are read, and the new ones are plain. At a restart too.
  *     11. the names of the groups: tranger2_group_name_ok(), and a key
  *         that is a MAC or an email as the group of itself ("{key}").
+ *     12. a refused append of a locked group makes no file and no key: a
+ *         restart does not list a key that has no record.
+ *     13. a directory of the groups that cannot be listed says so, and
+ *         the records of a group not used yet are not read.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -77,6 +81,7 @@
 #define CAUSE_NO_GROUPS_DIR "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store"
 #define CAUSE_GROUP_GONE "the keys of its group were deleted, so the group is locked: only its keeper makes new ones (create-store-key of the agent)"
 #define CAUSE_NO_KEY "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked"
+#define MSG_CANNOT_LIST_GROUPS "Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"
 #define MSG_GROUPS_ONLY_READ "The store does not encrypt any more: the keys of its groups only read"
 
 /***************************************************************
@@ -1103,6 +1108,102 @@ PRIVATE int test_group_names(void)
 /***************************************************************************
  *  do_test
  ***************************************************************************/
+/***************************************************************************
+ *  12. A refused append of a locked group makes no key
+ ***************************************************************************/
+PRIVATE int test_no_ghost_key(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+
+    set_expected_results("12. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    result += make_group("C");
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "C", 1) < 0)? -1: 0;
+    discard_expected_results();
+
+    set_expected_results("12. the append of a group with no keys is refused",
+        json_pack("[{s:s, s:s, s:s}]",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_NO_KEY, "key", "A"
+        ), NULL, NULL, 1
+    );
+    if(append(tranger, "A", 1) == 0) {
+        printf("%sERROR%s --> 12: the append of a locked group was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += test_json(NULL);
+    result += expect_int("12. no content file", access(content_path(path, sizeof(path), "A"), F_OK), -1);
+    build_path(path, sizeof(path), path_database, TOPIC_NAME, "keys", "A", NULL);
+    result += expect_int("12. no directory of the key", access(path, F_OK), -1);
+    tranger2_shutdown(tranger);
+
+    set_expected_results("12. a restart lists only the key with records", NULL, NULL, NULL, 1);
+    tranger = reopen(TRUE);
+    json_t *jn_keys = tranger2_list_keys(tranger, TOPIC_NAME);
+    result += expect_int("12. the keys", (long)json_array_size(jn_keys), 1);
+    JSON_DECREF(jn_keys)
+    result += check_key(tranger, "C", "12. the group with keys", "C@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  13. A directory of the groups that cannot be listed
+ ***************************************************************************/
+PRIVATE int test_unlistable_groups(void)
+{
+    int result = 0;
+    char away[PATH_MAX];
+    build_path(away, sizeof(away), path_root, DATABASE ".groups.away", NULL);
+    rmrdir(away);
+
+    set_expected_results("13. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(FALSE);
+    if(!tranger) {
+        return -1;
+    }
+    result += make_group("A");
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "A", 1) < 0)? -1: 0;
+    tranger2_shutdown(tranger);
+    tranger = reopen(TRUE);
+    discard_expected_results();
+
+    set_expected_results("13. a directory that went away",
+        json_pack("[{s:s, s:s}, {s:s}, {s:s}]",
+            "msg", MSG_CANNOT_LIST_GROUPS, "path", path_groups,
+            "msg", MSG_NOT_READ,
+            "msg", MSG_LIST_REFUSED
+        ), NULL, NULL, 1
+    );
+    if(rename(path_groups, away) < 0) {
+        printf("%sERROR%s --> 13: cannot move the directory\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += check_key(tranger, "A", "13. the group, no directory", NULL);
+    result += test_json(NULL);
+
+    set_expected_results("13. and that came back", NULL, NULL, NULL, 1);
+    if(rename(away, path_groups) < 0) {
+        printf("%sERROR%s --> 13: cannot move the directory back\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += check_key(tranger, "A", "13. the group again", "A@1");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *              Test
+ ***************************************************************************/
 PRIVATE int do_test(void)
 {
     int result = 0;
@@ -1121,6 +1222,8 @@ PRIVATE int do_test(void)
     result += test_group_without_directory();
     result += test_way_back_with_groups();
     result += test_group_names();
+    result += test_no_ghost_key();
+    result += test_unlistable_groups();
 
     rmrdir(path_groups);
     return result;

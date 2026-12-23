@@ -567,7 +567,12 @@ content is not a record"*, *"this process has not the memory to parse its
 content (MEM_MAX_BLOCK): it cannot be checked"*, *"the whole row before it is
 not a good row"*, *"this process has not the memory to parse the content of
 the whole row before it (MEM_MAX_BLOCK): it cannot be checked"* or *"its
-content starts before the end of the content of the row before it"*. A REPLICA never
+content starts before the end of the content of the row before it"*. In an
+encrypted store there is a third one, *"md2 file of the key ends in a part of a
+row, and its last whole rows cannot be checked with the keys of this process:
+not cut, give the store its keys and open it again"*: the process has no key
+for them, or their tag does not verify (the keys of another store, or a
+damaged content). Give the store its keys before any repair. A REPLICA never
 writes: it reads the whole rows and logs nothing for a torn row, because it
 also sees a torn row while a live master writes it. It makes the same check,
 so it does not read the rows of a file that 7.25.4 wrote on no row boundary. The exception is a file with no whole row: for the

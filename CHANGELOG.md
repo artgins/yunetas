@@ -163,6 +163,24 @@ Encryption at rest of the stores, in three levels: the key of the system
   1.2 µs for each file (6 ms for 5 000 keys). A store already damaged in this
   way by an earlier version is not detected. Test:
   `test_rows_without_content`.
+- **An append that the store refuses for want of keys leaves nothing.** The
+  keys of the record are asked before its file is made. Before, the append of
+  a locked group left an empty content file, and the next open listed a key
+  with no record. Test: `test_cipher_groups`.
+- **A torn md2 of a store opened with the wrong keys says so.** The CRITICAL
+  said *"not cut, repair it by hand"* with the `cause` *"its content is not a
+  record"*, and the file was good. Now it says *"... its last whole rows cannot
+  be checked with the keys of this process: not cut, give the store its keys
+  and open it again"*, with a `cause` for no key and another for a tag that
+  does not verify. Test: `test_cipher_records`.
+- **A directory of the groups that cannot be listed leaves an ERROR**, *"Cannot
+  list the directory of the keys of the groups: ..."*. It was silent.
+- **The save of a schema refuses an `e2e` column that is a secondary key**, in
+  the write of the topic and in the write of the column: *"Schema refused: a
+  pkey2 is an 'e2e' column"*. Before, it was stored, and the next open refused
+  the topic. And the save of an `e2e` column with no default is taken: its
+  empty `default` was read as a plain value. Test:
+  `test_c_treedb_system_schema`.
 
 ### Performance
 
