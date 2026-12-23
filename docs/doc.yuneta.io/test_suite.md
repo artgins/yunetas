@@ -664,6 +664,7 @@ crash or leak cannot mask neighbors.
 | **`test_unreadable_at_open`** | A store damaged before the start: the key is flagged at the cache build, and every load says `load_failed`. |
 | **`test_uncommitted_append`** | An append whose md2 row is never written: ignored with a warning, cut back, a short write logged as such. |
 | **`test_torn_md2_tail`** | An md2 that ends in a part of a row: cut back by a master, read whole by a replica. The shape 7.25.4 left after a torn row is flagged, not cut. |
+| **`test_rows_without_content`** | A power cut that left md2 rows with no content: a replica does not count them, a master cuts them, and the next appends are read each with its own content. A content cut from outside cuts no row and refuses the appends. |
 | **`test_md2_short_write`** | An md2 row written short whose cut back fails: the append is refused, and the next one cuts and goes in. |
 | **`test_md2_read_error`** | A read of the first or last md2 row fails at the cache build: the file is flagged until it reads again. |
 | **`test_nul_escape_record`** | A record whose string holds NUL characters is read back, also after a restart. |

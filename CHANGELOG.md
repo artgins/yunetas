@@ -147,6 +147,23 @@ Encryption at rest of the stores, in three levels: the key of the system
   `C_TRANGER`. The yunos already link them. A binary that only reads or
   writes a plain store links as before.
 
+### Fixed
+
+- **After a power cut, no row reads the content of another record.** An
+  append writes the content of a record and then its md2 row. They are two
+  files, and in a power cut the row can reach the disk without the content.
+  Up to 7.35.0 the next append wrote its content inside what those rows
+  named, and they read other records, with no error. Now the first open of a
+  master cuts the last rows whose content is not there, with one ERROR,
+  *"Records lost in a power cut, ..."*, that says how many records were lost
+  and their times. A replica does not count them. Only the shape of a power
+  cut is cut: when the content file was modified after the md2, or it is
+  missing, no row is cut, and an append into that file is refused until it is
+  repaired. The open of a store reads the size of each content file: about
+  1.2 µs for each file (6 ms for 5 000 keys). A store already damaged in this
+  way by an earlier version is not detected. Test:
+  `test_rows_without_content`.
+
 ### Performance
 
 - **What encryption at rest costs.** A store with no keys costs the same as

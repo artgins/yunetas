@@ -315,6 +315,11 @@ write what the store wrote, every `sync_ms` milliseconds and at its stop. The
 call (`tranger2_sync()`, a `syncfs()`) blocks the yuno while the disk writes.
 It makes the store safer, not faster. With 0 there is no timer.
 
+With any value, the start after a power cut can find rows whose content never
+reached the disk. The master cuts them and says how many, with the ERROR
+*"Records lost in a power cut, ..."* (see
+[`tranger2_open_iterator()`](#tranger2_open_iterator)).
+
 The timer is a `C_TIMER`, and it is checked at each periodic time of the
 yuno (`timeout_periodic` of `C_YUNO`, 1 second by default). So the store is
 not synced more often than that: `"sync_ms": 100` syncs once a second, and a

@@ -38,6 +38,7 @@
 #include <string.h>
 #include <signal.h>
 #include <limits.h>
+#include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -230,7 +231,13 @@ PRIVATE int test_damage(const char *case_name, const char *damage)
         }
     } else if(strcmp(damage, "json") == 0) {
         file_of_a(path, sizeof(path), "2000-01-02", "json");
-        if(truncate(path, 0) < 0) {
+        /*
+         *  Cut from outside, long after its last append: a content older
+         *  than its md2 is what a power cut leaves, and the master cuts
+         *  its rows (test_rows_without_content)
+         */
+        struct timespec times[2] = {{0, UTIME_NOW}, {time(NULL) + 10, 0}};
+        if(truncate(path, 0) < 0 || utimensat(AT_FDCWD, path, times, 0) < 0) {
             result += -1;
         }
     }

@@ -834,6 +834,13 @@ it on a timer (default 0: never). It bounds what a power cut loses, and it
 blocks the yuno while the disk writes. See
 [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md) §9.
 
+After a power cut the rows of the last appends can be on the disk without their
+content. The first open of a master cuts those rows and says how many records
+were lost (*"Records lost in a power cut, ..."*), so no row ever reads the
+content of a later record. When the content was cut by something else than a
+power cut, no row is cut: the loads fail, and the appends into that file are
+refused until it is repaired.
+
 ## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records

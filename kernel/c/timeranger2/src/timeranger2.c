@@ -529,8 +529,16 @@ PRIVATE json_int_t load_first_and_last_record_md(
     const char *filename,
     BOOL master,
     int md2_fd,     // the md2 already open (not closed here), or -1: opened by its path
+    BOOL *pcontent_short,   // NULL: the content file is not asked. See size_of_rows_with_content()
     md2_record_t *md_first_record,
     md2_record_t *md_last_record
+);
+PRIVATE int check_content_before_append(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    json_t *key_cache,
+    const char *file_id
 );
 PRIVATE int check_torn_md2_tail(
     hgobj gobj,
@@ -5948,6 +5956,17 @@ PRIVATE int append_content(
             return -1;
         }
         key_cache = json_object_get(json_object_get(topic, "cache"), key_value);
+    }
+
+    /*------------------------------------------------------*
+     *  A file whose content is shorter than its rows say
+     *  takes no append
+     *------------------------------------------------------*/
+    if(json_object_get(key_cache, "content_short")) {
+        if(check_content_before_append(gobj, topic, key_value, key_cache, file_id) < 0) {
+            // Error already logged
+            return -1;
+        }
     }
 
     /*------------------------------------------------------*
@@ -15271,7 +15290,11 @@ PRIVATE int recount_flagged_file(
         json_int_t file_base = 0;
         int insert_idx = 0;
         find_cache_cell(topic, key, file_id, &file_base, &insert_idx);
-        json_t *cache_files = json_object_get(get_key_cache(topic, key), "files");
+        json_t *key_cache = get_key_cache(topic, key);
+        json_t *cache_files = json_object_get(key_cache, "files");
+        if(json_object_get(cache_cell, "content_short")) {
+            json_object_set_new(key_cache, "content_short", json_true());
+        }
         json_array_insert_new(cache_files, (size_t)insert_idx, cache_cell);
         update_totals_of_key_cache(gobj, topic, key);   // Errors already logged
         unflag_file_readable_again(gobj, topic, key, file_id);
@@ -16502,6 +16525,9 @@ PRIVATE json_t *load_key_cache_from_disk(
             }
             continue;
         }
+        if(json_object_get(cache_cell, "content_short")) {
+            json_object_set_new(key_cache, "content_short", json_true());
+        }
         json_array_append_new(cache_files, cache_cell);
     }
 
@@ -16686,6 +16712,7 @@ PRIVATE json_t *load_cache_cell_from_disk(
     md2_record_t md_first_record = {0};
     md2_record_t md_last_record = {0};
 
+    BOOL content_short = FALSE;
     json_int_t file_rows = load_first_and_last_record_md(
         gobj,
         topic_directory,
@@ -16693,6 +16720,7 @@ PRIVATE json_t *load_cache_cell_from_disk(
         filename,
         master,
         md2_fd,
+        known_cell? NULL: &content_short,   // a file already counted: only its new rows are read
         &md_first_record,
         &md_last_record
     );
@@ -16711,6 +16739,9 @@ PRIVATE json_t *load_cache_cell_from_disk(
     }
     json_t *file_cache = update_cache_cell(0, filename, &md_first_record, 0, 1, NULL);
     update_cache_cell(file_cache, filename, &md_last_record, 0, file_rows, NULL);
+    if(content_short) {
+        json_object_set_new(file_cache, "content_short", json_true());
+    }
 
     /*
      *  The first and the last row give the file's range only while its rows
@@ -17822,6 +17853,350 @@ PRIVATE int check_torn_md2_tail(
 }
 
 /***************************************************************************
+ *  Is the content that `row` names inside a content file of `content_size`?
+ ***************************************************************************/
+static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t content_size)
+{
+    return (row->__offset__ <= content_size && row->__size__ <= content_size - row->__offset__)?
+        TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  Find the last row whose content is inside the content file. The rows
+ *  after it are the ones a power cut left with no content: each one starts
+ *  at the end of the content of the row before it, or after it.
+ *
+ *  Return the size of the md2 up to that row (0: no row has its content),
+ *  with the first and the last of the rows after it in `first_lost` and
+ *  `last_lost`. Or -1 (logged): the md2 cannot be read, or -2 (silent):
+ *  the rows with no content are not in that order, so no power cut left
+ *  them.
+ ***************************************************************************/
+PRIVATE off_t find_last_row_with_content(
+    hgobj gobj,
+    int fd,
+    const char *md2_path,
+    off_t size,
+    uint64_t content_size,
+    md2_record_t *first_lost,
+    md2_record_t *last_lost
+)
+{
+    md2_record_t rows[128];
+    off_t row_size = (off_t)sizeof(md2_record_t);
+    BOOL some_lost = FALSE;
+    off_t end = size;
+
+    while(end > 0) {
+        off_t want = MIN(end, (off_t)sizeof(rows));
+        ssize_t ln = pread(fd, rows, (size_t)want, end - want);
+        if(ln != (ssize_t)want) {
+            gobj_log_critical(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot look for the rows of a md2 file whose content was lost, read FAILED",
+                "path",         "%s", md2_path,
+                "offset",       "%ld", (long)(end - want),
+                "read",         "%ld", (long)ln,
+                "expected",     "%ld", (long)want,
+                "errno",        "%d", ln < 0? errno : 0,
+                "serrno",       "%s", ln < 0? strerror(errno) : "short read",
+                NULL
+            );
+            return -1;
+        }
+        for(int i = (int)(want/row_size) - 1; i >= 0; i--) {
+            md2_record_t row;
+            row.__t__ = ntohll(rows[i].__t__) & TIME_FLAG_MASK;
+            row.__tm__ = ntohll(rows[i].__tm__) & TIME_FLAG_MASK;
+            row.__offset__ = ntohll(rows[i].__offset__);
+            row.__size__ = ntohll(rows[i].__size__);
+            if(some_lost && (row.__offset__ > first_lost->__offset__ ||
+                    row.__size__ > first_lost->__offset__ - row.__offset__)) {
+                return -2;  // it ends after the start of the next one
+            }
+            if(row_content_is_inside(&row, content_size)) {
+                return end - want + (off_t)(i + 1) * row_size;
+            }
+            if(!some_lost) {
+                *last_lost = row;
+                some_lost = TRUE;
+            }
+            *first_lost = row;
+        }
+        end -= want;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The size of a md2 (`fd`, a whole number of rows) up to its last row
+ *  whose content is in the content file.
+ *
+ *  An append writes the content and then the md2 row. That order holds when
+ *  the process dies: what it wrote is in the memory of the kernel. It does
+ *  not hold in a power cut: they are two files, and the kernel can write
+ *  the row to the disk before the content. Such a store has rows that name
+ *  a content past the end of the content file. The next append writes its
+ *  content at that end, inside what those rows name, and from then on they
+ *  read the content of other records: up to 7.35.0 with no error, also
+ *  with the store encrypted (the frame of a record is bound to its offset,
+ *  and the row names that offset).
+ *
+ *  So a MASTER cuts these rows from the md2, with an ERROR that says how
+ *  many and their times: their records are lost, nothing else has them. It
+ *  syncs the md2 before it goes on: the next append writes a content where
+ *  they pointed, and a second power cut must not bring them back. A REPLICA
+ *  never writes: it does not count them, with a WARNING.
+ *
+ *  They are cut only when they have the shape a power cut leaves:
+ *    - they are the last rows of the file, each one after the content of
+ *      the row before it (find_last_row_with_content()), and
+ *    - the content file was not modified after the md2. An append writes the
+ *      row last, so in a power cut the md2 is the newer one, and also in a
+ *      copy of a live store (`<file>.json` is copied before `<file>.md2`).
+ *      A newer content was cut from outside: a hand, a tool.
+ *  With another shape no row is cut: `*pcontent_short` is set, a read of
+ *  those rows fails (read_record_content()) and an append into the file is
+ *  refused (check_content_before_append()), until the file is repaired by
+ *  hand. A content file that is missing is that case too.
+ *
+ *  Return -1 (logged) when the md2 cannot be read or cut.
+ ***************************************************************************/
+PRIVATE off_t size_of_rows_with_content(
+    hgobj gobj,
+    const char *topic_directory,
+    const char *key,
+    const char *filename,   // the md2
+    BOOL master,
+    int fd,
+    const char *md2_path,
+    off_t size,
+    const md2_record_t *md_last_record,
+    BOOL *pcontent_short
+)
+{
+    /*
+     *  The path of the md2 with the other extension: a build_path() here is
+     *  a cost of every file of the store at its open
+     */
+    char content_path[PATH_MAX + 8];
+    size_t ln = strlen(md2_path);
+    if(ln < 4 || ln >= PATH_MAX || strcmp(md2_path + ln - 4, ".md2") != 0) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Not the path of a md2 file",
+            "path",         "%s", md2_path,
+            NULL
+        );
+        return -1;
+    }
+    memcpy(content_path, md2_path, ln - 4);
+    memcpy(content_path + ln - 4, ".json", sizeof(".json"));
+
+    struct stat content_st;
+    if(stat(content_path, &content_st) < 0) {
+        /*
+         *  Not logged here: the read of a record says it, and an append is
+         *  refused. For a replica it can be a key deleted under the reader
+         */
+        *pcontent_short = TRUE;
+        return size;
+    }
+    uint64_t content_size = (uint64_t)content_st.st_size;
+    if(row_content_is_inside(md_last_record, content_size)) {
+        return size;    // every healthy file ends here
+    }
+
+    struct stat md2_st;
+    struct stat path_st;
+    if(fstat(fd, &md2_st) < 0 || stat(md2_path, &path_st) < 0 ||
+            md2_st.st_ino != path_st.st_ino || md2_st.st_dev != path_st.st_dev) {
+        /*
+         *  The key was deleted, and made again, under a replica: the
+         *  content is the one of another life of the key. Its delete comes
+         */
+        return size;
+    }
+
+    if(content_st.st_mtim.tv_sec > md2_st.st_mtim.tv_sec ||
+            (content_st.st_mtim.tv_sec == md2_st.st_mtim.tv_sec &&
+             content_st.st_mtim.tv_nsec > md2_st.st_mtim.tv_nsec)) {
+        *pcontent_short = TRUE;     // cut from outside: the read of its rows says it
+        return size;
+    }
+
+    md2_record_t first_lost = {0};
+    md2_record_t last_lost = {0};
+    off_t with_content = find_last_row_with_content(
+        gobj, fd, md2_path, size, content_size, &first_lost, &last_lost
+    );
+    if(with_content == -1) {
+        return -1;  // Error already logged
+    }
+
+    const char *topic_name = strrchr(topic_directory, '/');
+    topic_name = topic_name? topic_name + 1: topic_directory;
+    char file_id[NAME_MAX];
+    snprintf(file_id, sizeof(file_id), "%.*s", (int)strlen(filename) - 4, filename);
+
+    if(with_content < 0) {
+        *pcontent_short = TRUE;
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "md2 file of the key names contents past the end of its content file, and its rows are not in order: not cut, repair it by hand",
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            "file_id",      "%s", file_id,
+            "path",         "%s", md2_path,
+            "md2_size",     "%ld", (long)size,
+            "content_size", "%lu", (unsigned long)content_size,
+            "__offset__",   "%lu", (unsigned long)md_last_record->__offset__,
+            "__size__",     "%lu", (unsigned long)md_last_record->__size__,
+            NULL
+        );
+        return size;
+    }
+
+    long rows_lost = (long)((size - with_content) / (off_t)sizeof(md2_record_t));
+    long rows_kept = (long)(with_content / (off_t)sizeof(md2_record_t));
+    if(!master) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: a replica does not count them, the master cuts them at its open",
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            "file_id",      "%s", file_id,
+            "path",         "%s", md2_path,
+            "rows_lost",    "%ld", rows_lost,
+            "rows_kept",    "%ld", rows_kept,
+            NULL
+        );
+        return with_content;
+    }
+
+    if(truncate(md2_path, with_content) < 0 || fsync(fd) < 0) {
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot cut from a md2 file the rows whose content was lost: the file is damaged",
+            "topic",        "%s", topic_name,
+            "key",          "%s", key,
+            "file_id",      "%s", file_id,
+            "path",         "%s", md2_path,
+            "old_size",     "%ld", (long)size,
+            "new_size",     "%ld", (long)with_content,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    gobj_log_error(gobj, 0,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_TRANGER,
+        "msg",              "%s", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut",
+        "topic",            "%s", topic_name,
+        "key",              "%s", key,
+        "file_id",          "%s", file_id,
+        "path",             "%s", md2_path,
+        "rows_lost",        "%ld", rows_lost,
+        "rows_kept",        "%ld", rows_kept,
+        "first_lost_t",     "%" PRIu64, (uint64_t)first_lost.__t__,
+        "last_lost_t",      "%" PRIu64, (uint64_t)last_lost.__t__,
+        "content_size",     "%lu", (unsigned long)content_size,
+        "content_expected", "%lu", (unsigned long)(last_lost.__offset__ + last_lost.__size__),
+        "old_size",         "%ld", (long)size,
+        "new_size",         "%ld", (long)with_content,
+        NULL
+    );
+    return with_content;
+}
+
+/***************************************************************************
+ *  An append into a file whose rows name contents past the end of its
+ *  content file, that no power cut left (size_of_rows_with_content()): the
+ *  new content would go where those rows point, and they would read it as
+ *  theirs. The append is refused, unless the content file has them now.
+ *  Return 0 when the append can go on, -1 (logged) when not.
+ ***************************************************************************/
+PRIVATE int check_content_before_append(
+    hgobj gobj,
+    json_t *topic,
+    const char *key,
+    json_t *key_cache,
+    const char *file_id
+)
+{
+    json_int_t file_base = 0;
+    int insert_idx = 0;
+    json_t *file_cell = find_cell_in_key_cache(key_cache, file_id, &file_base, &insert_idx);
+    if(!json_object_get(file_cell, "content_short")) {
+        return 0;   // another file of the key
+    }
+
+    char name[NAME_MAX + 8];
+    char md2_path[PATH_MAX];
+    char content_path[PATH_MAX];
+    const char *topic_directory = json_string_value(json_object_get(topic, "directory"));
+    snprintf(name, sizeof(name), "%s.json", file_id);
+    if(!md2_path_of(md2_path, sizeof(md2_path), topic_directory, key, file_id) ||
+            !build_path(content_path, sizeof(content_path), topic_directory, "keys", key, name, NULL)) {
+        return -1;  // Error already logged
+    }
+
+    md2_record_t last_row = {0};
+    struct stat md2_st;
+    struct stat content_st = {0};
+    int fd = open(md2_path, O_RDONLY|O_CLOEXEC);
+    if(fd < 0 || fstat(fd, &md2_st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot append record, the md2 file of a content file that is short cannot be read",
+            "path",         "%s", md2_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        return -1;
+    }
+    off_t rows = md2_st.st_size / (off_t)sizeof(md2_record_t);
+    if(rows > 0 && read_md2_row(gobj, fd, md2_path, (rows - 1) * (off_t)sizeof(md2_record_t),
+            &last_row, NULL, "last") < 0) {
+        close(fd);
+        return -1;  // Error already logged
+    }
+    close(fd);
+
+    if(stat(content_path, &content_st) == 0 &&
+            row_content_is_inside(&last_row, (uint64_t)content_st.st_size)) {
+        json_object_del(file_cell, "content_short");    // repaired by hand
+        return 0;
+    }
+
+    gobj_log_error(gobj, 0,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_TRANGER,
+        "msg",              "%s", "Cannot append record, the content file is shorter than what the rows of its md2 file name: those rows would read the new record as theirs. Repair the file by hand",
+        "topic",            "%s", tranger2_topic_name(topic),
+        "key",              "%s", key,
+        "file_id",          "%s", file_id,
+        "path",             "%s", content_path,
+        "content_size",     "%ld", (long)content_st.st_size,
+        "content_expected", "%lu", (unsigned long)(last_row.__offset__ + last_row.__size__),
+        NULL
+    );
+    return -1;
+}
+
+/***************************************************************************
  *  Read the first and the last row of a md2 file.
  *  Return its number of rows, or -1 (logged) when it cannot be read.
  *
@@ -17855,6 +18230,9 @@ PRIVATE int check_torn_md2_tail(
  *  wrote on no row boundary. A file with no whole row is a md2 of 0 rows,
  *  and when its content is not empty the cache build logs the 0-rows
  *  warning for it (load_key_cache_from_disk).
+ *
+ *  The rows whose content is not in the content file are not counted, see
+ *  size_of_rows_with_content().
  ***************************************************************************/
 PRIVATE json_int_t load_first_and_last_record_md(
     hgobj gobj,
@@ -17863,10 +18241,15 @@ PRIVATE json_int_t load_first_and_last_record_md(
     const char *filename,
     BOOL master,
     int md2_fd,     // the md2 already open (not closed here), or -1: opened by its path
+    BOOL *pcontent_short,   // NULL: the content file is not asked. See size_of_rows_with_content()
     md2_record_t *md_first_record,
     md2_record_t *md_last_record
 )
 {
+    if(pcontent_short) {
+        *pcontent_short = FALSE;
+    }
+
     /*----------------------------------*
      *  Open the .md2 file of the key
      *  (name relative to time __t__)
@@ -18015,15 +18398,45 @@ PRIVATE json_int_t load_first_and_last_record_md(
     /*---------------------------*
      *  Read first and last rows
      *---------------------------*/
-    if(read_md2_row(gobj, fd, full_path, 0, md_first_record, NULL, "first") < 0) {
+    if(read_md2_row(gobj, fd, full_path, size - (off_t)sizeof(md2_record_t),
+            md_last_record, NULL, "last") < 0) {
         // Error already logged
         if(own_fd) {
             close(fd);
         }
         return -1;
     }
-    if(read_md2_row(gobj, fd, full_path, size - (off_t)sizeof(md2_record_t),
-            md_last_record, NULL, "last") < 0) {
+    if(pcontent_short && own_fd) {
+        /*
+         *  Asked only of a file opened by its path: a descriptor given is
+         *  the md2 a live master notifies, whose contents it wrote before
+         */
+        off_t with_content = size_of_rows_with_content(
+            gobj, topic_directory, key, filename, master, fd, full_path, size, md_last_record, pcontent_short
+        );
+        if(with_content < 0) {
+            // Error already logged
+            close(fd);
+            return -1;
+        }
+        if(with_content == 0) {
+            close(fd);
+            return 0;
+        }
+        if(with_content != size) {
+            size = with_content;
+            file_rows = (json_int_t)(size / (off_t)sizeof(md2_record_t));
+            if(read_md2_row(gobj, fd, full_path, size - (off_t)sizeof(md2_record_t),
+                    md_last_record, NULL, "last") < 0) {
+                // Error already logged
+                close(fd);
+                return -1;
+            }
+        }
+    }
+    if(file_rows == 1) {
+        *md_first_record = *md_last_record;
+    } else if(read_md2_row(gobj, fd, full_path, 0, md_first_record, NULL, "first") < 0) {
         // Error already logged
         if(own_fd) {
             close(fd);

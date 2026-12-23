@@ -489,6 +489,22 @@ Up to 7.25.4 nothing cut a torn row back: an append wrote its row after the
 torn bytes, and the cache build left the whole file out of the key, so no read
 found that row.
 
+**An append into a file whose content is short is refused.** When the `.json` is
+shorter than what the rows of its `.md2` name, and the open did not cut those
+rows (see *Rows whose content never reached the disk* under
+[`tranger2_open_iterator()`](#tranger2_open_iterator)), the new content would go
+inside what an old row names, and that row would read the new record as its own.
+So the append writes nothing and returns `-1`. It does not exit the yuno,
+whatever `on_critical_error` says. Appends into the other files of the key go
+on, and once the `.json` is put back the next append goes in, with no restart:
+
+```text
+ERROR append_content: Cannot append record, the content file is shorter than what the
+      rows of its md2 file name: those rows would read the new record as theirs.
+      Repair the file by hand
+      topic=items key=A file_id=2000-01-02 content_size=276 content_expected=460
+```
+
 **An append into a file flagged unreadable** (a `.md2` that the cache build was
 not able to count, see the same section) counts the file again first. If it can be read
 now, it gets its cell, the flag of that file goes (*"md2 file of the key
@@ -2808,6 +2824,51 @@ of a row: the file is damaged"*). A torn first row (a `.md2` of fewer than 32
 bytes) is cut to 0 bytes, and the file is then a `.md2` of 0 rows, ignored
 with the warning above.
 
+**Rows whose content never reached the disk.** The `.json` and the `.md2` are
+two files, and the kernel writes each to the disk when it wants. After a power
+cut the rows of the last appends can be there and their contents not. When a
+MASTER first reads the file and its `.json` is shorter than what its last row
+names, it cuts the `.md2` back to the last row whose content is whole, and says
+how many records were lost and their times. The next append goes after it:
+
+```text
+ERROR: Records lost in a power cut, the content of the last rows of the md2 file
+       never reached the disk: the rows were cut
+       topic=devices key=A file_id=2000-01-02 rows_lost=4 rows_kept=6
+       first_lost_t=946771209 last_lost_t=946771212
+       content_size=276 content_expected=460 old_size=320 new_size=192
+```
+
+A REPLICA writes nothing: it does not count those rows, and logs a WARNING
+(*"...: a replica does not count them, the master cuts them at its open"*).
+
+Up to 7.35.0 nothing looked at it. The next append wrote its content at the end
+of the short `.json`, inside what the lost rows named, and those rows read the
+content of OTHER records, with no error. A store that already went through that
+is not detected: its `.json` is not short any more.
+
+Only the shape of a power cut is cut. In these cases no row is cut, a load that
+reads such a row fails as before (*"Bad on-disk record: \_\_offset\_\_/\_\_size\_\_
+out of range"*), and an append into the file is refused with `-1` (see
+[`tranger2_append_record()`](#tranger2_append_record)):
+
+| The `.json` | Why it is not cut |
+|---|---|
+| was modified after the `.md2` | An append writes the row last, so something else cut the content: put it back from a backup. |
+| is missing | The same. |
+| is short, and the rows that name the lost part are not the last ones, or not in order | No power cut leaves that. A CRITICAL says it at the open: *"md2 file of the key names contents past the end of its content file, and its rows are not in order: not cut, repair it by hand"*. |
+
+To look for files in that state before you start the yuno, compare the end of
+the last row with the size of the `.json`:
+
+```bash
+for md2 in $(find <store>/devices/keys -name '*.md2' -size +0); do
+    set -- $(tail -c 16 "$md2" | od -An -v -t u8 --endian=big)
+    size=$(stat -c %s "${md2%.md2}.json" 2>/dev/null || echo 0)
+    [ $(($1 + $2)) -gt "$size" ] && echo "$md2: names $(($1 + $2)) bytes, has $size"
+done
+```
+
 **Not every tail on no row boundary is a torn row.** 7.25.4 did not cut a torn
 row back: the next appends wrote their rows after the torn bytes, on no row
 boundary, and those rows were acknowledged. In such a file the last 32 bytes
@@ -4742,6 +4803,10 @@ error (logged).
   caller while the disk writes. It makes the store safer, not faster.
 - Example: `tranger2_sync(tranger);` in the action of a periodic timer. The
   `sync_ms` attribute of `C_TRANGER` does that.
+- Without a sync, a power cut can lose the last records, and the rows of some
+  can reach the disk without their content. The next open of a master cuts
+  those rows (see *Rows whose content never reached the disk* under
+  [`tranger2_open_iterator()`](#tranger2_open_iterator)).
 
 ---
 
