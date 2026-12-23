@@ -207,3 +207,27 @@ is not this library: it carries only the lexer fix, by hand.
 
 Check an installed library: `strings outputs_ext/lib/libjansson.a | grep
 "not enough memory"` finds the text (upstream's `load.o` has none).
+
+---
+
+## zstd: one compressor, and the debug information of the line numbers
+
+`configure-libs.sh` builds zstd with seven of its eight block compressors left
+out (`-DZSTD_EXCLUDE_DFAST_BLOCK_COMPRESSOR` and the ones of `GREEDY`, `LAZY`,
+`LAZY2`, `BTLAZY2`, `BTOPT` and `BTULTRA`), and with `-g1`. The macros are of
+upstream (`lib/README.md` of zstd). What stays is `fast`, the compressor of
+levels 1 and 2.
+
+The only user is timeranger2, at level 1 (`TR2_ZIP_LEVEL` of
+`src/tr2_zip.h`). On nine files of real stores a higher level was not worth
+its time (`kernel/c/timeranger2/DESIGN-compression.md` §2). zstd is linked
+into every binary, so its size is paid in each one:
+
+| Build | Size that a binary grows |
+|---|---|
+| All the compressors, `-g` | 6.7 MB |
+| `fast` alone, `-g1` | 1 MB |
+
+A higher level is accepted and falls to `fast`: it gives no error and no gain.
+To use one, take its compressor out of the list first. The decompressor reads
+the frames of every level.

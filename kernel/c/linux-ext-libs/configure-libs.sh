@@ -437,7 +437,20 @@
 #       rides along. Every node that builds from source must run
 #       `./extrae.sh && ./configure-libs.sh` again.
 
-VERSION="1.38"
+#   version 1.39
+#       new library: zstd v1.6.0 (libzstd.a, static). timeranger2 compresses
+#       with it the files of a topic that take no more records
+#       (DESIGN-compression.md), and every binary that links timeranger2
+#       links it. Built with no threads, no legacy formats and no programs,
+#       and with the `fast` compressor alone (levels 1 and 2, any other level
+#       falls to it): the others were not better on the stores, and they are
+#       half of the library. Its debug information is the line numbers.
+#       The other libraries are the same as in 1.38.
+#       Every node that builds from source must run
+#       `./extrae.sh && ./configure-libs.sh` again: without libzstd.a no yuno
+#       links.
+
+VERSION="1.39"
 
 
 source ./repos2clone.sh
@@ -662,6 +675,39 @@ cmake -DCMAKE_INSTALL_PREFIX:PATH="${YUNETA_INSTALL_PREFIX}" \
     -DPCRE2_BUILD_TESTS=OFF \
     ..
 
+make
+make install
+cd ..
+cd ../..
+
+#------------------------------------------
+#   zstd
+#------------------------------------------
+echo "===================== ZSTD ======================="
+cd build/zstd
+
+checkout_pinned zstd "$TAG_ZSTD" "$COMMIT_ZSTD" || exit 1
+
+mkdir -p build-yuneta
+cd build-yuneta
+
+ZSTD_ONLY_FAST=""
+for compressor in DFAST GREEDY LAZY LAZY2 BTLAZY2 BTOPT BTULTRA; do
+    ZSTD_ONLY_FAST="${ZSTD_ONLY_FAST} -DZSTD_EXCLUDE_${compressor}_BLOCK_COMPRESSOR"
+done
+
+cmake -DCMAKE_INSTALL_PREFIX:PATH="${YUNETA_INSTALL_PREFIX}" \
+    -DCMAKE_C_FLAGS="${CFLAGS} -g1 ${ZSTD_ONLY_FAST}" \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DZSTD_BUILD_STATIC=ON \
+    -DZSTD_BUILD_SHARED=OFF \
+    -DZSTD_BUILD_PROGRAMS=OFF \
+    -DZSTD_BUILD_TESTS=OFF \
+    -DZSTD_MULTITHREAD_SUPPORT=OFF \
+    -DZSTD_LEGACY_SUPPORT=OFF \
+    ../build/cmake
 make
 make install
 cd ..

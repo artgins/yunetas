@@ -231,6 +231,7 @@ External libraries (`YUNETAS_EXTERNAL_LIBS`):
 |---------|-------------|
 | `libjansson.a` | JSON parsing |
 | `liburing.a` | Linux io_uring async I/O |
+| `libzstd.a` | Compression of the old files of timeranger2 (zstd) |
 
 PCRE (`YUNETAS_PCRE_LIBS`):
 

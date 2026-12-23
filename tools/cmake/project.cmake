@@ -297,6 +297,7 @@ set(YUNETAS_KERNEL_LIBS
 set(YUNETAS_EXTERNAL_LIBS
     ${EXT_LIB_DIR}/libjansson.a
     ${EXT_LIB_DIR}/liburing.a
+    ${EXT_LIB_DIR}/libzstd.a        # timeranger2: the compressed files (tr2_zip.c)
 )
 
 set(YUNETAS_PCRE_LIBS

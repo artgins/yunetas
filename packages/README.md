@@ -57,7 +57,7 @@ sha256. This is what a release build takes, and how each input is named:
 | Input | Where | Pinned by |
 |---|---|---|
 | This repository and its four submodules | the tag of the release | the commit of the tag |
-| External libraries (9 git repositories) | `kernel/c/linux-ext-libs/repos2clone.sh` | `COMMIT_<LIB>` beside each `TAG_<LIB>`, compared after the checkout |
+| External libraries (10 git repositories) | `kernel/c/linux-ext-libs/repos2clone.sh` | `COMMIT_<LIB>` beside each `TAG_<LIB>`, compared after the checkout |
 | Submodules of mbedtls, openssl and pcre2 | their parent commit | commit |
 | Python modules that generate the sources of mbedtls | `kernel/c/linux-ext-libs/requirements/*.txt` | version and sha256, `pip --require-hashes` |
 | The `yunetas` CLI (kconfiglib comes with it) | `pip3 install` of the workflow | **not pinned**: the newest version of PyPI |

@@ -1993,6 +1993,7 @@ MIT, except for `kernel/c/libjwt/*` which is **MPL-2.0**.
 - [argp-standalone](https://github.com/artgins/argp-standalone.git) — LGPL-2.1
 - [ncurses](https://github.com/mirror/ncurses.git) — MIT
 - [llhttp](https://github.com/nodejs/llhttp) — MIT
+- [zstd](https://github.com/facebook/zstd) — BSD-3-Clause or GPL-2.0
 
 ### Runtime / deploy dependencies
 

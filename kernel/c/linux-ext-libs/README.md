@@ -18,6 +18,7 @@ Yuneta kernel, so they don't conflict with any system-wide version.
 | ncurses         | https://github.com/mirror/ncurses.git               |
 | llhttp          | https://github.com/nodejs/llhttp                    |
 | linenoise       | https://github.com/antirez/linenoise                |
+| zstd            | https://github.com/facebook/zstd                    |
 
 > Yuneta migrated its HTTP parser from `http-parser` (Joyent, archived)
 > to **`llhttp`** (Node.js). The `ghttp_parser` wrapper that bridges it to
@@ -323,6 +324,22 @@ Every node that builds from source must run `./extrae.sh &&
 PCRE2 is linked statically into every yuno, so every yuno needs a rebuild.
 Every node that builds from source must run `./extrae.sh &&
 ./configure-libs.sh` again (`yunetas build` refuses until then).
+
+### zstd: a new library (configure-libs.sh v1.39)
+
+- **zstd** `v1.6.0` (2026-12-23). timeranger2 compresses the old files of a
+  topic with it (`kernel/c/timeranger2/DESIGN-compression.md`). A store
+  compresses nothing until its configuration asks for it.
+- Its build has no threads, no legacy formats and no programs. It has the
+  `fast` compressor alone, which is the one of levels 1 and 2. A higher level
+  falls to it. The debug information is the line numbers (`-g1`). With all the
+  compressors and `-g` each binary was 6.7 MB larger. It is now 1 MB.
+- The license is BSD (the other choice of upstream is GPL-2.0).
+
+Every binary that links timeranger2 links `libzstd.a`. A CMakeLists that uses
+`${YUNETAS_EXTERNAL_LIBS}` needs no change. Every node that builds from source
+must run `./extrae.sh && ./configure-libs.sh` again (`yunetas build` refuses
+until then).
 
 > **Moving a library is two lines, and the second is not typed**: change its
 > `TAG_<LIB>` in `repos2clone.sh`, then run
