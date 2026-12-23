@@ -13245,6 +13245,21 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
 }
 
 /***************************************************************************
+ *  Why this agent has no wraps of keys, for the answer of its command:
+ *  mbedTLS has no ML-KEM. NULL: it has them.
+ ***************************************************************************/
+PRIVATE json_t *why_no_wrap(hgobj gobj)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    return NULL;
+#else
+    return json_sprintf("%s: the wrap of the keys needs OpenSSL, and this agent is built with mbedTLS alone",
+        gobj_yuno_role_plus_name()
+    );
+#endif
+}
+
+/***************************************************************************
  *  The path of the private key of this node for the wraps of keys:
  *  <store_keys_dir>/.wrap/node.private, its directory made (0700).
  *  NULL (logged) when it cannot be.
@@ -13268,6 +13283,10 @@ PRIVATE char *node_wrap_private_path(hgobj gobj, char *bf, size_t bfsize)
  ***************************************************************************/
 PRIVATE json_t *cmd_node_wrap_key(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
+    json_t *why = why_no_wrap(gobj);
+    if(why) {
+        return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
+    }
     char path[PATH_MAX];
     if(!node_wrap_private_path(gobj, path, sizeof(path))) {
         return msg_iev_build_response(gobj, -1,
@@ -13307,8 +13326,8 @@ PRIVATE json_t *cmd_export_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     const char *group = kw_get_str(gobj, kw, "group", "", 0);
     json_t *jn_recipient = kw_get_dict(gobj, kw, "recipient", 0, 0);
     char path[PATH_MAX];
-    json_t *why;
-    if(!store_key_path(gobj, name, group, path, sizeof(path), &why)) {
+    json_t *why = why_no_wrap(gobj);
+    if(why || !store_key_path(gobj, name, group, path, sizeof(path), &why)) {
         return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
     }
     if(!jn_recipient) {
@@ -13370,8 +13389,8 @@ PRIVATE json_t *cmd_import_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     json_t *jn_wrapped = kw_get_dict(gobj, kw, "wrapped", 0, 0);
     char path[PATH_MAX];
     char private_path[PATH_MAX];
-    json_t *why;
-    if(!store_key_path(gobj, name, group, path, sizeof(path), &why)) {
+    json_t *why = why_no_wrap(gobj);
+    if(why || !store_key_path(gobj, name, group, path, sizeof(path), &why)) {
         return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
     }
     if(!jn_wrapped) {

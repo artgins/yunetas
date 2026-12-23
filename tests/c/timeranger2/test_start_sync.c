@@ -224,7 +224,8 @@ PRIVATE void reset_asked(void)
 
 /***************************************************************************
  *  Each file and directory under `directory` changed since `since` must be
- *  one of the asked. Return how many are not.
+ *  one of the asked, and one that its owner can open. Return how many are
+ *  not.
  ***************************************************************************/
 PRIVATE int changed_and_not_synced(const char *directory, const struct timespec *since, int *changed)
 {
@@ -260,6 +261,11 @@ PRIVATE int changed_and_not_synced(const char *directory, const struct timespec 
             continue;
         }
         (*changed)++;
+        if(!(st.st_mode & S_IRUSR)) {   // root opens it all the same, a yuno does not
+            printf("%sERROR%s --> its owner cannot open it to sync it (mode %o): %s\n",
+                On_Red BWhite, Color_Off, (unsigned)(st.st_mode & 07777), path);
+            missing++;
+        }
         const char *how = json_string_value(json_object_get(asked, path));
         if(!how || strcmp(how, S_ISDIR(st.st_mode)? "directory" : "file") != 0) {
             printf("%sERROR%s --> changed and not synced (%s): %s\n",

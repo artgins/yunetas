@@ -1843,6 +1843,10 @@ place, and the keys would be wrapped for it.
 Use it for a replica yuno of the store on another node, and for a safe copy:
 export the keys for the public key of a machine that is kept apart.
 
+The three commands need an SDK built with OpenSSL. An agent built with mbedTLS
+alone refuses them: *"the wrap of the keys needs OpenSSL, and this agent is
+built with mbedTLS alone"*. The encrypted stores work with both.
+
 On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
 commands are in `agent-deploy`, `node-wrap-key` too: its first call makes the
 private key of the node.

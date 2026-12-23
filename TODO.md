@@ -167,11 +167,9 @@ application's gate (one application).
 - **No test cuts the power.** What a power cut leaves is made by hand in the
   files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
   from the kernel's word.
-- **The encryption of a store was tested on the OpenSSL backend only.** The
-  mbedTLS code of `tr2_cipher.c` was run by a program outside the suite
-  (seal, open, a frame of one backend opened by the other). What came after
-  that run (the times in the tag, the keys out of the core dumps) was only
-  compiled with mbedTLS.
+- **The whole suite has not been run on an SDK built with mbedTLS alone**
+  after the encryption at rest: only its own tests, the ones of the sync and
+  of the gates, and two of the agent. They pass.
 - **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
   both inside runs of several suites, never alone; not once in the 75 runs
   logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not

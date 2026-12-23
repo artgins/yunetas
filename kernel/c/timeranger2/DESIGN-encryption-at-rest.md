@@ -616,11 +616,12 @@ the cache.
 - Phase 2 is in §14, L2 in §15 and L3 in §16.
 - `tr2migrate` does not encrypt the old records of a store. They stay plain
   until retention takes them.
-- The mbedTLS backend (PSA) was checked with a small program outside the
-  suite: a frame is sealed and opened with both suites, a frame moved or
-  changed does not verify, and a frame of one backend opens with the other.
-  The test suite itself ran on the OpenSSL build only. On mbedTLS a record
-  imports its key again, so it is slower than the figures above.
+- The two backends read the same stores: a store with the records of both is
+  read whole by each one, with both suites. On an SDK built with mbedTLS 4.3.0
+  alone, the tests of the encryption pass (the records, the groups, the core
+  dumps, the `e2e` columns, the keys of the agent), and the ones of the wrap
+  are skipped (§15). On mbedTLS a record imports its key again, so it is
+  slower than the figures above.
 - The ESP32 port is not touched.
 
 ## 14. Phase 2: the agent keeps the keys
@@ -1057,7 +1058,7 @@ from its file the first time a record of it is written or read.
   timeranger2: histories, queues. So `C_TREEDB` has `keys_file` and no
   groups, and `C_QIOGATE` has both.
 - The wrap needs the OpenSSL backend, 3.5 or later. With mbedTLS alone the
-  groups work and the wrap does not.
+  groups work and the wrap does not: the commands of the agent answer it.
 - The groups in memory are not dropped by themselves: `reload-keys`, or
   `tranger2_forget_group()`, drops them.
 - A utility reads the records of the groups only with `--groups-dir` (§13).

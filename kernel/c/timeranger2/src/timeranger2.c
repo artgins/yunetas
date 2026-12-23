@@ -17262,7 +17262,7 @@ PRIVATE void mark_file_unordered(
         );
         return;
     }
-    int fd = newfile(path, (int)json_integer_value(json_object_get(topic, "rpermission")), FALSE);
+    int fd = newfile(path, (int)kw_get_int(gobj, tranger, "rpermission", 0660, KW_REQUIRED), FALSE);
     if(fd < 0 && !is_regular_file(path)) {
         if(!retry) {
             gobj_log_error(gobj, 0,

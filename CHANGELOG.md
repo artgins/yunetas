@@ -219,6 +219,12 @@ Encryption at rest of the stores, in three levels: the key of the system
   1.2 µs for each file (6 ms for 5 000 keys). A store already damaged in this
   way by an earlier version is not detected. Test:
   `test_rows_without_content`.
+- **The `.unordered` marker of a file had no permissions** (mode `0000`), also
+  in 7.35.0 and before: it took them from a field that a topic does not have.
+  Only root could open it, so a backup made as `yuneta` failed on it, and the
+  sync of a store would say that its disk failed. It has the permissions of
+  the store now (`0660`). A marker made before keeps its mode: to find them,
+  `find <store> -name '*.unordered' ! -perm -400`.
 - **An append that the store refuses for want of keys leaves nothing.** The
   keys of the record are asked before its file is made. Before, the append of
   a locked group left an empty content file, and the next open listed a key
@@ -237,6 +243,10 @@ Encryption at rest of the stores, in three levels: the key of the system
   the topic. And the save of an `e2e` column with no default is taken: its
   empty `default` was read as a plain value. Test:
   `test_c_treedb_system_schema`.
+- **An agent built with mbedTLS alone says why it has no wraps of keys**:
+  *"the wrap of the keys needs OpenSSL"*, in `node-wrap-key`,
+  `export-store-key` and `import-store-key`. It said *"see the log"*. And the
+  tests skip the wrap there, they failed.
 - **Two tests.** `yuno_skeleton/templates` loads the `src/` of gobj-js with
   node, and `e2e.js` imports a package that only an `npm install` brings: the
   test gives it a double. `test_c_qiogate_send` ended in a SIGSEGV on a disk

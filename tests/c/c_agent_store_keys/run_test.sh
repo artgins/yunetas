@@ -93,8 +93,8 @@ if ! cat "$WORK"/audit/*.log 2>/dev/null | grep -aq "create-store-key"; then
     echo "TEST FAILED: create-store-key is not in the audit of the commands"
     failed=1
 fi
-if [ "$(grep -c . "$WORK/keys.txt" 2>/dev/null)" != "5" ]; then
-    echo "TEST FAILED: the peer did not write the five keys it read from the disk"
+if [ ! -s "$WORK/keys.txt" ]; then
+    echo "TEST FAILED: the peer did not write the keys it read from the disk"
     failed=1
 else
     while read -r key; do

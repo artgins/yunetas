@@ -694,6 +694,7 @@ PRIVATE int test_refused(void)
     return result;
 }
 
+#if defined(CONFIG_HAVE_OPENSSL)
 /***************************************************************************
  *  8. The wrap of a file of keys for a public key
  ***************************************************************************/
@@ -907,6 +908,7 @@ PRIVATE int test_wrap(void)
 
     return result;
 }
+#endif
 
 /***************************************************************************
  *  9. A group said, and no directory of groups
@@ -1218,7 +1220,11 @@ PRIVATE int do_test(void)
     result += test_who_says_the_group();
     result += test_group_rotation();
     result += test_refused();
+#if defined(CONFIG_HAVE_OPENSSL)
     result += test_wrap();
+#else
+    printf("8. SKIPPED: the wrap of the keys needs OpenSSL\n");
+#endif
     result += test_group_without_directory();
     result += test_way_back_with_groups();
     result += test_group_names();

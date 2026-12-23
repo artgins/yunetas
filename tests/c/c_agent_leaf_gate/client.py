@@ -191,7 +191,8 @@ async def main():
         runs(r) and r.get("result") == -1)
     #   it makes the private key of the node at its first call
     r = await ask(ws, "node-wrap-key")
-    check("deployer: node-wrap-key runs: %s" % r.get("comment"), r.get("result") == 0)
+    check("deployer: node-wrap-key runs (with no OpenSSL it says it): %s" % r.get("comment"),
+        r.get("result") == 0 or "needs OpenSSL" in (r.get("comment") or ""))
     r = await ask(ws, "list-yunos")
     check("deployer: list-yunos refused (no agent-read): %s" % r.get("comment"), refused(r))
     r = await ask(ws, "command-yuno service=__root__ command=get-global-trace")
