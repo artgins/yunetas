@@ -73,6 +73,7 @@ Every sub-directory that `tests/c/CMakeLists.txt` builds:
 | `c_qiogate_stats` | `C_QIOGATE`'s queue gauges (`msgs_in_queue`, `pending_acks`) in the stats of a `C_MQIOGATE` above it, one entry per child |
 | `c_qiogate_alert` | `C_QIOGATE`'s queue-size alert: once per step climbed, not again while the queue swings on a step, and each gate's own email limit |
 | `c_qiogate_send` | What a `C_QIOGATE` sends to its bottom side: the frame sent after the append of a message has the bytes of the frame sent again from the queue, with and without `with_metadata`. The acks reach the disk |
+| `c_qiogate_synced` | `EV_QUEUE_SYNCED` of `C_QIOGATE` and `C_MQIOGATE`: the sender of a message hears when it is in the disk |
 | `c_iogate_channel` | `C_IOGATE`: the channel it writes in a message replaces a `__temp__` that is not a dict (a list, a string, an integer: one ERROR each), and "No channel FOUND to send" (also of a send to all) and "channel NOT FOUND" of a drop said once per 1000 per gate, each in a run of its own, the end of each run said once with what was not said, `txMsgsNoChannel` (reset by `__reset__`) |
 | `c_tcp_s_stats` | The connection stats of `C_TCP_S`, with `child_tree_filter` and with the new method: `connxs` counts the connections held now and `tconnxs` those accepted since the start, as attributes and in `stats` (both read 0 up to 7.25.20) |
 | `c_udp_s_tx` | `C_UDP_S` sends every datagram of its queue, and drops one it cannot send (no peer address: an error, refused by the kernel: a warning) and goes on listening |

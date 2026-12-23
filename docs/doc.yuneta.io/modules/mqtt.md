@@ -434,6 +434,7 @@ of the gate's channel:
 | Attribute | Default | What it does in a gate |
 |---|---|---|
 | `allow_anonymous` | `false` | `true`: every CONNECT is accepted without asking `C_AUTHZ`. A username and a password, if the device sends them, are not checked. With `false` the CONNECT is authenticated against the `treedb_name` service (the broker's), which a gate does not have: every device gets CONNACK `5` / `0x87`. |
+| `ack_by_upper_level` | `false` | `true`: a QoS 1 or 2 message that the upper level takes is acknowledged when the upper level says so, and not when it returns. For a gate that must not acknowledge a message before its disk has it: see [below](#mqtt-prot2-gate-acks). A protocol with queues ignores it. |
 | `max_subscriptions_per_client` | `100` | Topic filters one connection holds. Each new filter past it gets `0x80` (MQTT 3.1.1) or `0x97` Quota exceeded (MQTT 5) in the SUBACK, and the client stays. One WARNING per connection. In a broker it is also the limit of the session (see below). |
 | `max_topic_filter_length` | `256` | A filter longer than this, in bytes, gets `0x80` or `0x8F` Topic Filter invalid in the SUBACK. One WARNING per connection. An UNSUBSCRIBE is never refused by it. |
 | `max_inflight_messages` | `20` | QoS 2 packet ids that wait for their PUBREL. One more is a protocol error of the client: it is disconnected, with a WARNING. MQTT 5 clients are told it in the CONNACK (Receive Maximum). |
@@ -477,7 +478,8 @@ its 20 filters again is granted.
 **Without queues:**
 
 - A QoS 0 or 1 PUBLISH is delivered to the upper level, and a QoS 1 one gets
-  its PUBACK.
+  its PUBACK when the upper level returns, or when it says so
+  ([`ack_by_upper_level`](#mqtt-prot2-gate-acks)).
 - A QoS 2 PUBLISH is delivered when it arrives, and only its packet id waits
   for the PUBREL (the second method of MQTT 3.1.1 4.3.3). A PUBLISH with the
   same id before the PUBREL gets PUBREC again and is not delivered again.
@@ -513,7 +515,7 @@ reads the return of the publication:
 | Event | kw | The upper level |
 |---|---|---|
 | `EV_ON_OPEN` | the client: `id`, `protocol_version`, `clean_start`, `peername`, the will (its payload as `gbuffer`) | returns `0`: CONNACK accepted, session present 0. Returns `-2`: CONNACK not authorized, and the connection closes. |
-| `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_MESSAGE` | `topic`, `qos`, `retain`, `gbuffer` (the payload, peer bytes) | takes the message. Returns `1` when it took it (MQTT 5: PUBACK Success). `0` is "no matching subscribers" (`0x10`). A negative says that it did not take it: no PUBACK or PUBREC goes out, and the connection closes ([below](#mqtt-not-taken)). |
+| `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_MESSAGE` | `topic`, `qos`, `retain`, `gbuffer` (the payload, peer bytes), and `ack_id` with [`ack_by_upper_level`](#mqtt-prot2-gate-acks) and QoS 1 or 2 | takes the message. Returns `1` when it took it (MQTT 5: PUBACK Success). `0` is "no matching subscribers" (`0x10`). A negative says that it did not take it: no PUBACK or PUBREC goes out, and the connection closes ([below](#mqtt-not-taken)). |
 | `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_SUBSCRIBE` | `subs` (`sub`, `qos`, …), `gbuffer`, `max_subscriptions_per_client` (the broker applies it to the session) | appends ONE reason code per filter of `subs` to the `gbuffer`, in order: the QoS granted, or `>= 0x80` to refuse it. The filters the protocol refused are not in `subs`, and a filter repeated in the packet is in it once. |
 | `EV_ON_IEV_MESSAGE` with `__iev_event__` `EV_MQTT_UNSUBSCRIBE` | `subs`, `gbuffer` | appends ONE reason code per filter of `subs`, in order: `0x00` Success, `0x11` No subscription existed, or `>= 0x80` to refuse it. Every distinct filter of the packet is in `subs`, once: the protocol refuses none. MQTT 3.1.1 has no codes in its UNSUBACK, but the upper level writes them all the same. |
 | `EV_ON_CLOSE` | `client_id`, `peername` | the connection ended. |
@@ -748,6 +750,91 @@ Up to 7.34.57 a negative was acknowledged as a `0`. A decoder that cut the
 connection with `EV_DROP` stopped what came later, but not the messages read
 in the same bytes: of 100 readings written in one go, 28 were acknowledged and
 lost.
+
+(mqtt-prot2-gate-acks)=
+**A gate that acknowledges what is in the disk.** The upper level returns when
+its queue has the message, and the disk has it a moment later. A power cut in
+between loses a message that the client has already deleted. With
+`ack_by_upper_level` the client gets its PUBACK or PUBREC when the upper level
+says so:
+
+```json
+{
+    "name": "input-(^^__range__^^)",
+    "gclass": "C_PROT_MQTT2",
+    "kw": {
+        "iamServer": true,
+        "allow_anonymous": true,
+        "ack_by_upper_level": true
+    }
+}
+```
+
+1. The kw of a QoS 1 or 2 message carries an `ack_id`. The gate puts it, with
+   the channel of the message, in the `ack` of what it sends to its queue
+   (see [`EV_QUEUE_SYNCED`](#c-qiogate-synced)). The answer of the queue is
+   still the one that says whether the message was taken.
+2. The queue gives the `ack` back when the message is in the disk.
+3. The gate sends `{"mqtt_ack": <ack_id>}` down the same channel, as an
+   `EV_SEND_MESSAGE`, and the client gets its PUBACK or PUBREC.
+
+```C
+/*  EV_MQTT_MESSAGE of the input side (C_IOGATE)  */
+const char *channel = kw_get_str(gobj, kw, "__temp__`channel", "", KW_REQUIRED);
+json_int_t ack_id = kw_get_int(gobj, kw, "ack_id", 0, 0);   // 0: QoS 0
+json_t *kw_send = decode_message(gobj, kw);
+if(ack_id) {
+    json_object_set_new(kw_send, "__temp__",
+        json_pack("{s:{s:s, s:I}}", "ack", "channel", channel, "ack_id", ack_id)
+    );
+}
+int ret = gobj_send_event(priv->gobj_output_side, EV_SEND_MESSAGE, kw_send, gobj);
+return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
+```
+
+```C
+/*  EV_QUEUE_SYNCED of the output side (C_QIOGATE or C_MQIOGATE)  */
+json_int_t result = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED);
+int idx; json_t *jn_ack;
+json_array_foreach(kw_get_list(gobj, kw, "acks", 0, KW_REQUIRED), idx, jn_ack) {
+    const char *name = kw_get_str(gobj, jn_ack, "channel", "", KW_REQUIRED);
+    hgobj channel = gobj_child_by_name(priv->gobj_input_side, name);
+    if(!channel || !gobj_read_bool_attr(channel, "opened")) {
+        continue;   // the client has left: it sends the message again
+    }
+    if(result < 0) {
+        gobj_send_event(priv->gobj_input_side, EV_DROP,     // the disk failed
+            json_pack("{s:{s:s}}", "__temp__", "channel", name), gobj
+        );
+    } else {
+        gobj_send_event(priv->gobj_input_side, EV_SEND_MESSAGE,
+            json_pack("{s:I, s:{s:s}}",
+                "mqtt_ack", kw_get_int(gobj, jn_ack, "ack_id", 0, KW_REQUIRED),
+                "__temp__", "channel", name
+            ),
+            gobj
+        );
+    }
+}
+```
+
+A decoder between the channel and the protocol passes both: the `ack_id` up
+and the `EV_SEND_MESSAGE` with `mqtt_ack` down.
+
+- **Acknowledge every message that you take**, also one that you throw away.
+  The acknowledgements go in the order of the messages (MQTT 3.1.1 4.6), so
+  one that waits holds the ones after it.
+- A message sent again (DUP) while the first one waits is not delivered again,
+  and it is answered once.
+- An `ack_id` of a connection that ended does nothing. The client sends the
+  message again in its next connection, so the gate can store it twice, as
+  with any QoS 1.
+- `max_inflight_messages` (20) counts the messages that wait here. An MQTT 5
+  client sends no more than that with no acknowledgement, and any client with
+  more QoS 2 messages in flight is disconnected. If one device sends many
+  messages a second, set it higher.
+
+The test `c_mqtt/gate_acks` is this gate.
 
 **The answers a peer does not read are bounded: backpressure.** Each packet
 a peer sends can queue an answer in the `C_TCP`: a PINGRESP of 2 bytes holds

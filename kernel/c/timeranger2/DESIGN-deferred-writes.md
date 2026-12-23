@@ -250,7 +250,9 @@ Two calls, `tranger2_start_sync()` and `tranger2_sync()`, and the attribute
   the moment, made again at each start.
 - A period with no write makes no system call.
 - `C_TRANGER` tells when a record is in the disk: `EV_TRANGER_SYNC` asks and
-  `EV_TRANGER_SYNCED` answers.
+  `EV_TRANGER_SYNCED` answers. `C_QIOGATE` uses it for the senders that wait
+  for the disk (`EV_QUEUE_SYNCED`), and `C_PROT_MQTT2` can hold the PUBACK of a
+  device until then (`ack_by_upper_level`).
 
 ### The order of the two files in a power cut
 

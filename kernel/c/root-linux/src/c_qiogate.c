@@ -104,6 +104,7 @@ PRIVATE BOOL queue_refuses_messages(hgobj gobj);
 PRIVATE void start_refusing_messages(hgobj gobj, const char *cause, int free_percent);
 PRIVATE json_int_t queue_alert_level(hgobj gobj);
 PRIVATE void lower_alert_level(hgobj gobj);
+PRIVATE void wait_for_the_disk(hgobj gobj, json_t *jn_ack);
 
 
 /***************************************************************************
@@ -182,6 +183,7 @@ SDATA (DTP_INTEGER,     "msgs_cached",      SDF_RD|SDF_STATS,   "0",        "Mes
 SDATA (DTP_INTEGER,     "msgs_cached_bytes",SDF_RD|SDF_STATS,   "0",        "Their size in the queue's store (a gauge, up to max_cached_bytes)"),
 SDATA (DTP_INTEGER,     "msgs_read_from_disk",SDF_RD|SDF_STATS, "0",        "Messages sent with their json read back from the queue's disk, since the yuno started: a backlog bigger than max_cached_msgs, or a send again after the bottom side closed"),
 SDATA (DTP_INTEGER,     "batch_frames",     SDF_RD|SDF_STATS,   "0",        "Frames of more than one message sent (batch_msgs > 1), since the yuno started"),
+SDATA (DTP_INTEGER,     "acks_waiting",     SDF_RD|SDF_STATS,   "0",        "Messages queued whose sender waits to hear that they are in the disk (__temp__`ack of its EV_SEND_MESSAGE, a gauge)"),
 SDATA (DTP_BOOLEAN,     "queue_ready",      SDF_RD|SDF_STATS,   0,          "The persistent queue is open. False while stopped, and when it could not be opened at the start with exitOnError 0: the gate refuses messages (dropped_msgs), says it with ONE ERROR, and tries to open it again (from 1 s up to each 60 s); the yuno goes on"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,          "more user data"),
@@ -252,6 +254,8 @@ typedef struct _PRIVATE_DATA {
     json_int_t queue_retry_ms;  // the wait of the next try to open the queue; 0: open, or no try armed
     int exitOnError;
 
+    json_t *acks_waiting;       // [{"gen", "ack"}]: messages queued whose sender waits for the disk, in order
+
     uint64_t t_refused_ack_warn;        // msectimer of the next warning of a refused ack, 0 none said yet
     json_int_t refused_acks_since_warn; // acks refused since that warning
 
@@ -308,6 +312,7 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->unsent_msgs = json_object();
     priv->batch = json_array();
+    priv->acks_waiting = json_array();
 }
 
 /***************************************************************************
@@ -351,6 +356,7 @@ PRIVATE void mt_destroy(hgobj gobj)
 
     JSON_DECREF(priv->unsent_msgs)
     JSON_DECREF(priv->batch)
+    JSON_DECREF(priv->acks_waiting)
 }
 
 /***************************************************************************
@@ -442,6 +448,9 @@ PRIVATE SData_Value_t mt_reading(hgobj gobj, const char *name)
     } else if(strcmp(name, "msgs_read_from_disk")==0) {
         v.found = 1;
         v.v.i = priv->msgs_read_from_disk;
+    } else if(strcmp(name, "acks_waiting")==0) {
+        v.found = 1;
+        v.v.i = (json_int_t)json_array_size(priv->acks_waiting);
     } else if(strcmp(name, "queue_ready")==0) {
         v.found = 1;
         v.v.b = priv->trq_msgs != NULL;
@@ -476,6 +485,7 @@ PRIVATE json_t *mt_stats(hgobj gobj, const char *stats, json_t *kw, hgobj src)
     json_object_set_new(jn_data, "msgs_cached_bytes", json_integer(priv->unsent_bytes));
     json_object_set_new(jn_data, "msgs_read_from_disk", json_integer(priv->msgs_read_from_disk));
     json_object_set_new(jn_data, "batch_frames", json_integer(priv->batch_frames));
+    json_object_set_new(jn_data, "acks_waiting", json_integer((json_int_t)json_array_size(priv->acks_waiting)));
     json_object_set_new(jn_data, "max_pending_acks", json_integer((json_int_t)priv->max_pending_acks));
     json_object_set_new(jn_data, "batch_msgs", json_integer((json_int_t)priv->batch_msgs));
 
@@ -849,6 +859,7 @@ PRIVATE int close_queue(hgobj gobj)
     priv->unsent_bytes = 0;
     json_array_clear(priv->batch);
     priv->batch_bytes = 0;
+    json_array_clear(priv->acks_waiting);   // never answered: their senders send them again
 
     /*----------------------------------*
      *      Close Timeranger queues
@@ -1173,6 +1184,26 @@ PRIVATE q_msg_t *enqueue_message(
     *jn_queued = queued;    // NULL: the send reads it from the queue
 
     return msg;
+}
+
+/***************************************************************************
+ *  The sender of the message just queued waits for the disk: `jn_ack` goes
+ *  back to it in EV_QUEUE_SYNCED when the sync asked here ends. The messages
+ *  queued while a sync is on share the next one. A sync that cannot even
+ *  start ends too, with a result of -1.
+ ***************************************************************************/
+PRIVATE void wait_for_the_disk(hgobj gobj, json_t *jn_ack)  // not owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_array_append_new(
+        priv->acks_waiting,
+        json_pack("{s:I, s:O}",
+            "gen", (json_int_t)tranger2_write_gen(),
+            "ack", jn_ack
+        )
+    );
+    gobj_send_event(priv->gobj_tranger_queues, EV_TRANGER_SYNC, json_object(), gobj);
 }
 
 /***************************************************************************
@@ -1936,8 +1967,50 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         keep_unsent_msg(gobj, msg, jn_queued);   // not sent now: its json waits for its turn
     }
 
+    json_t *jn_ack = kw_get_dict_value(gobj, kw, "__temp__`ack", 0, 0);
+    if(!json_absent(jn_ack)) {
+        wait_for_the_disk(gobj, jn_ack);
+    }
+
     JSON_DECREF(jn_queued)
     KW_DECREF(kw);
+    return 0;
+}
+
+/***************************************************************************
+ *  A sync of the store of the queue ended: the messages queued before it
+ *  are in the disk (result 0), or they may never be (-1, logged there).
+ *  Their senders hear it in one event.
+ ***************************************************************************/
+PRIVATE int ac_tranger_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t gen = kw_get_int(gobj, kw, "gen", 0, KW_REQUIRED);
+    json_int_t result = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED);
+
+    json_t *jn_acks = json_array();
+    json_t *jn_later = json_array();
+    int idx; json_t *jn_waiting;
+    json_array_foreach(priv->acks_waiting, idx, jn_waiting) {
+        if(kw_get_int(gobj, jn_waiting, "gen", 0, KW_REQUIRED) <= gen) {
+            json_array_append(jn_acks, json_object_get(jn_waiting, "ack"));
+        } else {
+            json_array_append(jn_later, jn_waiting);    // each one asked its own sync
+        }
+    }
+    JSON_DECREF(priv->acks_waiting)
+    priv->acks_waiting = jn_later;
+
+    if(json_array_size(jn_acks) > 0) {
+        gobj_publish_event(gobj, EV_QUEUE_SYNCED,
+            json_pack("{s:I, s:o}", "result", result, "acks", jn_acks)
+        );
+    } else {
+        JSON_DECREF(jn_acks)
+    }
+
+    KW_DECREF(kw)
     return 0;
 }
 
@@ -2018,6 +2091,7 @@ GOBJ_DEFINE_GCLASS(C_QIOGATE);
  *      Events
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_SEND_FROM_QUEUE);
+GOBJ_DEFINE_EVENT(EV_QUEUE_SYNCED);
 
 /***************************************************************************
  *
@@ -2046,6 +2120,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,           ac_on_close,            0},
         {EV_TIMEOUT,            ac_timeout,             0},
         {EV_SEND_FROM_QUEUE,    ac_send_from_queue,     0},
+        {EV_TRANGER_SYNCED,     ac_tranger_synced,      0},
         {EV_STOPPED,            ac_stopped,             0},
         {0,0,0}
     };
@@ -2063,6 +2138,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         // bottom input
         {EV_TIMEOUT,            0},
         {EV_SEND_FROM_QUEUE,    0},
+        {EV_TRANGER_SYNCED,     0},
+        {EV_QUEUE_SYNCED,       EVF_OUTPUT_EVENT},
         {EV_STOPPED,            0},
         {0, 0}
     };

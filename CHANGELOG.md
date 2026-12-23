@@ -173,6 +173,20 @@ Encryption at rest of the stores, in three levels: the key of the system
   ask when what the store wrote is in its disk, to answer "saved" only then.
   `EV_TRANGER_SYNCED` `{gen, result}` is published only when somebody asked.
   `tranger2_write_gen()` gives the number to compare with `gen`.
+- **A gate can acknowledge a message to its device when it is in the disk.**
+  Up to 7.35.0 the PUBACK went when the queue took the message, and a power
+  cut lost what the disk did not have yet and the device had already
+  forgotten. Nothing changes for a gate that does not ask for it:
+  - `C_QIOGATE` and `C_MQIOGATE`: a message with an `ack` (any json) in its
+    `__temp__` gets it back in the new event `EV_QUEUE_SYNCED` `{result,
+    acks}` when it is in the disk of its queue, or of all of them with
+    `broadcast`. New stat `acks_waiting`.
+  - `C_PROT_MQTT2`: the new attribute `ack_by_upper_level` (`false`). The
+    message carries an `ack_id`, and the client gets its PUBACK or PUBREC when
+    the upper level sends `{"mqtt_ack": <ack_id>}` in an `EV_SEND_MESSAGE`.
+
+  The gate that uses both, with its code, is in the page of MQTT, *A gate that
+  acknowledges what is in the disk*.
 - **`yev_create_fsync_event()`** (`yev_loop`): an `fsync()` that does not
   block the loop, of a file or a directory. `YEV_FLAG_DATASYNC` makes it an
   `fdatasync()`.
