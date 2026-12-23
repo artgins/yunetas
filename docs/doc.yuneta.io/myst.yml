@@ -262,6 +262,7 @@ project:
                 - file: api/js/helpers_data.md
             - file: api/js/builtin_gclasses.md
             - file: api/js/treedb_helpers.md
+            - file: api/js/e2e.md
         - title: JavaScript UI (gobj-ui)
           file: api/gobj-ui/gobj_ui_api.md
           children:

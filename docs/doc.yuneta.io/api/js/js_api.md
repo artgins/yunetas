@@ -46,7 +46,7 @@ Browse the JavaScript API pages in the left sidebar, in the order
 shown. They follow the same sequence as the C reference: bootstrap →
 GClass registration → GObject lifecycle → state machine → attributes →
 events → commands → hierarchy → persistence → traces → logging →
-helpers → built-in GClasses → TreeDB helpers.
+helpers → built-in GClasses → TreeDB helpers → end-to-end encrypted values.
 
 Every symbol that the package exports is in the
 [JS API index](../appendix_js_api_index.md), with its signature, its module and

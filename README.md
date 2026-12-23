@@ -25,8 +25,8 @@ It is built for [Linux](https://en.wikipedia.org/wiki/Linux), and you can deploy
 It specializes in IoT data collection from any kind of device, and in data exchange and protocol adaptation
 between systems. It gives publication/subscription and queries of messages in real time, with historical storage.
 
-A message can be encrypted or in plain text. It can be kept on disk, or it can live only in transit or in the memory
-of a service. All data is JSON.
+A message can be encrypted or in plain text, in transit and on disk. It can be kept on disk, or it can live only in
+transit or in the memory of a service. The old files on disk can be compressed. All data is JSON.
 
 There are versions in C (the reference implementation) and in JavaScript (browser/Node).
 <!-- yuneta-intro-end -->

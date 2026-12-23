@@ -1,19 +1,29 @@
 # **Changelog**
 
-## Unreleased (encryption at rest)
+## v7.36.0 (2026-12-24)
 
-Encryption at rest of the stores, in three levels: the key of the system
-(L1), the key of a group (L2) and the key of the end user (L3). It is not in
-7.35.0. The design, what each level protects and what it does not, is in
+The data of timeranger2 can be encrypted on the disk. There are three levels:
+the key of the system (L1), the key of a group (L2) and the key of the end user
+(L3). The design, what each level protects and what it does not, is in
 `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13 to §16.
+
+The old files of a topic can also be compressed. A store can be synced to its
+disk on a timer, and a queue can save the messages of a burst together.
+
+**All of it is off by default.** A yuno that sets no new attribute writes the
+same files as with 7.35.0.
 
 ### Before you use it
 
-- **An SDK of 7.35.0 or before writes plain records in an encrypted store.** It
+- **An SDK of 7.35 or before writes plain records in an encrypted store.** It
   does not know the marker nor the keys, and it says nothing. Do not go back to
   it with a yuno that has a `keys_file`. See §13, *An SDK of before the
   encryption writes plain records*.
+- **An SDK of 7.35 or before does not read a compressed file.** Update every
+  reader of the store before you set `compress_after_days`.
 - **Copy the files of keys.** A lost key is lost data.
+- **On a node that builds from source, build the external libraries first**: run
+  `./extrae.sh && ./configure-libs.sh` in `kernel/c/linux-ext-libs`. zstd is new.
 
 ### Added
 
@@ -327,6 +337,38 @@ Encryption at rest of the stores, in three levels: the key of the system
   with less than 10 % free, where the queue refuses the messages: now it fails
   and says it.
 
+### Packages, SPAs and gobj-ui
+
+- **gobj-js 7.36.0 and gobj-ui 7.36.0.** gobj-js has `e2e.js`, the values that
+  only their end user reads. The schema editor of gobj-ui knows the column flag
+  `e2e`. The detail is in the CHANGELOG of each one.
+- **The group `yuneta` writes in a SPA that `upload-gui` publishes.** Its
+  directories get the mode `2775` and its files `664`, as the rest of
+  `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
+  `yuneta` wrote there. A SPA published before gets the new modes when
+  you publish it again. Test: `test_c_agent_certs_and_guis`.
+- **`agent22` lists the newest package first also when two are of the same
+  second.** `list-stored-packages` and `list-built-packages` compared the
+  seconds of the files. So two packages of one second came in the order of the
+  directory. Now they compare the nanoseconds. The fields of the answer are the
+  same. Test: `test_c_agent22_stored_packages`, which failed on a riscv64
+  board.
+- **The packages for development include `python3-websockets`.** Six tests of
+  the agent use it, and `yunetas test` skips them on a machine without it. It
+  is now in `install-dependencies.sh`, in `install-yuneta-dev-deps.sh` of the
+  `.deb` and of the `.rpm`, and in the lists of the installation page. A node
+  that only runs yunos does not need it. On a machine that builds from source,
+  install it one time: `sudo apt install python3-websockets`, or
+  `sudo dnf install python3-websockets`.
+- **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
+  new functions are the help of a view (`yui_help_spec()`), a window of a view
+  (`yui_window_open()`), a table of a view (`yui_table_create()`) and the
+  checks of a page in a real browser (`src/yui_page_checks.js`). The build of
+  an app can now fail on the `title` of a `C_YUI_WINDOW`, because
+  `validate-locales` reads it as an i18n key. For a title that is data, use
+  `title_prefix`. gui_agent 1.8.7, gui_treedb 1.6.3 and the project template
+  take gobj-ui 7.35.5. The detail is in the CHANGELOG of gobj-ui.
+
 ### Performance
 
 - **What encryption at rest costs.** A store with no keys costs the same as
@@ -360,35 +402,6 @@ Encryption at rest of the stores, in three levels: the key of the system
   the two versions aligned in the same way, the new one is 1.5 % faster. The
   reads are between -1.7 % and +1.1 %. The new phase `compress` of
   `perf_timeranger2` measures a store that uses it.
-
-## v7.35.1 (unreleased)
-
-- **The group `yuneta` writes in a SPA that `upload-gui` publishes.** Its
-  directories get the mode `2775` and its files `664`, as the rest of
-  `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
-  `yuneta` wrote there. A SPA published before gets the new modes when
-  you publish it again. Test: `test_c_agent_certs_and_guis`.
-- **`agent22` lists the newest package first also when two are of the same
-  second.** `list-stored-packages` and `list-built-packages` compared the
-  seconds of the files. So two packages of one second came in the order of the
-  directory. Now they compare the nanoseconds. The fields of the answer are the
-  same. Test: `test_c_agent22_stored_packages`, which failed on a riscv64
-  board.
-- **The packages for development include `python3-websockets`.** Six tests of
-  the agent use it, and `yunetas test` skips them on a machine without it. It
-  is now in `install-dependencies.sh`, in `install-yuneta-dev-deps.sh` of the
-  `.deb` and of the `.rpm`, and in the lists of the installation page. A node
-  that only runs yunos does not need it. On a machine that builds from source,
-  install it one time: `sudo apt install python3-websockets`, or
-  `sudo dnf install python3-websockets`.
-- **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
-  new functions are the help of a view (`yui_help_spec()`), a window of a view
-  (`yui_window_open()`), a table of a view (`yui_table_create()`) and the
-  checks of a page in a real browser (`src/yui_page_checks.js`). The build of
-  an app can now fail on the `title` of a `C_YUI_WINDOW`, because
-  `validate-locales` reads it as an i18n key. For a title that is data, use
-  `title_prefix`. gui_agent 1.8.7, gui_treedb 1.6.3 and the project template
-  take gobj-ui 7.35.5. The detail is in the CHANGELOG of gobj-ui.
 
 ## v7.35.0 (2026-12-23)
 
