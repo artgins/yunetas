@@ -521,27 +521,32 @@ so is a file with a version written twice:
 - **The check of a whole content** (the torn tail of a md2 file) verifies the
   tag of the frame. Without the key it cannot tell, so the md2 file is not
   cut and is flagged: open the store with its keys to repair it.
-- **The data key of a file is kept with its cipher context** in a cache, so
-  a record sets only its nonce. The cache has one cell for each file in use,
+- **The data key of a file is kept** in a cache, so a record does not derive
+  it. The cache has one cell for each file in use,
   in sets of 4. It starts with one set and doubles as the files in use ask
   for, up to 32 768 cells. In a full set the cell used the longest ago gives
-  its place. A file that is not in the cache costs a derivation and a key
-  schedule, some microseconds. The first cache had 64 cells and one cell for
+  its place. A file that is not in the cache costs a derivation, about a
+  microsecond. The first cache had 64 cells and one cell for
   each hash: a store that wrote to more than some tens of keys in turn made
   its cipher again at almost every record (see *Cost, measured*). The nonces
   come from a pool of random bytes, 128 at a time.
+- **The process has one cipher context for each suite and direction**, and a
+  record sets its key and its nonce in it. Up to that change each cell of the
+  cache had two contexts of its own, with the key already set. They held a
+  copy of each data key in the heap, where a core dump finds it (§14, *The
+  core dumps*).
 - **A cell does not outlive its file by long.** A cell holds a data key and
-  two cipher contexts, about 1.4 KB, and the file of yesterday is not
+  the names of its file, about 200 bytes, and the file of yesterday is not
   written again. A cell that was not used in a whole minute is released the
   next time a file is not in the cache (the clock is read only then). A cell
   that was not used in the last `4 * cells + 32` uses of the keyring gives
   its place before the cache grows: this measure works when the clock does
   not move, as in a load of many days in a second. Measured, one key that
-  writes a new file each day, 400 days: without the two measures its
-  keyring held 579 KB at the end; with them, 2.4 KB (24 records a day or
-  more). A load of 400 days in one second with 2 records a day still holds
-  the 579 KB until a minute passes: neither measure tells it from 400 files
-  written in turn.
+  writes a new file each day, 400 days, when a cell still had its two
+  contexts (1.4 KB): without the two measures its keyring held 579 KB at the
+  end; with them, 2.4 KB (24 records a day or more). A load of 400 days in one
+  second with 2 records a day keeps its 400 cells until a minute passes:
+  neither measure tells it from 400 files written in turn.
 - **Only a binary that gives keys to a store links the TLS libraries**
   (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}`). `timeranger2.c` reaches the cipher
   through a table of functions that `tranger2_set_keys()` hands to it, so it
@@ -735,6 +740,60 @@ their version, which stays in the file.
   of a store that never had its groups stay refused: they would be written
   with the key of the store. A store that had them keeps them.
 
+### The core dumps
+
+A yuno that crashes leaves a copy of its memory in `/var/crash`, and that file
+is often taken to another machine to look at the crash. A key in it would open
+the store. So **a core dump carries no key**: not the keys of the stores or of
+the groups, not the data keys of the files, not the text of a file of keys.
+
+| Where a key was | What is done |
+|---|---|
+| The keys of a keyring, and the data keys of its files | They live in pages of their own that the kernel does not dump (`madvise(MADV_DONTDUMP)`). See `tr2_secret.c` |
+| The cipher contexts of OpenSSL, in the heap | One for each suite and direction in the process. A record sets its key in the context and takes it away when it is done |
+| The text of a file of keys, while it is read | It is read into those pages, and not with `fopen()`, which frees its buffer with the text in it |
+| The buffers of jansson, when the text is parsed or written | Zeroed before they are freed, and the stack that jansson used too |
+
+This is what you can check in a dump of your own. The program looks for the
+key of a store in it, as the store holds it:
+
+```bash
+python3 - /var/crash/core.myapp /yuneta/agent/keys/mydb.keys <<'EOF'
+import hashlib, hmac, json, sys
+core = open(sys.argv[1], 'rb').read()
+for version, text in json.load(open(sys.argv[2]))['keys'].items():
+    raw = bytes.fromhex(text)
+    held = hmac.new(bytes(32), raw, hashlib.sha256).digest()
+    print(version, 'found' if raw in core or held in core or text.encode() in core else 'not found')
+EOF
+# -> 1 not found
+#    2 not found
+```
+
+What a core dump still has:
+
+- **The records that the yuno had in memory**, in clear: the nodes of a
+  treedb, the messages in hand. It is the memory of a process that works with
+  them. Treat a core dump of an encrypted store as the data of that store.
+- What is not of the stores: the private key of a certificate, a password of
+  a configuration, a token. That is as it was.
+- The half of X25519 of the private key of a node, in the process that made
+  it with `node-wrap-key` and until its block is used again. OpenSSL (3.6.5)
+  frees it with no wipe. The half of ML-KEM is cleared, and a wrap does not
+  open without the two.
+
+A key is taken out of the pages of the process when it is released, and the
+pages are not locked in memory: a machine with swap can write them to its swap
+device. A machine that keeps encrypted stores needs an encrypted swap, or
+none.
+
+The cost is about 0.15 microseconds for each record that is written or read:
+an append of an encrypted record went from 2.47 to 2.64, and its load from
+1.77 to 1.94 (the median of six runs, old and new in turns, on a noisy virtual
+machine). In exchange a group in use takes less memory (§15). The test
+is `test_cipher_core_dump`: it reads its own memory as the kernel does to
+write a core, and looks for the keys in it.
+
 ### What it does not do
 
 - The agent does not send `reload-keys` to the yunos: the operator does, in
@@ -847,7 +906,7 @@ What a group gives:
   | A backup of the node or of `/yuneta/agent` that has the file | when that backup expires |
   | Another node that got the keys (`export-store-key`) | `delete-store-key` there too, and `reload-keys` |
   | A yuno that has the keys in memory | `reload-keys`, or a restart |
-  | The core dump of a yuno (`/var/crash`) | §14, *The core dumps* |
+  | The swap device of a node | An encrypted swap, or none (§14, *The core dumps*) |
 
   Nobody can prove that a copy does not exist. So an application that promises
   the erase of a user (a right to be forgotten) must keep a list of the places
@@ -965,9 +1024,10 @@ the recipient are authenticated with the keys. A wrap made before this
 | The load of a record | 1.43 µs | 1.80 µs | 1.87 µs |
 | On disk, per record | | 31 bytes more | 39 bytes more |
 
-A group in use holds its keyring in memory, about 2.4 KB (measured: 1 000
-groups of one key each, the heap of the process with them and without them).
-A topic with `"{key}"` and 10 000 keys in use holds 24 MB. Most of it is the
+A group in use holds its keyring in memory, about 2.3 KB (measured: 1 000
+groups of one key each, just written, the heap of the process with them and
+without them; it was 3.8 KB when each data key had its cipher contexts).
+A topic with `"{key}"` and 10 000 keys in use holds 23 MB. Most of it is the
 pool of nonces of the keyring, 1.5 KB. The first cache of the data keys had
 64 cells in each keyring, and a group then held about 7 KB. A group is read
 from its file the first time a record of it is written or read.

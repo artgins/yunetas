@@ -108,6 +108,7 @@ set(SRCS
     test_cipher_records
     test_sync
     test_cipher_groups
+    test_cipher_core_dump
 )
 
 ##############################################

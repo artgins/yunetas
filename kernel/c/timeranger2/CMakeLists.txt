@@ -42,6 +42,8 @@ set (SRCS
     src/timeranger2.c
     src/tr2_cipher.c
     src/tr2_cipher.h
+    src/tr2_secret.c
+    src/tr2_secret.h
     src/tr_msg.c
     src/tr_msg2db.c
     src/tr_queue.c

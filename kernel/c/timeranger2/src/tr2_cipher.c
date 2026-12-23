@@ -52,6 +52,7 @@
 
 #include "timeranger2.h"
 #include "tr2_cipher.h"
+#include "tr2_secret.h"
 
 /***************************************************************
  *              Constants
@@ -85,8 +86,8 @@
  *  open at once.
  *
  *  A file that is not written any more (the one of yesterday) must not
- *  hold its cell for ever: a cell holds a data key and two cipher
- *  contexts, about 1.4 KB. A cell is STALE, by either of two measures:
+ *  hold its cell for ever: a cell holds a data key and the names of its
+ *  file, about 200 bytes. A cell is STALE, by either of two measures:
  *      - by time: it was not used in a whole period of DEK_STALE_MS. The
  *        clock is read only when a file is not in the cache; a period
  *        that ended releases every cell that was not used in the period
@@ -102,6 +103,7 @@
 #define DEK_STALE_MS        60000
 #define DEK_STALE_USES(n)   (4*(uint64_t)(n) + 32)
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
+#define KEYS_FILE_MAX       (8*1024*1024)   // 65535 keys fit
 #define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
 #define AAD_PLACE_SIZE      24      // offset, __t__ and __tm__, 8 bytes each
 #define AAD_MAX             (INFO_MAX + AAD_PLACE_SIZE + TR2_FRAME_GROUP_HEADER_SIZE)
@@ -111,7 +113,7 @@
  ***************************************************************/
 typedef struct {
     uint16_t version;
-    uint8_t prk[32];        // HKDF-Extract of the store key: the key itself is not kept
+    uint8_t *prk;           // tr2_secret_new(). HKDF-Extract of the store key: the key itself is not kept
 } store_key_t;
 
 typedef struct {
@@ -120,17 +122,7 @@ typedef struct {
     uint16_t version;
     size_t info_len;
     uint8_t *info;          // gbmem
-    uint8_t dek[32];
-#if defined(CONFIG_HAVE_OPENSSL)
-    /*
-     *  The cipher with the data key already set, one for each direction
-     *  and made at its first use: a record then sets only its nonce
-     */
-    EVP_CIPHER_CTX *seal_ctx;
-    int seal_suite;
-    EVP_CIPHER_CTX *open_ctx;
-    int open_suite;
-#endif
+    uint8_t *dek;           // tr2_secret_new()
 } dek_cell_t;
 
 struct tr2_keyring_s {
@@ -149,11 +141,26 @@ struct tr2_keyring_s {
     uint64_t period_end;    // msectimer
     uint8_t nonce_pool[NONCE_POOL_SIZE];
     size_t nonce_pool_left;
-#if defined(CONFIG_HAVE_OPENSSL)
-    EVP_CIPHER *aes;
-    EVP_CIPHER *chacha;
-#endif
 };
+
+#if defined(CONFIG_HAVE_OPENSSL)
+/*
+ *  The ciphers, for all the keyrings of the process: a context for each
+ *  suite and direction. OpenSSL allocates a context in the heap and expands
+ *  the key in it, so the heap would hold a copy of each data key that a
+ *  context of its own had, and a core dump gets the heap. A record sets the
+ *  key in the context of its suite, and takes it away when it is done:
+ *  about 0.15 microseconds more than a context that keeps its key.
+ */
+#define N_SUITES    2
+#define SUITE_INDEX(suite) (((suite) == TR2_SUITE_CHACHA20_POLY1305)? 1: 0)
+typedef struct {
+    int n_keyrings;         // with none, all this is released
+    EVP_CIPHER *cipher[N_SUITES];
+    EVP_CIPHER_CTX *seal[N_SUITES];
+    EVP_CIPHER_CTX *open[N_SUITES];
+} engine_t;
+#endif
 
 /***************************************************************
  *              Prototypes
@@ -250,7 +257,6 @@ PRIVATE int fingerprint(
     char bf[FINGERPRINT_TEXT_SIZE]
 );
 PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FINGERPRINT_TEXT_SIZE]);
-PRIVATE void wipe(void *p, size_t len);
 PRIVATE int hmac_sha256(
     hgobj gobj,
     const uint8_t *key,
@@ -269,6 +275,8 @@ PRIVATE size_t build_info(
     const char *file_id
 );
 PRIVATE size_t build_place(uint8_t *place, uint64_t offset, uint64_t t, uint64_t tm);
+PRIVATE int open_engine(hgobj gobj);
+PRIVATE void close_engine(void);
 PRIVATE void release_dek_cell(dek_cell_t *cell);
 PRIVATE void release_stale_dek_cells(tr2_keyring_t *keyring);
 PRIVATE int grow_dek_cache(tr2_keyring_t *keyring);
@@ -281,7 +289,6 @@ PRIVATE dek_cell_t *get_dek(
 );
 PRIVATE int aead_seal(
     hgobj gobj,
-    tr2_keyring_t *keyring,
     int suite,
     dek_cell_t *cell,
     const uint8_t *nonce,
@@ -293,7 +300,6 @@ PRIVATE int aead_seal(
 );
 PRIVATE int aead_open(
     hgobj gobj,
-    tr2_keyring_t *keyring,
     int suite,
     dek_cell_t *cell,
     const uint8_t *nonce,
@@ -310,6 +316,11 @@ PRIVATE int aead_open(
 /***************************************************************
  *              Data
  ***************************************************************/
+#if defined(CONFIG_HAVE_OPENSSL)
+PRIVATE engine_t engine = {0};
+PRIVATE const uint8_t no_key[TR2_SECRET_SIZE] = {0};    // takes the key of a record out of a context
+#endif
+
 PRIVATE const tr2_cipher_ops_t cipher_ops = {
     .destroy = tr2_keyring_destroy,
     .current = tr2_keyring_current,
@@ -439,7 +450,7 @@ PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize)
         bf[2*i + 1] = digits[raw[i] & 0x0F];
     }
     bf[2*TR2_STORE_KEY_SIZE] = 0;
-    wipe(raw, sizeof(raw));
+    tr2_wipe(raw, sizeof(raw));
     return 0;
 }
 
@@ -450,7 +461,8 @@ PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize)
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
 {
     struct stat st;
-    if(empty_string(path) || stat(path, &st) < 0) {
+    int fd = empty_string(path)? -1: open(path, O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+    if(fd < 0 || fstat(fd, &st) < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
@@ -460,6 +472,9 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
             "serrno",       "%s", strerror(errno),
             NULL
         );
+        if(fd >= 0) {
+            close(fd);
+        }
         return NULL;
     }
     if(!S_ISREG(st.st_mode) || (st.st_mode & 077)) {
@@ -473,6 +488,39 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
             "mode",         "%s", mode_text,
             NULL
         );
+        close(fd);
+        return NULL;
+    }
+
+    /*
+     *  Read with no stdio: a FILE frees its buffer with the keys in it
+     */
+    size_t size = (size_t)st.st_size + 1;   // with room to see a file that grew
+    size_t len = 0;
+    char *text = (st.st_size <= KEYS_FILE_MAX)? tr2_secret_text_new(gobj, size): NULL;
+    if(!text && st.st_size <= KEYS_FILE_MAX) {
+        close(fd);
+        return NULL;    // Error already logged
+    }
+    ssize_t n = -1;
+    while(text && (n = read(fd, text + len, size - len)) > 0) {
+        len += (size_t)n;
+        if(len == size) {
+            n = -1;
+            break;
+        }
+    }
+    close(fd);
+    if(n < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the whole file of keys of the store: too large, it changed while it was read, or read() FAILED",
+            "path",         "%s", path,
+            "size",         "%ld", (long)st.st_size,
+            NULL
+        );
+        tr2_secret_text_free(text, size);
         return NULL;
     }
 
@@ -481,7 +529,8 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
      *  and say nothing, and two keys of one version are two keys too many
      */
     json_error_t error = {0};
-    json_t *jn_keys = json_load_file(path, JSON_REJECT_DUPLICATES, &error);
+    json_t *jn_keys = tr2_secret_json_loadb(text, len, JSON_REJECT_DUPLICATES, &error);
+    tr2_secret_text_free(text, size);
     if(!json_is_object(jn_keys)) {
         /*
          *  The text of the parse error is not logged: it can quote a key
@@ -524,7 +573,7 @@ PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL n
         return -1;
     }
 
-    char *text = json_dumps(jn_keys, JSON_INDENT(4));
+    char *text = tr2_secret_json_dumps(jn_keys, JSON_INDENT(4));
     if(!text) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -565,7 +614,7 @@ PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL n
             }
         }
     }
-    wipe(text, text_len);
+    tr2_wipe(text, text_len);
     gbmem_free(text);
 
     if(failed) {
@@ -756,7 +805,7 @@ PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path)
     char version[16];
     snprintf(version, sizeof(version), "%d", last + 1);
     json_t *jn_keys = json_pack("{s:i, s:{s:s}}", "current", last + 1, "keys", version, hex);
-    wipe(hex, sizeof(hex));
+    tr2_wipe(hex, sizeof(hex));
 
     json_t *jn_info = NULL;
     if(jn_keys && save_keys_file(gobj, path, jn_keys, TRUE) == 0) {
@@ -814,7 +863,7 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
         snprintf(name, sizeof(name), "%d", highest + 1);
         json_object_set_new(json_object_get(jn_keys, "keys"), name, json_string(hex));
         json_object_set_new(jn_keys, "current", json_integer(highest + 1));
-        wipe(hex, sizeof(hex));
+        tr2_wipe(hex, sizeof(hex));
         if(save_keys_file(gobj, path, jn_keys, FALSE) == 0) {
             jn_info = keys_file_summary(gobj, jn_keys);
         }   // else Error already logged
@@ -952,10 +1001,10 @@ PRIVATE int wrap_key_of_secret(hgobj gobj, const uint8_t *secret, size_t secret_
     uint8_t prk[32];
     if(hmac_sha256(gobj, zero_salt, sizeof(zero_salt), secret, secret_len, prk) < 0 ||
             hmac_sha256(gobj, prk, sizeof(prk), info, sizeof(info) - 1, key) < 0) {
-        wipe(prk, sizeof(prk));
+        tr2_wipe(prk, sizeof(prk));
         return -1;  // Error already logged
     }
-    wipe(prk, sizeof(prk));
+    tr2_wipe(prk, sizeof(prk));
     return 0;
 }
 
@@ -1016,7 +1065,7 @@ PRIVATE EVP_PKEY *wrap_pkey_of_json(
     if(pkey) {
         memcpy(pub_out, pub, TR2_WRAP_PUBLIC_SIZE);
     }
-    wipe(priv, sizeof(priv));
+    tr2_wipe(priv, sizeof(priv));
     return pkey;
 }
 #endif /* CONFIG_HAVE_OPENSSL */
@@ -1067,7 +1116,7 @@ PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path
             }
         }   // else Error already logged
         if(priv_text) {
-            wipe(priv_text, strlen(priv_text));
+            tr2_wipe(priv_text, strlen(priv_text));
         }
         GBMEM_FREE(pub_text)
         GBMEM_FREE(priv_text)
@@ -1075,7 +1124,7 @@ PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path
     if(pkey) {
         EVP_PKEY_free(pkey);
     }
-    wipe(priv, sizeof(priv));
+    tr2_wipe(priv, sizeof(priv));
     return jn_public;
 #else
     gobj_log_error(gobj, 0,
@@ -1153,7 +1202,7 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
     snprintf(keys_fp, sizeof(keys_fp), "%s",
         json_string_value(json_object_get(jn_summary, "fingerprint")));
     JSON_DECREF(jn_summary)
-    char *plain = json_dumps(jn_keys, JSON_COMPACT);
+    char *plain = tr2_secret_json_dumps(jn_keys, JSON_COMPACT);
     wipe_json_keys(jn_keys);
     JSON_DECREF(jn_keys)
 
@@ -1180,7 +1229,7 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
     }
     if(!good) {
         if(plain) {
-            wipe(plain, strlen(plain));
+            tr2_wipe(plain, strlen(plain));
             gbmem_free(plain);
         }
         if(pkey) {
@@ -1249,10 +1298,10 @@ PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t
         GBMEM_FREE(data_text)
     }
 
-    wipe(plain, plain_len);
+    tr2_wipe(plain, plain_len);
     gbmem_free(plain);
-    wipe(secret, sizeof(secret));
-    wipe(key, sizeof(key));
+    tr2_wipe(secret, sizeof(secret));
+    tr2_wipe(key, sizeof(key));
     GBMEM_FREE(data)
     if(ctx) {
         EVP_PKEY_CTX_free(ctx);
@@ -1383,7 +1432,7 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         );
     } else {
         plain[plain_len] = 0;
-        json_t *jn_keys = json_loadb(plain, plain_len, JSON_REJECT_DUPLICATES, NULL);
+        json_t *jn_keys = tr2_secret_json_loadb(plain, plain_len, JSON_REJECT_DUPLICATES, NULL);
         json_t *jn_summary = jn_keys? keys_file_summary(gobj, jn_keys): NULL;
         const char *said_fp = json_string_value(json_object_get(jn_wrapped, "keys_fingerprint"));
         const char *keys_fp = json_string_value(json_object_get(jn_summary, "fingerprint"));
@@ -1415,11 +1464,11 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
     }
 
     if(plain) {
-        wipe(plain, plain_len);
+        tr2_wipe(plain, plain_len);
         gbmem_free(plain);
     }
-    wipe(secret, sizeof(secret));
-    wipe(key, sizeof(key));
+    tr2_wipe(secret, sizeof(secret));
+    tr2_wipe(key, sizeof(key));
     GBMEM_FREE(data)
     if(ctx) {
         EVP_PKEY_CTX_free(ctx);
@@ -1499,8 +1548,12 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
     }
 #endif
 
+    if(open_engine(gobj) < 0) {
+        return NULL;    // Error already logged
+    }
     tr2_keyring_t *keyring = gbmem_malloc(sizeof(tr2_keyring_t));
     if(!keyring) {
+        close_engine();
         return NULL;    // Error already logged
     }
     memset(keyring, 0, sizeof(tr2_keyring_t));
@@ -1577,20 +1630,22 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
                 "version",      "%s", name,
                 NULL
             );
-            wipe(raw, sizeof(raw));
+            tr2_wipe(raw, sizeof(raw));
             tr2_keyring_destroy(keyring);
             return NULL;
         }
 
         store_key_t *store_key = &keyring->keys[keyring->n_keys];
         store_key->version = (uint16_t)version;
-        int ret = hmac_sha256(gobj, zero_salt, sizeof(zero_salt), raw, sizeof(raw), store_key->prk);
-        wipe(raw, sizeof(raw));
+        store_key->prk = tr2_secret_new(gobj);
+        keyring->n_keys++;
+        int ret = store_key->prk?
+            hmac_sha256(gobj, zero_salt, sizeof(zero_salt), raw, sizeof(raw), store_key->prk): -1;
+        tr2_wipe(raw, sizeof(raw));
         if(ret < 0) {
             tr2_keyring_destroy(keyring);
             return NULL;    // Error already logged
         }
-        keyring->n_keys++;
         if(version > highest) {
             highest = (int)version;
         }
@@ -1613,21 +1668,6 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
         keyring->current = highest;
     }
 
-#if defined(CONFIG_HAVE_OPENSSL)
-    keyring->aes = EVP_CIPHER_fetch(NULL, "AES-256-GCM", NULL);
-    keyring->chacha = EVP_CIPHER_fetch(NULL, "ChaCha20-Poly1305", NULL);
-    if(!keyring->aes || !keyring->chacha) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_INTERNAL,
-            "msg",          "%s", "OpenSSL gives no AES-256-GCM or no ChaCha20-Poly1305",
-            NULL
-        );
-        tr2_keyring_destroy(keyring);
-        return NULL;
-    }
-#endif
-
     return keyring;
 #endif
 }
@@ -1646,20 +1686,15 @@ PRIVATE void tr2_keyring_destroy(tr2_keyring_t *keyring)
         }
         gbmem_free(keyring->cache);
     }
-#if defined(CONFIG_HAVE_OPENSSL)
-    if(keyring->aes) {
-        EVP_CIPHER_free(keyring->aes);
-    }
-    if(keyring->chacha) {
-        EVP_CIPHER_free(keyring->chacha);
-    }
-#endif
     if(keyring->keys) {
-        wipe(keyring->keys, sizeof(store_key_t) * keyring->n_keys);
+        for(int i = 0; i < keyring->n_keys; i++) {
+            tr2_secret_free(keyring->keys[i].prk);
+        }
         gbmem_free(keyring->keys);
     }
-    wipe(keyring, sizeof(tr2_keyring_t));
+    tr2_wipe(keyring, sizeof(tr2_keyring_t));
     gbmem_free(keyring);
+    close_engine();
 }
 
 /***************************************************************************
@@ -1758,7 +1793,6 @@ PRIVATE int tr2_cipher_seal(
 
     int ret = aead_seal(
         gobj,
-        keyring,
         keyring->suite,
         cell,
         nonce,
@@ -1825,7 +1859,6 @@ PRIVATE int tr2_cipher_open(
 
     int ret = aead_open(
         gobj,
-        keyring,
         frame[1],
         cell,
         frame + header_size - NONCE_SIZE,
@@ -1836,7 +1869,7 @@ PRIVATE int tr2_cipher_open(
         plain? (uint8_t *)plain: scratch
     );
     if(scratch) {
-        wipe(scratch, plain_len);
+        tr2_wipe(scratch, plain_len);
         gbmem_free(scratch);
     }
     if(ret < 0) {
@@ -1977,28 +2010,16 @@ PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FING
             uint8_t *p = data + item*i;
             p[0] = (uint8_t)(sorted[i]->version >> 8);
             p[1] = (uint8_t)(sorted[i]->version & 0xFF);
-            ret = hmac_sha256(gobj, sorted[i]->prk, sizeof(sorted[i]->prk), label, sizeof(label) - 1, p + 2);
+            ret = hmac_sha256(gobj, sorted[i]->prk, TR2_SECRET_SIZE, label, sizeof(label) - 1, p + 2);
         }
         if(ret == 0) {
             ret = fingerprint(gobj, KEYS_LABEL, data, item * keyring->n_keys, bf);
         }   // else Error already logged
-        wipe(data, item * keyring->n_keys);
+        tr2_wipe(data, item * keyring->n_keys);
     }   // else Error already logged
     GBMEM_FREE(sorted)
     GBMEM_FREE(data)
     return ret;
-}
-
-/***************************************************************************
- *  Zero memory that held a key (a plain memset before a free can be
- *  removed by the compiler)
- ***************************************************************************/
-PRIVATE void wipe(void *p, size_t len)
-{
-    volatile uint8_t *v = (volatile uint8_t *)p;
-    while(len--) {
-        *v++ = 0;
-    }
 }
 
 /***************************************************************************
@@ -2159,23 +2180,71 @@ PRIVATE size_t build_place(uint8_t *place, uint64_t offset, uint64_t t, uint64_t
 }
 
 /***************************************************************************
- *  Empty a cell of the cache: its cipher contexts, its info and its data
- *  key
+ *  A keyring more, and the ciphers with the first one. Return 0, or -1
+ *  (logged) with nothing opened
+ ***************************************************************************/
+PRIVATE int open_engine(hgobj gobj)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    engine.n_keyrings++;
+    if(engine.n_keyrings > 1) {
+        return 0;
+    }
+    BOOL good = TRUE;
+    engine.cipher[0] = EVP_CIPHER_fetch(NULL, "AES-256-GCM", NULL);
+    engine.cipher[1] = EVP_CIPHER_fetch(NULL, "ChaCha20-Poly1305", NULL);
+    for(int i = 0; i < N_SUITES; i++) {
+        engine.seal[i] = EVP_CIPHER_CTX_new();
+        engine.open[i] = EVP_CIPHER_CTX_new();
+        if(!engine.cipher[i] || !engine.seal[i] || !engine.open[i] ||
+                EVP_EncryptInit_ex(engine.seal[i], engine.cipher[i], NULL, NULL, NULL) != 1 ||
+                EVP_DecryptInit_ex(engine.open[i], engine.cipher[i], NULL, NULL, NULL) != 1) {
+            good = FALSE;
+        }
+    }
+    if(!good) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "OpenSSL gives no AES-256-GCM or no ChaCha20-Poly1305",
+            NULL
+        );
+        close_engine();
+        return -1;
+    }
+#endif
+    return 0;
+}
+
+/***************************************************************************
+ *  A keyring less, and the ciphers released with the last one
+ ***************************************************************************/
+PRIVATE void close_engine(void)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    engine.n_keyrings--;
+    if(engine.n_keyrings > 0) {
+        return;
+    }
+    for(int i = 0; i < N_SUITES; i++) {
+        EVP_CIPHER_CTX_free(engine.seal[i]);    // NULL is accepted
+        EVP_CIPHER_CTX_free(engine.open[i]);
+        EVP_CIPHER_free(engine.cipher[i]);
+    }
+    memset(&engine, 0, sizeof(engine));
+#endif
+}
+
+/***************************************************************************
+ *  Empty a cell of the cache: its info and its data key
  ***************************************************************************/
 PRIVATE void release_dek_cell(dek_cell_t *cell)
 {
-#if defined(CONFIG_HAVE_OPENSSL)
-    if(cell->seal_ctx) {
-        EVP_CIPHER_CTX_free(cell->seal_ctx);
-    }
-    if(cell->open_ctx) {
-        EVP_CIPHER_CTX_free(cell->open_ctx);
-    }
-#endif
     if(cell->info) {
         gbmem_free(cell->info);
     }
-    wipe(cell, sizeof(dek_cell_t));
+    tr2_secret_free(cell->dek);
+    memset(cell, 0, sizeof(dek_cell_t));
 }
 
 /***************************************************************************
@@ -2233,7 +2302,6 @@ PRIVATE int grow_dek_cache(tr2_keyring_t *keyring)
             }
         }
     }
-    wipe(keyring->cache, sizeof(dek_cell_t) * old_cells);
     gbmem_free(keyring->cache);
     keyring->cache = cache;
     keyring->n_sets = n_sets;
@@ -2242,13 +2310,13 @@ PRIVATE int grow_dek_cache(tr2_keyring_t *keyring)
 
 /***************************************************************************
  *  The data key of a file: HKDF-Expand of the store key with the info of
- *  the file, kept in a cache with its cipher contexts (a record then sets
- *  only its nonce). A file that is not there takes a free cell of its set.
+ *  the file, kept in a cache. A file that is not there takes a free cell of
+ *  its set.
  *  With none, the cell of the set that was used the longest ago gives its
  *  place when it is stale (see DEK_STALE_MS). Else the cache grows when a
  *  quarter of its cells are in use: the files in use are many. Else, and
  *  at its largest size, that oldest cell gives its place all the same: a
- *  miss costs a derivation and a key schedule, some microseconds.
+ *  miss costs a derivation, about a microsecond.
  *  Return NULL when the library fails (logged).
  ***************************************************************************/
 PRIVATE dek_cell_t *get_dek(
@@ -2317,16 +2385,20 @@ PRIVATE dek_cell_t *get_dek(
     expand[info_len] = 1;
 
     uint8_t *cell_info = gbmem_malloc(info_len);
-    if(!cell_info) {
+    uint8_t *dek = tr2_secret_new(gobj);
+    if(!cell_info || !dek) {
+        GBMEM_FREE(cell_info)
+        tr2_secret_free(dek);
         return NULL;    // Error already logged
     }
-    if(hmac_sha256(gobj, store_key->prk, sizeof(store_key->prk), expand, info_len + 1, cell->dek) < 0) {
-        wipe(cell->dek, sizeof(cell->dek));
+    if(hmac_sha256(gobj, store_key->prk, TR2_SECRET_SIZE, expand, info_len + 1, dek) < 0) {
         gbmem_free(cell_info);
+        tr2_secret_free(dek);
         return NULL;    // Error already logged
     }
     memcpy(cell_info, info, info_len);
     cell->info = cell_info;
+    cell->dek = dek;
     cell->info_len = info_len;
     cell->hash = hash;
     cell->version = store_key->version;
@@ -2341,7 +2413,6 @@ PRIVATE dek_cell_t *get_dek(
  ***************************************************************************/
 PRIVATE int aead_seal(
     hgobj gobj,
-    tr2_keyring_t *keyring,
     int suite,
     dek_cell_t *cell,
     const uint8_t *nonce,
@@ -2353,36 +2424,19 @@ PRIVATE int aead_seal(
 )
 {
 #if defined(CONFIG_HAVE_OPENSSL)
-    EVP_CIPHER *cipher = (suite == TR2_SUITE_CHACHA20_POLY1305)? keyring->chacha: keyring->aes;
+    EVP_CIPHER_CTX *ctx = engine.seal[SUITE_INDEX(suite)];
     int len = 0;
     int final_len = 0;
-    BOOL ready = TRUE;
-    if(cell->seal_ctx && cell->seal_suite != suite) {
-        EVP_CIPHER_CTX_free(cell->seal_ctx);
-        cell->seal_ctx = NULL;
+    BOOL good = (EVP_EncryptInit_ex(ctx, NULL, NULL, cell->dek, nonce) == 1 &&
+        EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) == 1 &&
+        EVP_EncryptUpdate(ctx, out, &len, plain, (int)plain_len) == 1 &&
+        EVP_EncryptFinal_ex(ctx, out + len, &final_len) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, TR2_FRAME_TAG_SIZE, out + plain_len) == 1 &&
+        (size_t)(len + final_len) == plain_len)? TRUE: FALSE;
+    if(EVP_EncryptInit_ex(ctx, NULL, NULL, no_key, NULL) != 1) {
+        good = FALSE;
     }
-    if(!cell->seal_ctx) {
-        cell->seal_ctx = EVP_CIPHER_CTX_new();
-        cell->seal_suite = suite;
-        if(!cell->seal_ctx ||
-                EVP_EncryptInit_ex(cell->seal_ctx, cipher, NULL, cell->dek, NULL) != 1) {
-            ready = FALSE;
-        }
-    }
-    EVP_CIPHER_CTX *ctx = cell->seal_ctx;
-    if(!ready ||
-            EVP_EncryptInit_ex(ctx, NULL, NULL, NULL, nonce) != 1 ||
-            EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1 ||
-            EVP_EncryptUpdate(ctx, out, &len, plain, (int)plain_len) != 1 ||
-            EVP_EncryptFinal_ex(ctx, out + len, &final_len) != 1 ||
-            EVP_CIPHER_CTX_ctrl(
-                ctx, EVP_CTRL_AEAD_GET_TAG, TR2_FRAME_TAG_SIZE, out + plain_len
-            ) != 1 ||
-            (size_t)(len + final_len) != plain_len) {
-        if(cell->seal_ctx) {
-            EVP_CIPHER_CTX_free(cell->seal_ctx);
-            cell->seal_ctx = NULL;
-        }
+    if(!good) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -2438,7 +2492,6 @@ PRIVATE int aead_seal(
  ***************************************************************************/
 PRIVATE int aead_open(
     hgobj gobj,
-    tr2_keyring_t *keyring,
     int suite,
     dek_cell_t *cell,
     const uint8_t *nonce,
@@ -2452,35 +2505,23 @@ PRIVATE int aead_open(
     size_t plain_len = cipher_len - TR2_FRAME_TAG_SIZE;
 
 #if defined(CONFIG_HAVE_OPENSSL)
-    EVP_CIPHER *evp_cipher = (suite == TR2_SUITE_CHACHA20_POLY1305)? keyring->chacha: keyring->aes;
+    EVP_CIPHER_CTX *ctx = engine.open[SUITE_INDEX(suite)];
     int len = 0;
     int final_len = 0;
-    BOOL ready = TRUE;
-    if(cell->open_ctx && cell->open_suite != suite) {
-        EVP_CIPHER_CTX_free(cell->open_ctx);
-        cell->open_ctx = NULL;
+    BOOL verified = FALSE;
+    BOOL good = (EVP_DecryptInit_ex(ctx, NULL, NULL, cell->dek, nonce) == 1 &&
+        EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) == 1 &&
+        EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)plain_len) == 1 &&
+        EVP_CIPHER_CTX_ctrl(
+            ctx, EVP_CTRL_AEAD_SET_TAG, TR2_FRAME_TAG_SIZE, (void *)(cipher + plain_len)
+        ) == 1)? TRUE: FALSE;
+    if(good && EVP_DecryptFinal_ex(ctx, plain + len, &final_len) == 1) {
+        verified = TRUE;
     }
-    if(!cell->open_ctx) {
-        cell->open_ctx = EVP_CIPHER_CTX_new();
-        cell->open_suite = suite;
-        if(!cell->open_ctx ||
-                EVP_DecryptInit_ex(cell->open_ctx, evp_cipher, NULL, cell->dek, NULL) != 1) {
-            ready = FALSE;
-        }
+    if(EVP_DecryptInit_ex(ctx, NULL, NULL, no_key, NULL) != 1) {
+        good = FALSE;
     }
-    EVP_CIPHER_CTX *ctx = cell->open_ctx;
-    if(!ready ||
-            EVP_DecryptInit_ex(ctx, NULL, NULL, NULL, nonce) != 1 ||
-            EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1 ||
-            EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)plain_len) != 1 ||
-            EVP_CIPHER_CTX_ctrl(
-                ctx, EVP_CTRL_AEAD_SET_TAG, TR2_FRAME_TAG_SIZE,
-                (void *)(cipher + plain_len)
-            ) != 1) {
-        if(cell->open_ctx) {
-            EVP_CIPHER_CTX_free(cell->open_ctx);
-            cell->open_ctx = NULL;
-        }
+    if(!good) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -2490,8 +2531,8 @@ PRIVATE int aead_open(
         );
         return TR2_CIPHER_FAILED;
     }
-    if(EVP_DecryptFinal_ex(ctx, plain + len, &final_len) != 1) {
-        wipe(plain, plain_len);
+    if(!verified) {
+        tr2_wipe(plain, plain_len);
         return TR2_CIPHER_BAD_TAG;
     }
     return 0;

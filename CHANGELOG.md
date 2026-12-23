@@ -38,6 +38,15 @@ Encryption at rest of the stores, in three levels: the key of the system
   `agent-deploy`, reads them. L1 and L2 protect a disk, a backup or an
   archive batch that leaves the node. Only L3 holds against the people who
   run the node.
+- **A core dump carries no key.** A yuno that crashes leaves a copy of its
+  memory in `/var/crash`, and that file is often taken to another machine. The
+  keys of the stores and of their groups, and the data keys of their files,
+  live in pages that the kernel does not dump (`MADV_DONTDUMP`), and no copy
+  of them stays in the heap or on the stack. The records that the yuno had in
+  memory are still there, in clear: treat a core dump of an encrypted store as
+  the data of that store. A record costs about 0.15 microseconds more, and a
+  group in use takes 2.3 KB of memory where it took 3.8 KB. See §14, *The core
+  dumps*; the test is `test_cipher_core_dump`.
 - **`--key-file` and `--groups-dir` in the utilities.** `tr2list`,
   `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and `list_queue_msgs2`
   read an encrypted store with `--key-file=<file>`, and the records of its
