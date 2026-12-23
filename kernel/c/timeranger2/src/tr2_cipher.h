@@ -1,0 +1,165 @@
+/****************************************************************************
+ *          tr2_cipher.h
+ *
+ *          The encryption at rest of timeranger2: the keyring of a tranger
+ *          and the frame of an encrypted record (sf_cipher_record).
+ *          Internal to the store: timeranger2.c is its only caller.
+ *          See tr2_cipher.c and DESIGN-encryption-at-rest.md.
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#pragma once
+
+#include <gobj.h>
+
+#ifdef __cplusplus
+extern "C"{
+#endif
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+/*
+ *  The frame of an encrypted record:
+ *
+ *      offset  size  field
+ *      0       1     frame version (TR2_FRAME_VERSION)
+ *      1       1     suite (TR2_SUITE_*)
+ *      2       2     key version, big endian (1 to 65535)
+ *      4       12    nonce, random
+ *      16      n     ciphertext of the content (the json text, no NUL)
+ *      16+n    16    tag
+ *
+ *  Associated data, authenticated and not stored: the topic name, the key,
+ *  the file id and the offset of the frame in its file.
+ */
+#define TR2_FRAME_VERSION       1
+#define TR2_FRAME_HEADER_SIZE   16
+#define TR2_FRAME_TAG_SIZE      16
+#define TR2_FRAME_OVERHEAD      (TR2_FRAME_HEADER_SIZE + TR2_FRAME_TAG_SIZE)
+#define TR2_STORE_KEY_SIZE      32
+
+#define TR2_SUITE_AES_256_GCM           1
+#define TR2_SUITE_CHACHA20_POLY1305     2
+
+/*
+ *  What tr2_cipher_open() and tr2_cipher_check_frame() return below 0
+ */
+#define TR2_CIPHER_BAD_FRAME    (-1)    /* not a frame: size, version or suite */
+#define TR2_CIPHER_NO_KEY       (-2)    /* no keyring, or not the key version of the frame */
+#define TR2_CIPHER_BAD_TAG      (-3)    /* the tag does not verify: other key, other place, or changed bytes */
+#define TR2_CIPHER_FAILED       (-4)    /* the library failed (logged) */
+
+/***************************************************************
+ *              Structures
+ ***************************************************************/
+typedef struct tr2_keyring_s tr2_keyring_t;
+
+/***************************************************************
+ *              Prototypes
+ *
+ *  Not PUBLIC: these functions are for timeranger2.c and tr2_cipher.c
+ *  alone, and this header is not installed. The public API is in
+ *  timeranger2.h (tranger2_set_keys() and the calls after it).
+ ***************************************************************/
+/*
+ *  The cipher as timeranger2.c knows it: only through these functions,
+ *  handed by tranger2_set_keys() (tr2_cipher.c) with the keyring it made.
+ *  So timeranger2.c has no reference to tr2_cipher.c, and a binary that
+ *  never gives keys to a store does not link the crypto library.
+ */
+typedef struct {
+    void (*destroy)(tr2_keyring_t *keyring);
+    int (*current)(tr2_keyring_t *keyring);
+    json_t *(*versions)(tr2_keyring_t *keyring);
+    int (*seal)(
+        hgobj gobj,
+        tr2_keyring_t *keyring,
+        const char *topic_name,
+        const char *key,
+        const char *file_id,
+        uint64_t offset,
+        const char *plain,
+        size_t plain_len,
+        uint8_t *frame
+    );
+    int (*open)(
+        hgobj gobj,
+        tr2_keyring_t *keyring,
+        const char *topic_name,
+        const char *key,
+        const char *file_id,
+        uint64_t offset,
+        const uint8_t *frame,
+        size_t frame_len,
+        char *plain
+    );
+} tr2_cipher_ops_t;
+
+/*
+ *  In timeranger2.c: put a keyring (owned) in a tranger, or take it away
+ *  (NULL). Only tranger2_set_keys() calls it.
+ */
+int tranger2_install_keyring(
+    json_t *tranger,
+    tr2_keyring_t *keyring,
+    BOOL encrypt,
+    const tr2_cipher_ops_t *ops
+);
+
+/*
+ *  Is it the header of a frame this code reads? `frame` has at least
+ *  TR2_FRAME_HEADER_SIZE bytes, `frame_len` is the size of the whole frame.
+ *  Return 0 or TR2_CIPHER_BAD_FRAME. No key is needed.
+ */
+static inline int tr2_cipher_check_frame(const uint8_t *frame, size_t frame_len)
+{
+    if(!frame || frame_len < TR2_FRAME_OVERHEAD + 1 || frame_len > 0x7FFFFFFF) {
+        return TR2_CIPHER_BAD_FRAME;
+    }
+    if(frame[0] != TR2_FRAME_VERSION) {
+        return TR2_CIPHER_BAD_FRAME;
+    }
+    if(frame[1] != TR2_SUITE_AES_256_GCM && frame[1] != TR2_SUITE_CHACHA20_POLY1305) {
+        return TR2_CIPHER_BAD_FRAME;
+    }
+    if(frame[2] == 0 && frame[3] == 0) {
+        return TR2_CIPHER_BAD_FRAME;
+    }
+    return 0;
+}
+
+/*
+ *  The key version that a frame names (0 when it is not a frame)
+ */
+static inline int tr2_cipher_frame_key_version(const uint8_t *frame, size_t frame_len)
+{
+    if(tr2_cipher_check_frame(frame, frame_len) < 0) {
+        return 0;
+    }
+    return (frame[2] << 8) | frame[3];
+}
+
+/*
+ *  The text of a TR2_CIPHER_* for a log
+ */
+static inline const char *tr2_cipher_strerror(int error)
+{
+    switch(error) {
+        case TR2_CIPHER_BAD_FRAME:
+            return "its content is not the frame of an encrypted record";
+        case TR2_CIPHER_NO_KEY:
+            return "the store has not the key of the record (tranger2_set_keys)";
+        case TR2_CIPHER_BAD_TAG:
+            return "its tag does not verify: another key, a record moved, or changed bytes";
+        case TR2_CIPHER_FAILED:
+            return "the crypto library failed";
+        default:
+            return "";
+    }
+}
+
+#ifdef __cplusplus
+}
+#endif

@@ -104,6 +104,8 @@ set(SRCS
     test_path_too_long
     test_rt_disk_id_in_use
     test_fd_cache_limit
+    test_cipher_records
+    test_sync
 )
 
 ##############################################

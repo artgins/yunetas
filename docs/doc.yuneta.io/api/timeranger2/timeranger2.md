@@ -4029,6 +4029,199 @@ This function must be called when the database is no longer needed to free resou
 
 ---
 
+(tranger2_set_keys)=
+## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L266)
+
+Give a tranger the keys of its store: encryption at rest. A store with keys
+writes each new record encrypted (AES-256-GCM by default), and its md2 row
+carries `sf_cipher_record`. The md2 rows, the names of the keys and the topic
+files stay in clear.
+
+```C
+int tranger2_set_keys(
+    json_t *tranger,
+    json_t *jn_keys     // owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger, after [`tranger2_startup()`](#tranger2_startup) and before its topics are opened. |
+| `jn_keys` | `json_t *` | The keys (owned; the text of the keys is zeroed before it is freed). `NULL` takes the keys away. |
+
+`jn_keys`:
+
+```json
+{
+    "encrypt": true,
+    "current": 2,
+    "suite": "aes-256-gcm",
+    "keys": {
+        "1": "<64 hex digits>",
+        "2": "<64 hex digits>"
+    }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `keys` | The keys of the store by version (1 to 65535), 32 bytes each. Never logged, never returned. |
+| `current` | The version that new records are written with. Default: the highest. |
+| `suite` | `"aes-256-gcm"` (default) or `"chacha20-poly1305"`, for the new records. |
+| `encrypt` | Default `true`: every new record of every topic is encrypted. `false`: the keys only read, and the new records are plain (the way back). |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad keyring or too many stores with keys in the
+process. On `-1` the tranger keeps the keys it had.
+
+**Notes**
+
+- Example: `tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key));`
+- The flag is per record: a store holds plain and encrypted records together.
+- Without the key of a record, its read fails (a CRITICAL) and the load of
+  its key stops there. An append that must be encrypted and cannot be is
+  refused with an ERROR, and nothing is written.
+- A master that encrypts leaves the marker `__timeranger2__.encrypted` in the
+  store. A master that opens the store with no keys refuses every append.
+  Only keys with `"encrypt": false` remove the marker.
+- Every reader of the files needs the keys: the master, each replica, the
+  utilities (`--key-file`).
+- A binary that calls it links the TLS libraries (`${OPENSSL_LIBS}
+  ${MBEDTLS_LIBS}`).
+- **A lost key is lost data.**
+
+---
+
+(tranger2_set_keys_from_file)=
+## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L290)
+
+[`tranger2_set_keys()`](#tranger2_set_keys) with the keys read from a json
+file. The file must be a regular file that only its owner reads (mode `0600`
+or `0400`); another mode is refused.
+
+```C
+int tranger2_set_keys_from_file(
+    json_t *tranger,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `path` | `const char *` | The path of the file of keys, for example `/yuneta/store/keys/mydb.keys`. |
+
+**Returns**
+
+`0`, or `-1` (logged): the file is not there, its mode is refused, it is not
+json, or the keyring is bad.
+
+**Notes**
+
+Example of the file: `{"keys": {"1": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}}`.
+Make a key with `openssl rand -hex 32`.
+
+---
+
+(tranger2_keys_info)=
+## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1839)
+
+What a tranger does with its keys, and never the keys.
+
+```C
+json_t *tranger2_keys_info(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+
+**Returns**
+
+A json that is yours, for example
+`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}`.
+`required` says that the store has the marker of a store that encrypts.
+
+---
+
+(tranger2_require_keys)=
+## [`tranger2_require_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1785)
+
+The handle refuses every append until it gets keys that encrypt. For a
+caller that was told to give keys and could not: the store then never writes
+plain records by that failure. Nothing is written to the store.
+
+```C
+int tranger2_require_keys(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+Example, as `C_TRANGER` does with its `keys_file` attribute:
+
+```C
+if(tranger2_set_keys_from_file(tranger, keys_file) < 0) {
+    tranger2_require_keys(tranger);
+}
+```
+
+---
+
+(tranger2_sync)=
+## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1800)
+
+Ask the kernel to write to the disk what the store wrote. An append does not
+wait for the disk, so a power cut loses what the kernel had not written yet.
+Called on a timer, this call bounds that loss.
+
+```C
+int tranger2_sync(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. Only a master syncs. |
+
+**Returns**
+
+`1` when it synced, `0` when there was nothing to sync (no md2 row written
+by this process since the last call, a replica, a stopped tranger), `-1` on
+error (logged).
+
+**Notes**
+
+- It is one `syncfs()` on the directory of the store, and it **blocks** the
+  caller while the disk writes. It makes the store safer, not faster.
+- Example: `tranger2_sync(tranger);` in the action of a periodic timer. The
+  `sync_ms` attribute of `C_TRANGER` does that.
+
+---
+
 (tranger2_startup)=
 ## [`tranger2_startup()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1029)
 

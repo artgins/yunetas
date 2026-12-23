@@ -56,6 +56,16 @@ The corrections of the review of 7.34.57.
 
 ### Changed
 
+- **`sf_cipher_record` is implemented.** Up to 7.34.57 a topic created with
+  this flag wrote plain records. Now its appends are encrypted, and they are
+  refused when the store has no keys. No code of the SDK used the flag.
+  `sf_zip_record` is still not implemented.
+- **A binary that gives keys to a store links the TLS libraries**
+  (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}` in its `CMakeLists.txt`): one that calls
+  `tranger2_set_keys()` or `tranger2_set_keys_from_file()`, or that has
+  `C_TRANGER`. The yunos already link them. A binary that only reads or
+  writes a plain store links as before.
+
 - **`update-realm` and `update-public-service` need an `id`**, as
   `delete-realm` does. With no `id` they are refused. Up to 7.34.57 they
   changed every realm, or every public service, of the node and answered
@@ -64,6 +74,27 @@ The corrections of the review of 7.34.57.
 
 ### Added
 
+- **Encryption at rest of a timeranger2 store, with a key of the system.** A
+  store that is given keys writes each new record encrypted (AES-256-GCM). The
+  key of each file is derived from the key of the store, and it is never
+  written. Set the new attribute `keys_file` of `C_TRANGER` to the path of a
+  json file, mode `0600`: `{"keys": {"1": "<64 hex digits>"}}`. From C, call
+  `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
+  files stay in clear. A store holds plain and encrypted records together, so
+  an old store needs no migration. A store that encrypted and is opened with
+  no keys refuses every append: it never writes plain records because a key
+  file was lost. `tr2list`, `tr2search`, `tr2keys`, `treedb_list`,
+  `msg2db_list` and `list_queue_msgs2` read such a store with `--key-file`.
+  The new command `cipher-info` of `C_TRANGER` says whether the store has keys
+  and its key versions. **A lost key is lost data.** An append costs 14 % more
+  and a read 24 % more; a store with no keys costs the same as before. The key
+  of a group and the key of the end user are not implemented. See
+  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13.
+- **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
+  `sync_ms` a master asks the kernel, on a timer, to write to the disk what
+  the store wrote. A power cut then loses that time at most. The default is 0:
+  never, as before. The call blocks the yuno while the disk writes. See
+  `kernel/c/timeranger2/DESIGN-deferred-writes.md` §9.
 - **`C_TASK_MANAGER`: a number in `after_group`.** Of the tasks that wait for
   their group, the one with the lowest number runs first. `true` is 1, and
   equal numbers run in order of arrival, as before.

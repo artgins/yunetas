@@ -288,6 +288,115 @@ PUBLIC int tranger2_stop(json_t *tranger);
 PUBLIC int tranger2_shutdown(json_t *tranger);
 
 /*
+   Encryption at rest. Give a tranger the keys of its store, `jn_keys`
+   (owned; the text of its keys is zeroed before it is freed):
+
+       {
+           "encrypt": true,
+           "current": 2,
+           "suite": "aes-256-gcm",
+           "keys": {
+               "1": "<64 hex digits>",
+               "2": "<64 hex digits>"
+           }
+       }
+
+   `keys`: the store keys by version (1 to 65535), 32 bytes each, never
+   logged and never returned. `current`: the version the new records are
+   written with (default: the highest). `suite`: "aes-256-gcm" (default) or
+   "chacha20-poly1305", for the new records. `encrypt` (default true): the
+   store writes EVERY new record encrypted, in every topic; with false the
+   keys only read (the way back to a plain store), and only a topic created
+   with sf_cipher_record writes encrypted records.
+
+   An encrypted record is written as a frame (see tr2_cipher.h) and its md2
+   row carries sf_cipher_record, so the flag is per record: a store holds
+   plain and encrypted records at once, and a read decides row by row. The
+   md2 rows, the names of the keys and the topic files stay in clear. Each
+   file of each key has its own data key, derived from the store key; it is
+   never stored. A frame is bound to its topic, key, file and offset: moved
+   to another place it does not verify.
+
+   Without the key of a record: its read fails (a CRITICAL, NULL) and the
+   record is skipped, as a record that is not json is. An append that must
+   be encrypted and cannot be (no keys) is refused: -1, an ERROR, nothing
+   written. A plain record is never written in its place.
+
+   A master that is given keys that encrypt leaves a marker in the store,
+   the empty file `__timeranger2__.encrypted`. A master that opens a store
+   with the marker and gets no keys refuses every append (the same ERROR):
+   a key file that was lost, or a config that forgot it, never makes the
+   store write plain records. Only keys with `"encrypt": false` take the
+   marker away.
+
+   Every reader of the files needs the keys: the master, each replica, and
+   the utilities. Call it after tranger2_startup() and before the topics are
+   opened. `jn_keys` NULL takes the keys away. A new call replaces the
+   keyring: to rotate, give the old versions and the new one, with
+   `current` the new one; the old files stay readable while their version
+   is in the keyring.
+
+   Return 0, or -1 (logged): a bad keyring, or too many stores with keys
+   in the process. On -1 nothing changed: the tranger keeps the keys it had.
+
+   A binary that calls this function links the TLS libraries
+   (${OPENSSL_LIBS} ${MBEDTLS_LIBS}); one that never gives keys to a store
+   does not need them.
+
+   A lost key is lost data: the store has no other copy of it.
+*/
+PUBLIC int tranger2_set_keys(
+    json_t *tranger,
+    json_t *jn_keys     // owned
+);
+
+/*
+   The same with the keys read from a json file, as above. The file must be
+   a regular file that only its owner reads (mode 0600 or 0400): another
+   mode is refused. Return 0 or -1 (logged).
+*/
+PUBLIC int tranger2_set_keys_from_file(
+    json_t *tranger,
+    const char *path
+);
+
+/*
+   What a tranger does with its keys, never the keys (return is yours):
+       {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
+   `required`: the store has the marker of a store that encrypts.
+*/
+PUBLIC json_t *tranger2_keys_info(json_t *tranger);
+
+/*
+   The handle refuses every append until it gets keys that encrypt
+   (tranger2_set_keys()), as a store with the marker does. For the caller
+   that was told to give keys and could not (a key file that does not
+   load): the store then never writes plain records by that failure.
+   Nothing is written to the store. Always returns 0.
+*/
+PUBLIC int tranger2_require_keys(json_t *tranger);
+
+/*
+   Durability against a power cut. An append does not wait for the disk
+   (write(), no fsync()): the kernel has the bytes, so a yuno that dies
+   loses nothing, and a machine that loses power loses what the kernel had
+   not written yet, some seconds. This call asks the kernel to write NOW
+   everything the filesystem of the store holds (syncfs() on the directory
+   of the store), and returns when it is on the disk. Called once a second,
+   a power cut loses one second at most.
+
+   It BLOCKS the caller for the time of the write (under a millisecond to
+   tens of them, by the disk and by what is pending): it makes the store
+   safer, not faster. A call with no md2 row written by this process since
+   the last one does nothing, with no system call. MASTER-only: a replica
+   returns 0.
+
+   Return 1 when it synced, 0 when there was nothing to sync, -1 on error
+   (logged).
+*/
+PUBLIC int tranger2_sync(json_t *tranger);
+
+/*
    Convert string "s|s|s" or "s s s" or "s,s,s"
    or any combinations of them to system_flag_t integer
 */

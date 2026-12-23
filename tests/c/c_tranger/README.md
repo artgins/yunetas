@@ -186,3 +186,13 @@ or `directory` in the data; up to 7.33.0, all of them).
 ```bash
 ctest -R test_c_tranger --output-on-failure --test-dir build
 ```
+
+`test_c_tranger_cipher` is a `C_TRANGER` with a `keys_file`, and a second one
+whose `keys_file` does not load:
+
+- `cipher-info` answers `keys`, `encrypt` and `required` true, the current
+  key version, and no key.
+- A record added by command is not in clear in the content file, and a
+  one-shot list reads it back in clear.
+- The second `C_TRANGER` logs a CRITICAL (*"The keys of the store do not
+  load..."*), and its `add-record` is refused with nothing written.

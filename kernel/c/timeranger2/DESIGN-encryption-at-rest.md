@@ -1,6 +1,9 @@
 # Design: encryption at rest for timeranger2 and treedb
 
-Status: **STUDY / PROPOSAL** (2026-12-23). Nothing here is implemented. It
+Status: **PHASE 1 IMPLEMENTED** (2026-12-23), the rest is a proposal. §13 says
+what is in the code, the decisions it took, its measured cost and what it
+does not do. The sections before it are the study as it was written, before
+the code. It
 answers the question *"what does Yuneta lack so that the data in a treedb or
 a timeranger2 store is kept encrypted, post-quantum, with a key of the end
 user that only its owner can open, or with a key of a higher level (system,
@@ -378,3 +381,142 @@ belongs to a group and of what a user does when a passphrase is lost.
   the followers and the retention to carry. Deriving the DEK with HKDF gives
   the same separation with no file.
 - **Encrypting the key names.** See §4: it costs the store its index.
+
+## 13. What is implemented (phase 1, L1)
+
+The key of the system, with the key in a file of the node. The code is
+`src/tr2_cipher.c` (the keyring, the frame, the primitives on OpenSSL and on
+mbedTLS) and the wiring in `src/timeranger2.c`. The test is
+`tests/c/timeranger2/test_cipher_records.c`, and the measure is the phase
+`cipher` of `perf_timeranger2`.
+
+### How to use it
+
+The file of keys, mode `0600`, of the user that runs the yuno:
+
+```json
+{
+    "keys": {
+        "1": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    }
+}
+```
+
+Make a key with `openssl rand -hex 32`. Then give the path to the tranger of
+the yuno, in its configuration:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/store/keys/mydb.keys"
+}
+```
+
+From C, with no file:
+
+```c
+tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key));
+```
+
+A utility reads an encrypted store with `--key-file`:
+
+```bash
+tr2list /yuneta/store/myapp/mydb/mytopic --key-file=/yuneta/store/keys/mydb.keys
+```
+
+`tr2list`, `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and
+`list_queue_msgs2` take it. The command `cipher-info` of `C_TRANGER` says
+whether the store has keys, whether it encrypts, and its key versions:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=<tranger service> command=cipher-info'
+```
+
+To rotate the key, add a version and name it as the current one. The old
+files stay readable while their version is in the file:
+
+```json
+{
+    "current": 2,
+    "keys": {
+        "1": "<the old key>",
+        "2": "<the new key>"
+    }
+}
+```
+
+To go back to a plain store, give the keys with `"encrypt": false`. The old
+records are read, the new ones are plain, and the marker (below) is removed.
+
+### Decisions taken
+
+| Decision of §11 | Taken |
+|---|---|
+| 1. The adversary | A: the disk, a backup, an archive batch. Only L1 |
+| 2. Where the key lives | In a file of the node (`keys_file`), so that the node starts alone. The call `tranger2_set_keys()` takes the keys from any other keeper later (the agent, phase 2) |
+| 3. Per record or per topic | Per record, as the bits allow. But the switch is the STORE: a store with keys writes every new record of every topic encrypted. A treedb fixes the `system_flag` of its topics, so a per-topic switch could not encrypt a treedb. A topic created with `sf_cipher_record` encrypts by itself too |
+| 7. `export-db`, the traces | Not changed: they write plain json, as a read by a peer does. The encryption is of the files |
+
+### What differs from the study
+
+- **A store that encrypts cannot write plain records by accident.** The master
+  leaves a marker in the store, the empty file `__timeranger2__.encrypted`. A
+  master that opens a store with the marker and has no keys refuses every
+  append. `C_TRANGER` does the same when its `keys_file` does not load, and
+  that is a critical error (`on_critical_error`). So a lost key file or a
+  config without `keys_file` stops the writes. It never downgrades the store.
+- **A record that cannot be decrypted stops the load of its key**, as a record
+  that is not json does today: one CRITICAL, and the list goes on with the
+  next key.
+- **The content of an encrypted record has no NUL at its end.** A frame is
+  `content_len + 32` bytes; a plain content is `content_len + 1`.
+- **A zeroed payload** is read as the empty record only when its row is a
+  deleted instance.
+- **The check of a whole content** (the torn tail of a md2 file) verifies the
+  tag of the frame. Without the key it cannot tell, so the md2 file is not
+  cut and is flagged: open the store with its keys to repair it.
+- **The data key of a file is kept with its cipher context** in a cache of 64
+  files. A record sets only its nonce. The nonces come from a pool of random
+  bytes, 128 at a time.
+- **Only a binary that gives keys to a store links the TLS libraries**
+  (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}`). `timeranger2.c` reaches the cipher
+  through a table of functions that `tranger2_set_keys()` hands to it, so it
+  has no reference to `tr2_cipher.c`. A binary that calls
+  `tranger2_set_keys()` or `tranger2_set_keys_from_file()`, or that has
+  `C_TRANGER`, links them: the yunos already did, and the six utilities with
+  `--key-file` now do. Every other binary links as before.
+
+### Cost, measured
+
+`perf_timeranger2 cipher`, 200 000 records of about 60 bytes in one key,
+AES-256-GCM on OpenSSL 3.6.5, in a virtual machine (the ratio matters, not the
+figures):
+
+| Case | Plain | Encrypted | |
+|---|---|---|---|
+| An append | 1.63 µs | 1.86 µs | +14 % |
+| The load of a record | 0.95 µs | 1.18 µs | +24 % |
+| On disk, per record | | 31 bytes more | |
+
+A store with no keys pays nothing: the test is one bit of the `system_flag`
+that the append already has.
+
+### What it does not do
+
+- The md2 rows, the names of the keys and the topic files stay in clear (§4).
+- The key in a file on the same disk does not protect from a stolen disk. It
+  protects a backup or an archive batch that leaves the node without the key
+  file. Keep the key file out of the backup of the store.
+- **A lost key is lost data.** The store has no other copy.
+- Phase 2 (the agent as keeper, the key given to the replica yunos), L2 and
+  L3 are not implemented.
+- `tr2migrate` does not encrypt the old records of a store. They stay plain
+  until retention takes them.
+- The mbedTLS backend (PSA) was checked with a small program outside the
+  suite: a frame is sealed and opened with both suites, a frame moved or
+  changed does not verify, and a frame of one backend opens with the other.
+  The test suite itself ran on the OpenSSL build only. On mbedTLS a record
+  imports its key again, so it is slower than the figures above.
+- The ESP32 port is not touched.

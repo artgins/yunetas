@@ -210,12 +210,15 @@ typedef struct {
 | `sf_t_ms`         | `__t__` in milliseconds (default: seconds).            |
 | `sf_tm_ms`        | `__tm__` in milliseconds.                              |
 | `sf_zip_record`   | Declared, NOT implemented: both the writer and the reader carry the branch as `// TODO`. A topic created with it stores the bit and writes plain records. |
-| `sf_cipher_record`| Declared, NOT implemented, same as above.              |
+| `sf_cipher_record`| The record is encrypted on disk (after 7.34.57). A store with keys sets it in the row of each new record, in every topic. A topic created with it encrypts by itself. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13. |
 
-The two dead flags are reachable since 7.21.0, when `tranger2_str2system_flag()`
-started mapping each name to its own bit (before, every name landed on the bit
-of the one before it). Do not declare them: the bit is persisted, and the day
-the branch is written, it can apply to a store written plain.
+`sf_zip_record` is a dead flag, reachable since 7.21.0, when
+`tranger2_str2system_flag()` started mapping each name to its own bit (before,
+every name landed on the bit of the one before it). Do not declare it: the bit
+is persisted, and the day the branch is written, it can apply to a store
+written plain. `sf_cipher_record` was dead up to 7.34.57, and a topic created
+with it then wrote plain records with the bit in their rows. A read takes them
+for what they are: a frame starts with the byte 1, and no json text does.
 
 Persisted in `topic_desc.json` at create time ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c))
 and loaded on open.

@@ -50,6 +50,7 @@ struct arguments
     int verbose;                /* verbose */
     int all;                    /* all message*/
     int print_local_time;
+    char *key_file;
 };
 
 /***************************************************************************
@@ -78,6 +79,9 @@ static struct argp_option options[] = {
 {"verbose",         'l',    "LEVEL",    0,      "Verbose level (empty=total, 1=metadata, 2=metadata+record)", 0},
 {"all",             'a',    0,          0,      "List all messages, not only pending.", 0},
 {"print-local-time",'t',    0,          0,      "Print in local time", 0},
+{0,                     0,      0,                  0,      "Encryption", 30},
+{"key-file",            400,    "FILE",             0,      "File with the keys of an encrypted store (json, mode 0600, see tranger2_set_keys()). Without it the encrypted records are not read.", 30},
+
 {0}
 };
 
@@ -114,6 +118,10 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 
     case 't':
         arguments->print_local_time = 1;
+        break;
+
+    case 400:
+        arguments->key_file = arg;
         break;
 
     case ARGP_KEY_ARG:
@@ -184,6 +192,12 @@ PRIVATE int list_queue_msgs(struct arguments *arguments)
     if(!tranger) {
         fprintf(stderr, "Can't startup tranger %s\n\n", arguments->path);
         exit(-1);
+    }
+    if(arguments->key_file) {
+        if(tranger2_set_keys_from_file(tranger, arguments->key_file) < 0) {
+            fprintf(stderr, "Can't load the keys of the store from %s\n\n", arguments->key_file);
+            exit(-1);
+        }
     }
 
     tr_queue_t *trq_output = trq_open(

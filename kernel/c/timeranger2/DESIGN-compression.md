@@ -1,6 +1,7 @@
 # Design: compressed records in timeranger2
 
-Status: **STUDY / PROPOSAL** (2026-12-23). Nothing here is implemented, and no
+Status: **STUDY / PROPOSAL** (2026-12-23). **Not implemented, on purpose**: §9
+says why, after the encryption of the companion page was implemented. No
 figure is measured: §6 says what to measure first. It is the companion of
 [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): the two
 features share their place in the code and their order (compress first,
@@ -140,3 +141,28 @@ compress the archive batches (outside the store), then §3.2 for the histories
 that are kept for years, and §3.1 only if a topic is found whose appends can
 pay for it. Wiring the stub alone, with no dictionary, is the one thing not
 to do: it costs every append and saves little.
+
+## 9. Why it is not implemented
+
+The encryption of the companion page is in the code (its §13). Compression is
+not, and it stays a proposal, for three reasons:
+
+1. **§8 says what not to do, and it is the only thing that could be done
+   without a measure**: wiring `sf_zip_record` to a compressor per record,
+   with no dictionary. It costs every append and saves 10 to 30 %.
+2. **The choice between §3.1 and §3.2 needs the table of §6**, made on real
+   stores: a history of telemetry, a treedb, a queue. No such store was at
+   hand when the encryption was written.
+3. **It adds an external library to every binary** (zstd): a new `TAG_` and
+   `COMMIT_` in `linux-ext-libs`, a new `VERSION` of its scripts, and a
+   rebuild of the SDK on every node that builds from source. That is a
+   decision of §7, not a detail of the code.
+
+What the encryption leaves ready for it: the two bits are independent, the
+reader decides row by row, and the frame of an encrypted record wraps
+whatever bytes it is given. A compressed record would be compressed first
+and then put in the frame, with no change to the frame.
+
+Until then, the two ways of §3.3 need no code: a file system that
+compresses, where it can be chosen, and the compression of the archive
+batches by the process that ships them.

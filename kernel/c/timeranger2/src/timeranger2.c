@@ -32,6 +32,7 @@
 #include <gobj.h>
 #include "fs_watcher.h"
 #include "timeranger2.h"
+#include "tr2_cipher.h"
 
 extern void jsonp_free(void *ptr); // json low level
 
@@ -259,6 +260,7 @@ typedef struct {
 #define CONTENT_NOT_WHOLE       0
 #define CONTENT_WHOLE           1
 #define CONTENT_TOO_LARGE       2   // it can be whole, this process cannot parse it
+#define CONTENT_NO_KEY          3   // it is the frame of an encrypted record, and this process has not its key
 
 /*
  *  The part of a content read at a time when it is too large to read whole
@@ -1019,11 +1021,68 @@ PRIVATE int scan_disks_key_for_new_file(
     char *path
 );
 
+PRIVATE int scan_content_in_parts(
+    hgobj gobj,
+    int content_fd,
+    const char *content_path,
+    uint64_t offset,
+    uint64_t size,
+    BOOL zeros,
+    BOOL *pnul,
+    BOOL *pnonzero
+);
+PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger);
+PRIVATE int cipher_seal(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    const char *plain,
+    size_t plain_len,
+    uint8_t *frame
+);
+PRIVATE int cipher_open(
+    hgobj gobj,
+    tr2_keyring_t *keyring,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    const uint8_t *frame,
+    size_t frame_len,
+    char *plain
+);
+PRIVATE tr2_keyring_t *keyring_of_path(const char *path);
+PRIVATE void unregister_keyring(tr2_keyring_t *keyring);
+PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic);
+
 /***************************************************************
  *              Data
  ***************************************************************/
 PRIVATE uint64_t md_write_gen = 0;  // raised by every write of md2 rows: see md_block_t
 PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see feed_closed()
+
+/*
+ *  The keyrings of the trangers of this process, by the directory of their
+ *  store: the checks that have a path and no tranger (the torn tail of a
+ *  md2 file) find the keyring of a content file here. See
+ *  tranger2_set_keys() and keyring_of_path().
+ */
+#define KEYRING_TRANGERS    16
+#define CIPHER_MARKER       "__timeranger2__.encrypted"
+PRIVATE struct {
+    char *directory;        // gbmem
+    tr2_keyring_t *keyring; // owned by its tranger
+} keyring_registry[KEYRING_TRANGERS];
+
+/*
+ *  The cipher, known only through its functions: set by the first
+ *  tranger2_set_keys() of the process. NULL: no store of this process has
+ *  keys. See tranger2_install_keyring().
+ */
+PRIVATE const tr2_cipher_ops_t *cipher_ops = NULL;
 
 /***************************************************************************
  *  Startup TimeRanger database
@@ -1280,6 +1339,15 @@ PUBLIC json_t *tranger2_startup(
 
     *fd_cache_room(tranger) = 0;    // a tranger gone had this address: counted at the first open
 
+    /*
+     *  A store that was given keys to encrypt with keeps a marker: opened
+     *  again without them, it refuses its appends. It never writes plain
+     *  records because a key file was lost or a config forgot it.
+     */
+    if(file_exists(directory, CIPHER_MARKER)) {
+        json_object_set_new(tranger, "cipher_required", json_true());
+    }
+
     return tranger;
 }
 
@@ -1448,8 +1516,336 @@ PUBLIC int tranger2_shutdown(json_t *tranger)
     if(!__closed__) {
         tranger2_stop(tranger);
     }
+    tr2_keyring_t *keyring = tranger_keyring(tranger);
+    if(keyring) {
+        unregister_keyring(keyring);
+        cipher_ops->destroy(keyring);
+    }
     JSON_DECREF(tranger)
     return 0;
+}
+
+/***************************************************************************
+ *  The keyring of a tranger, or NULL
+ ***************************************************************************/
+PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger)
+{
+    return (tr2_keyring_t *)(size_t)json_integer_value(json_object_get(tranger, "__keyring__"));
+}
+
+/***************************************************************************
+ *  The keyring of the store that holds `path` (a file of a topic), or NULL
+ ***************************************************************************/
+PRIVATE tr2_keyring_t *keyring_of_path(const char *path)
+{
+    for(int i = 0; i < KEYRING_TRANGERS; i++) {
+        const char *directory = keyring_registry[i].directory;
+        if(!directory) {
+            continue;
+        }
+        size_t len = strlen(directory);
+        if(strncmp(path, directory, len) == 0 && path[len] == '/') {
+            return keyring_registry[i].keyring;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  Take a keyring out of the registry
+ ***************************************************************************/
+PRIVATE void unregister_keyring(tr2_keyring_t *keyring)
+{
+    for(int i = 0; i < KEYRING_TRANGERS; i++) {
+        if(keyring_registry[i].keyring == keyring) {
+            GBMEM_FREE(keyring_registry[i].directory)
+            keyring_registry[i].keyring = NULL;
+        }
+    }
+}
+
+/***************************************************************************
+ *  A store that encrypts (the "encrypt" of its keys, or the marker that an
+ *  earlier encrypt left: "cipher_required") writes every new record
+ *  encrypted: its open topics carry sf_cipher_record in memory, marked
+ *  "cipher_by_store" so that it can be taken back. Without keys the
+ *  appends are then refused. The
+ *  topic_desc.json of the topic is not written: a topic created with
+ *  sf_cipher_record keeps its own bit whatever the store does.
+ ***************************************************************************/
+PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic)
+{
+    BOOL encrypt = json_is_true(json_object_get(tranger, "cipher_records")) ||
+        json_is_true(json_object_get(tranger, "cipher_required"));
+    system_flag2_t system_flag = json_integer_value(json_object_get(topic, "system_flag"));
+    BOOL by_store = json_is_true(json_object_get(topic, "cipher_by_store"));
+
+    if(encrypt && !(system_flag & sf_cipher_record)) {
+        json_object_set_new(topic, "system_flag", json_integer(system_flag | sf_cipher_record));
+        json_object_set_new(topic, "cipher_by_store", json_true());
+    } else if(!encrypt && by_store) {
+        json_object_set_new(topic, "system_flag", json_integer(system_flag & ~sf_cipher_record));
+        json_object_del(topic, "cipher_by_store");
+    }
+}
+
+/***************************************************************************
+ *  Encrypt a content with the keyring of a tranger: tr2_cipher_seal()
+ ***************************************************************************/
+PRIVATE int cipher_seal(
+    hgobj gobj,
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    const char *plain,
+    size_t plain_len,
+    uint8_t *frame
+)
+{
+    tr2_keyring_t *keyring = tranger_keyring(tranger);
+    if(!keyring || !cipher_ops) {
+        return TR2_CIPHER_NO_KEY;
+    }
+    return cipher_ops->seal(gobj, keyring, topic_name, key, file_id, offset, plain, plain_len, frame);
+}
+
+/***************************************************************************
+ *  Decrypt a frame with a keyring, or only verify it: tr2_cipher_open()
+ ***************************************************************************/
+PRIVATE int cipher_open(
+    hgobj gobj,
+    tr2_keyring_t *keyring,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    uint64_t offset,
+    const uint8_t *frame,
+    size_t frame_len,
+    char *plain
+)
+{
+    if(tr2_cipher_check_frame(frame, frame_len) < 0) {
+        return TR2_CIPHER_BAD_FRAME;
+    }
+    if(!keyring || !cipher_ops) {
+        return TR2_CIPHER_NO_KEY;
+    }
+    return cipher_ops->open(gobj, keyring, topic_name, key, file_id, offset, frame, frame_len, plain);
+}
+
+/***************************************************************************
+ *  Put a keyring in a tranger, or take it away (`keyring` NULL). Called by
+ *  tranger2_set_keys() (tr2_cipher.c), which made the keyring: this file
+ *  reaches the cipher only through `ops`, so a binary that never gives
+ *  keys to a store does not link the crypto library. See tr2_cipher.h.
+ *  `keyring` is owned. Return 0, or -1 (logged) with nothing changed.
+ ***************************************************************************/
+int tranger2_install_keyring(
+    json_t *tranger,
+    tr2_keyring_t *keyring,
+    BOOL encrypt,
+    const tr2_cipher_ops_t *ops
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    const char *directory = json_string_value(json_object_get(tranger, "directory"));
+    tr2_keyring_t *old_keyring = tranger_keyring(tranger);
+
+    if(keyring) {
+        int slot = -1;
+        for(int i = 0; i < KEYRING_TRANGERS; i++) {
+            if(old_keyring && keyring_registry[i].keyring == old_keyring) {
+                slot = i;
+                break;
+            }
+            if(slot < 0 && !keyring_registry[i].directory) {
+                slot = i;
+            }
+        }
+        char *directory_copy = (slot >= 0 && directory)? gbmem_strdup(directory): NULL;
+        if(!directory_copy) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "Cannot give the store its keys: too many stores with keys in this process, or no memory",
+                "directory",    "%s", directory? directory: "",
+                "max",          "%d", KEYRING_TRANGERS,
+                NULL
+            );
+            ops->destroy(keyring);
+            return -1;
+        }
+        if(old_keyring) {
+            unregister_keyring(old_keyring);
+            cipher_ops->destroy(old_keyring);
+        }
+        cipher_ops = ops;
+        keyring_registry[slot].directory = directory_copy;
+        keyring_registry[slot].keyring = keyring;
+        json_object_set_new(
+            tranger, "__keyring__", json_integer((json_int_t)(size_t)keyring)
+        );
+    } else {
+        encrypt = FALSE;
+        if(old_keyring) {
+            unregister_keyring(old_keyring);
+            cipher_ops->destroy(old_keyring);
+            json_object_del(tranger, "__keyring__");
+        }
+    }
+    json_object_set_new(tranger, "cipher_records", encrypt? json_true(): json_false());
+
+    /*
+     *  The marker of a store that encrypts: a master writes it with its
+     *  first keys that encrypt, and takes it away only when it is given
+     *  keys that say "encrypt": false. Keys taken away (NULL) or refused
+     *  leave it: the store then refuses its appends.
+     */
+    if(directory && json_is_true(json_object_get(tranger, "master"))) {
+        char marker_path[PATH_MAX];
+        if(build_path(marker_path, sizeof(marker_path), directory, CIPHER_MARKER, NULL)) {
+            if(encrypt) {
+                /*
+                 *  Asked to the disk, not to "cipher_required": the handle
+                 *  can have it from tranger2_require_keys(), with no marker
+                 */
+                if(access(marker_path, F_OK) != 0) {
+                    int marker_fd = open(
+                        marker_path,
+                        O_WRONLY|O_CREAT|O_NOFOLLOW|O_CLOEXEC,
+                        (mode_t)kw_get_int(gobj, tranger, "rpermission", 0660, 0)
+                    );
+                    if(marker_fd < 0 || fsync(marker_fd) < 0) {
+                        gobj_log_error(gobj, 0,
+                            "function",     "%s", __FUNCTION__,
+                            "msgset",       "%s", MSGSET_SYSTEM,
+                            "msg",          "%s", "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
+                            "path",         "%s", marker_path,
+                            "errno",        "%d", errno,
+                            "serrno",       "%s", strerror(errno),
+                            NULL
+                        );
+                    }
+                    if(marker_fd >= 0) {
+                        close(marker_fd);
+                    }
+                    /*
+                     *  The name of the marker reaches the disk now too
+                     */
+                    int dir_fd = open(directory, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+                    if(dir_fd >= 0) {
+                        if(fsync(dir_fd) < 0) {
+                            gobj_log_warning(gobj, 0,
+                                "function",     "%s", __FUNCTION__,
+                                "msgset",       "%s", MSGSET_SYSTEM,
+                                "msg",          "%s", "Cannot sync the directory of the store after writing its marker",
+                                "path",         "%s", directory,
+                                "errno",        "%d", errno,
+                                "serrno",       "%s", strerror(errno),
+                                NULL
+                            );
+                        }
+                        close(dir_fd);
+                    }
+                }
+                json_object_set_new(tranger, "cipher_required", json_true());
+            } else if(keyring && json_is_true(json_object_get(tranger, "cipher_required"))) {
+                if(unlink(marker_path) < 0 && errno != ENOENT) {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_SYSTEM,
+                        "msg",          "%s", "Cannot remove the marker of a store that encrypts",
+                        "path",         "%s", marker_path,
+                        "errno",        "%d", errno,
+                        "serrno",       "%s", strerror(errno),
+                        NULL
+                    );
+                } else {
+                    json_object_del(tranger, "cipher_required");
+                }
+            }
+        }   // else Error already logged
+    }
+
+    const char *topic_name;
+    json_t *topic;
+    json_object_foreach(json_object_get(tranger, "topics"), topic_name, topic) {
+        apply_store_cipher(tranger, topic);
+    }
+
+    return 0;
+}
+
+
+/***************************************************************************
+ *  The handle refuses its appends until it gets keys. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_require_keys(json_t *tranger)
+{
+    json_object_set_new(tranger, "cipher_required", json_true());
+
+    const char *topic_name;
+    json_t *topic;
+    json_object_foreach(json_object_get(tranger, "topics"), topic_name, topic) {
+        apply_store_cipher(tranger, topic);
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Ask the kernel to write to the disk what the store wrote. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_sync(json_t *tranger)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    if(!json_is_true(json_object_get(tranger, "master")) ||
+            json_is_true(json_object_get(tranger, "__closed__"))) {
+        return 0;
+    }
+    json_int_t synced_gen = json_integer_value(json_object_get(tranger, "sync_gen"));
+    if((json_int_t)md_write_gen == synced_gen) {
+        return 0;   // no row written since the last sync
+    }
+    json_int_t gen = (json_int_t)md_write_gen;
+
+    const char *directory = json_string_value(json_object_get(tranger, "directory"));
+    int fd = open(directory? directory: "", O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(fd < 0 || syncfs(fd) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot sync the store to its disk",
+            "directory",    "%s", directory? directory: "",
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        return -1;
+    }
+    close(fd);
+    json_object_set_new(tranger, "sync_gen", json_integer(gen));
+    return 1;
+}
+
+/***************************************************************************
+ *  What a tranger does with its keys. See the header.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_info(json_t *tranger)
+{
+    tr2_keyring_t *keyring = tranger_keyring(tranger);
+    return json_pack("{s:b, s:b, s:b, s:i, s:o}",
+        "keys", keyring? 1: 0,
+        "encrypt", json_is_true(json_object_get(tranger, "cipher_records"))? 1: 0,
+        "required", json_is_true(json_object_get(tranger, "cipher_required"))? 1: 0,
+        "current", keyring? cipher_ops->current(keyring): 0,
+        "versions", keyring? cipher_ops->versions(keyring): json_array()
+    );
 }
 
 /***************************************************************************
@@ -2583,6 +2979,7 @@ PUBLIC json_t *tranger2_open_topic( // WARNING returned json IS NOT YOURS
      */
     revive_stopped_tranger(gobj, tranger);
     kw_set_subdict_value(gobj, tranger, "topics", topic_name, topic);
+    apply_store_cipher(tranger, topic);
 
     /*
      *  Load volatil, defining in run-time
@@ -4989,35 +5386,69 @@ PRIVATE int append_content(
         md_record.__offset__ = __offset__;
 
         /*
-         *  Saving: first compress, second encrypt (sure this order?)
+         *  Saving: an encrypted record (sf_cipher_record) is written as a
+         *  frame (tr2_cipher.h), and nothing is written when it cannot be
+         *  encrypted. sf_zip_record is not implemented: when it is,
+         *  compress first, encrypt second.
          */
-// TODO       if(system_flag & sf_zip_record) {
-//            // if(topic->compress_callback) {
-//            //     gbuf = topic->compress_callback(
-//            //         topic,
-//            //         srecord
-//            //     );
-//            // }
-//        }
-//        if(system_flag & sf_cipher_record) {
-//            // if(topic->encrypt_callback) {
-//            //     gbuf = topic->encrypt_callback(
-//            //         topic,
-//            //         srecord
-//            //     );
-//            // }
-//        }
+        const char *wr_content = content;
+        size_t wr_size = content_len + 1; // put the final null
+        uint8_t *frame = NULL;
+        uint8_t small_frame[2048];  // a usual record: no block for its frame
+        if(system_flag & sf_cipher_record) {
+            int sealed = TR2_CIPHER_FAILED;
+            if(content_len + TR2_FRAME_OVERHEAD <= sizeof(small_frame)) {
+                frame = small_frame;
+            } else {
+                frame = gbmem_malloc(content_len + TR2_FRAME_OVERHEAD);
+            }
+            if(frame) {
+                sealed = cipher_seal(
+                    gobj,
+                    tranger,
+                    topic_name,
+                    key_value,
+                    file_id,
+                    (uint64_t)__offset__,
+                    content,
+                    content_len,
+                    frame
+                );
+            }
+            if(sealed < 0) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_TRANGER,
+                    "msg",          "%s", "Cannot append record, it must be encrypted and it cannot be: nothing written",
+                    "cause",        "%s", tr2_cipher_strerror(sealed),
+                    "topic",        "%s", topic_name,
+                    "key",          "%s", key_value,
+                    NULL
+                );
+                if(frame && frame != small_frame) {
+                    gbmem_free(frame);
+                }
+                return -1;
+            }
+            wr_content = (const char *)frame;
+            wr_size = content_len + TR2_FRAME_OVERHEAD;
+        }
 
-        md_record.__size__ = content_len + 1; // put the final null
+        md_record.__size__ = wr_size;
 
         /*-------------------------*
          *  Write record content
          *-------------------------*/
         ssize_t ln = write( // write new (record content)
             content_fp,
-            content,
+            wr_content,
             md_record.__size__
         );
+        if(frame && frame != small_frame) {
+            int write_errno = errno;
+            gbmem_free(frame);
+            errno = write_errno;
+        }
         if(ln != (ssize_t)md_record.__size__) {
             /*
              *  A short write returns a count and leaves errno as it was:
@@ -16172,6 +16603,114 @@ PRIVATE int scan_content_in_parts(
 }
 
 /***************************************************************************
+ *  md2_row_content_is_whole() for the row of an encrypted record, whose
+ *  content is inside the content file: see there.
+ ***************************************************************************/
+PRIVATE int md2_row_frame_is_whole(
+    hgobj gobj,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
+    int content_fd,
+    const char *content_path,
+    const md2_record_t *row,
+    uint16_t system_flag
+)
+{
+    BOOL deleted = (system_flag & sf_deleted_instance)? TRUE: FALSE;
+    BOOL large = (row->__size__ > gbmem_get_maximum_block())? TRUE: FALSE;
+
+    if(row->__size__ <= TR2_FRAME_OVERHEAD && !deleted) {
+        return CONTENT_NOT_WHOLE;
+    }
+
+    size_t want = large? TR2_FRAME_HEADER_SIZE: (size_t)row->__size__;
+    if(want > row->__size__) {
+        want = (size_t)row->__size__;
+    }
+    uint8_t *p = gbmem_malloc(want);
+    if(!p) {
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_MEMORY,
+            "msg",          "%s", "Cannot check the torn tail of a md2 file, no memory to read a content: not cut",
+            "path",         "%s", content_path,
+            "size",         "%lu", (unsigned long)want,
+            NULL
+        );
+        return -1;
+    }
+    ssize_t ln = pread(content_fd, p, want, (off_t)row->__offset__);
+    if(ln != (ssize_t)want) {
+        gobj_log_critical(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot check the torn tail of a md2 file, its content file cannot be read: not cut",
+            "path",         "%s", content_path,
+            "offset",       "%lu", (unsigned long)row->__offset__,
+            "read",         "%ld", (long)ln,
+            "errno",        "%d", ln < 0? errno: 0,
+            "serrno",       "%s", ln < 0? strerror(errno): "short read",
+            NULL
+        );
+        gbmem_free(p);
+        return -1;
+    }
+
+    int whole = CONTENT_NOT_WHOLE;
+    if(deleted && p[0] == 0) {
+        /*
+         *  A deleted instance: every byte is 0
+         */
+        if(large) {
+            BOOL nul;
+            BOOL nonzero;
+            gbmem_free(p);
+            if(scan_content_in_parts(
+                    gobj, content_fd, content_path, row->__offset__, row->__size__,
+                    TRUE, &nul, &nonzero) < 0) {
+                return -1;  // Error already logged
+            }
+            return nonzero? CONTENT_NOT_WHOLE: CONTENT_WHOLE;
+        }
+        whole = CONTENT_WHOLE;
+        for(uint64_t i = 0; i < row->__size__; i++) {
+            if(p[i] != 0) {
+                whole = CONTENT_NOT_WHOLE;
+                break;
+            }
+        }
+    } else if(row->__size__ > TR2_FRAME_OVERHEAD &&
+            tr2_cipher_check_frame(p, (size_t)row->__size__) == 0) {
+        if(large) {
+            whole = CONTENT_TOO_LARGE;
+        } else {
+            int opened = cipher_open(
+                gobj,
+                keyring_of_path(content_path),
+                topic_name,
+                key,
+                file_id,
+                row->__offset__,
+                p,
+                (size_t)row->__size__,
+                NULL
+            );
+            if(opened >= 0) {
+                whole = CONTENT_WHOLE;
+            } else if(opened == TR2_CIPHER_NO_KEY) {
+                whole = CONTENT_NO_KEY;
+            } else if(opened == TR2_CIPHER_FAILED) {
+                gbmem_free(p);
+                return -1;  // Error already logged
+            }
+        }
+    }
+    gbmem_free(p);
+    return whole;
+}
+
+/***************************************************************************
  *  Is the content that `row` names WHOLE: what an append wrote for it?
  *  An append writes the text of a json value and one NUL after it (see
  *  tranger2_append_record: json_dumps() and __size__ = its length + 1), so
@@ -16182,9 +16721,17 @@ PRIVATE int scan_content_in_parts(
  *      of a record (RECORD_LOAD_FLAGS), or
  *    - the row is a deleted instance (sf_deleted_instance) and every byte
  *      is 0: tranger2_delete_instance() zeroes it.
- *  sf_zip_record and sf_cipher_record are not implemented: an append
- *  writes no other content. If they are implemented, this check must know
- *  their content too.
+ *  The content of an encrypted record (sf_cipher_record in its row) is a
+ *  frame (tr2_cipher.h), with no NUL at its end. It is whole when it is
+ *  inside the content file, its header is the header of a frame, and its
+ *  tag verifies with the key of the store: a stronger check than a parse.
+ *  The tag covers the topic, the key, the file and the offset, so a frame
+ *  that another row names does not verify. Without the key of the frame
+ *  (a store with no keys, another key version) the check cannot tell:
+ *  CONTENT_NO_KEY. A frame larger than the largest memory block is
+ *  CONTENT_TOO_LARGE when its header is good.
+ *  sf_zip_record is not implemented: an append writes no other content.
+ *  If it is implemented, this check must know its content too.
  *
  *  A content that this process cannot parse is not a content that is not
  *  a record. MEM_MAX_BLOCK is set per yuno, and the yuno that wrote the
@@ -16199,12 +16746,15 @@ PRIVATE int scan_content_in_parts(
  *      The check cannot tell either: CONTENT_TOO_LARGE.
  *  The caller does not cut on CONTENT_TOO_LARGE.
  *
- *  Return CONTENT_WHOLE, CONTENT_NOT_WHOLE, CONTENT_TOO_LARGE, or -1 (a
- *  CRITICAL logged) when the check cannot run: the content file cannot be
- *  read, or no memory.
+ *  Return CONTENT_WHOLE, CONTENT_NOT_WHOLE, CONTENT_TOO_LARGE,
+ *  CONTENT_NO_KEY, or -1 (a CRITICAL logged) when the check cannot run: the
+ *  content file cannot be read, or no memory.
  ***************************************************************************/
 PRIVATE int md2_row_content_is_whole(
     hgobj gobj,
+    const char *topic_name,
+    const char *key,
+    const char *file_id,
     int content_fd,
     const char *content_path,
     const md2_record_t *row,
@@ -16216,6 +16766,36 @@ PRIVATE int md2_row_content_is_whole(
             row->__offset__ > content_size ||
             row->__size__ > content_size - row->__offset__) {
         return CONTENT_NOT_WHOLE;
+    }
+
+    if(system_flag & sf_cipher_record) {
+        /*
+         *  A frame starts with its version, and a deleted one with a 0.
+         *  Another first byte is a plain record that carries the flag (a
+         *  topic created with sf_cipher_record up to 7.34.57): checked
+         *  below as the plain content it is.
+         */
+        uint8_t first = 0;
+        ssize_t first_ln = pread(content_fd, &first, 1, (off_t)row->__offset__);
+        if(first_ln != 1) {
+            gobj_log_critical(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "Cannot check the torn tail of a md2 file, its content file cannot be read: not cut",
+                "path",         "%s", content_path,
+                "offset",       "%lu", (unsigned long)row->__offset__,
+                "read",         "%ld", (long)first_ln,
+                "errno",        "%d", first_ln < 0? errno: 0,
+                "serrno",       "%s", first_ln < 0? strerror(errno): "short read",
+                NULL
+            );
+            return -1;
+        }
+        if(first == TR2_FRAME_VERSION || first == 0) {
+            return md2_row_frame_is_whole(
+                gobj, topic_name, key, file_id, content_fd, content_path, row, system_flag
+            );
+        }
     }
 
     /*
@@ -16350,7 +16930,7 @@ PRIVATE int check_torn_md2_rows(
         end_cause = "its content ends the content file";
     } else {
         int whole = md2_row_content_is_whole(
-            gobj, content_fd, content_path, &end_row, end_flag, content_size
+            gobj, topic_name, key, file_id, content_fd, content_path, &end_row, end_flag, content_size
         );
         if(whole < 0) {
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
@@ -16359,6 +16939,8 @@ PRIVATE int check_torn_md2_rows(
             end_cause = "its content is a whole record of the content file";
         } else if(whole == CONTENT_TOO_LARGE) {
             end_cause = "its content has no NUL but the one at its end, and this process has not the memory to parse it (MEM_MAX_BLOCK): it can be a record written by a yuno with a larger block";
+        } else if(whole == CONTENT_NO_KEY) {
+            end_cause = "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked";
         }
     }
     if(end_cause) {
@@ -16395,13 +16977,15 @@ PRIVATE int check_torn_md2_rows(
     md2_record_t *bad_row = &last_row;
     md2_record_t prev_row;
     int whole = md2_row_content_is_whole(
-        gobj, content_fd, content_path, &last_row, last_flag, content_size
+        gobj, topic_name, key, file_id, content_fd, content_path, &last_row, last_flag, content_size
     );
     if(whole < 0) {
         return TORN_TAIL_NOT_CHECKED;  // Error already logged
     }
     if(whole == CONTENT_TOO_LARGE) {
         cause = "this process has not the memory to parse its content (MEM_MAX_BLOCK): it cannot be checked";
+    } else if(whole == CONTENT_NO_KEY) {
+        cause = "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked";
     } else if(whole == CONTENT_NOT_WHOLE) {
         if(last_row.__size__ == 0 ||
                 last_row.__offset__ > content_size ||
@@ -16417,13 +17001,17 @@ PRIVATE int check_torn_md2_rows(
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
         }
         whole = md2_row_content_is_whole(
-            gobj, content_fd, content_path, &prev_row, prev_flag, content_size
+            gobj, topic_name, key, file_id, content_fd, content_path, &prev_row, prev_flag, content_size
         );
         if(whole < 0) {
             return TORN_TAIL_NOT_CHECKED;  // Error already logged
         }
         if(whole == CONTENT_TOO_LARGE) {
             cause = "this process has not the memory to parse the content of the whole row before it (MEM_MAX_BLOCK): it cannot be checked";
+            bad_at = last_at - row_size;
+            bad_row = &prev_row;
+        } else if(whole == CONTENT_NO_KEY) {
+            cause = "the content of the whole row before it is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked";
             bad_at = last_at - row_size;
             bad_row = &prev_row;
         } else if(whole == CONTENT_NOT_WHOLE) {
@@ -21389,37 +21977,73 @@ PRIVATE json_t *read_record_content(
     }
 
     /*
-     *  Restoring: first decrypt, second decompress
+     *  Restoring: an encrypted record (sf_cipher_record in its row) is a
+     *  frame, see tr2_cipher.h. A first byte 0 is not a frame: it is a
+     *  payload zeroed by tranger2_delete_instance(), read as the empty
+     *  record below. Nor is a content that does not start with the version
+     *  of a frame and ends in a NUL: up to 7.34.57 a topic created with
+     *  sf_cipher_record wrote plain records with the flag in their rows,
+     *  and they are read as what they are (no text of json starts with
+     *  that byte). sf_zip_record is not implemented: when it is, decrypt
+     *  first, decompress second.
      */
-
-// TODO   if(system_flag & sf_cipher_record) {
-//        // if(topic->decrypt_callback) {
-//        //     gbuf = topic->decrypt_callback(
-//        //         topic->user_data,
-//        //         topic,
-//        //         gbuf    // must be owned
-//        //     );
-//        // }
-//    }
-//    if(system_flag & sf_zip_record) {
-//        // if(topic->decompress_callback) {
-//        //     gbuf = topic->decompress_callback(
-//        //         topic->user_data,
-//        //         topic,
-//        //         gbuf    // must be owned
-//        //     );
-//        // }
-//    }
-
+    size_t text_size = md_record_ex->__size__;
+    if((md_record_ex->system_flag & sf_cipher_record) &&
+            !(p[0] == 0 && (md_record_ex->system_flag & sf_deleted_instance)) &&
+            !(p[0] != TR2_FRAME_VERSION && p[text_size - 1] == 0)) {
+        int opened = TR2_CIPHER_BAD_FRAME;
+        char *plain = NULL;
+        if(text_size > TR2_FRAME_OVERHEAD) {
+            plain = gbmem_malloc(text_size - TR2_FRAME_OVERHEAD + 1);
+            if(!plain) {
+                gbmem_free(p);
+                return NULL;    // Error already logged
+            }
+            opened = cipher_open(
+                gobj,
+                tranger_keyring(tranger),
+                tranger2_topic_name(topic),
+                key,
+                file_id,
+                md_record_ex->__offset__,
+                (const uint8_t *)p,
+                text_size,
+                plain
+            );
+        }
+        if(opened < 0) {
+            gobj_log_critical(gobj, 0, // Let continue, will be a message lost
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "Cannot read the record, it is encrypted and it cannot be decrypted",
+                "cause",        "%s", tr2_cipher_strerror(opened),
+                "topic",        "%s", tranger2_topic_name(topic),
+                "key",          "%s", key,
+                "file_id",      "%s", file_id,
+                "key_version",  "%d", tr2_cipher_frame_key_version((const uint8_t *)p, text_size),
+                "__t__",        "%lu", (unsigned long)md_record_ex->__t__,
+                "__size__",     "%lu", (unsigned long)md_record_ex->__size__,
+                "__offset__",   "%lu", (unsigned long)md_record_ex->__offset__,
+                NULL
+            );
+            GBMEM_FREE(plain)
+            gbmem_free(p);
+            return NULL;
+        }
+        plain[opened] = 0;
+        gbmem_free(p);
+        p = plain;
+        text_size = (size_t)opened + 1;
+    }
 
     json_t *record;
     json_error_t error = {0};
     if(empty_string(p)) {
         record = json_object();
     } else {
-        // strnlen, not strlen: p is exactly __size__ bytes and a forged/corrupt
+        // strnlen, not strlen: p is exactly text_size bytes and a forged/corrupt
         // record need not be NUL-terminated, so bound the scan to the buffer.
-        record = json_loadb(p, strnlen(p, md_record_ex->__size__), RECORD_LOAD_FLAGS, &error);
+        record = json_loadb(p, strnlen(p, text_size), RECORD_LOAD_FLAGS, &error);
     }
 
     gbmem_free(p);

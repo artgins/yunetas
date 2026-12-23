@@ -70,6 +70,7 @@ struct arguments
     int print_msg2db;
 
     int dry_run;
+    char *key_file;
 };
 
 const char *argp_program_version = APP " " VERSION;
@@ -103,6 +104,9 @@ static struct argp_option options[] = {
 
 {0,                     0,      0,                  0,      "Modes",            5},
 {"dry-run",             'n',    0,                  0,      "Show resolved path/database/topic and filters, then exit (no listing).", 5},
+
+{0,                     0,      0,                  0,      "Encryption", 30},
+{"key-file",            400,    "FILE",             0,      "File with the keys of an encrypted store (json, mode 0600, see tranger2_set_keys()). Without it the encrypted records are not read.", 30},
 
 {0}
 };
@@ -150,6 +154,10 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
 
     case 'n':
         arguments->dry_run = 1;
+        break;
+
+    case 400:
+        arguments->key_file = arg;
         break;
 
     case ARGP_KEY_ARG:
@@ -434,6 +442,12 @@ PRIVATE int _list_messages(
     if(!tranger) {
         fprintf(stderr, "Can't startup tranger %s\n\n", path);
         exit(-1);
+    }
+    if(arguments.key_file) {
+        if(tranger2_set_keys_from_file(tranger, arguments.key_file) < 0) {
+            fprintf(stderr, "Can't load the keys of the store from %s\n\n", arguments.key_file);
+            exit(-1);
+        }
     }
 
     /*-------------------------------*

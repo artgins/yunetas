@@ -1,7 +1,9 @@
 # Design: timeranger2 writing to disk once a second
 
-Status: **STUDY / PROPOSAL** (2026-12-23). Nothing here is implemented, and no
-figure is measured: §6 says what to measure first. It answers the question
+Status: **MEASURED, §4.3 IMPLEMENTED** (2026-12-23). §9 has the measure, what
+was implemented (the sync, §4.3) and why the batch append (§4.1) and the
+buffer (§4.2) were not. The sections before it are the study as it was
+written. It answers the question
 *"could timeranger2 write to disk every second, to go faster, and would that
 cost reliability?"*. The short answer is in §1. Line numbers are those of
 `timeranger2.c` at `43033e5b7` (after 7.34.57).
@@ -169,3 +171,67 @@ is. It is worth a study of its own after §4.1, not before.
 Measure (§6), then do §4.1. Offer §4.3 as an option, because it is small and
 it makes the store safer, not faster. Keep §4.2 for the day a topic is found
 whose owner accepts the loss in writing.
+
+## 9. The measure, and what was done
+
+### The measure (§6.1)
+
+`perf_timeranger2 tm`, 600 000 appends to one key, in a virtual machine:
+
+| | |
+|---|---|
+| System calls per append (`strace -c`) | 4, not 3: an `lseek` and a `write` for the content, an `lseek` and a `write` for the md2 row |
+| Time of the process | 1.12 s: 0.81 s in user mode, 0.31 s in the kernel |
+| Share of the system calls | about 27 % of an append |
+
+§6.1 put the bar at a third: *"if the three system calls are less than a third
+of the time, none of this is worth its risk"*. The measure is below it.
+
+### The batch append (§4.1): not implemented
+
+- The most a batch can save is those 27 %, and only for the records that go
+  to the SAME file: the same key and the same day. A message of a controller
+  with 500 variables is 500 keys, so 500 files, and a `writev()` per file
+  saves nothing there.
+- The append is one piece of a real path (5 µs of 21, §2): 27 % of it is
+  about 6 % of the path.
+- The write half of an append (`append_content()`) carries the cut of a torn
+  md2 row, the marker of an out-of-order record, the cut back of a content
+  whose row failed, and the feed of the realtime lists, for each record. A
+  batch must keep each of them for a write that fails in the middle of N
+  records. That is new code in the most delicate function of the store.
+
+The gain does not pay for that risk. If a topic is found where many records
+of one key come in one message, measure it there first.
+
+### The buffer (§4.2): not implemented
+
+It loses acknowledged records when a yuno dies. No owner of a topic asked
+for that.
+
+### The sync (§4.3): implemented
+
+A new call, `tranger2_sync()`, and the attribute `sync_ms` of `C_TRANGER`:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "sync_ms": 1000
+}
+```
+
+- Every `sync_ms` milliseconds the master asks the kernel to write to the
+  disk what the store wrote, and it syncs once more at its stop. With the
+  default, 0, nothing changes: there is no timer and no call.
+- It is one `syncfs()` on the directory of the store, not an `fdatasync()`
+  per file as §4.3 said. A store writes two files for each key that got a
+  record, and a store with a thousand active keys would make two thousand
+  calls each second. `syncfs()` is one call. Its cost is that it writes
+  everything the FILESYSTEM holds, of other stores too.
+- **It blocks the yuno while the disk writes**: under a millisecond on a
+  good SSD, tens of milliseconds on a slow disk or with much pending. It
+  makes the store safer, not faster. Measure the yuno with it before a
+  production use.
+- A period with no append makes no system call.

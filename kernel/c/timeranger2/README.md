@@ -786,17 +786,40 @@ with the defects found after the implementation (§16).
 `tr_treedb_hook_hygiene`, ...), and, through `C_TREEDB`,
 `tests/c/c_treedb_literal_wins`. `tests/c/README.md` lists them all.
 
-## Design proposals (not implemented)
+## Encryption at rest
 
-Three studies of features that the store does not have. Each one says what
-exists today, what the feature would cost, what must be measured first and
-which decisions it waits for:
+A store that is given keys writes each new record encrypted (AES-256-GCM, a
+data key per file derived from the key of the store), and its md2 row carries
+`sf_cipher_record`. The md2 rows, the names of the keys and the topic files
+stay in clear. Give the keys with the attribute `keys_file` of `C_TRANGER`,
+or from C:
+
+```c
+tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key_of_64_digits));
+```
+
+A store that encrypted refuses its appends when it is opened with no keys, so
+it never writes plain records by accident. A utility reads such a store with
+`--key-file`. A lost key is lost data.
+[`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13 has the
+format of the key file, the rotation of a key, the way back, the measured
+cost and what is not implemented (a key of a group, a key of the end user).
+
+## Sync to disk
+
+An append does not wait for the disk. `tranger2_sync()` asks the kernel to
+write what the store wrote, and the attribute `sync_ms` of `C_TRANGER` calls
+it on a timer (default 0: never). It bounds what a power cut loses, and it
+blocks the yuno while the disk writes. See
+[`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md) §9.
+
+## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
-  encrypted on disk, post-quantum, with a key of the system, of a group or of
-  the end user (the wiring of `sf_cipher_record`).
+  encrypted on disk with a key of the system (implemented, §13), of a group
+  or of the end user (proposals).
 - [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
-  wiring of `sf_zip_record`), and why a dictionary or closed files give more
-  than a compressor per record.
+  wiring of `sf_zip_record`). Not implemented: §9 says why.
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
-  once a second, what it would gain and the reliability it would cost.
+  once a second. Measured: the batch append and the buffer are not
+  implemented, the sync is (§9).

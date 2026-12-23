@@ -459,6 +459,91 @@ PRIVATE int phase_tm(void)
     return 0;
 }
 
+/***************************************************************************
+ *  What encryption at rest costs: the same appends and the same load of
+ *  one key, in a plain store and in a store with keys. A database of its
+ *  own: a store that encrypted keeps its marker.
+ ***************************************************************************/
+PRIVATE int cipher_role(BOOL encrypted)
+{
+    char database[NAME_MAX];
+    char path[PATH_MAX];
+    snprintf(database, sizeof(database), "%s_cipher", DATABASE);
+    build_path(path, sizeof(path), path_root, database, NULL);
+    rmrdir(path);
+
+    const char *role = encrypted? "encrypted": "plain";
+    char name[64];
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root,
+        "database", database,
+        "master", 1,
+        "on_critical_error", 0
+    ), 0);
+    if(!tranger) {
+        return -1;  // Error already logged
+    }
+    if(encrypted) {
+        if(tranger2_set_keys(tranger, json_pack("{s:{s:s}}",
+                "keys",
+                    "1", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+                )) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;  // Error already logged
+        }
+    }
+    if(!create_topic(tranger, "cipher", 1)) {
+        tranger2_shutdown(tranger);
+        return -1;  // Error already logged
+    }
+    int files = 10;
+    int recs = TM_RECS;
+    double t0 = now_s();
+    for(int f = 0; f < files; f++) {
+        for(int r = 0; r < recs; r++) {
+            if(append(tranger, "cipher", "key0", TM0 + (json_int_t)f*DAY + r*(DAY/recs)) < 0) {
+                tranger2_shutdown(tranger);
+                return -1;  // Error already logged
+            }
+        }
+    }
+    snprintf(name, sizeof(name), "cipher_appends_%s", role);
+    result_line(name, now_s() - t0, files*recs, NULL);
+
+    records_seen = 0;
+    t0 = now_s();
+    json_t *list = tranger2_open_list(
+        tranger, "cipher",
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,
+            "load_record_callback", (json_int_t)(uintptr_t)count_record
+        ),
+        json_object(), "", FALSE, ""
+    );
+    double seconds = now_s() - t0;
+    if(list) {
+        tranger2_close_list(tranger, list);
+    }
+    tranger2_shutdown(tranger);
+    rmrdir(path);
+    if(!list || records_seen != files*recs) {
+        printf("{\"bench\": \"%s\", \"case\": \"cipher_load_%s\", \"records_seen\": %d, \"expected\": %d}\n",
+            BENCH, role, records_seen, files*recs);
+        return -1;
+    }
+    snprintf(name, sizeof(name), "cipher_load_%s", role);
+    result_line(name, seconds, files*recs, NULL);
+    return 0;
+}
+
+PRIVATE int phase_cipher(void)
+{
+    if(cipher_role(FALSE) < 0) {
+        return -1;  // Error already logged
+    }
+    return cipher_role(TRUE);
+}
+
 PRIVATE int phase_read(void)
 {
     json_t *tranger = start_tranger(TRUE);
@@ -800,6 +885,7 @@ int main(int argc, char *argv[])
 
     BOOL do_open = FALSE, do_create = FALSE, do_tm = FALSE, do_read = FALSE, do_rkey = FALSE, any = FALSE;
     BOOL do_keys = FALSE;
+    BOOL do_cipher = FALSE;
     for(int i = 1; i < argc; i++) {
         if(strcmp(argv[i], "--small") == 0) {
             KEYS /= 10;
@@ -829,18 +915,21 @@ int main(int argc, char *argv[])
         } else if(strcmp(argv[i], "keys") == 0) {
             do_keys = TRUE;
             any = TRUE;
+        } else if(strcmp(argv[i], "cipher") == 0) {
+            do_cipher = TRUE;
+            any = TRUE;
         } else if(strncmp(argv[i], "--rkey=", 7) == 0) {
             rk_unanchored = argv[i] + 7;
         } else if(strncmp(argv[i], "--rkey-compiled-max=", 20) == 0) {
             rk_compiled_max = atoi(argv[i] + 20);
         } else {
-            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys]\n", argv[0]);
+            printf("Usage: %s [--small] [--rkey=<pattern>] [--rkey-compiled-max=<bytes>] [open] [create] [tm] [read] [rkey] [keys] [cipher]\n", argv[0]);
             gobj_end();
             return -1;
         }
     }
     if(!any) {
-        do_open = do_create = do_tm = do_read = do_rkey = do_keys = TRUE;
+        do_open = do_create = do_tm = do_read = do_rkey = do_keys = do_cipher = TRUE;
     }
 
     build_path(path_root, sizeof(path_root), getenv("HOME"), "tests_yuneta", NULL);
@@ -892,6 +981,9 @@ int main(int argc, char *argv[])
     }
     if(do_keys && ret == 0) {
         ret = phase_keys();
+    }
+    if(do_cipher && ret == 0) {
+        ret = phase_cipher();
     }
     rmrdir(path_database);
 

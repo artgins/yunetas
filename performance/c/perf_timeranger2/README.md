@@ -26,12 +26,14 @@ as a replica.
 | `keys_load_first` | The store opened again, and the first load of a keyless list with no realtime (`to_rowid` -1) over the 4000 keys: what a treedb does with each topic when it opens. Per key. |
 | `keys_load` | The same load again, mean of 10: the files of the keys are already open. Per key. |
 | `keys_append_each` | One more append to each of the 4000 keys, in turn. Per key. |
+| `cipher_appends_plain`, `cipher_appends_encrypted` | 200 000 appends to one key (10 daily files), in a plain store and in a store with keys (`tranger2_set_keys()`): what encryption at rest costs an append. A database of its own. |
+| `cipher_load_plain`, `cipher_load_encrypted` | The load of those records by a keyless list, per record: what it costs a read. |
 
 ## Run
 
 ```bash
 $YUNETAS_OUTPUTS/bin/perf_timeranger2            # every phase, the reference sizes
-$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read, rkey or keys
+$YUNETAS_OUTPUTS/bin/perf_timeranger2 tm         # one phase: open, create, tm, read, rkey, keys or cipher
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --small    # sizes / 10: what ctest runs
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 '--rkey=(*NO_JIT)(?:a?|b?)(?:~?){30000}(?!)' rkey   # another pattern for the two unanchored cases
 $YUNETAS_OUTPUTS/bin/perf_timeranger2 --rkey-compiled-max=1024 rkey   # their lists with the cap of a peer's list

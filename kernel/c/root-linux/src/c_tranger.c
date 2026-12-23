@@ -240,6 +240,7 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #include <tr_treedb.h>
 
 #include "msg_ievent.h"
+#include "c_timer.h"
 #include "c_yuno.h"
 #include "c_ievent_srv.h"
 #include "c_ievent_cli.h"
@@ -339,6 +340,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_json(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_cipher_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_create_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -475,6 +477,7 @@ PRIVATE const char *feed_id_of_command(
     size_t bfsize
 );
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
+PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -528,7 +531,7 @@ PRIVATE sdata_desc_t pm_create_topic[] = {
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
 SDATAPM (DTP_STRING,    "pkey",         0,              "id",       "Primary Key"),
 SDATAPM (DTP_STRING,    "tkey",         0,              "tm",       "Time Key"),
-SDATAPM (DTP_STRING,    "system_flag",  0,              "sf_string_key", "System flag: sf_string_key|sf_rowid_key|sf_int_key|sf_t_ms|sf_tm_ms, future: sf_zip_record|sf_cipher_record"),
+SDATAPM (DTP_STRING,    "system_flag",  0,              "sf_string_key", "System flag: sf_string_key|sf_rowid_key|sf_int_key|sf_t_ms|sf_tm_ms|sf_cipher_record (the records of the topic are written encrypted: the store needs keys, see the keys_file attribute), future: sf_zip_record"),
 SDATAPM (DTP_JSON,      "jn_cols",      0,              0,          "Cols"),
 SDATAPM (DTP_JSON,      "jn_var",       0,              0,          "Var"),
 SDATA_END()
@@ -677,6 +680,7 @@ SDATACM (DTP_SCHEMA,    "authzs",           0,          pm_authzs,  cmd_authzs, 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "print-tranger",    SDF_AUTHZ_X,    0,      pm_print_tranger,   cmd_print_tranger,  "Print tranger"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,    0,      pm_check_json,      cmd_check_json, "Check json refcounts of the tranger (permission 'read', as print-tranger)"),
+SDATACM2 (DTP_SCHEMA,   "cipher-info",      SDF_AUTHZ_X,    0,      0,                  cmd_cipher_info, "Encryption at rest of the store: whether it has keys, whether it encrypts its new records, and the key versions it holds. Never a key (permission 'read')"),
 SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
 SDATACM2 (DTP_SCHEMA,   "desc",             SDF_AUTHZ_X,    0,      pm_desc,            cmd_desc,           "Schema of topic or full"),
 SDATACM2 (DTP_SCHEMA,   "create-topic",     SDF_AUTHZ_X,    0,      pm_create_topic,    cmd_create_topic,   "Create topic"),
@@ -715,6 +719,8 @@ SDATA (DTP_INTEGER,     "xpermission",      SDF_RD,             "1528",         
 SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          "Use in creation, default 432 (0660 in octal)"),
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
+SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
@@ -794,6 +800,7 @@ typedef struct _PRIVATE_DATA {
     json_t *lists;      // open lists registry: list_id -> integer pointer of the list handle
     json_t *iterators;  // open iterators registry: iterator_id -> integer pointer of the iterator handle
     json_t *rts;        // open realtime feeds registry: rt_id -> integer pointer of the rt handle
+    hgobj gobj_sync_timer;  // only with sync_ms > 0 in a master
 
 } PRIVATE_DATA;
 
@@ -853,6 +860,31 @@ PRIVATE void mt_create(hgobj gobj)
         yev_loop
     );
     gobj_write_pointer_attr(gobj, "tranger", priv->tranger);
+
+    /*
+     *  Encryption at rest: the keys come before any topic is opened.
+     *  Keys that were asked for and do not load never leave a store that
+     *  writes plain records.
+     */
+    const char *keys_file = gobj_read_str_attr(gobj, "keys_file");
+    if(priv->tranger && !empty_string(keys_file)) {
+        if(tranger2_set_keys_from_file(priv->tranger, keys_file) < 0) {
+            tranger2_require_keys(priv->tranger);
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
+                "keys_file",    "%s", keys_file,
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        }
+    }
+
+    if(gobj_read_integer_attr(gobj, "sync_ms") > 0 && gobj_read_bool_attr(gobj, "master")) {
+        priv->gobj_sync_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    }
 
     priv->lists = json_object();
     priv->iterators = json_object();
@@ -2366,6 +2398,11 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_sync_timer) {
+        set_timeout_periodic(priv->gobj_sync_timer, gobj_read_integer_attr(gobj, "sync_ms"));
+    }
     return 0;
 }
 
@@ -2382,6 +2419,10 @@ PRIVATE int mt_stop(hgobj gobj)
      *  still live, drop them all.
      */
     drop_handles_of_topic(gobj, "");
+    if(priv->gobj_sync_timer) {
+        clear_timeout(priv->gobj_sync_timer);
+        tranger2_sync(priv->tranger);   // Error already logged
+    }
     tranger2_stop(priv->tranger);
     return 0;
 }
@@ -2531,6 +2572,39 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
         0,
         0,
         shown,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_cipher_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "read";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        tranger2_keys_info(priv->tranger),
         kw  // owned
     );
 }
@@ -6593,6 +6667,19 @@ PRIVATE int mt_subscription_deleted(
  *  The subscription goes with it: this service asked for it when that
  *  session opened its first handle, and there is nothing left to watch.
  ***************************************************************************/
+PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    tranger2_sync(priv->tranger);   // Error already logged
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     reap_handles_of(gobj, src, TRUE);
@@ -6768,6 +6855,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_idle[] = {
         {EV_TRANGER_ADD_RECORD,       ac_tranger_add_record,      0},
         {EV_ON_CLOSE,                 ac_on_close,                0},
+        {EV_TIMEOUT_PERIODIC,         ac_sync,                    0},
         {0,0,0}
     };
     states_t states[] = {
@@ -6781,6 +6869,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         /*  The death of a session that opened handles here: this service
          *  subscribes to it (watch_owner), the client asks for nothing.  */
         {EV_ON_CLOSE,                   0},
+        /*  The sync timer, a child that exists only with sync_ms > 0  */
+        {EV_TIMEOUT_PERIODIC,           0},
         {0, 0}
     };
 

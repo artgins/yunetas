@@ -1,0 +1,295 @@
+/****************************************************************************
+ *          test_c_tranger_cipher.c
+ *
+ *  Encryption at rest through C_TRANGER: its `keys_file` attribute and its
+ *  `cipher-info` command.
+ *
+ *      - a C_TRANGER with a `keys_file`: `cipher-info` says that the store
+ *        has keys and encrypts, with its key versions and never a key; a
+ *        record added by command is not in clear in the content file, and
+ *        a list by command reads it back;
+ *      - a C_TRANGER whose `keys_file` does not load: a CRITICAL at its
+ *        `on_critical_error`, and its add-record is refused. The store
+ *        writes no plain record because its keys were lost.
+ *
+ *  The first C_TRANGER is the yuno; the second is a service of it, on
+ *  another store.
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <limits.h>
+
+#include <yunetas.h>
+#include <testing.h>
+
+#define APP         "test_c_tranger_cipher"
+
+#define DATABASE    "tr_c_tranger_cipher"
+#define DATABASE2   "tr_c_tranger_cipher2"
+#define TOPIC_NAME  "topic_cipher"
+#define BASE_T      946684800   // 2000-01-01T00:00:00+0000
+#define MARK        "PLAINTEXT-MARK"
+#define KEY_1       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+/***************************************************************
+ *              Data
+ ***************************************************************/
+PRIVATE int global_result = 0;
+
+PRIVATE BOOL test_authz_checker(hgobj gobj, const char *authz, json_t *kw, hgobj src)
+{
+    KW_DECREF(kw)
+    return TRUE;
+}
+
+/***************************************************************
+ *              Check helpers
+ ***************************************************************/
+PRIVATE void check_int(const char *name, json_int_t got, json_int_t expected)
+{
+    if(got != expected) {
+        printf("FAIL %-60s got %lld expected %lld\n",
+            name, (long long)got, (long long)expected);
+        global_result += -1;
+    } else {
+        printf("ok   %-60s (%lld)\n", name, (long long)got);
+    }
+}
+
+PRIVATE void check_bool(const char *name, BOOL got, BOOL expected)
+{
+    if((got?1:0) != (expected?1:0)) {
+        printf("FAIL %-60s got %s expected %s\n",
+            name, got?"TRUE":"FALSE", expected?"TRUE":"FALSE");
+        global_result += -1;
+    } else {
+        printf("ok   %-60s (%s)\n", name, got?"TRUE":"FALSE");
+    }
+}
+
+PRIVATE json_int_t command_result(hgobj gobj, const char *command, json_t *kw)
+{
+    json_t *r = gobj_command(gobj, command, kw, gobj);
+    json_int_t result = kw_get_int(0, r, "result", -999, 0);
+    JSON_DECREF(r)
+    return result;
+}
+
+PRIVATE json_int_t add_record(hgobj gobj, int v)
+{
+    return command_result(gobj, "add-record", json_pack("{s:s, s:I, s:{s:s, s:I, s:s}}",
+        "topic_name", TOPIC_NAME,
+        "__t__", (json_int_t)(BASE_T + v),
+        "record",
+            "id", "A",
+            "tm", (json_int_t)(BASE_T + v),
+            "content", MARK
+    ));
+}
+
+/*  How many times the mark is in the content file of key A  */
+PRIVATE int count_mark(const char *path_database)
+{
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_database, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
+    off_t size = filesize(path);
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    char *p = gbmem_malloc(size + 1);
+    if(fd < 0 || !p || read(fd, p, size) != size) {
+        if(fd >= 0) {
+            close(fd);
+        }
+        GBMEM_FREE(p)
+        return -1;
+    }
+    close(fd);
+    int count = 0;
+    size_t mark_len = strlen(MARK);
+    for(off_t i = 0; i + (off_t)mark_len <= size; i++) {
+        if(memcmp(p + i, MARK, mark_len) == 0) {
+            count++;
+        }
+    }
+    gbmem_free(p);
+    return count;
+}
+
+/***************************************************************************
+ *              Test
+ ***************************************************************************/
+PRIVATE int do_test(void)
+{
+    global_result = 0;
+    json_t *r;
+
+    const char *home = getenv("HOME");
+    char path_root[PATH_MAX];
+    char path_database[PATH_MAX];
+    char path_database2[PATH_MAX];
+    char path_keys[PATH_MAX];
+    char path_no_keys[PATH_MAX];
+    build_path(path_root, sizeof(path_root), home, "tests_yuneta", NULL);
+    mkrdir(path_root, 02770);
+    build_path(path_database, sizeof(path_database), path_root, DATABASE, NULL);
+    build_path(path_database2, sizeof(path_database2), path_root, DATABASE2, NULL);
+    build_path(path_keys, sizeof(path_keys), path_root, DATABASE ".keys", NULL);
+    build_path(path_no_keys, sizeof(path_no_keys), path_root, DATABASE ".nokeys", NULL);
+    rmrdir(path_database);
+    rmrdir(path_database2);
+    unlink(path_keys);
+    unlink(path_no_keys);
+
+    int fd = open(path_keys, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600);
+    const char *text = "{\"keys\": {\"1\": \"" KEY_1 "\"}}";
+    if(fd < 0 || write(fd, text, strlen(text)) != (ssize_t)strlen(text)) {
+        printf("%s: FAIL (key file)\n", APP);
+        return -1;
+    }
+    close(fd);
+
+    if(register_c_tranger() != 0 || register_c_timer() != 0) {
+        printf("%s: FAIL (register gclasses)\n", APP);
+        return -1;
+    }
+
+    /*-------------------------------------------------*
+     *      A C_TRANGER with its keys
+     *-------------------------------------------------*/
+    set_expected_results("cipher: a store with a keys_file", NULL, NULL, NULL, 1);
+    hgobj yuno = gobj_create_yuno(
+        "tranger",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i, s:s}",
+            "path", path_root,
+            "database", DATABASE,
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK,
+            "keys_file", path_keys
+        )
+    );
+    if(!yuno) {
+        printf("%s: FAIL (gobj_create_yuno)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(yuno, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_int("add-record", add_record(yuno, 1), 0);
+    check_int("add-record", add_record(yuno, 2), 0);
+    check_int("the records are not in clear in the content file", count_mark(path_database), 0);
+
+    r = gobj_command(yuno, "cipher-info", json_object(), yuno);
+    json_t *jn_data = kw_get_dict(0, r, "data", 0, 0);
+    check_int("cipher-info", kw_get_int(0, r, "result", -999, 0), 0);
+    check_bool("cipher-info: the store has keys", kw_get_bool(0, jn_data, "keys", 0, 0), TRUE);
+    check_bool("cipher-info: it encrypts", kw_get_bool(0, jn_data, "encrypt", 0, 0), TRUE);
+    check_bool("cipher-info: it has the marker", kw_get_bool(0, jn_data, "required", 0, 0), TRUE);
+    check_int("cipher-info: the current version", kw_get_int(0, jn_data, "current", 0, 0), 1);
+    char *answer = json_dumps(r, JSON_COMPACT);
+    check_bool("cipher-info: no key in the answer", answer && strstr(answer, KEY_1) != NULL, FALSE);
+    if(answer) {
+        gbmem_free(answer);
+    }
+    JSON_DECREF(r)
+
+    r = gobj_command(yuno, "open-list",
+        json_pack("{s:s, s:s, s:s, s:b}",
+            "list_id", "all", "topic_name", TOPIC_NAME, "key", "A", "return_data", 1), yuno);
+    check_int("open-list", kw_get_int(0, r, "result", -999, 0), 0);
+    json_t *jn_records = kw_get_list(0, r, "data", 0, 0);
+    check_int("its 2 records", json_array_size(jn_records), 2);
+    check_bool("read back in clear",
+        strcmp(kw_get_str(0, json_array_get(jn_records, 0), "content", "", 0), MARK) == 0, TRUE);
+    JSON_DECREF(r)
+    global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      A C_TRANGER whose keys do not load
+     *-------------------------------------------------*/
+    set_expected_results("cipher: a keys_file that does not load",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", "Cannot read the file of keys of the store",
+            "msg", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+        ), NULL, NULL, 1
+    );
+    hgobj tranger2 = gobj_create_service(
+        "tranger2",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i, s:s}",
+            "path", path_root,
+            "database", DATABASE2,
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK,
+            "keys_file", path_no_keys
+        ),
+        yuno
+    );
+    if(!tranger2) {
+        printf("%s: FAIL (the second C_TRANGER)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(tranger2, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_bool("add-record with no keys: refused", add_record(tranger2, 1) < 0, TRUE);
+    char path_content[PATH_MAX];
+    build_path(path_content, sizeof(path_content),
+        path_database2, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
+    check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
+    global_result += test_json(NULL);
+
+    unlink(path_keys);
+    return global_result;
+}
+
+/***************************************************************************
+ *              Main
+ ***************************************************************************/
+int main(int argc, char *argv[])
+{
+    sys_malloc_fn_t malloc_func;
+    sys_free_fn_t free_func;
+    gbmem_get_json_allocators(&malloc_func, &free_func);
+    json_set_alloc_funcs(malloc_func, free_func);
+
+    unsigned long memory_check_list[] = {0}; // WARNING: list ended with 0
+    set_memory_check_list(memory_check_list);
+
+    gobj_start_up(
+        argc, argv,
+        NULL,               // jn_global_settings
+        NULL,               // persistent_attrs
+        command_parser,     // global_command_parser (C_TRANGER has no mt_command_parser)
+        NULL,               // global_stats_parser
+        test_authz_checker, // global_authz_checker: every permission
+        NULL                // global_authentication_parser
+    );
+    gobj_log_add_handler("stdout", "stdout", LOG_OPT_ALL, 0);
+
+    /*
+     *  Errors only: this test's yuno IS the C_TRANGER, so every answer that
+     *  names the yuno warns that it has no `yuno_role_plus_name` (see
+     *  test_c_tranger)
+     */
+    gobj_log_register_handler("testing", 0, capture_log_write, 0);
+    gobj_log_add_handler("test_capture", "testing", LOG_OPT_UP_ERROR, 0);
+
+    int result = do_test();
+
+    gobj_end();
+
+    size_t leaked = get_cur_system_memory();
+    if(leaked != 0) {
+        printf("%s: FAIL system memory not free: %zu\n", APP, leaked);
+        print_track_mem();
+        result += -1;
+    }
+
+    printf("\n%s: %s\n", APP, result==0? "PASS" : "FAIL");
+    return test_exit_code(result);
+}
