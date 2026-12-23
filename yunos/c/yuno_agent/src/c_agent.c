@@ -13474,16 +13474,16 @@ PRIVATE json_t *cmd_upload_gui(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: upload-gui: a path too long", gobj_yuno_role_plus_name()), 0, 0, kw);
     }
-    char command[PATH_MAX*5 + 256];
+    char command[PATH_MAX*6 + 256];
     char out[WEBSERVER_OUTPUT_MAX];
     int rc = -1;
     if(!gui_bundle_fits(gobj, gui_dir, upload, why, sizeof(why))) {
         snprintf(out, sizeof(out), "%s", why);
     } else if(snprintf(command, sizeof(command),
-            "mkdir -m 0755 '%s' && tar -xzf '%s' -C '%s' --no-same-owner --no-same-permissions "
-            "&& chmod -R u+rwX,go+rX,go-w '%s' && test -z \"$(find '%s' -type l -print -quit)\" "
+            "mkdir '%s' && chmod 2775 '%s' && tar -xzf '%s' -C '%s' --no-same-owner --no-same-permissions "
+            "&& chmod -R ug+rwX,o+rX,o-w '%s' && test -z \"$(find '%s' -type l -print -quit)\" "
             "|| { echo 'a symbolic link in the bundle, or tar failed'; false; }",
-            new_dir, upload, new_dir, new_dir, new_dir) >= (int)sizeof(command)) {
+            new_dir, new_dir, upload, new_dir, new_dir, new_dir) >= (int)sizeof(command)) {
         snprintf(out, sizeof(out), "%s", "a path too long");
     } else {
         rc = run_shell_ms(command, gobj_read_integer_attr(gobj, "timeout_unpack_gui"), out, sizeof(out));

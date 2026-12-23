@@ -1694,6 +1694,8 @@ agent does these steps:
 3. It unpacks the file into `/yuneta/gui/.<fqdn>.new-<time>/` (`tar`, with
    no owner and no mode of the archive). A bundle with a symbolic link is
    refused, and nothing changes.
+   The directories get the mode `2775` and the files `664`: `yuneta` and its
+   group write, the others only read. Up to 7.35.0 the group did not write.
 4. It exchanges that directory with `/yuneta/gui/<fqdn>/` in one step
    (`renameat2(RENAME_EXCHANGE)`). So nginx never serves half a bundle.
 5. It keeps the old version as `/yuneta/gui/.<fqdn>.prev-<time>/`, the

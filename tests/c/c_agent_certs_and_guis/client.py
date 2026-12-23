@@ -266,6 +266,11 @@ async def guis(ws):
     r = await upload(ws, "app.example", bundle([("index.html", 10), ("assets/app.js", 1000)]))
     check("upload-gui of a bundle: %s" % comment(r),
         r.get("result") == 0 and os.path.exists(GUI + "/app.example/index.html"))
+    #   yuneta and its group write under /yuneta, the others only read
+    modes = [oct(os.stat(GUI + "/app.example" + name).st_mode & 0o7777)
+        for name in ("", "/assets", "/index.html", "/assets/app.js")]
+    check("the modes of the SPA, its directory, a file: %s" % modes,
+        modes == ["0o2775", "0o2775", "0o664", "0o664"])
     check("an upload left two hours ago is removed, one of now stays",
         not os.path.exists(left) and os.path.exists(now))
     os.unlink(now)

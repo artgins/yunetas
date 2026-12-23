@@ -35,7 +35,8 @@ things that they need fails. The sandbox also has these parts:
    `delete-cert` is refused, but not with `force=1`. A certificate that nobody
    uses is deleted.
 6. `upload-gui`: a bundle goes in place, and an upload of another SPA left
-   two hours ago is removed. A bundle that does not fit in the disk is
+   two hours ago is removed. The group writes in what is published: the
+   directories are `2775` and the files `664`. A bundle that does not fit in the disk is
    refused with its first part, and one that does not fit when it is unpacked
    is refused too. So is one of 19000 files of 1 byte (they take 74 MB of
    blocks), one of 20001 files, and one with more files than the inodes that

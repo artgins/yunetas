@@ -1,5 +1,13 @@
 # **Changelog**
 
+## v7.35.1 (unreleased)
+
+- **The group `yuneta` writes in a SPA that `upload-gui` publishes.** Its
+  directories get the mode `2775` and its files `664`, as the rest of
+  `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
+  `yuneta` wrote there. A SPA published before gets the new modes when
+  you publish it again. Test: `test_c_agent_certs_and_guis`.
+
 ## v7.35.0 (2026-12-23)
 
 The corrections of the review of 7.34.57, which six rounds made: the last one
