@@ -204,7 +204,9 @@ whose `keys_file` does not load:
   and its `add-record` is refused; a replica logs it as an ERROR.
 - A third `C_TRANGER` has `groups_keys_dir`, `groups_autocreate` and
   `topic_groups` with `"{key}"`: the file of keys of a group is made at its
-  first record, `cipher-info` names the group, and after the file is
+  first record, `cipher-info` names the group, and it says that the topic of
+  the other entry of `topic_groups`, a name with a typing error, is not open.
+  After the file is
   deleted and `reload-keys` the records of the group are not read and its
   appends are refused: no new keys are made.
 - A fourth `C_TRANGER` has `topic_groups` and no `groups_keys_dir`, and a
@@ -213,6 +215,8 @@ whose `keys_file` does not load:
   its `add-record` is refused with nothing written. A record of a group is
   never written with the key of the store: `reload-keys` of the fourth one
   answers -1, and its appends stay refused.
+- A `C_QIOGATE` whose `topic_groups` names its topic makes its store. With
+  another name the queue is not opened and no store is made.
 - Two faults of the start that `reload-keys` ends, with no restart: a
   `keys_file` that is not there, and a directory of groups that others can
   read. When the fault is over, `reload-keys` answers 0 and the next record is
@@ -227,5 +231,8 @@ counts each `syncfs()` and each fsync of the loop:
   event, whose `gen` is the one of the append. It is answered also with
   nothing to write. Four requests, two before an append and two after it, get
   two answers. With nobody asking, nothing is published.
-- A sync that fails answers -1. A replica refuses the request.
+- A sync that fails answers -1. An append made while that sync was on, whose
+  sender asked too, hears the -1 with its own generation before the answer of
+  the next sync. It is the same when the sync that failed was the one of the
+  timer. A replica refuses the request.
 - With no `sync_ms` nothing is synced, unless somebody asks.

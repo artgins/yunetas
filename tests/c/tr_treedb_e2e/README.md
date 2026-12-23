@@ -20,9 +20,10 @@ be.
    'e2e' column is a plain string that the engine never reads"*).
 
 4. A topic that names its `e2e` column in its `pkey2s` is refused and not
-   made (*"Topic refused: a pkey2 is an 'e2e' column"*): the engine reads a
-   secondary key, and the client writes another text at each update. The
-   same topic with another column as its `pkey2s` opens.
+   made (*"Topic refused: its tkey or a pkey2 is an 'e2e' column"*): the
+   engine reads a secondary key, and the client writes another text at each
+   update. So is a topic that names it in its `tkey`. The same topic with
+   another column as its `pkey2s` opens.
 
 5. The flag put on a column that has plain values: they stay in clear until
    the client writes them encrypted. Each open of the treedb says with one

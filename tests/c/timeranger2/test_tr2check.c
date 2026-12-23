@@ -320,7 +320,8 @@ PRIVATE int test_encrypted_store(const char *path_root)
     result += check_cipher_run("a key of the store alone", path_topic, key_p, 0, "");
     result += check_cipher_run("the keys of the store and of its groups", path_topic, both, 0, "");
     result += check_cipher_run("the groups alone", path_topic, groups_only, 2, "needs --key-file");
-    result += check_cipher_run("the keys of another store", path_topic, other_file, 2, "another store");
+    result += check_cipher_run("the keys of another store", path_topic, other_file, 2,
+        "not the keys of this store");
 
     /*
      *  A byte of the last record of P changes: a defect of the topic

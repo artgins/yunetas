@@ -46,6 +46,17 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   It leaves the mark `<group>.gone` beside the file, with the last version
   and no key. `list-store-keys` does not list it, and `create-store-key` of
   the same group makes the version after it.
+- `delete-store-key` of a store with two groups says that the keys of the two
+  are still there, and `list-store-keys` lists the store with `groups` 2 and an
+  `error`, until they are deleted too.
+- `read-file`, `read-json` and `read-binary-file` refuse a file of keys, by its
+  path, by a path with `..` and through a link of another directory. They
+  answer another file of the agent.
+- `rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
+  link.
+- A temporary file of keys whose process died is deleted at the next write.
+  The one of a process that lives stays. A group with a name of 247 bytes, the
+  longest one, is created, rotated and deleted.
 
 No answer has a key. After the agent stops in order, `run_test.sh` checks
 that its log and the audit of its commands have no key either, that

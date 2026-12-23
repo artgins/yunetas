@@ -720,12 +720,14 @@ PRIVATE int set_store_keys(json_t *tranger)
     }
     if(arguments.key_file &&
             tranger2_set_keys_from_file(tranger, arguments.key_file) < 0) {
-        say_error("%s: cannot load the keys of the store from '%s'", NAME, arguments.key_file);
+        say_error("%s: cannot load the keys of the store from '%s': %s",
+            NAME, arguments.key_file, gobj_log_last_message());
         return -1;
     }
     if(arguments.groups_dir &&
             tranger2_set_groups_dir(tranger, arguments.groups_dir, FALSE) < 0) {
-        say_error("%s: cannot use the keys of the groups of '%s'", NAME, arguments.groups_dir);
+        say_error("%s: cannot use the keys of the groups of '%s': %s",
+            NAME, arguments.groups_dir, gobj_log_last_message());
         return -1;
     }
     return 0;

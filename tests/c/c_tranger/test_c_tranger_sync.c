@@ -16,7 +16,10 @@
  *         Asked twice with nothing between them: one.
  *      5. The timer (EV_TIMEOUT_PERIODIC): the files are synced and nobody
  *         is told, because nobody asked.
- *      6. A sync that fails: the answer says -1.
+ *      6. A sync that fails: the answer says -1. An append made while it
+ *         was on, that asks too: it hears the -1 with its generation, before
+ *         the answer of the sync that follows. Also when the sync that
+ *         failed was the one of the timer, for which nobody asked.
  *      7. The stop with an append not synced: one syncfs(), no event.
  *      8. A replica: EV_TRANGER_SYNC is refused.
  *      9. With no sync_ms: no syncfs() at the start nor at the stop. With
@@ -53,6 +56,8 @@ PRIVATE int not_a_file[2];
 PRIVATE int answers = 0;
 PRIVATE int last_result = 99;
 PRIVATE json_int_t last_gen = 0;
+PRIVATE int first_result = 99;
+PRIVATE json_int_t first_gen = 0;
 
 /***************************************************************
  *              Prototypes
@@ -103,6 +108,10 @@ PRIVATE int ac_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     answers++;
     last_result = (int)kw_get_int(gobj, kw, "result", 99, KW_REQUIRED);
     last_gen = kw_get_int(gobj, kw, "gen", 0, KW_REQUIRED);
+    if(answers == 1) {
+        first_result = last_result;
+        first_gen = last_gen;
+    }
     KW_DECREF(kw)
     return 0;
 }
@@ -263,6 +272,23 @@ PRIVATE void do_test(hgobj yuno)
     check_int("6. one answer", answers, 1);
     check_int("6. it is not in the disk", last_result, -1);
 
+    for(int by_timer = 0; by_timer < 2; by_timer++) {
+        const char *event = by_timer? EV_TIMEOUT_PERIODIC : EV_TRANGER_SYNC;
+        reset_counters();
+        append(tranger, "A");
+        fsync_fails = TRUE;
+        gobj_send_event(store, event, json_object(), by_timer? store : listener);
+        fsync_fails = FALSE;
+        append(tranger, "A");   // the fsync that fails can have it
+        gen = (json_int_t)tranger2_write_gen();
+        gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
+        run_loop(50);
+        check_int("6. written meanwhile: the failure and the next", answers, 2);
+        check_int("6. the failure came first", first_result, -1);
+        check_int("6. and it has the append", first_gen, gen);
+        check_int("6. the next one is good", last_result, 0);
+    }
+
     /*----------------------------------*/
     reset_counters();
     append(tranger, "A");
@@ -319,7 +345,11 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", "Cannot sync a file of the store to its disk",
+            "msg", "The store is not whole in its disk: files not synced",
+            "msg", "Cannot sync a file of the store to its disk",
+            "msg", "The store is not whole in its disk: files not synced",
             "msg", "Cannot sync a file of the store to its disk",
             "msg", "The store is not whole in its disk: files not synced",
             "msg", "Only a running master syncs its store"

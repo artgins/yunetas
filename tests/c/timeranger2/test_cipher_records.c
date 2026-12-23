@@ -97,6 +97,8 @@
 #define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
 #define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
 #define CAUSE_BAD_TAG "the content of the row is the frame of an encrypted record, and its tag does not verify: the keys given are of another store, or the content is damaged"
+#define MSG_OTHER_KEYS "These are not the keys of this store: a version of them is another key than the one it was written with. Refused"
+#define MSG_BAD_MARKER "The marker of a store that encrypts has not the fingerprints of its keys: they cannot be checked, refused"
 #define MSG_BAD_KEY "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}"
 
 /***************************************************************
@@ -390,6 +392,9 @@ PRIVATE int test_encrypted_store(void)
     json_t *jn_expected = json_pack("{s:b, s:b, s:b, s:i, s:[i], s:{s:i, s:i}}",
         "keys", 1, "encrypt", 1, "required", 1, "current", 1, "versions", 1,
         "not_read", "no_key", 0, "bad_tag", 0);
+    result += expect_int("1. the fingerprint of the keys",
+        (long)strlen(kw_get_str(0, jn_info, "fingerprint", "", 0)), 32);
+    json_object_del(jn_info, "fingerprint");
     if(!json_equal(jn_info, jn_expected)) {
         printf("%sERROR%s --> 1: keys info\n", On_Red BWhite, Color_Off);
         gobj_trace_json(0, jn_info, "found");
@@ -486,9 +491,84 @@ PRIVATE int test_wrong_key(void)
     tranger2_shutdown(tranger);
     discard_expected_results();
 
+    set_expected_results("3. the store knows that they are not its keys",
+        json_pack("[{s:s, s:s}, {s:s}, {s:s}, {s:s}]",
+            "msg", MSG_OTHER_KEYS, "version", "1",
+            "msg", MSG_NOT_READ,
+            "msg", MSG_LOAD_STOPS,
+            "msg", MSG_NOT_APPENDED
+        ), NULL, NULL, 1
+    );
+    off_t size = file_size_of("json");
+    tranger = reopen(NULL);
+    result += expect_int("3. a wrong key is refused",
+        tranger2_set_keys(tranger, keys(KEY_1_BAD, NULL, 0, 1)), -1);
+    json_t *jn_info = tranger2_keys_info(tranger);
+    result += expect_int("3. the tranger has no keys", kw_get_bool(0, jn_info, "keys", 1, 0), 0);
+    JSON_DECREF(jn_info)
+    result += check_list(tranger, "3. the list", "");
+    result += expect_int("3. nothing is appended", append(tranger, 4), -1);
+    result += expect_int("3. size of the content file", (long)file_size_of("json"), (long)size);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  The good keys back, then a second version: the store learns it. From
+     *  then on another key 2 is refused, alone or with the good key 1, and
+     *  the keys the tranger has stay
+     */
+    set_expected_results("3. the versions of the store",
+        json_pack("[{s:s, s:s}, {s:s, s:s}]",
+            "msg", MSG_OTHER_KEYS, "version", "2",
+            "msg", MSG_OTHER_KEYS, "version", "2"
+        ), NULL, NULL, 1
+    );
+    tranger = reopen(keys(KEY_1, NULL, 0, 1));
+    result += expect_int("3. appended with the good key", append(tranger, 4), 0);
+    result += expect_int("3. a new version is taken",
+        tranger2_set_keys(tranger, keys(KEY_1, KEY_2, 2, 1)), 0);
+    result += expect_int("3. appended with the version 2", append(tranger, 5), 0);
+    result += expect_int("3. another key 2 is refused",
+        tranger2_set_keys(tranger, keys(KEY_1, KEY_1_BAD, 2, 1)), -1);
+    result += expect_int("3. alone too",
+        tranger2_set_keys(tranger, keys(NULL, KEY_1_BAD, 2, 1)), -1);
+    result += expect_int("3. appended with the keys it had", append(tranger, 6), 0);
+    tranger2_shutdown(tranger);
+    tranger = reopen(keys(KEY_1, KEY_2, 2, 1));
+    result += check_list(tranger, "3. all of them", "A@1 A@2 A@3 A@4 A@5 A@6");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  The marker is not taken for good when it is not
+     */
+    char marker[PATH_MAX];
+    build_path(marker, sizeof(marker), path_database, "__timeranger2__.encrypted", NULL);
+    set_expected_results("3. a marker that does not load",
+        json_pack("[{s:s}]", "msg", MSG_BAD_MARKER), NULL, NULL, 1
+    );
+    int fd = open(marker, O_WRONLY|O_TRUNC|O_CLOEXEC);
+    if(fd < 0 || write(fd, "{}", 2) != 2) {
+        printf("%sERROR%s --> 3: cannot write %s\n", On_Red BWhite, Color_Off, marker);
+        result += -1;
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    tranger = startup(NULL);
+    result += expect_int("3. its keys cannot be checked: refused",
+        tranger2_set_keys(tranger, keys(KEY_1, KEY_2, 2, 1)), -1);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  With no marker (its keys were lost, and somebody took it away to go
+     *  on with new ones) the tag of each record is what says it
+     */
+    unlink(marker);
     set_expected_results("3. a wrong key reads nothing", not_read(), NULL, NULL, 1);
     tranger = reopen(keys(KEY_1_BAD, NULL, 0, 1));
-    result += check_list(tranger, "3. the list", "");
+    result += check_list(tranger, "3. the list with no marker", "");
     result += check_not_read(tranger, "3. not read, bad tag", 0, 1);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
@@ -617,6 +697,12 @@ PRIVATE int test_torn_md2(void)
     result += test_json(NULL);
     result += expect_int("6. md2 size, not cut", (long)file_size_of("md2"), 3*ROW + TORN);
 
+    /*
+     *  With its marker the store refuses the keys of another one (case 3)
+     */
+    char marker[PATH_MAX];
+    build_path(marker, sizeof(marker), path_database, "__timeranger2__.encrypted", NULL);
+    unlink(marker);
     set_expected_results("6. nor a master with the keys of another store",
         json_pack("[{s:s, s:s, s:i}, {s:s}]",
             "msg", MSG_NOT_CUT, "cause", CAUSE_BAD_TAG, "md2_size", 3*ROW + TORN,
@@ -628,6 +714,7 @@ PRIVATE int test_torn_md2(void)
     result += test_json(NULL);
     result += expect_int("6. md2 size, not cut either", (long)file_size_of("md2"), 3*ROW + TORN);
 
+    unlink(marker);     // it has the wrong keys now
     set_expected_results("6. the master with the keys cuts the torn row back",
         json_pack("[{s:s, s:s, s:s, s:i, s:i}]",
             "msg", MSG_CUT,

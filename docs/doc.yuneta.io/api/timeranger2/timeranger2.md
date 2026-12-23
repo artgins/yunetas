@@ -4153,8 +4153,8 @@ int tranger2_set_keys(
 
 **Returns**
 
-`0`, or `-1` (logged) for a bad keyring or no memory. On `-1` the tranger
-keeps the keys it had. A process has as many stores with keys as it needs.
+`0`, or `-1` (logged) for a bad keyring, for keys that are not the ones of the
+store, or for no memory. On `-1` the tranger keeps the keys it had. A process has as many stores with keys as it needs.
 
 **Notes**
 
@@ -4166,6 +4166,13 @@ keeps the keys it had. A process has as many stores with keys as it needs.
 - A master that encrypts leaves the marker `__timeranger2__.encrypted` in the
   store. A master that opens the store with no keys refuses every append.
   Only keys with `"encrypt": false` remove the marker.
+- The marker holds the fingerprint of each key version, for example
+  `{"fingerprints": {"1": "0f6c2b1d9a7e4c35b8d2f1a06e7c9b44"}}`. Keys with
+  another key under one of those versions are refused with the ERROR *"These
+  are not the keys of this store: a version of them is another key than the
+  one it was written with. Refused"*. A master adds the fingerprint of a new
+  version. If the keys are lost for good, delete the marker by hand to go on
+  with new ones: the old records do not load any more.
 - A frame is bound to its topic, key, file and offset. The topic is the
   `topic_name` of its `topic_desc.json`, not the name of its directory: a
   topic whose directory was renamed
@@ -4751,13 +4758,18 @@ json_t *tranger2_keys_info(
 **Returns**
 
 A json that is yours, for example
-`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}}`.
-`required` says that the store has the marker of a store that encrypts.
+`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}, "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`.
+`fingerprint` is the one of [`tranger2_keys_file_info()`](#tranger2_keys_file_info)
+for the same keys, and it is not there with no keys. `required` says that the store has the marker of a store that encrypts.
 `not_read` counts the reads of an encrypted record that this handle refused:
 `no_key`, it has not the key (or the group of the record is locked), and
 `bad_tag`, the tag did not verify (a damaged record, or the keys of another
 store). With a directory of groups there are also `groups_dir` and `groups`,
-the groups in memory: `[{"group": "dev1", "current": 1}]`.
+the groups in memory: `[{"group": "dev1", "current": 1}]`. There is also
+`topic_groups`, the group said for each topic:
+`[{"topic": "tracks", "group": "{key}", "open": true}]`. `open` false is a topic
+that is not open, or a name with a typing error: the records of the topic that
+you meant then go with the keys of the store.
 
 ---
 
@@ -4864,7 +4876,7 @@ int tranger2_start_sync(
 | Key | Type | Description |
 |---|---|---|
 | `tranger` | `json_t *` | The tranger, started with a `yev_loop`. Only a master syncs. |
-| `callback` | `tranger2_sync_callback_t` | Called once, from the loop, when the sync that this call began ends. `result` 0: what the store had written while [`tranger2_write_gen()`](<#tranger2_write_gen>) was `gen`, or less, is in the disk. `result` -1 (logged): some file did not get there, and what it had may be lost. |
+| `callback` | `tranger2_sync_callback_t` | Called once, from the loop, when the sync that this call began ends. `result` 0: what the store had written while [`tranger2_write_gen()`](<#tranger2_write_gen>) was `gen`, or less, is in the disk. `result` -1 (logged): some file did not get there, and what it had may be lost. `gen` is then the one of the END of the sync, because a record appended while the sync was on can be lost with the rest. |
 | `user_data` | `void *` | Given back to the callback. |
 
 **Returns**
@@ -4881,7 +4893,8 @@ int tranger2_start_sync(
   changed before it. Make it at the start, before the yuno serves.
 - A tranger started with no `yev_loop` has no other way: each call is a
   `syncfs()`.
-- What is written while a sync is on belongs to the next one.
+- What is written while a sync is on belongs to the next one. If the sync
+  that is on fails, its `-1` is for those records too.
 - A file whose sync failed is tried again by the next call. The kernel gives
   up the pages that the disk refused, so a later `result` 0 does not bring
   back what a `-1` lost: never acknowledge those records.

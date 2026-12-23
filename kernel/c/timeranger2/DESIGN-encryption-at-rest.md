@@ -500,11 +500,45 @@ so is a file with a version written twice:
 ### What differs from the study
 
 - **A store that encrypts cannot write plain records by accident.** The master
-  leaves a marker in the store, the empty file `__timeranger2__.encrypted`. A
+  leaves a marker in the store, the file `__timeranger2__.encrypted`. A
   master that opens a store with the marker and has no keys refuses every
   append. `C_TRANGER` does the same when its `keys_file` does not load, and
   that is a critical error (`on_critical_error`). So a lost key file or a
   config without `keys_file` stops the writes. It never downgrades the store.
+- **A store knows its keys.** The marker holds the fingerprint of each key
+  version that the store was opened with. The fingerprint says nothing of the
+  key:
+
+  ```json
+  {
+      "fingerprints": {
+          "1": "0f6c2b1d9a7e4c35b8d2f1a06e7c9b44"
+      }
+  }
+  ```
+
+  Keys with another key under one of those versions are refused, in a master
+  and in a replica: *"These are not the keys of this store: a version of them
+  is another key than the one it was written with. Refused"*. The tranger
+  keeps the keys that it had. If it had none, it refuses its appends. Without
+  this check, the file of another store, or a lost file that was made again,
+  wrote records that nobody can read with the good keys. The load of a key
+  stops at the first of those records, so the good records after it did not
+  load either. A rotation adds a version, and the master adds its fingerprint.
+- **How to go on when the keys are lost for good.** The old records are lost.
+  Move the store away and start a new one. If you must keep the same
+  directory, stop its yunos and delete the marker by hand. Then the next
+  master takes the keys it is given. The old records stay on the disk and do
+  not load:
+
+  ```bash
+  rm /yuneta/store/myapp/mydb/__timeranger2__.encrypted
+  ```
+
+- **The directory of the groups has no such check.** A directory that was lost
+  or that is of another store, with `groups_autocreate`, gets new keys for
+  each group, under the version 1 again. Give `groups_keys_dir` the same care
+  as `keys_file`.
 - **A record that cannot be decrypted stops the load of its key**, as a record
   that is not json does today: one CRITICAL, and the list goes on with the
   next key.
@@ -593,6 +627,17 @@ from 1 key to 2 000, and 48 to 72 % more with the first one from 64 keys on.
 `cipher_appends_keys_encrypted` is the case to watch in a later change of
 the cache.
 
+### An SDK of before the encryption writes plain records
+
+**Do not run the master of an encrypted store with an SDK of 7.35.0 or
+before.** It does not know the marker nor the keys. It writes each new record
+in clear, and it says nothing about it. It cannot read the encrypted records
+either. So the rollback of the binary of a yuno that has a `keys_file` is a
+downgrade of its store. Go forward to a corrected release instead.
+
+If it happened, the new SDK reads both kinds of record. The plain ones stay plain
+until retention takes them.
+
 ### What it does not do
 
 - The md2 rows, the names of the keys and the topic files stay in clear (§4).
@@ -636,11 +681,19 @@ The test is `tests/c/c_agent_store_keys` (the real agent in a sandbox).
 |---|---|
 | `create-store-key name=<name>` | Makes `/yuneta/agent/keys/<name>.keys`, mode `0600`, with one random key. A name that exists is refused |
 | `rotate-store-key name=<name>` | Adds a key version to the file, the new current one. The old versions stay |
-| `list-store-keys` | For each file: its name, its path, its versions, the current one and its fingerprint |
-| `delete-store-key name=<name> force=1` | Deletes the file, and leaves the mark `<name>.gone` beside it. Every record encrypted with its keys is lost for good |
+| `list-store-keys` | For each file: its name, its path, its versions, the current one, its fingerprint, and `groups`, how many groups of the store have keys (§15) |
+| `delete-store-key name=<name> force=1` | Deletes the file, and leaves the mark `<name>.gone` beside it. Every record encrypted with its keys is lost for good. The keys of the groups of the store stay, and the answer says how many |
 
-No answer, log or audit record has a key. A file is written whole or not at
-all: a file beside it, synced, then put under its name.
+No answer, log or audit record has a key. The commands of the agent that
+answer a file (`read-file`, `read-json`, `read-binary-file`) refuse what is
+under `store_keys_dir`, also through a link. A file is written whole or not at
+all: a file beside it (`.keys.tmp.<pid>`), synced, then put under its name. If
+the process dies before the end, the next write in that directory deletes what
+it left.
+
+`rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
+link. They act on the name, so a delete of a link takes the link away and
+leaves the keys.
 
 Each answer that describes keys has their **fingerprint**: 32 hex digits
 that are the same for two files with the same keys under the same versions,
@@ -652,8 +705,11 @@ keys of the master:
 ycommand -c 'list-store-keys'
 # -> [{"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 2,
 #      "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
-#      "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}]
+#      "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35", "groups": 0}]
 ```
+
+`cipher-info` of `C_TRANGER` says the fingerprint of the keys that a yuno has
+in memory, so you can compare the two.
 
 ### A new encrypted store
 
@@ -692,7 +748,8 @@ ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
 # 4. Check
 ycommand -c 'command-yuno id=<master> service=<tranger> command=cipher-info'
 # -> {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
-#     "not_read": {"no_key": 0, "bad_tag": 0}}
+#     "not_read": {"no_key": 0, "bad_tag": 0},
+#     "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
 ```
 
 The order matters. A replica that has not the new key cannot read the records
@@ -716,8 +773,21 @@ their version, which stays in the file.
   attribute `store_keys_dir` of the agent, made with mode `0700`.
 - **The roles of a closed leaf.** `list-store-keys` is in `agent-read`. The
   other three are in `agent-deploy`.
-- **`delete-store-key` is the crypto-shredding of §5.2 for a whole store.**
-  It needs `force=1`. The command deletes the file, not the keys in the
+- **`delete-store-key` is the crypto-shredding of §5.2 for the records of a
+  store that have no group.** It needs `force=1`. The records of a group have
+  the keys of the group, which stay. To shred the whole store, delete the keys
+  of each group too:
+
+  ```bash
+  ycommand -c 'delete-store-key name=mydb force=1'
+  # -> ... THE KEYS OF 2 GROUPS OF IT ARE STILL HERE, and they open the records of those groups...
+  ycommand -c 'list-store-keys name=mydb'
+  ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
+  ```
+
+  Until then `list-store-keys` lists the store, with `groups` and an `error`.
+  The delete is an `unlink()`: the disk can keep the bytes of the file until
+  it uses that block again. The command deletes the file, not the keys in the
   memory of a yuno that runs: that yuno goes on reading AND WRITING with
   them, and every record it writes from then on is lost when it stops. The
   answer of the command says so. For the keys of a store, stop the yuno:
@@ -807,8 +877,10 @@ write a core, and looks for the keys in it.
 - **The keys are not hidden from the operators of the node.** The agent and
   the yunos run as the user `yuneta`, and the files of keys are of that
   user. So who has a shell of `yuneta` on the node reads every key of its
-  stores and of their groups, and who has the role `agent-deploy` can wrap
-  them for a key of its own (`export-store-key`). L1 and L2 protect what
+  stores and of their groups. So does who has the permission `read-files` of
+  `agent22` (`read-file-chunk`), which reads every file of that user. And who
+  has the role `agent-deploy` can wrap them for a key of its own
+  (`export-store-key`). L1 and L2 protect what
   leaves the node: a disk, a backup, an archive batch, a copy on another
   node that has not the keys. Against the people who run the node, only L3
   (§16) holds, because its key never reaches the node.
@@ -856,6 +928,20 @@ tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_record);
 
 In a yuno, `topic_groups` with no `groups_keys_dir` is a critical error of
 `C_TRANGER` (`on_critical_error`), and the store refuses its appends.
+
+**A topic with a typing error in `topic_groups` has no group.** Its records go
+with the keys of the store. `C_TRANGER` cannot refuse the name, because a topic
+can be created later. After each change, look at `topic_groups` in
+`cipher-info`. A topic with `"open": false` is not open, or its name is wrong:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=<tranger> command=cipher-info'
+# -> {..., "topic_groups": [{"topic": "tracks", "group": "{key}", "open": true},
+#                           {"topic": "trakcs2", "group": "tenant1", "open": false}]}
+```
+
+`C_QIOGATE` has one topic, so it does refuse another name: the queue is not
+opened.
 
 In a yuno, with the configuration of its tranger:
 
@@ -1114,19 +1200,22 @@ for the level.
   on the `id`, or with a `default` (which is a plain value), the topic is
   refused: *"An 'e2e' column is a plain string that the engine never
   reads"*.
-- **It is not a secondary key.** A topic that names an `e2e` column in its
-  `pkey2s` is refused: *"Topic refused: a pkey2 is an 'e2e' column"*. The
-  engine reads a secondary key to index the instances of a node, and the
-  client writes another text at each update of the same value (a new
-  nonce), so each update would be a new instance.
+- **It is not a secondary key nor the `tkey`.** A topic that names an `e2e`
+  column in its `pkey2s` or in its `tkey` is refused: *"Topic refused: its tkey
+  or a pkey2 is an 'e2e' column"*. The engine reads both. A secondary key
+  indexes the instances of a node, and the client writes another text at each
+  update of the same value (a new nonce), so each update is a new
+  instance. The `tkey` is the time of the record.
 
   ```c
   'pkey2s': 'secret',     /* refused: 'secret' has the flag 'e2e' */
+  'tkey': 'secret',       /* refused too */
   ```
 
-  The save of a schema in `__system__` refuses it too, in the write of the
-  topic and in the write of the column: *"Schema refused: a pkey2 is an 'e2e'
-  column"*.
+  The save of a schema in `__system__` refuses it too: *"Schema refused: the
+  tkey or a pkey2 is an 'e2e' column"*.
+- **Only a treedb has it.** A msg2db does not look at the values, so
+  `msg2db_open_db()` leaves out a topic with an `e2e` column, with an ERROR.
 - **The flag encrypts nothing by itself.** On a column that already has
   values, they stay in clear until the client writes them encrypted. Each open
   of the treedb says it with one WARNING for each column, with the number of
@@ -1185,7 +1274,9 @@ const descriptor2 = await e2e_change_passphrase(
   (`<topic>^<id>^<column>`). It is authenticated and not stored, so a value
   that the server moves to another node does not decrypt. The context is
   not optional: `e2e_encrypt()` and `e2e_decrypt()` refuse an empty one. A
-  value with no context could be put in any other place of the same user.
+  value with no context could be put in any other place of the same user. Put
+  in it all that names the place: the value of the `pkey2` in a topic that has
+  one, and the name of the treedb when a user has the same key in two.
 - **A value is not bound to its time.** The server keeps every version of a
   node, and it can give back an old value of the same place: it decrypts,
   because it is a value of that place. An application that must know the
@@ -1202,6 +1293,11 @@ const descriptor2 = await e2e_change_passphrase(
 - **The passphrase is hashed in its Unicode form NFC.** The same letters typed
   on two devices can be other code points (an `é` is one, or an `e` and an
   accent), and without this the second device answers *"wrong passphrase"*.
+- **A new passphrase does not lock the old one out.** `e2e_change_passphrase()`
+  wraps the same data key again. Who has the old passphrase and an old copy of
+  the descriptor (a backup, an old record of its node) opens the key. If the
+  passphrase leaked, make a new key and encrypt the values again. The README
+  of gobj-js has the steps.
 - **Post-quantum as it is**: only symmetric keys of 256 bits (§3).
 - The key in memory is a `CryptoKey` that cannot be exported.
 
@@ -1235,7 +1331,7 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
   holds while either of the two holds.
 - X25519 is of WebCrypto. ML-KEM-768 is not: it comes from the library
   `@noble/post-quantum` 0.8.1 (MIT), pinned and built into the bundle of
-  gobj-js, which grows 8 kB gzipped.
+  gobj-js. With Argon2id, the bundle grows 18.6 kB gzipped.
 - The private key of a user is stored as an e2e value of that user. The key
   of a user itself is never given to another: only a shared key is wrapped.
 - The wrap is of the browser, and the wrap of §15 is of the agent. Both use
@@ -1299,7 +1395,9 @@ const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
 - **The views of gobj-ui do not encrypt nor decrypt.** They have no key of
   the end user. The table of `C_YUI_TREEDB_TOPIC_WITH_FORM` draws a mask for
   an `e2e` column that holds a value, with no filter, no sort and no editor,
-  and its form does not have the field. An application reads and writes
+  and its form does not have the field. The CSV of the table and the popover
+  of a node in the graph have the mask too, and the search box does not look
+  at the column. An application reads and writes
   such a column in its own view.
 - **Nobody is taken out of a shared key.** A user that got a shared key
   keeps what it read. To take one out, the application makes a new shared

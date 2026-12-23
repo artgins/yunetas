@@ -385,11 +385,25 @@ tenant can have the keys of that tenant:
     "topic_name": "msgs",
     "keys_file": "/yuneta/agent/keys/queues.keys",
     "groups_keys_dir": "/yuneta/agent/keys/queues.groups",
+    "groups_autocreate": true,
     "topic_groups": {
         "msgs": "tenant1"
     }
 }
 ```
+
+With `groups_autocreate` the gate makes the keys of the group at its first
+message. Without it, make them before the start, or the group is locked and
+the queue saves no message:
+
+```bash
+ycommand -c 'create-store-key name=queues'
+ycommand -c 'create-store-key name=queues group=tenant1'
+```
+
+The queue has one topic, its `topic_name`. If `topic_groups` names another
+one, the queue is not opened: *"topic_groups names a topic that is not the
+topic_name of the queue: the queue is not opened"*.
 
 After a rotation, send `reload-keys` to the tranger of the queue. Its
 service is `gobj_tranger_<name of the gate>`:

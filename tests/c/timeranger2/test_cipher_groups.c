@@ -887,19 +887,25 @@ PRIVATE int test_wrap(void)
     result += test_json(NULL);
 
     /*
-     *  A store written with the keys is read with their opened copy
+     *  A store written with the keys is read with their opened copy. A new
+     *  store: the one of before has other keys, and it refuses these.
      */
-    set_expected_results("8. a store is read with the opened copy of its keys", NULL, NULL, NULL, 1);
-    tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
-        "path", path_root, "database", DATABASE, "master", 1,
-        "on_critical_error", LOG_OPT_TRACE_STACK, "filename_mask", "%Y-%m-%d"), 0);
+    set_expected_results("8. setup", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    tranger = startup(FALSE, FALSE, FALSE);
     result += tranger2_set_keys_from_file(tranger, keys_path);
-    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    tranger2_create_topic(
+        tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key,
+        json_pack("{s:s, s:I, s:I, s:s}",
+            "id", "", "tm", (json_int_t)0, "v", (json_int_t)0, "text", ""),
+        0
+    );
+    discard_expected_results();
+
+    set_expected_results("8. a store is read with the opened copy of its keys", NULL, NULL, NULL, 1);
     result += (append(tranger, "W", 1) < 0)? -1: 0;
     tranger2_shutdown(tranger);
-    tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
-        "path", path_root, "database", DATABASE, "master", 1,
-        "on_critical_error", LOG_OPT_TRACE_STACK, "filename_mask", "%Y-%m-%d"), 0);
+    tranger = startup(FALSE, FALSE, FALSE);
     result += tranger2_set_keys_from_file(tranger, copy_path);
     tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
     result += check_key(tranger, "W", "8. the record", "W@1");

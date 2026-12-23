@@ -789,6 +789,7 @@ if(ack_id) {
     );
 }
 int ret = gobj_send_event(priv->gobj_output_side, EV_SEND_MESSAGE, kw_send, gobj);
+KW_DECREF(kw)       // decode_message() does not own it
 return ret < 0? -1 : 1;     // -1: not in the queue, the client keeps it
 ```
 
@@ -816,6 +817,8 @@ json_array_foreach(kw_get_list(gobj, kw, "acks", 0, KW_REQUIRED), idx, jn_ack) {
         );
     }
 }
+KW_DECREF(kw)
+return 0;
 ```
 
 A decoder between the channel and the protocol passes both: the `ack_id` up
@@ -826,6 +829,10 @@ and the `EV_SEND_MESSAGE` with `mqtt_ack` down.
   one that waits holds the ones after it.
 - A message sent again (DUP) while the first one waits is not delivered again,
   and it is answered once.
+- **A queue that stops does not answer the messages that wait.** The gate
+  publishes no `EV_QUEUE_SYNCED` for them, so their clients get no PUBACK. If
+  the input side goes on without the output side, drop its channels
+  (`EV_DROP`): the clients then send the messages again.
 - An `ack_id` of a connection that ended does nothing. The client sends the
   message again in its next connection, so the gate can store it twice, as
   with any QoS 1.

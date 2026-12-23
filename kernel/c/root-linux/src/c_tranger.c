@@ -6976,13 +6976,17 @@ PRIVATE int ac_tranger_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *  A sync ended. Published only when somebody asked (EV_TRANGER_SYNC).
+ *  A sync ended. Published only when somebody asked (EV_TRANGER_SYNC). A
+ *  failure is published also to who asked while the sync was on, for the
+ *  one after it: what was appended meanwhile may be lost with the rest, and
+ *  the next sync can answer 0.
  ***************************************************************************/
 PRIVATE int ac_store_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    BOOL tell = priv->tell_synced;
+    BOOL failed = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED) < 0;
+    BOOL tell = priv->tell_synced || (failed && priv->sync_again);
     priv->syncing = FALSE;
     priv->tell_synced = priv->sync_again;
     priv->sync_again = FALSE;

@@ -29,8 +29,9 @@ PRIVATE yev_loop_h yev_loop;
 PRIVATE int global_result = 0;
 
 /*
- *  `good` is taken; `a/b` breaks the name rule; `pre` has no pkey2, and it
- *  is opened in the tranger before the msg2db.
+ *  `good` is taken; `a/b` breaks the name rule; `sealed` has an 'e2e'
+ *  column, whose values a msg2db does not look at; `pre` has no pkey2, and
+ *  it is opened in the tranger before the msg2db.
  */
 PRIVATE char msg2db_schema[]= "\
 {                                                                   \n\
@@ -55,6 +56,16 @@ PRIVATE char msg2db_schema[]= "\
             'pkey': 'id',                                           \n\
             'pkey2': 'alarm',                                       \n\
             'cols': {}                                              \n\
+        },                                                          \n\
+        {                                                           \n\
+            'id': 'sealed',                                         \n\
+            'pkey': 'id',                                           \n\
+            'pkey2': 'alarm',                                       \n\
+            'cols': {                                               \n\
+                'id':     {'header': 'Id', 'type': 'string', 'flag': ['persistent','required']}, \n\
+                'alarm':  {'header': 'Alarm', 'type': 'string', 'flag': ['persistent','required']}, \n\
+                'secret': {'header': 'Secret', 'type': 'string', 'flag': ['persistent','e2e']} \n\
+            }                                                       \n\
         },                                                          \n\
         {                                                           \n\
             'id': 'pre',                                            \n\
@@ -103,11 +114,12 @@ PRIVATE int do_test(void)
      *  more: the second loop said each one three times more up to 7.26.8,
      *  and opened `pre` without a word up to 7.26.9.
      */
-    set_expected_results("left_out", json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    set_expected_results("left_out", json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Creating __timeranger2__.json",
             "msg", "Creating topic",            // pre, opened before the msg2db
             "msg", "Creating topic",            // good
             "msg", "Topic of the msg2db left out: its name breaks the name rule (empty, '.', '..', '/' or '`')",
+            "msg", "Topic of the msg2db left out: it has an 'e2e' column, which only a treedb has",
             "msg", "Schema topic without pkey2"
         ),
         NULL, NULL, TRUE
@@ -145,7 +157,7 @@ PRIVATE int do_test(void)
         printf("%sERROR --> %s the topic taken has no index\n", On_Red BWhite, Color_Off);
         result += -1;
     }
-    const char *left_out[] = {"pre", "a/b", NULL};
+    const char *left_out[] = {"pre", "a/b", "sealed", NULL};
     for(int i = 0; left_out[i]; i++) {
         if(json_object_get(msg2db, left_out[i])) {
             printf("%sERROR --> %s the topic left out '%s' has an index\n",

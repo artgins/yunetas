@@ -727,6 +727,11 @@ through Recipes A–C.
 CAUTION: `activate-snap` restarts every yuno on the node, like
 `upgrade-yunos`. On a busy production node, tell the team before you start.
 
+CAUTION: do not activate a snap that takes a yuno with an encrypted store
+(`keys_file`, `groups_keys_dir`) back to an SDK of 7.35.0 or before. That SDK
+does not know the keys. It writes each new record in clear, says nothing about
+it, and cannot read the encrypted ones. Install a corrected release instead.
+
 If the new release is not correct, run these commands:
 
 ```bash

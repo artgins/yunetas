@@ -1317,10 +1317,10 @@ SDATACM2 (DTP_SCHEMA,   "set-certbot-credentials",SDF_AUTHZ_X,  0,              
 SDATACM2 (DTP_SCHEMA,   "info-certs",       SDF_AUTHZ_X,        0,                  pm_info_certs,  cmd_info_certs, "The certificates of the node (cert_sync_store_dir and agent_certs_dir): dates, status, key, chain, and the yunos whose configuration names them"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nStore keys\n----------"),
-SDATACM2 (DTP_SCHEMA,   "list-store-keys",  SDF_AUTHZ_X,        0,                  pm_list_store_keys, cmd_list_store_keys,"The keys of the encrypted stores of the node (store_keys_dir): for each file its name, its path (the keys_file of a C_TRANGER), its key versions and the current one. Never a key"),
+SDATACM2 (DTP_SCHEMA,   "list-store-keys",  SDF_AUTHZ_X,        0,                  pm_list_store_keys, cmd_list_store_keys,"The keys of the encrypted stores of the node (store_keys_dir): for each file its name, its path (the keys_file of a C_TRANGER), its key versions and the current one, and how many groups of the store have keys (name=<store> lists them). Never a key"),
 SDATACM2 (DTP_SCHEMA,   "create-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_create_store_key,"Make the keys of an encrypted store: a new file <name>.keys with one random key, mode 0600. A name that exists is refused. Put its path in the keys_file of the tranger of the yuno. A lost file is lost data: keep a copy of it away from the backup of the store"),
 SDATACM2 (DTP_SCHEMA,   "rotate-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_rotate_store_key,"Add a key version to the keys <name>, the new current one. The old versions stay, to read the old records. Then reload-keys in the tranger of each yuno of the store: the replicas first, the master last"),
-SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. force=1 is required"),
+SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. The keys of the groups of the store are not deleted: the answer says how many are left, delete each one with group=. force=1 is required"),
 SDATACM2 (DTP_SCHEMA,   "node-wrap-key",    SDF_AUTHZ_X,        0,                  0,              cmd_node_wrap_key,"The public key of this node for the wraps of keys (X25519MLKEM768, post-quantum) and its fingerprint, made at the first call. The public key is not a secret: give it to the node that exports keys for this one (export-store-key recipient=). Its fingerprint goes by a way you trust (read it here, on the console of this node): it is what says that the public key that arrived is this one"),
 SDATACM2 (DTP_SCHEMA,   "export-store-key", SDF_AUTHZ_X,        0,                  pm_export_store_key, cmd_export_store_key,"Wrap the keys <name> (or those of its group) for the public key of a recipient, checked against its fingerprint: only the private key of the recipient opens the answer, which has no key in clear. The answer says the fingerprint of the keys (keys_fingerprint): import-store-key must answer the same one. For a replica on another node, or a safe copy"),
 SDATACM2 (DTP_SCHEMA,   "import-store-key", SDF_AUTHZ_X,        0,                  pm_import_store_key, cmd_import_store_key,"Open keys that export-store-key of another node wrapped for the public key of THIS node (node-wrap-key), and make the keys <name> with them. A name that exists is refused. Anybody with the public key of this node can wrap keys for it: compare the fingerprint this command answers with the keys_fingerprint that export-store-key answered"),
@@ -12972,6 +12972,47 @@ PRIVATE char *store_key_path(
 }
 
 /***************************************************************************
+ *  How many groups of the store <name> have keys: the files of
+ *  <store_keys_dir>/<name>.groups. 0 with no directory, -1 (logged) when it
+ *  cannot be read.
+ ***************************************************************************/
+PRIVATE int groups_with_keys(hgobj gobj, const char *name)
+{
+    char dirname[NAME_MAX];
+    char dir[PATH_MAX];
+    snprintf(dirname, sizeof(dirname), "%s.groups", name);
+    if(!build_path(dir, sizeof(dir), gobj_read_str_attr(gobj, "store_keys_dir"), dirname, NULL)) {
+        return -1;  // Error already logged
+    }
+    DIR *dp = opendir(dir);
+    if(!dp) {
+        if(errno == ENOENT) {
+            return 0;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the directory of the keys of the groups of a store",
+            "path",         "%s", dir,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    int count = 0;
+    struct dirent *entry;
+    while((entry = readdir(dp)) != NULL) {
+        size_t len = strlen(entry->d_name);
+        if(entry->d_name[0] != '.' && len > 5 && strcmp(entry->d_name + len - 5, ".keys") == 0) {
+            count++;
+        }
+    }
+    closedir(dp);
+    return count;
+}
+
+/***************************************************************************
  *  Command: list-store-keys
  ***************************************************************************/
 PRIVATE json_t *cmd_list_store_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -13023,6 +13064,29 @@ PRIVATE json_t *cmd_list_store_keys(hgobj gobj, const char *cmd, json_t *kw, hgo
     while((entry = readdir(dp)) != NULL) {
         const char *filename = entry->d_name;
         size_t len = strlen(filename);
+        if(empty_string(store) && filename[0] != '.' &&
+                len > 7 && strcmp(filename + len - 7, ".groups") == 0) {
+            /*
+             *  The keys of the store were deleted and the ones of its
+             *  groups were not: they still open the records of the groups
+             */
+            char owner[NAME_MAX + 1];
+            char owner_keys[NAME_MAX + 1];
+            char owner_path[PATH_MAX];
+            snprintf(owner, sizeof(owner), "%.*s", (int)(len - 7), filename);
+            snprintf(owner_keys, sizeof(owner_keys), "%.*s.keys", (int)(len - 7), filename);
+            int groups = groups_with_keys(gobj, owner);
+            if(groups != 0 &&
+                    build_path(owner_path, sizeof(owner_path), dir, owner_keys, NULL) &&
+                    access(owner_path, F_OK) != 0) {
+                json_array_append_new(jn_rows, json_pack("{s:s, s:i, s:s}",
+                    "name", owner,
+                    "groups", groups,
+                    "error", "no keys of the store, only the ones of its groups (list-store-keys name=)"
+                ));
+            }
+            continue;
+        }
         if(filename[0] == '.' || len <= 5 || strcmp(filename + len - 5, ".keys") != 0) {
             continue;   // not a file of keys
         }
@@ -13036,6 +13100,9 @@ PRIVATE json_t *cmd_list_store_keys(hgobj gobj, const char *cmd, json_t *kw, hgo
         );
         if(!empty_string(store)) {
             json_object_set_new(jn_row, "name", json_string(store));
+        } else {
+            const char *name = kw_get_str(gobj, jn_row, "name", "", 0);
+            json_object_set_new(jn_row, "groups", json_integer(groups_with_keys(gobj, name)));
         }
         json_t *jn_info = tranger2_keys_file_info(gobj, path);
         if(jn_info) {
@@ -13234,11 +13301,26 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
      *  from now on is lost when it stops. The answer says how to end
      *  that: reload-keys forgets the keys of the groups, and it keeps the
      *  keys of the store when their file does not load.
+     *
+     *  The records of a group have the keys of the group, not these ones:
+     *  a store thought to be gone is still read with them.
      */
+    char left[256] = "";
+    int groups = empty_string(group)? groups_with_keys(gobj, name): 0;
+    if(groups > 0) {
+        snprintf(left, sizeof(left),
+            ". THE KEYS OF %d GROUPS OF IT ARE STILL HERE, and they open the records of those groups: list-store-keys name=<name>, then delete-store-key name=<name> group=<group> force=1 for each one",
+            groups
+        );
+    } else if(groups < 0) {
+        snprintf(left, sizeof(left),    // Error already logged
+            ". The directory of the keys of its groups cannot be read (see the log): they can be still here"
+        );
+    }
     return msg_iev_build_response(gobj, 0,
         empty_string(group)?
-            json_sprintf("%s: keys %s deleted. A yuno that has them in memory goes on reading AND WRITING its store with them until it stops, and reload-keys does not end that (a file that does not load changes nothing). Every record it writes from now on is lost for good: stop the yuno now",
-                gobj_yuno_role_plus_name(), name):
+            json_sprintf("%s: keys %s deleted. A yuno that has them in memory goes on reading AND WRITING its store with them until it stops, and reload-keys does not end that (a file that does not load changes nothing). Every record it writes from now on is lost for good: stop the yuno now%s",
+                gobj_yuno_role_plus_name(), name, left):
             json_sprintf("%s: keys of the group %s of %s deleted. A yuno that has them in memory goes on reading AND WRITING the records of the group with them, and every record it writes from now on is lost for good: reload-keys in its tranger now (it forgets the keys of the groups), or stop the yuno. The group is then locked, with groups_autocreate too, until create-store-key makes its keys again",
                 gobj_yuno_role_plus_name(), group, name),
         0, 0, kw);
@@ -21295,7 +21377,7 @@ PRIVATE BOOL path_is_under(const char *rp, const char *root)
     return rp[n] == '/' || rp[n] == 0;  // exact root or a child, not a sibling prefix
 }
 
-PRIVATE int safe_read_path(const char *filename, char *resolved, size_t resolved_sz)
+PRIVATE int safe_read_path(hgobj gobj, const char *filename, char *resolved, size_t resolved_sz)
 {
     if(empty_string(filename)) {
         return -1;
@@ -21305,6 +21387,23 @@ PRIVATE int safe_read_path(const char *filename, char *resolved, size_t resolved
         return -1;  // missing/unreadable path (also rejects non-existent files)
     }
     if(!path_is_under(rp, yuneta_root_dir()) && !path_is_under(rp, "/yuneta")) {
+        return -1;
+    }
+    /*
+     *  The keys of the stores leave the node only wrapped for a public key
+     *  (export-store-key): no command answers a file of theirs
+     */
+    char keys_dir[PATH_MAX];
+    const char *store_keys_dir = gobj_read_str_attr(gobj, "store_keys_dir");
+    if(!empty_string(store_keys_dir) && realpath(store_keys_dir, keys_dir) &&
+            path_is_under(rp, keys_dir)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "Read of a file of the keys of the stores refused",
+            "path",         "%s", rp,
+            NULL
+        );
         return -1;
     }
     if(snprintf(resolved, resolved_sz, "%s", rp) >= (int)resolved_sz) {
@@ -21340,7 +21439,7 @@ PRIVATE int ac_read_json(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
     }
     char resolved[PATH_MAX];
-    if(safe_read_path(filename, resolved, sizeof(resolved)) < 0) {
+    if(safe_read_path(gobj, filename, resolved, sizeof(resolved)) < 0) {
         return gobj_send_event(
             src,
             event,
@@ -21448,7 +21547,7 @@ PRIVATE int ac_read_file(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         );
     }
     char resolved[PATH_MAX];
-    if(safe_read_path(filename, resolved, sizeof(resolved)) < 0) {
+    if(safe_read_path(gobj, filename, resolved, sizeof(resolved)) < 0) {
         return gobj_send_event(
             src,
             event,
@@ -21540,7 +21639,7 @@ PRIVATE int ac_read_binary_file(hgobj gobj, gobj_event_t event, json_t *kw, hgob
         );
     }
     char resolved[PATH_MAX];
-    if(safe_read_path(filename, resolved, sizeof(resolved)) < 0) {
+    if(safe_read_path(gobj, filename, resolved, sizeof(resolved)) < 0) {
         return gobj_send_event(
             src,
             event,

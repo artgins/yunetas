@@ -788,6 +788,25 @@ PRIVATE int open_queue(hgobj gobj)
         return -1;
     }
 
+    /*
+     *  The store has one topic: a group said for another name would leave
+     *  the messages with the keys of the store, and nobody would know
+     */
+    const char *group_topic; json_t *jn_group;
+    json_object_foreach(gobj_read_json_attr(gobj, "topic_groups"), group_topic, jn_group) {
+        if(strcmp(group_topic, topic_name) != 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "topic_groups names a topic that is not the topic_name of the queue: the queue is not opened",
+                "topic",        "%s", group_topic,
+                "topic_name",   "%s", topic_name,
+                NULL
+            );
+            return -1;
+        }
+    }
+
     /*---------------------------------*
      *      Open Timeranger queues
      *---------------------------------*/

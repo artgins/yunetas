@@ -82,10 +82,14 @@ async def answers(ws, secs, until):
     return got
 
 
+#   The commands that read a file answer with an event of their own
+ANSWERS = ("EV_MT_COMMAND_ANSWER", "EV_READ_FILE", "EV_READ_JSON", "EV_READ_BINARY_FILE")
+
+
 async def ask(ws, line, secs=20, **kw_cmd):
     await ws.send(command(line, kw_cmd))
-    got = await answers(ws, secs, lambda g: g[-1].get("event") == "EV_MT_COMMAND_ANSWER")
-    return got[-1]["kw"] if got and got[-1].get("event") == "EV_MT_COMMAND_ANSWER" else {}
+    got = await answers(ws, secs, lambda g: g[-1].get("event") in ANSWERS)
+    return got[-1]["kw"] if got and got[-1].get("event") in ANSWERS else {}
 
 
 async def connect():
@@ -270,13 +274,66 @@ async def main():
     check("the row of the keys: path, versions, current",
         rows.get("mydb", {}).get("path") == path and
         rows.get("mydb", {}).get("versions") == [1, 2] and
-        rows.get("mydb", {}).get("current") == 2)
+        rows.get("mydb", {}).get("current") == 2 and
+        rows.get("mydb", {}).get("groups") == 0)
     check("the row of a file that does not load says so", "error" in rows.get("broken", {}))
     check("the list has no key", not has_a_key(r, seen_keys))
     r = await ask(ws, "rotate-store-key", name="broken")
     check("rotate-store-key of a file that does not load: refused, the file as it was",
         r.get("result") == -1 and
         open(os.path.join(KEYS_DIR, "broken.keys")).read() == "not json")
+
+    #
+    #   The commands that answer a file of the node do not answer the keys,
+    #   by no road: the path, one with "..", a link from another directory
+    #
+    link_path = "/yuneta/agent/link_to_keys"
+    os.symlink(KEYS_DIR, link_path)
+    for cmd in ["read-file", "read-json", "read-binary-file"]:
+        for filename in [path, KEYS_DIR + "/../keys/mydb.keys", link_path + "/mydb.keys"]:
+            r = await ask(ws, cmd, filename=filename)
+            check("%s %s: refused, no key" % (cmd, filename),
+                (r.get("result") or 0) < 0 and "not allowed" in (r.get("comment") or "") and
+                not has_a_key(r, seen_keys))
+    os.unlink(link_path)
+    plain_path = "/yuneta/agent/not_a_key.json"
+    with open(plain_path, "w") as f:
+        f.write('{"plain": 1}')
+    r = await ask(ws, "read-json", filename=plain_path)
+    check("read-json of another file of the agent: answered", r.get("result") == 0)
+    os.unlink(plain_path)
+
+    #
+    #   A name that is a link is not the file: rotate would leave the old
+    #   file to who has its path, delete would leave the keys
+    #
+    os.symlink(path, os.path.join(KEYS_DIR, "linked.keys"))
+    r = await ask(ws, "rotate-store-key", name="linked")
+    check("rotate-store-key of a link: refused", r.get("result") == -1)
+    r = await ask(ws, "delete-store-key", name="linked", force=True)
+    check("delete-store-key of a link: refused, the keys as they were",
+        r.get("result") == -1 and os.path.islink(os.path.join(KEYS_DIR, "linked.keys")) and
+        keys_of("mydb") == keys)
+    os.unlink(os.path.join(KEYS_DIR, "linked.keys"))
+
+    #
+    #   What a process that died left while it wrote a file of keys, and the
+    #   one of a process that lives
+    #
+    dead = os.path.join(KEYS_DIR, ".keys.tmp.%d" % 2**30)   # past the last pid of linux
+    alive = os.path.join(KEYS_DIR, ".keys.tmp.%d" % os.getpid())
+    for tmp in [dead, alive]:
+        with open(tmp, "w") as f:
+            f.write("keys")
+    r = await ask(ws, "create-store-key", name="other")
+    check("a file of keys left by a process that died: deleted at the next write",
+        r.get("result") == 0 and not os.path.exists(dead))
+    check("the one of a process that lives: not touched", os.path.exists(alive))
+    os.unlink(alive)
+    r = await ask(ws, "delete-store-key", name="other", force=True)
+    check("delete-store-key of a store with no groups: nothing said of groups",
+        r.get("result") == 0 and "GROUPS" not in (r.get("comment") or ""))
+    os.unlink(os.path.join(KEYS_DIR, "other.gone"))
 
     #
     #   The keys of the groups of a store
@@ -363,7 +420,7 @@ async def main():
     #   store can make (tranger2_group_name_ok()), to rotate it and to
     #   delete it. The name of a store stays of [A-Za-z0-9._-].
     #
-    for group in ["AA:BB:CC:01", "user@example.com", "tenant 1"]:
+    for group in ["AA:BB:CC:01", "user@example.com", "tenant 1", "g" * 247]:
         kpath = os.path.join(gdir, group + ".keys")
         r = await ask(ws, "create-store-key", name="mydb", group=group)
         check("create-store-key group=%r: done" % group,
@@ -389,9 +446,25 @@ async def main():
     r = await ask(ws, "delete-store-key", name="mydb")
     check("delete-store-key with no force: refused, the file stays",
         r.get("result") == -1 and "force" in (r.get("comment") or "") and os.path.isfile(path))
+    for group in ["left1", "left2"]:
+        await ask(ws, "create-store-key", name="mydb", group=group)
     r = await ask(ws, "delete-store-key", name="mydb", force=True)
     check("delete-store-key force=1: the file is gone",
         r.get("result") == 0 and not os.path.exists(path))
+    check("its answer says that the keys of its two groups are still there",
+        "KEYS OF 2 GROUPS" in (r.get("comment") or "") and
+        os.path.isfile(os.path.join(gdir, "left1.keys")))
+    r = await ask(ws, "list-store-keys")
+    rows = {row.get("name"): row for row in (r.get("data") or [])}
+    check("list-store-keys: the store with no keys of its own and two groups",
+        rows.get("mydb", {}).get("groups") == 2 and "error" in rows.get("mydb", {}))
+    for group in ["left1", "left2"]:
+        await ask(ws, "delete-store-key", name="mydb", group=group, force=True)
+    r = await ask(ws, "list-store-keys")
+    check("with its groups deleted too it is not listed",
+        "mydb" not in {row.get("name") for row in (r.get("data") or [])})
+    r = await ask(ws, "create-store-key", name="mydb")
+    r = await ask(ws, "delete-store-key", name="mydb", force=True)
     check("its answer says that a running yuno goes on WRITING with the deleted keys",
         "WRITING" in (r.get("comment") or "") and "stop the yuno" in (r.get("comment") or ""))
     r = await ask(ws, "delete-store-key", name="mydb", force=True)

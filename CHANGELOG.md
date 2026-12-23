@@ -7,6 +7,14 @@ Encryption at rest of the stores, in three levels: the key of the system
 7.35.0. The design, what each level protects and what it does not, is in
 `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13 to §16.
 
+### Before you use it
+
+- **An SDK of 7.35.0 or before writes plain records in an encrypted store.** It
+  does not know the marker nor the keys, and it says nothing. Do not go back to
+  it with a yuno that has a `keys_file`. See §13, *An SDK of before the
+  encryption writes plain records*.
+- **Copy the files of keys.** A lost key is lost data.
+
 ### Added
 
 - **Encryption at rest of a timeranger2 store, with a key of the system.** A
@@ -26,8 +34,13 @@ Encryption at rest of the stores, in three levels: the key of the system
   plain records because a key file was lost. `C_TRANGER` says it once at its
   start, a CRITICAL in a master, when the store is encrypted and its config
   names no `keys_file`. The new command `cipher-info` of `C_TRANGER` says
-  whether the store has keys and its key versions. **A lost key is lost
-  data.** See §13.
+  whether the store has keys, its key versions and their fingerprint. **A lost
+  key is lost data.** See §13.
+- **A store knows its keys.** Its marker (`__timeranger2__.encrypted`) holds the
+  fingerprint of each key version. Keys with another key under one of those
+  versions are refused, in a master and in a replica: *"These are not the keys
+  of this store: ..."*. So the file of another store, or a lost file that was
+  made again, never writes records that the good keys cannot read.
 - **It hides the records from who reads the disk. It does not protect them
   from who can write it.** The md2 row of a record is in clear. Its times are
   authenticated with the record, and its flags are not, because they change
@@ -66,7 +79,9 @@ Encryption at rest of the stores, in three levels: the key of the system
   `0600`) with a random key, `rotate-store-key` adds a key version to it,
   `list-store-keys` lists the files with their versions, and
   `delete-store-key name=<name> force=1` deletes one, and every record
-  encrypted with it is lost. No answer, log or audit record has a key. Each
+  encrypted with it is lost. The keys of the groups of the store stay, and the
+  answer says how many. No answer, log or audit record has a key, and
+  `read-file`, `read-json` and `read-binary-file` refuse the files of keys. Each
   answer that describes keys has their `fingerprint`: 32 hex digits, the same
   for two files with the same keys, that say nothing of the keys. The
   directory is the new attribute `store_keys_dir`. `list-store-keys` is in the
@@ -109,7 +124,10 @@ Encryption at rest of the stores, in three levels: the key of the system
   records are not read and its appends are refused. A record of a group is
   never written with the key of the store: a group said with no directory of
   groups refuses the appends of its keys too, and `topic_groups` with no
-  `groups_keys_dir` is a critical error of `C_TRANGER`. New attributes of
+  `groups_keys_dir` is a critical error of `C_TRANGER`. `cipher-info` answers
+  the `topic_groups` and says which topic is not open (a typing error in its
+  name leaves the records with the keys of the store), and a `C_QIOGATE` whose
+  `topic_groups` names another topic does not open its queue. New attributes of
   `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
   (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
   `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
@@ -148,7 +166,8 @@ Encryption at rest of the stores, in three levels: the key of the system
   key. A plain value in such a column is refused at the create and at the
   update. The column is a plain `string`: with `hook`, `fkey`, `enum`,
   `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, with
-  a `default`, or named in the `pkey2s` of its topic, the topic is refused.
+  a `default`, or named in the `pkey2s` or the `tkey` of its topic, the topic
+  is refused. A msg2db leaves out a topic with such a column.
   The server cannot filter nor sort the value. The meta-schema moves to
   `schema_version` 20 (`topic_version` 13 of `cols`). Example: `'secret':
   {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag':
@@ -172,7 +191,9 @@ Encryption at rest of the stores, in three levels: the key of the system
 - **`EV_TRANGER_SYNC` and `EV_TRANGER_SYNCED` of `C_TRANGER`**, inside a yuno:
   ask when what the store wrote is in its disk, to answer "saved" only then.
   `EV_TRANGER_SYNCED` `{gen, result}` is published only when somebody asked.
-  `tranger2_write_gen()` gives the number to compare with `gen`.
+  `tranger2_write_gen()` gives the number to compare with `gen`. With `result`
+  -1 the `gen` is the one of the end of the sync: a record appended while the
+  sync was on can be lost with the rest, and the next sync can answer 0.
 - **A gate can acknowledge a message to its device when it is in the disk.**
   Up to 7.35.0 the PUBACK went when the queue took the message, and a power
   cut lost what the disk did not have yet and the device had already
@@ -237,9 +258,9 @@ Encryption at rest of the stores, in three levels: the key of the system
   does not verify. Test: `test_cipher_records`.
 - **A directory of the groups that cannot be listed leaves an ERROR**, *"Cannot
   list the directory of the keys of the groups: ..."*. It was silent.
-- **The save of a schema refuses an `e2e` column that is a secondary key**, in
-  the write of the topic and in the write of the column: *"Schema refused: a
-  pkey2 is an 'e2e' column"*. Before, it was stored, and the next open refused
+- **The save of a schema refuses an `e2e` column that is a secondary key or the
+  `tkey`**, in the write of the topic and in the write of the column: *"Schema
+  refused: the tkey or a pkey2 is an 'e2e' column"*. Before, it was stored, and the next open refused
   the topic. And the save of an `e2e` column with no default is taken: its
   empty `default` was read as a plain value. Test:
   `test_c_treedb_system_schema`.

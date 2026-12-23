@@ -1666,8 +1666,14 @@ ycommand -c 'delete-store-key name=mydb force=1'
 |---|---|
 | `create-store-key name=<name>` | Makes `<name>.keys` with one random key, version 1. The name is of `[A-Za-z0-9._-]`. A name that exists is refused: `-1` *"\<role^name>: the keys mydb exist (rotate-store-key adds a key to them)"* |
 | `rotate-store-key name=<name>` | Adds a key version to the file and makes it the current one. The old versions stay, to read the old records |
-| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite` and `fingerprint`. A file that does not load has an `error` |
-| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. A yuno that runs keeps the keys in memory: see the note below |
+| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite`, `fingerprint` and `groups` (how many groups of the store have keys). A file that does not load has an `error`. So has a store whose keys were deleted and whose groups have keys |
+| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. The keys of the groups of the store stay, and the answer says how many: delete each one with `group=`. A yuno that runs keeps the keys in memory: see the note below |
+
+`rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
+link: give the name of the file itself. `read-file`, `read-json` and
+`read-binary-file` refuse what is under `store_keys_dir`: *"File '...' not
+found or not allowed"*. The keys leave the node only with `export-store-key`,
+wrapped for a public key.
 
 `create-store-key` answers the path to put in the configuration of the
 tranger:

@@ -51,7 +51,7 @@
 #define MSG_NOT_E2E "Value of an 'e2e' column is not encrypted by the client (e2e:1:<key id>:<nonce>:<ciphertext>): refused"
 #define MSG_BAD_COL "An 'e2e' column is a plain string that the engine never reads"
 #define MSG_PLAIN_VALUES "An 'e2e' column has values in clear, written before it got the flag: they stay in clear until the client writes them encrypted"
-#define MSG_BAD_PKEY2 "Topic refused: a pkey2 is an 'e2e' column"
+#define MSG_BAD_PKEY2 "Topic refused: its tkey or a pkey2 is an 'e2e' column"
 
 /***************************************************************
  *              Prototypes
@@ -304,7 +304,7 @@ PRIVATE int test_bad_columns(void)
 }
 
 /***************************************************************************
- *  4. An 'e2e' column cannot be a pkey2
+ *  4. An 'e2e' column cannot be a pkey2, nor the tkey
  ***************************************************************************/
 PRIVATE int test_e2e_pkey2(void)
 {
@@ -340,6 +340,23 @@ PRIVATE int test_e2e_pkey2(void)
     }
     if(seen < 1) {
         printf("%sERROR%s --> 4: the cause was not said\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    close_store(tranger, treedb != NULL);
+
+    set_expected_results("4. a tkey that is an e2e column", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    tranger = startup();
+    bad_pkey2_logs = 0;
+    json_t *schema = schema_with(GOOD_COL);
+    json_object_set_new(
+        json_array_get(json_object_get(schema, "topics"), 0), "tkey", json_string("secret"));
+    treedb = treedb_open_db(tranger, TREEDB, schema, 0);
+    seen = bad_pkey2_logs;
+    discard_expected_results();
+    if(is_directory(topic_path) || seen < 1) {
+        printf("%sERROR%s --> 4: the topic with an e2e tkey was made, or its cause not said (%d)\n",
+            On_Red BWhite, Color_Off, seen);
         result += -1;
     }
     close_store(tranger, treedb != NULL);

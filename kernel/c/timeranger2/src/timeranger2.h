@@ -327,11 +327,18 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
    written. A plain record is never written in its place.
 
    A master that is given keys that encrypt leaves a marker in the store,
-   the empty file `__timeranger2__.encrypted`. A master that opens a store
+   the file `__timeranger2__.encrypted`. A master that opens a store
    with the marker and gets no keys refuses every append (the same ERROR):
    a key file that was lost, or a config that forgot it, never makes the
    store write plain records. Only keys with `"encrypt": false` take the
    marker away.
+
+   The marker has the fingerprint of each key version the store was given,
+   {"fingerprints": {"1": "<32 hex digits>"}}, and never a key. Keys with
+   another key under one of those versions (the file of another store, a
+   lost file made again) are refused, in a replica too: what they write is
+   lost with the good ones. When the keys are lost for good, the marker is
+   taken away by hand to go on with new ones: the old records do not load.
 
    Every reader of the files needs the keys: the master, each replica, and
    the utilities. Call it after tranger2_startup() and before the topics are
@@ -340,7 +347,8 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
    `current` the new one; the old files stay readable while their version
    is in the keyring.
 
-   Return 0, or -1 (logged): a bad keyring, or no memory. On -1 nothing
+   Return 0, or -1 (logged): a bad keyring, keys that are not the ones of
+   the store, or no memory. On -1 nothing
    changed: the tranger keeps the keys it had. A process has as many stores
    with keys as it needs.
 
@@ -380,6 +388,9 @@ PUBLIC int tranger2_set_keys_from_file(
    one after the keys that were deleted under this name). A file
    that exists is never replaced: NULL, with the ERROR "Cannot create the
    file of keys, it exists".
+
+   Rotate and delete refuse a path that is a symbolic link: they act on the
+   name, and the keys would stay in the file behind it.
 
    tranger2_keys_file_rotate(): adds a key to the file, with the version
    after its highest one, and makes it the current one. The other keys
@@ -570,12 +581,17 @@ PUBLIC BOOL tranger2_group_name_ok(const char *group);
 /*
    What a tranger does with its keys, never the keys (return is yours):
        {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
-        "not_read": {"no_key": 0, "bad_tag": 0}}
+        "not_read": {"no_key": 0, "bad_tag": 0},
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   `fingerprint`: of the keys it has, the one tranger2_keys_file_info() says.
    `required`: the store has the marker of a store that encrypts.
    `not_read`: the reads of an encrypted record that this handle refused,
    for want of its key, or because its tag did not verify. With a
    directory of groups, also `groups_dir` and `groups`, the groups in
-   memory: [{"group": "dev1", "current": 1}].
+   memory: [{"group": "dev1", "current": 1}], and `topic_groups`, what
+   tranger2_set_topic_group() was told:
+       [{"topic": "tracks", "group": "{key}", "open": true}]
+   `open` false: no topic of that name is open (a name with a typo?).
 */
 PUBLIC json_t *tranger2_keys_info(json_t *tranger);
 
@@ -622,11 +638,14 @@ PUBLIC int tranger2_sync(json_t *tranger);
           0 when all is on the disk already: `callback` is NOT called.
          -1 on error (logged): `callback` is NOT called.
 
-   `gen` is the tranger2_write_gen() of the moment of the call: with
-   `result` 0, every append made until then is on the disk. With `result`
-   -1 (logged) some of it may not be, and it may be lost: the kernel gives
-   up the bytes that the disk refused. The next call tries those files
-   again, and its answer is about them as they are then.
+   With `result` 0, `gen` is the tranger2_write_gen() of the moment of the
+   call: every append made until then is on the disk. With `result` -1
+   (logged) `gen` is the one of the END of the sync: some of what was
+   appended until then may not be on the disk, also what was appended while
+   the sync was on, and it may be lost: the kernel gives up the bytes that
+   the disk refused, and says it once. The next call tries those files
+   again and can answer 0, which says nothing of the bytes given up: do not
+   acknowledge with it what a -1 covered.
 
    A call while one is on starts nothing and returns 1: the callback to come
    is the one of the first call. It says up to what `gen` it goes; if that is
@@ -645,6 +664,8 @@ PUBLIC int tranger2_sync(json_t *tranger);
         {
             if(result == 0) {
                 // all that was appended up to `gen` is on the disk
+            } else {
+                // what was appended up to `gen` may be lost, for good
             }
         }
 

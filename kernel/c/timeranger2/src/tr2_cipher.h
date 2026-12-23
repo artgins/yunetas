@@ -117,6 +117,8 @@ typedef struct {
     void (*destroy)(tr2_keyring_t *keyring);
     int (*current)(tr2_keyring_t *keyring);
     json_t *(*versions)(tr2_keyring_t *keyring);
+    json_t *(*fingerprints)(hgobj gobj, tr2_keyring_t *keyring);    // {"1": "<32 hex digits>"}, NULL logged
+    json_t *(*fingerprint)(hgobj gobj, tr2_keyring_t *keyring);     // of all its keys, a string. NULL logged
     int (*seal)(
         hgobj gobj,
         tr2_keyring_t *keyring,

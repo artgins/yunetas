@@ -330,8 +330,13 @@ PRIVATE int yev_callback(yev_event_h yev_event)
     tranger2_sync_callback_t callback = sync->callback;
     json_t *tranger = sync->tranger;
     void *user_data = sync->user_data;
-    uint64_t gen = sync->gen;
     int ret = (sync->failed > 0)? -1 : 0;
+    /*
+     *  A failed fsync() can take away what was appended while the run was
+     *  on, and the next one of that file answers 0: the failure is of all
+     *  that was written until now, not until the start of the run
+     */
+    uint64_t gen = (ret < 0)? tranger2_write_gen() : sync->gen;
     drop_run(sync);
     if(callback) {
         callback(tranger, gen, ret, user_data);     // it can free `sync`

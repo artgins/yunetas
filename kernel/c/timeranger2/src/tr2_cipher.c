@@ -13,9 +13,10 @@
  *          usual filename mask), and nothing is written beside the md2.
  *          The cipher is an AEAD with a key of 256 bits (AES-256-GCM or
  *          ChaCha20-Poly1305) and a random nonce of 96 bits. The associated
- *          data are the same bytes as the HKDF info and the offset of the
- *          frame: a frame moved to another key, file or offset does not
- *          verify.
+ *          data are the same bytes as the HKDF info, the offset of the
+ *          frame, the two times of its md2 row (__t__ and __tm__) and the
+ *          header of the frame: a frame moved to another key, file or
+ *          offset, or whose row says another time, does not verify.
  *
  *          Both TLS backends give the primitives: OpenSSL (EVP) and mbedTLS
  *          (PSA). With the two built, OpenSSL is used.
@@ -31,6 +32,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -78,6 +81,7 @@
 #define WRAP_PUBLIC_LABEL       "tr2-wrap-public"
 #define KEYS_LABEL              "tr2-keys"
 #define KEY_LABEL               "tr2-key-fingerprint"
+#define KEY_VERSION_LABEL       "tr2-key-version"
 /*
  *  The cache of the data keys: sets of DEK_WAYS cells, one cell for each
  *  file in use. A keyring starts with one set (the keyring of a group of
@@ -104,6 +108,7 @@
 #define DEK_STALE_USES(n)   (4*(uint64_t)(n) + 32)
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
 #define KEYS_FILE_MAX       (8*1024*1024)   // 65535 keys fit
+#define KEYS_TMP_PREFIX     ".keys.tmp."    // and the pid: a file of keys being written
 #define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
 #define AAD_PLACE_SIZE      24      // offset, __t__ and __tm__, 8 bytes each
 #define AAD_MAX             (INFO_MAX + AAD_PLACE_SIZE + TR2_FRAME_GROUP_HEADER_SIZE)
@@ -246,6 +251,9 @@ PRIVATE void wipe_json_keys(json_t *jn_keys);
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path);
 PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file);
 PRIVATE int sync_directory_of(hgobj gobj, const char *path);
+PRIVATE void directory_of(const char *path, char *bf, size_t bfsize);
+PRIVATE void remove_dead_tmp_files(hgobj gobj, const char *directory);
+PRIVATE int check_it_is_the_file(hgobj gobj, const char *path);
 PRIVATE int gone_mark_path(hgobj gobj, const char *path, char *bf, size_t bfsize);
 PRIVATE int gone_last_version(hgobj gobj, const char *path);
 PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys);
@@ -257,6 +265,8 @@ PRIVATE int fingerprint(
     char bf[FINGERPRINT_TEXT_SIZE]
 );
 PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FINGERPRINT_TEXT_SIZE]);
+PRIVATE json_t *tr2_keyring_fingerprints(hgobj gobj, tr2_keyring_t *keyring);
+PRIVATE json_t *tr2_keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring);
 PRIVATE int hmac_sha256(
     hgobj gobj,
     const uint8_t *key,
@@ -325,6 +335,8 @@ PRIVATE const tr2_cipher_ops_t cipher_ops = {
     .destroy = tr2_keyring_destroy,
     .current = tr2_keyring_current,
     .versions = tr2_keyring_versions,
+    .fingerprints = tr2_keyring_fingerprints,
+    .fingerprint = tr2_keyring_fingerprint,
     .seal = tr2_cipher_seal,
     .open = tr2_cipher_open,
     .group_id = tr2_group_id,
@@ -552,6 +564,85 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
 }
 
 /***************************************************************************
+ *  The directory of a path, "." when it says none
+ ***************************************************************************/
+PRIVATE void directory_of(const char *path, char *bf, size_t bfsize)
+{
+    snprintf(bf, bfsize, "%s", path);
+    char *slash = strrchr(bf, '/');
+    if(slash && slash != bf) {
+        *slash = 0;
+    } else if(slash) {
+        bf[1] = 0;
+    } else {
+        snprintf(bf, bfsize, ".");
+    }
+}
+
+/***************************************************************************
+ *  A process that died while it wrote a file of keys left its temporary
+ *  one, with keys in it, and nobody else would look for it. The pid in the
+ *  name says whose it is: the one of a process that lives is not touched.
+ ***************************************************************************/
+PRIVATE void remove_dead_tmp_files(hgobj gobj, const char *directory)
+{
+    DIR *dp = opendir(directory);
+    if(!dp) {
+        return;     // the open of the new file says it, with its error
+    }
+    size_t prefix_len = strlen(KEYS_TMP_PREFIX);
+    struct dirent *entry;
+    while((entry = readdir(dp)) != NULL) {
+        if(strncmp(entry->d_name, KEYS_TMP_PREFIX, prefix_len) != 0) {
+            continue;   // not a temporary file of keys
+        }
+        char *end = NULL;
+        long pid = strtol(entry->d_name + prefix_len, &end, 10);
+        if(pid <= 0 || pid > INT_MAX || *end || kill((pid_t)pid, 0) == 0 || errno != ESRCH) {
+            continue;   // not ours to judge, or its process lives
+        }
+        char path[PATH_MAX];
+        if(!build_path(path, sizeof(path), directory, entry->d_name, NULL)) {
+            continue;   // Error already logged
+        }
+        int ret = unlink(path);
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", (ret < 0)?
+                "Cannot delete a temporary file of keys left by a process that died":
+                "Temporary file of keys left by a process that died, deleted",
+            "path",         "%s", path,
+            "serrno",       "%s", (ret < 0)? strerror(errno): "",
+            NULL
+        );
+    }
+    closedir(dp);
+}
+
+/***************************************************************************
+ *  Rotate and delete act on the NAME of a file of keys: over a symbolic
+ *  link the first one would leave the old file as it was, for who opens it
+ *  by its own name, and the second one would delete the link and leave the
+ *  keys. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int check_it_is_the_file(hgobj gobj, const char *path)
+{
+    struct stat st;
+    if(lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        return 0;
+    }
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The path is not the file of keys itself (a symbolic link?): refused, give the path of the file",
+        "path",         "%s", path,
+        NULL
+    );
+    return -1;
+}
+
+/***************************************************************************
  *  Write a file of keys so that it is whole or it is not there: a file
  *  beside it (0600), synced, then put under its name, and the directory
  *  synced. With `new_file` the name must not exist (link(), which never
@@ -560,18 +651,19 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file)
 {
+    /*
+     *  A name of its own, not the one of the file and a suffix: a group
+     *  can have the longest name that a directory takes
+     */
+    char directory[PATH_MAX];
+    char tmp_name[NAME_MAX + 1];
     char tmp_path[PATH_MAX];
-    int ln = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%d", path, (int)getpid());
-    if(ln < 0 || (size_t)ln >= sizeof(tmp_path)) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "Path of the file of keys too long",
-            "path",         "%s", path,
-            NULL
-        );
-        return -1;
+    directory_of(path, directory, sizeof(directory));
+    snprintf(tmp_name, sizeof(tmp_name), KEYS_TMP_PREFIX "%d", (int)getpid());
+    if(!build_path(tmp_path, sizeof(tmp_path), directory, tmp_name, NULL)) {
+        return -1;  // Error already logged
     }
+    remove_dead_tmp_files(gobj, directory);
 
     char *text = tr2_secret_json_dumps(jn_keys, JSON_INDENT(4));
     if(!text) {
@@ -592,9 +684,17 @@ PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL n
     int fd = open(tmp_path, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600);
     if(fd < 0) {
         failed = "open";
-    } else if(write(fd, text, text_len) != (ssize_t)text_len) {
-        failed = "write";
-    } else if(fsync(fd) < 0) {
+    }
+    size_t written = 0;
+    while(!failed && written < text_len) {
+        ssize_t n = write(fd, text + written, text_len - written);
+        if(n > 0) {
+            written += (size_t)n;
+        } else if(n == 0 || errno != EINTR) {
+            failed = "write";
+        }
+    }
+    if(!failed && fsync(fd) < 0) {
         failed = "fsync";
     }
     int err = errno;
@@ -648,15 +748,7 @@ PRIVATE int sync_directory_of(hgobj gobj, const char *path)
 {
     int ret = 0;
     char dir_path[PATH_MAX];
-    snprintf(dir_path, sizeof(dir_path), "%s", path);
-    char *slash = strrchr(dir_path, '/');
-    if(slash && slash != dir_path) {
-        *slash = 0;
-    } else if(slash) {
-        dir_path[1] = 0;
-    } else {
-        snprintf(dir_path, sizeof(dir_path), ".");
-    }
+    directory_of(path, dir_path, sizeof(dir_path));
     int dir_fd = open(dir_path, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if(dir_fd < 0 || fsync(dir_fd) < 0) {
         gobj_log_warning(gobj, 0,
@@ -828,6 +920,11 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
     if(!jn_keys) {
         return NULL;    // Error already logged
     }
+    if(check_it_is_the_file(gobj, path) < 0) {
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+        return NULL;    // Error already logged
+    }
 
     /*
      *  The file is a good keyring before anything is added to it
@@ -890,7 +987,8 @@ PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path)
         );
         return -1;
     }
-    if(gone_mark_path(gobj, path, mark_path, sizeof(mark_path)) < 0) {
+    if(check_it_is_the_file(gobj, path) < 0 ||
+            gone_mark_path(gobj, path, mark_path, sizeof(mark_path)) < 0) {
         return -1;  // Error already logged
     }
 
@@ -2020,6 +2118,47 @@ PRIVATE int keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring, char bf[FING
     GBMEM_FREE(sorted)
     GBMEM_FREE(data)
     return ret;
+}
+
+/***************************************************************************
+ *  The same text as a json string, as `list-store-keys` of the agent and
+ *  `cipher-info` of C_TRANGER say it. NULL (logged) when it fails.
+ ***************************************************************************/
+PRIVATE json_t *tr2_keyring_fingerprint(hgobj gobj, tr2_keyring_t *keyring)
+{
+    char fp[FINGERPRINT_TEXT_SIZE];
+    if(keyring_fingerprint(gobj, keyring, fp) < 0) {
+        return NULL;    // Error already logged
+    }
+    return json_string(fp);
+}
+
+/***************************************************************************
+ *  The fingerprint of each key of a keyring, {"1": "<32 hex digits>"}: what
+ *  the marker of a store keeps to know its keys again. As in the one of the
+ *  whole keyring, a key enters as HMAC(its key, a label): it says nothing
+ *  of the key. Return is yours, NULL (logged) when it fails.
+ ***************************************************************************/
+PRIVATE json_t *tr2_keyring_fingerprints(hgobj gobj, tr2_keyring_t *keyring)
+{
+    const uint8_t label[] = KEY_LABEL;
+    json_t *jn_fingerprints = json_object();
+    for(int i = 0; i < keyring->n_keys; i++) {
+        uint8_t data[2 + 32];
+        char fp[FINGERPRINT_TEXT_SIZE];
+        char version[16];
+        data[0] = (uint8_t)(keyring->keys[i].version >> 8);
+        data[1] = (uint8_t)(keyring->keys[i].version & 0xFF);
+        if(hmac_sha256(
+                gobj, keyring->keys[i].prk, TR2_SECRET_SIZE, label, sizeof(label) - 1, data + 2) < 0 ||
+                fingerprint(gobj, KEY_VERSION_LABEL, data, sizeof(data), fp) < 0) {
+            JSON_DECREF(jn_fingerprints)
+            return NULL;    // Error already logged
+        }
+        snprintf(version, sizeof(version), "%d", (int)keyring->keys[i].version);
+        json_object_set_new(jn_fingerprints, version, json_string(fp));
+    }
+    return jn_fingerprints;
 }
 
 /***************************************************************************

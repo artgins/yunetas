@@ -188,7 +188,7 @@ PRIVATE int do_test(void)
     }
     close(fd);
 
-    if(register_c_tranger() != 0 || register_c_timer() != 0) {
+    if(register_c_tranger() != 0 || register_c_timer() != 0 || register_c_qiogate() != 0) {
         printf("%s: FAIL (register gclasses)\n", APP);
         return -1;
     }
@@ -326,7 +326,7 @@ PRIVATE int do_test(void)
     hgobj tranger3 = gobj_create_service(
         "tranger3",
         C_TRANGER,
-        json_pack("{s:s, s:s, s:b, s:i, s:s, s:s, s:b, s:{s:s}}",
+        json_pack("{s:s, s:s, s:b, s:i, s:s, s:s, s:b, s:{s:s, s:s}}",
             "path", path_root,
             "database", DATABASE "3",
             "master", 1,
@@ -335,7 +335,8 @@ PRIVATE int do_test(void)
             "groups_keys_dir", path_groups,
             "groups_autocreate", 1,
             "topic_groups",
-                TOPIC_NAME, "{key}"
+                TOPIC_NAME, "{key}",
+                "topic_with_a_typo", "tenant1"
         ),
         yuno
     );
@@ -353,6 +354,12 @@ PRIVATE int do_test(void)
     check_int("cipher-info: one group in memory", json_array_size(kw_get_list(0, jn_data, "groups", 0, 0)), 1);
     check_bool("cipher-info: the directory of the groups",
         strcmp(kw_get_str(0, jn_data, "groups_dir", "", 0), path_groups) == 0, TRUE);
+    json_t *jn_topic_groups = json_pack("[{s:s, s:s, s:b}, {s:s, s:s, s:b}]",
+        "topic", TOPIC_NAME, "group", "{key}", "open", 1,
+        "topic", "topic_with_a_typo", "group", "tenant1", "open", 0);
+    check_bool("cipher-info: the group of each topic, and the topic that is not open",
+        json_equal(json_object_get(jn_data, "topic_groups"), jn_topic_groups), TRUE);
+    JSON_DECREF(jn_topic_groups)
     JSON_DECREF(r)
     r = gobj_command(tranger3, "open-list",
         json_pack("{s:s, s:s, s:s, s:b}",
@@ -480,6 +487,58 @@ PRIVATE int do_test(void)
         path_database5, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
     check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
     global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      A queue has one topic: a group said for another name.
+     *      The yuno of this test is a C_TRANGER, which has not the
+     *      EV_TIMEOUT_PERIODIC that the timer of the queue asks a C_YUNO
+     *      for: a WARNING at its subscription and one at its end.
+     *-------------------------------------------------*/
+    char path_database9[PATH_MAX];
+    build_path(path_database9, sizeof(path_database9), path_root, DATABASE "9", NULL);
+    for(int typo=0; typo<2; typo++) {
+        rmrdir(path_database9);
+        set_expected_results("cipher: the topic_groups of a queue",
+            typo? json_pack("[{s:s}, {s:s, s:s}, {s:s}, {s:s}]",
+                "msg", "event NOT in output event list",
+                "msg", "topic_groups names a topic that is not the topic_name of the queue: the queue is not opened",
+                "topic", "gate_mesages",
+                "msg", "Queue cannot be opened, its config is bad: the gate refuses messages",
+                "msg", "event NOT in output event list"
+            ): json_pack("[{s:s}, {s:s}]",
+                "msg", "event NOT in output event list",
+                "msg", "event NOT in output event list"
+            ), NULL, NULL, 1
+        );
+        hgobj queue = gobj_create_service(
+            "queue9",
+            C_QIOGATE,
+            json_pack("{s:s, s:s, s:s, s:i, s:s, s:s, s:b, s:{s:s}}",
+                "tranger_path", path_root,
+                "tranger_database", DATABASE "9",
+                "topic_name", "gate_messages",
+                "exitOnError", 0,
+                "keys_file", path_keys,
+                "groups_keys_dir", path_groups,
+                "groups_autocreate", 1,
+                "topic_groups",
+                    typo? "gate_mesages" : "gate_messages", "tenant1"
+            ),
+            yuno
+        );
+        if(!queue) {
+            printf("%s: FAIL (the C_QIOGATE)\n", APP);
+            return -1;
+        }
+        gobj_start(queue);
+        check_bool(typo?
+            "a queue with a group for another topic: its store is not made" :
+            "a queue with a group for its topic: its store is made",
+            is_directory(path_database9), typo? FALSE : TRUE);
+        gobj_stop(queue);
+        gobj_destroy(queue);
+        global_result += test_json(NULL);
+    }
 
     /*-------------------------------------------------*
      *      Faults of the start that reload-keys ends: no file of keys,

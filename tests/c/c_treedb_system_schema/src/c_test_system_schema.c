@@ -1559,6 +1559,54 @@ PRIVATE int check_refused_writes(hgobj gobj, json_t *col_ids)
             result += -1;
         }
         JSON_DECREF(restored)
+
+        /*
+         *  Nor the tkey of its topic, which is given at its creation
+         */
+        char treedbs_fkey[2*NAME_MAX];
+        snprintf(treedbs_fkey, sizeof(treedbs_fkey), "treedbs^%.*s^topics",
+            (int)(strlen(users_topic_id) - strlen(".users")), users_topic_id);
+        json_t *timed = gobj_update_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s, s:s, s:s, s:s, s:i, s:s}",
+                "value", "timed_notes", "pkey", "id", "tkey", "stamp",
+                "system_flag", "sf_string_key", "topic_version", 1, "treedbs", treedbs_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        char timed_fkey[2*NAME_MAX];
+        snprintf(timed_fkey, sizeof(timed_fkey), "topics^%s^cols", kw_get_str(gobj, timed, "id", "", 0));
+        json_t *stamp = gobj_update_node(
+            gobj_node_system,
+            "cols",
+            json_pack("{s:s, s:s, s:s, s:[s,s,s], s:s}",
+                "value", "stamp", "header", "Stamp", "type", "string",
+                "flag", "persistent", "writable", "e2e", "topics", timed_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        if(!timed || stamp) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: an e2e column was stored that is the tkey of its topic",
+                "topic_stored", "%d", timed? 1 : 0,
+                NULL
+            );
+            result += -1;
+        }
+        JSON_DECREF(stamp)
+        if(timed && gobj_delete_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s}", "id", kw_get_str(gobj, timed, "id", "", 0)),
+            json_pack("{s:b}", "force", 1),
+            gobj
+        ) < 0) {
+            result += -1;
+        }
+        JSON_DECREF(timed)
     }
 
     /*

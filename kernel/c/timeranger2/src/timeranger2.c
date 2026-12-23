@@ -2243,6 +2243,173 @@ PUBLIC int tranger2_forget_group(json_t *tranger, const char *group)
 }
 
 /***************************************************************************
+ *  The marker of a store that encrypts (CIPHER_MARKER) says which keys it
+ *  was written with, {"fingerprints": {"1": "<32 hex digits>"}}: a
+ *  fingerprint of each key version, never a key.
+ *  Return the fingerprints, yours: an empty dict when there is no marker,
+ *  or it is empty. NULL (logged): there is one and it cannot be read.
+ ***************************************************************************/
+PRIVATE json_t *load_marker(hgobj gobj, const char *directory)
+{
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), directory, CIPHER_MARKER, NULL)) {
+        return NULL;    // Error already logged
+    }
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0 && errno == ENOENT) {
+        return json_object();
+    }
+    struct stat st;
+    if(fd < 0 || fstat(fd, &st) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot read the marker of a store that encrypts: its keys cannot be checked, refused",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        if(fd >= 0) {
+            close(fd);
+        }
+        return NULL;
+    }
+    if(st.st_size == 0) {
+        close(fd);
+        return json_object();
+    }
+    json_error_t error;
+    json_t *jn_marker = json_loadfd(fd, 0, &error);
+    close(fd);
+    json_t *jn_fingerprints = json_incref(json_object_get(jn_marker, "fingerprints"));
+    JSON_DECREF(jn_marker)
+    if(!json_is_object(jn_fingerprints)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_JSON,
+            "msg",          "%s", "The marker of a store that encrypts has not the fingerprints of its keys: they cannot be checked, refused",
+            "path",         "%s", path,
+            NULL
+        );
+        JSON_DECREF(jn_fingerprints)
+        return NULL;
+    }
+    return jn_fingerprints;
+}
+
+/***************************************************************************
+ *  Write the marker, whole or not at all: a file beside it, synced, then
+ *  renamed, and the directory synced. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int save_marker(
+    hgobj gobj,
+    json_t *tranger,
+    const char *directory,
+    json_t *jn_fingerprints     // NOT owned
+)
+{
+    char path[PATH_MAX];
+    char tmp_path[PATH_MAX];
+    if(!build_path(path, sizeof(path), directory, CIPHER_MARKER, NULL) ||
+            !build_path(tmp_path, sizeof(tmp_path), directory, CIPHER_MARKER ".tmp", NULL)) {
+        return -1;  // Error already logged
+    }
+
+    json_t *jn_marker = json_pack("{s:O}", "fingerprints", jn_fingerprints);
+    const char *failed = NULL;
+    unlink(tmp_path);   // of a master that died here
+    int fd = open(
+        tmp_path,
+        O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,
+        (mode_t)kw_get_int(gobj, tranger, "rpermission", 0660, 0)
+    );
+    if(fd < 0) {
+        failed = "open";
+    } else if(!jn_marker || json_dumpfd(jn_marker, fd, JSON_INDENT(4)) < 0) {
+        failed = "write";
+    } else if(fsync(fd) < 0) {
+        failed = "fsync";
+    }
+    int err = errno;
+    if(fd >= 0) {
+        close(fd);
+    }
+    JSON_DECREF(jn_marker)
+    if(!failed && rename(tmp_path, path) < 0) {
+        failed = "rename";
+        err = errno;
+    }
+    if(failed) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
+            "path",         "%s", path,
+            "step",         "%s", failed,
+            "errno",        "%d", err,
+            "serrno",       "%s", strerror(err),
+            NULL
+        );
+        unlink(tmp_path);
+        return -1;
+    }
+
+    /*
+     *  The name of the marker reaches the disk now too
+     */
+    int dir_fd = open(directory, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(dir_fd < 0 || fsync(dir_fd) < 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot sync the directory of the store after writing its marker",
+            "path",         "%s", directory,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
+    if(dir_fd >= 0) {
+        close(dir_fd);
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  Has a version of the keys given another fingerprint in the marker?
+ *  Return 0, or -1 (logged). A version that the marker has not is new.
+ ***************************************************************************/
+PRIVATE int check_known_keys(
+    hgobj gobj,
+    const char *directory,
+    json_t *jn_given,           // NOT owned
+    json_t *jn_known            // NOT owned
+)
+{
+    const char *version;
+    json_t *jn_fingerprint;
+    json_object_foreach(jn_given, version, jn_fingerprint) {
+        json_t *jn_expected = json_object_get(jn_known, version);
+        if(jn_expected && !json_equal(jn_expected, jn_fingerprint)) {
+            const char *expected = json_string_value(jn_expected);
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "These are not the keys of this store: a version of them is another key than the one it was written with. Refused",
+                "directory",    "%s", directory,
+                "version",      "%s", version,
+                "fingerprint",  "%s", json_string_value(jn_fingerprint),
+                "expected",     "%s", expected? expected: "",
+                NULL
+            );
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Put a keyring in a tranger, or take it away (`keyring` NULL). Called by
  *  tranger2_set_keys() (tr2_cipher.c), which made the keyring: this file
  *  reaches the cipher only through `ops`, so a binary that never gives
@@ -2259,6 +2426,26 @@ int tranger2_install_keyring(
     hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
     const char *directory = json_string_value(json_object_get(tranger, "directory"));
     tr2_keyring_t *old_keyring = tranger_keyring(tranger);
+
+    /*
+     *  Other keys under a version the store was written with (the file of
+     *  another store, or a lost file made again) are refused, before
+     *  anything changes: what they write is lost with the good ones, and
+     *  the load of each key stops at the first of those records.
+     */
+    json_t *jn_given = NULL;    // {"<version>": "<fingerprint>"} of `keyring`
+    json_t *jn_known = NULL;    // the same, of the marker of the store
+    if(keyring && directory) {
+        jn_given = ops->fingerprints(gobj, keyring);
+        jn_known = jn_given? load_marker(gobj, directory): NULL;
+        if(!jn_known || check_known_keys(gobj, directory, jn_given, jn_known) < 0) {
+            // Error already logged
+            JSON_DECREF(jn_given)
+            JSON_DECREF(jn_known)
+            ops->destroy(keyring);
+            return -1;
+        }
+    }
 
     if(keyring) {
         /*
@@ -2278,6 +2465,8 @@ int tranger2_install_keyring(
                 NULL
             );
             GBMEM_FREE(directory_copy)
+            JSON_DECREF(jn_given)
+            JSON_DECREF(jn_known)
             ops->destroy(keyring);
             return -1;
         }
@@ -2346,44 +2535,9 @@ int tranger2_install_keyring(
                  *  Asked to the disk, not to "cipher_required": the handle
                  *  can have it from tranger2_require_keys(), with no marker
                  */
-                if(access(marker_path, F_OK) != 0) {
-                    int marker_fd = open(
-                        marker_path,
-                        O_WRONLY|O_CREAT|O_NOFOLLOW|O_CLOEXEC,
-                        (mode_t)kw_get_int(gobj, tranger, "rpermission", 0660, 0)
-                    );
-                    if(marker_fd < 0 || fsync(marker_fd) < 0) {
-                        gobj_log_error(gobj, 0,
-                            "function",     "%s", __FUNCTION__,
-                            "msgset",       "%s", MSGSET_SYSTEM,
-                            "msg",          "%s", "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
-                            "path",         "%s", marker_path,
-                            "errno",        "%d", errno,
-                            "serrno",       "%s", strerror(errno),
-                            NULL
-                        );
-                    }
-                    if(marker_fd >= 0) {
-                        close(marker_fd);
-                    }
-                    /*
-                     *  The name of the marker reaches the disk now too
-                     */
-                    int dir_fd = open(directory, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-                    if(dir_fd >= 0) {
-                        if(fsync(dir_fd) < 0) {
-                            gobj_log_warning(gobj, 0,
-                                "function",     "%s", __FUNCTION__,
-                                "msgset",       "%s", MSGSET_SYSTEM,
-                                "msg",          "%s", "Cannot sync the directory of the store after writing its marker",
-                                "path",         "%s", directory,
-                                "errno",        "%d", errno,
-                                "serrno",       "%s", strerror(errno),
-                                NULL
-                            );
-                        }
-                        close(dir_fd);
-                    }
+                json_object_update_missing(jn_given, jn_known);
+                if(access(marker_path, F_OK) != 0 || !json_equal(jn_given, jn_known)) {
+                    save_marker(gobj, tranger, directory, jn_given);    // Error already logged
                 }
                 json_object_set_new(tranger, "cipher_required", json_true());
             } else if(keyring && json_is_true(json_object_get(tranger, "cipher_required"))) {
@@ -2403,6 +2557,8 @@ int tranger2_install_keyring(
             }
         }   // else Error already logged
     }
+    JSON_DECREF(jn_given)
+    JSON_DECREF(jn_known)
 
     const char *topic_name;
     json_t *topic;
@@ -2626,6 +2782,14 @@ PUBLIC json_t *tranger2_keys_info(json_t *tranger)
             "no_key", json_integer_value(json_object_get(tranger, "cipher_reads_no_key")),
             "bad_tag", json_integer_value(json_object_get(tranger, "cipher_reads_bad_tag"))
     );
+    if(keyring) {
+        json_t *jn_fingerprint = cipher_ops->fingerprint(
+            (hgobj)json_integer_value(json_object_get(tranger, "gobj")), keyring
+        );
+        if(jn_fingerprint) {
+            json_object_set_new(jn_info, "fingerprint", jn_fingerprint);
+        }   // else Error already logged
+    }
     const char *groups_dir = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
     if(groups_dir) {
         json_t *jn_groups = json_array();
@@ -2640,6 +2804,23 @@ PUBLIC json_t *tranger2_keys_info(json_t *tranger)
         }
         json_object_set_new(jn_info, "groups_dir", json_string(groups_dir));
         json_object_set_new(jn_info, "groups", jn_groups);
+
+        /*
+         *  A name with a fault names a topic that is never open, and the
+         *  records of the topic that was meant go with the keys of the
+         *  store: this is where it is seen
+         */
+        json_t *jn_topic_groups = json_array();
+        const char *topic_name;
+        json_t *jn_group;
+        json_object_foreach(json_object_get(tranger, "cipher_topic_groups"), topic_name, jn_group) {
+            json_array_append_new(jn_topic_groups, json_pack("{s:s, s:O, s:b}",
+                "topic", topic_name,
+                "group", jn_group,
+                "open", json_object_get(json_object_get(tranger, "topics"), topic_name)? 1: 0
+            ));
+        }
+        json_object_set_new(jn_info, "topic_groups", jn_topic_groups);
     }
     return jn_info;
 }

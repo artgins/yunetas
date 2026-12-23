@@ -1160,7 +1160,9 @@ ycommand --url=wss://<control center>:1997 <login options> \
 
 Give the permission `read-files` only to an operator who can see the
 secrets of the node. The user of the agents can read the private key of
-the agent, its TLS keys and its ssh keys, and so can the operator.
+the agent, its TLS keys, its ssh keys and the
+[keys of the encrypted stores](#yuneta-agent-store-keys), and so can the
+operator.
 
 Send one request at a time, as with `read-built-package`. While the link
 to the control center holds 8 MiB or more of answers not sent, both

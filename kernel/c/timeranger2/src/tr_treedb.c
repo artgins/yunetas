@@ -2774,14 +2774,17 @@ PRIVATE int check_list_ids_of_new_topic(
 }
 
 /***************************************************************************
- *  The pkey2 of a topic that is an 'e2e' column, said in `bad_name`, or
- *  NULL. The engine reads a secondary key: its value names an instance.
- *  The value of an 'e2e' column is another text at each write (its nonce
- *  is random), so every update would be a new instance, of a name that
- *  nobody can ask for. `pkey2s` has the shape pkey2s_fault() takes.
+ *  The tkey or the pkey2 of a topic that is an 'e2e' column, said in
+ *  `bad_name`, or NULL. The engine reads them both. A pkey2 names an
+ *  instance, and the value of an 'e2e' column is another text at each
+ *  write (its nonce is random), so every update would be a new instance,
+ *  of a name that nobody can ask for. The tkey is the time of the record,
+ *  and that text is not a time. `pkey2s` has the shape pkey2s_fault()
+ *  takes.
  ***************************************************************************/
-PRIVATE const char *e2e_pkey2_fault(
+PRIVATE const char *e2e_key_fault(
     hgobj gobj,
+    const char *tkey,
     json_t *pkey2s, // NOT owned
     json_t *cols,   // NOT owned
     char *bad_name,
@@ -2789,6 +2792,11 @@ PRIVATE const char *e2e_pkey2_fault(
 )
 {
     *bad_name = 0;
+    json_t *tkey_col = empty_string(tkey)? NULL : col_of_cols(cols, tkey);
+    if(tkey_col && kw_has_word(gobj, kw_get_dict_value(gobj, tkey_col, "flag", 0, 0), "e2e", 0)) {
+        snprintf(bad_name, bad_name_size, "%s", tkey);
+        return "the tkey cannot be an 'e2e' column: the engine reads there the time of the record";
+    }
     if(!(json_is_string(pkey2s) || json_is_array(pkey2s) || json_is_object(pkey2s))) {
         return NULL;    // none, or a shape pkey2s_fault() says
     }
@@ -2809,26 +2817,27 @@ PRIVATE const char *e2e_pkey2_fault(
     return why;
 }
 
-PRIVATE int check_e2e_pkey2s_of_new_topic(
+PRIVATE int check_e2e_keys_of_new_topic(
     hgobj gobj,
     const char *treedb_name,
     const char *topic_name,
+    const char *topic_tkey,
     json_t *pkey2s, // NOT owned, already checked by check_pkey2s_of_new_topic()
     json_t *cols,   // NOT owned
     const char **p_why
 )
 {
     char bad_name[NAME_MAX];
-    const char *why = e2e_pkey2_fault(gobj, pkey2s, cols, bad_name, sizeof(bad_name));
+    const char *why = e2e_key_fault(gobj, topic_tkey, pkey2s, cols, bad_name, sizeof(bad_name));
     if(why) {
         log_data_fault(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TREEDB,
-            "msg",          "%s", "Topic refused: a pkey2 is an 'e2e' column",
+            "msg",          "%s", "Topic refused: its tkey or a pkey2 is an 'e2e' column",
             "treedb_name",  "%s", treedb_name,
             "topic_name",   "%s", topic_name,
             "why",          "%s", why,
-            "pkey2",        "%.64s", bad_name,
+            "col",          "%.64s", bad_name,
             NULL
         );
         gobj_log_set_last_message("topic '%.64s' refused: %s", topic_name, why);
@@ -2887,7 +2896,7 @@ PRIVATE void say_faults_of_topic_on_disk(
     }
     why = pkey2s_fault(topic_tkey, pkey2s, bad, sizeof(bad));
     if(!why) {
-        why = e2e_pkey2_fault(gobj, pkey2s, cols, bad, sizeof(bad));
+        why = e2e_key_fault(gobj, topic_tkey, pkey2s, cols, bad, sizeof(bad));
     }
     if(why) {
         gobj_log_error(gobj, 0,
@@ -3020,7 +3029,7 @@ PRIVATE int check_new_topic(
         // Error already logged, and the last message set
     } else if(check_pkey2s_of_new_topic(gobj, treedb_name, topic_name, topic_tkey, pkey2s, &why)<0) {
         // Error already logged, and the last message set
-    } else if(check_e2e_pkey2s_of_new_topic(gobj, treedb_name, topic_name, pkey2s, cols, &why)<0) {
+    } else if(check_e2e_keys_of_new_topic(gobj, treedb_name, topic_name, topic_tkey, pkey2s, cols, &why)<0) {
         // Error already logged, and the last message set
     }
 
@@ -3463,6 +3472,9 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
             TRUE, // Create the file if not exists or overwrite.
             FALSE, // only_read
             jn_schema     // owned
+        );
+        tr2_touch_file(
+            tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
         );
     } else {
         JSON_DECREF(cols)
@@ -5495,13 +5507,13 @@ PRIVATE int refuse_tkey_time_past_max(
 }
 
 /***************************************************************************
- *  A stored schema where an 'e2e' column is a pkey2 of its topic: the open
- *  refuses the new topic. The two halves are in two nodes, so it is asked
- *  in the write of each one: `topics` with its pkey2s, and `cols` with its
- *  flag. Only a fault that the write makes: a node that had it already can
+ *  A stored schema where an 'e2e' column is the tkey or a pkey2 of its
+ *  topic: the open refuses the new topic. The two halves are in two nodes,
+ *  so it is asked in the write of each one: `topics` with its pkey2s (the
+ *  tkey of a topic does not change), and `cols` with its flag. Only a fault that the write makes: a node that had it already can
  *  be changed in the rest. TRUE, logged, when the write must be refused.
  ***************************************************************************/
-PRIVATE BOOL stored_e2e_pkey2_fault(
+PRIVATE BOOL stored_e2e_key_fault(
     hgobj gobj,
     json_t *tranger,
     const char *treedb_name,
@@ -5526,7 +5538,7 @@ PRIVATE BOOL stored_e2e_pkey2_fault(
                 json_object_set(cols, name, col);
             }
         }
-        why = e2e_pkey2_fault(gobj, pkey2s, cols, bad, sizeof(bad));
+        why = e2e_key_fault(gobj, NULL, pkey2s, cols, bad, sizeof(bad));
         JSON_DECREF(cols)
         stored_topic = kw_get_str(gobj, node, "value", "", 0);
 
@@ -5554,7 +5566,14 @@ PRIVATE BOOL stored_e2e_pkey2_fault(
         json_t *stored = treedb_get_node(tranger, treedb_name, "topics", topic_id);
         json_t *cols = json_object();
         json_object_set(cols, name, node);
-        why = e2e_pkey2_fault(gobj, json_object_get(stored, "pkey2s"), cols, bad, sizeof(bad));
+        why = e2e_key_fault(
+            gobj,
+            json_string_value(json_object_get(stored, "tkey")),
+            json_object_get(stored, "pkey2s"),
+            cols,
+            bad,
+            sizeof(bad)
+        );
         JSON_DECREF(cols)
         stored_topic = kw_get_str(gobj, stored, "value", "", 0);
     }
@@ -5564,10 +5583,10 @@ PRIVATE BOOL stored_e2e_pkey2_fault(
     log_data_fault(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_TREEDB,
-        "msg",          "%s", "Schema refused: a pkey2 is an 'e2e' column",
+        "msg",          "%s", "Schema refused: the tkey or a pkey2 is an 'e2e' column",
         "topic",        "%s", stored_topic,
         "why",          "%s", why,
-        "pkey2",        "%.64s", bad,
+        "col",          "%.64s", bad,
         NULL
     );
     return TRUE;
@@ -5656,7 +5675,7 @@ PRIVATE int check_system_schema_write(
             }
         }
 
-        if(stored_e2e_pkey2_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
+        if(stored_e2e_key_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
             return -1;  // Error already logged
         }
 
@@ -5687,7 +5706,7 @@ PRIVATE int check_system_schema_write(
                 col_is_hook_and_fkey(gobj, topic_name, col_name, user_col) ||
                 col_e2e_fault(gobj, topic_name, col_name, user_col) ||
                 !link_col_type_is_valid(gobj, col_name, user_col) ||
-                stored_e2e_pkey2_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
+                stored_e2e_key_fault(gobj, tranger, treedb_name, topic_name, node, previous)) {
             // Error already logged
             JSON_DECREF(user_col)
             log_data_fault(gobj, 0,

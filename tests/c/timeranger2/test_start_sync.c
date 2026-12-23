@@ -505,6 +505,27 @@ PRIVATE int do_test(void)
     result += expect_int("6. that one", json_object_get(asked, path)? 1 : 0, 1);
     result += test_json(NULL);
 
+    set_expected_results("6. written while a run that fails is on",
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "Cannot sync a file of the store to its disk",
+            "msg", "The store is not whole in its disk: files not synced"
+        ),
+        NULL, NULL, 1
+    );
+    reset_asked();
+    append(tranger, TOPIC_NAME, "A", DAY1);
+    failing = "A/2000-01-01.md2";
+    result += expect_int("6. it is on again", start_sync(tranger), 1);
+    failing = NULL;
+    append(tranger, TOPIC_NAME, "A", DAY1);     // the fsync that fails can have it
+    gen = tranger2_write_gen();
+    wait_callbacks(1);
+    result += expect_int("6. it failed", cb_result, -1);
+    result += expect_int("6. up to the last append, not to the start", (long)cb_gen, (long)gen);
+    start_sync(tranger);    // what is left
+    wait_callbacks(2);
+    result += test_json(NULL);
+
     /*----------------------------------*/
     set_expected_results("7. another run from the callback", NULL, NULL, NULL, 1);
     reset_asked();
