@@ -202,3 +202,8 @@ whose `keys_file` does not load:
   `topic_groups` with `"{key}"`: the file of keys of a group is made at its
   first record, `cipher-info` names the group, and after the file is
   deleted and `reload-keys` the records of the group are not read.
+- A fourth `C_TRANGER` has `topic_groups` and no `groups_keys_dir`, and a
+  fifth has a group of a topic that is not a name: each one logs a CRITICAL
+  (*"The groups of the store cannot be set: its appends are refused"*), and
+  its `add-record` is refused with nothing written. A record of a group is
+  never written with the key of the store.

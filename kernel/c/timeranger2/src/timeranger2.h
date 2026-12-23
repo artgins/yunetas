@@ -301,8 +301,9 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
            }
        }
 
-   `keys`: the store keys by version (1 to 65535), 32 bytes each, never
-   logged and never returned. `current`: the version the new records are
+   `keys`: the store keys by version (1 to 65535, written as its decimal
+   digits: "01", "+1" or " 1" are refused), 32 bytes each, never logged and
+   never returned. `current`: the version the new records are
    written with (default: the highest). `suite`: "aes-256-gcm" (default) or
    "chacha20-poly1305", for the new records. `encrypt` (default true): the
    store writes EVERY new record encrypted, in every topic; with false the
@@ -315,7 +316,10 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
    md2 rows, the names of the keys and the topic files stay in clear. Each
    file of each key has its own data key, derived from the store key; it is
    never stored. A frame is bound to its topic, key, file and offset: moved
-   to another place it does not verify.
+   to another place it does not verify. The topic is the "topic_name" of
+   its topic_desc.json, not the name of its directory: a topic whose
+   directory was renamed (tranger2_backup_topic() does it) is still read,
+   and what is appended to it is read too.
 
    Without the key of a record: its read fails (a CRITICAL, NULL) and the
    record is skipped, as a record that is not json is. An append that must
@@ -353,7 +357,8 @@ PUBLIC int tranger2_set_keys(
 /*
    The same with the keys read from a json file, as above. The file must be
    a regular file that only its owner reads (mode 0600 or 0400): another
-   mode is refused. Return 0 or -1 (logged).
+   mode is refused, and so is a file with a name written twice (the parser
+   would keep the last one). Return 0 or -1 (logged).
 */
 PUBLIC int tranger2_set_keys_from_file(
     json_t *tranger,
@@ -444,7 +449,10 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
    of their own, not with the keys of the store. Deleting the file of keys
    of a group makes its whole history unreadable at once, in the store and
    in each copy of it, and touches no other group. It sits on the keys of
-   the store: tranger2_set_keys() first, with "encrypt" true.
+   the store: tranger2_set_keys() first. With keys that say "encrypt"
+   false (the way back to a plain store) the groups only read: their old
+   records are read, and the new records of their keys are plain, as every
+   new record of the store.
 
    tranger2_set_groups_dir(): the directory of the files of keys of the
    groups, <directory>/<group>.keys, each one as the file of the store
@@ -453,8 +461,9 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
    read the first time a record of its group is written or read, and kept
    (about 7 KB of memory for each group in use). With `autocreate` a
    master makes the file of a group at its first record, and the
-   directory when it is not there; without it, the keeper makes each one. An empty directory name takes the groups away.
-   Return 0 or -1 (logged).
+   directory when it is not there; without it, the keeper makes each one.
+   An empty directory name takes the directory away. Return 0 or -1
+   (logged).
 
    Which group a key is of, in this order:
      - tranger2_set_key_group(tranger, topic, key, group): said for the
@@ -467,13 +476,22 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
        returns 0, or returns -1: the key is of the store.
    These are of the handle, not of the store: say them at each start,
    before the first append (the topic need not be open). A name of a group
-   is a file name (no '/', no leading '.').
+   is a file name (no '/', no leading '.'): tranger2_group_name_ok().
 
    A record of a group is a frame that carries the id of its group, so a
    read does not depend on what is said now: it finds the file of keys by
    the id. A group with no file of keys is LOCKED: its records are not
    read, and its appends are refused (-1, the ERROR of an append that
    cannot be encrypted). They are never written with the key of the store.
+   So a key with a group needs the directory: in a tranger where a group
+   was said and tranger2_set_groups_dir() was not called (or its directory
+   was taken away), the appends of that key are refused the same way.
+
+   tranger2_group_name_ok(): can `group` be the name of a group? It is the
+   name of a file, <group>.keys: not empty, no '/', no leading '.', and at
+   most NAME_MAX - 8 bytes. With "{key}" every key of the topic is a group,
+   so the names are those of the keys. The keeper of the files (the agent)
+   asks this function: it names every group that the store can make.
 
    tranger2_forget_group(): drop the keyring of a group from memory (all
    of them with "" or NULL), so that its file is read again at its next
@@ -508,6 +526,7 @@ PUBLIC int tranger2_set_group_resolver(
     void *user_data
 );
 PUBLIC int tranger2_forget_group(json_t *tranger, const char *group);
+PUBLIC BOOL tranger2_group_name_ok(const char *group);
 
 /*
    What a tranger does with its keys, never the keys (return is yours):

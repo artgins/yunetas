@@ -20,6 +20,10 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   the groups is made with mode `0700`, a bad group name is refused,
   `rotate-store-key` adds a version to the group and leaves the keys of the
   store, and `list-store-keys name=<name>` lists the groups of the store.
+  A group is named as the store names it (`tranger2_group_name_ok()`): with
+  the group `"{key}"` of a topic the store makes `<key>.keys` by itself, so
+  `AA:BB:CC:01`, `user@example.com` and `tenant 1` are created, rotated,
+  listed and deleted too. The name of a store stays of `[A-Za-z0-9._-]`.
 - `node-wrap-key` makes the wrap key of the node at its first call (a
   private file `0600` in `.wrap`, mode `0700`) and always answers the same
   public key. `export-store-key` wraps the keys for a public key: it

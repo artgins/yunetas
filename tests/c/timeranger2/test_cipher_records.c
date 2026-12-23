@@ -30,7 +30,9 @@
  *      8. keys with "encrypt" false: the old records are read and the
  *         new ones are plain again, and the marker is gone.
  *      9. a bad keyring, and a key file that others can read, are
- *         refused.
+ *         refused. So is a version that is not written as its decimal
+ *         digits ("01", " 2", "+3" would be other names of the versions
+ *         1, 2 and 3), and a file with a version written twice.
  *     10. plain records whose rows carry the flag (a topic created with
  *         sf_cipher_record up to 7.34.57, when the flag did nothing) are
  *         read as the plain records they are.
@@ -40,6 +42,11 @@
  *         until it reads the file again, and then writes with the new
  *         one and reads the records of both; a file that is no keyring
  *         is left as it is.
+ *     12. a topic whose directory was renamed (its topic_desc.json keeps
+ *         its name, as after tranger2_backup_topic()): its records are
+ *         read, what is appended to it is read too, and its torn md2 is
+ *         cut back. The frames are bound to the name of topic_desc.json
+ *         in the append, in the read and in the check of the torn tail.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -61,6 +68,7 @@
 #define APP         "test_cipher_records"
 #define DATABASE    "tr_cipher_records"
 #define TOPIC_NAME  "topic_cipher"
+#define TOPIC_RENAMED "topic_cipher_renamed"
 #define DAY1        946684800   // 2000-01-01
 #define ROW         32          // sizeof(md2_record_t)
 #define TORN        13          // the bytes of the torn row
@@ -76,6 +84,7 @@
 #define MSG_NOT_APPENDED "Cannot append record, it must be encrypted and it cannot be: nothing written"
 #define MSG_LOAD_STOPS "Cannot load the whole history of a key of the list: the records read before the failure were handed, the list goes on with the next key"
 #define MSG_NOT_CUT "md2 file of the key ends in a part of a row after a last whole row that is not valid: not cut, repair it by hand"
+#define MSG_BAD_KEY "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}"
 
 /***************************************************************
  *              Data
@@ -244,9 +253,9 @@ PRIVATE int expect_int(const char *what, long found, long expected)
 }
 
 /*
- *  The keyless list forward: what it hands
+ *  The keyless list forward of a topic: what it hands
  */
-PRIVATE int check_list(json_t *tranger, const char *what, const char *expected)
+PRIVATE int check_list_of(json_t *tranger, const char *topic_name, const char *what, const char *expected)
 {
     int result = 0;
     got[0] = 0;
@@ -255,7 +264,7 @@ PRIVATE int check_list(json_t *tranger, const char *what, const char *expected)
         "backward", 0,
         "load_record_callback", (json_int_t)(uintptr_t)on_record
     );
-    json_t *list = tranger2_open_list(tranger, TOPIC_NAME, match_cond, json_object(), "", FALSE, "");
+    json_t *list = tranger2_open_list(tranger, topic_name, match_cond, json_object(), "", FALSE, "");
     if(!list) {
         printf("%sERROR%s --> %s: list REFUSED\n", On_Red BWhite, Color_Off, what);
         return -1;
@@ -263,6 +272,11 @@ PRIVATE int check_list(json_t *tranger, const char *what, const char *expected)
     result += expect(what, got, expected);
     tranger2_close_list(tranger, list);
     return result;
+}
+
+PRIVATE int check_list(json_t *tranger, const char *what, const char *expected)
+{
+    return check_list_of(tranger, TOPIC_NAME, what, expected);
 }
 
 /*
@@ -676,11 +690,15 @@ PRIVATE int test_refused_keys(void)
     discard_expected_results();
 
     set_expected_results("9. refused keys",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}, {s:s}, {s:s}]",
             "msg", "Bad keyring: 'keys' must be a dict of {\"<version>\": \"<64 hex digits>\"} with a key at least",
-            "msg", "Bad keyring: a key is {\"<version 1..65535>\": \"<64 hex digits>\"}",
+            "msg", MSG_BAD_KEY,
             "msg", "Bad keyring: 'current' is not the version of one of its keys",
-            "msg", "The file of keys of the store must be a file that only its owner reads (0600 or 0400): refused"
+            "msg", MSG_BAD_KEY, "version", "01",
+            "msg", MSG_BAD_KEY, "version", " 2",
+            "msg", MSG_BAD_KEY, "version", "+3",
+            "msg", "The file of keys of the store must be a file that only its owner reads (0600 or 0400): refused",
+            "msg", "The file of keys of the store has a name twice"
         ), NULL, NULL, 1
     );
     if(tranger2_set_keys(tranger, json_object()) == 0) {
@@ -691,6 +709,17 @@ PRIVATE int test_refused_keys(void)
     }
     if(tranger2_set_keys(tranger, keys(KEY_1, NULL, 7, 1)) == 0) {
         result += -1;
+    }
+    /*
+     *  A version has one name: "01" beside "1" would be two keys of one
+     *  version
+     */
+    static const char *bad_versions[] = {"01", " 2", "+3", NULL};
+    for(int i = 0; bad_versions[i]; i++) {
+        if(tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", bad_versions[i], KEY_1)) == 0) {
+            printf("%sERROR%s --> 9: the version \"%s\" was taken\n", On_Red BWhite, Color_Off, bad_versions[i]);
+            result += -1;
+        }
     }
 
     char path[PATH_MAX];
@@ -709,6 +738,26 @@ PRIVATE int test_refused_keys(void)
     if(tranger2_set_keys_from_file(tranger, path) == 0) {
         result += -1;
     }
+
+    /*
+     *  A version written twice in the file: the parser would keep the last
+     */
+    char twice_path[PATH_MAX];
+    build_path(twice_path, sizeof(twice_path), path_root, "tr_cipher_records.twice.keys", NULL);
+    unlink(twice_path);
+    fd = open(twice_path, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600);
+    const char *twice = "{\"keys\": {\"1\": \"" KEY_1 "\", \"1\": \"" KEY_2 "\"}}";
+    if(fd < 0 || write(fd, twice, strlen(twice)) != (ssize_t)strlen(twice)) {
+        printf("%sERROR%s --> 9: cannot write %s\n", On_Red BWhite, Color_Off, twice_path);
+        result += -1;
+    }
+    if(fd >= 0) {
+        close(fd);
+    }
+    if(tranger2_set_keys_from_file(tranger, twice_path) == 0) {
+        result += -1;
+    }
+    unlink(twice_path);
     if(result < 0) {
         printf("%sERROR%s --> 9: bad keys were taken\n", On_Red BWhite, Color_Off);
     }
@@ -893,6 +942,87 @@ PRIVATE int test_keys_files(void)
 }
 
 /***************************************************************************
+ *  12. A topic whose directory was renamed
+ ***************************************************************************/
+PRIVATE int test_renamed_topic(void)
+{
+    int result = 0;
+    char from[PATH_MAX];
+    char to[PATH_MAX];
+    char md2_path[PATH_MAX];
+    build_path(from, sizeof(from), path_database, TOPIC_NAME, NULL);
+    build_path(to, sizeof(to), path_database, TOPIC_RENAMED, NULL);
+    build_path(md2_path, sizeof(md2_path), to, "keys", "A", "2000-01-01.md2", NULL);
+
+    set_expected_results("12. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = build_store(keys(KEY_1, NULL, 0, 1), 2);
+    if(!tranger) {
+        return -1;
+    }
+    tranger2_shutdown(tranger);
+    discard_expected_results();
+
+    /*
+     *  The topic_desc.json of the directory keeps the name of the topic
+     */
+    if(rename(from, to) < 0) {
+        printf("%sERROR%s --> 12: cannot rename %s\n", On_Red BWhite, Color_Off, from);
+        return -1;
+    }
+
+    set_expected_results("12. the records of a renamed topic are read, and what is appended to it",
+        NULL, NULL, NULL, 1);
+    tranger = startup(keys(KEY_1, NULL, 0, 1));
+    tranger2_open_topic(tranger, TOPIC_RENAMED, FALSE);
+    result += check_list_of(tranger, TOPIC_RENAMED, "12. the records of before", "A@1 A@2");
+    for(int v = 3; v <= 4; v++) {
+        md2_record_ex_t md = {0};
+        if(tranger2_append_record(
+                tranger, TOPIC_RENAMED, (uint64_t)(DAY1 + v), 0, &md, new_record(v)) < 0) {
+            printf("%sERROR%s --> 12: the append of v %d was refused\n", On_Red BWhite, Color_Off, v);
+            result += -1;
+        }
+    }
+    result += check_list_of(tranger, TOPIC_RENAMED, "12. with the records appended after",
+        "A@1 A@2 A@3 A@4");
+    tranger2_shutdown(tranger);
+
+    tranger = startup(keys(KEY_1, NULL, 0, 1));
+    tranger2_open_topic(tranger, TOPIC_RENAMED, FALSE);
+    result += check_list_of(tranger, TOPIC_RENAMED, "12. after a restart", "A@1 A@2 A@3 A@4");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    /*
+     *  The check of a torn md2 verifies the frames with the same name
+     */
+    if(truncate(md2_path, 3*ROW + TORN) < 0) {
+        printf("%sERROR%s --> 12: cannot tear %s\n", On_Red BWhite, Color_Off, md2_path);
+        return -1;
+    }
+    set_expected_results("12. the torn md2 of a renamed topic is cut back",
+        json_pack("[{s:s, s:s, s:s, s:i, s:i}]",
+            "msg", MSG_CUT,
+            "key", "A",
+            "file_id", "2000-01-01",
+            "old_size", 3*ROW + TORN,
+            "new_size", 3*ROW
+        ), NULL, NULL, 1
+    );
+    tranger = startup(keys(KEY_1, NULL, 0, 1));
+    tranger2_open_topic(tranger, TOPIC_RENAMED, FALSE);
+    result += test_json(NULL);
+
+    set_expected_results("12. the key loads", NULL, NULL, NULL, 1);
+    result += expect_int("12. md2 size, cut", (long)filesize(md2_path), 3*ROW);
+    result += check_list_of(tranger, TOPIC_RENAMED, "12. the list", "A@1 A@2 A@3");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -913,6 +1043,7 @@ PRIVATE int do_test(void)
     result += test_refused_keys();
     result += test_flagged_plain_records();
     result += test_keys_files();
+    result += test_renamed_topic();
 
     return result;
 }

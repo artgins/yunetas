@@ -695,7 +695,7 @@ SDATA_END()
 PRIVATE sdata_desc_t pm_store_key[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "name",         0,              0,          "The name of the keys: the file <store_keys_dir>/<name>.keys, of [A-Za-z0-9._-]"),
-SDATAPM (DTP_STRING,    "group",        0,              0,          "The keys of a group of the store <name>, not those of the store: the file <store_keys_dir>/<name>.groups/<group>.keys"),
+SDATAPM (DTP_STRING,    "group",        0,              0,          "The keys of a group of the store <name>, not those of the store: the file <store_keys_dir>/<name>.groups/<group>.keys. A group is named as the store names it (with the group \"{key}\" of a topic it is a key: AA:BB:CC:01, user@example.com): the name of a file, with no '/' and not starting with '.'"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_export_store_key[] = {
@@ -12897,9 +12897,19 @@ PRIVATE char *store_key_path(
 )
 {
     *why = NULL;
-    if(!store_key_name_ok(name) || (!empty_string(group) && !store_key_name_ok(group))) {
-        *why = json_sprintf("%s: a name%s of [A-Za-z0-9._-], not starting with '.'",
-            gobj_yuno_role_plus_name(), empty_string(group)? "": " and a group");
+    if(!store_key_name_ok(name)) {
+        *why = json_sprintf("%s: a name of [A-Za-z0-9._-], not starting with '.'",
+            gobj_yuno_role_plus_name());
+        return NULL;
+    }
+    /*
+     *  A group is named as the store names it: with "{key}" it is a key of
+     *  a topic (a MAC, an email), and the store makes its file by itself.
+     *  The agent must be able to name every one of them, to delete it.
+     */
+    if(!empty_string(group) && !tranger2_group_name_ok(group)) {
+        *why = json_sprintf("%s: a group is the name of a file: no '/', not starting with '.', %d bytes at most",
+            gobj_yuno_role_plus_name(), NAME_MAX - 8);
         return NULL;
     }
     char filename[NAME_MAX];

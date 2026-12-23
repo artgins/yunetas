@@ -811,7 +811,9 @@ the command `reload-keys` of `C_TRANGER`: §14 of the same page.
 A **group** is a set of keys of the store (a device, a user, a tenant) with a
 keyring of its own: delete the keys of a group and its history is unreadable,
 with no other group touched (`tranger2_set_groups_dir()`, or the attributes
-`groups_keys_dir` and `topic_groups` of `C_TRANGER`). A file of keys goes to
+`groups_keys_dir` and `topic_groups` of `C_TRANGER`). A record of a group is
+never written with the key of the store: a group with no file of keys, or a
+group said with no directory of groups, refuses its appends. A file of keys goes to
 another node wrapped for its public key, post-quantum (X25519MLKEM768):
 `export-store-key` and `import-store-key` of the agent. §15 of the same page.
 

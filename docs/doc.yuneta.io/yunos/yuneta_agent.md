@@ -1724,6 +1724,20 @@ with no name it lists the stores. `delete-store-key` of a group makes the
 history of that group unreadable and touches no other group. After it, or
 after a rotation, send `reload-keys` to the tranger of the yuno.
 
+A group is named as the store names it: the name of a file, with no `/` and
+not starting with `.`. The name of the store (`name=`) is of
+`[A-Za-z0-9._-]`; the name of a group is not. With the group `"{key}"` of a
+topic the master makes the keys of each key by itself (`groups_autocreate`),
+so a group can be a MAC or an email, and the agent rotates and deletes it
+with the same commands:
+
+```bash
+ycommand -c 'list-store-keys name=mydb'
+# -> [{"group": "AA:BB:CC:01", "name": "mydb", "path": "/yuneta/agent/keys/mydb.groups/AA:BB:CC:01.keys", "current": 1, "versions": [1], ...}]
+ycommand -c 'rotate-store-key name=mydb group=AA:BB:CC:01'
+ycommand -c 'delete-store-key name=mydb group=AA:BB:CC:01 force=1'
+```
+
 ### Keys for another node (`node-wrap-key`, `export-store-key`, `import-store-key`)
 
 The keys of a store go to another node wrapped for the public key of that

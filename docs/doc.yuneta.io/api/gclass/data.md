@@ -241,6 +241,28 @@ topic that is not named is of the store. With `groups_autocreate` the master
 makes the file of a group at its first record. Without it the agent makes
 each one (`create-store-key name=mydb group=<group>`).
 
+`topic_groups` needs `groups_keys_dir`. A record of a group is never written
+with the key of the store, so this configuration is a critical error
+(`on_critical_error`), and the store refuses its appends:
+
+```json
+"kw": {
+    "keys_file": "/yuneta/agent/keys/mydb.keys",
+    "topic_groups": {
+        "tracks": "{key}"
+    }
+}
+```
+
+The same happens when the group of a topic is not a name (a string that is
+not empty). A group is named as its file: no `/`, not starting with `.`. With
+`"{key}"` the names are those of the keys of the topic: `AA:BB:CC:01`,
+`user@example.com`.
+
+With a `keys_file` that says `"encrypt": false` (the way back to a plain
+store) the groups only read: their old records are read, and the new records
+of their keys are plain, as every new record of the store.
+
 A group with no file of keys is locked: its records are not read, and its
 appends are refused. Delete the keys of a group
 (`delete-store-key name=mydb group=<group> force=1`, then `reload-keys`), and

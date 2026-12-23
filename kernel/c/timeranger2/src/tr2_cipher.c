@@ -417,8 +417,12 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
         return NULL;
     }
 
+    /*
+     *  A name written twice is refused: the parser would keep the last one
+     *  and say nothing, and two keys of one version are two keys too many
+     */
     json_error_t error = {0};
-    json_t *jn_keys = json_load_file(path, 0, &error);
+    json_t *jn_keys = json_load_file(path, JSON_REJECT_DUPLICATES, &error);
     if(!json_is_object(jn_keys)) {
         /*
          *  The text of the parse error is not logged: it can quote a key
@@ -426,7 +430,9 @@ PRIVATE json_t *load_keys_file(hgobj gobj, const char *path)
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_JSON,
-            "msg",          "%s", "The file of keys of the store is not json",
+            "msg",          "%s", (!jn_keys && json_error_code(&error) == json_error_duplicate_key)?
+                "The file of keys of the store has a name twice":
+                "The file of keys of the store is not json",
             "path",         "%s", path,
             "line",         "%d", error.line,
             NULL
@@ -1074,7 +1080,7 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
         );
     } else {
         plain[plain_len] = 0;
-        json_t *jn_keys = json_loadb(plain, plain_len, 0, NULL);
+        json_t *jn_keys = json_loadb(plain, plain_len, JSON_REJECT_DUPLICATES, NULL);
         json_t *jn_summary = jn_keys? keys_file_summary(gobj, jn_keys): NULL;
         if(!jn_summary) {
             gobj_log_error(gobj, 0,
@@ -1196,13 +1202,28 @@ PRIVATE tr2_keyring_t *tr2_keyring_create(hgobj gobj, json_t *jn_keys)
     const char *name;
     json_t *jn_key;
     json_object_foreach(jn_dict, name, jn_key) {
-        char *end = NULL;
-        long version = strtol(name, &end, 10);
+        /*
+         *  A version is written in one way: its decimal digits, with no
+         *  sign, no blank and no leading zero. "1" and "01" would be two
+         *  keys of the version 1, and a frame names its key by the number.
+         */
+        long version = 0;
+        size_t name_len = strlen(name);
         const char *hex = json_string_value(jn_key);
         uint8_t raw[TR2_STORE_KEY_SIZE];
         BOOL good = TRUE;
 
-        if(!end || *end != 0 || empty_string(name) || version < 1 || version > 65535) {
+        if(name_len < 1 || name_len > 5 || name[0] == '0') {
+            good = FALSE;
+        }
+        for(size_t i = 0; good && i < name_len; i++) {
+            if(name[i] < '0' || name[i] > '9') {
+                good = FALSE;
+            } else {
+                version = version*10 + (name[i] - '0');
+            }
+        }
+        if(good && (version < 1 || version > 65535)) {
             good = FALSE;
         }
         if(good && (!hex || strlen(hex) != 2*TR2_STORE_KEY_SIZE)) {
