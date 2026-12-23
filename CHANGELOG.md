@@ -277,7 +277,9 @@ Encryption at rest of the stores, in three levels: the key of the system
 ### Performance
 
 - **What encryption at rest costs.** A store with no keys costs the same as
-  before. With keys, an append costs 14 to 20 % more in time, and 18 % more
+  before: +0.4 % in an append, the mean of four links of each version. The
+  place of the code in the binary moves the same code of 7.35.0 by 15 % (2.13
+  to 2.46 µs), so one link of each version compares nothing. With keys, an append costs 14 to 20 % more in time, and 18 % more
   instructions, with one key and with 1 000 keys written in turn. The load of
   a record costs 24 % more. `perf_timeranger2 cipher` measures it, with the
   new cases `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted`

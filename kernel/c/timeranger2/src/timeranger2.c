@@ -1080,6 +1080,8 @@ PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic);
  *              Data
  ***************************************************************/
 PRIVATE uint64_t md_write_gen = 0;  // raised by every write of md2 rows: see md_block_t
+PRIVATE BOOL content_short_seen = FALSE;    // some file of this process had less content than its rows say
+PRIVATE uint8_t small_frame[2048];  // the frame of a usual encrypted record: no block for it
 PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see feed_closed()
 
 /*
@@ -6221,6 +6223,65 @@ PRIVATE int check_string_key(
 }
 
 /***************************************************************************
+ *  Give back the frame of an encrypted record
+ ***************************************************************************/
+PRIVATE void free_sealed_content(uint8_t *frame)    // of seal_content()
+{
+    if(frame != small_frame) {
+        gbmem_free(frame);
+    }
+}
+
+/***************************************************************************
+ *  The frame of a record that goes encrypted. Out of append_content(): a
+ *  store with no keys does not carry its buffer in each append.
+ *  Return NULL (logged) when it cannot be encrypted: nothing is written.
+ ***************************************************************************/
+PRIVATE __attribute__((noinline)) uint8_t *seal_content(
+    hgobj gobj,
+    json_t *topic,
+    tr2_keyring_t *keyring,
+    const char *topic_name,
+    const char *key_value,
+    const char *file_id,
+    off_t __offset__,
+    md2_record_t *md_record,
+    const char *content,
+    size_t content_len,
+    size_t *frame_size
+)
+{
+    int sealed = TR2_CIPHER_FAILED;
+    uint8_t *frame = small_frame;
+    if(content_len + TR2_FRAME_MAX_OVERHEAD > sizeof(small_frame)) {
+        frame = gbmem_malloc(content_len + TR2_FRAME_MAX_OVERHEAD);
+    }
+    if(frame) {
+        sealed = cipher_ops->seal(
+            gobj, keyring, cipher_topic_name(topic), key_value, file_id, (uint64_t)__offset__,
+            get_time_t(md_record), get_time_tm(md_record), content, content_len, frame
+        );
+    }
+    if(sealed < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot append record, it must be encrypted and it cannot be: nothing written",
+            "cause",        "%s", tr2_cipher_strerror(sealed),
+            "topic",        "%s", topic_name,
+            "key",          "%s", key_value,
+            NULL
+        );
+        if(frame) {
+            free_sealed_content(frame);
+        }
+        return NULL;
+    }
+    *frame_size = (size_t)sealed;
+    return frame;
+}
+
+/***************************************************************************
  *  The part of an append that writes: the content (`content_len` bytes
  *  of json text and the NUL after them, written whole), its md2 row, the
  *  cache, and the realtime lists. Both appends end here, a json record
@@ -6337,7 +6398,7 @@ PRIVATE int append_content(
      *  A file whose content is shorter than its rows say
      *  takes no append
      *------------------------------------------------------*/
-    if(json_object_get(key_cache, "content_short")) {
+    if(content_short_seen && json_object_get(key_cache, "content_short")) {
         if(check_content_before_append(gobj, topic, key_value, key_cache, file_id) < 0) {
             // Error already logged
             return -1;
@@ -6429,46 +6490,16 @@ PRIVATE int append_content(
         const char *wr_content = content;
         size_t wr_size = content_len + 1; // put the final null
         uint8_t *frame = NULL;
-        uint8_t small_frame[2048];  // a usual record: no block for its frame
         if(system_flag & sf_cipher_record) {
-            int sealed = TR2_CIPHER_FAILED;
-            if(content_len + TR2_FRAME_MAX_OVERHEAD <= sizeof(small_frame)) {
-                frame = small_frame;
-            } else {
-                frame = gbmem_malloc(content_len + TR2_FRAME_MAX_OVERHEAD);
-            }
-            if(frame) {
-                sealed = cipher_ops->seal(
-                    gobj,
-                    keyring,
-                    cipher_topic_name(topic),
-                    key_value,
-                    file_id,
-                    (uint64_t)__offset__,
-                    get_time_t(&md_record),
-                    get_time_tm(&md_record),
-                    content,
-                    content_len,
-                    frame
-                );
-            }
-            if(sealed < 0) {
-                gobj_log_error(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_TRANGER,
-                    "msg",          "%s", "Cannot append record, it must be encrypted and it cannot be: nothing written",
-                    "cause",        "%s", tr2_cipher_strerror(sealed),
-                    "topic",        "%s", topic_name,
-                    "key",          "%s", key_value,
-                    NULL
-                );
-                if(frame && frame != small_frame) {
-                    gbmem_free(frame);
-                }
+            frame = seal_content(
+                gobj, topic, keyring, topic_name, key_value, file_id, __offset__,
+                &md_record, content, content_len, &wr_size
+            );
+            if(!frame) {
+                // Error already logged
                 return -1;
             }
             wr_content = (const char *)frame;
-            wr_size = (size_t)sealed;
         }
 
         md_record.__size__ = wr_size;
@@ -6481,9 +6512,9 @@ PRIVATE int append_content(
             wr_content,
             md_record.__size__
         );
-        if(frame && frame != small_frame) {
+        if(frame) {
             int write_errno = errno;
-            gbmem_free(frame);
+            free_sealed_content(frame);
             errno = write_errno;
         }
         if(ln != (ssize_t)md_record.__size__) {
@@ -17149,6 +17180,7 @@ PRIVATE json_t *load_cache_cell_from_disk(
     update_cache_cell(file_cache, filename, &md_last_record, 0, file_rows, NULL);
     if(content_short) {
         json_object_set_new(file_cache, "content_short", json_true());
+        content_short_seen = TRUE;
     }
 
     /*
