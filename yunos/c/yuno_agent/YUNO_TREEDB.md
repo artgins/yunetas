@@ -777,6 +777,7 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 | `inherit`    | Inherits a value from a related node.                                   |
 | `time`/`now` | The column holds an instant (an integer epoch). `now` means the CLOCK writes it, whatever the kw says, on EVERY write — the create and every update, `writable` or not, persistent or volatile: *when this record was last written*. A `time` column WITHOUT `now` gets the clock at the create when the kw brings no value, and an update leaves it alone: *when this record was born*. (7.24.0 stamped a `now` column on an update only if it was `writable`. Since after 7.24.1, `writable` plays no part.) |
 | `version`  | The column holds a version, for example `"7.32.11-1"` or `"2.24.9-7.34.19"`. The store keeps it as a string. A frontend sorts it part by part, as `version_cmp()` compares two versions: `7.32.4` comes before `7.32.11`. A schema with this flag opens only on an SDK of 7.34.20 or later. An older SDK refuses the flag, and the yuno stops at `mt_play`. Example: `'version': {'header': 'Version', 'type': 'string', 'flag': ['persistent', 'version']}`. |
+| `e2e`      | The column holds a value that only its end user reads. The CLIENT encrypts it (`e2e_encrypt()` of gobj-js) and the treedb keeps the text it is given, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no key. A plain value is refused at the create and at the update (*"Value of an 'e2e' column is not encrypted by the client..."*), so a client with a fault never leaves in clear what its owner wanted encrypted. Only on a plain `string`: with `hook`, `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or with a `default`, the topic is refused. The server cannot filter, sort nor check the value. A schema with this flag opens only on an SDK after 7.34.57. Example: `'secret': {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. |
 
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
 in-memory only.
@@ -784,7 +785,7 @@ in-memory only.
 The whole vocabulary a column can carry is the `enum` of the `flag` column of
 `treedb_system_schema.c`, and a flag outside it is refused: `persistent`,
 `required`, `notnull`, `wild`, `inherit`, `readable`, `writable`, `hidden`,
-`stats`, `rstats`, `pstats`, `hook`, `fkey`, `enum`, `template`, `uuid`,
+`e2e`, `stats`, `rstats`, `pstats`, `hook`, `fkey`, `enum`, `template`, `uuid`,
 `rowid`, `qualified`, `password`, `email`, `url`, `time`, `now`, `date`,
 `color`, `image`, `icon`, `file`, `tel`, `table`, `id`, `currency`, `hex`,
 `binary`, `percent`, `base64`, `coordinates`, `gbuffer`, `version`. There is

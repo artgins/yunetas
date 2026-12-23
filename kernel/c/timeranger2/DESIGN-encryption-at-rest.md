@@ -1,9 +1,11 @@
 # Design: encryption at rest for timeranger2 and treedb
 
-Status: **L1 AND L2 IMPLEMENTED** (2026-12-23); L3, the key of the end user, is
-a proposal. §13 says what is in the code of phase 1, the decisions it took,
+Status: **L1, L2 AND THE FIRST PART OF L3 IMPLEMENTED** (2026-12-23). Of L3,
+the key of the end user, the column flag and the client are done; sharing a
+value between users is a proposal (§16). §13 says what is in the code of phase 1, the decisions it took,
 its measured cost and what it does not do. §14 is phase 2: the agent as keeper
-of the keys. §15 is L2: the key of a group, and the post-quantum wrap. The sections before it are the study as it was written, before
+of the keys. §15 is L2: the key of a group, and the post-quantum wrap. §16 is
+L3: the key of the end user. The sections before it are the study as it was written, before
 the code. It
 answers the question *"what does Yuneta lack so that the data in a treedb or
 a timeranger2 store is kept encrypted, post-quantum, with a key of the end
@@ -511,8 +513,7 @@ that the append already has.
   protects a backup or an archive batch that leaves the node without the key
   file. Keep the key file out of the backup of the store.
 - **A lost key is lost data.** The store has no other copy.
-- L3 (the key of the end user) is not implemented. Phase 2 is in §14 and L2
-  in §15.
+- Phase 2 is in §14, L2 in §15 and L3 in §16.
 - `tr2migrate` does not encrypt the old records of a store. They stay plain
   until retention takes them.
 - The mbedTLS backend (PSA) was checked with a small program outside the
@@ -769,3 +770,111 @@ the first time a record of it is written or read.
   groups work and the wrap does not.
 - The groups in memory are not dropped by themselves: `reload-keys`, or
   `tranger2_forget_group()`, drops them.
+
+## 16. L3: the key of the end user
+
+A value that the platform cannot read: not its yunos, not its operators, not
+`root`. The client encrypts it, and the server keeps a text. Three pieces:
+a column flag of the treedb, a module of gobj-js, and one line in the schema
+editor of gobj-ui.
+
+### The column
+
+```c
+'secret': {
+    'header': 'Private notes',
+    'fillspace': 30,
+    'type': 'string',
+    'flag': ['persistent', 'writable', 'e2e']
+}
+```
+
+- The value is `e2e:1:<key id>:<nonce>:<ciphertext>`, or empty. The treedb
+  keeps it as any string.
+- **A plain value is refused**, at the create and at the update, with
+  *"Value of an 'e2e' column is not encrypted by the client..."*. A client
+  with a fault never leaves in clear what its owner wanted encrypted. The
+  server checks the shape of the value and nothing else: it has no key.
+- The column is a plain `string` that the engine never reads. With `hook`,
+  `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`,
+  on the `id`, or with a `default` (which is a plain value), the topic is
+  refused: *"An 'e2e' column is a plain string that the engine never
+  reads"*.
+- The server can do nothing with the value: no filter, no sort, no alarm, no
+  check of its content.
+- The flag is in the vocabulary of `treedb_system_schema.c`
+  (`schema_version` 20, `topic_version` 13 of `cols`).
+
+### The client (`e2e.js` of gobj-js)
+
+```javascript
+// Once for a user: a random data key, wrapped by the passphrase
+const {descriptor, key} = await e2e_create_key("correct horse battery");
+// descriptor: plain JSON with no secret in clear. Store it (the node of the user).
+
+// On any device
+const key2 = await e2e_open_key(descriptor, "correct horse battery");
+
+// A value of the column
+const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
+const text = await e2e_decrypt(key, value, "notes^n1^secret");
+
+// A new passphrase: no value is encrypted again
+const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse battery", "a new one");
+```
+
+- **Envelope, as the other levels.** A value is encrypted with a random data
+  key of 256 bits (AES-256-GCM, a random nonce for each value). The data key
+  is wrapped by a key derived from the passphrase (PBKDF2-HMAC-SHA256,
+  600 000 iterations) in a **descriptor** with no secret in clear:
+
+  ```json
+  {
+      "e2e": 1,
+      "kdf": "PBKDF2-SHA256",
+      "iterations": 600000,
+      "salt": "<base64>",
+      "key_id": "<8 hex digits>",
+      "wrapped_key": "<base64 nonce>:<base64 ciphertext>"
+  }
+  ```
+
+  The application stores the descriptor where it wants. The server never
+  sees the passphrase nor the data key.
+- **A second device** opens the same descriptor with the same passphrase.
+- **A new passphrase** wraps the same data key again. No value changes.
+- **A value is bound to its context**, a string that names where it lives
+  (`<topic>^<id>^<column>`). It is authenticated and not stored, so a value
+  that the server moves to another node does not decrypt.
+- **Post-quantum as it is**: only symmetric keys of 256 bits (§3).
+- The key in memory is a `CryptoKey` that cannot be exported.
+
+### Decisions taken
+
+| Decision of §11 | Taken |
+|---|---|
+| 4. The name and the rules of the flag | `e2e`, with the rules above. A `required` column is allowed: the server checks that a value is there, not what it says |
+| 5. Recovery | **None by default: a lost passphrase is lost data.** An organisation that wants a recovery keeps a second descriptor of the same data key, made with `e2e_change_passphrase()` and another passphrase. Then the holder of that passphrase reads the values, and it is not L3 for them any more. The application must say which of the two it does to its users |
+
+- **PBKDF2 and not Argon2id.** WebCrypto has PBKDF2 and has no Argon2id,
+  which would be a library in WASM to vendor and to pin. PBKDF2 with 600 000
+  iterations is what `C_AUTHZ` uses for the passwords. The descriptor names
+  its `kdf`, so another one can be added.
+- **A descriptor cannot ask for any cost.** The client refuses fewer than
+  100 000 iterations and more than 10 000 000: a descriptor that the server
+  changed cannot hang the browser nor weaken the key.
+
+### What it does not do
+
+- **Sharing a value with another user.** It needs a public key for each
+  user, and the hybrid wrap of §3 in the browser: ML-KEM is not in WebCrypto,
+  so it is a library in JavaScript or WASM to vendor. Not done.
+- **The views of gobj-ui do not encrypt nor decrypt.** The tables and the
+  forms of the treedb views show the stored text of an `e2e` column, and a
+  plain value written through them is refused by the server. An application
+  reads and writes such a column in its own view.
+- **Where the application keeps the descriptor, and when it asks for the
+  passphrase**, are of the application.
+- A yuno in C has no function to make or read these values: the level is of
+  the end user, in the client.
+- The metadata stays: who wrote a node, when, and the length of the value.

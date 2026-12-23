@@ -126,6 +126,18 @@ The corrections of the review of 7.34.57.
   OpenSSL backend. `node-wrap-key` is in the role `agent-read`, the other two
   in `agent-deploy`. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md`
   §15.
+- **The column flag `e2e` of a treedb: a value that only its end user
+  reads.** The client encrypts the value (`e2e.js` of gobj-js) and the treedb
+  keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no
+  key. A plain value in such a column is refused at the create and at the
+  update. The column is a plain `string`: with `hook`, `fkey`, `enum`,
+  `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or
+  with a `default`, the topic is refused. The server cannot filter nor sort
+  the value. The meta-schema moves to `schema_version` 20 (`topic_version`
+  13 of `cols`). Example: `'secret': {'header': 'Private notes', 'fillspace':
+  30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. A lost
+  passphrase is lost data. Sharing a value between users is not done. See
+  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §16.
 - **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
   `sync_ms` a master asks the kernel, on a timer, to write to the disk what
   the store wrote. A power cut then loses that time at most. The default is 0:

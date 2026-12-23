@@ -827,7 +827,8 @@ blocks the yuno while the disk writes. See
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
   encrypted on disk with a key of the system (implemented, §13 and §14), of
-  a group (implemented, §15) or of the end user (a proposal).
+  a group (implemented, §15) or of the end user (the column flag `e2e` and
+  the client are implemented, §16; sharing between users is a proposal).
 - [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
   wiring of `sf_zip_record`). Not implemented: §9 says why.
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk

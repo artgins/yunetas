@@ -1,0 +1,27 @@
+# test_tr_treedb_e2e
+
+The column flag `e2e` of a treedb: a value that only its end user reads
+(`kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §16). The client encrypts
+it and the treedb keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The
+server has no key: it checks the shape of the value and what the column can
+be.
+
+1. A schema with an `e2e` column that is a plain string opens. A node is
+   created with an encrypted value, and another with none. The value is kept
+   as it is, after an update with another encrypted value and after the
+   treedb is closed and opened again.
+2. A plain value is refused, at the create and at the update, with *"Value
+   of an 'e2e' column is not encrypted by the client..."*. So are a value
+   with another shape, a value of another version and a value that is not a
+   string. The refused node is not in the treedb, and a refused update
+   leaves the value as it was.
+3. A topic whose `e2e` column is an integer, an `enum`, a `time`, an `fkey`,
+   or has a `default`, is refused and not made, and the cause is said (*"An
+   'e2e' column is a plain string that the engine never reads"*).
+
+The values of the test are the ones of `tests/e2e.test.js` of gobj-js: the
+two sides must take and refuse the same shapes.
+
+```bash
+ctest -R test_tr_treedb_e2e --output-on-failure --test-dir build
+```
