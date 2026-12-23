@@ -76,6 +76,8 @@ struct arguments {
     char *filter;
 
     int list_databases;
+    char *key_file;
+    char *groups_dir;
 };
 
 /***************************************************************************
@@ -136,6 +138,10 @@ static struct argp_option options[] = {
 
 {0,                     0,      0,                  0,      "Print", 12},
 {"list-databases",      21,     0,                  0,      "List databases.",  12},
+
+{0,                     0,      0,                  0,      "Encryption", 30},
+{"key-file",            400,    "FILE",             0,      "File with the keys of an encrypted store (json, mode 0600, see tranger2_set_keys()). Without it the encrypted records are not read.", 30},
+{"groups-dir",          401,    "DIR",              0,      "Directory with the files of keys of the groups of an encrypted store (<group>.keys, of its owner alone, see tranger2_set_groups_dir()). It needs --key-file. Without it the records of the groups are not read.", 30},
 
 {0}
 };
@@ -241,6 +247,14 @@ static error_t parse_opt(int key, char *arg, struct argp_state *state)
 
     case 21:
         arguments_->list_databases = 1;
+        break;
+
+    case 400:
+        arguments_->key_file = arg;
+        break;
+
+    case 401:
+        arguments_->groups_dir = arg;
         break;
 
     case ARGP_KEY_ARG:
@@ -397,6 +411,18 @@ PRIVATE int list_messages(void)
     if(!tranger) {
         fprintf(stderr, "Can't startup tranger %s/%s\n\n", arguments.path, arguments.database);
         exit(-1);
+    }
+    if(arguments.key_file) {
+        if(tranger2_set_keys_from_file(tranger, arguments.key_file) < 0) {
+            fprintf(stderr, "Can't load the keys of the store from %s\n\n", arguments.key_file);
+            exit(-1);
+        }
+    }
+    if(arguments.groups_dir) {
+        if(tranger2_set_groups_dir(tranger, arguments.groups_dir, FALSE) < 0) {
+            fprintf(stderr, "Can't use the keys of the groups of %s (it needs --key-file too)\n\n", arguments.groups_dir);
+            exit(-1);
+        }
     }
 
     /*-------------------------------*

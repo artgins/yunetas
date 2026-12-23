@@ -3476,6 +3476,10 @@ a tagged record):
      more than one boundary passes, do not choose one by hand: put the key's
      directory back from a backup copy.
 
+   - *"... cannot be checked with the keys of this process"* (an encrypted
+     store): do not repair the file. Open the store with its keys, and the
+     torn row is cut.
+
    - anything else (a last whole row that is not valid, too): put the key's
      directory back from a backup copy of the store.
 

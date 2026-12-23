@@ -567,7 +567,12 @@ content is not a record"*, *"this process has not the memory to parse its
 content (MEM_MAX_BLOCK): it cannot be checked"*, *"the whole row before it is
 not a good row"*, *"this process has not the memory to parse the content of
 the whole row before it (MEM_MAX_BLOCK): it cannot be checked"* or *"its
-content starts before the end of the content of the row before it"*. A REPLICA never
+content starts before the end of the content of the row before it"*. In an
+encrypted store there is a third one, *"md2 file of the key ends in a part of a
+row, and its last whole rows cannot be checked with the keys of this process:
+not cut, give the store its keys and open it again"*: the process has no key
+for them, or their tag does not verify (the keys of another store, or a
+damaged content). Give the store its keys before any repair. A REPLICA never
 writes: it reads the whole rows and logs nothing for a torn row, because it
 also sees a torn row while a live master writes it. It makes the same check,
 so it does not read the rows of a file that 7.25.4 wrote on no row boundary. The exception is a file with no whole row: for the
@@ -785,3 +790,71 @@ with the defects found after the implementation (§16).
 `tr_treedb_failed_save`, `tr_treedb_link_events`, `tr_treedb_files`,
 `tr_treedb_hook_hygiene`, ...), and, through `C_TREEDB`,
 `tests/c/c_treedb_literal_wins`. `tests/c/README.md` lists them all.
+
+## Encryption at rest
+
+A store that is given keys writes each new record encrypted (AES-256-GCM, a
+data key per file derived from the key of the store), and its md2 row carries
+`sf_cipher_record`. The md2 rows, the names of the keys and the topic files
+stay in clear. Give the keys with the attribute `keys_file` of `C_TRANGER`,
+or from C:
+
+```c
+tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key_of_64_digits));
+```
+
+A store that encrypted refuses its appends when it is opened with no keys, so
+it never writes plain records by accident. A utility reads such a store with
+`--key-file`, and the records of its groups with `--groups-dir` too:
+
+```bash
+tr2list /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys --groups-dir=/yuneta/agent/keys/mydb.groups
+```
+
+A lost key is lost data. Encryption at rest hides the records from who reads
+the disk; it does not protect them from who can write it.
+[`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md) §13 has the
+format of the key file, the rotation of a key, the way back, the measured
+cost and what it does not do.
+The agent of the node makes and rotates the files of keys (`create-store-key`,
+`rotate-store-key`, `list-store-keys`), and a yuno reads a rotated file with
+the command `reload-keys` of `C_TRANGER`: §14 of the same page.
+
+A **group** is a set of keys of the store (a device, a user, a tenant) with a
+keyring of its own: delete the keys of a group and its history is unreadable,
+with no other group touched (`tranger2_set_groups_dir()`, or the attributes
+`groups_keys_dir` and `topic_groups` of `C_TRANGER`). A record of a group is
+never written with the key of the store: a group with no file of keys, or a
+group said with no directory of groups, refuses its appends. A file of keys goes to
+another node wrapped for its public key, post-quantum (X25519MLKEM768):
+`export-store-key` and `import-store-key` of the agent. The public key is
+checked against its fingerprint, which a person reads on the other node.
+§15 of the same page.
+
+## Sync to disk
+
+An append does not wait for the disk. `tranger2_start_sync()` writes to the
+disk the files that changed, without blocking the yuno, and calls back when
+they are there. The attribute `sync_ms` of `C_TRANGER` does it on a timer
+(default 0: never). It bounds what a power cut loses. `tranger2_sync()` does
+the same and blocks: it is for the stop of a store. See
+[`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md) §9.
+
+After a power cut the rows of the last appends can be on the disk without their
+content. The first open of a master cuts those rows and says how many records
+were lost (*"Records lost in a power cut, ..."*), so no row ever reads the
+content of a later record. When the content was cut by something else than a
+power cut, no row is cut: the loads fail, and the appends into that file are
+refused until it is repaired.
+
+## Design studies
+
+- [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
+  encrypted on disk with a key of the system (implemented, §13 and §14), of
+  a group (implemented, §15) or of the end user (implemented, §16: the
+  column flag `e2e`, and the client in gobj-js).
+- [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
+  wiring of `sf_zip_record`). Not implemented: §9 says why.
+- [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
+  once a second. Measured: the batch append and the buffer are not
+  implemented, the sync is (§9).

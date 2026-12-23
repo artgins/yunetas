@@ -1304,7 +1304,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -1644,6 +1644,218 @@ nodes of artgins were in `/yuneta/store/certs/ovh.artgins.ini`, a file of
 `yuneta`. So `read-file` of the agent read them, and with them anybody can
 change the DNS of every domain of the account. `set-certbot-credentials`
 moves them to root.
+
+(yuneta-agent-store-keys)=
+## The keys of the encrypted stores (`create-store-key`, `rotate-store-key`, `list-store-keys`)
+
+A store of timeranger2 writes its records encrypted when its tranger has a
+[`keys_file`](#c-tranger-keys-file). The agent makes that file and rotates
+its key, so nobody writes a key by hand. The files are in
+`/yuneta/agent/keys` (the attribute `store_keys_dir`), a directory of mode
+`0700`, and each file has the mode `0600`. No answer, log or audit record of
+these commands has a key.
+
+```bash
+ycommand -c 'create-store-key name=mydb'
+ycommand -c 'list-store-keys'
+ycommand -c 'rotate-store-key name=mydb'
+ycommand -c 'delete-store-key name=mydb force=1'
+```
+
+| Command | What it does |
+|---|---|
+| `create-store-key name=<name>` | Makes `<name>.keys` with one random key, version 1. The name is of `[A-Za-z0-9._-]`. A name that exists is refused: `-1` *"\<role^name>: the keys mydb exist (rotate-store-key adds a key to them)"* |
+| `rotate-store-key name=<name>` | Adds a key version to the file and makes it the current one. The old versions stay, to read the old records |
+| `list-store-keys` | A row for each file: `name`, `path`, `current`, `versions`, `encrypt`, `suite`, `fingerprint` and `groups` (how many groups of the store have keys). A file that does not load has an `error`. So has a store whose keys were deleted and whose groups have keys |
+| `delete-store-key name=<name> force=1` | Deletes the file. Without `force=1` it is refused. The keys of the groups of the store stay, and the answer says how many: delete each one with `group=`. A yuno that runs keeps the keys in memory: see the note below |
+
+`rotate-store-key` and `delete-store-key` refuse a name that is a symbolic
+link: give the name of the file itself. `read-file`, `read-json` and
+`read-binary-file` refuse what is under `store_keys_dir`: *"File '...' not
+found or not allowed"*. The keys leave the node only with `export-store-key`,
+wrapped for a public key.
+
+`create-store-key` answers the path to put in the configuration of the
+tranger:
+
+```json
+{"name": "mydb", "path": "/yuneta/agent/keys/mydb.keys", "current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+```
+
+The `fingerprint` is 32 hex digits that are the same for two files with the
+same keys under the same versions. It says nothing of the keys, and it
+changes at each rotation. Compare it to know that the copy in the safe
+place, or the keys of a replica node, are the keys of the master.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
+}
+```
+
+After `rotate-store-key`, each yuno of the store reads the file again. Do the
+replicas first, then the master. The master writes with the new key from
+then on, and a replica without that key cannot read those records:
+
+```bash
+ycommand -c 'rotate-store-key name=mydb'
+ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
+ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
+```
+
+A yuno whose treedbs are encrypted takes one command for all their stores:
+`service=treedbs command=reload-keys` (see
+[`C_TREEDB`](#c-treedb-keys-file)). An encrypted queue is in
+[`C_QIOGATE`](#c-qiogate-keys-file).
+
+:::{important}
+**A lost file of keys is lost data.** The store has no other copy of its
+keys. Copy the file to a safe place after `create-store-key` and after each
+`rotate-store-key`. Do not keep that copy with the backup of the store: the
+keys are outside `/yuneta/store` for that reason. `delete-store-key` makes
+every record that was encrypted with the file unreadable, in the store and
+in each copy of it, **when no copy of the file of keys is left**. A copy in
+the safe place, in a backup of the node or in another node
+(`import-store-key`) still opens them. To destroy the records for good,
+delete those copies too.
+:::
+
+:::{warning}
+**`delete-store-key` deletes the file, not the keys in the memory of a yuno
+that runs.** That yuno goes on reading AND WRITING its store with them, and
+every record it writes from then on is lost when it stops. The answer of the
+command says it:
+
+```
+agent^...: keys mydb deleted. A yuno that has them in memory goes on reading
+AND WRITING its store with them until it stops, and reload-keys does not end
+that (a file that does not load changes nothing). Every record it writes from
+now on is lost for good: stop the yuno now
+```
+
+So stop the yuno of the store BEFORE you delete its keys, or right after.
+`reload-keys` does not help for the keys of a store: a file that does not
+load leaves the yuno with the keys it had. For the keys of a group it does:
+it forgets the keys of the groups, and the group is locked at its next
+record.
+:::
+
+**The files of keys are of the user `yuneta`**, as the agent and the yunos.
+Who has a shell of that user on the node reads them, and who has the role
+`agent-deploy` can wrap them for a key of its own. These keys protect what
+leaves the node (a disk, a backup, an archive batch), not the store from the
+people who run the node.
+
+### The keys of a group
+
+A store can give some of its keys a keyring of their own, a
+[group](#c-tranger-groups): a device, a user, a tenant. With `group=<group>`
+the same commands work on the keys of a group of the store `<name>`, in
+`/yuneta/agent/keys/<name>.groups/<group>.keys`:
+
+```bash
+ycommand -c 'create-store-key name=mydb group=dev-17'
+ycommand -c 'rotate-store-key name=mydb group=dev-17'
+ycommand -c 'list-store-keys name=mydb'
+ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
+```
+
+`create-store-key` answers the `groups_keys_dir` to put in the configuration
+of the tranger. `list-store-keys name=<name>` lists the groups of that store;
+with no name it lists the stores. `delete-store-key` of a group makes the
+history of that group unreadable on this node and touches no other group.
+Who has a copy of the file of keys of the group still reads it. After it, or
+after a rotation, send `reload-keys` to the tranger of the yuno: until then
+the yuno reads and writes the records of the group with the keys it has in
+memory. The answers of the commands name the group (*"keys of the group
+dev-17 of mydb have the version 2..."*).
+
+The delete leaves a mark beside the file, `dev-17.gone`, with the last version
+of the deleted keys and no key. While it is there the group stays locked, with
+`groups_autocreate` too, until `create-store-key` makes its keys again (their
+version goes on from the last one). Before that, take the old records of the
+keys of the group away with the `delete-key` command of the tranger: a list
+with records that nobody can open is refused. Do not delete a file of keys
+with `rm`: it leaves no mark, and with `groups_autocreate` the group is made
+again at its next record.
+
+A group is named as the store names it: the name of a file, with no `/` and
+not starting with `.`. The name of the store (`name=`) is of
+`[A-Za-z0-9._-]`; the name of a group is not. With the group `"{key}"` of a
+topic the master makes the keys of each key by itself (`groups_autocreate`),
+so a group can be a MAC or an email, and the agent rotates and deletes it
+with the same commands:
+
+```bash
+ycommand -c 'list-store-keys name=mydb'
+# -> [{"group": "AA:BB:CC:01", "name": "mydb", "path": "/yuneta/agent/keys/mydb.groups/AA:BB:CC:01.keys", "current": 1, "versions": [1], ...}]
+ycommand -c 'rotate-store-key name=mydb group=AA:BB:CC:01'
+ycommand -c 'delete-store-key name=mydb group=AA:BB:CC:01 force=1'
+```
+
+### Keys for another node (`node-wrap-key`, `export-store-key`, `import-store-key`)
+
+The keys of a store go to another node wrapped for the public key of that
+node. Only its private key opens them. The wrap is post-quantum: the hybrid
+KEM X25519MLKEM768 (X25519 and ML-KEM-768 together), then AES-256-GCM. It
+needs an agent built with OpenSSL.
+
+```bash
+# 1. On the node that will get the keys
+ycommand -c 'node-wrap-key'
+# -> {"alg": "X25519MLKEM768", "public": "<base64>",
+#     "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}
+
+# 2. On the node that has the keys, with that public key AND its fingerprint
+ycommand -c 'export-store-key name=mydb fingerprint=8f3a1c9e4b7d2a605e1f8c3b9d4a7e12 recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
+# -> {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "...", "nonce": "...", "data": "...",
+#     "recipient_fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12",
+#     "keys_fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+
+# 3. On the node that gets them, with that answer
+ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+AES-256-GCM","kem":"...","nonce":"...","data":"...","recipient_fingerprint":"...","keys_fingerprint":"..."}'
+# -> {"name": "mydb", "current": 2, "versions": [1, 2], ..., "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+```
+
+| Command | What it does |
+|---|---|
+| `node-wrap-key` | Answers the public key of the node and its `fingerprint`, and makes its key pair at the first call. The private key is `/yuneta/agent/keys/.wrap/node.private`, mode `0600`, and never leaves the node. The public key is not a secret |
+| `export-store-key name=<name> recipient=<public key> fingerprint=<fingerprint>` | Wraps the keys for the public key, only when it is the one of the fingerprint. Its answer has no key in clear, so it can go by any channel. It says who the wrap is for (`recipient_fingerprint`) and the fingerprint of the keys (`keys_fingerprint`). With `group=<group>`, the keys of a group |
+| `import-store-key name=<name> wrapped=<wrap>` | Opens a wrap that was made for THIS node and makes the keys `<name>`. It answers the `fingerprint` of the keys it made. A name that exists is refused: keys are never replaced. A wrap for another node, or with changed bytes, is refused and nothing is made |
+
+:::{important}
+**Compare the two fingerprints yourself, by a way that is not the channel of
+the keys.** A public key is not a secret, and it is not authentic either:
+who controls the channel it goes by can put a public key of its own in its
+place, and the keys would be wrapped for it.
+
+1. **Before the export**, read the `fingerprint` of `node-wrap-key` on the
+   console of the node that will get the keys, and give that one to
+   `export-store-key`. It wraps only for the public key of that fingerprint.
+   A fingerprint copied from the message that brought the public key proves
+   nothing. With another one the answer is `-1` *"...the keys mydb are not
+   wrapped: the recipient is not a public key of a wrap, or it is not the
+   one of the fingerprint (see the log)"*.
+2. **After the import**, the `fingerprint` that `import-store-key` answers
+   must be the `keys_fingerprint` that `export-store-key` answered, and the
+   one that `list-store-keys` says on the node of the master. Anybody with
+   the public key of a node can wrap keys for it, so a wrap that opens is
+   not a wrap that came from the right node.
+:::
+
+Use it for a replica yuno of the store on another node, and for a safe copy:
+export the keys for the public key of a machine that is kept apart.
+
+The three commands need an SDK built with OpenSSL. An agent built with mbedTLS
+alone refuses them: *"the wrap of the keys needs OpenSSL, and this agent is
+built with mbedTLS alone"*. The encrypted stores work with both.
+
+On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
+commands are in `agent-deploy`, `node-wrap-key` too: its first call makes the
+private key of the node.
 
 (yuneta-agent-gui)=
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)
@@ -2085,6 +2297,16 @@ of the topic can run. The user needs the permission `check-store`, also for
 | `seq_scope` | `key` | `key`: one sequence for each key. `topic`: one for the whole topic |
 | `rkey` | | Check only the keys that match this regular expression (POSIX extended) |
 | `list_max` | `5` | The examples listed for each defect |
+| `store_key` | | The name of the keys of an encrypted store, as `list-store-keys` says it |
+
+The topic of an encrypted store needs `store_key`. The agent gives tr2check
+the paths of the files of keys (`<name>.keys`, and `<name>.groups/` when it is
+there), and never a key. Without it the job ends with the `result` `ERROR`
+and the reason, because the topic could not be checked:
+
+```bash
+ycommand -c 'check-store path=mydb/acme/site.prod/raw_tracks store_key=mydb'
+```
 
 The answer comes at once, with the job:
 
@@ -2110,8 +2332,8 @@ One job runs at a time, because tr2check can take most of the free memory.
 A second one is refused with `busy`. The jobs are in
 `/yuneta/agent/check-store/<job>/`, and the agent keeps the last 10. A
 refusal has a `reason` in its `data`: `no-permission`, `bad-path`,
-`not-found`, `not-a-topic`, `bad-option`, `no-tool`, `busy`, `no-job-dir` or
-`launch-failed`, and for `check-store-status` also `bad-job`.
+`not-found`, `not-a-topic`, `bad-option`, `no-keys`, `no-tool`, `busy`,
+`no-job-dir` or `launch-failed`, and for `check-store-status` also `bad-job`.
 
 ### Deleting a directory of the store (`delete-store`)
 

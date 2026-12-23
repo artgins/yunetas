@@ -1,5 +1,295 @@
 # **Changelog**
 
+## Unreleased (encryption at rest)
+
+Encryption at rest of the stores, in three levels: the key of the system
+(L1), the key of a group (L2) and the key of the end user (L3). It is not in
+7.35.0. The design, what each level protects and what it does not, is in
+`kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13 to §16.
+
+### Before you use it
+
+- **An SDK of 7.35.0 or before writes plain records in an encrypted store.** It
+  does not know the marker nor the keys, and it says nothing. Do not go back to
+  it with a yuno that has a `keys_file`. See §13, *An SDK of before the
+  encryption writes plain records*.
+- **Copy the files of keys.** A lost key is lost data.
+
+### Added
+
+- **Encryption at rest of a timeranger2 store, with a key of the system.** A
+  store that is given keys writes each new record encrypted (AES-256-GCM). The
+  key of each file is derived from the key of the store, and it is never
+  written. Set the new attribute `keys_file` of `C_TRANGER` to the path of a
+  json file, mode `0600`: `{"keys": {"1": "<64 hex digits>"}}`. From C, call
+  `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
+  files stay in clear. A record is bound to its topic (the name in its
+  `topic_desc.json`, so a topic whose directory was renamed is still read),
+  its key, its file, its offset and the two times of its md2 row, `__t__` and
+  `__tm__`: a record whose row says another time is refused. A version of a
+  key is written as its
+  decimal digits (`"1"`, not `"01"`). A store holds plain and encrypted
+  records together, so an old store needs no migration. A store that
+  encrypted and is opened with no keys refuses every append: it never writes
+  plain records because a key file was lost. `C_TRANGER` says it once at its
+  start, a CRITICAL in a master, when the store is encrypted and its config
+  names no `keys_file`. The new command `cipher-info` of `C_TRANGER` says
+  whether the store has keys, its key versions and their fingerprint. **A lost
+  key is lost data.** See §13.
+- **A store knows its keys.** Its marker (`__timeranger2__.encrypted`) holds the
+  fingerprint of each key version. Keys with another key under one of those
+  versions are refused, in a master and in a replica: *"These are not the keys
+  of this store: ..."*. So the file of another store, or a lost file that was
+  made again, never writes records that the good keys cannot read.
+- **It hides the records from who reads the disk. It does not protect them
+  from who can write it.** The md2 row of a record is in clear. Its times are
+  authenticated with the record, and its flags are not, because they change
+  after the append. So who writes the files of a store can take records away,
+  change a `user_flag`, or put a plain record in the place of an encrypted
+  one. The keys are files of the
+  user `yuneta`: who has a shell of that user on the node, or the role
+  `agent-deploy`, reads them. L1 and L2 protect a disk, a backup or an
+  archive batch that leaves the node. Only L3 holds against the people who
+  run the node.
+- **A core dump carries no key.** A yuno that crashes leaves a copy of its
+  memory in `/var/crash`, and that file is often taken to another machine. The
+  keys of the stores and of their groups, and the data keys of their files,
+  live in pages that the kernel does not dump (`MADV_DONTDUMP`), and no copy
+  of them stays in the heap or on the stack. The records that the yuno had in
+  memory are still there, in clear: treat a core dump of an encrypted store as
+  the data of that store. A record costs about 0.15 microseconds more, and a
+  group in use takes 2.3 KB of memory where it took 3.8 KB. See §14, *The core
+  dumps*; the test is `test_cipher_core_dump`.
+- **`--key-file` and `--groups-dir` in the utilities.** `tr2list`,
+  `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and `list_queue_msgs2`
+  read an encrypted store with `--key-file=<file>`, and the records of its
+  groups with `--groups-dir=<directory>` too. Example: `tr2list
+  /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys
+  --groups-dir=/yuneta/agent/keys/mydb.groups`.
+- **`tr2check` and `check-store` check an encrypted store.** `tr2check` has
+  `--key-file` and `--groups-dir` too, and `check-store` of the agent has the
+  new parameter `store_key`, the name that `list-store-keys` says. Without the
+  keys the answer was `FAIL`, as if the topic had defects; now the topic could
+  not be checked: exit 2, and `error` says what to give. Example:
+  `check-store path=mydb/acme/site.prod/raw_tracks store_key=mydb`.
+  `tranger2_keys_info()` has the new `not_read`, the reads refused for want of
+  a key and for a tag that does not verify.
+- **The agent keeps the keys of the encrypted stores.** Four new commands:
+  `create-store-key name=<name>` makes `/yuneta/agent/keys/<name>.keys` (mode
+  `0600`) with a random key, `rotate-store-key` adds a key version to it,
+  `list-store-keys` lists the files with their versions, and
+  `delete-store-key name=<name> force=1` deletes one, and every record
+  encrypted with it is lost. The keys of the groups of the store stay, and the
+  answer says how many. No answer, log or audit record has a key, and
+  `read-file`, `read-json` and `read-binary-file` refuse the files of keys. Each
+  answer that describes keys has their `fingerprint`: 32 hex digits, the same
+  for two files with the same keys, that say nothing of the keys. The
+  directory is the new attribute `store_keys_dir`. `list-store-keys` is in the
+  role `agent-read`, the other three in `agent-deploy`. `C_TRANGER` has the
+  new command `reload-keys`, which reads its `keys_file` again: after a
+  rotation, reload the replicas first and the master last. New calls of the
+  store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
+  `tranger2_keys_file_rotate()`, `tranger2_keys_file_delete()` and
+  `tranger2_keys_file_info()`. See §14.
+- **`C_TREEDB` and `C_QIOGATE` encrypt their stores.** They create the
+  `C_TRANGER` of their stores, and only a `C_TRANGER` made by the application
+  could have keys. Now `C_TREEDB` has `keys_file` and `sync_ms`, for
+  `__system__` and for each treedb, and the command `reload-keys`, for all of
+  them at once. `C_QIOGATE` has `keys_file`, `groups_keys_dir`,
+  `groups_autocreate`, `topic_groups` and `sync_ms`. The defaults change
+  nothing: plain stores. Example, in the `main.c` of the yuno: `'global':
+  {'treedbs.keys_file': '/yuneta/agent/keys/mydb.keys'}`. A treedb has no
+  groups, because it loads every node at its open. The schema files and the
+  bytes of the `file` columns stay in clear. A queue whose keys do not load is
+  a queue that cannot be opened: see `exitOnError`.
+- **`reload-keys` sets the groups of the config again too.** A store that
+  started with no file of keys, or whose directory of groups was refused, gets
+  its groups when the fault is over: before, the answer was 0 and the groups
+  stayed locked until a restart. When the groups cannot be set the answer is
+  -1 and the appends stay refused: before, a store with
+  `on_critical_error` 0 wrote the records of the group with the key of the
+  store.
+- **`delete-store-key` deletes the file, not the keys in the memory of a yuno
+  that runs.** That yuno goes on reading and writing with them, and what it
+  writes from then on is lost when it stops. The answer of the command says
+  so, and how to end it: stop the yuno of the store (`reload-keys` keeps the
+  keys of a store when their file does not load), or send `reload-keys` for
+  the keys of a group.
+- **The key of a group, in an encrypted store.** A group is a set of keys of
+  the store (a device, a user, a tenant) whose records are encrypted with a
+  keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
+  group and its whole history is unreadable, in the store and in each copy,
+  with no other group touched. The copies of the file of keys (the safe one, a
+  backup, another node) must be deleted too: they still open it. A group with no file of keys is locked: its
+  records are not read and its appends are refused. A record of a group is
+  never written with the key of the store: a group said with no directory of
+  groups refuses the appends of its keys too, and `topic_groups` with no
+  `groups_keys_dir` is a critical error of `C_TRANGER`. `cipher-info` answers
+  the `topic_groups` and says which topic is not open (a typing error in its
+  name leaves the records with the keys of the store), and a `C_QIOGATE` whose
+  `topic_groups` names another topic does not open its queue. New attributes of
+  `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
+  (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
+  `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
+  `tranger2_set_key_group()`, `tranger2_set_group_resolver()`,
+  `tranger2_forget_group()` and `tranger2_group_name_ok()`. The commands of
+  the keys of the agent take `group=<group>`, with any name that the store
+  can give a group (with `"{key}"` it is a key: `AA:BB:CC:01`,
+  `user@example.com`), and their answers name the group. With keys that say
+  `"encrypt": false` the groups only read. A group in use holds about 2.4 KB
+  of memory. Not for a topic of a treedb. See §15.
+- **A group whose keys were deleted stays locked, with `groups_autocreate`
+  too.** `delete-store-key` leaves a mark beside the file, `<group>.gone`,
+  with the last version of the deleted keys and no key. Before, the master
+  made new keys at the next record, with the same id and version: each new
+  record was answered 0, and no list of that key loaded again. To use the name
+  again: `delete-key` of its keys in the tranger, `create-store-key`, and
+  `reload-keys`. The new keys go on from the version after the deleted ones.
+- **Keys go to another node wrapped for its public key, post-quantum.** New
+  commands of the agent: `node-wrap-key` answers the public key of the node
+  (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768) and its fingerprint,
+  `export-store-key name=<name> recipient=<public key>
+  fingerprint=<fingerprint>` wraps the keys for it, and `import-store-key
+  name=<name> wrapped=<wrap>` opens them on the node that has the private
+  key. The wrap has no key in clear. **`fingerprint=` is required**: a public
+  key is not authentic, and who carries it can put another one in its place.
+  Read the fingerprint on the node of the recipient, and give it by a way
+  that is not the channel of the public key. `export-store-key` wraps only
+  for the public key of that fingerprint. It answers the fingerprint of the
+  keys, and `import-store-key` must answer the same one. New calls:
+  `tranger2_wrap_keypair_create()`, `tranger2_wrap_public_key()`,
+  `tranger2_keys_file_wrap()` and `tranger2_keys_file_unwrap()`. It needs the
+  OpenSSL backend. The three commands are in the role `agent-deploy`. See §15.
+- **The column flag `e2e` of a treedb: a value that only its end user
+  reads.** The client encrypts the value (`e2e.js` of gobj-js) and the treedb
+  keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no
+  key. A plain value in such a column is refused at the create and at the
+  update. The column is a plain `string`: with `hook`, `fkey`, `enum`,
+  `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, with
+  a `default`, or named in the `pkey2s` or the `tkey` of its topic, the topic
+  is refused. A msg2db leaves out a topic with such a column.
+  The server cannot filter nor sort the value. The meta-schema moves to
+  `schema_version` 20 (`topic_version` 13 of `cols`). Example: `'secret':
+  {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag':
+  ['persistent', 'writable', 'e2e']}`. The flag on a column that already has
+  values does not encrypt them: each open of the treedb says with a WARNING
+  how many nodes have one in clear. A lost passphrase is lost data. Users
+  share a value with a shared key, wrapped for the public key of each one
+  with X25519 and ML-KEM-768 (gobj-js). The platform carries those public
+  keys, so a share is as sure as the check of their fingerprints by the
+  users. It protects from who reads the store, not from who can change the
+  JavaScript that the user loads: that one can take the passphrase. See §16.
+- **`tranger2_start_sync()`, `tranger2_sync()` and the attribute `sync_ms` of
+  `C_TRANGER`.** With `sync_ms` a master writes to the disk, on a timer, what
+  the store wrote. A power cut then loses that time at most. The default is 0:
+  never, as before. The timer does not block the yuno: only the files that
+  changed are synced, by the event loop. The first sync, at the start, and the
+  one of the stop do block (`tranger2_sync()`, one `syncfs()`). The timer is
+  checked at each periodic time of the yuno (1 second by default), so the
+  store is not synced more often than that. See
+  `kernel/c/timeranger2/DESIGN-deferred-writes.md` §9.
+- **`EV_TRANGER_SYNC` and `EV_TRANGER_SYNCED` of `C_TRANGER`**, inside a yuno:
+  ask when what the store wrote is in its disk, to answer "saved" only then.
+  `EV_TRANGER_SYNCED` `{gen, result}` is published only when somebody asked.
+  `tranger2_write_gen()` gives the number to compare with `gen`. With `result`
+  -1 the `gen` is the one of the end of the sync: a record appended while the
+  sync was on can be lost with the rest, and the next sync can answer 0.
+- **A gate can acknowledge a message to its device when it is in the disk.**
+  Up to 7.35.0 the PUBACK went when the queue took the message, and a power
+  cut lost what the disk did not have yet and the device had already
+  forgotten. Nothing changes for a gate that does not ask for it:
+  - `C_QIOGATE` and `C_MQIOGATE`: a message with an `ack` (any json) in its
+    `__temp__` gets it back in the new event `EV_QUEUE_SYNCED` `{result,
+    acks}` when it is in the disk of its queue, or of all of them with
+    `broadcast`. New stat `acks_waiting`.
+  - `C_PROT_MQTT2`: the new attribute `ack_by_upper_level` (`false`). The
+    message carries an `ack_id`, and the client gets its PUBACK or PUBREC when
+    the upper level sends `{"mqtt_ack": <ack_id>}` in an `EV_SEND_MESSAGE`.
+
+  The gate that uses both, with its code, is in the page of MQTT, *A gate that
+  acknowledges what is in the disk*.
+- **`yev_create_fsync_event()`** (`yev_loop`): an `fsync()` that does not
+  block the loop, of a file or a directory. `YEV_FLAG_DATASYNC` makes it an
+  `fdatasync()`.
+
+### Changed
+
+- **`sf_cipher_record` is implemented.** Up to 7.35.0 a topic created with
+  this flag wrote plain records. Now its appends are encrypted, and they are
+  refused when the store has no keys. No code of the SDK used the flag.
+  `sf_zip_record` is still not implemented.
+- **A binary that gives keys to a store links the TLS libraries**
+  (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}` in its `CMakeLists.txt`): one that calls
+  `tranger2_set_keys()` or `tranger2_set_keys_from_file()`, or that has
+  `C_TRANGER`. The yunos already link them. A binary that only reads or
+  writes a plain store links as before.
+
+### Fixed
+
+- **After a power cut, no row reads the content of another record.** An
+  append writes the content of a record and then its md2 row. They are two
+  files, and in a power cut the row can reach the disk without the content.
+  Up to 7.35.0 the next append wrote its content inside what those rows
+  named, and they read other records, with no error. Now the first open of a
+  master cuts the last rows whose content is not there, with one ERROR,
+  *"Records lost in a power cut, ..."*, that says how many records were lost
+  and their times. A replica does not count them. Only the shape of a power
+  cut is cut: when the content file was modified after the md2, or it is
+  missing, no row is cut, and an append into that file is refused until it is
+  repaired. The open of a store reads the size of each content file: about
+  1.2 µs for each file (6 ms for 5 000 keys). A store already damaged in this
+  way by an earlier version is not detected. Test:
+  `test_rows_without_content`.
+- **The `.unordered` marker of a file had no permissions** (mode `0000`), also
+  in 7.35.0 and before: it took them from a field that a topic does not have.
+  Only root could open it, so a backup made as `yuneta` failed on it, and the
+  sync of a store would say that its disk failed. It has the permissions of
+  the store now (`0660`). A marker made before keeps its mode: to find them,
+  `find <store> -name '*.unordered' ! -perm -400`.
+- **An append that the store refuses for want of keys leaves nothing.** The
+  keys of the record are asked before its file is made. Before, the append of
+  a locked group left an empty content file, and the next open listed a key
+  with no record. Test: `test_cipher_groups`.
+- **A torn md2 of a store opened with the wrong keys says so.** The CRITICAL
+  said *"not cut, repair it by hand"* with the `cause` *"its content is not a
+  record"*, and the file was good. Now it says *"... its last whole rows cannot
+  be checked with the keys of this process: not cut, give the store its keys
+  and open it again"*, with a `cause` for no key and another for a tag that
+  does not verify. Test: `test_cipher_records`.
+- **A directory of the groups that cannot be listed leaves an ERROR**, *"Cannot
+  list the directory of the keys of the groups: ..."*. It was silent.
+- **The save of a schema refuses an `e2e` column that is a secondary key or the
+  `tkey`**, in the write of the topic and in the write of the column: *"Schema
+  refused: the tkey or a pkey2 is an 'e2e' column"*. Before, it was stored, and the next open refused
+  the topic. And the save of an `e2e` column with no default is taken: its
+  empty `default` was read as a plain value. Test:
+  `test_c_treedb_system_schema`.
+- **An agent built with mbedTLS alone says why it has no wraps of keys**:
+  *"the wrap of the keys needs OpenSSL"*, in `node-wrap-key`,
+  `export-store-key` and `import-store-key`. It said *"see the log"*. And the
+  tests skip the wrap there, they failed.
+- **Two tests.** `yuno_skeleton/templates` loads the `src/` of gobj-js with
+  node, and `e2e.js` imports a package that only an `npm install` brings: the
+  test gives it a double. `test_c_qiogate_send` ended in a SIGSEGV on a disk
+  with less than 10 % free, where the queue refuses the messages: now it fails
+  and says it.
+
+### Performance
+
+- **What encryption at rest costs.** A store with no keys costs the same as
+  before: +0.4 % in an append, the mean of four links of each version. The
+  place of the code in the binary moves the same code of 7.35.0 by 15 % (2.13
+  to 2.46 µs), so one link of each version compares nothing. With keys, an append costs 14 to 20 % more in time, and 18 % more
+  instructions, with one key and with 1 000 keys written in turn. The load of
+  a record costs 24 % more. `perf_timeranger2 cipher` measures it, with the
+  new cases `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted`
+  (200 000 appends over 500 keys). The data key of each file in use is kept
+  with its cipher in a cache that grows with the files in use, and a cell
+  that is not used for a minute is released: one key that writes a new file
+  each day holds 2.4 KB after 400 days, and 579 KB without that. The first
+  cache had 64 cells: with 256 keys written in turn an append then cost 138 %
+  more instructions. The table is in §13.
+
 ## v7.35.1 (unreleased)
 
 - **The group `yuneta` writes in a SPA that `upload-gui` publishes.** Its

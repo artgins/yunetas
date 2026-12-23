@@ -200,6 +200,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type------------name----------------flag--------default-description---------- */
 SDATA (DTP_BOOLEAN,     "iamServer",        SDF_RD,     0,      "What side? server or client"),
 SDATA (DTP_POINTER,     "tranger_queues",   0,          0,      "Queues TimeRanger for mqtt messages with qos > 0. If null then no persistence queues are used and max qos is limited to 0"),
+SDATA (DTP_BOOLEAN,     "ack_by_upper_level",SDF_RD,    0,      "Server without queues (a gate): a QoS 1 or 2 message that the upper level takes is acknowledged when the upper level says so, by the ack_id of its kw, and not at its return. For a gate that acknowledges a message when its own queue has it in the disk (EV_QUEUE_SYNCED of C_QIOGATE). The upper level must acknowledge every message it takes: see EV_MQTT_MESSAGE in c_prot_mqtt2.h. A protocol with queues ignores it"),
 SDATA (DTP_STRING,      "treedb_name",      SDF_RD,     "treedb_mqtt_broker", "Name of the treedb service used for authentication"),
 SDATA (DTP_STRING,      "alert_message",    SDF_RD,     "ALERT Queuing", "Alert message"),
 SDATA (DTP_INTEGER,     "backup_queue_size",SDF_RD,     "60000","Do backup at this size, using rowid as mid therefore backup_queue_size cannot be greater than 65535"),
@@ -338,6 +339,26 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 {0, 0},
 };
 
+/*
+ *  A message that the upper level acknowledges (ack_by_upper_level)
+ */
+typedef struct {
+    DL_ITEM_FIELDS
+
+    json_int_t ack_id;
+    uint16_t mid;
+    uint8_t qos;
+    uint8_t reason_code;
+    BOOL taken;     // the upper level has returned from it: it was not refused
+    BOOL acked;     // the upper level has acknowledged it
+} waiting_ack_t;
+
+/*
+ *  Of the process, not of a connection: the answer to a message of a
+ *  connection that ended never acknowledges one of the next
+ */
+PRIVATE json_int_t last_ack_id = 0;
+
 /*---------------------------------------------*
  *              Private data
  *---------------------------------------------*/
@@ -444,6 +465,8 @@ typedef struct _PRIVATE_DATA {
     json_int_t rx_hold_queue;       // server: the send queue at the last look of the pause
     json_int_t rx_hold_tx;          // server: tx_since_check at the last look of the pause
     json_t *jn_qos2_in_mids;        // server without queues: QoS 2 packet ids waiting for PUBREL
+    BOOL ack_by_upper_level;
+    dl_list_t dl_waiting_acks;      // server without queues, ack_by_upper_level: messages not acknowledged yet, in their order (waiting_ack_t)
     BOOL out_queue_full;            // server: messages to the client are being dropped, its queue full (said)
     json_int_t out_queue_dropped;   // server: how many since out_queue_full
     json_int_t msgs_dropped_queue_full; // server: how many on this connection
@@ -472,6 +495,7 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->iamServer = gobj_read_bool_attr(gobj, "iamServer");
+    dl_init(&priv->dl_waiting_acks, gobj);
     priv->gobj_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     char timer_name[NAME_MAX];
     snprintf(timer_name, sizeof(timer_name), "%s-PERIODIC", gobj_name(gobj));
@@ -551,6 +575,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(will_expiry_interval,      gobj_read_integer_attr)
 
     SET_PRIV(tranger_queues,            gobj_read_pointer_attr)
+    SET_PRIV(ack_by_upper_level,        gobj_read_bool_attr)
 }
 
 /***************************************************************************
@@ -697,6 +722,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->jn_outgoing_alias_map)
     JSON_DECREF(priv->jn_subscriptions)
     JSON_DECREF(priv->jn_qos2_in_mids)
+    dl_flush(&priv->dl_waiting_acks, gbmem_free);
     release_held_read(gobj);
 
     /*
@@ -7550,6 +7576,101 @@ PRIVATE void refuse_message_not_taken(hgobj gobj, uint8_t qos, uint16_t mid)
 }
 
 /***************************************************************************
+ *  Server without queues, ack_by_upper_level: a message that is going to
+ *  the upper level, which acknowledges it later by the `ack_id` that its kw
+ *  carries. What a client has waiting here, the upper level has taken: its
+ *  queue is the one that says when it is too much (it refuses them).
+ *
+ *  Return the ack_id
+ ***************************************************************************/
+PRIVATE json_int_t add_waiting_ack(hgobj gobj, uint8_t qos, uint16_t mid, json_t *kw_mqtt_msg)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    waiting_ack_t *waiting = gbmem_calloc(1, sizeof(waiting_ack_t));
+    if(!waiting) {
+        // Error already logged: with no ack_id the message is refused, below
+        return 0;
+    }
+    waiting->ack_id = ++last_ack_id;
+    waiting->qos = qos;
+    waiting->mid = mid;
+    dl_add(&priv->dl_waiting_acks, waiting);
+
+    json_object_set_new(kw_mqtt_msg, "ack_id", json_integer(waiting->ack_id));
+    return waiting->ack_id;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE waiting_ack_t *find_waiting_ack(hgobj gobj, json_int_t ack_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    waiting_ack_t *waiting = dl_first(&priv->dl_waiting_acks);
+    while(waiting) {
+        if(waiting->ack_id == ack_id) {
+            return waiting;
+        }
+        waiting = dl_next(waiting);
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  A message with this packet id has not been acknowledged yet
+ ***************************************************************************/
+PRIVATE BOOL mid_waits_its_ack(hgobj gobj, uint8_t qos, uint16_t mid)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    waiting_ack_t *waiting = dl_first(&priv->dl_waiting_acks);
+    while(waiting) {
+        if(waiting->qos == qos && waiting->mid == mid) {
+            return TRUE;
+        }
+        waiting = dl_next(waiting);
+    }
+    return FALSE;
+}
+
+/***************************************************************************
+ *  The PUBACK / PUBREC of the messages that the upper level has
+ *  acknowledged. They go in the order of their PUBLISH [MQTT-4.6.0-2]
+ *  [MQTT-4.6.0-3]: one that waits holds the ones after it.
+ ***************************************************************************/
+PRIVATE void send_waiting_acks(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    waiting_ack_t *waiting;
+    while((waiting = dl_first(&priv->dl_waiting_acks)) && waiting->taken && waiting->acked) {
+        waiting_ack_t ack = *waiting;
+        dl_delete(&priv->dl_waiting_acks, waiting, gbmem_free);
+        if(ack.qos == 2) {
+            send__pubrec(gobj, ack.mid, ack.reason_code, NULL);
+        } else {
+            send__puback(gobj, ack.mid, ack.reason_code, NULL);
+        }
+    }
+}
+
+/***************************************************************************
+ *  The upper level has returned from a message without refusing it. It can
+ *  have acknowledged it already, or closed the connection.
+ ***************************************************************************/
+PRIVATE void message_taken(hgobj gobj, json_int_t ack_id, uint8_t reason_code)
+{
+    waiting_ack_t *waiting = find_waiting_ack(gobj, ack_id);
+    if(waiting) {
+        waiting->taken = TRUE;
+        waiting->reason_code = reason_code;
+        send_waiting_acks(gobj);
+    }
+}
+
+/***************************************************************************
  *  Server without queues (a gate): a QoS 2 message is delivered at its
  *  PUBLISH, and only its packet id waits for the PUBREL (MQTT 3.1.1
  *  4.3.3, the second method). A PUBLISH with that id before the PUBREL is
@@ -7573,6 +7694,9 @@ PRIVATE int deliver_qos2_without_queue(
 
     if(json_object_get(priv->jn_qos2_in_mids, key)) {
         KW_DECREF(kw_mqtt_msg)
+        if(mid_waits_its_ack(gobj, 2, mid)) {
+            return 0;   // its PUBREC goes when the upper level acknowledges it
+        }
         return send__pubrec(gobj, mid, 0, NULL);
     }
 
@@ -7594,6 +7718,17 @@ PRIVATE int deliver_qos2_without_queue(
 
     json_object_set_new(priv->jn_qos2_in_mids, key, json_true());
 
+    json_int_t ack_id = 0;
+    if(priv->ack_by_upper_level && !priv->tranger_queues) {
+        ack_id = add_waiting_ack(gobj, 2, mid, kw_mqtt_msg);
+        if(!ack_id) {
+            // Error already logged
+            KW_DECREF(kw_mqtt_msg)
+            refuse_message_not_taken(gobj, 2, mid);
+            return 0; // ws_close already sent DISCONNECT, don't trigger another
+        }
+    }
+
     json_t *kw_iev = iev_create(
         gobj,
         EV_MQTT_MESSAGE,
@@ -7609,7 +7744,11 @@ PRIVATE int deliver_qos2_without_queue(
         return 0; // ws_close already sent DISCONNECT, don't trigger another
     }
 
-    send__pubrec(gobj, mid, 0, NULL);
+    if(ack_id) {
+        message_taken(gobj, ack_id, 0);
+    } else {
+        send__pubrec(gobj, mid, 0, NULL);
+    }
     return rc;
 }
 
@@ -8102,6 +8241,18 @@ PRIVATE int handle__publish_s(
         case 1:
             // util__decrement_receive_quota(context);
             {
+                json_int_t ack_id = 0;
+                if(priv->ack_by_upper_level && !priv->tranger_queues) {
+                    if(dup && mid_waits_its_ack(gobj, 1, mid)) {
+                        break;  // sent again before its PUBACK, which goes in its turn
+                    }
+                    ack_id = add_waiting_ack(gobj, 1, mid, kw_mqtt_msg);
+                    if(!ack_id) {
+                        rc = -1;    // Error already logged. Not acknowledged, below
+                        break;
+                    }
+                }
+
                 /*
                  *  Broker
                  *  Dispatch the message to subscribers
@@ -8120,12 +8271,16 @@ PRIVATE int handle__publish_s(
                 /*
                  *  Response acknowledge
                  */
+                uint8_t puback_reason = 0;
+                if(rc == 0 && priv->protocol_version == mqtt_p_mqtt5) {
+                    puback_reason = MQTT_RC_NO_MATCHING_SUBSCRIBERS;
+                }
                 if(rc < 0) {
                     // Not acknowledged: refuse_message_not_taken(), below
-                } else if(rc > 0 || priv->protocol_version != mqtt_p_mqtt5) {
-                    send__puback(gobj, mid, 0, NULL);
+                } else if(ack_id) {
+                    message_taken(gobj, ack_id, puback_reason);
                 } else {
-                    send__puback(gobj, mid, MQTT_RC_NO_MATCHING_SUBSCRIBERS, NULL);
+                    send__puback(gobj, mid, puback_reason, NULL);
                 }
             }
             break;
@@ -10109,6 +10264,7 @@ PRIVATE int ac_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     JSON_DECREF(priv->jn_outgoing_alias_map)
     JSON_DECREF(priv->jn_subscriptions)
     JSON_DECREF(priv->jn_qos2_in_mids)
+    dl_flush(&priv->dl_waiting_acks, gbmem_free);   // their client sends those messages again
     priv->subscriptions_capped = FALSE;
     priv->filters_capped = FALSE;
     priv->unknown_ack_said = FALSE;
@@ -10635,6 +10791,23 @@ PRIVATE int ac_timeout_waiting_payload_data(hgobj gobj, gobj_event_t event, json
 PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw_mqtt_msg, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  Not a message: the upper level acknowledges one of this client
+     *  (ack_by_upper_level). One that is not waiting was of a connection
+     *  that ended: its client sends it again.
+     */
+    if(json_object_get(kw_mqtt_msg, "mqtt_ack")) {
+        waiting_ack_t *waiting = find_waiting_ack(
+            gobj, kw_get_int(gobj, kw_mqtt_msg, "mqtt_ack", 0, KW_REQUIRED)
+        );
+        if(waiting) {
+            waiting->acked = TRUE;
+            send_waiting_acks(gobj);
+        }
+        KW_DECREF(kw_mqtt_msg)
+        return 0;
+    }
 
     /*------------------------*
      *   Get info of message
@@ -11417,6 +11590,11 @@ PRIVATE int ac_drop_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 PRIVATE int ac_send_message_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(json_object_get(kw, "mqtt_ack")) {
+        KW_DECREF(kw)
+        return 0;   // too late to acknowledge: the client sends the message again
+    }
 
     if(!priv->send_closing_said) {
         priv->send_closing_said = TRUE;

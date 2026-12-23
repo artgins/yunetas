@@ -160,6 +160,13 @@ PRIVATE const char *expected_log_msgs[] = {
     "Column definition refused",
     "A hook column must be of type dict or list",
     "Column definition refused",
+    "Schema refused: the tkey or a pkey2 is an 'e2e' column",       // the topic, after its column
+    "Schema refused: the tkey or a pkey2 is an 'e2e' column",       // the column, after its topic
+    "Column definition refused",
+    "Cannot update node: it does not exist and it cannot be created (see the previous log)",
+    "Schema refused: the tkey or a pkey2 is an 'e2e' column",       // the column that is the tkey
+    "Column definition refused",
+    "Cannot update node: it does not exist and it cannot be created (see the previous log)",
     "Schema topic pkey must be 'id'",
     "Node already exists",
     "Topic already has a column with this name",

@@ -280,6 +280,12 @@ PRIVATE char variable_config[]= "\
                             'renew-certs',                          \n\
                             'delete-cert',                          \n\
                             'install-cert',                         \n\
+                            'create-store-key',                     \n\
+                            'rotate-store-key',                     \n\
+                            'delete-store-key',                     \n\
+                            'node-wrap-key',                        \n\
+                            'export-store-key',                     \n\
+                            'import-store-key',                     \n\
                             'set-certbot-account',                  \n\
                             'set-certbot-credentials',              \n\
                             'upload-gui',                           \n\
@@ -389,6 +395,7 @@ PRIVATE char variable_config[]= "\
                             'check-json',                           \n\
                             'cert-sync-status',                     \n\
                             'info-certs',                           \n\
+                            'list-store-keys',                      \n\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\
                             'list-webserver-backups',               \n\

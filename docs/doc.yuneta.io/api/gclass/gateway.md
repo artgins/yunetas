@@ -265,7 +265,7 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 |----------|-------|
 | **States** | `ST_STOPPED`, `ST_IDLE` |
 | **Input events** | same as C_IOGATE + `EV_TIMEOUT` |
-| **Output events** | same as C_IOGATE |
+| **Output events** | same as C_IOGATE + `EV_QUEUE_SYNCED` (see [*When is a message in the disk?*](#c-qiogate-synced)) |
 
 ### Key attributes
 
@@ -292,7 +292,11 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
 | `msgs_cached_bytes` | `integer` (stats) | Their size in the queue's store: a gauge, up to `max_cached_bytes`. |
 | `msgs_read_from_disk` | `integer` (stats) | Messages sent with their json read back from the disk, since the yuno started: a backlog bigger than `max_cached_msgs`, the messages loaded at the start, and the messages sent again after the bottom side closed. |
+| `keys_file` | `string` | `SDF_RD`, default `""`: a plain queue. Encryption at rest: the [`keys_file`](#c-tranger-keys-file) of the tranger of the queue. See [*An encrypted queue*](#c-qiogate-keys-file). |
+| `groups_keys_dir`, `groups_autocreate`, `topic_groups` | `string`, `bool`, `dict` | The [groups](#c-tranger-groups) of the tranger of the queue, as they are there. Example: `'topic_groups': {'msgs': 'tenant1'}`. |
+| `sync_ms` | `integer` | `SDF_RD`, default `0`: never. The [`sync_ms`](#c-tranger-sync-ms) of the tranger of the queue, for a power cut. Example: `'kw': {'sync_ms': 1000}`. |
 | `exitOnError` | `integer` | What a queue that cannot be opened at the start does to the yuno (default `-1`). Not `0`: one ERROR, *"Queue cannot be opened: exiting"*, and the yuno exits with this code (`-1`: its watcher launches it again). `0`: the gate degrades and the yuno goes on (see *A queue that cannot be opened*). Example: `'kw': {'exitOnError': 0}`. |
+| `acks_waiting` | `integer` (stats) | Messages queued whose sender waits to hear that they are in the disk ([`EV_QUEUE_SYNCED`](#c-qiogate-synced)): a gauge, read live. |
 | `queue_ready` | `bool` (stats) | The queue is open. False while stopped, and when it failed to open at the start with `exitOnError` `0` (see *A queue that cannot be opened*). |
 
 `msgs_in_queue` and `pending_acks` are stats attributes, so they are in the
@@ -367,11 +371,56 @@ if(gobj_send_event(gobj_output_side, EV_SEND_MESSAGE, kw, gobj) < 0) {
 }
 ```
 
+(c-qiogate-keys-file)=
+### An encrypted queue
+
+With `keys_file` the messages are encrypted in the store of the queue. The
+frames that the gate sends do not change: TLS protects them. A queue of one
+tenant can have the keys of that tenant:
+
+```json
+"kw": {
+    "tranger_path": "/yuneta/store/queues/myapp",
+    "tranger_database": "output",
+    "topic_name": "msgs",
+    "keys_file": "/yuneta/agent/keys/queues.keys",
+    "groups_keys_dir": "/yuneta/agent/keys/queues.groups",
+    "groups_autocreate": true,
+    "topic_groups": {
+        "msgs": "tenant1"
+    }
+}
+```
+
+With `groups_autocreate` the gate makes the keys of the group at its first
+message. Without it, make them before the start, or the group is locked and
+the queue saves no message:
+
+```bash
+ycommand -c 'create-store-key name=queues'
+ycommand -c 'create-store-key name=queues group=tenant1'
+```
+
+The queue has one topic, its `topic_name`. If `topic_groups` names another
+one, the queue is not opened: *"topic_groups names a topic that is not the
+topic_name of the queue: the queue is not opened"*.
+
+After a rotation, send `reload-keys` to the tranger of the queue. Its
+service is `gobj_tranger_<name of the gate>`:
+
+```bash
+command-yuno id=<id> service=gobj_tranger_output-qiogate command=reload-keys
+```
+
+A queue whose keys do not load cannot save a message, so it is a queue that
+cannot be opened (see below). With `exitOnError` `0` the gate opens it as
+soon as the file of keys is there.
+
 ### A queue that cannot be opened
 
 The queue is the role of a qiogate, so by default a gate whose queue cannot
 be opened at its start (a `tranger_path` that cannot be made, a disk, a
-permission, a bad config) **ends the yuno, at the open**: the causes logged
+permission, keys that do not load, a bad config) **ends the yuno, at the open**: the causes logged
 by timeranger2, one ERROR, *"Queue cannot be opened: exiting"* (with `path`,
 `queue`, `topic_name`, `exitOnError`), and the yuno exits with `exitOnError`
 (`-1`). Its watcher launches it again, from 2 s up to each 60 s, so the gate
@@ -415,6 +464,67 @@ ycommand -c 'stats-yuno id=<id> service=__output_side__'
 
 `tests/c/c_qiogate_stats` (`exitOnError` `0`) and
 `tests/c/c_tcp_s_addr_in_use`'s `test_exit_on_error` (the default exits).
+
+(c-qiogate-synced)=
+### When is a message in the disk?
+
+`EV_SEND_MESSAGE` answers `0` when the queue has the message. The kernel has
+it then, and the disk has it later: a power cut in between loses it. A gate
+that acknowledges the message to a device at that `0` can lose a message that
+the device has already forgotten.
+
+A sender that must not acknowledge too early puts an `ack` in the `__temp__`
+of the message. It is any json of its own (what it needs to answer), and it is
+never saved or sent. The gate gives it back in `EV_QUEUE_SYNCED` when the
+message is in the disk:
+
+```C
+/*  To the queue, with what is needed to answer the device  */
+json_t *kw_send = json_pack("{s:s, s:i, s:{s:{s:s, s:I}}}",
+    "id", "DVES_40AC66",
+    "temperature", 21,
+    "__temp__", "ack", "channel", channel, "ack_id", ack_id
+);
+return gobj_send_event(priv->gobj_output_side, EV_SEND_MESSAGE, kw_send, gobj);
+```
+
+```C
+/*  EV_QUEUE_SYNCED: {"result": 0, "acks": [{"channel": "input-1", "ack_id": 17}]}  */
+PRIVATE int ac_queue_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    BOOL saved = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED) == 0;
+    int idx; json_t *jn_ack;
+    json_array_foreach(kw_get_list(gobj, kw, "acks", 0, KW_REQUIRED), idx, jn_ack) {
+        if(saved) {
+            answer_to_device(gobj, jn_ack);
+        } else {
+            drop_device(gobj, jn_ack);  // not acknowledged: it sends the message again
+        }
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+Subscribe to it at the play, if the gate is a service with no `subscriber`:
+`gobj_subscribe_event(priv->gobj_output_side, EV_QUEUE_SYNCED, 0, gobj)`.
+
+- An `ack` comes back once, in another turn of the loop, and never inside
+  `EV_SEND_MESSAGE`. It does not come if `EV_SEND_MESSAGE` answered `-1`, or if
+  the gate stops before.
+- `result` `-1` (logged): the disk failed, and those messages may never be in
+  it. Do not acknowledge them.
+- The gate asks a sync of its store at the first message that waits, and the
+  messages that arrive while it runs share the next one. So a gate with a load
+  makes few syncs, and the yuno does not wait for any of them. It does not
+  need `sync_ms`: with `0` only the messages with an `ack` ask a sync. The
+  first sync of a store blocks the yuno once (`syncfs()`), and with `sync_ms`
+  that one is made at the start.
+- It guards against a power cut or a kernel that fails. A yuno that crashes
+  loses nothing that the queue took, with or without an `ack`.
+
+The complete example, a gate of MQTT devices, is in
+[*A gate that acknowledges what is in the disk*](#mqtt-prot2-gate-acks).
 
 ### What the queue keeps
 
@@ -579,7 +689,7 @@ Its children must all be `C_QIOGATE`.
 |----------|-------|
 | **States** | `ST_STOPPED`, `ST_IDLE` |
 | **Input events** | same as C_IOGATE |
-| **Output events** | same as C_IOGATE |
+| **Output events** | same as C_IOGATE + `EV_QUEUE_SYNCED` |
 
 ### Key attributes
 
@@ -608,6 +718,15 @@ them.
 
 A key that is not a string, or is empty, is logged as an error and goes to
 the first child.
+
+### `EV_QUEUE_SYNCED` of several queues
+
+A message with an `ack` in its `__temp__` is answered as with one
+[`C_QIOGATE`](#c-qiogate-synced), and the sender does not need to know how many
+queues there are. With `broadcast`, the `ack` comes back once, when all the
+children have the message in their disks. If the disk of one of them failed,
+`result` is `-1`. If one child refuses the message, `EV_SEND_MESSAGE` answers
+`-1` and the `ack` does not come back.
 
 ### Example
 

@@ -485,6 +485,23 @@ of a file that is not a whole number of rows. For each file, follow
 torn last row (the master cuts it back at the open, and the key loads) from
 the shapes that must be repaired by hand, and it gives the repair.
 
+(dy-power-cut-rows)=
+### After a power cut: records lost, and said
+
+The last records before a power cut can be lost, and the start of the yuno
+says it with this ERROR, one for each file:
+
+```text
+ERROR: Records lost in a power cut, the content of the last rows of the md2 file
+       never reached the disk: the rows were cut
+       topic=devices key=A file_id=2000-01-02 rows_lost=4 rows_kept=6 ...
+```
+
+Nothing has to be repaired: the rows with no content are gone, the others are
+whole, and the store takes new records. `first_lost_t` and `last_lost_t` say
+from when to when, to ask a device for its records again. Up to 7.35.0 there was
+no log, and those rows read the content of the records that came after.
+
 (dy-mark-tm-order)=
 ### The tm markers of 7.25.5..7.25.22: nothing to do
 
@@ -709,6 +726,11 @@ through Recipes A–C.
 
 CAUTION: `activate-snap` restarts every yuno on the node, like
 `upgrade-yunos`. On a busy production node, tell the team before you start.
+
+CAUTION: do not activate a snap that takes a yuno with an encrypted store
+(`keys_file`, `groups_keys_dir`) back to an SDK of 7.35.0 or before. That SDK
+does not know the keys. It writes each new record in clear, says nothing about
+it, and cannot read the encrypted ones. Install a corrected release instead.
 
 If the new release is not correct, run these commands:
 

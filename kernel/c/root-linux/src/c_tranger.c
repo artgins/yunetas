@@ -240,6 +240,7 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #include <tr_treedb.h>
 
 #include "msg_ievent.h"
+#include "c_timer.h"
 #include "c_yuno.h"
 #include "c_ievent_srv.h"
 #include "c_ievent_cli.h"
@@ -332,6 +333,8 @@ PRIVATE int publish_rt_callback(
     json_t *jn_record   // must be owned
 );
 
+GOBJ_DECLARE_EVENT(EV_STORE_SYNCED);     // defined with the machine, below
+
 /***************************************************************************
  *          Data: config, public data, private data
  ***************************************************************************/
@@ -339,6 +342,8 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_json(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_cipher_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_topics(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_desc(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_create_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -367,6 +372,7 @@ PRIVATE void parts_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE void keys_watch_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE json_t *find_keys_watch(hgobj gobj, json_t *entry);
 PRIVATE void drop_handles_of_topic(hgobj gobj, const char *topic_name);
+PRIVATE int start_store_sync(hgobj gobj);
 PRIVATE int ignore_record_callback(
     json_t *tranger,
     json_t *topic,
@@ -420,6 +426,8 @@ PRIVATE json_int_t part_shift(hgobj gobj, json_t *entry, json_t *part);
 PRIVATE json_int_t key_range_int(hgobj gobj, const char *topic_name, const char *key, const char *field);
 PRIVATE const char *purged_key_of_iterator(hgobj gobj, const char *iterator_id);
 PRIVATE json_int_t topic_epoch(hgobj gobj, const char *topic_name);
+PRIVATE int set_store_groups(hgobj gobj);
+PRIVATE void refuse_store_appends(hgobj gobj);
 PRIVATE void watch_owner(hgobj gobj, hgobj src);
 PRIVATE void stamp_owner_user(hgobj gobj, json_t *jn_entry, json_t *kw);
 PRIVATE json_t *refuse_foreign_handle(
@@ -475,6 +483,7 @@ PRIVATE const char *feed_id_of_command(
     size_t bfsize
 );
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
+PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -528,7 +537,7 @@ PRIVATE sdata_desc_t pm_create_topic[] = {
 SDATAPM (DTP_STRING,    "topic_name",   0,              0,          "Topic name"),
 SDATAPM (DTP_STRING,    "pkey",         0,              "id",       "Primary Key"),
 SDATAPM (DTP_STRING,    "tkey",         0,              "tm",       "Time Key"),
-SDATAPM (DTP_STRING,    "system_flag",  0,              "sf_string_key", "System flag: sf_string_key|sf_rowid_key|sf_int_key|sf_t_ms|sf_tm_ms, future: sf_zip_record|sf_cipher_record"),
+SDATAPM (DTP_STRING,    "system_flag",  0,              "sf_string_key", "System flag: sf_string_key|sf_rowid_key|sf_int_key|sf_t_ms|sf_tm_ms|sf_cipher_record (the records of the topic are written encrypted: the store needs keys, see the keys_file attribute), future: sf_zip_record"),
 SDATAPM (DTP_JSON,      "jn_cols",      0,              0,          "Cols"),
 SDATAPM (DTP_JSON,      "jn_var",       0,              0,          "Var"),
 SDATA_END()
@@ -676,7 +685,9 @@ SDATACM (DTP_SCHEMA,    "authzs",           0,          pm_authzs,  cmd_authzs, 
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "print-tranger",    SDF_AUTHZ_X,    0,      pm_print_tranger,   cmd_print_tranger,  "Print tranger"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing. It sets the groups of the config again too (groups_keys_dir, topic_groups): a store that started with no keys or with no groups gets them, and when they cannot be set it answers -1 and the appends stay refused (permission 'write')"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,    0,      pm_check_json,      cmd_check_json, "Check json refcounts of the tranger (permission 'read', as print-tranger)"),
+SDATACM2 (DTP_SCHEMA,   "cipher-info",      SDF_AUTHZ_X,    0,      0,                  cmd_cipher_info, "Encryption at rest of the store: whether it has keys, whether it encrypts its new records, and the key versions it holds. Never a key (permission 'read')"),
 SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
 SDATACM2 (DTP_SCHEMA,   "desc",             SDF_AUTHZ_X,    0,      pm_desc,            cmd_desc,           "Schema of topic or full"),
 SDATACM2 (DTP_SCHEMA,   "create-topic",     SDF_AUTHZ_X,    0,      pm_create_topic,    cmd_create_topic,   "Create topic"),
@@ -715,6 +726,11 @@ SDATA (DTP_INTEGER,     "xpermission",      SDF_RD,             "1528",         
 SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          "Use in creation, default 432 (0660 in octal)"),
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
+SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
+SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
+SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
+SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
 SDATA (DTP_INTEGER,     "max_command_records",SDF_RD,           "0",              "Maximum records ONE command of a peer (a kw with __username__) makes the tranger read, 0 no limit (the default). A get-page with a larger `limit` is refused; an open-list that matches more (return_data, or the history of a live list) is refused, after reading one record more than the maximum; a live list that reaches it with its appends drops the records it kept and get-list-data is refused, its appends are still published. C code of the yuno is not bounded"),
@@ -794,6 +810,13 @@ typedef struct _PRIVATE_DATA {
     json_t *lists;      // open lists registry: list_id -> integer pointer of the list handle
     json_t *iterators;  // open iterators registry: iterator_id -> integer pointer of the iterator handle
     json_t *rts;        // open realtime feeds registry: rt_id -> integer pointer of the rt handle
+    hgobj gobj_sync_timer;  // only with sync_ms > 0 in a master
+    BOOL syncing;           // a sync is on: EV_STORE_SYNCED says its end
+    uint64_t sync_gen;      // what the store had written when it began
+    BOOL tell_synced;       // somebody waits for its end (EV_TRANGER_SYNCED)
+    BOOL sync_again;        // somebody asked after a later write: another at its end
+    BOOL sync_on_stop;      // the store is synced while it works: at its stop too
+    BOOL groups_set;        // the groups of the config are in the tranger (or it asks for none)
 
 } PRIVATE_DATA;
 
@@ -854,6 +877,80 @@ PRIVATE void mt_create(hgobj gobj)
     );
     gobj_write_pointer_attr(gobj, "tranger", priv->tranger);
 
+    /*
+     *  Encryption at rest: the keys come before any topic is opened.
+     *  Keys that were asked for and do not load never leave a store that
+     *  writes plain records.
+     */
+    const char *keys_file = gobj_read_str_attr(gobj, "keys_file");
+    if(priv->tranger && !empty_string(keys_file)) {
+        if(tranger2_set_keys_from_file(priv->tranger, keys_file) < 0) {
+            tranger2_require_keys(priv->tranger);
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
+                "keys_file",    "%s", keys_file,
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        }
+    } else if(priv->tranger) {
+        /*
+         *  A store that encrypted, in a yuno whose config names no keys:
+         *  said once, here, and not at each record that is refused or
+         *  not read.
+         */
+        json_t *jn_keys_info = tranger2_keys_info(priv->tranger);
+        BOOL required = kw_get_bool(gobj, jn_keys_info, "required", 0, 0);
+        JSON_DECREF(jn_keys_info)
+        if(required && gobj_read_bool_attr(gobj, "master")) {
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read and its appends are refused",
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        } else if(required) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read",
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        }
+    }
+
+    /*
+     *  The groups, on top of the keys. Groups that were asked for and
+     *  cannot be set never leave their records to the key of the store.
+     */
+    if(priv->tranger) {
+        if(set_store_groups(gobj) < 0) {
+            refuse_store_appends(gobj);
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The groups of the store cannot be set: its appends are refused",
+                "groups_keys_dir", "%s", gobj_read_str_attr(gobj, "groups_keys_dir"),
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        } else {
+            priv->groups_set = TRUE;
+        }
+    }
+
+    if(gobj_read_integer_attr(gobj, "sync_ms") > 0 && gobj_read_bool_attr(gobj, "master")) {
+        priv->gobj_sync_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    }
+
     priv->lists = json_object();
     priv->iterators = json_object();
     priv->rts = json_object();
@@ -862,6 +959,70 @@ PRIVATE void mt_create(hgobj gobj)
      *  Do copy of heavy-used parameters, for quick access.
      *  HACK The writable attributes must be repeated in mt_writing method.
      */
+}
+
+/***************************************************************************
+ *  Give the store the groups of the config: `groups_keys_dir` and
+ *  `topic_groups`, on top of its keys. At the start, and at each
+ *  reload-keys. Return 0 (none asked for too), or -1 (logged): the groups
+ *  are not all there, and a topic whose group is missing would be written
+ *  with the key of the store. The caller refuses the appends then.
+ ***************************************************************************/
+PRIVATE int set_store_groups(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *groups_keys_dir = gobj_read_str_attr(gobj, "groups_keys_dir");
+    json_t *jn_topic_groups = gobj_read_json_attr(gobj, "topic_groups");
+    int ret = 0;
+
+    if(empty_string(groups_keys_dir)) {
+        if(json_object_size(jn_topic_groups) == 0) {
+            return 0;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
+            "path",         "%s", gobj_read_str_attr(gobj, "path"),
+            "database",     "%s", gobj_read_str_attr(gobj, "database"),
+            NULL
+        );
+        ret = -1;
+    } else if(tranger2_set_groups_dir(
+            priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")) < 0) {
+        ret = -1;   // Error already logged
+    }
+
+    const char *topic_name;
+    json_t *jn_group;
+    json_object_foreach(jn_topic_groups, topic_name, jn_group) {
+        const char *group = json_string_value(jn_group);
+        if(empty_string(group)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "topic_groups: the group of a topic is a name, a string that is not empty",
+                "topic",        "%s", topic_name,
+                NULL
+            );
+            ret = -1;
+        } else if(tranger2_set_topic_group(priv->tranger, topic_name, group) < 0) {
+            ret = -1;   // Error already logged
+        }
+    }
+    return ret;
+}
+
+/***************************************************************************
+ *  Take the keys away and say that the store needs them: its appends are
+ *  refused until a reload-keys that gives it its keys AND its groups
+ ***************************************************************************/
+PRIVATE void refuse_store_appends(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    tranger2_set_keys(priv->tranger, NULL);
+    tranger2_require_keys(priv->tranger);
 }
 
 /***************************************************************************
@@ -2366,6 +2527,12 @@ PRIVATE void mt_destroy(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_sync_timer) {
+        start_store_sync(gobj); // the first one blocks: here, before the store serves
+        set_timeout_periodic(priv->gobj_sync_timer, gobj_read_integer_attr(gobj, "sync_ms"));
+    }
     return 0;
 }
 
@@ -2382,7 +2549,62 @@ PRIVATE int mt_stop(hgobj gobj)
      *  still live, drop them all.
      */
     drop_handles_of_topic(gobj, "");
+    if(priv->gobj_sync_timer) {
+        clear_timeout(priv->gobj_sync_timer);
+    }
+    if(priv->sync_on_stop) {
+        tranger2_sync(priv->tranger);   // Error already logged. It blocks: nothing is served now
+    }
+    priv->sync_on_stop = FALSE;
+    priv->syncing = FALSE;
+    priv->tell_synced = FALSE;
+    priv->sync_again = FALSE;
     tranger2_stop(priv->tranger);
+    return 0;
+}
+
+/***************************************************************************
+ *  The end of a sync that was on (the callback of tranger2_start_sync()),
+ *  from the loop: an event of this gobj.
+ ***************************************************************************/
+PRIVATE void store_synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+{
+    hgobj gobj = user_data;
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)gen, "result", result);
+    gobj_send_event(gobj, EV_STORE_SYNCED, kw, gobj);
+}
+
+/***************************************************************************
+ *  What the store wrote goes to its disk; with a sync on already, nothing
+ *  is done. Its end is EV_STORE_SYNCED. When there is nothing to wait for
+ *  (all was in the disk, or the first sync, which blocks) the event is
+ *  posted if somebody waits for it (tell_synced), and there is none if not.
+ *
+ *  Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int start_store_sync(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->syncing || !priv->tranger) {
+        return 0;   // no tranger: its open logged it
+    }
+    priv->sync_on_stop = TRUE;
+    priv->sync_gen = tranger2_write_gen();
+    int ret = tranger2_start_sync(priv->tranger, store_synced, gobj);
+    if(ret > 0) {
+        priv->syncing = TRUE;
+        return 0;
+    }
+    if(!priv->tell_synced) {
+        return ret; // Error already logged
+    }
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)priv->sync_gen, "result", ret);
+    if(gobj_post_event(gobj, EV_STORE_SYNCED, kw, gobj) < 0) {
+        priv->tell_synced = FALSE;
+        return -1;  // Error already logged
+    }
+    priv->syncing = TRUE;
     return 0;
 }
 
@@ -2531,6 +2753,128 @@ PRIVATE json_t *cmd_print_tranger(hgobj gobj, const char *cmd, json_t *kw, hgobj
         0,
         0,
         shown,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_cipher_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "read";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        tranger2_keys_info(priv->tranger),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "write";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    const char *keys_file = gobj_read_str_attr(gobj, "keys_file");
+    if(empty_string(keys_file)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the store '%s' has no keys_file", gobj_yuno_role_plus_name(), gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    /*
+     *  The keys of the groups are read again at their next record
+     */
+    tranger2_forget_group(priv->tranger, NULL);
+    if(tranger2_set_keys_from_file(priv->tranger, keys_file) < 0) {
+        // Error already logged
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the keys of '%s' do not load, the store keeps the keys it had",
+                gobj_yuno_role_plus_name(), keys_file),
+            0,
+            tranger2_keys_info(priv->tranger),
+            kw  // owned
+        );
+    }
+
+    /*
+     *  The groups again, as in mt_create: keys that did not load at the
+     *  start left the store with no groups, and a group that could not be
+     *  set left it with no keys. The store has its keys now, so a group
+     *  that is still missing would give its records to the key of the
+     *  store: the keys are taken away again. A store whose groups were set
+     *  keeps them.
+     */
+    if(set_store_groups(gobj) < 0) {
+        // Error already logged
+        if(!priv->groups_set) {
+            refuse_store_appends(gobj);
+        }
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            priv->groups_set?
+                json_sprintf("%s: keys of the store '%s' read again, but its groups cannot be set again (see the log): it keeps the groups it had",
+                    gobj_yuno_role_plus_name(), gobj_name(gobj)):
+                json_sprintf("%s: the groups of the store '%s' cannot be set (see the log): its appends are refused",
+                    gobj_yuno_role_plus_name(), gobj_name(gobj)),
+            0,
+            tranger2_keys_info(priv->tranger),
+            kw  // owned
+        );
+    }
+    priv->groups_set = TRUE;
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: keys of the store '%s' read again", gobj_yuno_role_plus_name(), gobj_name(gobj)),
+        0,
+        tranger2_keys_info(priv->tranger),
         kw  // owned
     );
 }
@@ -6583,6 +6927,82 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
+ *  The sync timer (sync_ms)
+ ***************************************************************************/
+PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    start_store_sync(gobj);     // Error already logged
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  Somebody of this yuno wants to know when what the store has written so
+ *  far is in its disk. The answer is EV_TRANGER_SYNCED, never inside this
+ *  event. Asked while a sync is on that began before the last write: another
+ *  one follows it, one for all who asked meanwhile.
+ *
+ *  Return 0: the answer will come. -1 (logged): it will not.
+ ***************************************************************************/
+PRIVATE int ac_tranger_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    if(!priv->tranger || !gobj_read_bool_attr(gobj, "master") || !gobj_is_running(gobj)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Only a running master syncs its store",
+            "database",     "%s", gobj_read_str_attr(gobj, "database"),
+            "src",          "%s", gobj_short_name(src),
+            NULL
+        );
+        return -1;
+    }
+
+    if(!priv->syncing) {
+        priv->tell_synced = TRUE;
+        return start_store_sync(gobj);
+    }
+    if(priv->sync_gen == tranger2_write_gen()) {
+        priv->tell_synced = TRUE;   // nothing written since it began: its end answers this too
+    } else {
+        priv->sync_again = TRUE;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  A sync ended. Published only when somebody asked (EV_TRANGER_SYNC). A
+ *  failure is published also to who asked while the sync was on, for the
+ *  one after it: what was appended meanwhile may be lost with the rest, and
+ *  the next sync can answer 0.
+ ***************************************************************************/
+PRIVATE int ac_store_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL failed = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED) < 0;
+    BOOL tell = priv->tell_synced || (failed && priv->sync_again);
+    priv->syncing = FALSE;
+    priv->tell_synced = priv->sync_again;
+    priv->sync_again = FALSE;
+    if(priv->tell_synced) {
+        start_store_sync(gobj);     // Error already logged
+    }
+
+    if(tell) {
+        gobj_publish_event(gobj, EV_TRANGER_SYNCED, kw_incref(kw));
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  The session that opened handles here is gone.
  *
  *  This is the half mt_subscription_deleted() cannot see: a client that
@@ -6744,6 +7164,9 @@ GOBJ_DEFINE_GCLASS(C_TRANGER);
  *------------------------*/
 GOBJ_DEFINE_EVENT(EV_TRANGER_ADD_RECORD);
 GOBJ_DEFINE_EVENT(EV_TRANGER_RECORD_ADDED);
+GOBJ_DEFINE_EVENT(EV_TRANGER_SYNC);
+GOBJ_DEFINE_EVENT(EV_TRANGER_SYNCED);
+GOBJ_DEFINE_EVENT(EV_STORE_SYNCED);
 
 /***************************************************************************
  *
@@ -6768,6 +7191,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
     ev_action_t st_idle[] = {
         {EV_TRANGER_ADD_RECORD,       ac_tranger_add_record,      0},
         {EV_ON_CLOSE,                 ac_on_close,                0},
+        {EV_TIMEOUT_PERIODIC,         ac_sync,                    0},
+        {EV_TRANGER_SYNC,             ac_tranger_sync,            0},
+        {EV_STORE_SYNCED,             ac_store_synced,            0},
         {0,0,0}
     };
     states_t states[] = {
@@ -6781,6 +7207,13 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         /*  The death of a session that opened handles here: this service
          *  subscribes to it (watch_owner), the client asks for nothing.  */
         {EV_ON_CLOSE,                   0},
+        /*  The sync timer, a child that exists only with sync_ms > 0  */
+        {EV_TIMEOUT_PERIODIC,           0},
+        /*  Asked and answered inside the yuno: an ack that waits for the disk  */
+        {EV_TRANGER_SYNC,               0},
+        {EV_TRANGER_SYNCED,             EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        /*  The end of a sync, from this gobj to itself  */
+        {EV_STORE_SYNCED,               0},
         {0, 0}
     };
 

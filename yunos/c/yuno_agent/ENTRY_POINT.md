@@ -911,6 +911,11 @@ gdb /yuneta/agent/<role> /var/crash/core.<role>
 (gdb) info threads
 ```
 
+The core of a yuno with an encrypted store carries no key of it, but it has
+the records that the yuno had in memory, in clear. Before you take it to
+another machine, treat it as the data of that store (`§14, The core dumps`, in
+`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`).
+
 Cross-reference with the yuno's logs:
 
 ```bash

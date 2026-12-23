@@ -54,8 +54,9 @@ log. Up to 7.28.7 the first message that carried a field freed its default
 *"BAD json_decref()"*.
 
 `test_msg2db_topics_left_out` pins that a topic `msg2db_open_db()` leaves
-out gets nothing of the msg2db. The schema has three topics. `good` is taken.
-`a/b` has a name that breaks the name rule. `pre` has no `pkey2` and is
+out gets nothing of the msg2db. The schema has four topics. `good` is taken.
+`a/b` has a name that breaks the name rule. `sealed` has an `e2e` column,
+which only a treedb has. `pre` has no `pkey2` and is
 opened in the tranger before the msg2db. Each one left out is said ONCE, and
 only `good` gets an index. Up to 7.26.9 the loop that opens the lists asked
 whether the topic was in the tranger, not whether it was taken, so `pre`

@@ -489,6 +489,22 @@ Up to 7.25.4 nothing cut a torn row back: an append wrote its row after the
 torn bytes, and the cache build left the whole file out of the key, so no read
 found that row.
 
+**An append into a file whose content is short is refused.** When the `.json` is
+shorter than what the rows of its `.md2` name, and the open did not cut those
+rows (see *Rows whose content never reached the disk* under
+[`tranger2_open_iterator()`](#tranger2_open_iterator)), the new content would go
+inside what an old row names, and that row would read the new record as its own.
+So the append writes nothing and returns `-1`. It does not exit the yuno,
+whatever `on_critical_error` says. Appends into the other files of the key go
+on, and once the `.json` is put back the next append goes in, with no restart:
+
+```text
+ERROR append_content: Cannot append record, the content file is shorter than what the
+      rows of its md2 file name: those rows would read the new record as theirs.
+      Repair the file by hand
+      topic=items key=A file_id=2000-01-02 content_size=276 content_expected=460
+```
+
 **An append into a file flagged unreadable** (a `.md2` that the cache build was
 not able to count, see the same section) counts the file again first. If it can be read
 now, it gets its cell, the flag of that file goes (*"md2 file of the key
@@ -2808,6 +2824,51 @@ of a row: the file is damaged"*). A torn first row (a `.md2` of fewer than 32
 bytes) is cut to 0 bytes, and the file is then a `.md2` of 0 rows, ignored
 with the warning above.
 
+**Rows whose content never reached the disk.** The `.json` and the `.md2` are
+two files, and the kernel writes each to the disk when it wants. After a power
+cut the rows of the last appends can be there and their contents not. When a
+MASTER first reads the file and its `.json` is shorter than what its last row
+names, it cuts the `.md2` back to the last row whose content is whole, and says
+how many records were lost and their times. The next append goes after it:
+
+```text
+ERROR: Records lost in a power cut, the content of the last rows of the md2 file
+       never reached the disk: the rows were cut
+       topic=devices key=A file_id=2000-01-02 rows_lost=4 rows_kept=6
+       first_lost_t=946771209 last_lost_t=946771212
+       content_size=276 content_expected=460 old_size=320 new_size=192
+```
+
+A REPLICA writes nothing: it does not count those rows, and logs a WARNING
+(*"...: a replica does not count them, the master cuts them at its open"*).
+
+Up to 7.35.0 nothing looked at it. The next append wrote its content at the end
+of the short `.json`, inside what the lost rows named, and those rows read the
+content of OTHER records, with no error. A store that already went through that
+is not detected: its `.json` is not short any more.
+
+Only the shape of a power cut is cut. In these cases no row is cut, a load that
+reads such a row fails as before (*"Bad on-disk record: \_\_offset\_\_/\_\_size\_\_
+out of range"*), and an append into the file is refused with `-1` (see
+[`tranger2_append_record()`](#tranger2_append_record)):
+
+| The `.json` | Why it is not cut |
+|---|---|
+| was modified after the `.md2` | An append writes the row last, so something else cut the content: put it back from a backup. |
+| is missing | The same. |
+| is short, and the rows that name the lost part are not the last ones, or not in order | No power cut leaves that. A CRITICAL says it at the open: *"md2 file of the key names contents past the end of its content file, and its rows are not in order: not cut, repair it by hand"*. |
+
+To look for files in that state before you start the yuno, compare the end of
+the last row with the size of the `.json`:
+
+```bash
+for md2 in $(find <store>/devices/keys -name '*.md2' -size +0); do
+    set -- $(tail -c 16 "$md2" | od -An -v -t u8 --endian=big)
+    size=$(stat -c %s "${md2%.md2}.json" 2>/dev/null || echo 0)
+    [ $(($1 + $2)) -gt "$size" ] && echo "$md2: names $(($1 + $2)) bytes, has $size"
+done
+```
+
 **Not every tail on no row boundary is a torn row.** 7.25.4 did not cut a torn
 row back: the next appends wrote their rows after the torn bytes, on no row
 boundary, and those rows were acknowledged. In such a file the last 32 bytes
@@ -2883,6 +2944,24 @@ before it is not a good row"* or *"this process has not the memory to parse
 the content of the whole row before it (MEM_MAX_BLOCK): it cannot be
 checked"* (for these two, `row_at` is that row), and *"its content starts
 before the end of the content of the row before it"*.
+
+In an encrypted store the last whole rows are checked with their keys. When
+this process cannot, the file is not cut and there is nothing to repair yet:
+
+```text
+CRITICAL: md2 file of the key ends in a part of a row, and its last whole rows
+          cannot be checked with the keys of this process: not cut, give the
+          store its keys and open it again
+          cause="the content of the row is the frame of an encrypted record,
+                 and its tag does not verify: the keys given are of another
+                 store, or the content is damaged"
+          topic=devices key=A file_id=2000-01-02 ... row_at=64
+```
+
+The other `cause` is that this process has not the key (`tranger2_set_keys()`).
+Open the store with its own keys: the torn row is then cut as in a plain
+store. Only when the keys are the good ones, a tag that does not verify is a
+damaged content.
 
 Example: a master with a block of 64 KiB opens a file that 7.25.4 left, whose
 last row names a record of 100 KiB, written by a yuno with a larger block.
@@ -4026,6 +4105,854 @@ Returns `0` on success, or a negative value if an error occurs.
 **Notes**
 
 This function must be called when the database is no longer needed to free resources.
+
+---
+
+(tranger2_set_keys)=
+## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L296)
+
+Give a tranger the keys of its store: encryption at rest. A store with keys
+writes each new record encrypted (AES-256-GCM by default), and its md2 row
+carries `sf_cipher_record`. The md2 rows, the names of the keys and the topic
+files stay in clear.
+
+```C
+int tranger2_set_keys(
+    json_t *tranger,
+    json_t *jn_keys     // owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger, after [`tranger2_startup()`](#tranger2_startup) and before its topics are opened. |
+| `jn_keys` | `json_t *` | The keys (owned; the text of the keys is zeroed before it is freed). `NULL` takes the keys away. |
+
+`jn_keys`:
+
+```json
+{
+    "encrypt": true,
+    "current": 2,
+    "suite": "aes-256-gcm",
+    "keys": {
+        "1": "<64 hex digits>",
+        "2": "<64 hex digits>"
+    }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `keys` | The keys of the store by version (1 to 65535), 32 bytes each. Never logged, never returned. A version is written as its decimal digits: `"01"`, `"+1"` or `" 1"` are refused (they would be other names of the version 1). |
+| `current` | The version that new records are written with. Default: the highest. |
+| `suite` | `"aes-256-gcm"` (default) or `"chacha20-poly1305"`, for the new records. |
+| `encrypt` | Default `true`: every new record of every topic is encrypted. `false`: the keys only read, and the new records are plain (the way back). |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad keyring, for keys that are not the ones of the
+store, or for no memory. On `-1` the tranger keeps the keys it had. A process has as many stores with keys as it needs.
+
+**Notes**
+
+- Example: `tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key));`
+- The flag is per record: a store holds plain and encrypted records together.
+- Without the key of a record, its read fails (a CRITICAL) and the load of
+  its key stops there. An append that must be encrypted and cannot be is
+  refused with an ERROR, and nothing is written.
+- A master that encrypts leaves the marker `__timeranger2__.encrypted` in the
+  store. A master that opens the store with no keys refuses every append.
+  Only keys with `"encrypt": false` remove the marker.
+- The marker holds the fingerprint of each key version, for example
+  `{"fingerprints": {"1": "0f6c2b1d9a7e4c35b8d2f1a06e7c9b44"}}`. Keys with
+  another key under one of those versions are refused with the ERROR *"These
+  are not the keys of this store: a version of them is another key than the
+  one it was written with. Refused"*. A master adds the fingerprint of a new
+  version. If the keys are lost for good, delete the marker by hand to go on
+  with new ones: the old records do not load any more.
+- A frame is bound to its topic, key, file and offset. The topic is the
+  `topic_name` of its `topic_desc.json`, not the name of its directory: a
+  topic whose directory was renamed
+  ([`tranger2_backup_topic()`](#tranger2_backup_topic) does it) is still
+  read, and what is appended to it is read too.
+- Every reader of the files needs the keys: the master, each replica, the
+  utilities (`--key-file`, and `--groups-dir` for the records of the
+  groups).
+- A binary that calls it links the TLS libraries (`${OPENSSL_LIBS}
+  ${MBEDTLS_LIBS}`).
+- **A lost key is lost data.**
+
+---
+
+(tranger2_set_keys_from_file)=
+## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L320)
+
+[`tranger2_set_keys()`](#tranger2_set_keys) with the keys read from a json
+file. The file must be a regular file that only its owner reads (mode `0600`
+or `0400`); another mode is refused.
+
+```C
+int tranger2_set_keys_from_file(
+    json_t *tranger,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `path` | `const char *` | The path of the file of keys, for example `/yuneta/store/keys/mydb.keys`. |
+
+**Returns**
+
+`0`, or `-1` (logged): the file is not there, its mode is refused, it is not
+json, it has a name twice (the parser would keep the last one), or the
+keyring is bad.
+
+**Notes**
+
+Example of the file: `{"keys": {"1": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"}}`.
+Make a key with `openssl rand -hex 32`.
+
+---
+
+(tranger2_generate_key)=
+## [`tranger2_generate_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L349)
+
+A new key of a store: 64 hex digits and a NUL, from the random generator of
+the crypto library.
+
+```C
+int tranger2_generate_key(
+    hgobj gobj,
+    char *bf,
+    size_t bfsize
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `bf` | `char *` | Where the key is written. |
+| `bfsize` | `size_t` | The size of `bf`: 65 bytes at least. |
+
+**Returns**
+
+`0`, or `-1` (logged).
+
+**Notes**
+
+Example: `char hex[65]; tranger2_generate_key(gobj, hex, sizeof(hex));`.
+Zero the buffer after its use.
+
+---
+
+(tranger2_keys_file_create)=
+## [`tranger2_keys_file_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L581)
+
+Make a NEW file of keys with one random key, version 1, mode `0600`. A file
+that exists is never replaced. When keys were deleted under this name
+([`tranger2_keys_file_delete()`](#tranger2_keys_file_delete)), the version is
+the one after the deleted ones.
+
+```C
+json_t *tranger2_keys_file_create(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the new file, for example `/yuneta/agent/keys/mydb.keys`. Its directory exists. |
+
+**Returns**
+
+A json that is yours, and never a key:
+`{"current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`.
+`NULL` (logged) when the file exists (*"Cannot create the file of keys, it
+exists"*) or cannot be written.
+
+**Notes**
+
+The file is written whole or not at all: a file beside it, synced, then put
+under its name. The command `create-store-key` of the agent calls it.
+
+---
+
+(tranger2_keys_file_rotate)=
+## [`tranger2_keys_file_rotate()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L614)
+
+Add a key to a file of keys, with the version after its highest one, and
+make it the current one. The other keys stay, so the records written with
+them are still read.
+
+```C
+json_t *tranger2_keys_file_rotate(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+A json that is yours, for example
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`.
+`NULL` (logged) when the file does not load, is not a keyring or cannot be
+written. The file is then as it was. The fingerprint is another one after a
+rotation.
+
+**Notes**
+
+- Example: `json_t *jn_info = tranger2_keys_file_rotate(gobj, "/yuneta/agent/keys/mydb.keys");`
+- A store reads the file when it opens and when it is told to
+  ([`tranger2_set_keys_from_file()`](#tranger2_set_keys_from_file), the
+  `reload-keys` command of `C_TRANGER`). The order of a rotation: rotate the
+  file, reload each replica, then reload the master.
+- The command `rotate-store-key` of the agent calls it.
+
+---
+
+(tranger2_keys_file_info)=
+## [`tranger2_keys_file_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L669)
+
+What a file of keys holds, and never the keys.
+
+```C
+json_t *tranger2_keys_file_info(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+A json that is yours, for example
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`,
+or `NULL` (logged) when the file does not load or is not a keyring.
+
+**Notes**
+
+- `fingerprint` is 32 hex digits: the same for two files with the same keys
+  under the same versions, whatever the order they are written in, and
+  another one after a rotation. It says nothing of the keys (each key enters
+  it through an HMAC with a label that no data key uses). Two holders
+  compare it to know that they have the same keys: the master and a replica
+  node, a file and its copy in the safe place.
+- Example:
+
+  ```C
+  json_t *jn_info = tranger2_keys_file_info(gobj, "/yuneta/agent/keys/mydb.keys");
+  const char *fingerprint = kw_get_str(gobj, jn_info, "fingerprint", "", 0);
+  ```
+
+---
+
+(tranger2_keys_file_delete)=
+## [`tranger2_keys_file_delete()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c)
+
+Delete a file of keys, and leave a mark beside it. Every record encrypted with
+its keys is lost for good.
+
+```C
+int tranger2_keys_file_delete(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+`0`, or `-1` (logged): the file does not exist, or the mark cannot be written.
+The file is then as it was.
+
+**Notes**
+
+- The mark is the same name ended in `.gone`, mode `0600`. It has the last
+  version of the deleted keys and no key: `{"last_version": 2}`.
+- While the mark is there and the file of keys is not, a master with
+  `autocreate` does not make the group again
+  ([`tranger2_set_groups_dir()`](#tranger2_set_groups_dir)), and the appends of
+  its keys are refused. `tranger2_keys_file_create()` makes its keys again.
+- A yuno that has the keys in memory goes on with them: call
+  `tranger2_forget_group()` after the delete of the keys of a group.
+- Example: `tranger2_keys_file_delete(gobj, "/yuneta/agent/keys/mydb.groups/dev-17.keys");`
+- The command `delete-store-key` of the agent calls it.
+
+---
+
+(tranger2_set_groups_dir)=
+## [`tranger2_set_groups_dir()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L337)
+
+The directory of the files of keys of the groups of a store. A group is a set of keys of the store (a device, a user, a tenant) whose records are encrypted with a keyring of their own, `<directory>/<group>.keys`.
+
+```C
+int tranger2_set_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the directory is taken away, and the appends of a key with a group are refused until a directory is given again. |
+| `autocreate` | `BOOL` | A master makes the file of keys of a new group at its first record. A group whose keys were deleted (`tranger2_keys_file_delete()`) stays locked. |
+
+**Returns**
+
+`0`, or `-1` (logged): not a directory, a directory that others can read, or a store that has no keys.
+
+**Notes**
+
+- Example: `tranger2_set_groups_dir(tranger, "/yuneta/agent/keys/mydb.groups", TRUE);`
+- Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on the keys of the store.
+- With keys that say `"encrypt": false` (the way back to a plain store) the groups only read: their old records are read, and the new records of their keys are plain, as every new record of the store.
+- A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store, and a refused append makes no file: a key with no record is not listed.
+- When the directory cannot be listed, the ERROR is *"Cannot list the directory of the keys of the groups: the records of a group not used yet are not read"*, with its `path` and `errno`. The groups already used go on.
+- A key with a group needs this directory. In a tranger where a group was said ([`tranger2_set_topic_group()`](#tranger2_set_topic_group), [`tranger2_set_key_group()`](#tranger2_set_key_group), a resolver) and no directory was given, the appends of that key are refused: `-1`, the ERROR *"Cannot append record, it must be encrypted and it cannot be: nothing written"*, with the cause *"its key is of a group, and the store has no directory of the keys of the groups..."*.
+- A record of a group carries the id of its group, so a read finds its file of keys whatever is said now.
+- Not for a topic of a treedb.
+
+---
+
+(tranger2_set_topic_group)=
+## [`tranger2_set_topic_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1974)
+
+The group of every key of a topic.
+
+```C
+int tranger2_set_topic_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `topic_name` | `const char *` | The topic. It need not be open. |
+| `group` | `const char *` | The group, a file name (no `/`, no leading `.`: [`tranger2_group_name_ok()`](#tranger2_group_name_ok)). `"{key}"` is the group named as the key itself: a keyring for each key. `""` or `NULL` takes it back. |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad name.
+
+**Notes**
+
+Example: `tranger2_set_topic_group(tranger, "tracks", "{key}");`. It is of the handle, not of the store: say it at each start, before the first append. It needs the directory of the groups ([`tranger2_set_groups_dir()`](#tranger2_set_groups_dir)): without it the appends of the topic are refused, never written with the key of the store.
+
+---
+
+(tranger2_set_key_group)=
+## [`tranger2_set_key_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2004)
+
+The group of one key of a topic. It wins over the group of the topic and over the resolver.
+
+```C
+int tranger2_set_key_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `topic_name` | `const char *` | The topic. |
+| `key` | `const char *` | The key. |
+| `group` | `const char *` | The group. `""` says that the key is of the store. `NULL` takes it back. |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad name.
+
+**Notes**
+
+Example: `tranger2_set_key_group(tranger, "tracks", "dev-17", "tenant1");`.
+
+---
+
+(tranger2_set_group_resolver)=
+## [`tranger2_set_group_resolver()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2046)
+
+A function of the application that says the group of a key, asked for a key that has no group said for it nor for its topic.
+
+```C
+int tranger2_set_group_resolver(
+    json_t *tranger,
+    tranger2_group_resolver_t resolver,
+    void *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `resolver` | `tranger2_group_resolver_t` | `int resolver(json_t *tranger, const char *topic_name, const char *key, char *bf, size_t bfsize, void *user_data)`: it writes the name of the group in `bf` and returns `0`, or returns `-1` (the key is of the store). `NULL` takes it away. |
+| `user_data` | `void *` | Given back to the resolver. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+It is called at each append of an encrypting store with groups: keep it fast. A read does not call it.
+
+---
+
+(tranger2_forget_group)=
+## [`tranger2_forget_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2062)
+
+Drop the keyring of a group from memory, so that its file of keys is read again at its next record: after its key was rotated, or its file deleted.
+
+```C
+int tranger2_forget_group(
+    json_t *tranger,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `group` | `const char *` | The group. `""` or `NULL`: all of them. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+Example: `tranger2_forget_group(tranger, "dev-17");`. The `reload-keys` command of `C_TRANGER` forgets them all.
+
+---
+
+(tranger2_group_name_ok)=
+## [`tranger2_group_name_ok()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1603)
+
+Can a text be the name of a group? A group is named as the file of its keys, `<group>.keys`.
+
+```C
+BOOL tranger2_group_name_ok(
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `group` | `const char *` | The name. |
+
+**Returns**
+
+`TRUE` when the name is not empty, has no `/`, does not start with `.`, and has `NAME_MAX - 8` bytes at most (247). `FALSE` for any other, and for `NULL`.
+
+**Notes**
+
+- Example: `tranger2_group_name_ok("AA:BB:CC:01")` is `TRUE`; `tranger2_group_name_ok("../x")` and `tranger2_group_name_ok(".hidden")` are `FALSE`.
+- With the group `"{key}"` of a topic every key is a group, so the names of the groups are those of the keys: a MAC, an email, a name with a blank.
+- The keeper of the files of keys asks this function, so it names every group that the store can make: `create-store-key`, `rotate-store-key` and `delete-store-key` of the agent take any such `group=`.
+
+---
+
+(tranger2_wrap_keypair_create)=
+## [`tranger2_wrap_keypair_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L791)
+
+Make the private key of a holder of wrapped keys, in a NEW file of mode `0600`, and return its public key. The key is of the hybrid KEM X25519MLKEM768 (X25519 and ML-KEM-768 together), post-quantum.
+
+```C
+json_t *tranger2_wrap_keypair_create(
+    hgobj gobj,
+    const char *private_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `private_path` | `const char *` | The path of the new private file. A file that exists is never replaced. |
+
+**Returns**
+
+The public key, yours: `{"alg": "X25519MLKEM768", "public": "<base64>", "fingerprint": "<32 hex digits>"}`. `NULL` (logged) when the file exists, cannot be written, or the build has no OpenSSL 3.5 or later.
+
+**Notes**
+
+- The public key is not a secret: it is what the others wrap for. It is not authentic either: who carries it to the one that wraps can put another public key in its place.
+- The `fingerprint` is what the holder gives to the one that wraps, by a channel that the public key did not take. [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) wraps only for the public key of the fingerprint it is given.
+- The command `node-wrap-key` of the agent calls it.
+
+---
+
+(tranger2_wrap_public_key)=
+## [`tranger2_wrap_public_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L856)
+
+The public key of a private file made by [`tranger2_wrap_keypair_create()`](#tranger2_wrap_keypair_create).
+
+```C
+json_t *tranger2_wrap_public_key(
+    hgobj gobj,
+    const char *private_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `private_path` | `const char *` | The path of the private file (mode `0600`). |
+
+**Returns**
+
+`{"alg": "X25519MLKEM768", "public": "<base64>", "fingerprint": "<32 hex digits>"}`, yours, or `NULL` (logged).
+
+**Notes**
+
+Example: `json_t *jn_public = tranger2_wrap_public_key(gobj, "/yuneta/agent/keys/.wrap/node.private");`.
+
+---
+
+(tranger2_keys_file_wrap)=
+## [`tranger2_keys_file_wrap()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L888)
+
+Wrap a file of keys for a public key: only the private key of that holder opens the result, which has no key in clear.
+
+```C
+json_t *tranger2_keys_file_wrap(
+    hgobj gobj,
+    const char *keys_path,
+    json_t *jn_public   // NOT owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `keys_path` | `const char *` | The file of keys to wrap. |
+| `jn_public` | `json_t *` | The public key of the holder (not owned): `{"alg", "public"}`, and the `"fingerprint"` that the holder said. |
+
+**Returns**
+
+The wrap, yours: `{"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "<base64>", "nonce": "<base64>", "data": "<base64>", "recipient_fingerprint": "<of the public key>", "keys_fingerprint": "<of the keys inside>"}`. `NULL` (logged) when the file is not a keyring, the public key is not one, or it is not the public key of its `"fingerprint"` (*"The public key is not the one of its fingerprint: the keys are not wrapped for it"*).
+
+**Notes**
+
+- The hybrid KEM gives a shared secret; the keys are encrypted with AES-256-GCM under a key derived from it. The bytes of the KEM and the public key of the holder are authenticated with the keys, so the wrap is bound to its exchange.
+- **Give the fingerprint when the public key came by a channel you do not trust.** Set in `jn_public` the fingerprint that the holder gave by another way, never the one that came with the public key:
+
+  ```C
+  json_object_set_new(jn_public, "fingerprint", json_string(fingerprint_read_on_the_other_node));
+  json_t *jn_wrapped = tranger2_keys_file_wrap(gobj, "/yuneta/agent/keys/mydb.keys", jn_public);
+  ```
+
+  With no `"fingerprint"` the function wraps for the public key as it is.
+- The command `export-store-key` of the agent calls it, and its `fingerprint=` is required. It needs the OpenSSL backend.
+
+---
+
+(tranger2_keys_file_unwrap)=
+## [`tranger2_keys_file_unwrap()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L998)
+
+Open wrapped keys with a private key, and write them in a NEW file of keys of mode `0600`.
+
+```C
+json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    const char *keys_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `jn_wrapped` | `json_t *` | The wrap, as [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) returned it (not owned). |
+| `private_path` | `const char *` | The private file of the holder. |
+| `keys_path` | `const char *` | The path of the new file of keys. A file that exists is never replaced. |
+
+**Returns**
+
+What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`. `NULL` (logged), with nothing written, when the wrap is for another private key (*"The wrapped keys are for another holder..."*), its bytes changed, its keys are not those of its `keys_fingerprint`, or the file exists.
+
+**Notes**
+
+- Anybody that has the public key can wrap keys for it, so a wrap that opens is not a wrap from the right sender. Compare the `fingerprint` of the answer with the `keys_fingerprint` that the sender said.
+- A wrap made before the wrap was bound to its exchange (it has no `recipient_fingerprint`) does not open.
+- The command `import-store-key` of the agent calls it.
+
+---
+
+(tranger2_keys_info)=
+## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2300)
+
+What a tranger does with its keys, and never the keys.
+
+```C
+json_t *tranger2_keys_info(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+
+**Returns**
+
+A json that is yours, for example
+`{"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2], "not_read": {"no_key": 0, "bad_tag": 0}, "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`.
+`fingerprint` is the one of [`tranger2_keys_file_info()`](#tranger2_keys_file_info)
+for the same keys, and it is not there with no keys. `required` says that the store has the marker of a store that encrypts.
+`not_read` counts the reads of an encrypted record that this handle refused:
+`no_key`, it has not the key (or the group of the record is locked), and
+`bad_tag`, the tag did not verify (a damaged record, or the keys of another
+store). With a directory of groups there are also `groups_dir` and `groups`,
+the groups in memory: `[{"group": "dev1", "current": 1}]`. There is also
+`topic_groups`, the group said for each topic:
+`[{"topic": "tracks", "group": "{key}", "open": true}]`. `open` false is a topic
+that is not open, or a name with a typing error: the records of the topic that
+you meant then go with the keys of the store.
+
+---
+
+(tranger2_require_keys)=
+## [`tranger2_require_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2246)
+
+The handle refuses every append until it gets keys that encrypt. For a
+caller that was told to give keys and could not: the store then never writes
+plain records by that failure. Nothing is written to the store.
+
+```C
+int tranger2_require_keys(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+Example, as `C_TRANGER` does with its `keys_file` attribute:
+
+```C
+if(tranger2_set_keys_from_file(tranger, keys_file) < 0) {
+    tranger2_require_keys(tranger);
+}
+```
+
+---
+
+(tranger2_sync)=
+## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2261)
+
+Ask the kernel to write to the disk what the store wrote. An append does not
+wait for the disk, so a power cut loses what the kernel had not written yet.
+Called on a timer, this call bounds that loss.
+
+```C
+int tranger2_sync(
+    json_t *tranger
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. Only a master syncs. |
+
+**Returns**
+
+`1` when it synced, `0` when there was nothing to sync (no md2 row written
+by this process since the last call, a replica, a stopped tranger), `-1` on
+error (logged).
+
+**Notes**
+
+- It is one `syncfs()` on the directory of the store, and it **blocks** the
+  caller while the disk writes, also what other processes wrote in the same
+  filesystem. It makes the store safer, not faster.
+- Use it where nothing waits, as the stop of a store. On a timer use
+  [`tranger2_start_sync()`](<#tranger2_start_sync>), which does not block. A
+  sync begun by that call is dropped by this one: its callback is not called.
+- Example: `tranger2_sync(tranger); tranger2_shutdown(tranger);`
+- Without a sync, a power cut can lose the last records, and the rows of some
+  can reach the disk without their content. The next open of a master cuts
+  those rows (see *Rows whose content never reached the disk* under
+  [`tranger2_open_iterator()`](#tranger2_open_iterator)).
+
+---
+
+(tranger2_start_sync)=
+## `tranger2_start_sync()`
+
+Write to the disk what the store wrote, without blocking the yuno: the event
+loop syncs the files and the directories that changed since the last sync,
+and calls you at the end.
+
+```C
+typedef void (*tranger2_sync_callback_t)(
+    json_t     *tranger,
+    uint64_t    gen,
+    int         result,
+    void       *user_data
+);
+
+int tranger2_start_sync(
+    json_t *tranger,
+    tranger2_sync_callback_t callback,
+    void *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger, started with a `yev_loop`. Only a master syncs. |
+| `callback` | `tranger2_sync_callback_t` | Called once, from the loop, when the sync that this call began ends. `result` 0: what the store had written while [`tranger2_write_gen()`](<#tranger2_write_gen>) was `gen`, or less, is in the disk. `result` -1 (logged): some file did not get there, and what it had may be lost. `gen` is then the one of the END of the sync, because a record appended while the sync was on can be lost with the rest. |
+| `user_data` | `void *` | Given back to the callback. |
+
+**Returns**
+
+- `1`: a sync is on. The callback of the call that began it will come: with a
+  sync on already, this call begins nothing and its callback is not called.
+- `0`: all is in the disk (or a replica, or a stopped tranger). There is no
+  callback.
+- `-1`: error (logged). There is no callback.
+
+**Notes**
+
+- **The first call blocks**: one `syncfs()`. The store does not know yet what
+  changed before it. Make it at the start, before the yuno serves.
+- A tranger started with no `yev_loop` has no other way: each call is a
+  `syncfs()`.
+- What is written while a sync is on belongs to the next one. If the sync
+  that is on fails, its `-1` is for those records too.
+- A file whose sync failed is tried again by the next call. The kernel gives
+  up the pages that the disk refused, so a later `result` 0 does not bring
+  back what a `-1` lost: never acknowledge those records.
+- [`tranger2_sync()`](<#tranger2_sync>) and `tranger2_stop()` end a sync that
+  is on, with no callback.
+- The time the yuno is blocked, on an ext4 of a virtual machine, five syncs
+  after one append in each key (20 keys are 40 files):
+
+  | Files | Another process writing 150 MB | `tranger2_sync()` | `tranger2_start_sync()` |
+  |---|---|---|---|
+  | 40 | no | 0.7 ms | 0.1 ms, in the disk after 1.4 ms |
+  | 40 | yes | 70 ms | 0.1 ms, in the disk after 1.9 ms |
+  | 4000 | no | 26 ms | 4 ms, in the disk after 65 ms |
+  | 4000 | yes | 95 ms | 5 ms, in the disk after 68 ms |
+
+**Example**
+
+```C
+PRIVATE void store_synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+{
+    hgobj gobj = user_data;
+    json_t *kw = json_pack("{s:I, s:i}", "gen", (json_int_t)gen, "result", result);
+    gobj_send_event(gobj, EV_STORE_SYNCED, kw, gobj);
+}
+
+/*  The action of a periodic timer  */
+tranger2_start_sync(priv->tranger, store_synced, gobj);   // Error already logged
+```
+
+The `sync_ms` attribute of `C_TRANGER` does this, and its `EV_TRANGER_SYNC`
+event asks for one sync (see
+[When is a record in the disk?](<#c-tranger-synced>)).
+
+---
+
+(tranger2_write_gen)=
+## `tranger2_write_gen()`
+
+The number of rows this process has written, in all its stores. It only
+grows. Keep it after an append, to know which sync has that record in the
+disk.
+
+```C
+uint64_t tranger2_write_gen(void);
+```
+
+**Returns**
+
+The number of the last row written.
+
+**Example**
+
+```C
+tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_track);
+uint64_t mine = tranger2_write_gen();
+// ... in the callback of tranger2_start_sync(): in the disk when
+//     result == 0 && gen >= mine
+```
 
 ---
 

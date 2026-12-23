@@ -18,6 +18,7 @@
 #include <gobj.h>
 #include "tr_treedb.h"
 #include "tr_msg2db.h"
+#include "tr2_sync.h"
 
 /***************************************************************
  *              Constants
@@ -223,6 +224,9 @@ PUBLIC json_t *msg2db_open_db(
                 FALSE, // only_read
                 jn_schema     // owned
             );
+            tr2_touch_file(
+                tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
+            );
 
         } while(0);
 
@@ -356,6 +360,34 @@ PUBLIC json_t *msg2db_open_db(
             );
             continue;
         }
+        /*
+         *  A msg2db does not look at the values as a treedb does: the
+         *  column would take a text in clear and nobody would say it
+         */
+        json_t *jn_cols = kwid_new_dict(gobj, schema_topic, 0, "cols");
+        const char *e2e_col = NULL;
+        const char *col_name; json_t *col;
+        json_object_foreach(jn_cols, col_name, col) {
+            if(kw_has_word(gobj, kw_get_dict_value(gobj, col, "flag", 0, 0), "e2e", 0)) {
+                e2e_col = col_name;
+                break;
+            }
+        }
+        if(e2e_col) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_MSG2DB,
+                "msg",          "%s", "Topic of the msg2db left out: it has an 'e2e' column, which only a treedb has",
+                "msg2db_name",  "%s", msg2db_name,
+                "topic_name",   "%s", topic_name,
+                "col",          "%.64s", e2e_col,
+                NULL
+            );
+            JSON_DECREF(jn_cols)
+            continue;
+        }
+        JSON_DECREF(jn_cols)
+
         const char *topic_version = kw_get_str(gobj, schema_topic, "topic_version", "", 0);
         json_t *jn_topic_var = json_object();
         json_object_set_new(jn_topic_var, "pkey2", json_string(pkey2_col));

@@ -50,6 +50,32 @@ tr2check $TOPIC --key=SIM-0001 --per-key --list-max=5
 | `--list-max=N` | `20` | Examples listed per defect |
 | `--per-key` | off | Add the figures of every key |
 | `--output=FILE` | stdout | Write the json result in FILE, and nothing on stdout. FILE is written as FILE.tmp and renamed, so a FILE that exists holds a whole result. On exit 2, FILE says why: `{"result": "ERROR", "error": "..."}` |
+| `--key-file=FILE` | — | The keys of an encrypted store, a file of its owner alone |
+| `--groups-dir=DIR` | — | The files of keys of the groups of an encrypted store. It needs `--key-file` |
+
+## An encrypted store
+
+Give the keys of the store, and the directory of the keys of its groups when
+it has them:
+
+```bash
+tr2check $TOPIC --key-file=/yuneta/agent/keys/mydb.keys \
+    --groups-dir=/yuneta/agent/keys/mydb.groups
+```
+
+A record that the tool has not the key of is not a defect of the topic. The
+topic could not be checked: exit 2, and the `error` says what to give:
+
+```text
+tr2check: the topic has encrypted records, and 3 of 3 keys are not read: give the keys of the store with --key-file
+tr2check: 1 of 3 keys are not read with the keys given: a key version that --key-file has not, or a group with no keys (no --groups-dir)
+tr2check: no record is read with the keys of '/yuneta/agent/keys/other.keys': they are of another store
+```
+
+A record that changed on the disk is a defect: its tag does not verify, its
+key is in `unreadable_keys` and the result is `FAIL`. The records of a group
+whose keys were deleted are never read again: check the other keys with
+`--rkey`.
 
 ## What each check means
 

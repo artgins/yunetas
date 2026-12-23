@@ -716,8 +716,8 @@ This function does not return a value.
 **Notes**
 
 The socket of a `timer`, `accept` or `connect` event (the fd the event
-created) is closed before destruction. A `read`, `write`, `recvmsg`, `sendmsg`
-or `poll` event does not own its fd: it is the caller's, and it stays open.
+created) is closed before destruction. A `read`, `write`, `recvmsg`, `sendmsg`,
+`poll` or `fsync` event does not own its fd: it is the caller's, and it stays open.
 An event with a completion still to come (a running or canceled operation, or the notification of a zero-copy send) is not freed at once, also when the loop does not run: its callback is not called again, and the loop frees it at its last completion, or in [`yev_loop_destroy()`](<#yev_loop_destroy>). See [The end of a loop](<#yev-loop-end-of-loop>).
 
 ```C
@@ -1269,6 +1269,54 @@ yev_event_h yev_create_poll_event(
 **Returns**
 
 Returns a `yev_event_h` handle to the newly created poll event, or `NULL` on failure.
+
+---
+
+(yev_create_fsync_event)=
+## `yev_create_fsync_event()`
+
+Creates an event that writes a file, or a directory, to its disk without
+blocking the loop (`fsync()` by io_uring).
+
+```C
+yev_event_h yev_create_fsync_event(
+    yev_loop_h yev_loop,
+    yev_callback_t callback,
+    hgobj gobj,
+    int fd
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `yev_loop` | `yev_loop_h` | The event loop handle in which the event will be created. |
+| `callback` | `yev_callback_t` | Called when the sync ends. If it returns -1, the loop in [`yev_loop_run()`](<#yev_loop_run>) will break. |
+| `gobj` | `hgobj` | The associated GObj instance for event handling. |
+| `fd` | `int` | The file or the directory. It is the caller's: no stop and no destroy closes it. |
+
+**Returns**
+
+Returns a `yev_event_h` handle to the new event, or `NULL` on failure.
+
+**Notes**
+
+- The callback gets the event `IDLE` with result `0`, or `STOPPED` with
+  `-errno`: what the file had may be lost, because the kernel gives up the
+  pages that the disk refused.
+- With `YEV_FLAG_DATASYNC` it is an `fdatasync()`: the data, and of the
+  metadata only what a read needs (the size). Use it for a file, not for a
+  directory.
+- One event serves one file after another, also from its own callback.
+
+```C
+yev_event_h yev_fsync = yev_create_fsync_event(yev_loop, fsync_callback, gobj, fd);
+yev_set_flag(yev_fsync, YEV_FLAG_DATASYNC, TRUE);
+yev_start_event(yev_fsync);
+// ... in fsync_callback(): close(yev_get_fd(yev_event)), and the next file with
+//     yev_set_fd(yev_event, next_fd); yev_start_event(yev_event);
+```
 
 ---
 

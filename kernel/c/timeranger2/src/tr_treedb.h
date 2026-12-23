@@ -164,6 +164,15 @@ PUBLIC int treedb_set_callback(
         "readable"      // Field readable by user
         "writable"      // Field writable by user implicit "readable"
         "hidden"        // Field hidden to user
+        "e2e"           // Field that only its end user reads: the CLIENT
+                        // encrypts it ("e2e:1:<key id>:<nonce>:<ciphertext>",
+                        // gobj-js e2e.js) and the treedb keeps that text. A
+                        // plain value is refused. Only on a plain "string":
+                        // not a hook, fkey, enum, file, time, now, rowid,
+                        // template, inherit, not the id, no default, and
+                        // not a pkey2 of its topic (the client writes
+                        // another text at each update of the same value).
+                        // The server cannot filter, sort nor check it.
         "stats"         // field with stats implicit "readable"
         "rstats"        // field with resettable stats implicit "stats"
         "pstats"        // field with persistent stats implicit "stats"

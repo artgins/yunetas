@@ -217,6 +217,7 @@ typedef struct {
  *              Prototypes
  ***************************************************************************/
 PRIVATE BOOL configured_to_impose(hgobj gobj, const char *treedb_name);
+PRIVATE void set_store_attrs(hgobj gobj, json_t *kw_tranger);
 PRIVATE json_t *get_client_treedb_schema(
     hgobj gobj,
     const char *treedb_name,
@@ -511,6 +512,7 @@ PRIVATE json_t *cmd_treedbs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_save_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_saved_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_apply_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 
 PRIVATE sdata_desc_t pm_help[] = {
@@ -608,6 +610,7 @@ SDATACM2 (DTP_SCHEMA,   "treedbs",      SDF_AUTHZ_X,    0, pm_treedbs,      cmd_
 SDATACM2 (DTP_SCHEMA,   "save-schema",  SDF_AUTHZ_X,    0, pm_save_schema,  cmd_save_schema, "Publish the draft of a schema edited in __system__: raise the versions of what differs from the schema file in use, and write it to saved_schemas/, never over the file in use"),
 SDATACM2 (DTP_SCHEMA,   "saved-schema", SDF_AUTHZ_X,    0, pm_saved_schema, cmd_saved_schema, "The schema save-schema wrote, what it changes against the file in use, and whether it can be applied"),
 SDATACM2 (DTP_SCHEMA,   "apply-schema", SDF_AUTHZ_X,    0, pm_saved_schema, cmd_apply_schema, "Put the saved schema in place of the file in use (master, impose_c_schema off). It is read at the next open of the treedb"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",  SDF_AUTHZ_X,    0, 0,               cmd_reload_keys, "Encryption at rest: every store of this service (__system__ and the one of each treedb open) reads the keys_file again, after a rotation of its key. The replicas first, the master last"),
 SDATA_END()
 };
 
@@ -626,6 +629,8 @@ SDATA (DTP_INTEGER,     "exit_on_error",    0,                  "2",            
 SDATA (DTP_BOOLEAN,     "with_link_events", SDF_RD,             "1",            "Copied to the C_NODE of every treedb it opens: a link/unlink publishes EV_TREEDB_NODE_LINKED/UNLINKED (default since 7.26.0), 0 the parent's EV_TREEDB_NODE_UPDATED (what the v1 SPAs read)"),
 SDATA (DTP_BOOLEAN,     "impose_c_schema",  SDF_RD,     "1",            "Open every treedb with its schema from C, over a newer schema file on disk. 0: open from the schema FILE, which apply-schema replaces with what save-schema published from __system__; the literal is installed only when it is newer. Either way __system__ is not read at open, and the MASTER projects into it when it has no projection or a lower schema_version. NOT persistent and no command changes it: it is configuration, set in the yuno's main.c ('global': {'treedbs.impose_c_schema': false}) or its config file, read when a treedb opens. It is the DEFAULT of every treedb: dynamic_schema_treedbs names the ones that open from their file, and the yuno's code can force it per treedb (open-treedb impose_c_schema=1)"),
 SDATA (DTP_LIST,        "dynamic_schema_treedbs",SDF_RD,"[]",           "Treedbs that open from their schema FILE whatever impose_c_schema says, so their schema can be changed dynamically (save-schema + apply-schema). Configuration, NOT persistent, no command changes it: the yuno's main.c ('global': {'treedbs.dynamic_schema_treedbs': ['treedb_x']}) or its config file. The yuno's code still wins (open-treedb impose_c_schema=1)"),
+SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the keys_file of every C_TRANGER this service creates (__system__ and one for each treedb): the path of the file with the keys, never the keys. The records are encrypted; the schema files and the bytes of the `file` columns (.blobs) stay in clear. Empty: plain stores"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: the sync_ms of every C_TRANGER this service creates. 0, the default: never, the kernel writes when it wants"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,                  0,              "more user data"),
 SDATA (DTP_POINTER,     "subscriber",       0,                  0,              "subscriber of output-events. Not a child gobj."),
@@ -771,6 +776,7 @@ PRIVATE void mt_create(hgobj gobj)
         "xpermission", xpermission,
         "rpermission", rpermission
     );
+    set_store_attrs(gobj, kw_tranger);
     priv->gobj_tranger_system = gobj_create_service(
         "tranger_system_schema",
         C_TRANGER,
@@ -1173,6 +1179,7 @@ PRIVATE json_t *cmd_open_treedb(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         "xpermission", xpermission,
         "rpermission", rpermission
     );
+    set_store_attrs(gobj, kw_client_tranger);
     // TODO crea como servicio hasta que se pueda integrar el bottom como propio
     hgobj gobj_client_tranger = gobj_create_service(
         tranger_name,
@@ -2174,6 +2181,23 @@ PRIVATE json_t *cmd_delete_topic(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         0,
         0,
         kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  Every store of this service is encrypted, and synced, as its
+ *  configuration says: the attributes go to the C_TRANGER as they are. An
+ *  open-treedb does not decide them, neither a peer's nor the code's.
+ *  No groups: a treedb loads every node at its open, so one with a locked
+ *  group does not load.
+ ***************************************************************************/
+PRIVATE void set_store_attrs(hgobj gobj, json_t *kw_tranger)
+{
+    json_object_set_new(kw_tranger, "keys_file",
+        json_string(gobj_read_str_attr(gobj, "keys_file"))
+    );
+    json_object_set_new(kw_tranger, "sync_ms",
+        json_integer(gobj_read_integer_attr(gobj, "sync_ms"))
     );
 }
 
@@ -4902,6 +4926,83 @@ PRIVATE json_t *cmd_diff_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 }
 
 
+/***************************************************************************
+ *  Each C_TRANGER of this service reads its keys again, in the name of the
+ *  user of the command: each one asks its own permission too. The answer is
+ *  -1 when one of them keeps the keys it had.
+ ***************************************************************************/
+PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "write";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    if(empty_string(gobj_read_str_attr(gobj, "keys_file"))) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the stores of '%s' have no keys_file",
+                gobj_yuno_role_plus_name(), gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    int stores = 0;
+    int failed = 0;
+    json_t *jn_data = json_array();
+    json_t *dl_trangers = gobj_match_children(gobj, json_pack("{s:s}",
+        "__gclass_name__", C_TRANGER
+    ));
+    int idx; json_t *jn_tranger;
+    json_array_foreach(dl_trangers, idx, jn_tranger) {
+        hgobj gobj_tranger = (hgobj)(uintptr_t)json_integer_value(jn_tranger);
+        json_t *kw_reload = json_object();
+        json_t *jn_username = json_object_get(kw, "__username__");
+        if(jn_username) {
+            json_object_set(kw_reload, "__username__", jn_username);
+        }
+        json_t *resp = gobj_command(gobj_tranger, "reload-keys", kw_reload, src);
+        int result = (int)kw_get_int(gobj, resp, "result", -1, 0);
+        json_t *jn_info = kw_get_dict_value(gobj, resp, "data", 0, 0);
+        json_array_append_new(jn_data, json_pack("{s:s, s:i, s:s, s:O?}",
+            "store", gobj_name(gobj_tranger),
+            "result", result,
+            "comment", kw_get_str(gobj, resp, "comment", "", 0),
+            "keys", jn_info
+        ));
+        JSON_DECREF(resp)
+        stores++;
+        if(result < 0) {
+            failed++;
+        }
+    }
+    gobj_free_iter(dl_trangers);
+
+    return msg_iev_build_response(
+        gobj,
+        failed? -1 : 0,
+        failed?
+            json_sprintf("%s: %d of the %d stores of '%s' could not read their keys again (see data and the log)",
+                gobj_yuno_role_plus_name(), failed, stores, gobj_name(gobj)):
+            json_sprintf("%s: keys of the %d stores of '%s' read again",
+                gobj_yuno_role_plus_name(), stores, gobj_name(gobj)),
+        0,
+        jn_data,
+        kw  // owned
+    );
+}
+
 
 
             /***************************
@@ -5602,7 +5703,7 @@ PRIVATE const char *edited_kind(json_t *kinds_before, const char *topic_name)  /
  *       "draft_kinds": {"users": "saved"},     // drafts it could not replace
  *       "replaced_kinds": {},                  // drafts a projection that died replaced
  *       "leftover_nodes": {"tw.departments": {...}, ...},
- *       "system_schema_version": 19,           // meta-schema of those nodes
+ *       "system_schema_version": 20,           // meta-schema of those nodes
  *       "stamped_base": {...}}                 // see drafts_over_file_and_base
  *
  *  `leftovers` is every id of __system__ the projection left unlike the
@@ -7970,7 +8071,7 @@ PRIVATE void remove_unfinished_record(hgobj gobj, const char *treedb_name)
  *       "left_by_older_release": ["tw.departments", "tw.departments.id"],
  *       "leftover_nodes": {"tw.departments": {...}, ...},
  *       "topics": {"tw.departments": "departments", ...},
- *       "system_schema_version": 19}
+ *       "system_schema_version": 20}
  *
  *  Its presence says that an open by this release -- one that stamps a
  *  projection LAST and deletes what the schema does not declare -- has

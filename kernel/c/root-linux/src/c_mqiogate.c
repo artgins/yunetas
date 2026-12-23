@@ -7,6 +7,7 @@
  *   WARNING no puede tener hijos distintos a clase C_QIOGATE
  *
  *          Copyright (c) 2019 Niyamaka.
+ *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
 #include <string.h>
@@ -101,6 +102,8 @@ typedef struct _PRIVATE_DATA {
     const char *key;
     unsigned digits;
     int n_children;
+    json_t *broadcasts;     // {"<n>": {"left", "result", "ack"}}: broadcasts whose sender waits for the disk
+    json_int_t last_broadcast;
 } PRIVATE_DATA;
 
 
@@ -140,6 +143,8 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(key,           gobj_read_str_attr)
     SET_PRIV(method,        gobj_read_str_attr)
     SET_PRIV(digits,        gobj_read_integer_attr)
+
+    priv->broadcasts = json_object();
 }
 
 /***************************************************************************
@@ -154,6 +159,9 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE void mt_destroy(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->broadcasts)
 }
 
 /***************************************************************************
@@ -198,6 +206,10 @@ PRIVATE int mt_start(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_object_clear(priv->broadcasts);    // never answered: their senders send them again
+
     return 0;
 }
 
@@ -322,6 +334,42 @@ PRIVATE json_t *cmd_view_channels(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
 
 /***************************************************************************
+ *  A broadcast whose sender waits for the disk (`__temp__`ack`, see
+ *  c_qiogate.h): it is in the disk when ALL its queues have it there. Each
+ *  child gets an `ack` of this gate, the number of the broadcast, in a kw of
+ *  its own: the sender's is not changed.
+ *
+ *  Return the kw for the children, YOURS. `key` is empty if nobody waits.
+ ***************************************************************************/
+PRIVATE json_t *new_broadcast(
+    hgobj gobj,
+    json_t *kw, // owned
+    char *key,
+    size_t key_size
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    key[0] = 0;
+
+    json_t *jn_ack = kw_get_dict_value(gobj, kw, "__temp__`ack", 0, 0);
+    if(json_absent(jn_ack)) {
+        return kw;
+    }
+
+    snprintf(key, key_size, "%"JSON_INTEGER_FORMAT, ++priv->last_broadcast);
+    json_object_set_new(priv->broadcasts, key,
+        json_pack("{s:i, s:i, s:O}", "left", priv->n_children, "result", 0, "ack", jn_ack)
+    );
+
+    json_t *kw_children = kw_twin(gobj, kw);
+    json_t *jn_temp = json_copy(json_object_get(kw_children, "__temp__"));
+    json_object_set_new(jn_temp, "ack", json_string(key));
+    json_object_set_new(kw_children, "__temp__", jn_temp);
+    KW_DECREF(kw)
+    return kw_children;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -351,6 +399,8 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             {
                 int rc = 0;
                 int n = priv->n_children;
+                char broadcast[32];
+                kw = new_broadcast(gobj, kw, broadcast, sizeof(broadcast));
                 for(int i = 1; i <= n; i++) {
                     hgobj child = gobj_child_by_index(gobj, i);
                     if(!child) {
@@ -367,6 +417,9 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                     if(r < 0) {
                         rc = r;
                     }
+                }
+                if(rc < 0 && !empty_string(broadcast)) {
+                    json_object_del(priv->broadcasts, broadcast);   // the sender hears it here
                 }
                 KW_DECREF(kw)
                 return rc;
@@ -441,6 +494,56 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *  Messages of a queue are in its disk, or not (see c_qiogate.h): to the
+ *  subscriber, as from one queue. A broadcast waits for all its queues.
+ ***************************************************************************/
+PRIVATE int ac_queue_synced(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(strcmp(priv->method, "broadcast") != 0) {
+        return gobj_publish_event(gobj, EV_QUEUE_SYNCED, kw);   // reuse kw
+    }
+
+    json_int_t result = kw_get_int(gobj, kw, "result", -1, KW_REQUIRED);
+    json_t *jn_saved = json_array();
+    json_t *jn_lost = json_array();
+    int idx; json_t *jn_key;
+    json_array_foreach(json_object_get(kw, "acks"), idx, jn_key) {
+        const char *key = json_string_value(jn_key);
+        json_t *jn_broadcast = key? json_object_get(priv->broadcasts, key) : NULL;
+        if(!jn_broadcast) {
+            continue;   // a queue refused it: its sender heard it from EV_SEND_MESSAGE
+        }
+        if(result < 0) {
+            json_object_set_new(jn_broadcast, "result", json_integer(result));
+        }
+        json_int_t left = json_integer_value(json_object_get(jn_broadcast, "left")) - 1;
+        json_object_set_new(jn_broadcast, "left", json_integer(left));
+        if(left <= 0) {
+            BOOL lost = json_integer_value(json_object_get(jn_broadcast, "result")) < 0;
+            json_array_append(lost? jn_lost : jn_saved, json_object_get(jn_broadcast, "ack"));
+            json_object_del(priv->broadcasts, key);
+        }
+    }
+
+    if(json_array_size(jn_saved) > 0) {
+        gobj_publish_event(gobj, EV_QUEUE_SYNCED,
+            json_pack("{s:i, s:O}", "result", 0, "acks", jn_saved)
+        );
+    }
+    if(json_array_size(jn_lost) > 0) {
+        gobj_publish_event(gobj, EV_QUEUE_SYNCED,
+            json_pack("{s:i, s:O}", "result", -1, "acks", jn_lost)
+        );
+    }
+    JSON_DECREF(jn_saved)
+    JSON_DECREF(jn_lost)
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *                          FSM
  ***************************************************************************/
 /*---------------------------------------------*
@@ -491,6 +594,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *----------------------------------------*/
     ev_action_t st_idle[] = {
         {EV_SEND_MESSAGE,       ac_send_message,        0},
+        {EV_QUEUE_SYNCED,       ac_queue_synced,        0},
         {0,0,0}
     };
 
@@ -501,6 +605,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
 
     event_type_t event_types[] = {
         {EV_SEND_MESSAGE,           0},
+        {EV_QUEUE_SYNCED,           EVF_OUTPUT_EVENT},
         {0, 0}
     };
 

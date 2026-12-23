@@ -59,6 +59,7 @@ SET(SRCS
     out_flight
     wrong_ack
     gate_prot
+    gate_acks
     client_pubrec
     will_acl
     gate_limits

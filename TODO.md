@@ -158,6 +158,18 @@ application's gate (one application).
 
 ## 2. Missing tests
 
+- **Encryption at rest has no test of the whole path**: a browser that
+  encrypts with `e2e.js`, a yuno, and the treedb that keeps the value. The
+  two sides are tested apart, with the same values
+  (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of a
+  replica yuno of an encrypted store on another node with keys brought by
+  `export-store-key` / `import-store-key`.
+- **No test cuts the power.** What a power cut leaves is made by hand in the
+  files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
+  from the kernel's word.
+- **The whole suite has not been run on an SDK built with mbedTLS alone**
+  after the encryption at rest: only its own tests, the ones of the sync and
+  of the gates, and two of the agent. They pass.
 - **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
   both inside runs of several suites, never alone; not once in the 75 runs
   logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not
@@ -703,6 +715,36 @@ application's gate (one application).
 
 ### timeranger2 and C_TRANGER
 
+- **Encryption at rest: what is not done**
+  (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`, the ends of §13 to
+  §16). The store key sealed to a TPM. The old plain records of a store
+  encrypted by `tr2migrate`. Write-only ingestion for a locked group (a
+  wrapped data key beside each file). Groups in a topic of a treedb. The
+  wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
+  gobj-ui reading and writing an `e2e` column with the key of the user. The
+  agent sending `reload-keys` to the yunos after a rotation. `keys_file` in
+  the gclasses that make a `C_TRANGER` of their own and do not pass it:
+  `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
+  `program_runner`, `webstats`. The keys in locked pages: a machine with swap
+  needs it encrypted (§14). Integrity against who can write the disk: the tag
+  of a record covers its times and not its flags, a plain record can take the
+  place of an encrypted one, and a row taken away is not seen (§13, §14). Public keys that
+  prove whose they are: today a person compares a fingerprint, for the wrap
+  of a node (§15) and for the share of an end user (§16). The pool of nonces
+  of a group keyring, 1.5 KB of its 2.4 KB.
+- **No gate uses the acknowledgement after the disk yet**
+  (`EV_QUEUE_SYNCED` of `C_QIOGATE`, `ack_by_upper_level` of
+  `C_PROT_MQTT2`). `dba_postgres` answers its queue when the database says
+  that the row is in, and also when it says that it is not
+  (`result_add_row()`, `result == 0 || 1`).
+- **Compressed records (`sf_zip_record`)**: not implemented, on purpose
+  (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
+  §6 on three real stores; it also adds an external library to every binary.
+- **A batch append** (`kernel/c/timeranger2/DESIGN-deferred-writes.md` §9):
+  the system calls are 27 % of an append, below the bar the study set, and a
+  batch helps only records of the same key and day. A queue is that case (all
+  its messages have one key), and the study did not look at it: a prototype
+  for the queues, measured with a real ingest, is pending.
 - **`remove-snap` asks if the snap is active in this treedb's copy of `__snaps__`.**
   Two treedbs open on ONE tranger share the topic and not the copy: one can remove a
   snap the other activated. `C_TREEDB` makes a `C_TRANGER` per treedb, so no yuno has

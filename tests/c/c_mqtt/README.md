@@ -232,6 +232,30 @@ of MQTT 3.1.1 to an MQTT 5 client"*, nothing sent (up to 7.30.26:
 *"Error in properties"*, a dump, DISCONNECT `0x81`, no `EV_ON_CLOSE`). The
 alarm is 45 s (the run is about 20 s).
 
+`test_mqtt_gate_acks` (`main_gate_acks.c` + `c_gate_acks.c`) is a gate that
+acknowledges a message to its device when it is in the disk. The driver is its
+main gclass: the subscriber of the input side (`C_IOGATE` > `C_CHANNEL` >
+`C_PROT_MQTT2` with `ack_by_upper_level` > `C_FAKE_TRANSPORT`) and of a
+`C_QIOGATE`. The packets are written by hand:
+
+1. Three QoS 1 and one QoS 2 PUBLISH go to the queue: no answer yet. The
+   PUBACKs and the PUBREC go when `EV_QUEUE_SYNCED` says that they are in the
+   disk.
+2. Three messages acknowledged out of order: PUBACK in the order of the
+   messages.
+3. A QoS 1 and a QoS 2 sent again (DUP) before they are acknowledged: not
+   delivered again, answered once. The same packet id with no DUP is another
+   message.
+4. A message acknowledged before the driver returns from it: PUBACK at the
+   return.
+5. A message refused (-1) with another one waiting: none is answered, and the
+   connection ends (one WARNING).
+6. MQTT 5, a new connection: the old `ack_id` of the same packet id does not
+   answer it, its own does. The reason code is the one of what the driver
+   returned.
+7. The disk fails (an `EV_TRANGER_SYNCED` with result -1): the driver drops the
+   channel, and the message is not answered.
+
 `test_mqtt_gate_cut` (`main_gate_cut.c` + `c_gate_cut.c`) is the cut of a
 gate's MQTT 3.1.1 connection over a REAL socket (port 18115): the driver is
 the upper level of a server `C_PROT_MQTT2` behind a `C_TCP_S`, and cuts a
@@ -713,7 +737,7 @@ expiry. Every other check is green before and after. It runs alone
 (`RUN_SERIAL`): its phases are 0.2 to 0.4 s apart. About 7 s.
 
 The tests that keep a store (`acl`, `queued_in`, `client_queues`, `qos0_not_read`,
-`out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_limits`,
+`out_flight`, `wrong_ack`, `client_pubrec`, `gate_prot`, `gate_acks`, `gate_limits`,
 `client_noqueue`, `gate_cut`, `gate_flood`, `gate_answers`,
 `broker_takeover`, `broker_no_play`, `broker_answers`, `broker_stop_drain`,
 `gate_reader`, `broker_sessions`, `broker_session_subs`,

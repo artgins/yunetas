@@ -90,6 +90,7 @@ set(SRCS
     test_unreadable_at_open
     test_uncommitted_append
     test_torn_md2_tail
+    test_rows_without_content
     test_md2_read_error
     test_md2_short_write
     test_nul_escape_record
@@ -104,6 +105,11 @@ set(SRCS
     test_path_too_long
     test_rt_disk_id_in_use
     test_fd_cache_limit
+    test_cipher_records
+    test_sync
+    test_start_sync
+    test_cipher_groups
+    test_cipher_core_dump
 )
 
 ##############################################
@@ -186,6 +192,11 @@ foreach(test ${SRCS})
         # __wrap_fopen(), and purges a key on the master just before the
         # replica opens one of its md2 files in __wrap_open()
         target_link_options(${binary} PRIVATE "-Wl,--wrap=open,--wrap=fopen")
+    endif()
+    if(test STREQUAL "test_start_sync")
+        # The test sees each fsync that the store asks, and fails one, in its
+        # own __wrap_yev_start_event()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=yev_start_event")
     endif()
     if(test STREQUAL "test_torn_tail_check_fails")
         # The test fails the open of a content file in its own __wrap_open()

@@ -1467,6 +1467,149 @@ PRIVATE int check_refused_writes(hgobj gobj, json_t *col_ids)
     }
 
     /*
+     *  An 'e2e' column cannot be a pkey2: the two halves are in two nodes,
+     *  and the write of each one is refused when the other is there
+     *  (stored, the open refused the topic)
+     */
+    {
+        json_t *topic = gobj_get_node(
+            gobj_node_system, "topics", json_pack("{s:s}", "id", users_topic_id), 0, gobj
+        );
+        json_t *pkey2s = json_deep_copy(json_object_get(topic, "pkey2s"));
+        JSON_DECREF(topic)
+
+        json_t *note = gobj_update_node(
+            gobj_node_system,
+            "cols",
+            json_pack("{s:s, s:s, s:s, s:[s,s,s], s:s}",
+                "value", "e2e_note", "header", "Note", "type", "string",
+                "flag", "persistent", "writable", "e2e", "topics", users_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        json_t *with_pkey2 = gobj_update_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s, s:s}", "id", users_topic_id, "pkey2s", "e2e_note"),
+            json_pack("{s:b}", "refs", 1),
+            gobj
+        );
+        if(!note || with_pkey2) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: a topic took an e2e column as pkey2",
+                "col_stored",   "%d", note? 1 : 0,
+                NULL
+            );
+            result += -1;
+        }
+        JSON_DECREF(with_pkey2)
+        if(note) {
+            if(gobj_delete_node(
+                gobj_node_system,
+                "cols",
+                json_pack("{s:s}", "id", kw_get_str(gobj, note, "id", "", 0)),
+                json_pack("{s:b}", "force", 1),
+                gobj
+            ) < 0) {
+                result += -1;
+            }
+        }
+        JSON_DECREF(note)
+
+        json_t *late_pkey2 = gobj_update_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s, s:s}", "id", users_topic_id, "pkey2s", "late_note"),
+            json_pack("{s:b}", "refs", 1),
+            gobj
+        );
+        json_t *late = gobj_update_node(
+            gobj_node_system,
+            "cols",
+            json_pack("{s:s, s:s, s:s, s:[s,s,s], s:s}",
+                "value", "late_note", "header", "Note", "type", "string",
+                "flag", "persistent", "writable", "e2e", "topics", users_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        if(!late_pkey2 || late) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: an e2e column was stored that is the pkey2 of its topic",
+                "pkey2_stored", "%d", late_pkey2? 1 : 0,
+                NULL
+            );
+            result += -1;
+        }
+        JSON_DECREF(late)
+        JSON_DECREF(late_pkey2)
+
+        json_t *restored = gobj_update_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s, s:o}",
+                "id", users_topic_id, "pkey2s", pkey2s? pkey2s : json_null()),
+            json_pack("{s:b}", "refs", 1),
+            gobj
+        );
+        if(!restored) {
+            result += -1;
+        }
+        JSON_DECREF(restored)
+
+        /*
+         *  Nor the tkey of its topic, which is given at its creation
+         */
+        char treedbs_fkey[2*NAME_MAX];
+        snprintf(treedbs_fkey, sizeof(treedbs_fkey), "treedbs^%.*s^topics",
+            (int)(strlen(users_topic_id) - strlen(".users")), users_topic_id);
+        json_t *timed = gobj_update_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s, s:s, s:s, s:s, s:i, s:s}",
+                "value", "timed_notes", "pkey", "id", "tkey", "stamp",
+                "system_flag", "sf_string_key", "topic_version", 1, "treedbs", treedbs_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        char timed_fkey[2*NAME_MAX];
+        snprintf(timed_fkey, sizeof(timed_fkey), "topics^%s^cols", kw_get_str(gobj, timed, "id", "", 0));
+        json_t *stamp = gobj_update_node(
+            gobj_node_system,
+            "cols",
+            json_pack("{s:s, s:s, s:s, s:[s,s,s], s:s}",
+                "value", "stamp", "header", "Stamp", "type", "string",
+                "flag", "persistent", "writable", "e2e", "topics", timed_fkey),
+            json_pack("{s:b, s:b, s:b}", "create", 1, "autolink", 1, "refs", 1),
+            gobj
+        );
+        if(!timed || stamp) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "TEST FAIL: an e2e column was stored that is the tkey of its topic",
+                "topic_stored", "%d", timed? 1 : 0,
+                NULL
+            );
+            result += -1;
+        }
+        JSON_DECREF(stamp)
+        if(timed && gobj_delete_node(
+            gobj_node_system,
+            "topics",
+            json_pack("{s:s}", "id", kw_get_str(gobj, timed, "id", "", 0)),
+            json_pack("{s:b}", "force", 1),
+            gobj
+        ) < 0) {
+            result += -1;
+        }
+        JSON_DECREF(timed)
+    }
+
+    /*
      *  A topic's pkey cannot change once the topic exists: topic_desc.json
      *  is written at creation and never rewritten, so the change would be
      *  stored, shown by every reader, and ignored by the topic for good.

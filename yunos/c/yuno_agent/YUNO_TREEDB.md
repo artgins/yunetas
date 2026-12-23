@@ -210,12 +210,15 @@ typedef struct {
 | `sf_t_ms`         | `__t__` in milliseconds (default: seconds).            |
 | `sf_tm_ms`        | `__tm__` in milliseconds.                              |
 | `sf_zip_record`   | Declared, NOT implemented: both the writer and the reader carry the branch as `// TODO`. A topic created with it stores the bit and writes plain records. |
-| `sf_cipher_record`| Declared, NOT implemented, same as above.              |
+| `sf_cipher_record`| The record is encrypted on disk (after 7.35.0). A store with keys sets it in the row of each new record, in every topic. A topic created with it encrypts by itself. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13. |
 
-The two dead flags are reachable since 7.21.0, when `tranger2_str2system_flag()`
-started mapping each name to its own bit (before, every name landed on the bit
-of the one before it). Do not declare them: the bit is persisted, and the day
-the branch is written, it can apply to a store written plain.
+`sf_zip_record` is a dead flag, reachable since 7.21.0, when
+`tranger2_str2system_flag()` started mapping each name to its own bit (before,
+every name landed on the bit of the one before it). Do not declare it: the bit
+is persisted, and the day the branch is written, it can apply to a store
+written plain. `sf_cipher_record` was dead up to 7.35.0, and a topic created
+with it then wrote plain records with the bit in their rows. A read takes them
+for what they are: a frame starts with the byte 1, and no json text does.
 
 Persisted in `topic_desc.json` at create time ([`timeranger2.c`](https://github.com/artgins/yunetas/blob/7.35.0/kernel/c/timeranger2/src/timeranger2.c))
 and loaded on open.
@@ -774,6 +777,7 @@ Flags (parsed by [`kw_has_word`](#kw_has_word) throughout [`tr_treedb.c`](https:
 | `inherit`    | Inherits a value from a related node.                                   |
 | `time`/`now` | The column holds an instant (an integer epoch). `now` means the CLOCK writes it, whatever the kw says, on EVERY write — the create and every update, `writable` or not, persistent or volatile: *when this record was last written*. A `time` column WITHOUT `now` gets the clock at the create when the kw brings no value, and an update leaves it alone: *when this record was born*. (7.24.0 stamped a `now` column on an update only if it was `writable`. Since after 7.24.1, `writable` plays no part.) |
 | `version`  | The column holds a version, for example `"7.32.11-1"` or `"2.24.9-7.34.19"`. The store keeps it as a string. A frontend sorts it part by part, as `version_cmp()` compares two versions: `7.32.4` comes before `7.32.11`. A schema with this flag opens only on an SDK of 7.34.20 or later. An older SDK refuses the flag, and the yuno stops at `mt_play`. Example: `'version': {'header': 'Version', 'type': 'string', 'flag': ['persistent', 'version']}`. |
+| `e2e`      | The column holds a value that only its end user reads. The CLIENT encrypts it (`e2e_encrypt()` of gobj-js) and the treedb keeps the text it is given, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no key. A plain value is refused at the create and at the update (*"Value of an 'e2e' column is not encrypted by the client..."*), so a client with a fault never leaves in clear what its owner wanted encrypted. Only on a plain `string`: with `hook`, `fkey`, `enum`, `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or with a `default`, the topic is refused. It is not a secondary key nor the `tkey` either: a topic that names it in its `pkey2s` or its `tkey` is refused (*"Topic refused: its tkey or a pkey2 is an 'e2e' column"*). The client writes another text at each update of the same value, and that text is not a time. A msg2db leaves out a topic that has it. The server cannot filter, sort nor check the value. A schema with this flag opens only on an SDK that has it (after 7.35.0). Example: `'secret': {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. The flag encrypts nothing by itself: on a column that already has values they stay in clear until the client writes them encrypted, and each open of the treedb says it with a WARNING (how many nodes). |
 
 Absence of `persistent` + absence of `hook`/`fkey` means **volatile** —
 in-memory only.
@@ -781,7 +785,7 @@ in-memory only.
 The whole vocabulary a column can carry is the `enum` of the `flag` column of
 `treedb_system_schema.c`, and a flag outside it is refused: `persistent`,
 `required`, `notnull`, `wild`, `inherit`, `readable`, `writable`, `hidden`,
-`stats`, `rstats`, `pstats`, `hook`, `fkey`, `enum`, `template`, `uuid`,
+`e2e`, `stats`, `rstats`, `pstats`, `hook`, `fkey`, `enum`, `template`, `uuid`,
 `rowid`, `qualified`, `password`, `email`, `url`, `time`, `now`, `date`,
 `color`, `image`, `icon`, `file`, `tel`, `table`, `id`, `currency`, `hex`,
 `binary`, `percent`, `base64`, `coordinates`, `gbuffer`, `version`. There is
@@ -2099,8 +2103,8 @@ it unfinished in the same way.
   twice:
 
   ```json
-  {"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 19}
-  {"id": "treedb_x", "schema_version": 2, "c_schema_version": 2, "system_schema_version": 19}
+  {"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 20}
+  {"id": "treedb_x", "schema_version": 2, "c_schema_version": 2, "system_schema_version": 20}
   ```
 
 - The open RECORDS what the projection left, in
@@ -2136,7 +2140,7 @@ it unfinished in the same way.
                                  "type": "string", "flag": ["persistent"],
                                  "__parents__": ["treedb_x.departments"], ...},
    ...},
- "system_schema_version": 19}
+ "system_schema_version": 20}
 ```
 
 `draft_kinds` holds the kind (`"saved"` or `"unsaved"`) of each operator's
@@ -2384,7 +2388,7 @@ Had the operator edited the header of `users.username` before, it answers
  "target_nodes": {"treedb_x.users.email": {"value": "email", "header": "Email", ...},
                   "treedb_x.departments": null, ...},
  "draft_kinds": {}, "replaced_kinds": {},
- "system_schema_version": 19}
+ "system_schema_version": 20}
 ```
 
 A projection with nothing to write records nothing. A record that cannot be
@@ -2426,7 +2430,7 @@ Nothing in that projection is a draft, and nothing is reported. For example, aft
 `delete-treedb` of `treedb_x` and a crash in the first open that follows:
 
 ```json
-{"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 19}
+{"id": "treedb_x", "schema_version": 0, "c_schema_version": 0, "system_schema_version": 20}
 ```
 
 The next open with the literal 1 (the file in use is 1, same content)
@@ -2549,7 +2553,7 @@ answers `draft_changed: {}` and writes:
                                              "type": "string", "__parents__": ["treedb_x.users"], ...},
                     ...},
  "topics": {"treedb_x.departments": "departments", "treedb_x.users.email": "users", ...},
- "system_schema_version": 19}
+ "system_schema_version": 20}
 ```
 
 Between the two opens, a save with no edit has nothing to save, and names

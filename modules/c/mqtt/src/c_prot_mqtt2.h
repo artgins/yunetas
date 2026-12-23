@@ -64,6 +64,26 @@ GOBJ_DECLARE_EVENT(EV_MQTT_PUBLISH);
 /*
  *  Like the message callback. This is called when a message is received from the
  *  broker and the required QoS flow has completed.
+ *
+ *  Server without queues (a gate): the upper level takes the message or
+ *  refuses it, by what it returns, and the client gets its PUBACK or PUBREC
+ *  at that return. A negative return refuses it: no acknowledgement, and the
+ *  connection ends.
+ *
+ *  With `ack_by_upper_level` the kw of a QoS 1 or 2 message carries an
+ *  `ack_id`, and the client gets the acknowledgement when the upper level
+ *  sends it back in an EV_SEND_MESSAGE, now or later:
+ *
+ *      gobj_send_event(gobj_bottom, EV_SEND_MESSAGE,
+ *          json_pack("{s:I}", "mqtt_ack", ack_id), gobj
+ *      );
+ *
+ *  EVERY message taken needs its own, also one that is taken and thrown
+ *  away: the acknowledgements go in the order of the messages, so one that
+ *  waits holds the ones after it. To refuse a message after it was taken,
+ *  end the connection with EV_DROP: the client sends again, in its next
+ *  connection, all that was not acknowledged. An `ack_id` of a connection
+ *  that ended is ignored.
  */
 GOBJ_DECLARE_EVENT(EV_MQTT_MESSAGE);
 

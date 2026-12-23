@@ -288,6 +288,412 @@ PUBLIC int tranger2_stop(json_t *tranger);
 PUBLIC int tranger2_shutdown(json_t *tranger);
 
 /*
+   Encryption at rest. Give a tranger the keys of its store, `jn_keys`
+   (owned; the text of its keys is zeroed before it is freed):
+
+       {
+           "encrypt": true,
+           "current": 2,
+           "suite": "aes-256-gcm",
+           "keys": {
+               "1": "<64 hex digits>",
+               "2": "<64 hex digits>"
+           }
+       }
+
+   `keys`: the store keys by version (1 to 65535, written as its decimal
+   digits: "01", "+1" or " 1" are refused), 32 bytes each, never logged and
+   never returned. `current`: the version the new records are
+   written with (default: the highest). `suite`: "aes-256-gcm" (default) or
+   "chacha20-poly1305", for the new records. `encrypt` (default true): the
+   store writes EVERY new record encrypted, in every topic; with false the
+   keys only read (the way back to a plain store), and only a topic created
+   with sf_cipher_record writes encrypted records.
+
+   An encrypted record is written as a frame (see tr2_cipher.h) and its md2
+   row carries sf_cipher_record, so the flag is per record: a store holds
+   plain and encrypted records at once, and a read decides row by row. The
+   md2 rows, the names of the keys and the topic files stay in clear. Each
+   file of each key has its own data key, derived from the store key; it is
+   never stored. A frame is bound to its topic, key, file and offset: moved
+   to another place it does not verify. The topic is the "topic_name" of
+   its topic_desc.json, not the name of its directory: a topic whose
+   directory was renamed (tranger2_backup_topic() does it) is still read,
+   and what is appended to it is read too.
+
+   Without the key of a record: its read fails (a CRITICAL, NULL) and the
+   record is skipped, as a record that is not json is. An append that must
+   be encrypted and cannot be (no keys) is refused: -1, an ERROR, nothing
+   written. A plain record is never written in its place.
+
+   A master that is given keys that encrypt leaves a marker in the store,
+   the file `__timeranger2__.encrypted`. A master that opens a store
+   with the marker and gets no keys refuses every append (the same ERROR):
+   a key file that was lost, or a config that forgot it, never makes the
+   store write plain records. Only keys with `"encrypt": false` take the
+   marker away.
+
+   The marker has the fingerprint of each key version the store was given,
+   {"fingerprints": {"1": "<32 hex digits>"}}, and never a key. Keys with
+   another key under one of those versions (the file of another store, a
+   lost file made again) are refused, in a replica too: what they write is
+   lost with the good ones. When the keys are lost for good, the marker is
+   taken away by hand to go on with new ones: the old records do not load.
+
+   Every reader of the files needs the keys: the master, each replica, and
+   the utilities. Call it after tranger2_startup() and before the topics are
+   opened. `jn_keys` NULL takes the keys away. A new call replaces the
+   keyring: to rotate, give the old versions and the new one, with
+   `current` the new one; the old files stay readable while their version
+   is in the keyring.
+
+   Return 0, or -1 (logged): a bad keyring, keys that are not the ones of
+   the store, or no memory. On -1 nothing
+   changed: the tranger keeps the keys it had. A process has as many stores
+   with keys as it needs.
+
+   A binary that calls this function links the TLS libraries
+   (${OPENSSL_LIBS} ${MBEDTLS_LIBS}); one that never gives keys to a store
+   does not need them.
+
+   A lost key is lost data: the store has no other copy of it.
+*/
+PUBLIC int tranger2_set_keys(
+    json_t *tranger,
+    json_t *jn_keys     // owned
+);
+
+/*
+   The same with the keys read from a json file, as above. The file must be
+   a regular file that only its owner reads (mode 0600 or 0400): another
+   mode is refused, and so is a file with a name written twice (the parser
+   would keep the last one). Return 0 or -1 (logged).
+*/
+PUBLIC int tranger2_set_keys_from_file(
+    json_t *tranger,
+    const char *path
+);
+
+/*
+   The files of keys, for their keeper (the agent of the node, with its
+   commands create-store-key, rotate-store-key and list-store-keys). No
+   call returns or logs a key. A file is written whole or not at all (a
+   file beside it, synced, then put under its name), with mode 0600.
+
+   tranger2_generate_key(): a new key, 64 hex digits and a NUL, from the
+   random generator of the crypto library. `bf` has 65 bytes at least.
+   Return 0 or -1 (logged).
+
+   tranger2_keys_file_create(): a NEW file with one key, version 1 (or the
+   one after the keys that were deleted under this name). A file
+   that exists is never replaced: NULL, with the ERROR "Cannot create the
+   file of keys, it exists".
+
+   Rotate and delete refuse a path that is a symbolic link: they act on the
+   name, and the keys would stay in the file behind it.
+
+   tranger2_keys_file_rotate(): adds a key to the file, with the version
+   after its highest one, and makes it the current one. The other keys
+   stay: the records written with them are still read. A store reads the
+   file when it opens (keys_file) and when it is told to (the reload-keys
+   command of C_TRANGER), so the order of a rotation is: rotate the file,
+   reload every replica (they learn the new key), then reload the master
+   (it writes with the new key from then on).
+
+   tranger2_keys_file_delete(): deletes the file. Every record encrypted
+   with its keys is lost for good. It leaves a mark beside it, the same name
+   ended in ".gone" (<group>.gone for <group>.keys), with the last version
+   of the deleted keys and no key. The mark says that the group is deleted
+   and not new: with `autocreate` no master makes it again, so its appends
+   are refused. tranger2_keys_file_create() makes keys under that name
+   again, and their version is the one after the deleted ones. A file taken
+   away in another way (rm) leaves no mark. Return 0 or -1 (logged): the
+   file is there as it was.
+
+   tranger2_keys_file_info(): what the file holds.
+
+   Create, rotate and info return a json that is yours, or NULL (logged):
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   `fingerprint`: 32 hex digits, the same for two files with the same keys
+   under the same versions (whatever the order they are written in), and
+   another one after a rotation. It says nothing of the keys. It is how
+   two holders know that they have the same keys.
+*/
+PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize);
+PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path);
+PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path);
+PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path);
+PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path);
+
+/*
+   The WRAP of a file of keys: how the keys of a store or of a group go to
+   another holder (another node, a replica, an operator, a safe copy)
+   without ever being in clear on the way. The file is encrypted for the
+   PUBLIC key of the holder, and only its private key opens it. The wrap is
+   post-quantum: the hybrid KEM X25519MLKEM768 (X25519 and ML-KEM-768
+   together: it holds while either of the two holds), then AES-256-GCM.
+   It needs the OpenSSL backend (3.5 or later); with mbedTLS alone every
+   call answers NULL with an ERROR.
+
+   tranger2_wrap_keypair_create(): makes the private key of a holder in a
+   NEW file, mode 0600 (a file that exists is never replaced), and returns
+   its public key (yours):
+       {"alg": "X25519MLKEM768", "public": "<base64>",
+        "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}
+   The public key is not a secret: it is what the others wrap for. It is
+   not authentic either: who carries it can put another one in its place.
+   Its `fingerprint` (32 hex digits) is what its holder gives to the one
+   that wraps, by a channel that the public key did not take.
+
+   tranger2_wrap_public_key(): the public key of a private file (yours),
+   with its fingerprint.
+
+   tranger2_keys_file_wrap(): the file of keys `keys_path`, wrapped for
+   `jn_public` (NOT owned). When `jn_public` has a "fingerprint", the
+   public key must be the one of that fingerprint, or nothing is wrapped
+   (NULL, the ERROR "The public key is not the one of its fingerprint: the
+   keys are not wrapped for it"). A caller that takes the public key from a
+   channel it does not trust sets there the fingerprint it got from the
+   holder (the agent does, with the `fingerprint` of export-store-key).
+   Return (yours), with no secret in it:
+       {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM",
+        "kem": "<base64>", "nonce": "<base64>", "data": "<base64>",
+        "recipient_fingerprint": "<of the public key it is for>",
+        "keys_fingerprint": "<of the keys inside>"}
+   The bytes of the KEM and the public key of the holder are authenticated
+   with the keys: the wrap is bound to its exchange.
+
+   tranger2_keys_file_unwrap(): opens `jn_wrapped` (NOT owned) with the
+   private key of `private_path` and writes the keys in the NEW file
+   `keys_path` (never replaced). Wrapped keys that are for another private
+   key, whose bytes changed, or that are not the keys of their
+   `keys_fingerprint`, do not open: NULL, an ERROR, nothing written. Return
+   what the file holds, never a key (yours):
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   Anybody with the public key can wrap keys for it: the caller compares
+   that fingerprint with the one the sender said.
+
+   All return NULL (logged) on error.
+*/
+PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path);
+PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path);
+PUBLIC json_t *tranger2_keys_file_wrap(
+    hgobj gobj,
+    const char *keys_path,
+    json_t *jn_public   // NOT owned
+);
+PUBLIC json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    const char *keys_path
+);
+
+/*
+   The key of a GROUP. A group is a set of keys (primary keys: devices,
+   users, tenants) of the store whose records are encrypted with a keyring
+   of their own, not with the keys of the store. Deleting the file of keys
+   of a group makes its whole history unreadable at once, in the store and
+   in each copy of it, and touches no other group. It sits on the keys of
+   the store: tranger2_set_keys() first. With keys that say "encrypt"
+   false (the way back to a plain store) the groups only read: their old
+   records are read, and the new records of their keys are plain, as every
+   new record of the store.
+
+   tranger2_set_groups_dir(): the directory of the files of keys of the
+   groups, <directory>/<group>.keys, each one as the file of the store
+   (tranger2_keys_file_create(), tranger2_keys_file_rotate()). The
+   directory is of its owner alone (0700), or it is refused. A file is
+   read the first time a record of its group is written or read, and kept
+   (about 2.4 KB of memory for each group in use). With `autocreate` a
+   master makes the file of a group at its first record, and the
+   directory when it is not there; without it, the keeper makes each one.
+   A group deleted with tranger2_keys_file_delete() is not made again: it
+   is locked until its keeper makes its keys.
+   An empty directory name takes the directory away. Return 0 or -1
+   (logged).
+
+   Which group a key is of, in this order:
+     - tranger2_set_key_group(tranger, topic, key, group): said for the
+       key. "" says that the key is of the store; NULL takes it back.
+     - tranger2_set_topic_group(tranger, topic, group): every key of the
+       topic. "{key}" is the group named as the key itself: a keyring for
+       each key. "" or NULL takes it back.
+     - tranger2_set_group_resolver(tranger, resolver, user_data): asked for
+       a key with none of the above. It writes the name in `bf` and
+       returns 0, or returns -1: the key is of the store.
+   These are of the handle, not of the store: say them at each start,
+   before the first append (the topic need not be open). A name of a group
+   is a file name (no '/', no leading '.'): tranger2_group_name_ok().
+
+   A record of a group is a frame that carries the id of its group, so a
+   read does not depend on what is said now: it finds the file of keys by
+   the id. A group with no file of keys is LOCKED: its records are not
+   read, and its appends are refused (-1, the ERROR of an append that
+   cannot be encrypted). They are never written with the key of the store.
+   So a key with a group needs the directory: in a tranger where a group
+   was said and tranger2_set_groups_dir() was not called (or its directory
+   was taken away), the appends of that key are refused the same way.
+
+   tranger2_group_name_ok(): can `group` be the name of a group? It is the
+   name of a file, <group>.keys: not empty, no '/', no leading '.', and at
+   most NAME_MAX - 8 bytes. With "{key}" every key of the topic is a group,
+   so the names are those of the keys. The keeper of the files (the agent)
+   asks this function: it names every group that the store can make.
+
+   tranger2_forget_group(): drop the keyring of a group from memory (all
+   of them with "" or NULL), so that its file is read again at its next
+   record: after its key was rotated, or its file deleted.
+
+   Not for a topic of a treedb: a treedb loads every node at its open, and
+   a locked group there is a treedb that does not load.
+*/
+typedef int (*tranger2_group_resolver_t)(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    char *bf,           // the name of the group, when 0 is returned
+    size_t bfsize,
+    void *user_data
+);
+PUBLIC int tranger2_set_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate
+);
+PUBLIC int tranger2_set_topic_group(json_t *tranger, const char *topic_name, const char *group);
+PUBLIC int tranger2_set_key_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *group
+);
+PUBLIC int tranger2_set_group_resolver(
+    json_t *tranger,
+    tranger2_group_resolver_t resolver,
+    void *user_data
+);
+PUBLIC int tranger2_forget_group(json_t *tranger, const char *group);
+PUBLIC BOOL tranger2_group_name_ok(const char *group);
+
+/*
+   What a tranger does with its keys, never the keys (return is yours):
+       {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2],
+        "not_read": {"no_key": 0, "bad_tag": 0},
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   `fingerprint`: of the keys it has, the one tranger2_keys_file_info() says.
+   `required`: the store has the marker of a store that encrypts.
+   `not_read`: the reads of an encrypted record that this handle refused,
+   for want of its key, or because its tag did not verify. With a
+   directory of groups, also `groups_dir` and `groups`, the groups in
+   memory: [{"group": "dev1", "current": 1}], and `topic_groups`, what
+   tranger2_set_topic_group() was told:
+       [{"topic": "tracks", "group": "{key}", "open": true}]
+   `open` false: no topic of that name is open (a name with a typo?).
+*/
+PUBLIC json_t *tranger2_keys_info(json_t *tranger);
+
+/*
+   The handle refuses every append until it gets keys that encrypt
+   (tranger2_set_keys()), as a store with the marker does. For the caller
+   that was told to give keys and could not (a key file that does not
+   load): the store then never writes plain records by that failure.
+   Nothing is written to the store. Always returns 0.
+*/
+PUBLIC int tranger2_require_keys(json_t *tranger);
+
+/*
+   Durability against a power cut. An append does not wait for the disk
+   (write(), no fsync()): the kernel has the bytes, so a yuno that dies
+   loses nothing, and a machine that loses power loses what the kernel had
+   not written yet, some seconds. This call asks the kernel to write NOW
+   everything the filesystem of the store holds (syncfs() on the directory
+   of the store), and returns when it is on the disk. Called once a second,
+   a power cut loses one second at most.
+
+   It BLOCKS the caller for the time of the write, and that time includes
+   what the other processes of the machine have to write in the same disk:
+   under a millisecond with a quiet disk, hundreds of them with a busy one.
+   A yuno that serves does not call it on a timer: tranger2_start_sync() is
+   for that. This one is for the stop of the store, and for a program with
+   no event loop. A call with nothing written by this process since the
+   last one does nothing, with no system call. MASTER-only: a replica
+   returns 0. It ends a tranger2_start_sync() that is on, whose callback is
+   not called: all it had to write is on the disk.
+
+   Return 1 when it synced, 0 when there was nothing to sync, -1 on error
+   (logged).
+*/
+PUBLIC int tranger2_sync(json_t *tranger);
+
+/*
+   The same without blocking: the files and directories that the store
+   touched since the last time are written one by one with the fsync() of
+   io_uring, 32 at once, and `callback` is called from the event loop when
+   they are on the disk.
+
+   Return 1 when it is on: `callback` will be called, once.
+          0 when all is on the disk already: `callback` is NOT called.
+         -1 on error (logged): `callback` is NOT called.
+
+   With `result` 0, `gen` is the tranger2_write_gen() of the moment of the
+   call: every append made until then is on the disk. With `result` -1
+   (logged) `gen` is the one of the END of the sync: some of what was
+   appended until then may not be on the disk, also what was appended while
+   the sync was on, and it may be lost: the kernel gives up the bytes that
+   the disk refused, and says it once. The next call tries those files
+   again and can answer 0, which says nothing of the bytes given up: do not
+   acknowledge with it what a -1 covered.
+
+   A call while one is on starts nothing and returns 1: the callback to come
+   is the one of the first call. It says up to what `gen` it goes; if that is
+   not enough, call again from there.
+
+   The first call of a handle blocks: it is a syncfs(), for what the handle
+   wrote before, and for what a process that died left in the kernel. It
+   answers 0 or -1. From then on the store remembers what it touches. With
+   no event loop in tranger2_startup() every call is that one.
+
+   `callback` can call this function again, and it can shut the tranger
+   down. tranger2_stop() and tranger2_sync() end the one that is on, and its
+   callback is not called.
+
+        PRIVATE void synced(json_t *tranger, uint64_t gen, int result, void *user_data)
+        {
+            if(result == 0) {
+                // all that was appended up to `gen` is on the disk
+            } else {
+                // what was appended up to `gen` may be lost, for good
+            }
+        }
+
+        tranger2_append_record(tranger, "tracks", 0, 0, &md, jn_track);
+        uint64_t my_gen = tranger2_write_gen();
+        if(tranger2_start_sync(tranger, synced, gobj) == 0) {
+            // on the disk already
+        }
+*/
+typedef void (*tranger2_sync_callback_t)(
+    json_t *tranger,
+    uint64_t gen,
+    int result,
+    void *user_data
+);
+PUBLIC int tranger2_start_sync(
+    json_t *tranger,
+    tranger2_sync_callback_t callback,
+    void *user_data
+);
+
+/*
+   The number of the last write of a row by this process, in any store: each
+   append raises it. See tranger2_start_sync().
+*/
+PUBLIC uint64_t tranger2_write_gen(void);
+
+/*
    Convert string "s|s|s" or "s s s" or "s,s,s"
    or any combinations of them to system_flag_t integer
 */

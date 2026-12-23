@@ -32,6 +32,12 @@
  *  --output=FILE writes the result in FILE, whole (FILE.tmp, then
  *  renamed), and on an exit 2 it says why: {"result": "ERROR", "error"}.
  *
+ *  An encrypted store (a database of its own): without --key-file the
+ *  topic could not be checked (exit 2, and the error names the option),
+ *  and the same with the key of the store alone when a key is of a group,
+ *  and with the keys of another store. With --key-file and --groups-dir it
+ *  is a PASS. A damaged record is a defect of the topic, a FAIL.
+ *
  *  Nothing of it may write in the store: the store is listed (path, size,
  *  mode, mtime) before the first run of the tool and after the last one.
  *
@@ -208,6 +214,134 @@ PRIVATE json_t *run_tr2check_in(const char *cwd, const char *topic_path, const c
 PRIVATE json_t *run_tr2check(const char *topic_path, const char *options, int *exit_code)
 {
     return run_tr2check_in(NULL, topic_path, options, exit_code);
+}
+
+/***************************************************************************
+ *  A topic of an encrypted store
+ ***************************************************************************/
+/*  Run the tool on the topic: its exit code, and its error (exit 2)  */
+PRIVATE int check_cipher_run(
+    const char *what,
+    const char *path_topic,
+    const char *options,
+    int expected_exit,
+    const char *expected_error  // a part of it, "" when there is none
+)
+{
+    char output[PATH_MAX];
+    char cmd[PATH_MAX * 4];
+    build_path(output, sizeof(output), getenv("HOME"), "tests_yuneta", "tr2check_cipher.json", NULL);
+    unlink(output);
+    snprintf(cmd, sizeof(cmd), "%s '%s' %s --output='%s' 2>/dev/null",
+        TR2CHECK_BIN, path_topic, options, output);
+    int status = system(cmd);
+    int result = expect_int(what, WIFEXITED(status)? WEXITSTATUS(status) : -1, expected_exit);
+
+    json_t *jn = json_load_file(output, 0, NULL);
+    const char *error = kw_get_str(0, jn, "error", "", 0);
+    if(!jn || (empty_string(expected_error)? !empty_string(error) : !strstr(error, expected_error))) {
+        printf("%sERROR%s --> %s: the error is '%s', expected '%s'\n",
+            On_Red BWhite, Color_Off, what, error, expected_error);
+        result += -1;
+    }
+    JSON_DECREF(jn)
+    unlink(output);
+    return result;
+}
+
+PRIVATE int test_encrypted_store(const char *path_root)
+{
+    int result = 0;
+    char path_database[PATH_MAX];
+    char path_topic[PATH_MAX];
+    char path_keys[PATH_MAX];
+    char path_other_keys[PATH_MAX];
+    char path_groups[PATH_MAX];
+    char path_group[PATH_MAX];
+    build_path(path_database, sizeof(path_database), path_root, DATABASE "_cipher", NULL);
+    build_path(path_topic, sizeof(path_topic), path_database, TOPIC_NAME, NULL);
+    build_path(path_keys, sizeof(path_keys), path_root, DATABASE "_cipher.keys", NULL);
+    build_path(path_other_keys, sizeof(path_other_keys), path_root, DATABASE "_other.keys", NULL);
+    build_path(path_groups, sizeof(path_groups), path_root, DATABASE "_cipher.groups", NULL);
+    build_path(path_group, sizeof(path_group), path_groups, "g1.keys", NULL);
+    rmrdir(path_database);
+    rmrdir(path_groups);
+    unlink(path_keys);
+    unlink(path_other_keys);
+
+    set_expected_results("tr2check: an encrypted store, setup", NULL, NULL, NULL, 0);
+    mkrdir(path_groups, 0700);
+    json_t *jn_info = tranger2_keys_file_create(0, path_keys);
+    JSON_DECREF(jn_info)
+    jn_info = tranger2_keys_file_create(0, path_other_keys);
+    JSON_DECREF(jn_info)
+    jn_info = tranger2_keys_file_create(0, path_group);
+    JSON_DECREF(jn_info)
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", path_root,
+        "database", DATABASE "_cipher",
+        "master", 1,
+        "on_critical_error", LOG_OPT_TRACE_STACK
+    ), 0);
+    if(!tranger || tranger2_set_keys_from_file(tranger, path_keys) < 0 ||
+            tranger2_set_groups_dir(tranger, path_groups, FALSE) < 0 ||
+            !tranger2_create_topic(
+                tranger, TOPIC_NAME, "id", "tm", NULL, sf_string_key|sf_t_ms|sf_tm_ms, NULL, NULL) ||
+            tranger2_set_key_group(tranger, TOPIC_NAME, "G", "g1") < 0) {
+        printf("%sERROR%s --> cannot create the encrypted store\n", On_Red BWhite, Color_Off);
+        if(tranger) {
+            tranger2_shutdown(tranger);
+        }
+        discard_expected_results();
+        return -1;
+    }
+    for(int i = 1; i <= 3; i++) {
+        result += append(tranger, "P", json_integer(i), 10, FALSE);
+        result += append(tranger, "Q", json_integer(i), 10, FALSE);
+        result += append(tranger, "G", json_integer(i), 10, FALSE);
+    }
+    tranger2_shutdown(tranger);
+    discard_expected_results();
+
+    char key_file[PATH_MAX + 16];
+    char other_file[PATH_MAX + 16];
+    char both[PATH_MAX * 2 + 32];
+    char groups_only[PATH_MAX + 16];
+    char key_p[PATH_MAX + 32];
+    snprintf(key_file, sizeof(key_file), "--key-file='%s'", path_keys);
+    snprintf(other_file, sizeof(other_file), "--key-file='%s'", path_other_keys);
+    snprintf(both, sizeof(both), "%s --groups-dir='%s'", key_file, path_groups);
+    snprintf(groups_only, sizeof(groups_only), "--groups-dir='%s'", path_groups);
+    snprintf(key_p, sizeof(key_p), "%s --key=P", key_file);
+
+    set_expected_results("tr2check: an encrypted store", NULL, NULL, NULL, 1);
+    result += check_cipher_run("no keys", path_topic, "", 2, "--key-file");
+    result += check_cipher_run("the key of the store alone", path_topic, key_file, 2, "no --groups-dir");
+    result += check_cipher_run("a key of the store alone", path_topic, key_p, 0, "");
+    result += check_cipher_run("the keys of the store and of its groups", path_topic, both, 0, "");
+    result += check_cipher_run("the groups alone", path_topic, groups_only, 2, "needs --key-file");
+    result += check_cipher_run("the keys of another store", path_topic, other_file, 2,
+        "not the keys of this store");
+
+    /*
+     *  A byte of the last record of P changes: a defect of the topic
+     */
+    char cmd[PATH_MAX * 2];
+    snprintf(cmd, sizeof(cmd),
+        "f=$(ls '%s'/keys/P/2*.json) && printf 'x' | dd of=\"$f\" bs=1 seek=$(($(stat -c %%s \"$f\") - 20)) conv=notrunc 2>/dev/null",
+        path_topic);
+    if(system(cmd) != 0) {
+        printf("%sERROR%s --> '%s' failed\n", On_Red BWhite, Color_Off, cmd);
+        result += -1;
+    }
+    result += check_cipher_run("a damaged record", path_topic, both, 1, "");
+    result += test_json(NULL);
+
+    rmrdir(path_database);
+    rmrdir(path_groups);
+    unlink(path_keys);
+    unlink(path_other_keys);
+    return result;
 }
 
 /***************************************************************************
@@ -533,6 +667,8 @@ PRIVATE int do_test(void)
         result += -1;
     }
     rmrdir(path_database);
+
+    result += test_encrypted_store(path_root);
 
     return result;
 }

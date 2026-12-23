@@ -40,6 +40,12 @@ include("${_yunetas_project_cmake}")
 set (SRCS
     src/fs_watcher.c
     src/timeranger2.c
+    src/tr2_cipher.c
+    src/tr2_cipher.h
+    src/tr2_secret.c
+    src/tr2_secret.h
+    src/tr2_sync.c
+    src/tr2_sync.h
     src/tr_msg.c
     src/tr_msg2db.c
     src/tr_queue.c

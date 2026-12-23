@@ -16,7 +16,9 @@
 #      is checked by tr2check in a job; check-store-status says running,
 #      then done with the result of tr2check. Refused: a path that is not
 #      there, one level only, a directory that is no topic, a bad option, a
-#      job name that is no number.
+#      job name that is no number. With store_key the tool gets the files
+#      of keys of that store: refused with a name that has no keys, and
+#      with one that is a path.
 #   4. delete-store: refused one level only, "..", a symbolic link on the
 #      way, a reserved directory (certs/...), one whose realm is not at its
 #      place (other/x/<realm>: no owner), a store of the realm
@@ -281,8 +283,21 @@ async def check_store(ws):
     check("check-store seq_scope=nope: refused (%s)" % reason(r),
         r.get("result") == -1 and reason(r) == "bad-option")
 
+    r = await ask(ws, "check-store", {"path": rel, "store_key": "not_there"})
+    check("check-store with keys that are not there: refused (%s)" % reason(r),
+        r.get("result") == -1 and reason(r) == "no-keys")
+    r = await ask(ws, "check-store", {"path": rel, "store_key": "../x"})
+    check("check-store with keys that are a path: refused (%s)" % reason(r),
+        r.get("result") == -1 and reason(r) == "bad-option")
+    for kw in ({"name": "ckstore"}, {"name": "ckstore", "group": "g1"}):
+        r = await ask(ws, "create-store-key", kw)
+        check("create-store-key %s: %s" % (kw, r.get("comment")), r.get("result") == 0)
+
     for absolute in (False, True):
-        r = await ask(ws, "check-store", {"path": topic if absolute else rel, "list_max": 1})
+        kw = {"path": topic if absolute else rel, "list_max": 1}
+        if absolute:
+            kw["store_key"] = "ckstore"
+        r = await ask(ws, "check-store", kw)
         data = r.get("data") or {}
         job = data.get("job", "")
         check("check-store (%s path): %s" % ("an absolute" if absolute else "a relative", r.get("comment")),
@@ -299,6 +314,8 @@ async def check_store(ws):
                 state.get("state"), result.get("result"), result.get("records")),
             state.get("state") == "done" and result.get("result") in ("PASS", "FAIL") and
             (result.get("records") or 0) > 0)
+        check("its options say the keys: %s" % (state.get("options") or {}).get("store_key"),
+            (state.get("options") or {}).get("store_key") == kw.get("store_key", ""))
 
     r = await ask(ws, "check-store-status", {"job": "../x"})
     check("check-store-status of a job that is no number: refused (%s)" % reason(r),

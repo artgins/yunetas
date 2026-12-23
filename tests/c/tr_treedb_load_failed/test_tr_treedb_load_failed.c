@@ -53,6 +53,8 @@
 #include <string.h>
 #include <signal.h>
 #include <limits.h>
+#include <time.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -295,6 +297,17 @@ PRIVATE int test_snaps_that_did_not_load(const char *path_root)
 }
 
 /*
+ *  A file cut from outside, long after its last append. A content older than
+ *  its md2 is what a power cut leaves: a master cuts its rows at the open
+ *  (timeranger2/test_rows_without_content), and nothing fails to load
+ */
+PRIVATE int touch_later(const char *path)
+{
+    struct timespec times[2] = {{0, UTIME_NOW}, {time(NULL) + 10, 0}};
+    return utimensat(AT_FDCWD, path, times, 0);
+}
+
+/*
  *  Damage the files `ext` of a key, with no tranger running
  */
 PRIVATE int damage_key(const char *path_database, const char *topic_name, const char *key,
@@ -312,7 +325,7 @@ PRIVATE int damage_key(const char *path_database, const char *topic_name, const 
             if(chmod(da.items[i], 0) == 0) {
                 done++;
             }
-        } else if(truncate(da.items[i], 0) == 0) {
+        } else if(truncate(da.items[i], 0) == 0 && touch_later(da.items[i]) == 0) {
             done++;
         }
     }
@@ -840,7 +853,7 @@ PRIVATE int test_older_record_damaged(const char *path_root)
 
     char older[PATH_MAX];
     build_path(older, sizeof(older), path_database, "things", "keys", "t1", "2000-01-01.json", NULL);
-    if(truncate(older, 0) < 0) {
+    if(truncate(older, 0) < 0 || touch_later(older) < 0) {
         printf("%sERROR%s --> %s: cannot cut %s\n", On_Red BWhite, Color_Off, case_name, older);
         result += -1;
     }

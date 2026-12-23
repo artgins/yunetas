@@ -186,3 +186,53 @@ or `directory` in the data; up to 7.33.0, all of them).
 ```bash
 ctest -R test_c_tranger --output-on-failure --test-dir build
 ```
+
+`test_c_tranger_cipher` is a `C_TRANGER` with a `keys_file`, and a second one
+whose `keys_file` does not load:
+
+- `cipher-info` answers `keys`, `encrypt` and `required` true, the current
+  key version, and no key.
+- A record added by command is not in clear in the content file, and a
+  one-shot list reads it back in clear.
+- The file of keys is rotated: the store has the version 1 until
+  `reload-keys`, then the version 2, and it reads the records of both.
+- The second `C_TRANGER` logs a CRITICAL (*"The keys of the store do not
+  load..."*), and its `add-record` is refused with nothing written.
+- A store that encrypted (it has the marker), opened by a `C_TRANGER` whose
+  config names no `keys_file`: a master logs once, at its start, the
+  CRITICAL *"The store is encrypted and this yuno has no keys_file..."*,
+  and its `add-record` is refused; a replica logs it as an ERROR.
+- A third `C_TRANGER` has `groups_keys_dir`, `groups_autocreate` and
+  `topic_groups` with `"{key}"`: the file of keys of a group is made at its
+  first record, `cipher-info` names the group, and it says that the topic of
+  the other entry of `topic_groups`, a name with a typing error, is not open.
+  After the file is
+  deleted and `reload-keys` the records of the group are not read and its
+  appends are refused: no new keys are made.
+- A fourth `C_TRANGER` has `topic_groups` and no `groups_keys_dir`, and a
+  fifth has a group of a topic that is not a name: each one logs a CRITICAL
+  (*"The groups of the store cannot be set: its appends are refused"*), and
+  its `add-record` is refused with nothing written. A record of a group is
+  never written with the key of the store: `reload-keys` of the fourth one
+  answers -1, and its appends stay refused.
+- A `C_QIOGATE` whose `topic_groups` names its topic makes its store. With
+  another name the queue is not opened and no store is made.
+- Two faults of the start that `reload-keys` ends, with no restart: a
+  `keys_file` that is not there, and a directory of groups that others can
+  read. When the fault is over, `reload-keys` answers 0 and the next record is
+  written with the keys of its group.
+
+`test_c_tranger_sync` is a `C_TRANGER` with `sync_ms`, and one without it. It
+counts each `syncfs()` and each fsync of the loop:
+
+- The start and the stop make one `syncfs()` each. The timer makes none: it
+  syncs the two files of the append by the loop.
+- `EV_TRANGER_SYNC` is answered with one `EV_TRANGER_SYNCED`, never inside the
+  event, whose `gen` is the one of the append. It is answered also with
+  nothing to write. Four requests, two before an append and two after it, get
+  two answers. With nobody asking, nothing is published.
+- A sync that fails answers -1. An append made while that sync was on, whose
+  sender asked too, hears the -1 with its own generation before the answer of
+  the next sync. It is the same when the sync that failed was the one of the
+  timer. A replica refuses the request.
+- With no `sync_ms` nothing is synced, unless somebody asks.
