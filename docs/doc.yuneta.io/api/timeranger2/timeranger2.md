@@ -4030,7 +4030,7 @@ This function must be called when the database is no longer needed to free resou
 ---
 
 (tranger2_set_keys)=
-## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L272)
+## [`tranger2_set_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L296)
 
 Give a tranger the keys of its store: encryption at rest. A store with keys
 writes each new record encrypted (AES-256-GCM by default), and its md2 row
@@ -4096,7 +4096,7 @@ process. On `-1` the tranger keeps the keys it had.
 ---
 
 (tranger2_set_keys_from_file)=
-## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L296)
+## [`tranger2_set_keys_from_file()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L320)
 
 [`tranger2_set_keys()`](#tranger2_set_keys) with the keys read from a json
 file. The file must be a regular file that only its owner reads (mode `0600`
@@ -4129,7 +4129,7 @@ Make a key with `openssl rand -hex 32`.
 ---
 
 (tranger2_generate_key)=
-## [`tranger2_generate_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L313)
+## [`tranger2_generate_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L349)
 
 A new key of a store: 64 hex digits and a NUL, from the random generator of
 the crypto library.
@@ -4162,7 +4162,7 @@ Zero the buffer after its use.
 ---
 
 (tranger2_keys_file_create)=
-## [`tranger2_keys_file_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L545)
+## [`tranger2_keys_file_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L581)
 
 Make a NEW file of keys with one random key, version 1, mode `0600`. A file
 that exists is never replaced.
@@ -4196,7 +4196,7 @@ under its name. The command `create-store-key` of the agent calls it.
 ---
 
 (tranger2_keys_file_rotate)=
-## [`tranger2_keys_file_rotate()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L578)
+## [`tranger2_keys_file_rotate()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L614)
 
 Add a key to a file of keys, with the version after its highest one, and
 make it the current one. The other keys stay, so the records written with
@@ -4235,7 +4235,7 @@ written. The file is then as it was.
 ---
 
 (tranger2_keys_file_info)=
-## [`tranger2_keys_file_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L633)
+## [`tranger2_keys_file_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L669)
 
 What a file of keys holds, and never the keys.
 
@@ -4261,8 +4261,289 @@ or `NULL` (logged) when the file does not load or is not a keyring.
 
 ---
 
+(tranger2_set_groups_dir)=
+## [`tranger2_set_groups_dir()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L337)
+
+The directory of the files of keys of the groups of a store. A group is a set of keys of the store (a device, a user, a tenant) whose records are encrypted with a keyring of their own, `<directory>/<group>.keys`.
+
+```C
+int tranger2_set_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the groups are taken away. |
+| `autocreate` | `BOOL` | A master makes the file of keys of a group at its first record. |
+
+**Returns**
+
+`0`, or `-1` (logged): not a directory, a directory that others can read, or a store that has no keys or does not encrypt.
+
+**Notes**
+
+- Example: `tranger2_set_groups_dir(tranger, "/yuneta/agent/keys/mydb.groups", TRUE);`
+- Call it after [`tranger2_set_keys()`](#tranger2_set_keys): the groups sit on a store that encrypts.
+- A group with no file is locked: its records are not read and its appends are refused. They are never written with the key of the store.
+- A record of a group carries the id of its group, so a read finds its file of keys whatever is said now.
+- Not for a topic of a treedb.
+
+---
+
+(tranger2_set_topic_group)=
+## [`tranger2_set_topic_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1974)
+
+The group of every key of a topic.
+
+```C
+int tranger2_set_topic_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `topic_name` | `const char *` | The topic. It need not be open. |
+| `group` | `const char *` | The group, a file name (no `/`, no leading `.`). `"{key}"` is the group named as the key itself: a keyring for each key. `""` or `NULL` takes it back. |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad name.
+
+**Notes**
+
+Example: `tranger2_set_topic_group(tranger, "tracks", "{key}");`. It is of the handle, not of the store: say it at each start, before the first append.
+
+---
+
+(tranger2_set_key_group)=
+## [`tranger2_set_key_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2004)
+
+The group of one key of a topic. It wins over the group of the topic and over the resolver.
+
+```C
+int tranger2_set_key_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `topic_name` | `const char *` | The topic. |
+| `key` | `const char *` | The key. |
+| `group` | `const char *` | The group. `""` says that the key is of the store. `NULL` takes it back. |
+
+**Returns**
+
+`0`, or `-1` (logged) for a bad name.
+
+**Notes**
+
+Example: `tranger2_set_key_group(tranger, "tracks", "dev-17", "tenant1");`.
+
+---
+
+(tranger2_set_group_resolver)=
+## [`tranger2_set_group_resolver()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2046)
+
+A function of the application that says the group of a key, asked for a key that has no group said for it nor for its topic.
+
+```C
+int tranger2_set_group_resolver(
+    json_t *tranger,
+    tranger2_group_resolver_t resolver,
+    void *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `resolver` | `tranger2_group_resolver_t` | `int resolver(json_t *tranger, const char *topic_name, const char *key, char *bf, size_t bfsize, void *user_data)`: it writes the name of the group in `bf` and returns `0`, or returns `-1` (the key is of the store). `NULL` takes it away. |
+| `user_data` | `void *` | Given back to the resolver. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+It is called at each append of an encrypting store with groups: keep it fast. A read does not call it.
+
+---
+
+(tranger2_forget_group)=
+## [`tranger2_forget_group()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2062)
+
+Drop the keyring of a group from memory, so that its file of keys is read again at its next record: after its key was rotated, or its file deleted.
+
+```C
+int tranger2_forget_group(
+    json_t *tranger,
+    const char *group
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `group` | `const char *` | The group. `""` or `NULL`: all of them. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+Example: `tranger2_forget_group(tranger, "dev-17");`. The `reload-keys` command of `C_TRANGER` forgets them all.
+
+---
+
+(tranger2_wrap_keypair_create)=
+## [`tranger2_wrap_keypair_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L791)
+
+Make the private key of a holder of wrapped keys, in a NEW file of mode `0600`, and return its public key. The key is of the hybrid KEM X25519MLKEM768 (X25519 and ML-KEM-768 together), post-quantum.
+
+```C
+json_t *tranger2_wrap_keypair_create(
+    hgobj gobj,
+    const char *private_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `private_path` | `const char *` | The path of the new private file. A file that exists is never replaced. |
+
+**Returns**
+
+The public key, yours: `{"alg": "X25519MLKEM768", "public": "<base64>"}`. `NULL` (logged) when the file exists, cannot be written, or the build has no OpenSSL 3.5 or later.
+
+**Notes**
+
+The public key is not a secret: it is what the others wrap for. The command `node-wrap-key` of the agent calls it.
+
+---
+
+(tranger2_wrap_public_key)=
+## [`tranger2_wrap_public_key()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L856)
+
+The public key of a private file made by [`tranger2_wrap_keypair_create()`](#tranger2_wrap_keypair_create).
+
+```C
+json_t *tranger2_wrap_public_key(
+    hgobj gobj,
+    const char *private_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `private_path` | `const char *` | The path of the private file (mode `0600`). |
+
+**Returns**
+
+`{"alg": "X25519MLKEM768", "public": "<base64>"}`, yours, or `NULL` (logged).
+
+**Notes**
+
+Example: `json_t *jn_public = tranger2_wrap_public_key(gobj, "/yuneta/agent/keys/.wrap/node.private");`.
+
+---
+
+(tranger2_keys_file_wrap)=
+## [`tranger2_keys_file_wrap()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L888)
+
+Wrap a file of keys for a public key: only the private key of that holder opens the result, which has no key in clear.
+
+```C
+json_t *tranger2_keys_file_wrap(
+    hgobj gobj,
+    const char *keys_path,
+    json_t *jn_public   // NOT owned
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `keys_path` | `const char *` | The file of keys to wrap. |
+| `jn_public` | `json_t *` | The public key of the holder (not owned). |
+
+**Returns**
+
+The wrap, yours: `{"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "<base64>", "nonce": "<base64>", "data": "<base64>"}`. `NULL` (logged) when the file is not a keyring or the public key is not one.
+
+**Notes**
+
+The hybrid KEM gives a shared secret; the keys are encrypted with AES-256-GCM under a key derived from it. The command `export-store-key` of the agent calls it. It needs the OpenSSL backend.
+
+---
+
+(tranger2_keys_file_unwrap)=
+## [`tranger2_keys_file_unwrap()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L998)
+
+Open wrapped keys with a private key, and write them in a NEW file of keys of mode `0600`.
+
+```C
+json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    const char *keys_path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `jn_wrapped` | `json_t *` | The wrap, as [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) returned it (not owned). |
+| `private_path` | `const char *` | The private file of the holder. |
+| `keys_path` | `const char *` | The path of the new file of keys. A file that exists is never replaced. |
+
+**Returns**
+
+What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`. `NULL` (logged), with nothing written, when the wrap is for another private key, its bytes changed, or the file exists.
+
+**Notes**
+
+The command `import-store-key` of the agent calls it.
+
+---
+
 (tranger2_keys_info)=
-## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1839)
+## [`tranger2_keys_info()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2300)
 
 What a tranger does with its keys, and never the keys.
 
@@ -4287,7 +4568,7 @@ A json that is yours, for example
 ---
 
 (tranger2_require_keys)=
-## [`tranger2_require_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1785)
+## [`tranger2_require_keys()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2246)
 
 The handle refuses every append until it gets keys that encrypt. For a
 caller that was told to give keys and could not: the store then never writes
@@ -4322,7 +4603,7 @@ if(tranger2_set_keys_from_file(tranger, keys_file) < 0) {
 ---
 
 (tranger2_sync)=
-## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L1800)
+## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/timeranger2.c#L2261)
 
 Ask the kernel to write to the disk what the store wrote. An append does not
 wait for the disk, so a power cut loses what the kernel had not written yet.

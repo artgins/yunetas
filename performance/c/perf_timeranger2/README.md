@@ -27,6 +27,7 @@ as a replica.
 | `keys_load` | The same load again, mean of 10: the files of the keys are already open. Per key. |
 | `keys_append_each` | One more append to each of the 4000 keys, in turn. Per key. |
 | `cipher_appends_plain`, `cipher_appends_encrypted` | 200 000 appends to one key (10 daily files), in a plain store and in a store with keys (`tranger2_set_keys()`): what encryption at rest costs an append. A database of its own. |
+| `cipher_appends_group`, `cipher_load_group` | The same with the key of a group (`tranger2_set_groups_dir()`, the group `"{key}"`): what a group frame costs over a frame of the store. |
 | `cipher_load_plain`, `cipher_load_encrypted` | The load of those records by a keyless list, per record: what it costs a read. |
 
 ## Run

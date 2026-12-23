@@ -1035,6 +1035,7 @@ PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger);
 PRIVATE int cipher_seal(
     hgobj gobj,
     json_t *tranger,
+    json_t *topic,
     const char *topic_name,
     const char *key,
     const char *file_id,
@@ -1045,7 +1046,7 @@ PRIVATE int cipher_seal(
 );
 PRIVATE int cipher_open(
     hgobj gobj,
-    tr2_keyring_t *keyring,
+    json_t *tranger,
     const char *topic_name,
     const char *key,
     const char *file_id,
@@ -1054,7 +1055,9 @@ PRIVATE int cipher_open(
     size_t frame_len,
     char *plain
 );
-PRIVATE tr2_keyring_t *keyring_of_path(const char *path);
+PRIVATE json_t *tranger_of_path(const char *path);
+PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *group, BOOL make);
+PRIVATE void forget_group_keyrings(json_t *tranger);
 PRIVATE void unregister_keyring(tr2_keyring_t *keyring);
 PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic);
 
@@ -1075,6 +1078,7 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
 PRIVATE struct {
     char *directory;        // gbmem
     tr2_keyring_t *keyring; // owned by its tranger
+    json_t *tranger;        // NOT owned: the tranger of the keyring
 } keyring_registry[KEYRING_TRANGERS];
 
 /*
@@ -1516,6 +1520,7 @@ PUBLIC int tranger2_shutdown(json_t *tranger)
     if(!__closed__) {
         tranger2_stop(tranger);
     }
+    forget_group_keyrings(tranger);
     tr2_keyring_t *keyring = tranger_keyring(tranger);
     if(keyring) {
         unregister_keyring(keyring);
@@ -1534,9 +1539,10 @@ PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger)
 }
 
 /***************************************************************************
- *  The keyring of the store that holds `path` (a file of a topic), or NULL
+ *  The tranger with keys of the store that holds `path` (a file of a
+ *  topic), or NULL
  ***************************************************************************/
-PRIVATE tr2_keyring_t *keyring_of_path(const char *path)
+PRIVATE json_t *tranger_of_path(const char *path)
 {
     for(int i = 0; i < KEYRING_TRANGERS; i++) {
         const char *directory = keyring_registry[i].directory;
@@ -1545,7 +1551,7 @@ PRIVATE tr2_keyring_t *keyring_of_path(const char *path)
         }
         size_t len = strlen(directory);
         if(strncmp(path, directory, len) == 0 && path[len] == '/') {
-            return keyring_registry[i].keyring;
+            return keyring_registry[i].tranger;
         }
     }
     return NULL;
@@ -1560,6 +1566,7 @@ PRIVATE void unregister_keyring(tr2_keyring_t *keyring)
         if(keyring_registry[i].keyring == keyring) {
             GBMEM_FREE(keyring_registry[i].directory)
             keyring_registry[i].keyring = NULL;
+            keyring_registry[i].tranger = NULL;
         }
     }
 }
@@ -1590,11 +1597,241 @@ PRIVATE void apply_store_cipher(json_t *tranger, json_t *topic)
 }
 
 /***************************************************************************
- *  Encrypt a content with the keyring of a tranger: tr2_cipher_seal()
+ *  A name of a group is the name of its file of keys: not empty, no '/',
+ *  no leading '.', and room for ".keys"
+ ***************************************************************************/
+PRIVATE BOOL group_name_ok(const char *group)
+{
+    if(empty_string(group) || group[0] == '.' || strchr(group, '/') ||
+            strlen(group) > NAME_MAX - 8) {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The text of a group id, as the key of "cipher_group_ids"
+ ***************************************************************************/
+PRIVATE void group_id_text(const uint8_t *id, char *bf, size_t bfsize)
+{
+    static const char digits[] = "0123456789abcdef";
+    size_t n = 0;
+    for(int i = 0; i < TR2_GROUP_ID_SIZE && n + 2 < bfsize; i++) {
+        bf[n++] = digits[id[i] >> 4];
+        bf[n++] = digits[id[i] & 0x0F];
+    }
+    bf[n] = 0;
+}
+
+/***************************************************************************
+ *  The group of a key of a topic, or NULL: its records are of the store.
+ *  First what was said for the key (tranger2_set_key_group()), then for
+ *  the topic (tranger2_set_topic_group(); "{key}" is the group named as
+ *  the key), then the resolver of the tranger. `bf` (NAME_MAX+1) holds the
+ *  name when the resolver gives it.
+ ***************************************************************************/
+PRIVATE const char *resolve_group(
+    json_t *tranger,
+    json_t *topic,
+    const char *topic_name,
+    const char *key,
+    char *bf,
+    size_t bfsize
+)
+{
+    const char *group = json_string_value(
+        json_object_get(
+            json_object_get(json_object_get(tranger, "cipher_key_groups"), topic_name),
+            key
+        )
+    );
+    if(group) {
+        return empty_string(group)? NULL: group;    // "": of the store, said for the key
+    }
+    group = json_string_value(
+        json_object_get(json_object_get(tranger, "cipher_topic_groups"), topic_name)
+    );
+    if(!empty_string(group)) {
+        return strcmp(group, "{key}") == 0? key: group;
+    }
+    tranger2_group_resolver_t resolver = (tranger2_group_resolver_t)(size_t)json_integer_value(
+        json_object_get(tranger, "__group_resolver__")
+    );
+    if(resolver) {
+        void *user_data = (void *)(size_t)json_integer_value(
+            json_object_get(tranger, "__group_resolver_data__")
+        );
+        bf[0] = 0;
+        if(resolver(tranger, topic_name, key, bf, bfsize, user_data) == 0 && bf[0]) {
+            return bf;
+        }
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  The keyring of a group, loaded from its file of keys the first time
+ *  (<cipher_groups_dir>/<group>.keys) and kept. With `make` (an append)
+ *  and the autocreate of the directory, a group with no file gets one.
+ *  NULL: the group is locked (no file), or its file does not load (logged).
+ ***************************************************************************/
+PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *group, BOOL make)
+{
+    json_t *jn_keyrings = json_object_get(tranger, "__group_keyrings__");
+    tr2_keyring_t *keyring = (tr2_keyring_t *)(size_t)json_integer_value(
+        json_object_get(jn_keyrings, group)
+    );
+    if(keyring) {
+        return keyring;
+    }
+    const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    if(empty_string(directory) || !cipher_ops || !jn_keyrings || !group_name_ok(group)) {
+        return NULL;
+    }
+
+    char filename[NAME_MAX + 1];
+    char path[PATH_MAX];
+    snprintf(filename, sizeof(filename), "%s.keys", group);
+    if(!build_path(path, sizeof(path), directory, filename, NULL)) {
+        return NULL;    // Error already logged
+    }
+    if(access(path, F_OK) != 0) {
+        if(!make || !json_is_true(json_object_get(tranger, "cipher_groups_autocreate")) ||
+                !json_is_true(json_object_get(tranger, "master"))) {
+            return NULL;    // a locked group
+        }
+        if(cipher_ops->make_file(gobj, path) < 0) {
+            return NULL;    // Error already logged
+        }
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", "Keys of a group created at its first record",
+            "group",        "%s", group,
+            "path",         "%s", path,
+            NULL
+        );
+    }
+
+    uint8_t id[TR2_GROUP_ID_SIZE];
+    char id_text[2*TR2_GROUP_ID_SIZE + 1];
+    if(cipher_ops->group_id(gobj, group, id) < 0) {
+        return NULL;    // Error already logged
+    }
+    group_id_text(id, id_text, sizeof(id_text));
+    const char *same_id = json_string_value(
+        json_object_get(json_object_get(tranger, "cipher_group_ids"), id_text)
+    );
+    if(same_id && strcmp(same_id, group) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Two groups of the store have the same id: the second one is not used, rename it",
+            "group",        "%s", group,
+            "other",        "%s", same_id,
+            NULL
+        );
+        return NULL;
+    }
+
+    keyring = cipher_ops->load(gobj, path, group);
+    if(!keyring) {
+        return NULL;    // Error already logged
+    }
+    json_object_set_new(jn_keyrings, group, json_integer((json_int_t)(size_t)keyring));
+    json_object_set_new(json_object_get(tranger, "cipher_group_ids"), id_text, json_string(group));
+    return keyring;
+}
+
+/***************************************************************************
+ *  The name of the group of an id (the one a frame carries), or NULL. An
+ *  id that is not known is looked for among the files of the directory of
+ *  the groups, read again only when the directory changed.
+ ***************************************************************************/
+PRIVATE const char *group_of_id(hgobj gobj, json_t *tranger, const uint8_t *id)
+{
+    char id_text[2*TR2_GROUP_ID_SIZE + 1];
+    group_id_text(id, id_text, sizeof(id_text));
+    json_t *jn_ids = json_object_get(tranger, "cipher_group_ids");
+    const char *group = json_string_value(json_object_get(jn_ids, id_text));
+    if(group) {
+        return group;
+    }
+
+    const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    struct stat st;
+    if(empty_string(directory) || !cipher_ops || !jn_ids || stat(directory, &st) < 0) {
+        return NULL;
+    }
+    json_int_t stamp = (json_int_t)st.st_mtim.tv_sec*1000000000LL + (json_int_t)st.st_mtim.tv_nsec;
+    if(stamp == json_integer_value(json_object_get(tranger, "cipher_groups_dir_stamp"))) {
+        return NULL;    // read already, and the id was not there
+    }
+
+    DIR *dp = opendir(directory);
+    if(!dp) {
+        return NULL;
+    }
+    struct dirent *entry;
+    while((entry = readdir(dp)) != NULL) {
+        size_t len = strlen(entry->d_name);
+        if(entry->d_name[0] == '.' || len <= 5 || strcmp(entry->d_name + len - 5, ".keys") != 0) {
+            continue;   // not a file of keys
+        }
+        char name[NAME_MAX + 1];
+        snprintf(name, sizeof(name), "%.*s", (int)(len - 5), entry->d_name);
+        uint8_t file_id[TR2_GROUP_ID_SIZE];
+        char file_id_text[2*TR2_GROUP_ID_SIZE + 1];
+        if(cipher_ops->group_id(gobj, name, file_id) < 0) {
+            continue;   // Error already logged
+        }
+        group_id_text(file_id, file_id_text, sizeof(file_id_text));
+        if(!json_object_get(jn_ids, file_id_text)) {
+            json_object_set_new(jn_ids, file_id_text, json_string(name));
+        }
+    }
+    closedir(dp);
+    json_object_set_new(tranger, "cipher_groups_dir_stamp", json_integer(stamp));
+
+    return json_string_value(json_object_get(jn_ids, id_text));
+}
+
+/***************************************************************************
+ *  Forget the keyrings of the groups: each one is read again from its
+ *  file at its next record
+ ***************************************************************************/
+PRIVATE void forget_group_keyrings(json_t *tranger)
+{
+    json_t *jn_keyrings = json_object_get(tranger, "__group_keyrings__");
+    const char *group;
+    json_t *jn_keyring;
+    json_object_foreach(jn_keyrings, group, jn_keyring) {
+        tr2_keyring_t *keyring = (tr2_keyring_t *)(size_t)json_integer_value(jn_keyring);
+        if(keyring && cipher_ops) {
+            cipher_ops->destroy(keyring);
+        }
+    }
+    if(jn_keyrings) {
+        json_object_clear(jn_keyrings);
+    }
+    json_t *jn_ids = json_object_get(tranger, "cipher_group_ids");
+    if(jn_ids) {
+        json_object_clear(jn_ids);
+    }
+    json_object_del(tranger, "cipher_groups_dir_stamp");
+}
+
+/***************************************************************************
+ *  Encrypt a content with the keys of a tranger: with the keyring of the
+ *  group of its key when it has one, else with the keyring of the store.
+ *  A group that is locked refuses: its records are never written with
+ *  the key of the store. Return the length of the frame, or a
+ *  TR2_CIPHER_* below 0.
  ***************************************************************************/
 PRIVATE int cipher_seal(
     hgobj gobj,
     json_t *tranger,
+    json_t *topic,
     const char *topic_name,
     const char *key,
     const char *file_id,
@@ -1608,15 +1845,32 @@ PRIVATE int cipher_seal(
     if(!keyring || !cipher_ops) {
         return TR2_CIPHER_NO_KEY;
     }
-    return cipher_ops->seal(gobj, keyring, topic_name, key, file_id, offset, plain, plain_len, frame);
+    if(json_object_get(tranger, "cipher_groups_dir")) {
+        char bf[NAME_MAX + 1];
+        const char *group = resolve_group(tranger, topic, topic_name, key, bf, sizeof(bf));
+        if(group) {
+            tr2_keyring_t *group_kr = group_keyring(gobj, tranger, group, TRUE);
+            if(!group_kr) {
+                return TR2_CIPHER_NO_KEY;
+            }
+            return cipher_ops->seal(
+                gobj, group_kr, topic_name, key, file_id, offset, plain, plain_len, frame
+            );
+        }
+    }
+    return cipher_ops->seal(
+        gobj, keyring, topic_name, key, file_id, offset, plain, plain_len, frame
+    );
 }
 
 /***************************************************************************
- *  Decrypt a frame with a keyring, or only verify it: tr2_cipher_open()
+ *  Decrypt a frame with the keys of a tranger (NULL: no keys), or only
+ *  verify it: a frame of a group with the keyring of the group that its
+ *  id names, a frame of the store with the keyring of the store.
  ***************************************************************************/
 PRIVATE int cipher_open(
     hgobj gobj,
-    tr2_keyring_t *keyring,
+    json_t *tranger,
     const char *topic_name,
     const char *key,
     const char *file_id,
@@ -1629,10 +1883,208 @@ PRIVATE int cipher_open(
     if(tr2_cipher_check_frame(frame, frame_len) < 0) {
         return TR2_CIPHER_BAD_FRAME;
     }
-    if(!keyring || !cipher_ops) {
+    if(!tranger || !cipher_ops) {
+        return TR2_CIPHER_NO_KEY;
+    }
+    tr2_keyring_t *keyring;
+    if(frame[0] == TR2_FRAME_VERSION_GROUP) {
+        const char *group = group_of_id(gobj, tranger, frame + 4);
+        keyring = group? group_keyring(gobj, tranger, group, FALSE): NULL;
+    } else {
+        keyring = tranger_keyring(tranger);
+    }
+    if(!keyring) {
         return TR2_CIPHER_NO_KEY;
     }
     return cipher_ops->open(gobj, keyring, topic_name, key, file_id, offset, frame, frame_len, plain);
+}
+
+/***************************************************************************
+ *  The directory of the keys of the groups of a tranger. Called by
+ *  tranger2_set_groups_dir() (tr2_cipher.c), see tranger2_install_keyring().
+ ***************************************************************************/
+int tranger2_install_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate,
+    const tr2_cipher_ops_t *ops
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+
+    forget_group_keyrings(tranger);
+    if(empty_string(directory)) {
+        json_object_del(tranger, "cipher_groups_dir");
+        json_object_del(tranger, "cipher_groups_autocreate");
+        return 0;
+    }
+    struct stat st;
+    if(stat(directory, &st) < 0 && errno == ENOENT && autocreate &&
+            json_is_true(json_object_get(tranger, "master"))) {
+        /*
+         *  A master that makes the keys of its groups makes their directory
+         */
+        if(mkrdir(directory, 0700) < 0) {
+            return -1;  // Error already logged
+        }
+    }
+    if(stat(directory, &st) < 0 || !S_ISDIR(st.st_mode)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The directory of the keys of the groups is not a directory",
+            "path",         "%s", directory,
+            NULL
+        );
+        return -1;
+    }
+    if(st.st_mode & 077) {
+        char mode_text[16];
+        snprintf(mode_text, sizeof(mode_text), "0%o", (unsigned)(st.st_mode & 07777));
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The directory of the keys of the groups must be of its owner alone (0700): refused",
+            "path",         "%s", directory,
+            "mode",         "%s", mode_text,
+            NULL
+        );
+        return -1;
+    }
+    /*
+     *  The groups sit on a store that encrypts: without it the records of
+     *  a group would be written plain
+     */
+    if(!tranger_keyring(tranger) || !json_is_true(json_object_get(tranger, "cipher_records"))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The groups need a store that encrypts: give it its keys first (tranger2_set_keys)",
+            "path",         "%s", directory,
+            NULL
+        );
+        return -1;
+    }
+    if(!cipher_ops) {
+        cipher_ops = ops;
+    }
+    json_object_set_new(tranger, "cipher_groups_dir", json_string(directory));
+    json_object_set_new(tranger, "cipher_groups_autocreate", autocreate? json_true(): json_false());
+    if(!json_object_get(tranger, "__group_keyrings__")) {
+        json_object_set_new(tranger, "__group_keyrings__", json_object());
+        json_object_set_new(tranger, "cipher_group_ids", json_object());
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The groups of a store. See the header.
+ ***************************************************************************/
+PUBLIC int tranger2_set_topic_group(json_t *tranger, const char *topic_name, const char *group)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    if(empty_string(topic_name) ||
+            (!empty_string(group) && strcmp(group, "{key}") != 0 && !group_name_ok(group))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot set the group of a topic: no topic, or a name that is not one of a file",
+            "topic",        "%s", topic_name? topic_name: "",
+            "group",        "%s", group? group: "",
+            NULL
+        );
+        return -1;
+    }
+    json_t *jn_map = json_object_get(tranger, "cipher_topic_groups");
+    if(empty_string(group)) {
+        if(jn_map) {
+            json_object_del(jn_map, topic_name);
+        }
+        return 0;
+    }
+    if(!jn_map) {
+        jn_map = json_object();
+        json_object_set_new(tranger, "cipher_topic_groups", jn_map);
+    }
+    json_object_set_new(jn_map, topic_name, json_string(group));
+    return 0;
+}
+
+PUBLIC int tranger2_set_key_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *group
+)
+{
+    hgobj gobj = (hgobj)json_integer_value(json_object_get(tranger, "gobj"));
+    if(empty_string(topic_name) || empty_string(key) || (group && group[0] && !group_name_ok(group))) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot set the group of a key: no topic, no key, or a name that is not one of a file",
+            "topic",        "%s", topic_name? topic_name: "",
+            "group",        "%s", group? group: "",
+            NULL
+        );
+        return -1;
+    }
+    /*
+     *  The names come from data: keys of a json, never paths
+     */
+    json_t *jn_topics = json_object_get(tranger, "cipher_key_groups");
+    json_t *jn_map = json_object_get(jn_topics, topic_name);
+    if(!group) {
+        if(jn_map) {
+            json_object_del(jn_map, key);
+        }
+        return 0;
+    }
+    if(!jn_topics) {
+        jn_topics = json_object();
+        json_object_set_new(tranger, "cipher_key_groups", jn_topics);
+    }
+    if(!jn_map) {
+        jn_map = json_object();
+        json_object_set_new(jn_topics, topic_name, jn_map);
+    }
+    json_object_set_new(jn_map, key, json_string(group));
+    return 0;
+}
+
+PUBLIC int tranger2_set_group_resolver(
+    json_t *tranger,
+    tranger2_group_resolver_t resolver,
+    void *user_data
+)
+{
+    if(!resolver) {
+        json_object_del(tranger, "__group_resolver__");
+        json_object_del(tranger, "__group_resolver_data__");
+        return 0;
+    }
+    json_object_set_new(tranger, "__group_resolver__", json_integer((json_int_t)(size_t)resolver));
+    json_object_set_new(tranger, "__group_resolver_data__", json_integer((json_int_t)(size_t)user_data));
+    return 0;
+}
+
+PUBLIC int tranger2_forget_group(json_t *tranger, const char *group)
+{
+    if(empty_string(group)) {
+        forget_group_keyrings(tranger);
+        return 0;
+    }
+    json_t *jn_keyrings = json_object_get(tranger, "__group_keyrings__");
+    tr2_keyring_t *keyring = (tr2_keyring_t *)(size_t)json_integer_value(
+        json_object_get(jn_keyrings, group)
+    );
+    if(keyring && cipher_ops) {
+        cipher_ops->destroy(keyring);
+    }
+    if(jn_keyrings) {
+        json_object_del(jn_keyrings, group);
+    }
+    return 0;
 }
 
 /***************************************************************************
@@ -1684,11 +2136,13 @@ int tranger2_install_keyring(
         cipher_ops = ops;
         keyring_registry[slot].directory = directory_copy;
         keyring_registry[slot].keyring = keyring;
+        keyring_registry[slot].tranger = tranger;
         json_object_set_new(
             tranger, "__keyring__", json_integer((json_int_t)(size_t)keyring)
         );
     } else {
         encrypt = FALSE;
+        forget_group_keyrings(tranger);
         if(old_keyring) {
             unregister_keyring(old_keyring);
             cipher_ops->destroy(old_keyring);
@@ -1696,6 +2150,22 @@ int tranger2_install_keyring(
         }
     }
     json_object_set_new(tranger, "cipher_records", encrypt? json_true(): json_false());
+    if(!encrypt && json_object_get(tranger, "cipher_groups_dir")) {
+        /*
+         *  A store that does not encrypt has no groups: their records
+         *  would be written plain
+         */
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The store does not encrypt any more: its groups are taken away",
+            "directory",    "%s", directory? directory: "",
+            NULL
+        );
+        forget_group_keyrings(tranger);
+        json_object_del(tranger, "cipher_groups_dir");
+        json_object_del(tranger, "cipher_groups_autocreate");
+    }
 
     /*
      *  The marker of a store that encrypts: a master writes it with its
@@ -1839,13 +2309,29 @@ PUBLIC int tranger2_sync(json_t *tranger)
 PUBLIC json_t *tranger2_keys_info(json_t *tranger)
 {
     tr2_keyring_t *keyring = tranger_keyring(tranger);
-    return json_pack("{s:b, s:b, s:b, s:i, s:o}",
+    json_t *jn_info = json_pack("{s:b, s:b, s:b, s:i, s:o}",
         "keys", keyring? 1: 0,
         "encrypt", json_is_true(json_object_get(tranger, "cipher_records"))? 1: 0,
         "required", json_is_true(json_object_get(tranger, "cipher_required"))? 1: 0,
         "current", keyring? cipher_ops->current(keyring): 0,
         "versions", keyring? cipher_ops->versions(keyring): json_array()
     );
+    const char *groups_dir = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    if(groups_dir) {
+        json_t *jn_groups = json_array();
+        const char *group;
+        json_t *jn_keyring;
+        json_object_foreach(json_object_get(tranger, "__group_keyrings__"), group, jn_keyring) {
+            tr2_keyring_t *group_kr = (tr2_keyring_t *)(size_t)json_integer_value(jn_keyring);
+            json_array_append_new(jn_groups, json_pack("{s:s, s:i}",
+                "group", group,
+                "current", cipher_ops->current(group_kr)
+            ));
+        }
+        json_object_set_new(jn_info, "groups_dir", json_string(groups_dir));
+        json_object_set_new(jn_info, "groups", jn_groups);
+    }
+    return jn_info;
 }
 
 /***************************************************************************
@@ -5397,15 +5883,16 @@ PRIVATE int append_content(
         uint8_t small_frame[2048];  // a usual record: no block for its frame
         if(system_flag & sf_cipher_record) {
             int sealed = TR2_CIPHER_FAILED;
-            if(content_len + TR2_FRAME_OVERHEAD <= sizeof(small_frame)) {
+            if(content_len + TR2_FRAME_MAX_OVERHEAD <= sizeof(small_frame)) {
                 frame = small_frame;
             } else {
-                frame = gbmem_malloc(content_len + TR2_FRAME_OVERHEAD);
+                frame = gbmem_malloc(content_len + TR2_FRAME_MAX_OVERHEAD);
             }
             if(frame) {
                 sealed = cipher_seal(
                     gobj,
                     tranger,
+                    topic,
                     topic_name,
                     key_value,
                     file_id,
@@ -5431,7 +5918,7 @@ PRIVATE int append_content(
                 return -1;
             }
             wr_content = (const char *)frame;
-            wr_size = content_len + TR2_FRAME_OVERHEAD;
+            wr_size = (size_t)sealed;
         }
 
         md_record.__size__ = wr_size;
@@ -16687,7 +17174,7 @@ PRIVATE int md2_row_frame_is_whole(
         } else {
             int opened = cipher_open(
                 gobj,
-                keyring_of_path(content_path),
+                tranger_of_path(content_path),
                 topic_name,
                 key,
                 file_id,
@@ -16791,7 +17278,7 @@ PRIVATE int md2_row_content_is_whole(
             );
             return -1;
         }
-        if(first == TR2_FRAME_VERSION || first == 0) {
+        if(tr2_is_frame_version(first) || first == 0) {
             return md2_row_frame_is_whole(
                 gobj, topic_name, key, file_id, content_fd, content_path, row, system_flag
             );
@@ -21990,7 +22477,7 @@ PRIVATE json_t *read_record_content(
     size_t text_size = md_record_ex->__size__;
     if((md_record_ex->system_flag & sf_cipher_record) &&
             !(p[0] == 0 && (md_record_ex->system_flag & sf_deleted_instance)) &&
-            !(p[0] != TR2_FRAME_VERSION && p[text_size - 1] == 0)) {
+            !(!tr2_is_frame_version((uint8_t)p[0]) && p[text_size - 1] == 0)) {
         int opened = TR2_CIPHER_BAD_FRAME;
         char *plain = NULL;
         if(text_size > TR2_FRAME_OVERHEAD) {
@@ -22001,7 +22488,7 @@ PRIVATE json_t *read_record_content(
             }
             opened = cipher_open(
                 gobj,
-                tranger_keyring(tranger),
+                tranger,
                 tranger2_topic_name(topic),
                 key,
                 file_id,

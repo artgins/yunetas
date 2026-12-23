@@ -38,6 +38,27 @@ extern "C"{
 #define TR2_FRAME_HEADER_SIZE   16
 #define TR2_FRAME_TAG_SIZE      16
 #define TR2_FRAME_OVERHEAD      (TR2_FRAME_HEADER_SIZE + TR2_FRAME_TAG_SIZE)
+
+/*
+ *  The frame of a record of a GROUP (a set of keys of the store with a
+ *  keyring of their own, see tranger2_set_groups_dir()):
+ *
+ *      offset  size  field
+ *      0       1     frame version (TR2_FRAME_VERSION_GROUP)
+ *      1       1     suite
+ *      2       2     key version of the group, big endian
+ *      4       8     group id: the first bytes of HMAC-SHA256("tr2-group", name)
+ *      12      12    nonce, random
+ *      24      n     ciphertext of the content
+ *      24+n    16    tag
+ *
+ *  Its first 12 bytes are associated data too.
+ */
+#define TR2_FRAME_VERSION_GROUP         2
+#define TR2_GROUP_ID_SIZE               8
+#define TR2_FRAME_GROUP_HEADER_SIZE     24
+#define TR2_FRAME_GROUP_OVERHEAD        (TR2_FRAME_GROUP_HEADER_SIZE + TR2_FRAME_TAG_SIZE)
+#define TR2_FRAME_MAX_OVERHEAD          TR2_FRAME_GROUP_OVERHEAD
 #define TR2_STORE_KEY_SIZE      32
 
 #define TR2_SUITE_AES_256_GCM           1
@@ -83,7 +104,7 @@ typedef struct {
         const char *plain,
         size_t plain_len,
         uint8_t *frame
-    );
+    );  // the length of the frame, or a TR2_CIPHER_* below 0
     int (*open)(
         hgobj gobj,
         tr2_keyring_t *keyring,
@@ -95,6 +116,9 @@ typedef struct {
         size_t frame_len,
         char *plain
     );
+    int (*group_id)(hgobj gobj, const char *group, uint8_t id[TR2_GROUP_ID_SIZE]);
+    tr2_keyring_t *(*load)(hgobj gobj, const char *path, const char *group);
+    int (*make_file)(hgobj gobj, const char *path);
 } tr2_cipher_ops_t;
 
 /*
@@ -109,6 +133,25 @@ int tranger2_install_keyring(
 );
 
 /*
+ *  In timeranger2.c: the directory of the keys of the groups. Only
+ *  tranger2_set_groups_dir() calls it.
+ */
+int tranger2_install_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate,
+    const tr2_cipher_ops_t *ops
+);
+
+/*
+ *  Is it the first byte of a frame (of the store or of a group)?
+ */
+static inline BOOL tr2_is_frame_version(uint8_t first)
+{
+    return (first == TR2_FRAME_VERSION || first == TR2_FRAME_VERSION_GROUP)? TRUE: FALSE;
+}
+
+/*
  *  Is it the header of a frame this code reads? `frame` has at least
  *  TR2_FRAME_HEADER_SIZE bytes, `frame_len` is the size of the whole frame.
  *  Return 0 or TR2_CIPHER_BAD_FRAME. No key is needed.
@@ -118,7 +161,11 @@ static inline int tr2_cipher_check_frame(const uint8_t *frame, size_t frame_len)
     if(!frame || frame_len < TR2_FRAME_OVERHEAD + 1 || frame_len > 0x7FFFFFFF) {
         return TR2_CIPHER_BAD_FRAME;
     }
-    if(frame[0] != TR2_FRAME_VERSION) {
+    if(frame[0] == TR2_FRAME_VERSION_GROUP) {
+        if(frame_len < TR2_FRAME_GROUP_OVERHEAD + 1) {
+            return TR2_CIPHER_BAD_FRAME;
+        }
+    } else if(frame[0] != TR2_FRAME_VERSION) {
         return TR2_CIPHER_BAD_FRAME;
     }
     if(frame[1] != TR2_SUITE_AES_256_GCM && frame[1] != TR2_SUITE_CHACHA20_POLY1305) {
@@ -150,7 +197,7 @@ static inline const char *tr2_cipher_strerror(int error)
         case TR2_CIPHER_BAD_FRAME:
             return "its content is not the frame of an encrypted record";
         case TR2_CIPHER_NO_KEY:
-            return "the store has not the key of the record (tranger2_set_keys)";
+            return "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked";
         case TR2_CIPHER_BAD_TAG:
             return "its tag does not verify: another key, a record moved, or changed bytes";
         case TR2_CIPHER_FAILED:

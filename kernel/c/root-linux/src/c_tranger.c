@@ -680,7 +680,7 @@ SDATACM (DTP_SCHEMA,    "authzs",           0,          pm_authzs,  cmd_authzs, 
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "print-tranger",    SDF_AUTHZ_X,    0,      pm_print_tranger,   cmd_print_tranger,  "Print tranger"),
-SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), after a rotation of its key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing (permission 'write')"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing (permission 'write')"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,    0,      pm_check_json,      cmd_check_json, "Check json refcounts of the tranger (permission 'read', as print-tranger)"),
 SDATACM2 (DTP_SCHEMA,   "cipher-info",      SDF_AUTHZ_X,    0,      0,                  cmd_cipher_info, "Encryption at rest of the store: whether it has keys, whether it encrypts its new records, and the key versions it holds. Never a key (permission 'read')"),
 SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
@@ -722,6 +722,9 @@ SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
 SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
+SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
+SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
+SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_sync(), a syncfs() that BLOCKS the yuno while it writes). 0, the default: never, the kernel writes when it wants (some seconds). It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
 SDATA (DTP_BOOLEAN,     "watch_rt_disks",   SDF_RD,             "1",            "A master watches disks/ of each topic it opens, to feed the realtime readers of OTHER processes (rt_by_disk followers: a replica, tr2list --follow): one inotify instance of the yuno's user per open topic. False: no watch and no instance; such a reader gets the records on disk at its open and none after. The lists, iterators and feeds of this yuno do not change. Ignored when `master` is false"),
@@ -877,6 +880,38 @@ PRIVATE void mt_create(hgobj gobj)
                 "msgset",       "%s", MSGSET_TRANGER,
                 "msg",          "%s", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
                 "keys_file",    "%s", keys_file,
+                "path",         "%s", gobj_read_str_attr(gobj, "path"),
+                "database",     "%s", gobj_read_str_attr(gobj, "database"),
+                NULL
+            );
+        }
+    }
+
+    /*
+     *  The groups, on top of the keys. Groups that were asked for and
+     *  cannot be set never leave their records to the key of the store.
+     */
+    const char *groups_keys_dir = gobj_read_str_attr(gobj, "groups_keys_dir");
+    if(priv->tranger && !empty_string(groups_keys_dir)) {
+        int ret = tranger2_set_groups_dir(
+            priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")
+        );
+        const char *topic_name;
+        json_t *jn_group;
+        json_object_foreach(gobj_read_json_attr(gobj, "topic_groups"), topic_name, jn_group) {
+            if(tranger2_set_topic_group(
+                    priv->tranger, topic_name, json_string_value(jn_group)) < 0) {
+                ret = -1;   // Error already logged
+            }
+        }
+        if(ret < 0) {
+            tranger2_set_keys(priv->tranger, NULL);
+            tranger2_require_keys(priv->tranger);
+            gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TRANGER,
+                "msg",          "%s", "The groups of the store cannot be set: its appends are refused",
+                "groups_keys_dir", "%s", groups_keys_dir,
                 "path",         "%s", gobj_read_str_attr(gobj, "path"),
                 "database",     "%s", gobj_read_str_attr(gobj, "database"),
                 NULL
@@ -2645,6 +2680,10 @@ PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             kw  // owned
         );
     }
+    /*
+     *  The keys of the groups are read again at their next record
+     */
+    tranger2_forget_group(priv->tranger, NULL);
     if(tranger2_set_keys_from_file(priv->tranger, keys_file) < 0) {
         // Error already logged
         return msg_iev_build_response(

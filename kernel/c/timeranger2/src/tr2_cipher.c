@@ -39,6 +39,8 @@
     #include <openssl/evp.h>
     #include <openssl/hmac.h>
     #include <openssl/rand.h>
+    #include <openssl/core_names.h>
+    #include <openssl/params.h>
 #elif defined(CONFIG_HAVE_MBEDTLS)
     #include <psa/crypto.h>
 #endif
@@ -54,10 +56,21 @@
  *              Constants
  ***************************************************************/
 #define NONCE_SIZE          12
+
+/*
+ *  The wrap of a file of keys for a public key: the hybrid KEM of
+ *  X25519 and ML-KEM-768 (the wrap holds while either of the two holds),
+ *  then AES-256-GCM with a key derived from its shared secret
+ */
+#define TR2_WRAP_KEM            "X25519MLKEM768"
+#define TR2_WRAP_ALG            "X25519MLKEM768+AES-256-GCM"
+#define TR2_WRAP_PUBLIC_SIZE    1216
+#define TR2_WRAP_PRIVATE_SIZE   2432
+#define TR2_WRAP_KEM_SIZE       1120
 #define DEK_CACHE_SIZE      64      /* data keys kept, one per open file in use */
 #define NONCE_POOL_SIZE     (NONCE_SIZE * 128)
-#define INFO_MAX            (4 + 3*(NAME_MAX + 1))
-#define AAD_MAX             (INFO_MAX + 8)
+#define INFO_MAX            (5 + TR2_GROUP_ID_SIZE + 3*(NAME_MAX + 1))
+#define AAD_MAX             (INFO_MAX + 8 + TR2_FRAME_GROUP_HEADER_SIZE)
 
 /***************************************************************
  *              Structures
@@ -87,6 +100,8 @@ typedef struct {
 } dek_cell_t;
 
 struct tr2_keyring_s {
+    BOOL of_group;          // the keyring of a group: its frames carry group_id
+    uint8_t group_id[TR2_GROUP_ID_SIZE];
     int current;            // key version of the new records
     int suite;              // suite of the new records
     int n_keys;
@@ -138,8 +153,10 @@ PRIVATE json_t *tr2_keyring_versions(tr2_keyring_t *keyring);
 
 /*
  *  Encrypt `plain` into a frame. `frame` has room for
- *  plain_len + TR2_FRAME_OVERHEAD bytes.
- *  Return 0, or TR2_CIPHER_NO_KEY / TR2_CIPHER_FAILED (logged).
+ *  plain_len + TR2_FRAME_MAX_OVERHEAD bytes. The keyring of a group
+ *  (tr2_keyring_load()) writes a group frame, which carries its id.
+ *  Return the length of the frame, or TR2_CIPHER_NO_KEY /
+ *  TR2_CIPHER_FAILED (logged) below 0.
  */
 PRIVATE int tr2_cipher_seal(
     hgobj gobj,
@@ -171,6 +188,9 @@ PRIVATE int tr2_cipher_open(
     char *plain
 );
 
+PRIVATE int tr2_group_id(hgobj gobj, const char *group, uint8_t id[TR2_GROUP_ID_SIZE]);
+PRIVATE tr2_keyring_t *tr2_keyring_load(hgobj gobj, const char *path, const char *group);
+PRIVATE int tr2_keys_file_make(hgobj gobj, const char *path);
 PRIVATE void wipe_json_keys(json_t *jn_keys);
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path);
 PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file);
@@ -188,6 +208,7 @@ PRIVATE int random_bytes(hgobj gobj, uint8_t *p, size_t len);
 PRIVATE store_key_t *find_store_key(tr2_keyring_t *keyring, int version);
 PRIVATE size_t build_info(
     uint8_t *info,
+    const uint8_t *group_id,
     const char *topic_name,
     const char *key,
     const char *file_id
@@ -236,6 +257,9 @@ PRIVATE const tr2_cipher_ops_t cipher_ops = {
     .versions = tr2_keyring_versions,
     .seal = tr2_cipher_seal,
     .open = tr2_cipher_open,
+    .group_id = tr2_group_id,
+    .load = tr2_keyring_load,
+    .make_file = tr2_keys_file_make,
 };
 
 
@@ -305,6 +329,18 @@ PUBLIC int tranger2_set_keys_from_file(
         return -1;  // Error already logged
     }
     return tranger2_set_keys(tranger, jn_keys);
+}
+
+/***************************************************************************
+ *  The directory of the keys of the groups of a store. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC int tranger2_set_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate
+)
+{
+    return tranger2_install_groups_dir(tranger, directory, autocreate, &cipher_ops);
 }
 
 /***************************************************************************
@@ -642,6 +678,451 @@ PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path)
     return jn_info;
 }
 
+#if defined(CONFIG_HAVE_OPENSSL)
+/***************************************************************************
+ *  base64 of `len` bytes. Return is yours (gbmem), NULL with no memory.
+ ***************************************************************************/
+PRIVATE char *b64_encode(const uint8_t *p, size_t len)
+{
+    char *text = gbmem_malloc(4*((len + 2)/3) + 1);
+    if(!text) {
+        return NULL;    // Error already logged
+    }
+    EVP_EncodeBlock((unsigned char *)text, p, (int)len);
+    return text;
+}
+
+/***************************************************************************
+ *  The bytes of a base64 text, at most `size`. Return their count, or -1.
+ ***************************************************************************/
+PRIVATE int b64_decode(const char *text, uint8_t *p, size_t size)
+{
+    size_t text_len = text? strlen(text): 0;
+    if(text_len == 0 || text_len % 4 != 0 || 3*(text_len/4) > size) {
+        return -1;
+    }
+    int len = EVP_DecodeBlock(p, (const unsigned char *)text, (int)text_len);
+    if(len < 0) {
+        return -1;
+    }
+    if(text[text_len - 1] == '=') {
+        len--;
+    }
+    if(text[text_len - 2] == '=') {
+        len--;
+    }
+    return len;
+}
+
+/***************************************************************************
+ *  The key that wraps, from the shared secret of the KEM:
+ *  HKDF-SHA256(secret, "tr2-wrap"), one block
+ ***************************************************************************/
+PRIVATE int wrap_key_of_secret(hgobj gobj, const uint8_t *secret, size_t secret_len, uint8_t key[32])
+{
+    const uint8_t zero_salt[32] = {0};
+    const uint8_t info[] = "tr2-wrap\x01";
+    uint8_t prk[32];
+    if(hmac_sha256(gobj, zero_salt, sizeof(zero_salt), secret, secret_len, prk) < 0 ||
+            hmac_sha256(gobj, prk, sizeof(prk), info, sizeof(info) - 1, key) < 0) {
+        wipe(prk, sizeof(prk));
+        return -1;  // Error already logged
+    }
+    wipe(prk, sizeof(prk));
+    return 0;
+}
+
+/***************************************************************************
+ *  The key of a wrap key json (a public one, or with `with_private` the
+ *  pair of a private file). Return is yours (EVP_PKEY_free), NULL (logged).
+ ***************************************************************************/
+PRIVATE EVP_PKEY *wrap_pkey_of_json(hgobj gobj, json_t *jn_key, BOOL with_private)
+{
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE + 3];    // + the padding a base64 decode writes
+    uint8_t priv[TR2_WRAP_PRIVATE_SIZE + 3];
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+
+    const char *alg = json_string_value(json_object_get(jn_key, "alg"));
+    int pub_len = b64_decode(json_string_value(json_object_get(jn_key, "public")), pub, sizeof(pub));
+    int priv_len = with_private?
+        b64_decode(json_string_value(json_object_get(jn_key, "private")), priv, sizeof(priv)): 0;
+    if(!alg || strcmp(alg, TR2_WRAP_KEM) != 0 || pub_len != TR2_WRAP_PUBLIC_SIZE ||
+            (with_private && priv_len != TR2_WRAP_PRIVATE_SIZE)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", with_private?
+                "Not the private key of a wrap: {\"alg\": \"X25519MLKEM768\", \"public\": \"<base64>\", \"private\": \"<base64>\"}":
+                "Not the public key of a wrap: {\"alg\": \"X25519MLKEM768\", \"public\": \"<base64>\"}",
+            NULL
+        );
+    } else {
+        OSSL_PARAM params[3];
+        int n = 0;
+        if(with_private) {
+            params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, priv, (size_t)priv_len);
+        }
+        params[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, pub, (size_t)pub_len);
+        params[n] = OSSL_PARAM_construct_end();
+        ctx = EVP_PKEY_CTX_new_from_name(NULL, TR2_WRAP_KEM, NULL);
+        if(!ctx || EVP_PKEY_fromdata_init(ctx) != 1 ||
+                EVP_PKEY_fromdata(ctx, &pkey, with_private? EVP_PKEY_KEYPAIR: EVP_PKEY_PUBLIC_KEY, params) != 1) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "The key of a wrap is not a key of X25519MLKEM768",
+                NULL
+            );
+            pkey = NULL;
+        }
+    }
+    if(ctx) {
+        EVP_PKEY_CTX_free(ctx);
+    }
+    wipe(priv, sizeof(priv));
+    return pkey;
+}
+#endif /* CONFIG_HAVE_OPENSSL */
+
+/***************************************************************************
+ *  Make the private key of the wraps of a node. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_public = NULL;
+    uint8_t pub[TR2_WRAP_PUBLIC_SIZE];
+    uint8_t priv[TR2_WRAP_PRIVATE_SIZE];
+    size_t pub_len = 0;
+    size_t priv_len = 0;
+
+    EVP_PKEY *pkey = EVP_PKEY_Q_keygen(NULL, NULL, TR2_WRAP_KEM);
+    if(!pkey ||
+            EVP_PKEY_get_octet_string_param(
+                pkey, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, pub, sizeof(pub), &pub_len) != 1 ||
+            EVP_PKEY_get_octet_string_param(
+                pkey, OSSL_PKEY_PARAM_PRIV_KEY, priv, sizeof(priv), &priv_len) != 1 ||
+            pub_len != TR2_WRAP_PUBLIC_SIZE || priv_len != TR2_WRAP_PRIVATE_SIZE) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Cannot make a key of X25519MLKEM768: it needs OpenSSL 3.5 or later",
+            NULL
+        );
+    } else {
+        char *pub_text = b64_encode(pub, pub_len);
+        char *priv_text = b64_encode(priv, priv_len);
+        if(pub_text && priv_text) {
+            json_t *jn_private = json_pack("{s:s, s:s, s:s}",
+                "alg", TR2_WRAP_KEM, "public", pub_text, "private", priv_text);
+            if(jn_private && save_keys_file(gobj, private_path, jn_private, TRUE) == 0) {
+                jn_public = json_pack("{s:s, s:s}", "alg", TR2_WRAP_KEM, "public", pub_text);
+            }   // else Error already logged
+            if(jn_private) {
+                volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
+                size_t len = json_string_length(json_object_get(jn_private, "private"));
+                while(v && len--) {
+                    *v++ = 0;
+                }
+                JSON_DECREF(jn_private)
+            }
+        }
+        if(priv_text) {
+            wipe(priv_text, strlen(priv_text));
+        }
+        GBMEM_FREE(pub_text)
+        GBMEM_FREE(priv_text)
+    }
+    if(pkey) {
+        EVP_PKEY_free(pkey);
+    }
+    wipe(priv, sizeof(priv));
+    return jn_public;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
+/***************************************************************************
+ *  The public key of the private key of a node. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path)
+{
+    json_t *jn_private = load_keys_file(gobj, private_path);
+    if(!jn_private) {
+        return NULL;    // Error already logged
+    }
+    const char *alg = json_string_value(json_object_get(jn_private, "alg"));
+    const char *pub = json_string_value(json_object_get(jn_private, "public"));
+    json_t *jn_public = NULL;
+    if(alg && pub) {
+        jn_public = json_pack("{s:s, s:s}", "alg", alg, "public", pub);
+    } else {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Not the private key of a wrap",
+            "path",         "%s", private_path,
+            NULL
+        );
+    }
+    volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
+    size_t len = json_string_length(json_object_get(jn_private, "private"));
+    while(v && len--) {
+        *v++ = 0;
+    }
+    JSON_DECREF(jn_private)
+    return jn_public;
+}
+
+/***************************************************************************
+ *  Wrap a file of keys for a public key. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_wrap(hgobj gobj, const char *keys_path, json_t *jn_public)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    json_t *jn_keys = load_keys_file(gobj, keys_path);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    json_t *jn_summary = keys_file_summary(gobj, jn_keys);
+    if(!jn_summary) {
+        wipe_json_keys(jn_keys);
+        JSON_DECREF(jn_keys)
+        return NULL;    // Error already logged: not a keyring
+    }
+    JSON_DECREF(jn_summary)
+    char *plain = json_dumps(jn_keys, JSON_COMPACT);
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    EVP_PKEY *pkey = wrap_pkey_of_json(gobj, jn_public, FALSE);
+    if(!plain || !pkey) {
+        if(plain) {
+            wipe(plain, strlen(plain));
+            gbmem_free(plain);
+        }
+        if(pkey) {
+            EVP_PKEY_free(pkey);
+        }
+        return NULL;    // Error already logged
+    }
+    size_t plain_len = strlen(plain);
+
+    json_t *jn_wrapped = NULL;
+    uint8_t kem[TR2_WRAP_KEM_SIZE];
+    uint8_t secret[64];
+    uint8_t key[32];
+    uint8_t nonce[NONCE_SIZE];
+    size_t kem_len = sizeof(kem);
+    size_t secret_len = sizeof(secret);
+    uint8_t *data = gbmem_malloc(plain_len + TR2_FRAME_TAG_SIZE);
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+    EVP_CIPHER_CTX *cctx = EVP_CIPHER_CTX_new();
+    EVP_CIPHER *aes = EVP_CIPHER_fetch(NULL, "AES-256-GCM", NULL);
+    int len = 0;
+    int final_len = 0;
+    const char *aad = TR2_WRAP_ALG;
+
+    if(!data || !ctx || !cctx || !aes ||
+            EVP_PKEY_encapsulate_init(ctx, NULL) != 1 ||
+            EVP_PKEY_encapsulate(ctx, kem, &kem_len, secret, &secret_len) != 1 ||
+            kem_len != TR2_WRAP_KEM_SIZE ||
+            wrap_key_of_secret(gobj, secret, secret_len, key) < 0 ||
+            random_bytes(gobj, nonce, sizeof(nonce)) < 0 ||
+            EVP_EncryptInit_ex(cctx, aes, NULL, key, nonce) != 1 ||
+            EVP_EncryptUpdate(cctx, NULL, &len, (const unsigned char *)aad, (int)strlen(aad)) != 1 ||
+            EVP_EncryptUpdate(cctx, data, &len, (const unsigned char *)plain, (int)plain_len) != 1 ||
+            EVP_EncryptFinal_ex(cctx, data + len, &final_len) != 1 ||
+            EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_GET_TAG, TR2_FRAME_TAG_SIZE, data + plain_len) != 1) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Cannot wrap the keys: the crypto library failed",
+            NULL
+        );
+    } else {
+        char *kem_text = b64_encode(kem, kem_len);
+        char *nonce_text = b64_encode(nonce, sizeof(nonce));
+        char *data_text = b64_encode(data, plain_len + TR2_FRAME_TAG_SIZE);
+        if(kem_text && nonce_text && data_text) {
+            jn_wrapped = json_pack("{s:i, s:s, s:s, s:s, s:s}",
+                "wrap", 1,
+                "alg", TR2_WRAP_ALG,
+                "kem", kem_text,
+                "nonce", nonce_text,
+                "data", data_text
+            );
+        }
+        GBMEM_FREE(kem_text)
+        GBMEM_FREE(nonce_text)
+        GBMEM_FREE(data_text)
+    }
+
+    wipe(plain, plain_len);
+    gbmem_free(plain);
+    wipe(secret, sizeof(secret));
+    wipe(key, sizeof(key));
+    GBMEM_FREE(data)
+    if(ctx) {
+        EVP_PKEY_CTX_free(ctx);
+    }
+    if(cctx) {
+        EVP_CIPHER_CTX_free(cctx);
+    }
+    if(aes) {
+        EVP_CIPHER_free(aes);
+    }
+    EVP_PKEY_free(pkey);
+    return jn_wrapped;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
+/***************************************************************************
+ *  Open wrapped keys into a NEW file of keys. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped,
+    const char *private_path,
+    const char *keys_path
+)
+{
+#if defined(CONFIG_HAVE_OPENSSL)
+    const char *alg = json_string_value(json_object_get(jn_wrapped, "alg"));
+    const char *data_text = json_string_value(json_object_get(jn_wrapped, "data"));
+    uint8_t kem[TR2_WRAP_KEM_SIZE + 3];      // + the padding a base64 decode writes
+    uint8_t nonce[NONCE_SIZE + 3];
+    size_t data_size = data_text? 3*(strlen(data_text)/4): 0;
+    uint8_t *data = data_size? gbmem_malloc(data_size + 1): NULL;
+    int kem_len = b64_decode(json_string_value(json_object_get(jn_wrapped, "kem")), kem, sizeof(kem));
+    int nonce_len = b64_decode(json_string_value(json_object_get(jn_wrapped, "nonce")), nonce, sizeof(nonce));
+    int data_len = data? b64_decode(data_text, data, data_size): -1;
+    if(json_integer_value(json_object_get(jn_wrapped, "wrap")) != 1 ||
+            !alg || strcmp(alg, TR2_WRAP_ALG) != 0 ||
+            kem_len != TR2_WRAP_KEM_SIZE || nonce_len != NONCE_SIZE ||
+            data_len <= TR2_FRAME_TAG_SIZE) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Not wrapped keys: {\"wrap\": 1, \"alg\": \"X25519MLKEM768+AES-256-GCM\", \"kem\", \"nonce\", \"data\"}",
+            NULL
+        );
+        GBMEM_FREE(data)
+        return NULL;
+    }
+
+    json_t *jn_private = load_keys_file(gobj, private_path);
+    EVP_PKEY *pkey = jn_private? wrap_pkey_of_json(gobj, jn_private, TRUE): NULL;
+    if(jn_private) {
+        volatile char *v = (volatile char *)json_string_value(json_object_get(jn_private, "private"));
+        size_t len = json_string_length(json_object_get(jn_private, "private"));
+        while(v && len--) {
+            *v++ = 0;
+        }
+        JSON_DECREF(jn_private)
+    }
+    if(!pkey) {
+        GBMEM_FREE(data)
+        return NULL;    // Error already logged
+    }
+
+    json_t *jn_info = NULL;
+    size_t plain_len = (size_t)data_len - TR2_FRAME_TAG_SIZE;
+    char *plain = gbmem_malloc(plain_len + 1);
+    uint8_t secret[64];
+    uint8_t key[32];
+    size_t secret_len = sizeof(secret);
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+    EVP_CIPHER_CTX *cctx = EVP_CIPHER_CTX_new();
+    EVP_CIPHER *aes = EVP_CIPHER_fetch(NULL, "AES-256-GCM", NULL);
+    int len = 0;
+    int final_len = 0;
+
+    if(!plain || !ctx || !cctx || !aes ||
+            EVP_PKEY_decapsulate_init(ctx, NULL) != 1 ||
+            EVP_PKEY_decapsulate(ctx, secret, &secret_len, kem, (size_t)kem_len) != 1 ||
+            wrap_key_of_secret(gobj, secret, secret_len, key) < 0 ||
+            EVP_DecryptInit_ex(cctx, aes, NULL, key, nonce) != 1 ||
+            EVP_DecryptUpdate(cctx, NULL, &len, (const unsigned char *)alg, (int)strlen(alg)) != 1 ||
+            EVP_DecryptUpdate(cctx, (unsigned char *)plain, &len, data, (int)plain_len) != 1 ||
+            EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_TAG, TR2_FRAME_TAG_SIZE, data + plain_len) != 1 ||
+            EVP_DecryptFinal_ex(cctx, (unsigned char *)plain + len, &final_len) != 1) {
+        /*
+         *  Another private key, or changed bytes: the KEM answers a secret
+         *  that is not the one of the wrap, and the tag does not verify
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
+            NULL
+        );
+    } else {
+        plain[plain_len] = 0;
+        json_t *jn_keys = json_loadb(plain, plain_len, 0, NULL);
+        json_t *jn_summary = jn_keys? keys_file_summary(gobj, jn_keys): NULL;
+        if(!jn_summary) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "The wrapped keys are not the keys of a store",
+                NULL
+            );
+        } else if(save_keys_file(gobj, keys_path, jn_keys, TRUE) == 0) {
+            jn_info = jn_summary;
+            jn_summary = NULL;
+        }   // else Error already logged
+        JSON_DECREF(jn_summary)
+        if(jn_keys) {
+            wipe_json_keys(jn_keys);
+            JSON_DECREF(jn_keys)
+        }
+    }
+
+    if(plain) {
+        wipe(plain, plain_len);
+        gbmem_free(plain);
+    }
+    wipe(secret, sizeof(secret));
+    wipe(key, sizeof(key));
+    GBMEM_FREE(data)
+    if(ctx) {
+        EVP_PKEY_CTX_free(ctx);
+    }
+    if(cctx) {
+        EVP_CIPHER_CTX_free(cctx);
+    }
+    if(aes) {
+        EVP_CIPHER_free(aes);
+    }
+    EVP_PKEY_free(pkey);
+    return jn_info;
+#else
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The wrap of the keys needs the OpenSSL backend",
+        NULL
+    );
+    return NULL;
+#endif
+}
+
 /***************************************************************************
  *  Make a keyring from its json. See its prototype.
  ***************************************************************************/
@@ -893,7 +1374,8 @@ PRIVATE int tr2_cipher_seal(
     if(!store_key) {
         return TR2_CIPHER_NO_KEY;
     }
-    if(plain_len > INT_MAX - TR2_FRAME_OVERHEAD) {
+    const uint8_t *group_id = keyring->of_group? keyring->group_id: NULL;
+    if(plain_len > INT_MAX - TR2_FRAME_MAX_OVERHEAD) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -905,13 +1387,14 @@ PRIVATE int tr2_cipher_seal(
     }
 
     uint8_t aad[AAD_MAX];
-    size_t info_len = build_info(aad, topic_name, key, file_id);
+    size_t info_len = build_info(aad, group_id, topic_name, key, file_id);
     dek_cell_t *cell = get_dek(gobj, keyring, store_key, aad, info_len);
     if(!cell) {
         return TR2_CIPHER_FAILED;   // Error already logged
     }
     uint64_t be_offset = htonll(offset);
     memcpy(aad + info_len, &be_offset, 8);
+    size_t aad_len = info_len + 8;
 
     if(keyring->nonce_pool_left < NONCE_SIZE) {
         if(random_bytes(gobj, keyring->nonce_pool, NONCE_POOL_SIZE) < 0) {
@@ -921,28 +1404,42 @@ PRIVATE int tr2_cipher_seal(
     }
     keyring->nonce_pool_left -= NONCE_SIZE;
 
-    frame[0] = TR2_FRAME_VERSION;
+    size_t header_size = group_id? TR2_FRAME_GROUP_HEADER_SIZE: TR2_FRAME_HEADER_SIZE;
+    uint8_t *nonce = frame + header_size - NONCE_SIZE;
+    frame[0] = group_id? TR2_FRAME_VERSION_GROUP: TR2_FRAME_VERSION;
     frame[1] = (uint8_t)keyring->suite;
     frame[2] = (uint8_t)(store_key->version >> 8);
     frame[3] = (uint8_t)(store_key->version & 0xFF);
-    memcpy(frame + 4, keyring->nonce_pool + keyring->nonce_pool_left, NONCE_SIZE);
+    if(group_id) {
+        /*
+         *  The header of a group frame is authenticated too
+         */
+        memcpy(frame + 4, group_id, TR2_GROUP_ID_SIZE);
+        memcpy(aad + aad_len, frame, 4 + TR2_GROUP_ID_SIZE);
+        aad_len += 4 + TR2_GROUP_ID_SIZE;
+    }
+    memcpy(nonce, keyring->nonce_pool + keyring->nonce_pool_left, NONCE_SIZE);
     /*
      *  A nonce is used once: it does not stay in the pool
      */
     memset(keyring->nonce_pool + keyring->nonce_pool_left, 0, NONCE_SIZE);
 
-    return aead_seal(
+    int ret = aead_seal(
         gobj,
         keyring,
         keyring->suite,
         cell,
-        frame + 4,
+        nonce,
         aad,
-        info_len + 8,
+        aad_len,
         (const uint8_t *)plain,
         plain_len,
-        frame + TR2_FRAME_HEADER_SIZE
+        frame + header_size
     );
+    if(ret < 0) {
+        return ret;
+    }
+    return (int)(header_size + plain_len + TR2_FRAME_TAG_SIZE);
 }
 
 /***************************************************************************
@@ -968,17 +1465,24 @@ PRIVATE int tr2_cipher_open(
     if(!store_key) {
         return TR2_CIPHER_NO_KEY;
     }
+    const uint8_t *group_id = (frame[0] == TR2_FRAME_VERSION_GROUP)? frame + 4: NULL;
+    size_t header_size = group_id? TR2_FRAME_GROUP_HEADER_SIZE: TR2_FRAME_HEADER_SIZE;
 
     uint8_t aad[AAD_MAX];
-    size_t info_len = build_info(aad, topic_name, key, file_id);
+    size_t info_len = build_info(aad, group_id, topic_name, key, file_id);
     dek_cell_t *cell = get_dek(gobj, keyring, store_key, aad, info_len);
     if(!cell) {
         return TR2_CIPHER_FAILED;   // Error already logged
     }
     uint64_t be_offset = htonll(offset);
     memcpy(aad + info_len, &be_offset, 8);
+    size_t aad_len = info_len + 8;
+    if(group_id) {
+        memcpy(aad + aad_len, frame, 4 + TR2_GROUP_ID_SIZE);
+        aad_len += 4 + TR2_GROUP_ID_SIZE;
+    }
 
-    size_t plain_len = frame_len - TR2_FRAME_OVERHEAD;
+    size_t plain_len = frame_len - header_size - TR2_FRAME_TAG_SIZE;
     uint8_t *scratch = NULL;
     if(!plain) {
         scratch = gbmem_malloc(plain_len + 1);
@@ -992,11 +1496,11 @@ PRIVATE int tr2_cipher_open(
         keyring,
         frame[1],
         cell,
-        frame + 4,
+        frame + header_size - NONCE_SIZE,
         aad,
-        info_len + 8,
-        frame + TR2_FRAME_HEADER_SIZE,
-        frame_len - TR2_FRAME_HEADER_SIZE,
+        aad_len,
+        frame + header_size,
+        frame_len - header_size,
         plain? (uint8_t *)plain: scratch
     );
     if(scratch) {
@@ -1007,6 +1511,62 @@ PRIVATE int tr2_cipher_open(
         return ret;
     }
     return (int)plain_len;
+}
+
+/***************************************************************************
+ *  The id of a group in its frames: the first bytes of the SHA-256 of
+ *  "tr2-group" and its name. Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int tr2_group_id(hgobj gobj, const char *group, uint8_t id[TR2_GROUP_ID_SIZE])
+{
+    uint8_t digest[32];
+    const uint8_t label[] = "tr2-group";
+    if(hmac_sha256(gobj, label, sizeof(label) - 1, (const uint8_t *)group, strlen(group), digest) < 0) {
+        return -1;  // Error already logged
+    }
+    memcpy(id, digest, TR2_GROUP_ID_SIZE);
+    return 0;
+}
+
+/***************************************************************************
+ *  The keyring of a file of keys, or NULL (logged). With `group` it is the
+ *  keyring of that group: it writes group frames, with the id of the group
+ ***************************************************************************/
+PRIVATE tr2_keyring_t *tr2_keyring_load(hgobj gobj, const char *path, const char *group)
+{
+#if !defined(CONFIG_HAVE_OPENSSL) && defined(CONFIG_HAVE_MBEDTLS)
+    if(psa_crypto_init() != PSA_SUCCESS) {
+        return NULL;
+    }
+#endif
+    json_t *jn_keys = load_keys_file(gobj, path);
+    if(!jn_keys) {
+        return NULL;    // Error already logged
+    }
+    tr2_keyring_t *keyring = tr2_keyring_create(gobj, jn_keys);
+    wipe_json_keys(jn_keys);
+    JSON_DECREF(jn_keys)
+    if(keyring && group) {
+        if(tr2_group_id(gobj, group, keyring->group_id) < 0) {
+            tr2_keyring_destroy(keyring);
+            return NULL;    // Error already logged
+        }
+        keyring->of_group = TRUE;
+    }
+    return keyring;
+}
+
+/***************************************************************************
+ *  Make the file of keys of a group that has none. Return 0 or -1 (logged).
+ ***************************************************************************/
+PRIVATE int tr2_keys_file_make(hgobj gobj, const char *path)
+{
+    json_t *jn_info = tranger2_keys_file_create(gobj, path);
+    if(!jn_info) {
+        return -1;  // Error already logged
+    }
+    JSON_DECREF(jn_info)
+    return 0;
 }
 
 
@@ -1137,6 +1697,7 @@ PRIVATE store_key_t *find_store_key(tr2_keyring_t *keyring, int version)
  ***************************************************************************/
 PRIVATE size_t build_info(
     uint8_t *info,
+    const uint8_t *group_id,
     const char *topic_name,
     const char *key,
     const char *file_id
@@ -1144,8 +1705,19 @@ PRIVATE size_t build_info(
 {
     const char *parts[3] = {topic_name, key, file_id};
     size_t len = 0;
-    memcpy(info, "tr2", 4);
-    len = 4;
+    if(group_id) {
+        /*
+         *  A group has its own label and its id: the data key of a file
+         *  under a group is never the one of the same file under the store
+         */
+        memcpy(info, "tr2g", 5);
+        len = 5;
+        memcpy(info + len, group_id, TR2_GROUP_ID_SIZE);
+        len += TR2_GROUP_ID_SIZE;
+    } else {
+        memcpy(info, "tr2", 4);
+        len = 4;
+    }
     for(int i = 0; i < 3; i++) {
         const char *part = parts[i]? parts[i]: "";
         size_t part_len = strlen(part);

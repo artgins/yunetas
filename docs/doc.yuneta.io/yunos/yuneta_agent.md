@@ -1704,8 +1704,57 @@ every record that was encrypted with the file unreadable, in the store and
 in each copy of it.
 :::
 
-On a closed leaf, `list-store-keys` is in the role `agent-read`. The other
-three commands are in `agent-deploy`.
+### The keys of a group
+
+A store can give some of its keys a keyring of their own, a
+[group](#c-tranger-groups): a device, a user, a tenant. With `group=<group>`
+the same commands work on the keys of a group of the store `<name>`, in
+`/yuneta/agent/keys/<name>.groups/<group>.keys`:
+
+```bash
+ycommand -c 'create-store-key name=mydb group=dev-17'
+ycommand -c 'rotate-store-key name=mydb group=dev-17'
+ycommand -c 'list-store-keys name=mydb'
+ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
+```
+
+`create-store-key` answers the `groups_keys_dir` to put in the configuration
+of the tranger. `list-store-keys name=<name>` lists the groups of that store;
+with no name it lists the stores. `delete-store-key` of a group makes the
+history of that group unreadable and touches no other group. After it, or
+after a rotation, send `reload-keys` to the tranger of the yuno.
+
+### Keys for another node (`node-wrap-key`, `export-store-key`, `import-store-key`)
+
+The keys of a store go to another node wrapped for the public key of that
+node. Only its private key opens them. The wrap is post-quantum: the hybrid
+KEM X25519MLKEM768 (X25519 and ML-KEM-768 together), then AES-256-GCM. It
+needs an agent built with OpenSSL.
+
+```bash
+# 1. On the node that will get the keys
+ycommand -c 'node-wrap-key'
+# -> {"alg": "X25519MLKEM768", "public": "<base64>"}
+
+# 2. On the node that has the keys, with that public key
+ycommand -c 'export-store-key name=mydb recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
+# -> {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "...", "nonce": "...", "data": "..."}
+
+# 3. On the node that gets them, with that answer
+ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+AES-256-GCM","kem":"...","nonce":"...","data":"..."}'
+```
+
+| Command | What it does |
+|---|---|
+| `node-wrap-key` | Answers the public key of the node, and makes its key pair at the first call. The private key is `/yuneta/agent/keys/.wrap/node.private`, mode `0600`, and never leaves the node. The public key is not a secret |
+| `export-store-key name=<name> recipient=<public key>` | Wraps the keys for the public key. Its answer has no key in clear, so it can go by any channel. With `group=<group>`, the keys of a group |
+| `import-store-key name=<name> wrapped=<wrap>` | Opens a wrap that was made for THIS node and makes the keys `<name>`. A name that exists is refused: keys are never replaced. A wrap for another node, or with changed bytes, is refused and nothing is made |
+
+Use it for a replica yuno of the store on another node, and for a safe copy:
+export the keys for the public key of a machine that is kept apart.
+
+On a closed leaf, `list-store-keys` and `node-wrap-key` are in the role
+`agent-read`. The other commands are in `agent-deploy`.
 
 (yuneta-agent-gui)=
 ## Publishing a SPA (`upload-gui`, `rollback-gui`, `list-guis`)

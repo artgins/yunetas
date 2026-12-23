@@ -393,9 +393,128 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path);
 PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path);
 
 /*
+   The WRAP of a file of keys: how the keys of a store or of a group go to
+   another holder (another node, a replica, an operator, a safe copy)
+   without ever being in clear on the way. The file is encrypted for the
+   PUBLIC key of the holder, and only its private key opens it. The wrap is
+   post-quantum: the hybrid KEM X25519MLKEM768 (X25519 and ML-KEM-768
+   together: it holds while either of the two holds), then AES-256-GCM.
+   It needs the OpenSSL backend (3.5 or later); with mbedTLS alone every
+   call answers NULL with an ERROR.
+
+   tranger2_wrap_keypair_create(): makes the private key of a holder in a
+   NEW file, mode 0600 (a file that exists is never replaced), and returns
+   its public key (yours):
+       {"alg": "X25519MLKEM768", "public": "<base64>"}
+   The public key is not a secret: it is what the others wrap for.
+
+   tranger2_wrap_public_key(): the public key of a private file (yours).
+
+   tranger2_keys_file_wrap(): the file of keys `keys_path`, wrapped for
+   `jn_public` (NOT owned). Return (yours), with no secret in it:
+       {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM",
+        "kem": "<base64>", "nonce": "<base64>", "data": "<base64>"}
+
+   tranger2_keys_file_unwrap(): opens `jn_wrapped` (NOT owned) with the
+   private key of `private_path` and writes the keys in the NEW file
+   `keys_path` (never replaced). Wrapped keys that are for another private
+   key, or whose bytes changed, do not open: NULL, an ERROR, nothing
+   written. Return what the file holds, never a key (yours):
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}
+
+   All return NULL (logged) on error.
+*/
+PUBLIC json_t *tranger2_wrap_keypair_create(hgobj gobj, const char *private_path);
+PUBLIC json_t *tranger2_wrap_public_key(hgobj gobj, const char *private_path);
+PUBLIC json_t *tranger2_keys_file_wrap(
+    hgobj gobj,
+    const char *keys_path,
+    json_t *jn_public   // NOT owned
+);
+PUBLIC json_t *tranger2_keys_file_unwrap(
+    hgobj gobj,
+    json_t *jn_wrapped, // NOT owned
+    const char *private_path,
+    const char *keys_path
+);
+
+/*
+   The key of a GROUP. A group is a set of keys (primary keys: devices,
+   users, tenants) of the store whose records are encrypted with a keyring
+   of their own, not with the keys of the store. Deleting the file of keys
+   of a group makes its whole history unreadable at once, in the store and
+   in each copy of it, and touches no other group. It sits on the keys of
+   the store: tranger2_set_keys() first, with "encrypt" true.
+
+   tranger2_set_groups_dir(): the directory of the files of keys of the
+   groups, <directory>/<group>.keys, each one as the file of the store
+   (tranger2_keys_file_create(), tranger2_keys_file_rotate()). The
+   directory is of its owner alone (0700), or it is refused. A file is
+   read the first time a record of its group is written or read, and kept
+   (about 7 KB of memory for each group in use). With `autocreate` a
+   master makes the file of a group at its first record, and the
+   directory when it is not there; without it, the keeper makes each one. An empty directory name takes the groups away.
+   Return 0 or -1 (logged).
+
+   Which group a key is of, in this order:
+     - tranger2_set_key_group(tranger, topic, key, group): said for the
+       key. "" says that the key is of the store; NULL takes it back.
+     - tranger2_set_topic_group(tranger, topic, group): every key of the
+       topic. "{key}" is the group named as the key itself: a keyring for
+       each key. "" or NULL takes it back.
+     - tranger2_set_group_resolver(tranger, resolver, user_data): asked for
+       a key with none of the above. It writes the name in `bf` and
+       returns 0, or returns -1: the key is of the store.
+   These are of the handle, not of the store: say them at each start,
+   before the first append (the topic need not be open). A name of a group
+   is a file name (no '/', no leading '.').
+
+   A record of a group is a frame that carries the id of its group, so a
+   read does not depend on what is said now: it finds the file of keys by
+   the id. A group with no file of keys is LOCKED: its records are not
+   read, and its appends are refused (-1, the ERROR of an append that
+   cannot be encrypted). They are never written with the key of the store.
+
+   tranger2_forget_group(): drop the keyring of a group from memory (all
+   of them with "" or NULL), so that its file is read again at its next
+   record: after its key was rotated, or its file deleted.
+
+   Not for a topic of a treedb: a treedb loads every node at its open, and
+   a locked group there is a treedb that does not load.
+*/
+typedef int (*tranger2_group_resolver_t)(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    char *bf,           // the name of the group, when 0 is returned
+    size_t bfsize,
+    void *user_data
+);
+PUBLIC int tranger2_set_groups_dir(
+    json_t *tranger,
+    const char *directory,
+    BOOL autocreate
+);
+PUBLIC int tranger2_set_topic_group(json_t *tranger, const char *topic_name, const char *group);
+PUBLIC int tranger2_set_key_group(
+    json_t *tranger,
+    const char *topic_name,
+    const char *key,
+    const char *group
+);
+PUBLIC int tranger2_set_group_resolver(
+    json_t *tranger,
+    tranger2_group_resolver_t resolver,
+    void *user_data
+);
+PUBLIC int tranger2_forget_group(json_t *tranger, const char *group);
+
+/*
    What a tranger does with its keys, never the keys (return is yours):
        {"keys": true, "encrypt": true, "required": true, "current": 2, "versions": [1, 2]}
-   `required`: the store has the marker of a store that encrypts.
+   `required`: the store has the marker of a store that encrypts. With a
+   directory of groups, also `groups_dir` and `groups`, the groups in
+   memory: [{"group": "dev1", "current": 1}].
 */
 PUBLIC json_t *tranger2_keys_info(json_t *tranger);
 

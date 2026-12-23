@@ -808,6 +808,13 @@ The agent of the node makes and rotates the files of keys (`create-store-key`,
 `rotate-store-key`, `list-store-keys`), and a yuno reads a rotated file with
 the command `reload-keys` of `C_TRANGER`: §14 of the same page.
 
+A **group** is a set of keys of the store (a device, a user, a tenant) with a
+keyring of its own: delete the keys of a group and its history is unreadable,
+with no other group touched (`tranger2_set_groups_dir()`, or the attributes
+`groups_keys_dir` and `topic_groups` of `C_TRANGER`). A file of keys goes to
+another node wrapped for its public key, post-quantum (X25519MLKEM768):
+`export-store-key` and `import-store-key` of the agent. §15 of the same page.
+
 ## Sync to disk
 
 An append does not wait for the disk. `tranger2_sync()` asks the kernel to
@@ -819,8 +826,8 @@ blocks the yuno while the disk writes. See
 ## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
-  encrypted on disk with a key of the system (implemented, §13), of a group
-  or of the end user (proposals).
+  encrypted on disk with a key of the system (implemented, §13 and §14), of
+  a group (implemented, §15) or of the end user (a proposal).
 - [`DESIGN-compression.md`](DESIGN-compression.md): compressed records (the
   wiring of `sf_zip_record`). Not implemented: §9 says why.
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk

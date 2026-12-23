@@ -2,7 +2,7 @@
 
 The real `yuneta_agent`, in a sandbox, as the keeper of the keys of the
 encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`
-§14). A peer of its 1991 (`client.py`) drives the four commands:
+§14 and §15). A peer of its 1991 (`client.py`) drives its commands:
 
 - `list-store-keys` with no directory answers an empty list.
 - `create-store-key` refuses a name that is not a file name (empty, `../x`,
@@ -15,7 +15,20 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
 - `list-store-keys` answers a row for each file: its path, its versions and
   the current one. A file that does not load has an `error`, and
   `rotate-store-key` leaves it as it was.
-- `delete-store-key` is refused without `force=1`.
+- With `group=<group>` the commands work on the keys of a group of the
+  store, `/yuneta/agent/keys/<name>.groups/<group>.keys`: the directory of
+  the groups is made with mode `0700`, a bad group name is refused,
+  `rotate-store-key` adds a version to the group and leaves the keys of the
+  store, and `list-store-keys name=<name>` lists the groups of the store.
+- `node-wrap-key` makes the wrap key of the node at its first call (a
+  private file `0600` in `.wrap`, mode `0700`) and always answers the same
+  public key. `export-store-key` wraps the keys for a public key: it
+  refuses no recipient, a bad public key and no keys, and its answer has no
+  key in clear. `import-store-key` refuses a changed wrap, a name that
+  exists, and a node with no wrap key; with a good wrap it makes the same
+  keys in a file `0600`.
+- `delete-store-key` is refused without `force=1`, for the keys of a store
+  and for those of a group.
 
 No answer has a key. After the agent stops in order, `run_test.sh` checks
 that its log and the audit of its commands have no key either, that

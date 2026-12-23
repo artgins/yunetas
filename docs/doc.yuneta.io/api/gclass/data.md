@@ -211,6 +211,53 @@ A file that does not load changes nothing: the store keeps the keys it had.
 The way back to a plain store and the cost are in
 `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13.
 
+(c-tranger-groups)=
+**`groups_keys_dir`** (`string`, `SDF_RD`, default `""`),
+**`groups_autocreate`** (`boolean`, default `false`) and **`topic_groups`**
+(`dict`, default `{}`) give some keys of the store a keyring of their own: a
+group. A group is a set of primary keys, for example the keys of a device or
+of a tenant. Its records are encrypted with the keys of the group,
+`<groups_keys_dir>/<group>.keys`, and the keys of the store do not open
+them. The store needs its own `keys_file` too.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/agent/keys/mydb.keys",
+    "groups_keys_dir": "/yuneta/agent/keys/mydb.groups",
+    "groups_autocreate": true,
+    "topic_groups": {
+        "tracks": "{key}",
+        "invoices": "tenant1"
+    }
+}
+```
+
+`topic_groups` names the group of the keys of each topic. The group
+`"{key}"` is the group named as the key itself: a keyring for each key. A
+topic that is not named is of the store. With `groups_autocreate` the master
+makes the file of a group at its first record. Without it the agent makes
+each one (`create-store-key name=mydb group=<group>`).
+
+A group with no file of keys is locked: its records are not read, and its
+appends are refused. Delete the keys of a group
+(`delete-store-key name=mydb group=<group> force=1`, then `reload-keys`), and
+its whole history is unreadable, in the store and in each copy of it. No
+other group is touched. A group in use holds about 7 KB of memory.
+
+The directory is of its owner alone (mode `0700`). A directory that is
+refused is a CRITICAL at `on_critical_error`, and the store refuses its
+appends. Do not give groups to a topic of a treedb: a treedb loads every node
+at its open, and a locked group there is a treedb that does not load.
+`cipher-info` names the groups in memory:
+
+```bash
+command-yuno id=<id> service=<tranger> command=cipher-info
+# -> {..., "groups_dir": "/yuneta/agent/keys/mydb.groups", "groups": [{"group": "dev-17", "current": 1}]}
+```
+
 (c-tranger-sync-ms)=
 **`sync_ms`** (`integer`, `SDF_RD`, default `0`) is for a power cut. An
 append does not wait for the disk: the kernel has the bytes and writes them

@@ -198,3 +198,7 @@ whose `keys_file` does not load:
   `reload-keys`, then the version 2, and it reads the records of both.
 - The second `C_TRANGER` logs a CRITICAL (*"The keys of the store do not
   load..."*), and its `add-record` is refused with nothing written.
+- A third `C_TRANGER` has `groups_keys_dir`, `groups_autocreate` and
+  `topic_groups` with `"{key}"`: the file of keys of a group is made at its
+  first record, `cipher-info` names the group, and after the file is
+  deleted and `reload-keys` the records of the group are not read.

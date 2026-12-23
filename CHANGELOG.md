@@ -103,6 +103,29 @@ The corrections of the review of 7.34.57.
   store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
   `tranger2_keys_file_rotate()` and `tranger2_keys_file_info()`. See
   `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §14.
+- **The key of a group, in an encrypted store.** A group is a set of keys of
+  the store (a device, a user, a tenant) whose records are encrypted with a
+  keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
+  group and its whole history is unreadable, in the store and in each copy,
+  with no other group touched. A group with no file of keys is locked: its
+  records are not read and its appends are refused. New attributes of
+  `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
+  (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
+  `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
+  `tranger2_set_key_group()`, `tranger2_set_group_resolver()` and
+  `tranger2_forget_group()`. The commands of the keys of the agent take
+  `group=<group>`. Not for a topic of a treedb.
+- **Keys go to another node wrapped for its public key, post-quantum.** New
+  commands of the agent: `node-wrap-key` answers the public key of the node
+  (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768), `export-store-key
+  name=<name> recipient=<public key>` wraps the keys for it, and
+  `import-store-key name=<name> wrapped=<wrap>` opens them on the node that
+  has the private key. The wrap has no key in clear. New calls:
+  `tranger2_wrap_keypair_create()`, `tranger2_wrap_public_key()`,
+  `tranger2_keys_file_wrap()` and `tranger2_keys_file_unwrap()`. It needs the
+  OpenSSL backend. `node-wrap-key` is in the role `agent-read`, the other two
+  in `agent-deploy`. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md`
+  §15.
 - **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
   `sync_ms` a master asks the kernel, on a timer, to write to the disk what
   the store wrote. A power cut then loses that time at most. The default is 0:

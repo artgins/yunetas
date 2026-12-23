@@ -464,15 +464,21 @@ PRIVATE int phase_tm(void)
  *  one key, in a plain store and in a store with keys. A database of its
  *  own: a store that encrypted keeps its marker.
  ***************************************************************************/
-PRIVATE int cipher_role(BOOL encrypted)
+PRIVATE int cipher_role(int mode)    // 0 plain, 1 the key of the store, 2 the key of a group
 {
+    BOOL encrypted = mode > 0;
     char database[NAME_MAX];
     char path[PATH_MAX];
     snprintf(database, sizeof(database), "%s_cipher", DATABASE);
     build_path(path, sizeof(path), path_root, database, NULL);
     rmrdir(path);
 
-    const char *role = encrypted? "encrypted": "plain";
+    const char *role = mode == 2? "group": (encrypted? "encrypted": "plain");
+    char groups_path[PATH_MAX];
+    snprintf(database, sizeof(database), "%s_cipher.groups", DATABASE);
+    build_path(groups_path, sizeof(groups_path), path_root, database, NULL);
+    rmrdir(groups_path);
+    snprintf(database, sizeof(database), "%s_cipher", DATABASE);
     char name[64];
     json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
         "path", path_root,
@@ -488,6 +494,14 @@ PRIVATE int cipher_role(BOOL encrypted)
                 "keys",
                     "1", "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
                 )) < 0) {
+            tranger2_shutdown(tranger);
+            return -1;  // Error already logged
+        }
+    }
+    if(mode == 2) {
+        mkrdir(groups_path, 0700);
+        if(tranger2_set_groups_dir(tranger, groups_path, TRUE) < 0 ||
+                tranger2_set_topic_group(tranger, "cipher", "{key}") < 0) {
             tranger2_shutdown(tranger);
             return -1;  // Error already logged
         }
@@ -526,6 +540,7 @@ PRIVATE int cipher_role(BOOL encrypted)
     }
     tranger2_shutdown(tranger);
     rmrdir(path);
+    rmrdir(groups_path);
     if(!list || records_seen != files*recs) {
         printf("{\"bench\": \"%s\", \"case\": \"cipher_load_%s\", \"records_seen\": %d, \"expected\": %d}\n",
             BENCH, role, records_seen, files*recs);
@@ -538,10 +553,13 @@ PRIVATE int cipher_role(BOOL encrypted)
 
 PRIVATE int phase_cipher(void)
 {
-    if(cipher_role(FALSE) < 0) {
+    if(cipher_role(0) < 0) {
         return -1;  // Error already logged
     }
-    return cipher_role(TRUE);
+    if(cipher_role(1) < 0) {
+        return -1;  // Error already logged
+    }
+    return cipher_role(2);
 }
 
 PRIVATE int phase_read(void)

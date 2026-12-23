@@ -188,6 +188,115 @@ async def main():
         r.get("result") == -1 and
         open(os.path.join(KEYS_DIR, "broken.keys")).read() == "not json")
 
+    #
+    #   The keys of the groups of a store
+    #
+    gdir = os.path.join(KEYS_DIR, "mydb.groups")
+    gpath = os.path.join(gdir, "dev1.keys")
+    for group in ["../x", ".hidden", "a/b"]:
+        r = await ask(ws, "create-store-key", name="mydb", group=group)
+        check("create-store-key group=%r: refused" % group, r.get("result") == -1)
+    check("no directory of groups was made by a refused group", not os.path.exists(gdir))
+
+    r = await ask(ws, "create-store-key", name="mydb", group="dev1")
+    data = r.get("data") or {}
+    check("create-store-key of a group: done", r.get("result") == 0)
+    check("its answer: the path, the group, the directory of the groups",
+        data.get("path") == gpath and data.get("group") == "dev1" and
+        data.get("groups_keys_dir") == gdir and data.get("current") == 1)
+    check("the directory of the groups is of its owner alone (0700)",
+        os.path.isdir(gdir) and stat.S_IMODE(os.stat(gdir).st_mode) == 0o700)
+    check("the file of the group is of its owner alone (0600)",
+        os.path.isfile(gpath) and stat.S_IMODE(os.stat(gpath).st_mode) == 0o600)
+    with open(gpath) as f:
+        gkey1 = json.load(f)["keys"]["1"]
+    seen_keys.append(gkey1)
+    check("the key of the group is not a key of the store", gkey1 not in (key1, key2))
+    check("the answer has no key", not has_a_key(r, seen_keys))
+
+    r = await ask(ws, "create-store-key", name="mydb", group="dev1")
+    check("create-store-key of a group that exists: refused", r.get("result") == -1)
+
+    r = await ask(ws, "rotate-store-key", name="mydb", group="dev1")
+    with open(gpath) as f:
+        gkeys = json.load(f)
+    seen_keys.append(gkeys["keys"].get("2", ""))
+    check("rotate-store-key of a group: its version 2, the key 1 kept",
+        r.get("result") == 0 and (r.get("data") or {}).get("current") == 2 and
+        gkeys["keys"].get("1") == gkey1 and len(gkeys["keys"].get("2", "")) == 64)
+    check("the keys of the store did not change", keys_of("mydb") == keys)
+
+    r = await ask(ws, "list-store-keys", name="mydb")
+    rows = r.get("data") or []
+    check("list-store-keys name=mydb: its groups",
+        r.get("result") == 0 and len(rows) == 1 and rows[0].get("group") == "dev1" and
+        rows[0].get("name") == "mydb" and rows[0].get("path") == gpath and
+        rows[0].get("versions") == [1, 2])
+    check("the list of the groups has no key", not has_a_key(r, seen_keys))
+    r = await ask(ws, "list-store-keys", name="nogroups")
+    check("list-store-keys of a store with no groups: an empty list",
+        r.get("result") == 0 and r.get("data") == [])
+    r = await ask(ws, "list-store-keys")
+    check("list-store-keys with no name lists the stores, not the groups",
+        {row.get("name") for row in (r.get("data") or [])} == {"mydb", "broken"})
+
+    r = await ask(ws, "delete-store-key", name="mydb", group="dev1")
+    check("delete-store-key of a group with no force: refused",
+        r.get("result") == -1 and os.path.isfile(gpath))
+    r = await ask(ws, "delete-store-key", name="mydb", group="dev1", force=True)
+    check("delete-store-key of a group force=1: its file is gone, the keys of the store stay",
+        r.get("result") == 0 and not os.path.exists(gpath) and os.path.isfile(path))
+
+    #
+    #   The wrap of the keys for a public key
+    #
+    r = await ask(ws, "import-store-key", name="early", wrapped={"wrap": 1})
+    check("import-store-key in a node with no wrap key: refused", r.get("result") == -1)
+    r = await ask(ws, "node-wrap-key")
+    public = r.get("data") or {}
+    private_path = os.path.join(KEYS_DIR, ".wrap", "node.private")
+    check("node-wrap-key: the public key of the node",
+        r.get("result") == 0 and public.get("alg") == "X25519MLKEM768" and
+        len(public.get("public", "")) > 1000 and "private" not in public)
+    check("its private key is a file of its owner alone, in a directory of its owner alone",
+        os.path.isfile(private_path) and stat.S_IMODE(os.stat(private_path).st_mode) == 0o600 and
+        stat.S_IMODE(os.stat(os.path.dirname(private_path)).st_mode) == 0o700)
+    with open(private_path) as f:
+        seen_keys.append(json.load(f)["private"])
+    check("the answer has not the private key", not has_a_key(r, seen_keys))
+    r = await ask(ws, "node-wrap-key")
+    check("node-wrap-key again: the same public key", (r.get("data") or {}) == public)
+
+    r = await ask(ws, "export-store-key", name="mydb")
+    check("export-store-key with no recipient: refused", r.get("result") == -1)
+    r = await ask(ws, "export-store-key", name="mydb", recipient={"alg": "X25519MLKEM768", "public": "AAAA"})
+    check("export-store-key for a bad public key: refused", r.get("result") == -1)
+    r = await ask(ws, "export-store-key", name="nokeys", recipient=public)
+    check("export-store-key of no keys: refused", r.get("result") == -1)
+    r = await ask(ws, "export-store-key", name="mydb", recipient=public)
+    wrapped = r.get("data") or {}
+    check("export-store-key: the keys, wrapped",
+        r.get("result") == 0 and wrapped.get("wrap") == 1 and
+        wrapped.get("alg") == "X25519MLKEM768+AES-256-GCM" and wrapped.get("data"))
+    check("the wrap has no key in clear", not has_a_key(r, seen_keys))
+
+    changed = dict(wrapped)
+    changed["data"] = ("B" if wrapped["data"][8] == "A" else "A").join(
+        [wrapped["data"][:8], wrapped["data"][9:]])
+    r = await ask(ws, "import-store-key", name="mydb2", wrapped=changed)
+    check("import-store-key of a changed wrap: refused, nothing made",
+        r.get("result") == -1 and not os.path.exists(os.path.join(KEYS_DIR, "mydb2.keys")))
+    r = await ask(ws, "import-store-key", name="mydb", wrapped=wrapped)
+    check("import-store-key over keys that exist: refused", r.get("result") == -1)
+    check("and they did not change", keys_of("mydb") == keys)
+    r = await ask(ws, "import-store-key", name="mydb2", wrapped=wrapped)
+    check("import-store-key: the keys are made",
+        r.get("result") == 0 and (r.get("data") or {}).get("versions") == [1, 2])
+    check("they are the exported ones, in a file of its owner alone",
+        keys_of("mydb2") == keys and
+        stat.S_IMODE(os.stat(os.path.join(KEYS_DIR, "mydb2.keys")).st_mode) == 0o600)
+    check("the answer has no key", not has_a_key(r, seen_keys))
+
     r = await ask(ws, "delete-store-key", name="mydb")
     check("delete-store-key with no force: refused, the file stays",
         r.get("result") == -1 and "force" in (r.get("comment") or "") and os.path.isfile(path))

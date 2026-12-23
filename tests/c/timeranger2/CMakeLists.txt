@@ -106,6 +106,7 @@ set(SRCS
     test_fd_cache_limit
     test_cipher_records
     test_sync
+    test_cipher_groups
 )
 
 ##############################################

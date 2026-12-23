@@ -1,8 +1,9 @@
 # Design: encryption at rest for timeranger2 and treedb
 
-Status: **PHASES 1 AND 2 IMPLEMENTED** (2026-12-23), the rest is a proposal.
-§13 says what is in the code of phase 1, the decisions it took, its measured
-cost and what it does not do. §14 is phase 2: the agent as keeper of the keys. The sections before it are the study as it was written, before
+Status: **L1 AND L2 IMPLEMENTED** (2026-12-23); L3, the key of the end user, is
+a proposal. §13 says what is in the code of phase 1, the decisions it took,
+its measured cost and what it does not do. §14 is phase 2: the agent as keeper
+of the keys. §15 is L2: the key of a group, and the post-quantum wrap. The sections before it are the study as it was written, before
 the code. It
 answers the question *"what does Yuneta lack so that the data in a treedb or
 a timeranger2 store is kept encrypted, post-quantum, with a key of the end
@@ -510,8 +511,8 @@ that the append already has.
   protects a backup or an archive batch that leaves the node without the key
   file. Keep the key file out of the backup of the store.
 - **A lost key is lost data.** The store has no other copy.
-- L2 (the key of a group) and L3 (the key of the end user) are not
-  implemented. Phase 2 is in §14.
+- L3 (the key of the end user) is not implemented. Phase 2 is in §14 and L2
+  in §15.
 - `tr2migrate` does not encrypt the old records of a store. They stay plain
   until retention takes them.
 - The mbedTLS backend (PSA) was checked with a small program outside the
@@ -611,3 +612,160 @@ their version, which stays in the file.
   not keep them.
 - The keys are not sealed to a TPM (§5.1): a file on the same disk does not
   protect from a stolen disk.
+
+## 15. L2: the key of a group, and the wrap
+
+Two things, both on top of L1. A **group** is a set of keys of a store with a
+keyring of its own. A **wrap** takes a file of keys to another holder,
+encrypted for its public key. The tests are `test_cipher_groups` and
+`test_c_agent_store_keys`.
+
+### A group
+
+A group is a set of primary keys of the store: the keys of a device, of a
+user, of a tenant. Its records are encrypted with the keys of the group, in
+the file `<groups_keys_dir>/<group>.keys`. The keys of the store do not open
+them.
+
+Which group a key is of, in this order:
+
+| Who says it | Example |
+|---|---|
+| For one key | `tranger2_set_key_group(tranger, "tracks", "dev-17", "tenant1")` |
+| For every key of a topic | `tranger2_set_topic_group(tranger, "tracks", "tenant1")` |
+| A keyring for each key | `tranger2_set_topic_group(tranger, "tracks", "{key}")` |
+| A function of the application | `tranger2_set_group_resolver(tranger, resolver, user_data)` |
+
+A key that nobody names is of the store. In a yuno, with the configuration
+of its tranger:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "mydb",
+    "master": true,
+    "keys_file": "/yuneta/agent/keys/mydb.keys",
+    "groups_keys_dir": "/yuneta/agent/keys/mydb.groups",
+    "groups_autocreate": true,
+    "topic_groups": {
+        "tracks": "{key}"
+    }
+}
+```
+
+With `groups_autocreate` the master makes the file of keys of a group at its
+first record. Without it, the keeper makes each one:
+
+```bash
+ycommand -c 'create-store-key name=mydb group=dev-17'
+ycommand -c 'list-store-keys name=mydb'
+ycommand -c 'rotate-store-key name=mydb group=dev-17'
+```
+
+What a group gives:
+
+- **Crypto-shredding.** Delete the keys of a group, and its whole history is
+  unreadable at once, in the store, in each backup and in each archive batch
+  already sent. No other group is touched.
+
+  ```bash
+  ycommand -c 'delete-store-key name=mydb group=dev-17 force=1'
+  ycommand -c 'command-yuno id=<id> service=<tranger> command=reload-keys'
+  ```
+
+- **A locked group.** A group with no file of keys is locked: its records are
+  not read, and its appends are refused with the ERROR of an append that
+  cannot be encrypted. They are never written with the key of the store.
+- **A read does not depend on what is said now.** A record of a group is a
+  frame with the id of its group (the first 8 bytes of
+  HMAC-SHA256("tr2-group", name)). The store finds the file of keys by that
+  id. So the map of the groups can change, and the old records are still
+  read.
+
+The frame of a record of a group has 8 bytes more than a frame of the store:
+
+```
+offset  size  field
+0       1     frame version (2)
+1       1     suite
+2       2     key version of the group
+4       8     group id
+12      12    nonce
+24      n     ciphertext
+24+n    16    tag
+```
+
+Its data key is derived from the keys of the group with another label and
+the id, so it is never the data key of the same file under the store. The
+first 12 bytes of the frame are authenticated.
+
+### The wrap
+
+A file of keys goes to another holder encrypted for the public key of that
+holder: another node (a replica of the store there), or a safe copy. Only
+the private key of the holder opens it. This is where the post-quantum
+question of §3 is. The wrap uses the hybrid KEM **X25519MLKEM768** of OpenSSL
+(X25519 and ML-KEM-768 together: it holds while either of the two holds),
+and then AES-256-GCM with a key derived from its shared secret.
+
+```bash
+# On the node that will get the keys: its public key (not a secret)
+ycommand -c 'node-wrap-key'
+# -> {"alg": "X25519MLKEM768", "public": "<base64>"}
+
+# On the node that has the keys: wrap them for that public key
+ycommand -c 'export-store-key name=mydb recipient={"alg":"X25519MLKEM768","public":"<base64>"}'
+# -> {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "...", "nonce": "...", "data": "..."}
+
+# On the node that gets them: open the answer with its private key
+ycommand -c 'import-store-key name=mydb wrapped={"wrap":1,"alg":"X25519MLKEM768+AES-256-GCM","kem":"...","nonce":"...","data":"..."}'
+```
+
+The wrapped keys have no secret in clear: they can go by any channel and stay
+in any backup. With `group=<group>` the two commands work on the keys of a
+group. The private key of a node is in
+`/yuneta/agent/keys/.wrap/node.private`, mode `0600`, and never leaves the
+node. From C: `tranger2_wrap_keypair_create()`, `tranger2_keys_file_wrap()`
+and `tranger2_keys_file_unwrap()`.
+
+Wrapped keys that are for another private key, or whose bytes changed, do
+not open, and nothing is written. An import never replaces keys that exist.
+
+### Cost, measured
+
+`perf_timeranger2 cipher`, the best of seven runs on a noisy virtual machine:
+
+| Case | Plain | Key of the store | Key of a group |
+|---|---|---|---|
+| An append | 2.50 µs | 2.95 µs | 3.26 µs |
+| The load of a record | 1.43 µs | 1.80 µs | 1.87 µs |
+| On disk, per record | | 31 bytes more | 39 bytes more |
+
+A group in use holds its keyring in memory, about 7 KB. A topic with
+`"{key}"` and 10 000 keys in use holds 70 MB. A group is read from its file
+the first time a record of it is written or read.
+
+### What differs from §5.2
+
+- **The wrap is of a file of keys for a holder, not of a group key for each
+  member of a list.** The store keeps no list of members. Who can open a
+  group is who holds its file of keys, and a holder gets it with a wrap. A
+  model of members (people, roles, who added whom) is of the application.
+- **Removing a holder is a rotation.** `rotate-store-key` makes a new key
+  version. A holder that does not get the new file reads the old records and
+  not the new ones.
+- **The groups need the keys of the store.** A store with groups and no keys
+  of its own is refused: a key with no group would be written plain.
+
+### What it does not do
+
+- **Write-only ingestion** (§5.2: a yuno that writes for a group it cannot
+  read). It needs a wrapped data key beside each file, which §12 refused for
+  L1 because of what the followers and the retention must then carry.
+- **A treedb.** A treedb loads every node at its open, so a locked group
+  there is a treedb that does not load. Use groups in the topics of
+  timeranger2: histories, queues.
+- The wrap needs the OpenSSL backend, 3.5 or later. With mbedTLS alone the
+  groups work and the wrap does not.
+- The groups in memory are not dropped by themselves: `reload-keys`, or
+  `tranger2_forget_group()`, drops them.

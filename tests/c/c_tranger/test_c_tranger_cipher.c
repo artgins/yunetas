@@ -15,8 +15,13 @@
  *        `on_critical_error`, and its add-record is refused. The store
  *        writes no plain record because its keys were lost.
  *
- *  The first C_TRANGER is the yuno; the second is a service of it, on
- *  another store.
+ *      - a C_TRANGER with `groups_keys_dir` and `topic_groups`: the file
+ *        of keys of a group is made at its first record
+ *        (`groups_autocreate`), `cipher-info` names the group, and after
+ *        the file is deleted and `reload-keys` its records are not read.
+ *
+ *  The first C_TRANGER is the yuno; the others are services of it, on
+ *  other stores.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -277,6 +282,77 @@ PRIVATE int do_test(void)
     check_int("reload-keys of a file that does not load: refused", kw_get_int(0, r, "result", -999, 0), -1);
     JSON_DECREF(r)
     global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      A C_TRANGER with groups: a keyring for each key
+     *-------------------------------------------------*/
+    set_expected_results("cipher: the keys of the groups", NULL, NULL, NULL, 1);
+    char path_database3[PATH_MAX];
+    char path_groups[PATH_MAX];
+    char path_group_a[PATH_MAX];
+    build_path(path_database3, sizeof(path_database3), path_root, DATABASE "3", NULL);
+    build_path(path_groups, sizeof(path_groups), path_root, DATABASE ".groups", NULL);
+    build_path(path_group_a, sizeof(path_group_a), path_groups, "A.keys", NULL);
+    rmrdir(path_database3);
+    rmrdir(path_groups);
+    mkrdir(path_groups, 0700);
+    hgobj tranger3 = gobj_create_service(
+        "tranger3",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i, s:s, s:s, s:b, s:{s:s}}",
+            "path", path_root,
+            "database", DATABASE "3",
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK,
+            "keys_file", path_keys,
+            "groups_keys_dir", path_groups,
+            "groups_autocreate", 1,
+            "topic_groups",
+                TOPIC_NAME, "{key}"
+        ),
+        yuno
+    );
+    if(!tranger3) {
+        printf("%s: FAIL (the third C_TRANGER)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(tranger3, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_int("add-record of the key A", add_record(tranger3, 1), 0);
+    check_bool("the file of keys of its group was made", access(path_group_a, F_OK) == 0, TRUE);
+    check_int("the record is not in clear", count_mark(path_database3), 0);
+    r = gobj_command(tranger3, "cipher-info", json_object(), tranger3);
+    jn_data = kw_get_dict(0, r, "data", 0, 0);
+    check_int("cipher-info: one group in memory", json_array_size(kw_get_list(0, jn_data, "groups", 0, 0)), 1);
+    check_bool("cipher-info: the directory of the groups",
+        strcmp(kw_get_str(0, jn_data, "groups_dir", "", 0), path_groups) == 0, TRUE);
+    JSON_DECREF(r)
+    r = gobj_command(tranger3, "open-list",
+        json_pack("{s:s, s:s, s:s, s:b}",
+            "list_id", "g1", "topic_name", TOPIC_NAME, "key", "A", "return_data", 1), tranger3);
+    check_int("the record of the group is read", json_array_size(kw_get_list(0, r, "data", 0, 0)), 1);
+    JSON_DECREF(r)
+    global_result += test_json(NULL);
+
+    /*
+     *  The keys of the group are deleted: after reload-keys its records
+     *  are not read, and with autocreate a new record gets new keys
+     */
+    set_expected_results("cipher: a group whose keys were deleted",
+        json_pack("[{s:s}]",
+            "msg", "Cannot read the record, it is encrypted and it cannot be decrypted"
+        ), NULL, NULL, 1
+    );
+    unlink(path_group_a);
+    check_int("reload-keys", command_result(tranger3, "reload-keys", json_object()), 0);
+    r = gobj_command(tranger3, "open-list",
+        json_pack("{s:s, s:s, s:s, s:b}",
+            "list_id", "g2", "topic_name", TOPIC_NAME, "key", "A", "return_data", 1), tranger3);
+    check_bool("the records of the group are not read any more",
+        kw_get_int(0, r, "result", 0, 0) < 0 || json_array_size(kw_get_list(0, r, "data", 0, 0)) == 0, TRUE);
+    JSON_DECREF(r)
+    global_result += test_json(NULL);
+    rmrdir(path_groups);
 
     unlink(path_keys);
     return global_result;
