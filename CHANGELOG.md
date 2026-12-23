@@ -7,6 +7,12 @@
   `/yuneta`. Up to 7.35.0 they got `0755` and `644`, and only the user
   `yuneta` wrote there. A SPA published before gets the new modes when
   you publish it again. Test: `test_c_agent_certs_and_guis`.
+- **`agent22` lists the newest package first also when two are of the same
+  second.** `list-stored-packages` and `list-built-packages` compared the
+  seconds of the files. So two packages of one second came in the order of the
+  directory. Now they compare the nanoseconds. The fields of the answer are the
+  same. Test: `test_c_agent22_stored_packages`, which failed on a riscv64
+  board.
 - **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
   new functions are the help of a view (`yui_help_spec()`), a window of a view
   (`yui_window_open()`), a table of a view (`yui_table_create()`) and the

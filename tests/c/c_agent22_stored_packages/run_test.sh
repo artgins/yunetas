@@ -23,7 +23,8 @@
 #        of the version installed, and removes the others: with 7.34.18
 #        installed, 7.34.19 then 7.34.20 uploaded, 7.34.19 is removed.
 #        list-stored-packages gives both left, newest first, with their
-#        versions and which one is installed.
+#        versions and which one is installed, also when both are of the
+#        same second.
 #     3. The refusals of upload-package, each with its reason: bad-file,
 #        bad-size, bad-sha256, no-upload, bad-offset (with the offset
 #        expected), other-upload, bad-chunk (not base64, and more bytes
@@ -269,6 +270,8 @@ L_OTHER="DATA KW upload-package -- $(kw "$PY" 6 "$SHA_ABCDEF" 3 ZGVm)"
 L_NOT_B64="DATA KW upload-package -- $(kw "$PX" 6 "$SHA_ABCDEF" 3 '%%%%')"
 L_TOO_MANY="DATA KW upload-package -- $(kw "$PX" 6 "$SHA_ABCDEF" 3 ZGVmZw==)"
 L_MISMATCH="DATA KW upload-package -- $(kw "$PX" 3 "$SHA_ZERO" 0 YWJj)"
+L_ORDER_1='DATA KW list-stored-packages -- {"order": 1}'
+L_ORDER_2='DATA KW list-stored-packages -- {"order": 2}'
 L_INSTALL="AS installer@sandbox.test install-stored-package file=$P20 sha256=$SHA20"
 L_SOURCE="install-stored-package file=$P20 sha256=$SHA20"
 L_URL="install-package url=https://example.com/$P20 sha256=$SHA20"
@@ -285,6 +288,10 @@ LINES=(
     "PUSH $WORK/$P20 $P20 100000"
     "SH ls -A /yuneta/agent/packages | sed 's/^/STORE2 /'"
     "DATA AS uploader@sandbox.test list-stored-packages"
+    "SH cd /yuneta/agent/packages && touch -d @1700000000.1 $P18 && touch -d @1700000000.9 $P20"
+    "$L_ORDER_1"
+    "SH cd /yuneta/agent/packages && touch -d @1700000000.9 $P18 && touch -d @1700000000.1 $P20"
+    "$L_ORDER_2"
     "$L_BAD_FILE"
     "$L_BAD_SIZE"
     "$L_BAD_SHA"
@@ -423,6 +430,14 @@ import json, sys
 print(" ".join("%s:%s:%s" % (p["file"], p["version"], p["installed"]) for p in json.load(sys.stdin)))
 ')" = "$P20:7.34.20-1:False $P18:7.34.18-1:True" ] ||
     fail "list-stored-packages does not give $P20 then $P18, with their versions and the one installed"
+
+#   Two mtimes of one second, in both orders: one of the two is not the
+#   order of the directory
+files_of() {
+    data_of "$1" | python3 -I -c 'import json, sys; print(" ".join(p["file"] for p in json.load(sys.stdin)))'
+}
+[ "$(files_of "$L_ORDER_1")" = "$P20 $P18" ] && [ "$(files_of "$L_ORDER_2")" = "$P18 $P20" ] ||
+    fail "list-stored-packages does not give the newest first when the two are of the same second"
 
 #   3. the refusals of upload-package
 refused "$L_BAD_FILE" bad-file
