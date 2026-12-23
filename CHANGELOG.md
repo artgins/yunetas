@@ -13,6 +13,13 @@
   directory. Now they compare the nanoseconds. The fields of the answer are the
   same. Test: `test_c_agent22_stored_packages`, which failed on a riscv64
   board.
+- **The packages for development include `python3-websockets`.** Six tests of
+  the agent use it, and `yunetas test` skips them on a machine without it. It
+  is now in `install-dependencies.sh`, in `install-yuneta-dev-deps.sh` of the
+  `.deb` and of the `.rpm`, and in the lists of the installation page. A node
+  that only runs yunos does not need it. On a machine that builds from source,
+  install it one time: `sudo apt install python3-websockets`, or
+  `sudo dnf install python3-websockets`.
 - **gobj-ui 7.35.0 to 7.35.5: pieces of a view that every SPA can use.** The
   new functions are the help of a view (`yui_help_spec()`), a window of a view
   (`yui_window_open()`), a table of a view (`yui_table_create()`) and the
