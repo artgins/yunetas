@@ -201,8 +201,25 @@ of the time, none of this is worth its risk"*. The measure is below it.
   batch must keep each of them for a write that fails in the middle of N
   records. That is new code in the most delicate function of the store.
 
-The gain does not pay for that risk. If a topic is found where many records
-of one key come in one message, measure it there first.
+The gain does not pay for that risk in a message of 500 keys.
+
+**A queue is the case that this measure did not look at.** All the messages of
+a queue have one key (`__rowid__`), so a batch of them goes to one file. The
+system calls alone, with records of 200 bytes on an ext4 (a program outside
+the SDK, three rounds):
+
+| Writes | Time per record |
+|---|---|
+| As today, four calls for each record | 0.88 µs |
+| `writev()` of 5 records | 0.28 µs |
+| `writev()` of 20 records | 0.15 µs |
+| `writev()` of 100 records | 0.10 µs |
+
+An append is about 2.65 µs on that machine, so a batch of 20 can save some
+28 % of it. Two things are not measured: a real ingest (§6.2) and a prototype
+(§6.3). Nor is the work in user mode that a batch can do once and not for each
+record: to find the topic, the key and its files. So the batch append is open
+for the queues, not discarded.
 
 ### The buffer (§4.2): not implemented
 

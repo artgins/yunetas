@@ -742,8 +742,9 @@ application's gate (one application).
   §6 on three real stores; it also adds an external library to every binary.
 - **A batch append** (`kernel/c/timeranger2/DESIGN-deferred-writes.md` §9):
   the system calls are 27 % of an append, below the bar the study set, and a
-  batch helps only records of the same key and day. To measure again if a
-  topic is found where many records of one key come in one message.
+  batch helps only records of the same key and day. A queue is that case (all
+  its messages have one key), and the study did not look at it: a prototype
+  for the queues, measured with a real ingest, is pending.
 - **`remove-snap` asks if the snap is active in this treedb's copy of `__snaps__`.**
   Two treedbs open on ONE tranger share the topic and not the copy: one can remove a
   snap the other activated. `C_TREEDB` makes a `C_TRANGER` per treedb, so no yuno has
