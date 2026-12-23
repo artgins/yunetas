@@ -161,13 +161,17 @@ application's gate (one application).
 - **Encryption at rest has no test of the whole path**: a browser that
   encrypts with `e2e.js`, a yuno, and the treedb that keeps the value. The
   two sides are tested apart, with the same values
-  (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of
-  the `sync_ms` timer of `C_TRANGER` (checked by hand: one `syncfs` after an
-  append), nor of a replica yuno of an encrypted store on another node with
-  keys brought by `export-store-key` / `import-store-key`.
+  (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of a
+  replica yuno of an encrypted store on another node with keys brought by
+  `export-store-key` / `import-store-key`.
+- **No test cuts the power.** What a power cut leaves is made by hand in the
+  files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
+  from the kernel's word.
 - **The encryption of a store was tested on the OpenSSL backend only.** The
   mbedTLS code of `tr2_cipher.c` was run by a program outside the suite
-  (seal, open, a frame of one backend opened by the other).
+  (seal, open, a frame of one backend opened by the other). What came after
+  that run (the times in the tag, the keys out of the core dumps) was only
+  compiled with mbedTLS.
 - **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
   both inside runs of several suites, never alone; not once in the 75 runs
   logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not
@@ -720,12 +724,21 @@ application's gate (one application).
   wrapped data key beside each file). Groups in a topic of a treedb. The
   wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
   gobj-ui reading and writing an `e2e` column with the key of the user. The
-  agent sending `reload-keys` to the yunos after a rotation. Integrity
-  against who can write the disk: the md2 rows have no tag, so a plain
-  record can take the place of an encrypted one (§13). Public keys that
+  agent sending `reload-keys` to the yunos after a rotation. `keys_file` in
+  the gclasses that make a `C_TRANGER` of their own and do not pass it:
+  `C_AUTHZ`, `C_TASK_MANAGER`, the MQTT broker, `emailsender`,
+  `program_runner`, `webstats`. The keys in locked pages: a machine with swap
+  needs it encrypted (§14). Integrity against who can write the disk: the tag
+  of a record covers its times and not its flags, a plain record can take the
+  place of an encrypted one, and a row taken away is not seen (§13, §14). Public keys that
   prove whose they are: today a person compares a fingerprint, for the wrap
   of a node (§15) and for the share of an end user (§16). The pool of nonces
   of a group keyring, 1.5 KB of its 2.4 KB.
+- **No gate uses the acknowledgement after the disk yet**
+  (`EV_QUEUE_SYNCED` of `C_QIOGATE`, `ack_by_upper_level` of
+  `C_PROT_MQTT2`). `dba_postgres` answers its queue when the database says
+  that the row is in, and also when it says that it is not
+  (`result_add_row()`, `result == 0 || 1`).
 - **Compressed records (`sf_zip_record`)**: not implemented, on purpose
   (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
   §6 on three real stores; it also adds an external library to every binary.

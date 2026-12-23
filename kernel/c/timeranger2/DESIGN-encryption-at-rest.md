@@ -599,10 +599,11 @@ the cache.
 - **It hides the records. It does not protect them from who can WRITE the
   disk.** The md2 row of a record is in clear and has no tag, and the row
   says whether its record is encrypted. So who writes the files of a store
-  can take records away, change the times of the rows, or put a plain record
+  can take records away, change the flags of the rows, or put a plain record
   in the place of an encrypted one, and the store reads the result as its
-  own. The tag of a frame tells a frame that was damaged, cut, or moved to
-  another place: that one is not read. It does not tell that a record was
+  own. The tag of a frame tells a frame that was damaged, cut, moved to
+  another place, or whose row says another time (§13): that one is not read.
+  It does not tell that a record was
   replaced by a plain one, because a store holds plain and encrypted records
   together (an old store needs no migration). The adversary of §2 reads a
   disk, a backup or an archive batch. An adversary that writes the disk of a

@@ -1207,7 +1207,8 @@ per CPU core, with inter-yuno messaging.
 - Key-value index for fast retrieval by primary key or time range.
 - Used by MQTT broker (sessions/subscriptions/queues) and treedb.
 - **Encryption at rest** (after 7.35.0): a store with keys
-  (`keys_file` of `C_TRANGER`, `tranger2_set_keys()`) writes each record
+  (`keys_file` of `C_TRANGER`, `C_TREEDB` and `C_QIOGATE`,
+  `tranger2_set_keys()`) writes each record
   encrypted; a group of keys can have a keyring of its own
   (`groups_keys_dir`, `topic_groups`); a treedb column flagged `e2e` holds a
   value that only its end user reads. The agent keeps the files of keys
