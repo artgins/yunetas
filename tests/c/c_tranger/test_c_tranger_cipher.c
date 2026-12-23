@@ -136,6 +136,25 @@ PRIVATE int count_mark(const char *path_database)
     return count;
 }
 
+/*  The first byte of a file: the version of the frame of its first record  */
+PRIVATE int first_byte(const char *path)
+{
+    uint8_t byte = 0;
+    int fd = open(path, O_RDONLY|O_CLOEXEC);
+    ssize_t ln = fd < 0? -1: read(fd, &byte, 1);
+    if(fd >= 0) {
+        close(fd);
+    }
+    return ln == 1? byte: -1;
+}
+
+PRIVATE void make_keys(const char *path)
+{
+    json_t *jn_info = tranger2_keys_file_create(0, path);
+    check_bool("a file of keys is made", jn_info != NULL, TRUE);
+    JSON_DECREF(jn_info)
+}
+
 /***************************************************************************
  *              Test
  ***************************************************************************/
@@ -344,14 +363,15 @@ PRIVATE int do_test(void)
 
     /*
      *  The keys of the group are deleted: after reload-keys its records
-     *  are not read, and with autocreate a new record gets new keys
+     *  are not read, and its appends are refused, with autocreate too
      */
     set_expected_results("cipher: a group whose keys were deleted",
-        json_pack("[{s:s}]",
-            "msg", "Cannot read the record, it is encrypted and it cannot be decrypted"
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "Cannot read the record, it is encrypted and it cannot be decrypted",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
         ), NULL, NULL, 1
     );
-    unlink(path_group_a);
+    check_int("the keys of the group are deleted", tranger2_keys_file_delete(0, path_group_a), 0);
     check_int("reload-keys", command_result(tranger3, "reload-keys", json_object()), 0);
     r = gobj_command(tranger3, "open-list",
         json_pack("{s:s, s:s, s:s, s:b}",
@@ -359,6 +379,8 @@ PRIVATE int do_test(void)
     check_bool("the records of the group are not read any more",
         kw_get_int(0, r, "result", 0, 0) < 0 || json_array_size(kw_get_list(0, r, "data", 0, 0)) == 0, TRUE);
     JSON_DECREF(r)
+    check_bool("add-record of a deleted group: refused", add_record(tranger3, 2) < 0, TRUE);
+    check_bool("and no new keys", access(path_group_a, F_OK) != 0, TRUE);
     global_result += test_json(NULL);
 
     /*-------------------------------------------------*
@@ -402,6 +424,23 @@ PRIVATE int do_test(void)
         access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
     global_result += test_json(NULL);
 
+    /*
+     *  A reload-keys loads the keys of the store. The group is still
+     *  missing, so the appends stay refused: they went to the key of the
+     *  store, with an answer 0
+     */
+    set_expected_results("cipher: reload-keys of a store whose groups are missing",
+        json_pack("[{s:s}, {s:s}]",
+            "msg", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+        ), NULL, NULL, 1
+    );
+    check_int("reload-keys: the groups cannot be set", command_result(tranger4, "reload-keys", json_object()), -1);
+    check_bool("add-record after it: refused", add_record(tranger4, 1) < 0, TRUE);
+    check_bool("nothing was written after it",
+        access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
+    global_result += test_json(NULL);
+
     /*-------------------------------------------------*
      *      A group of a topic that is not a name
      *-------------------------------------------------*/
@@ -441,6 +480,80 @@ PRIVATE int do_test(void)
         path_database5, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
     check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
     global_result += test_json(NULL);
+
+    /*-------------------------------------------------*
+     *      Faults of the start that reload-keys ends: no file of keys,
+     *      and a directory of the groups that is not of its owner alone
+     *-------------------------------------------------*/
+    char path_database8[PATH_MAX];
+    char path_keys8[PATH_MAX];
+    build_path(path_database8, sizeof(path_database8), path_root, DATABASE "8", NULL);
+    build_path(path_keys8, sizeof(path_keys8), path_root, DATABASE "8.keys", NULL);
+    build_path(path_content, sizeof(path_content),
+        path_database8, TOPIC_NAME, "keys", "A", "2000-01-01.json", NULL);
+    for(int fault=0; fault<2; fault++) {
+        rmrdir(path_database8);
+        rmrdir(path_groups);
+        unlink(path_keys8);
+        mkrdir(path_groups, 0700);
+        if(fault == 0) {
+            set_expected_results("cipher: reload-keys gives the groups to a store that started with no keys",
+                json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+                    "msg", "Cannot read the file of keys of the store",
+                    "msg", "The keys of the store do not load: its encrypted records are not read and its appends are refused",
+                    "msg", "The groups need the keys of the store: give them first (tranger2_set_keys)",
+                    "msg", "The groups of the store cannot be set: its appends are refused",
+                    "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+                ), NULL, NULL, 1
+            );
+        } else {
+            set_expected_results("cipher: reload-keys gives the groups to a store whose directory was refused",
+                json_pack("[{s:s}, {s:s}, {s:s}]",
+                    "msg", "The directory of the keys of the groups must be of its owner alone (0700): refused",
+                    "msg", "The groups of the store cannot be set: its appends are refused",
+                    "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written"
+                ), NULL, NULL, 1
+            );
+            make_keys(path_keys8);
+            chmod(path_groups, 0755);
+        }
+        hgobj tranger8 = gobj_create_service(
+            fault == 0? "tranger8a": "tranger8b",
+            C_TRANGER,
+            json_pack("{s:s, s:s, s:b, s:i, s:s, s:s, s:b, s:{s:s}}",
+                "path", path_root,
+                "database", DATABASE "8",
+                "master", 1,
+                "on_critical_error", LOG_OPT_TRACE_STACK,
+                "keys_file", path_keys8,
+                "groups_keys_dir", path_groups,
+                "groups_autocreate", 1,
+                "topic_groups",
+                    TOPIC_NAME, "{key}"
+            ),
+            yuno
+        );
+        if(!tranger8) {
+            printf("%s: FAIL (the eighth C_TRANGER)\n", APP);
+            return -1;
+        }
+        check_int("create-topic", command_result(tranger8, "create-topic",
+            json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+        check_bool("add-record after the fault: refused", add_record(tranger8, 1) < 0, TRUE);
+        if(fault == 0) {
+            make_keys(path_keys8);
+        } else {
+            chmod(path_groups, 0700);
+        }
+        check_int("reload-keys, the fault is over", command_result(tranger8, "reload-keys", json_object()), 0);
+        check_int("add-record: taken", add_record(tranger8, 1), 0);
+        check_bool("with the keys of its group", access(path_group_a, F_OK) == 0, TRUE);
+        check_int("and its frame is the one of a group (version 2)", first_byte(path_content), 2);
+        gobj_destroy(tranger8);
+        global_result += test_json(NULL);
+    }
+    unlink(path_keys8);
+    rmrdir(path_database8);
     rmrdir(path_groups);
 
     /*-------------------------------------------------*

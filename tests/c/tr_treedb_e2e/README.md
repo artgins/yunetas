@@ -24,6 +24,11 @@ be.
    secondary key, and the client writes another text at each update. The
    same topic with another column as its `pkey2s` opens.
 
+5. The flag put on a column that has plain values: they stay in clear until
+   the client writes them encrypted. Each open of the treedb says with one
+   WARNING how many nodes have one (*"An 'e2e' column has values in
+   clear..."*), and nothing when there is none.
+
 The values of the test are the ones of `tests/e2e.test.js` of gobj-js: the
 two sides must take and refuse the same shapes.
 

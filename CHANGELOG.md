@@ -53,7 +53,15 @@ Encryption at rest of the stores, in three levels: the key of the system
   new command `reload-keys`, which reads its `keys_file` again: after a
   rotation, reload the replicas first and the master last. New calls of the
   store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
-  `tranger2_keys_file_rotate()` and `tranger2_keys_file_info()`. See §14.
+  `tranger2_keys_file_rotate()`, `tranger2_keys_file_delete()` and
+  `tranger2_keys_file_info()`. See §14.
+- **`reload-keys` sets the groups of the config again too.** A store that
+  started with no file of keys, or whose directory of groups was refused, gets
+  its groups when the fault is over: before, the answer was 0 and the groups
+  stayed locked until a restart. When the groups cannot be set the answer is
+  -1 and the appends stay refused: before, a store with
+  `on_critical_error` 0 wrote the records of the group with the key of the
+  store.
 - **`delete-store-key` deletes the file, not the keys in the memory of a yuno
   that runs.** That yuno goes on reading and writing with them, and what it
   writes from then on is lost when it stops. The answer of the command says
@@ -79,6 +87,13 @@ Encryption at rest of the stores, in three levels: the key of the system
   `user@example.com`), and their answers name the group. With keys that say
   `"encrypt": false` the groups only read. A group in use holds about 2.4 KB
   of memory. Not for a topic of a treedb. See §15.
+- **A group whose keys were deleted stays locked, with `groups_autocreate`
+  too.** `delete-store-key` leaves a mark beside the file, `<group>.gone`,
+  with the last version of the deleted keys and no key. Before, the master
+  made new keys at the next record, with the same id and version: each new
+  record was answered 0, and no list of that key loaded again. To use the name
+  again: `delete-key` of its keys in the tranger, `create-store-key`, and
+  `reload-keys`. The new keys go on from the version after the deleted ones.
 - **Keys go to another node wrapped for its public key, post-quantum.** New
   commands of the agent: `node-wrap-key` answers the public key of the node
   (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768) and its fingerprint,
@@ -105,7 +120,9 @@ Encryption at rest of the stores, in three levels: the key of the system
   The server cannot filter nor sort the value. The meta-schema moves to
   `schema_version` 20 (`topic_version` 13 of `cols`). Example: `'secret':
   {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag':
-  ['persistent', 'writable', 'e2e']}`. A lost passphrase is lost data. Users
+  ['persistent', 'writable', 'e2e']}`. The flag on a column that already has
+  values does not encrypt them: each open of the treedb says with a WARNING
+  how many nodes have one in clear. A lost passphrase is lost data. Users
   share a value with a shared key, wrapped for the public key of each one
   with X25519 and ML-KEM-768 (gobj-js). The platform carries those public
   keys, so a share is as sure as the check of their fingerprints by the

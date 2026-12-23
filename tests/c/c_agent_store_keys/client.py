@@ -253,6 +253,20 @@ async def main():
         "group dev1 of mydb" in (r.get("comment") or "") and "WRITING" in (r.get("comment") or "") and
         "reload-keys" in (r.get("comment") or ""))
 
+    check("and that the group stays locked, with groups_autocreate too",
+        "groups_autocreate" in (r.get("comment") or ""))
+    gone = os.path.join(gdir, "dev1.gone")
+    check("the delete leaves a mark with the last version and no key, of its owner alone",
+        os.path.isfile(gone) and json.load(open(gone)) == {"last_version": 2} and
+        stat.S_IMODE(os.stat(gone).st_mode) == 0o600)
+    r = await ask(ws, "list-store-keys", name="mydb")
+    check("the mark is not listed as a group", r.get("result") == 0 and r.get("data") == [])
+    r = await ask(ws, "create-store-key", name="mydb", group="dev1")
+    check("create-store-key of a deleted group: the version after the deleted ones",
+        r.get("result") == 0 and (r.get("data") or {}).get("versions") == [3])
+    r = await ask(ws, "delete-store-key", name="mydb", group="dev1", force=True)
+    check("and it is deleted again", r.get("result") == 0 and not os.path.exists(gpath))
+
     #
     #   A group named as a key of a topic: with the group "{key}" the store
     #   makes <key>.keys by itself, so the agent names every group that the

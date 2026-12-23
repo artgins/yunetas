@@ -4172,7 +4172,9 @@ Zero the buffer after its use.
 ## [`tranger2_keys_file_create()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L581)
 
 Make a NEW file of keys with one random key, version 1, mode `0600`. A file
-that exists is never replaced.
+that exists is never replaced. When keys were deleted under this name
+([`tranger2_keys_file_delete()`](#tranger2_keys_file_delete)), the version is
+the one after the deleted ones.
 
 ```C
 json_t *tranger2_keys_file_create(
@@ -4284,6 +4286,46 @@ or `NULL` (logged) when the file does not load or is not a keyring.
 
 ---
 
+(tranger2_keys_file_delete)=
+## [`tranger2_keys_file_delete()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c)
+
+Delete a file of keys, and leave a mark beside it. Every record encrypted with
+its keys is lost for good.
+
+```C
+int tranger2_keys_file_delete(
+    hgobj gobj,
+    const char *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj for the logs, or `0`. |
+| `path` | `const char *` | The path of the file of keys. |
+
+**Returns**
+
+`0`, or `-1` (logged): the file does not exist, or the mark cannot be written.
+The file is then as it was.
+
+**Notes**
+
+- The mark is the same name ended in `.gone`, mode `0600`. It has the last
+  version of the deleted keys and no key: `{"last_version": 2}`.
+- While the mark is there and the file of keys is not, a master with
+  `autocreate` does not make the group again
+  ([`tranger2_set_groups_dir()`](#tranger2_set_groups_dir)), and the appends of
+  its keys are refused. `tranger2_keys_file_create()` makes its keys again.
+- A yuno that has the keys in memory goes on with them: call
+  `tranger2_forget_group()` after the delete of the keys of a group.
+- Example: `tranger2_keys_file_delete(gobj, "/yuneta/agent/keys/mydb.groups/dev-17.keys");`
+- The command `delete-store-key` of the agent calls it.
+
+---
+
 (tranger2_set_groups_dir)=
 ## [`tranger2_set_groups_dir()`](https://github.com/artgins/yunetas/blob/7.34.57/kernel/c/timeranger2/src/tr2_cipher.c#L337)
 
@@ -4303,7 +4345,7 @@ int tranger2_set_groups_dir(
 |---|---|---|
 | `tranger` | `json_t *` | The tranger. |
 | `directory` | `const char *` | The directory, of its owner alone (mode `0700`). Empty: the directory is taken away, and the appends of a key with a group are refused until a directory is given again. |
-| `autocreate` | `BOOL` | A master makes the file of keys of a group at its first record. |
+| `autocreate` | `BOOL` | A master makes the file of keys of a new group at its first record. A group whose keys were deleted (`tranger2_keys_file_delete()`) stays locked. |
 
 **Returns**
 

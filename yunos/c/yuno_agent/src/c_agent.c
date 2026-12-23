@@ -13170,19 +13170,13 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
                     gobj_yuno_role_plus_name(), group, name),
             0, 0, kw);
     }
-    if(unlink(path) < 0) {
-        int err = errno;
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot delete the keys of a store",
-            "path",         "%s", path,
-            "errno",        "%d", err,
-            "serrno",       "%s", strerror(err),
-            NULL
-        );
+    if(tranger2_keys_file_delete(gobj, path) < 0) {
+        // Error already logged
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: cannot delete the keys %s: %s", gobj_yuno_role_plus_name(), name, strerror(err)),
+            empty_string(group)?
+                json_sprintf("%s: cannot delete the keys %s (see the log)", gobj_yuno_role_plus_name(), name):
+                json_sprintf("%s: cannot delete the keys of the group %s of %s (see the log)",
+                    gobj_yuno_role_plus_name(), group, name),
             0, 0, kw);
     }
 
@@ -13206,7 +13200,7 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
         empty_string(group)?
             json_sprintf("%s: keys %s deleted. A yuno that has them in memory goes on reading AND WRITING its store with them until it stops, and reload-keys does not end that (a file that does not load changes nothing). Every record it writes from now on is lost for good: stop the yuno now",
                 gobj_yuno_role_plus_name(), name):
-            json_sprintf("%s: keys of the group %s of %s deleted. A yuno that has them in memory goes on reading AND WRITING the records of the group with them, and every record it writes from now on is lost for good: reload-keys in its tranger now (it forgets the keys of the groups), or stop the yuno",
+            json_sprintf("%s: keys of the group %s of %s deleted. A yuno that has them in memory goes on reading AND WRITING the records of the group with them, and every record it writes from now on is lost for good: reload-keys in its tranger now (it forgets the keys of the groups), or stop the yuno. The group is then locked, with groups_autocreate too, until create-store-key makes its keys again",
                 gobj_yuno_role_plus_name(), group, name),
         0, 0, kw);
 }

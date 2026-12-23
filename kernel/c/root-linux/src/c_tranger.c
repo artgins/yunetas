@@ -423,6 +423,8 @@ PRIVATE json_int_t part_shift(hgobj gobj, json_t *entry, json_t *part);
 PRIVATE json_int_t key_range_int(hgobj gobj, const char *topic_name, const char *key, const char *field);
 PRIVATE const char *purged_key_of_iterator(hgobj gobj, const char *iterator_id);
 PRIVATE json_int_t topic_epoch(hgobj gobj, const char *topic_name);
+PRIVATE int set_store_groups(hgobj gobj);
+PRIVATE void refuse_store_appends(hgobj gobj);
 PRIVATE void watch_owner(hgobj gobj, hgobj src);
 PRIVATE void stamp_owner_user(hgobj gobj, json_t *jn_entry, json_t *kw);
 PRIVATE json_t *refuse_foreign_handle(
@@ -680,7 +682,7 @@ SDATACM (DTP_SCHEMA,    "authzs",           0,          pm_authzs,  cmd_authzs, 
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "print-tranger",    SDF_AUTHZ_X,    0,      pm_print_tranger,   cmd_print_tranger,  "Print tranger"),
-SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing (permission 'write')"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing. It sets the groups of the config again too (groups_keys_dir, topic_groups): a store that started with no keys or with no groups gets them, and when they cannot be set it answers -1 and the appends stay refused (permission 'write')"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,    0,      pm_check_json,      cmd_check_json, "Check json refcounts of the tranger (permission 'read', as print-tranger)"),
 SDATACM2 (DTP_SCHEMA,   "cipher-info",      SDF_AUTHZ_X,    0,      0,                  cmd_cipher_info, "Encryption at rest of the store: whether it has keys, whether it encrypts its new records, and the key versions it holds. Never a key (permission 'read')"),
 SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
@@ -806,6 +808,7 @@ typedef struct _PRIVATE_DATA {
     json_t *iterators;  // open iterators registry: iterator_id -> integer pointer of the iterator handle
     json_t *rts;        // open realtime feeds registry: rt_id -> integer pointer of the rt handle
     hgobj gobj_sync_timer;  // only with sync_ms > 0 in a master
+    BOOL groups_set;        // the groups of the config are in the tranger (or it asks for none)
 
 } PRIVATE_DATA;
 
@@ -917,57 +920,22 @@ PRIVATE void mt_create(hgobj gobj)
 
     /*
      *  The groups, on top of the keys. Groups that were asked for and
-     *  cannot be set never leave their records to the key of the store:
-     *  nor do groups asked for with no directory for their keys, or with
-     *  a group that is not a name.
+     *  cannot be set never leave their records to the key of the store.
      */
-    const char *groups_keys_dir = gobj_read_str_attr(gobj, "groups_keys_dir");
-    json_t *jn_topic_groups = gobj_read_json_attr(gobj, "topic_groups");
-    if(priv->tranger && (!empty_string(groups_keys_dir) || json_object_size(jn_topic_groups) > 0)) {
-        int ret = 0;
-        if(empty_string(groups_keys_dir)) {
-            gobj_log_error(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_PARAMETER,
-                "msg",          "%s", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
-                "path",         "%s", gobj_read_str_attr(gobj, "path"),
-                "database",     "%s", gobj_read_str_attr(gobj, "database"),
-                NULL
-            );
-            ret = -1;
-        } else if(tranger2_set_groups_dir(
-                priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")) < 0) {
-            ret = -1;   // Error already logged
-        }
-        const char *topic_name;
-        json_t *jn_group;
-        json_object_foreach(jn_topic_groups, topic_name, jn_group) {
-            const char *group = json_string_value(jn_group);
-            if(empty_string(group)) {
-                gobj_log_error(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_PARAMETER,
-                    "msg",          "%s", "topic_groups: the group of a topic is a name, a string that is not empty",
-                    "topic",        "%s", topic_name,
-                    NULL
-                );
-                ret = -1;
-            } else if(tranger2_set_topic_group(priv->tranger, topic_name, group) < 0) {
-                ret = -1;   // Error already logged
-            }
-        }
-        if(ret < 0) {
-            tranger2_set_keys(priv->tranger, NULL);
-            tranger2_require_keys(priv->tranger);
+    if(priv->tranger) {
+        if(set_store_groups(gobj) < 0) {
+            refuse_store_appends(gobj);
             gobj_log_critical(gobj, (int)gobj_read_integer_attr(gobj, "on_critical_error"),
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_TRANGER,
                 "msg",          "%s", "The groups of the store cannot be set: its appends are refused",
-                "groups_keys_dir", "%s", groups_keys_dir,
+                "groups_keys_dir", "%s", gobj_read_str_attr(gobj, "groups_keys_dir"),
                 "path",         "%s", gobj_read_str_attr(gobj, "path"),
                 "database",     "%s", gobj_read_str_attr(gobj, "database"),
                 NULL
             );
+        } else {
+            priv->groups_set = TRUE;
         }
     }
 
@@ -983,6 +951,70 @@ PRIVATE void mt_create(hgobj gobj)
      *  Do copy of heavy-used parameters, for quick access.
      *  HACK The writable attributes must be repeated in mt_writing method.
      */
+}
+
+/***************************************************************************
+ *  Give the store the groups of the config: `groups_keys_dir` and
+ *  `topic_groups`, on top of its keys. At the start, and at each
+ *  reload-keys. Return 0 (none asked for too), or -1 (logged): the groups
+ *  are not all there, and a topic whose group is missing would be written
+ *  with the key of the store. The caller refuses the appends then.
+ ***************************************************************************/
+PRIVATE int set_store_groups(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    const char *groups_keys_dir = gobj_read_str_attr(gobj, "groups_keys_dir");
+    json_t *jn_topic_groups = gobj_read_json_attr(gobj, "topic_groups");
+    int ret = 0;
+
+    if(empty_string(groups_keys_dir)) {
+        if(json_object_size(jn_topic_groups) == 0) {
+            return 0;
+        }
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "topic_groups needs groups_keys_dir, the directory of the keys of the groups",
+            "path",         "%s", gobj_read_str_attr(gobj, "path"),
+            "database",     "%s", gobj_read_str_attr(gobj, "database"),
+            NULL
+        );
+        ret = -1;
+    } else if(tranger2_set_groups_dir(
+            priv->tranger, groups_keys_dir, gobj_read_bool_attr(gobj, "groups_autocreate")) < 0) {
+        ret = -1;   // Error already logged
+    }
+
+    const char *topic_name;
+    json_t *jn_group;
+    json_object_foreach(jn_topic_groups, topic_name, jn_group) {
+        const char *group = json_string_value(jn_group);
+        if(empty_string(group)) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "topic_groups: the group of a topic is a name, a string that is not empty",
+                "topic",        "%s", topic_name,
+                NULL
+            );
+            ret = -1;
+        } else if(tranger2_set_topic_group(priv->tranger, topic_name, group) < 0) {
+            ret = -1;   // Error already logged
+        }
+    }
+    return ret;
+}
+
+/***************************************************************************
+ *  Take the keys away and say that the store needs them: its appends are
+ *  refused until a reload-keys that gives it its keys AND its groups
+ ***************************************************************************/
+PRIVATE void refuse_store_appends(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    tranger2_set_keys(priv->tranger, NULL);
+    tranger2_require_keys(priv->tranger);
 }
 
 /***************************************************************************
@@ -2748,6 +2780,34 @@ PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             kw  // owned
         );
     }
+
+    /*
+     *  The groups again, as in mt_create: keys that did not load at the
+     *  start left the store with no groups, and a group that could not be
+     *  set left it with no keys. The store has its keys now, so a group
+     *  that is still missing would give its records to the key of the
+     *  store: the keys are taken away again. A store whose groups were set
+     *  keeps them.
+     */
+    if(set_store_groups(gobj) < 0) {
+        // Error already logged
+        if(!priv->groups_set) {
+            refuse_store_appends(gobj);
+        }
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            priv->groups_set?
+                json_sprintf("%s: keys of the store '%s' read again, but its groups cannot be set again (see the log): it keeps the groups it had",
+                    gobj_yuno_role_plus_name(), gobj_name(gobj)):
+                json_sprintf("%s: the groups of the store '%s' cannot be set (see the log): its appends are refused",
+                    gobj_yuno_role_plus_name(), gobj_name(gobj)),
+            0,
+            tranger2_keys_info(priv->tranger),
+            kw  // owned
+        );
+    }
+    priv->groups_set = TRUE;
 
     return msg_iev_build_response(
         gobj,

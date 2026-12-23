@@ -408,6 +408,7 @@ PRIVATE int check_hook_fkey_columns(hgobj gobj, const char *topic_name, json_t *
 PRIVATE BOOL col_e2e_fault(hgobj gobj, const char *topic_name, const char *col_name, json_t *col);
 PRIVATE int check_e2e_columns(hgobj gobj, const char *topic_name, json_t *cols);
 PRIVATE BOOL e2e_value_ok(const char *value);
+PRIVATE void warn_plain_e2e_values(hgobj gobj, json_t *tranger, const char *treedb_name, const char *topic_name);
 PRIVATE int link_file_columns(hgobj gobj, json_t *tranger, json_t *node, json_t *kw, BOOL is_new, BOOL *moved, node_write_t *write);
 PRIVATE int remove_blob(hgobj gobj, json_t *tranger, json_t *node);
 PRIVATE json_t *filtra_fkeys(const char *topic_name, const char *col_name, const char *type, json_t *value, BOOL skip_wrong);
@@ -3515,6 +3516,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
     } else {
         note_keys_not_loaded(gobj, tranger, treedb_name, topic_name, rt);
         feed_id_list(rt, master);
+        warn_plain_e2e_values(gobj, tranger, treedb_name, topic_name);
     }
 
     /*----------------------*
@@ -20130,6 +20132,55 @@ PRIVATE BOOL e2e_value_ok(const char *value)
         }
     }
     return TRUE;
+}
+
+/***************************************************************************
+ *  The nodes just loaded whose 'e2e' column holds a plain value: written
+ *  before the column got the flag. The flag encrypts nothing (the server
+ *  has no key), so the value stays in clear, in memory and in each new
+ *  record of its node, until a client writes it encrypted. One WARNING for
+ *  each column, with how many nodes: the owner of the schema believes that
+ *  the column is encrypted. Never the value.
+ ***************************************************************************/
+PRIVATE void warn_plain_e2e_values(
+    hgobj gobj,
+    json_t *tranger,
+    const char *treedb_name,
+    const char *topic_name
+)
+{
+    json_t *cols = tranger2_dict_topic_desc_cols(tranger, topic_name);
+    if(!cols) {
+        return; // Error already logged
+    }
+    json_t *indexx = treedb_get_id_index(tranger, treedb_name, topic_name);
+    const char *field; json_t *col;
+    json_object_foreach(cols, field, col) {
+        if(!kw_has_word(gobj, kw_get_dict_value(gobj, col, "flag", 0, 0), "e2e", 0)) {
+            continue;
+        }
+        json_int_t plain_nodes = 0;
+        const char *id; json_t *node;
+        json_object_foreach(indexx, id, node) {
+            const char *text = json_string_value(json_object_get(node, field));
+            if(!empty_string(text) && !e2e_value_ok(text)) {
+                plain_nodes++;
+            }
+        }
+        if(plain_nodes > 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_TREEDB,
+                "msg",          "%s", "An 'e2e' column has values in clear, written before it got the flag: they stay in clear until the client writes them encrypted",
+                "treedb_name",  "%s", treedb_name,
+                "topic_name",   "%s", topic_name,
+                "col",          "%s", field,
+                "nodes",        "%ld", (long)plain_nodes,
+                NULL
+            );
+        }
+    }
+    JSON_DECREF(cols)
 }
 
 /***************************************************************************

@@ -247,7 +247,7 @@ them. The store needs its own `keys_file` too.
 `topic_groups` names the group of the keys of each topic. The group
 `"{key}"` is the group named as the key itself: a keyring for each key. A
 topic that is not named is of the store. With `groups_autocreate` the master
-makes the file of a group at its first record. Without it the agent makes
+makes the file of a new group at its first record. Without it the agent makes
 each one (`create-store-key name=mydb group=<group>`).
 
 `topic_groups` needs `groups_keys_dir`. A record of a group is never written
@@ -279,6 +279,21 @@ its whole history is unreadable, in the store and in each copy of it. No
 other group is touched. Until that `reload-keys` the yuno reads and writes
 the records of the group with the keys it has in memory. A group in use
 holds about 2.4 KB of memory.
+
+A group whose keys were deleted with `delete-store-key` stays locked, with
+`groups_autocreate` too. To use its name again, take the old records of its
+keys away first, because a list with records that nobody can open is refused:
+
+```bash
+command-yuno id=<id> service=<tranger> command=delete-key topic_name=tracks key=dev-17 force=1
+create-store-key name=mydb group=dev-17
+command-yuno id=<id> service=<tranger> command=reload-keys
+```
+
+`reload-keys` sets the groups of the configuration again too. After a fault at
+the start (no file of keys, a directory of groups that was refused), correct it
+and send `reload-keys`: no restart is needed. When the groups cannot be set it
+answers -1, and a store that never had them goes on refusing its appends.
 
 The directory is of its owner alone (mode `0700`). A directory that is
 refused is a CRITICAL at `on_critical_error`, and the store refuses its

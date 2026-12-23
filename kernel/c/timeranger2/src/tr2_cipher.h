@@ -76,6 +76,21 @@ extern "C"{
  *  and the tranger has no directory of the keys of the groups
  */
 #define TR2_CIPHER_NO_GROUPS_DIR (-5)
+/*
+ *  Only from the seal of timeranger2.c too: the keys of the group of the
+ *  record were deleted (its mark is there, see TR2_GONE_SUFFIX)
+ */
+#define TR2_CIPHER_GROUP_GONE   (-6)
+
+/*
+ *  A file of keys, and the mark that its delete leaves beside it: the same
+ *  name with another suffix of the same length. The mark holds the last
+ *  version of the deleted keys, {"last_version": 2}, never a key. While it
+ *  is there and the file of keys is not, no master makes the group again by
+ *  itself, and the keys that its keeper makes go on from that version.
+ */
+#define TR2_KEYS_SUFFIX         ".keys"
+#define TR2_GONE_SUFFIX         ".gone"
 
 /***************************************************************
  *              Structures
@@ -209,6 +224,8 @@ static inline const char *tr2_cipher_strerror(int error)
             return "the crypto library failed";
         case TR2_CIPHER_NO_GROUPS_DIR:
             return "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store";
+        case TR2_CIPHER_GROUP_GONE:
+            return "the keys of its group were deleted, so the group is locked: only its keeper makes new ones (create-store-key of the agent)";
         default:
             return "";
     }

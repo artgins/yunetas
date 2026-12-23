@@ -43,6 +43,9 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   and for those of a group. Its answer says that a yuno that has the keys
   in memory goes on WRITING with them, and how to end that: stop the yuno
   (the keys of a store), or `reload-keys` (the keys of a group).
+  It leaves the mark `<group>.gone` beside the file, with the last version
+  and no key. `list-store-keys` does not list it, and `create-store-key` of
+  the same group makes the version after it.
 
 No answer has a key. After the agent stops in order, `run_test.sh` checks
 that its log and the audit of its commands have no key either, that

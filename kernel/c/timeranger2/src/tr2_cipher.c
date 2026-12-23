@@ -233,6 +233,9 @@ PRIVATE int tr2_keys_file_make(hgobj gobj, const char *path);
 PRIVATE void wipe_json_keys(json_t *jn_keys);
 PRIVATE json_t *load_keys_file(hgobj gobj, const char *path);
 PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL new_file);
+PRIVATE int sync_directory_of(hgobj gobj, const char *path);
+PRIVATE int gone_mark_path(hgobj gobj, const char *path, char *bf, size_t bfsize);
+PRIVATE int gone_last_version(hgobj gobj, const char *path);
 PRIVATE json_t *keys_file_summary(hgobj gobj, json_t *jn_keys);
 PRIVATE int fingerprint(
     hgobj gobj,
@@ -577,36 +580,105 @@ PRIVATE int save_keys_file(hgobj gobj, const char *path, json_t *jn_keys, BOOL n
     unlink(tmp_path);   // with new_file it is a second name; after a rename it is gone
 
     if(ret == 0) {
-        /*
-         *  The name reaches the disk too
-         */
-        char dir_path[PATH_MAX];
-        snprintf(dir_path, sizeof(dir_path), "%s", path);
-        char *slash = strrchr(dir_path, '/');
-        if(slash && slash != dir_path) {
-            *slash = 0;
-        } else if(slash) {
-            dir_path[1] = 0;
-        } else {
-            snprintf(dir_path, sizeof(dir_path), ".");
-        }
-        int dir_fd = open(dir_path, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-        if(dir_fd < 0 || fsync(dir_fd) < 0) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot sync the directory of the file of keys",
-                "path",         "%s", dir_path,
-                "errno",        "%d", errno,
-                "serrno",       "%s", strerror(errno),
-                NULL
-            );
-        }
-        if(dir_fd >= 0) {
-            close(dir_fd);
-        }
+        sync_directory_of(gobj, path);  // a failure is a warning, already logged
     }
     return ret;
+}
+
+/***************************************************************************
+ *  The name of a file reaches the disk too: sync its directory. Return 0,
+ *  or -1 (a warning, logged)
+ ***************************************************************************/
+PRIVATE int sync_directory_of(hgobj gobj, const char *path)
+{
+    int ret = 0;
+    char dir_path[PATH_MAX];
+    snprintf(dir_path, sizeof(dir_path), "%s", path);
+    char *slash = strrchr(dir_path, '/');
+    if(slash && slash != dir_path) {
+        *slash = 0;
+    } else if(slash) {
+        dir_path[1] = 0;
+    } else {
+        snprintf(dir_path, sizeof(dir_path), ".");
+    }
+    int dir_fd = open(dir_path, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(dir_fd < 0 || fsync(dir_fd) < 0) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot sync the directory of the file of keys",
+            "path",         "%s", dir_path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        ret = -1;
+    }
+    if(dir_fd >= 0) {
+        close(dir_fd);
+    }
+    return ret;
+}
+
+/***************************************************************************
+ *  The path of the mark that the delete of a file of keys leaves: its name
+ *  with TR2_GONE_SUFFIX in the place of TR2_KEYS_SUFFIX (after the name,
+ *  when it has another suffix). Return 0, or -1 (logged).
+ ***************************************************************************/
+PRIVATE int gone_mark_path(hgobj gobj, const char *path, char *bf, size_t bfsize)
+{
+    size_t len = strlen(path);
+    size_t suffix_len = strlen(TR2_KEYS_SUFFIX);
+    if(len > suffix_len && strcmp(path + len - suffix_len, TR2_KEYS_SUFFIX) == 0) {
+        len -= suffix_len;
+    }
+    int ln = snprintf(bf, bfsize, "%.*s" TR2_GONE_SUFFIX, (int)len, path);
+    if(ln < 0 || (size_t)ln >= bfsize) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Path of the file of keys too long",
+            "path",         "%s", path,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
+ *  The last version of the keys that were deleted under this path: 0 when
+ *  none were, -1 (logged) when their mark does not read
+ ***************************************************************************/
+PRIVATE int gone_last_version(hgobj gobj, const char *path)
+{
+    char mark_path[PATH_MAX];
+    if(gone_mark_path(gobj, path, mark_path, sizeof(mark_path)) < 0) {
+        return -1;  // Error already logged
+    }
+    if(access(mark_path, F_OK) != 0) {
+        return 0;
+    }
+    json_t *jn_mark = load_keys_file(gobj, mark_path);
+    if(!jn_mark) {
+        return -1;  // Error already logged
+    }
+    json_t *jn_last = json_object_get(jn_mark, "last_version");
+    json_int_t last = json_integer_value(jn_last);
+    BOOL good = json_is_integer(jn_last) && last >= 0 && last <= 65535;
+    JSON_DECREF(jn_mark)
+    if(!good) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The mark of deleted keys has no good 'last_version' (0..65535)",
+            "path",         "%s", mark_path,
+            NULL
+        );
+        return -1;
+    }
+    return (int)last;
 }
 
 /***************************************************************************
@@ -653,10 +725,31 @@ PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path)
         );
         return NULL;
     }
+    /*
+     *  Keys that were deleted under this name wrote records with their
+     *  versions: the new keys go on from the last one, so an old record
+     *  says that its key is not here, and not that its bytes changed
+     */
+    int last = gone_last_version(gobj, path);
+    if(last < 0) {
+        return NULL;    // Error already logged
+    }
+    if(last >= 65535) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "The deleted keys of this name had the last version (65535): no key can be added",
+            "path",         "%s", path,
+            NULL
+        );
+        return NULL;
+    }
     if(tranger2_generate_key(gobj, hex, sizeof(hex)) < 0) {
         return NULL;    // Error already logged
     }
-    json_t *jn_keys = json_pack("{s:i, s:{s:s}}", "current", 1, "keys", "1", hex);
+    char version[16];
+    snprintf(version, sizeof(version), "%d", last + 1);
+    json_t *jn_keys = json_pack("{s:i, s:{s:s}}", "current", last + 1, "keys", version, hex);
     wipe(hex, sizeof(hex));
 
     json_t *jn_info = NULL;
@@ -724,6 +817,71 @@ PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path)
     wipe_json_keys(jn_keys);
     JSON_DECREF(jn_keys)
     return jn_info;
+}
+
+/***************************************************************************
+ *  Delete a file of keys. See timeranger2.h.
+ ***************************************************************************/
+PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path)
+{
+    char mark_path[PATH_MAX];
+    if(empty_string(path) || access(path, F_OK) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "Cannot delete the file of keys, it does not exist",
+            "path",         "%s", path? path: "",
+            NULL
+        );
+        return -1;
+    }
+    if(gone_mark_path(gobj, path, mark_path, sizeof(mark_path)) < 0) {
+        return -1;  // Error already logged
+    }
+
+    /*
+     *  The last version, of these keys and of others deleted before them. A
+     *  file (or a mark) that does not load is deleted all the same: its
+     *  versions are not known, and that is in the log.
+     */
+    int last = gone_last_version(gobj, path);
+    if(last < 0) {
+        last = 0;   // Error already logged
+    }
+    json_t *jn_info = tranger2_keys_file_info(gobj, path);  // NULL: Error already logged
+    int idx;
+    json_t *jn_version;
+    json_array_foreach(json_object_get(jn_info, "versions"), idx, jn_version) {
+        if(json_integer_value(jn_version) > last) {
+            last = (int)json_integer_value(jn_version);
+        }
+    }
+    JSON_DECREF(jn_info)
+
+    /*
+     *  The mark first: a machine that dies between the two has a mark and
+     *  its keys, which are in use as before
+     */
+    json_t *jn_mark = json_pack("{s:i}", "last_version", last);
+    int ret = jn_mark? save_keys_file(gobj, mark_path, jn_mark, FALSE): -1;
+    JSON_DECREF(jn_mark)
+    if(ret < 0) {
+        return -1;  // Error already logged
+    }
+    if(unlink(path) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot delete the file of keys",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return -1;
+    }
+    sync_directory_of(gobj, path);  // a failure is a warning, already logged
+    return 0;
 }
 
 /***************************************************************************

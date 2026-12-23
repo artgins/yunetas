@@ -376,7 +376,8 @@ PUBLIC int tranger2_set_keys_from_file(
    random generator of the crypto library. `bf` has 65 bytes at least.
    Return 0 or -1 (logged).
 
-   tranger2_keys_file_create(): a NEW file with one key, version 1. A file
+   tranger2_keys_file_create(): a NEW file with one key, version 1 (or the
+   one after the keys that were deleted under this name). A file
    that exists is never replaced: NULL, with the ERROR "Cannot create the
    file of keys, it exists".
 
@@ -388,9 +389,19 @@ PUBLIC int tranger2_set_keys_from_file(
    reload every replica (they learn the new key), then reload the master
    (it writes with the new key from then on).
 
+   tranger2_keys_file_delete(): deletes the file. Every record encrypted
+   with its keys is lost for good. It leaves a mark beside it, the same name
+   ended in ".gone" (<group>.gone for <group>.keys), with the last version
+   of the deleted keys and no key. The mark says that the group is deleted
+   and not new: with `autocreate` no master makes it again, so its appends
+   are refused. tranger2_keys_file_create() makes keys under that name
+   again, and their version is the one after the deleted ones. A file taken
+   away in another way (rm) leaves no mark. Return 0 or -1 (logged): the
+   file is there as it was.
+
    tranger2_keys_file_info(): what the file holds.
 
-   The three return a json that is yours, or NULL (logged):
+   Create, rotate and info return a json that is yours, or NULL (logged):
        {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
         "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
    `fingerprint`: 32 hex digits, the same for two files with the same keys
@@ -402,6 +413,7 @@ PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize);
 PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path);
 PUBLIC json_t *tranger2_keys_file_rotate(hgobj gobj, const char *path);
 PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path);
+PUBLIC int tranger2_keys_file_delete(hgobj gobj, const char *path);
 
 /*
    The WRAP of a file of keys: how the keys of a store or of a group go to
@@ -487,6 +499,8 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
    (about 2.4 KB of memory for each group in use). With `autocreate` a
    master makes the file of a group at its first record, and the
    directory when it is not there; without it, the keeper makes each one.
+   A group deleted with tranger2_keys_file_delete() is not made again: it
+   is locked until its keeper makes its keys.
    An empty directory name takes the directory away. Return 0 or -1
    (logged).
 

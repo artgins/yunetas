@@ -20,6 +20,9 @@
  *            4. an 'e2e' column cannot be a pkey2 of its topic: the engine
  *               reads a secondary key, and the client writes another text
  *               at each update. The topic is refused and not made.
+ *            5. the flag put on a column that has plain values: they stay
+ *               in clear until the client writes them encrypted, and each
+ *               open says with one WARNING how many nodes have one.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -47,6 +50,7 @@
 #define E2E_2   "e2e:1:a1b2c3d4:BBBBBBBBBBBBBBBB:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3OA=="
 #define MSG_NOT_E2E "Value of an 'e2e' column is not encrypted by the client (e2e:1:<key id>:<nonce>:<ciphertext>): refused"
 #define MSG_BAD_COL "An 'e2e' column is a plain string that the engine never reads"
+#define MSG_PLAIN_VALUES "An 'e2e' column has values in clear, written before it got the flag: they stay in clear until the client writes them encrypted"
 #define MSG_BAD_PKEY2 "Topic refused: a pkey2 is an 'e2e' column"
 
 /***************************************************************
@@ -146,6 +150,34 @@ PRIVATE int expect_str(const char *what, const char *found, const char *expected
     return 0;
 }
 
+/*
+ *  Close as a yuno does: the store stopped, and one turn of the loop for
+ *  what it cancelled
+ */
+PRIVATE void close_store(json_t *tranger, BOOL opened)
+{
+    if(opened) {
+        treedb_close_db(tranger, TREEDB);
+    }
+    tranger2_stop(tranger);
+    yev_loop_run_once(yev_loop);
+    tranger2_shutdown(tranger);
+}
+
+/*
+ *  The schema with another version, so that it goes over the one on disk
+ */
+PRIVATE json_t *with_version(json_t *schema, const char *version)
+{
+    json_object_set_new(schema, "schema_version", json_string(version));
+    json_object_set_new(
+        json_array_get(json_object_get(schema, "topics"), 0),
+        "topic_version",
+        json_string(version)
+    );
+    return schema;
+}
+
 /***************************************************************************
  *  1 and 2. Encrypted values are kept; plain values are refused
  ***************************************************************************/
@@ -213,8 +245,7 @@ PRIVATE int test_values(void)
     result += test_json(NULL);
 
     set_expected_results("1. the value after the treedb is opened again", NULL, NULL, NULL, 0);
-    treedb_close_db(tranger, TREEDB);
-    tranger2_shutdown(tranger);
+    close_store(tranger, TRUE);
     tranger = startup();
     if(!tranger || !treedb_open_db(tranger, TREEDB, schema_with(GOOD_COL), 0)) {
         printf("%sERROR%s --> the treedb did not open again\n", On_Red BWhite, Color_Off);
@@ -223,8 +254,7 @@ PRIVATE int test_values(void)
     discard_expected_results();
     node = treedb_get_node(tranger, TREEDB, "notes", "n1");
     result += expect_str("1. the value after a reload", kw_get_str(0, node, "secret", "", 0), E2E_2);
-    treedb_close_db(tranger, TREEDB);
-    tranger2_shutdown(tranger);
+    close_store(tranger, TRUE);
 
     return result;
 }
@@ -264,14 +294,11 @@ PRIVATE int test_bad_columns(void)
             printf("%sERROR%s --> %s: the topic was made: %s\n", On_Red BWhite, Color_Off, name, bad_cols[i]);
             result += -1;
         }
-        if(treedb) {
-            treedb_close_db(tranger, TREEDB);
-        }
         if(seen < 1) {
             printf("%sERROR%s --> %s: the cause was not said\n", On_Red BWhite, Color_Off, name);
             result += -1;
         }
-        tranger2_shutdown(tranger);
+        close_store(tranger, treedb != NULL);
     }
     return result;
 }
@@ -298,10 +325,7 @@ PRIVATE int test_e2e_pkey2(void)
         printf("%sERROR%s --> 4: a topic with a plain pkey2 was not made\n", On_Red BWhite, Color_Off);
         result += -1;
     }
-    if(treedb) {
-        treedb_close_db(tranger, TREEDB);
-    }
-    tranger2_shutdown(tranger);
+    close_store(tranger, treedb != NULL);
 
     set_expected_results("4. a pkey2 that is an e2e column", NULL, NULL, NULL, 0);
     rmrdir(path_database);
@@ -318,10 +342,66 @@ PRIVATE int test_e2e_pkey2(void)
         printf("%sERROR%s --> 4: the cause was not said\n", On_Red BWhite, Color_Off);
         result += -1;
     }
-    if(treedb) {
-        treedb_close_db(tranger, TREEDB);
-    }
-    tranger2_shutdown(tranger);
+    close_store(tranger, treedb != NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  5. The flag on a column that has plain values: they stay in clear until
+ *  the client encrypts them, and each open says how many there are
+ ***************************************************************************/
+#define PLAIN_COL "{'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent','writable']}"
+
+PRIVATE int test_flag_over_plain_values(void)
+{
+    int result = 0;
+
+    set_expected_results("5. setup", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    json_t *tranger = startup();
+    treedb_open_db(tranger, TREEDB, schema_with(PLAIN_COL), 0);
+    treedb_create_node(tranger, TREEDB, "notes",
+        json_pack("{s:s, s:s, s:s}", "id", "n1", "title", "a", "secret", "in clear 1"));
+    treedb_create_node(tranger, TREEDB, "notes",
+        json_pack("{s:s, s:s, s:s}", "id", "n2", "title", "b", "secret", "in clear 2"));
+    treedb_create_node(tranger, TREEDB, "notes",
+        json_pack("{s:s, s:s}", "id", "n3", "title", "empty"));
+    close_store(tranger, TRUE);
+    discard_expected_results();
+
+    set_expected_results("5. the open says how many values are in clear",
+        json_pack("[{s:s}, {s:s}, {s:s, s:s, s:s, s:i}]",
+            "msg", "Re-Creating topic_var.json",
+            "msg", "Re-Creating topic_cols.json",
+            "msg", MSG_PLAIN_VALUES, "topic_name", "notes", "col", "secret", "nodes", 2
+        ), NULL, NULL, 1
+    );
+    tranger = startup();
+    treedb_open_db(tranger, TREEDB, with_version(schema_with(GOOD_COL), "2"), 0);
+    json_t *node = treedb_get_node(tranger, TREEDB, "notes", "n1");
+    result += expect_str("5. the value is as it was", kw_get_str(0, node, "secret", "", 0), "in clear 1");
+    node = treedb_update_node(tranger, node, json_pack("{s:s}", "secret", E2E_1), TRUE);
+    result += expect_str("5. the client encrypts it", kw_get_str(0, node, "secret", "", 0), E2E_1);
+    result += test_json(NULL);
+
+    set_expected_results("5. one value less in clear",
+        json_pack("[{s:s, s:i}]", "msg", MSG_PLAIN_VALUES, "nodes", 1), NULL, NULL, 1
+    );
+    close_store(tranger, TRUE);
+    tranger = startup();
+    treedb_open_db(tranger, TREEDB, with_version(schema_with(GOOD_COL), "2"), 0);
+    node = treedb_get_node(tranger, TREEDB, "notes", "n2");
+    node = treedb_update_node(tranger, node, json_pack("{s:s}", "secret", E2E_2), TRUE);
+    result += expect_str("5. the last one", kw_get_str(0, node, "secret", "", 0), E2E_2);
+    result += test_json(NULL);
+
+    set_expected_results("5. all encrypted: nothing is said", NULL, NULL, NULL, 1);
+    close_store(tranger, TRUE);
+    tranger = startup();
+    treedb_open_db(tranger, TREEDB, with_version(schema_with(GOOD_COL), "2"), 0);
+    close_store(tranger, TRUE);
+    result += test_json(NULL);
 
     return result;
 }
@@ -342,6 +422,7 @@ PRIVATE int do_test(void)
     result += test_values();
     result += test_bad_columns();
     result += test_e2e_pkey2();
+    result += test_flag_over_plain_values();
 
     rmrdir(path_database);
     return result;

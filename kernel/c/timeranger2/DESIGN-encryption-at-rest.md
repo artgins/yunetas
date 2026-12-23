@@ -619,7 +619,7 @@ The test is `tests/c/c_agent_store_keys` (the real agent in a sandbox).
 | `create-store-key name=<name>` | Makes `/yuneta/agent/keys/<name>.keys`, mode `0600`, with one random key. A name that exists is refused |
 | `rotate-store-key name=<name>` | Adds a key version to the file, the new current one. The old versions stay |
 | `list-store-keys` | For each file: its name, its path, its versions, the current one and its fingerprint |
-| `delete-store-key name=<name> force=1` | Deletes the file. Every record encrypted with its keys is lost for good |
+| `delete-store-key name=<name> force=1` | Deletes the file, and leaves the mark `<name>.gone` beside it. Every record encrypted with its keys is lost for good |
 
 No answer, log or audit record has a key. A file is written whole or not at
 all: a file beside it, synced, then put under its name.
@@ -705,6 +705,23 @@ their version, which stays in the file.
   `reload-keys` keeps the keys it had when their file does not load. For the
   keys of a group, `reload-keys` is enough: it forgets the keys of the
   groups, and the group is locked at its next record.
+- **A delete leaves a mark**, `<name>.gone` beside the file (for a group,
+  `<group>.gone`), mode `0600`, with the last version of the deleted keys and
+  no key:
+
+  ```json
+  {"last_version": 2}
+  ```
+
+  It tells a deleted group from a new one (§15), and `create-store-key` makes
+  the next keys of that name with the version after it (3 here). So an old
+  record says that its key is not here, and never that its bytes changed.
+- **`reload-keys` sets the groups again too**, as the start does
+  (`groups_keys_dir`, `topic_groups`). A store that started with no file of
+  keys, or whose directory of groups was refused, gets its groups when the
+  fault is over. When the groups cannot be set, the answer is -1. The appends
+  of a store that never had its groups stay refused: they would be written
+  with the key of the store. A store that had them keeps them.
 
 ### What it does not do
 
@@ -783,8 +800,9 @@ In a yuno, with the configuration of its tranger:
 }
 ```
 
-With `groups_autocreate` the master makes the file of keys of a group at its
-first record. Without it, the keeper makes each one:
+With `groups_autocreate` the master makes the file of keys of a NEW group at
+its first record. A group whose keys were deleted is not made again (below).
+Without it, the keeper makes each one:
 
 ```bash
 ycommand -c 'create-store-key name=mydb group=dev-17'
@@ -811,6 +829,22 @@ What a group gives:
 - **A locked group.** A group with no file of keys is locked: its records are
   not read, and its appends are refused with the ERROR of an append that
   cannot be encrypted. They are never written with the key of the store.
+- **A deleted group stays locked, with `groups_autocreate` too.** The list of
+  a key loads all its records or is refused. New keys made by themselves would
+  take each new record of the key with an answer 0, behind old records that
+  nobody can open: no list would load them. So only the keeper makes the group
+  again. To use the name again, take the old records of its keys away first:
+
+  ```bash
+  ycommand -c 'command-yuno id=<id> service=<tranger> command=delete-key topic_name=tracks key=dev-17 force=1'
+  ycommand -c 'create-store-key name=mydb group=dev-17'
+  ycommand -c 'command-yuno id=<id> service=<tranger> command=reload-keys'
+  ```
+
+  The mark is made by `delete-store-key` (`tranger2_keys_file_delete()`). A
+  file taken away by hand (`rm`), or a directory of groups that was lost,
+  leaves no mark, and with `groups_autocreate` the group is then a new one.
+  Delete the keys of a group with the agent only.
 - **A read does not depend on what is said now.** A record of a group is a
   frame with the id of its group (the first 8 bytes of
   HMAC-SHA256("tr2-group", name)). The store finds the file of keys by that
@@ -978,6 +1012,13 @@ editor of gobj-ui.
   ```c
   'pkey2s': 'secret',     /* refused: 'secret' has the flag 'e2e' */
   ```
+- **The flag encrypts nothing by itself.** On a column that already has
+  values, they stay in clear until the client writes them encrypted. Each open
+  of the treedb says it with one WARNING for each column, with the number of
+  nodes: *"An 'e2e' column has values in clear, written before it got the
+  flag..."*. An application that adds the flag reads each value, encrypts it
+  and updates its node. The old records of the node keep the plain value: the
+  store only adds.
 - The server can do nothing with the value: no filter, no sort, no alarm, no
   check of its content.
 - The flag is in the vocabulary of `treedb_system_schema.c`
@@ -1040,6 +1081,9 @@ const descriptor2 = await e2e_change_passphrase(
   `e2e_change_passphrase()`), and the application should ask for several
   words. `e2e_open_key()` takes the passphrase that the descriptor was made
   with, of any length.
+- **The passphrase is hashed in its Unicode form NFC.** The same letters typed
+  on two devices can be other code points (an `é` is one, or an `e` and an
+  accent), and without this the second device answers *"wrong passphrase"*.
 - **Post-quantum as it is**: only symmetric keys of 256 bits (§3).
 - The key in memory is a `CryptoKey` that cannot be exported.
 

@@ -205,9 +205,15 @@ whose `keys_file` does not load:
 - A third `C_TRANGER` has `groups_keys_dir`, `groups_autocreate` and
   `topic_groups` with `"{key}"`: the file of keys of a group is made at its
   first record, `cipher-info` names the group, and after the file is
-  deleted and `reload-keys` the records of the group are not read.
+  deleted and `reload-keys` the records of the group are not read and its
+  appends are refused: no new keys are made.
 - A fourth `C_TRANGER` has `topic_groups` and no `groups_keys_dir`, and a
   fifth has a group of a topic that is not a name: each one logs a CRITICAL
   (*"The groups of the store cannot be set: its appends are refused"*), and
   its `add-record` is refused with nothing written. A record of a group is
-  never written with the key of the store.
+  never written with the key of the store: `reload-keys` of the fourth one
+  answers -1, and its appends stay refused.
+- Two faults of the start that `reload-keys` ends, with no restart: a
+  `keys_file` that is not there, and a directory of groups that others can
+  read. When the fault is over, `reload-keys` answers 0 and the next record is
+  written with the keys of its group.

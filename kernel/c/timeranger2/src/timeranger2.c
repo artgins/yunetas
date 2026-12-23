@@ -1754,9 +1754,32 @@ PRIVATE const char *resolve_group(
 }
 
 /***************************************************************************
+ *  Were the keys of a group deleted? tranger2_keys_file_delete() leaves a
+ *  mark beside the file (TR2_GONE_SUFFIX). The mark of a group that has
+ *  keys again says nothing: ask only when there is no file of keys.
+ ***************************************************************************/
+PRIVATE BOOL group_is_gone(json_t *tranger, const char *group)
+{
+    const char *directory = json_string_value(json_object_get(tranger, "cipher_groups_dir"));
+    if(empty_string(directory) || !tranger2_group_name_ok(group)) {
+        return FALSE;
+    }
+    char filename[NAME_MAX + 1];
+    char path[PATH_MAX];
+    snprintf(filename, sizeof(filename), "%s" TR2_GONE_SUFFIX, group);
+    if(!build_path(path, sizeof(path), directory, filename, NULL)) {
+        return FALSE;   // Error already logged
+    }
+    return access(path, F_OK) == 0? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The keyring of a group, loaded from its file of keys the first time
  *  (<cipher_groups_dir>/<group>.keys) and kept. With `make` (an append)
- *  and the autocreate of the directory, a group with no file gets one.
+ *  and the autocreate of the directory, a NEW group with no file gets one.
+ *  A group whose keys were deleted does not: new keys under the same id
+ *  and version make its old records look changed, and each new record would
+ *  be acknowledged behind a history that no list loads.
  *  NULL: the group is locked (no file), or its file does not load (logged).
  ***************************************************************************/
 PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *group, BOOL make)
@@ -1775,13 +1798,14 @@ PRIVATE tr2_keyring_t *group_keyring(hgobj gobj, json_t *tranger, const char *gr
 
     char filename[NAME_MAX + 1];
     char path[PATH_MAX];
-    snprintf(filename, sizeof(filename), "%s.keys", group);
+    snprintf(filename, sizeof(filename), "%s" TR2_KEYS_SUFFIX, group);
     if(!build_path(path, sizeof(path), directory, filename, NULL)) {
         return NULL;    // Error already logged
     }
     if(access(path, F_OK) != 0) {
         if(!make || !json_is_true(json_object_get(tranger, "cipher_groups_autocreate")) ||
-                !json_is_true(json_object_get(tranger, "master"))) {
+                !json_is_true(json_object_get(tranger, "master")) ||
+                group_is_gone(tranger, group)) {
             return NULL;    // a locked group
         }
         if(cipher_ops->make_file(gobj, path) < 0) {
@@ -1943,7 +1967,7 @@ PRIVATE int cipher_seal(
             }
             tr2_keyring_t *group_kr = group_keyring(gobj, tranger, group, TRUE);
             if(!group_kr) {
-                return TR2_CIPHER_NO_KEY;
+                return group_is_gone(tranger, group)? TR2_CIPHER_GROUP_GONE: TR2_CIPHER_NO_KEY;
             }
             return cipher_ops->seal(
                 gobj, group_kr, record_topic_name, key, file_id, offset, plain, plain_len, frame

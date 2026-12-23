@@ -1758,6 +1758,15 @@ the yuno reads and writes the records of the group with the keys it has in
 memory. The answers of the commands name the group (*"keys of the group
 dev-17 of mydb have the version 2..."*).
 
+The delete leaves a mark beside the file, `dev-17.gone`, with the last version
+of the deleted keys and no key. While it is there the group stays locked, with
+`groups_autocreate` too, until `create-store-key` makes its keys again (their
+version goes on from the last one). Before that, take the old records of the
+keys of the group away with the `delete-key` command of the tranger: a list
+with records that nobody can open is refused. Do not delete a file of keys
+with `rm`: it leaves no mark, and with `groups_autocreate` the group is made
+again at its next record.
+
 A group is named as the store names it: the name of a file, with no `/` and
 not starting with `.`. The name of the store (`name=`) is of
 `[A-Za-z0-9._-]`; the name of a group is not. With the group `"{key}"` of a

@@ -17,6 +17,10 @@
  *         records are not read any more, and the other group is.
  *      4. autocreate: the file of keys of a new group is made at its
  *         first record, with mode 0600.
+ *         4b. A group whose keys were deleted with
+ *         tranger2_keys_file_delete() is locked, with autocreate too:
+ *         its keeper makes its keys again, with the version after the
+ *         deleted ones.
  *      5. the group of a key said for the key, a key said to be of the
  *         store ("") in a topic with a group, and a resolver.
  *      6. the rotation of the key of a group: after
@@ -71,6 +75,8 @@
 #define MSG_LIST_REFUSED "Cannot load the history of the list's key"
 #define MSG_NOT_APPENDED "Cannot append record, it must be encrypted and it cannot be: nothing written"
 #define CAUSE_NO_GROUPS_DIR "its key is of a group, and the store has no directory of the keys of the groups (tranger2_set_groups_dir): a record of a group is never written with the key of the store"
+#define CAUSE_GROUP_GONE "the keys of its group were deleted, so the group is locked: only its keeper makes new ones (create-store-key of the agent)"
+#define CAUSE_NO_KEY "the store has not the key of the record (tranger2_set_keys), or the group of the record is locked"
 #define MSG_GROUPS_ONLY_READ "The store does not encrypt any more: the keys of its groups only read"
 
 /***************************************************************
@@ -329,8 +335,10 @@ PRIVATE int test_groups_by_key(void)
     /*
      *  A group frame has 40 bytes more than the text, and no NUL after it
      */
-    char *text = json_dumps(json_pack("{s:s, s:I, s:i, s:s}",
-        "id", "C", "tm", (json_int_t)(DAY1 + 1), "v", 1, "text", MARK), JSON_COMPACT);
+    json_t *jn_record = json_pack("{s:s, s:I, s:i, s:s}",
+        "id", "C", "tm", (json_int_t)(DAY1 + 1), "v", 1, "text", MARK);
+    char *text = json_dumps(jn_record, JSON_COMPACT);
+    JSON_DECREF(jn_record)
     result += expect_int("1. size of a group frame", content_size("C"), (long)strlen(text) + 40);
     gbmem_free(text);
 
@@ -409,6 +417,112 @@ PRIVATE int test_autocreate(void)
     }
     result += check_key(tranger, "dev1", "4. the group", "dev1@1 dev1@2");
     tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    return result;
+}
+
+/***************************************************************************
+ *  4b. A group whose keys were deleted (tranger2_keys_file_delete()) is
+ *  locked, with autocreate too: a new key under the same id and version
+ *  acknowledged each new record behind a history that no list loads. Its
+ *  keeper makes its keys again, with the version after the deleted ones.
+ ***************************************************************************/
+PRIVATE int test_deleted_group(void)
+{
+    int result = 0;
+    char path[PATH_MAX];
+    char mark_path[PATH_MAX];
+    struct stat st;
+
+    set_expected_results("4b. setup", NULL, NULL, NULL, 0);
+    json_t *tranger = new_store(TRUE);
+    if(!tranger) {
+        return -1;
+    }
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    result += (append(tranger, "A", 1) < 0)? -1: 0;
+    result += (append(tranger, "C", 1) < 0)? -1: 0;
+    group_path(path, sizeof(path), "A");
+    json_t *jn_info = tranger2_keys_file_rotate(0, path);
+    JSON_DECREF(jn_info)
+    result += tranger2_forget_group(tranger, "A");
+    result += (append(tranger, "A", 2) < 0)? -1: 0;     // with the version 2
+    discard_expected_results();
+
+    long size = content_size("A");
+    set_expected_results("4b. a deleted group is locked, with autocreate too",
+        json_pack("[{s:s, s:s}, {s:s, s:s}, {s:s}, {s:s, s:s}]",
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_GROUP_GONE,
+            "msg", MSG_NOT_READ, "cause", CAUSE_NO_KEY,
+            "msg", MSG_LIST_REFUSED,
+            "msg", MSG_NOT_APPENDED, "cause", CAUSE_GROUP_GONE
+        ), NULL, NULL, 1
+    );
+    result += expect_int("4b. the delete", tranger2_keys_file_delete(0, path), 0);
+    result += expect_int("4b. the file of keys is gone", access(path, F_OK), -1);
+    build_path(mark_path, sizeof(mark_path), path_groups, "A.gone", NULL);
+    if(stat(mark_path, &st) < 0 || (st.st_mode & 07777) != 0600) {
+        printf("%sERROR%s --> 4b: no mark of the deleted group, or not 0600\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_t *jn_mark = json_load_file(mark_path, 0, NULL);
+    json_t *jn_only = json_pack("{s:i}", "last_version", 2);
+    if(!json_equal(jn_mark, jn_only)) {
+        printf("%sERROR%s --> 4b: the mark is not the last version alone\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_mark)
+    JSON_DECREF(jn_only)
+    result += tranger2_forget_group(tranger, NULL);     // reload-keys
+    if(append(tranger, "A", 3) == 0) {
+        printf("%sERROR%s --> 4b: the append of a deleted group was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += expect_int("4b. nothing written", content_size("A"), size);
+    result += expect_int("4b. and no new keys", access(path, F_OK), -1);
+    result += check_key(tranger, "A", "4b. the deleted group", NULL);
+    result += check_key(tranger, "C", "4b. the other group", "C@1");
+    tranger2_shutdown(tranger);
+    tranger = startup(TRUE, TRUE, TRUE);                // and after a restart
+    tranger2_open_topic(tranger, TOPIC_NAME, FALSE);
+    result += tranger2_set_topic_group(tranger, TOPIC_NAME, "{key}");
+    if(append(tranger, "A", 4) == 0) {
+        printf("%sERROR%s --> 4b: the append after a restart was taken\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    result += test_json(NULL);
+
+    set_expected_results("4b. its keeper makes its keys again",
+        json_pack("[{s:s, s:s, s:i}, {s:s}]",
+            "msg", MSG_NOT_READ, "cause", CAUSE_NO_KEY, "key_version", 1,
+            "msg", MSG_LIST_REFUSED
+        ), NULL, NULL, 1
+    );
+    jn_info = tranger2_keys_file_create(0, path);
+    result += expect_int("4b. the version after the deleted ones",
+        (long)kw_get_int(0, jn_info, "current", 0, 0), 3);
+    result += expect_int("4b. and only that key",
+        (long)json_array_size(json_object_get(jn_info, "versions")), 1);
+    JSON_DECREF(jn_info)
+    /*  An old record says that its key is not here, not that it changed  */
+    result += check_key(tranger, "A", "4b. the old records", NULL);
+    /*  The old records out of the way, the key starts again  */
+    result += tranger2_delete_key(tranger, TOPIC_NAME, "A");
+    result += (append(tranger, "A", 5) < 0)? -1: 0;
+    result += check_key(tranger, "A", "4b. the new records", "A@5");
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    set_expected_results("4b. deleted twice, and what cannot be deleted",
+        json_pack("[{s:s}]", "msg", "Cannot delete the file of keys, it does not exist"), NULL, NULL, 1
+    );
+    result += expect_int("4b. the second delete", tranger2_keys_file_delete(0, path), 0);
+    result += expect_int("4b. of a file that is not there", tranger2_keys_file_delete(0, path), -1);
+    jn_info = tranger2_keys_file_create(0, path);
+    result += expect_int("4b. the versions never go back",
+        (long)kw_get_int(0, jn_info, "current", 0, 0), 4);
+    JSON_DECREF(jn_info)
     result += test_json(NULL);
 
     return result;
@@ -999,6 +1113,7 @@ PRIVATE int do_test(void)
 
     result += test_groups_by_key();
     result += test_autocreate();
+    result += test_deleted_group();
     result += test_who_says_the_group();
     result += test_group_rotation();
     result += test_refused();
