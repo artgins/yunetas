@@ -1107,6 +1107,44 @@ PRIVATE BOOL queue_takes_message(hgobj gobj)
 }
 
 /***************************************************************************
+ *  FALSE when the time of the message (the tkey of the queue) is a text that
+ *  is no date: the store refuses such a record. It is the fault of that
+ *  message alone, so it is refused before its save: the queue does not stop
+ *  taking messages for it, and in a batch it takes no other message with it.
+ *  The message comes from a peer: a WARNING.
+ ***************************************************************************/
+PRIVATE BOOL message_has_good_time(
+    hgobj gobj,
+    json_t *jn_msg      // not owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *tkey = gobj_read_str_attr(gobj, "tkey");
+    if(empty_string(tkey)) {
+        return TRUE;
+    }
+    BOOL fits = TRUE;
+    uint64_t tm = tranger2_record_tkey_time(trq_topic(priv->trq_msgs), jn_msg, &fits);
+    if(fits || tm != 0) {
+        return TRUE;    // a time that does not fit is saved cut, the append says it
+    }
+
+    priv->dropped_msgs++;
+    const char *text = json_string_value(json_object_get(jn_msg, tkey));
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_QUEUE,
+        "msg",          "%s", "Queue refuses a message, its time is a text that is no date",
+        "tkey",         "%s", tkey,
+        "value",        "%.*s", text? utf8_prefix_len(text, 64): 0, text? text: "",
+        "queue",        "%s", gobj_read_str_attr(gobj, "tranger_database"),
+        NULL
+    );
+    return FALSE;
+}
+
+/***************************************************************************
  *  The json that the queue saves of a message: YOURS
  ***************************************************************************/
 PRIVATE json_t *message_to_save(
@@ -1268,6 +1306,10 @@ PRIVATE q_msg_t *enqueue_message(
      *  (kw_serialize()), so its reference is a json one.
      */
     json_t *jn_msg = message_to_save(gobj, kw);
+    if(!message_has_good_time(gobj, jn_msg)) {
+        JSON_DECREF(jn_msg)
+        return 0;   // Error already logged
+    }
     q_msg_t *msg = trq_append(
         priv->trq_msgs,
         json_incref(jn_msg)
@@ -1300,6 +1342,11 @@ PRIVATE int save_message_in_batch(
     if(!queue_takes_message(gobj)) {
         return -1;
     }
+    json_t *jn_msg = message_to_save(gobj, kw);
+    if(!message_has_good_time(gobj, jn_msg)) {
+        JSON_DECREF(jn_msg)
+        return -1;  // Error already logged
+    }
 
     json_t *jn_ack = kw_get_dict_value(gobj, kw, "__temp__`ack", 0, 0);
     if(!json_absent(jn_ack)) {
@@ -1308,7 +1355,7 @@ PRIVATE int save_message_in_batch(
             "ack", jn_ack
         ));
     }
-    json_array_append_new(priv->unsaved_msgs, message_to_save(gobj, kw));
+    json_array_append_new(priv->unsaved_msgs, jn_msg);
 
     if(json_array_size(priv->unsaved_msgs) >= priv->save_batch_msgs) {
         save_messages(gobj);

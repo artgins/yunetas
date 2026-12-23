@@ -16,7 +16,10 @@
  *                 message does not go before them.
  *              5. A gate that stops with messages that wait saves them: they
  *                 are in the queue, and sent, at the next start.
- *              6. A disk that gets full in the middle of a batch: what fits is
+ *              6. A message whose time is no date is refused in its send, and
+ *                 the others of its batch are saved. The same with no batch,
+ *                 and the queue goes on.
+ *              7. A disk that gets full in the middle of a batch: what fits is
  *                 saved and sent, the rest is counted in dropped_msgs, and
  *                 each `ack` says which is which.
  *
@@ -225,6 +228,21 @@ PRIVATE int send_messages(hgobj gobj, int n, BOOL with_ack)
 }
 
 /***************************************************************************
+ *  A message whose time (the tkey of the queue) is a text that is no date
+ ***************************************************************************/
+PRIVATE int send_bad_time(hgobj gobj)
+{
+    return gobj_send_event(gobj_find_service("output-q", TRUE), EV_SEND_MESSAGE,
+        json_pack("{s:s, s:s, s:{s:s, s:i}}",
+            "id", "1",
+            "tm", "yesterday or so",
+            "__temp__", "channel", "input-2", "ack", 1000
+        ),
+        gobj
+    );
+}
+
+/***************************************************************************
  *  Compare a list with the expected one, and empty it
  ***************************************************************************/
 PRIVATE void expect(hgobj gobj, const char *step, const char *what, json_t *jn_got, json_t *jn_expected)  // owned
@@ -347,9 +365,27 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             break;
         }
 
-        case 5: {
+        case 5:
+            send_messages(gobj, 1, TRUE);
+            check(gobj, "6. refused in a batch", send_bad_time(gobj) == -1);
+            send_messages(gobj, 2, TRUE);
+            break;
+
+        case 6:
+            expect(gobj, "6. the others are sent", "sent", priv->taken, json_pack("[i,i,i]", 23, 24, 25));
+            expect(gobj, "6. the others are in the disk", "acks", priv->synced, json_pack("[[i,i,i,i]]", 0, 23, 24, 25));
+
+            gobj_write_integer_attr(gate, "save_batch_msgs", 1);
+            check(gobj, "6. refused alone", send_bad_time(gobj) == -1);
+            check(gobj, "6. the queue goes on", send_messages(gobj, 1, FALSE) == 0);
+            expect(gobj, "6. the next one is sent", "sent", priv->taken, json_pack("[i]", 26));
+            check(gobj, "6. counted", gobj_read_integer_attr(gate, "dropped_msgs") == 2);
+            gobj_write_integer_attr(gate, "save_batch_msgs", 5);
+            break;
+
+        case 7: {
             /*  Room for two messages and a bit: all have the same size  */
-            size_t size = strlen("{\"id\":\"1\",\"n\":23,\"__rowid__\":\"__rowid__\"}") + 1;
+            size_t size = strlen("{\"id\":\"1\",\"n\":27,\"__rowid__\":\"__rowid__\"}") + 1;
             signal(SIGXFSZ, SIG_IGN);
             struct rlimit rl;
             getrlimit(RLIMIT_FSIZE, &rl);
@@ -358,13 +394,13 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             send_messages(gobj, 5, TRUE);
             setrlimit(RLIMIT_FSIZE, &rl);
 
-            expect(gobj, "6. nothing is said inside the send", "acks", priv->synced, json_array());
-            expect(gobj, "6. what fits is sent", "sent", priv->taken, json_pack("[i,i]", 23, 24));
-            check(gobj, "6. the rest is counted", gobj_read_integer_attr(gate, "dropped_msgs") == 3);
+            expect(gobj, "7. nothing is said inside the send", "acks", priv->synced, json_array());
+            expect(gobj, "7. what fits is sent", "sent", priv->taken, json_pack("[i,i]", 27, 28));
+            check(gobj, "7. the rest is counted", gobj_read_integer_attr(gate, "dropped_msgs") == 2 + 3);
             break;
         }
 
-        case 6: {
+        case 8: {
             json_t *jn_saved = json_array();
             json_t *jn_lost = json_array();
             int idx; json_t *jn_event;
@@ -373,8 +409,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 json_array_remove(jn_event, 0);
                 json_array_extend(saved? jn_saved: jn_lost, jn_event);
             }
-            expect(gobj, "6. in the disk", "acks", jn_saved, json_pack("[i,i]", 23, 24));
-            expect(gobj, "6. not saved", "acks", jn_lost, json_pack("[i,i,i]", 25, 26, 27));
+            expect(gobj, "7. in the disk", "acks", jn_saved, json_pack("[i,i]", 27, 28));
+            expect(gobj, "7. not saved", "acks", jn_lost, json_pack("[i,i,i]", 29, 30, 31));
             JSON_DECREF(jn_saved)
             JSON_DECREF(jn_lost)
             set_yuno_must_die();

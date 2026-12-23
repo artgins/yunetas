@@ -239,6 +239,10 @@ Encryption at rest of the stores, in three levels: the key of the system
 
 ### Fixed
 
+- **A message with a bad time no longer stops the queue of a `C_QIOGATE`.** The
+  store refuses a record whose `tkey` is a text that is not a date. The gate
+  took it for a disk that fails: it refused the messages of every sender for up
+  to one second. Now it refuses that message alone, with `-1` and a WARNING.
 - **After a power cut, no row reads the content of another record.** An
   append writes the content of a record and then its md2 row. They are two
   files, and in a power cut the row can reach the disk without the content.

@@ -503,6 +503,10 @@ takes the message, and at that moment the message is not saved yet:
 - A message that cannot be saved (a full disk) is counted in `dropped_msgs`, and
   the ERROR *"Queue refuses new messages"* says it. Its sender got a 0.
 
+A message whose time (the `tkey` of the queue) is a text that is not a date is
+refused in its own send, with `-1` and a WARNING. The other messages are saved,
+with batches or without them.
+
 A sender that must know puts an `ack` in its message, and
 [`EV_QUEUE_SYNCED`](#c-qiogate-synced) gives it back: with result `0` when the
 message is in the disk, and with `-1` when it was not saved. So with

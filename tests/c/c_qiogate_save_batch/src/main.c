@@ -125,7 +125,11 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}]",    // the full disk of the last step
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        // step 6
+        "msg", "Queue refuses a message, its time is a text that is no date",
+        "msg", "Queue refuses a message, its time is a text that is no date",
+        // the full disk of the last step
         "msg", "Batch of records not written: it was cut back, and its records are appended one by one",
         "msg", "Cannot append record, short write of its content: the file size limit or the disk is full",
         "msg", "Queue refuses new messages"
