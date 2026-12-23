@@ -167,6 +167,9 @@ build "$WORK/sktutil"
 #   one's timer fires, nothing is logged as an error. Up to 7.28.6
 #   js_gclass imported from "yunetas", a package that does not exist, and
 #   could not load at all; js_gclass_service did not exist.
+#   Its src/ is copied beside a double of the one package it imports
+#   (@noble/post-quantum, of e2e.js, which npm builds into dist/): no
+#   template uses it, and a tree with no `npm install` has it not.
 #
 JSDIR="$WORK/js"
 mkdir -p "$JSDIR/node_modules/@yuneta/gobj-js"
@@ -179,8 +182,12 @@ if [ -f "$JSDIR/c_sktjs.js" ] && [ -f "$JSDIR/c_sktjsvc.js" ]; then
     sed -i 's|trace_msg("Timeout");|trace_msg("Timeout service");|' "$JSDIR/c_sktjsvc.js"
     if command -v node > /dev/null 2>&1; then
         printf '{"type": "module", "exports": "./index.js"}\n' > "$JSDIR/node_modules/@yuneta/gobj-js/package.json"
-        printf 'export * from "%s/kernel/js/gobj-js/src/index.js";\n' "$YUNETAS_BASE" \
-            > "$JSDIR/node_modules/@yuneta/gobj-js/index.js"
+        cp -r "$YUNETAS_BASE/kernel/js/gobj-js/src" "$JSDIR/node_modules/@yuneta/gobj-js/src" || \
+            fail "no src/ in kernel/js/gobj-js: run git submodule update --init"
+        printf 'export * from "./src/index.js";\n' > "$JSDIR/node_modules/@yuneta/gobj-js/index.js"
+        mkdir -p "$JSDIR/node_modules/@noble/post-quantum"
+        printf '{"type": "module"}\n' > "$JSDIR/node_modules/@noble/post-quantum/package.json"
+        printf 'export const ml_kem768 = null;\n' > "$JSDIR/node_modules/@noble/post-quantum/ml-kem.js"
         cat > "$JSDIR/run.mjs" <<'JS'
 import {
     gobj_start_up, gobj_create_yuno, gobj_create, gobj_create_service,

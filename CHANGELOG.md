@@ -189,6 +189,11 @@ Encryption at rest of the stores, in three levels: the key of the system
   the topic. And the save of an `e2e` column with no default is taken: its
   empty `default` was read as a plain value. Test:
   `test_c_treedb_system_schema`.
+- **Two tests.** `yuno_skeleton/templates` loads the `src/` of gobj-js with
+  node, and `e2e.js` imports a package that only an `npm install` brings: the
+  test gives it a double. `test_c_qiogate_send` ended in a SIGSEGV on a disk
+  with less than 10 % free, where the queue refuses the messages: now it fails
+  and says it.
 
 ### Performance
 

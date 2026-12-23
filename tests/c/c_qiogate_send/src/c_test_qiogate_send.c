@@ -97,6 +97,7 @@ PRIVATE void check_frame(
     json_int_t rowid
 );
 PRIVATE void send_ack(hgobj gobj, hgobj q, const char *frame);
+PRIVATE BOOL frame_is(json_t *frames, int idx, const char *expected);
 PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata);
 PRIVATE void test_close_inside_a_send(hgobj gobj, hgobj q);
 PRIVATE void start_batch(hgobj gobj, hgobj q);
@@ -254,6 +255,15 @@ PRIVATE void check(hgobj gobj, const char *what, const char *gate, BOOL ok)
         );
         test_qiogate_send_failed++;
     }
+}
+
+/***************************************************************************
+ *  Is that the frame sent at `idx`? FALSE when it was not sent
+ ***************************************************************************/
+PRIVATE BOOL frame_is(json_t *frames, int idx, const char *expected)
+{
+    const char *frame = json_string_value(json_array_get(frames, idx));
+    return frame && strcmp(frame, expected)==0;
 }
 
 /***************************************************************************
@@ -497,10 +507,10 @@ PRIVATE void test_gate(hgobj gobj, hgobj q, BOOL with_metadata)
     gobj_send_event(q, EV_ON_OPEN, 0, gobj);
     check(gobj, "the two messages loaded are sent", gate, json_array_size(priv->frames) == 2);
     check(gobj, "the first loaded is the second sent", gate,
-        strcmp(json_string_value(json_array_get(priv->frames, 0)), first[1])==0
+        frame_is(priv->frames, 0, first[1])
     );
     check(gobj, "the second loaded is the last sent", gate,
-        strcmp(json_string_value(json_array_get(priv->frames, 1)), first[N_MESSAGES - 1])==0
+        frame_is(priv->frames, 1, first[N_MESSAGES - 1])
     );
     check(gobj, "the messages loaded at the start are read from the disk", gate,
         gobj_read_integer_attr(q, "msgs_read_from_disk") == disk_reads + 2

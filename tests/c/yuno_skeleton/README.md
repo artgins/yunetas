@@ -20,7 +20,7 @@ them) and builds it against the SDK in `outputs/`:
   Red with the template of 7.28.6, whose blocks were both commented out.
 - `c_project`, with the license in its README, built with no warning.
 - `js_gclass` and `js_gclass_service`, loaded by node against this tree's
-  gobj-js (its `src/`, so no npm build is needed): the child is created under
+  gobj-js (its `src/`, so neither an `npm install` nor a build is needed): the child is created under
   the yuno and the service with `gobj_create_service()`, each one's timer
   fires (`Timeout`, `Timeout service`), and nothing is logged as an error.
   Red with the `js_gclass` of 7.28.6, which imported from `"yunetas"`.
