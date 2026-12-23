@@ -1700,6 +1700,11 @@ ycommand -c 'command-yuno id=<replica> service=<tranger> command=reload-keys'
 ycommand -c 'command-yuno id=<master> service=<tranger> command=reload-keys'
 ```
 
+A yuno whose treedbs are encrypted takes one command for all their stores:
+`service=treedbs command=reload-keys` (see
+[`C_TREEDB`](#c-treedb-keys-file)). An encrypted queue is in
+[`C_QIOGATE`](#c-qiogate-keys-file).
+
 :::{important}
 **A lost file of keys is lost data.** The store has no other copy of its
 keys. Copy the file to a safe place after `create-store-key` and after each

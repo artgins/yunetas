@@ -67,6 +67,17 @@ Encryption at rest of the stores, in three levels: the key of the system
   store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
   `tranger2_keys_file_rotate()`, `tranger2_keys_file_delete()` and
   `tranger2_keys_file_info()`. See §14.
+- **`C_TREEDB` and `C_QIOGATE` encrypt their stores.** They create the
+  `C_TRANGER` of their stores, and only a `C_TRANGER` made by the application
+  could have keys. Now `C_TREEDB` has `keys_file` and `sync_ms`, for
+  `__system__` and for each treedb, and the command `reload-keys`, for all of
+  them at once. `C_QIOGATE` has `keys_file`, `groups_keys_dir`,
+  `groups_autocreate`, `topic_groups` and `sync_ms`. The defaults change
+  nothing: plain stores. Example, in the `main.c` of the yuno: `'global':
+  {'treedbs.keys_file': '/yuneta/agent/keys/mydb.keys'}`. A treedb has no
+  groups, because it loads every node at its open. The schema files and the
+  bytes of the `file` columns stay in clear. A queue whose keys do not load is
+  a queue that cannot be opened: see `exitOnError`.
 - **`reload-keys` sets the groups of the config again too.** A store that
   started with no file of keys, or whose directory of groups was refused, gets
   its groups when the fault is over: before, the answer was 0 and the groups

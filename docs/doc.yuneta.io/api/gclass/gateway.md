@@ -292,6 +292,9 @@ backed by timeranger. Provides ack-based delivery with automatic retry.
 | `msgs_cached` | `integer` (stats) | Messages not sent yet whose json is in memory: a gauge, up to `max_cached_msgs`. |
 | `msgs_cached_bytes` | `integer` (stats) | Their size in the queue's store: a gauge, up to `max_cached_bytes`. |
 | `msgs_read_from_disk` | `integer` (stats) | Messages sent with their json read back from the disk, since the yuno started: a backlog bigger than `max_cached_msgs`, the messages loaded at the start, and the messages sent again after the bottom side closed. |
+| `keys_file` | `string` | `SDF_RD`, default `""`: a plain queue. Encryption at rest: the [`keys_file`](#c-tranger-keys-file) of the tranger of the queue. See [*An encrypted queue*](#c-qiogate-keys-file). |
+| `groups_keys_dir`, `groups_autocreate`, `topic_groups` | `string`, `bool`, `dict` | The [groups](#c-tranger-groups) of the tranger of the queue, as they are there. Example: `'topic_groups': {'msgs': 'tenant1'}`. |
+| `sync_ms` | `integer` | `SDF_RD`, default `0`: never. The [`sync_ms`](#c-tranger-sync-ms) of the tranger of the queue, for a power cut. Example: `'kw': {'sync_ms': 1000}`. |
 | `exitOnError` | `integer` | What a queue that cannot be opened at the start does to the yuno (default `-1`). Not `0`: one ERROR, *"Queue cannot be opened: exiting"*, and the yuno exits with this code (`-1`: its watcher launches it again). `0`: the gate degrades and the yuno goes on (see *A queue that cannot be opened*). Example: `'kw': {'exitOnError': 0}`. |
 | `queue_ready` | `bool` (stats) | The queue is open. False while stopped, and when it failed to open at the start with `exitOnError` `0` (see *A queue that cannot be opened*). |
 
@@ -367,11 +370,42 @@ if(gobj_send_event(gobj_output_side, EV_SEND_MESSAGE, kw, gobj) < 0) {
 }
 ```
 
+(c-qiogate-keys-file)=
+### An encrypted queue
+
+With `keys_file` the messages are encrypted in the store of the queue. The
+frames that the gate sends do not change: TLS protects them. A queue of one
+tenant can have the keys of that tenant:
+
+```json
+"kw": {
+    "tranger_path": "/yuneta/store/queues/myapp",
+    "tranger_database": "output",
+    "topic_name": "msgs",
+    "keys_file": "/yuneta/agent/keys/queues.keys",
+    "groups_keys_dir": "/yuneta/agent/keys/queues.groups",
+    "topic_groups": {
+        "msgs": "tenant1"
+    }
+}
+```
+
+After a rotation, send `reload-keys` to the tranger of the queue. Its
+service is `gobj_tranger_<name of the gate>`:
+
+```bash
+command-yuno id=<id> service=gobj_tranger_output-qiogate command=reload-keys
+```
+
+A queue whose keys do not load cannot save a message, so it is a queue that
+cannot be opened (see below). With `exitOnError` `0` the gate opens it as
+soon as the file of keys is there.
+
 ### A queue that cannot be opened
 
 The queue is the role of a qiogate, so by default a gate whose queue cannot
 be opened at its start (a `tranger_path` that cannot be made, a disk, a
-permission, a bad config) **ends the yuno, at the open**: the causes logged
+permission, keys that do not load, a bad config) **ends the yuno, at the open**: the causes logged
 by timeranger2, one ERROR, *"Queue cannot be opened: exiting"* (with `path`,
 `queue`, `topic_name`, `exitOnError`), and the yuno exits with `exitOnError`
 (`-1`). Its watcher launches it again, from 2 s up to each 60 s, so the gate

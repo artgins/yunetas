@@ -152,6 +152,11 @@ SDATA (DTP_STRING,      "tranger_database", SDF_RD,             "",         "tra
 SDATA (DTP_STRING,      "topic_name",       SDF_RD,             "",         "trq_open topic_name"),
 SDATA (DTP_STRING,      "tkey",             SDF_RD,             "",         "trq_open tkey"),
 SDATA (DTP_STRING,      "system_flag",      SDF_RD,             "",         "trq_open system_flag"),
+SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",         "Encryption at rest: the keys_file of the C_TRANGER of the queue, the path of the file with its keys, never the keys. A store whose keys do not load cannot save a message: the queue is not opened (exitOnError, queue_ready). Empty: a plain store"),
+SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",         "Encryption at rest, the key of a group: the groups_keys_dir of the C_TRANGER of the queue. Empty: no groups"),
+SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",        "The groups_autocreate of the C_TRANGER of the queue"),
+SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",       "The topic_groups of the C_TRANGER of the queue, {\"<topic_name>\": \"<group>\"}: the messages of the queue with the keys of a group (a tenant)"),
+SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",        "Durability against a power cut: the sync_ms of the C_TRANGER of the queue. 0, the default: never, the kernel writes when it wants"),
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "16",       "LOG_OPT_TRACE_STACK (0x0010)"),
 SDATA (DTP_INTEGER,     "exitOnError",      SDF_RD,             "-1",       "What a queue that cannot be opened at the start does to the yuno (a disk, a permission, a path that cannot be made, a bad tranger_path/tranger_database/topic_name). Not 0: one ERROR, and the yuno exits with this code (-1: its watcher launches it again, from 2 s up to each 60 s, so it opens by itself when the cause is gone). 0: the gate degrades, the yuno goes on: it refuses messages (dropped_msgs, queue_ready false), says it with ONE ERROR, and tries to open the queue again from 1 s up to each 60 s"),
 SDATA (DTP_STRING,      "alert_message",    SDF_WR|SDF_PERSIST, "ALERT Queuing", "Alert message"),
@@ -783,6 +788,19 @@ PRIVATE int open_queue(hgobj gobj)
         "subscriber", (json_int_t)(uintptr_t)gobj,
         "on_critical_error", (int)gobj_read_integer_attr(gobj, "on_critical_error")
     );
+    json_object_set_new(kw_tranger, "keys_file",
+        json_string(gobj_read_str_attr(gobj, "keys_file"))
+    );
+    json_object_set_new(kw_tranger, "groups_keys_dir",
+        json_string(gobj_read_str_attr(gobj, "groups_keys_dir"))
+    );
+    json_object_set_new(kw_tranger, "groups_autocreate",
+        json_boolean(gobj_read_bool_attr(gobj, "groups_autocreate"))
+    );
+    json_object_set(kw_tranger, "topic_groups", gobj_read_json_attr(gobj, "topic_groups"));
+    json_object_set_new(kw_tranger, "sync_ms",
+        json_integer(gobj_read_integer_attr(gobj, "sync_ms"))
+    );
     char name[NAME_MAX];
     snprintf(name, sizeof(name), "gobj_tranger_%s", gobj_name(gobj));
     priv->gobj_tranger_queues = gobj_create_service(
@@ -793,6 +811,20 @@ PRIVATE int open_queue(hgobj gobj)
     );
     gobj_start(priv->gobj_tranger_queues);
     priv->tranger_queues = gobj_read_pointer_attr(priv->gobj_tranger_queues, "tranger");
+
+    /*
+     *  A store that needs its keys and has none reads no message and saves
+     *  none: the queue is not open, and the open is tried again.
+     */
+    if(priv->tranger_queues) {
+        json_t *jn_keys_info = tranger2_keys_info(priv->tranger_queues);
+        BOOL without_keys = kw_get_bool(gobj, jn_keys_info, "required", 0, 0) &&
+            !kw_get_bool(gobj, jn_keys_info, "keys", 0, 0);
+        JSON_DECREF(jn_keys_info)
+        if(without_keys) {
+            return 0;   // Error already logged by C_TRANGER; trq_msgs stays NULL
+        }
+    }
 
     priv->trq_msgs = trq_open(
         priv->tranger_queues,

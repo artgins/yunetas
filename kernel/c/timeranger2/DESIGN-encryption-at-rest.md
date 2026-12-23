@@ -977,7 +977,8 @@ from its file the first time a record of it is written or read.
   L1 because of what the followers and the retention must then carry.
 - **A treedb.** A treedb loads every node at its open, so a locked group
   there is a treedb that does not load. Use groups in the topics of
-  timeranger2: histories, queues.
+  timeranger2: histories, queues. So `C_TREEDB` has `keys_file` and no
+  groups, and `C_QIOGATE` has both.
 - The wrap needs the OpenSSL backend, 3.5 or later. With mbedTLS alone the
   groups work and the wrap does not.
 - The groups in memory are not dropped by themselves: `reload-keys`, or
