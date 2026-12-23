@@ -1206,6 +1206,18 @@ per CPU core, with inter-yuno messaging.
 - Append-only log files (`tranger2_open_topic`, `tranger2_append_record`).
 - Key-value index for fast retrieval by primary key or time range.
 - Used by MQTT broker (sessions/subscriptions/queues) and treedb.
+- **Encryption at rest** (after 7.34.57): a store with keys
+  (`keys_file` of `C_TRANGER`, `tranger2_set_keys()`) writes each record
+  encrypted; a group of keys can have a keyring of its own
+  (`groups_keys_dir`, `topic_groups`); a treedb column flagged `e2e` holds a
+  value that only its end user reads. The agent keeps the files of keys
+  (`create-store-key`, `rotate-store-key`, `export-store-key`). Three rules:
+  a store that encrypted never writes plain records (with no keys it refuses
+  its appends); no key goes in a config, a log, an answer or an audit
+  record, only the PATH of its file; and a lost key is lost data. Read
+  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13 to §16 before
+  touching `tr2_cipher.c`, the cipher code of `timeranger2.c` or the
+  commands of the keys.
 
 ## TreeDB (tr_treedb) — Graph Memory Database on timeranger2
 

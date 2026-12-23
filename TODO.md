@@ -158,6 +158,16 @@ application's gate (one application).
 
 ## 2. Missing tests
 
+- **Encryption at rest has no test of the whole path**: a browser that
+  encrypts with `e2e.js`, a yuno, and the treedb that keeps the value. The
+  two sides are tested apart, with the same values
+  (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of
+  the `sync_ms` timer of `C_TRANGER` (checked by hand: one `syncfs` after an
+  append), nor of a replica yuno of an encrypted store on another node with
+  keys brought by `export-store-key` / `import-store-key`.
+- **The encryption of a store was tested on the OpenSSL backend only.** The
+  mbedTLS code of `tr2_cipher.c` was run by a program outside the suite
+  (seal, open, a frame of one backend opened by the other).
 - **`test_c_node_link_events` fails now and then** — twice on 2026-09-15,
   both inside runs of several suites, never alone; not once in the 75 runs
   logged in `build/` from 2026-09-28 to 2026-10-20. Its message was not
@@ -703,6 +713,21 @@ application's gate (one application).
 
 ### timeranger2 and C_TRANGER
 
+- **Encryption at rest: what is not done**
+  (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md`, the ends of §13 to
+  §16). The store key sealed to a TPM. The old plain records of a store
+  encrypted by `tr2migrate`. Write-only ingestion for a locked group (a
+  wrapped data key beside each file). Groups in a topic of a treedb. The
+  wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
+  gobj-ui reading and writing an `e2e` column with the key of the user. The
+  agent sending `reload-keys` to the yunos after a rotation.
+- **Compressed records (`sf_zip_record`)**: not implemented, on purpose
+  (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
+  §6 on three real stores; it also adds an external library to every binary.
+- **A batch append** (`kernel/c/timeranger2/DESIGN-deferred-writes.md` §9):
+  the system calls are 27 % of an append, below the bar the study set, and a
+  batch helps only records of the same key and day. To measure again if a
+  topic is found where many records of one key come in one message.
 - **`remove-snap` asks if the snap is active in this treedb's copy of `__snaps__`.**
   Two treedbs open on ONE tranger share the topic and not the copy: one can remove a
   snap the other activated. `C_TREEDB` makes a `C_TRANGER` per treedb, so no yuno has
