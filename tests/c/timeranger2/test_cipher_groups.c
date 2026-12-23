@@ -28,7 +28,11 @@
  *         no key is in clear in the wrap, another holder and changed
  *         bytes do not open it, its holder gets the same keys in a new
  *         file 0600, a file of keys is never replaced, and a store
- *         written with the keys is read with their opened copy.
+ *         written with the keys is read with their opened copy. A public
+ *         key has a fingerprint, and the keys are not wrapped for a
+ *         public key that is not the one of the fingerprint said with
+ *         it. The keys have a fingerprint too, the same before the wrap
+ *         and after it.
  *      9. a group said in a tranger with no directory of groups: the
  *         appends of its keys are refused and nothing is written, never
  *         a frame of the store. With the directory they are written, and
@@ -606,10 +610,13 @@ PRIVATE int test_wrap(void)
     build_path(private2, sizeof(private2), path_groups, "holder2.private", NULL);
 
     set_expected_results("8. keys wrapped for a holder are opened by it alone",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Cannot create the file of keys, it exists",
+            "msg", "The public key is not the one of its fingerprint: the keys are not wrapped for it",
+            "msg", "The wrapped keys are for another holder: its fingerprint is not the one of this private key",
             "msg", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
             "msg", "The wrapped keys do not open: they are not for this private key, or their bytes changed",
+            "msg", "The wrapped keys are not the keys of their fingerprint: nothing made",
             "msg", "Cannot create the file of keys, it exists"
         ), NULL, NULL, 1
     );
@@ -641,6 +648,38 @@ PRIVATE int test_wrap(void)
         printf("%sERROR%s --> 8: the keys were not wrapped\n", On_Red BWhite, Color_Off);
         return -1;
     }
+
+    /*
+     *  The fingerprints: of a public key, and of the keys. The public key
+     *  of the first holder said with the fingerprint of the second one is
+     *  not the key of that fingerprint: nothing is wrapped for it.
+     */
+    const char *fp1 = json_string_value(json_object_get(jn_public1, "fingerprint"));
+    const char *fp2 = json_string_value(json_object_get(jn_public2, "fingerprint"));
+    if(!fp1 || !fp2 || strlen(fp1) != 32 || strlen(fp2) != 32 || strcmp(fp1, fp2) == 0) {
+        printf("%sERROR%s --> 8: the fingerprints of the public keys\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    json_t *jn_other = json_deep_copy(jn_public1);
+    json_object_set(jn_other, "fingerprint", json_object_get(jn_public2, "fingerprint"));
+    jn_info = tranger2_keys_file_wrap(0, keys_path, jn_other);
+    if(jn_info) {
+        printf("%sERROR%s --> 8: keys were wrapped for a key that is not the one of its fingerprint\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_other)
+
+    jn_info = tranger2_keys_file_info(0, keys_path);
+    char keys_fp[64];
+    snprintf(keys_fp, sizeof(keys_fp), "%s", kw_get_str(0, jn_info, "fingerprint", "", 0));
+    JSON_DECREF(jn_info)
+    result += expect_int("8. the fingerprint of the keys: 32 hex digits", (long)strlen(keys_fp), 32);
+    result += expect("8. the wrap says the fingerprint of its keys",
+        kw_get_str(0, jn_wrapped, "keys_fingerprint", "", 0), keys_fp);
+    result += expect("8. the wrap says who it is for",
+        kw_get_str(0, jn_wrapped, "recipient_fingerprint", "", 0), fp1? fp1: "");
     /*
      *  No key of the file is in the wrap
      */
@@ -657,13 +696,23 @@ PRIVATE int test_wrap(void)
     gbmem_free(wrapped_text);
     JSON_DECREF(jn_keys)
 
-    /*  Another holder  */
+    /*  Another holder: said by the fingerprint of the wrap, and by its tag  */
     jn_info = tranger2_keys_file_unwrap(0, jn_wrapped, private2, copy_path);
     if(jn_info || access(copy_path, F_OK) == 0) {
         printf("%sERROR%s --> 8: another holder opened the wrap\n", On_Red BWhite, Color_Off);
         result += -1;
     }
     JSON_DECREF(jn_info)
+    json_t *jn_no_hint = json_deep_copy(jn_wrapped);
+    json_object_del(jn_no_hint, "recipient_fingerprint");
+    jn_info = tranger2_keys_file_unwrap(0, jn_no_hint, private2, copy_path);
+    if(jn_info || access(copy_path, F_OK) == 0) {
+        printf("%sERROR%s --> 8: another holder opened the wrap that does not say who it is for\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_no_hint)
 
     /*  Changed bytes  */
     json_t *jn_changed = json_deep_copy(jn_wrapped);
@@ -679,9 +728,23 @@ PRIVATE int test_wrap(void)
     JSON_DECREF(jn_info)
     JSON_DECREF(jn_changed)
 
+    /*  Keys that are not the ones of the fingerprint the wrap says  */
+    json_t *jn_other_keys = json_deep_copy(jn_wrapped);
+    json_object_set_new(jn_other_keys, "keys_fingerprint", json_string("00112233445566778899aabbccddeeff"));
+    jn_info = tranger2_keys_file_unwrap(0, jn_other_keys, private1, copy_path);
+    if(jn_info || access(copy_path, F_OK) == 0) {
+        printf("%sERROR%s --> 8: keys that are not the ones of their fingerprint were made\n",
+            On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    JSON_DECREF(jn_info)
+    JSON_DECREF(jn_other_keys)
+
     /*  Its holder  */
     jn_info = tranger2_keys_file_unwrap(0, jn_wrapped, private1, copy_path);
     result += expect_int("8. the opened keys: current", (long)kw_get_int(0, jn_info, "current", 0, 0), 2);
+    result += expect("8. the opened keys have the fingerprint of the wrapped ones",
+        kw_get_str(0, jn_info, "fingerprint", "", 0), keys_fp);
     JSON_DECREF(jn_info)
     if(!same_file_json(keys_path, copy_path) ||
             stat(copy_path, &st) < 0 || (st.st_mode & 07777) != 0600) {

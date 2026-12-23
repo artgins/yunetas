@@ -17,6 +17,9 @@
  *            3. an 'e2e' column cannot be an fkey, an enum, a time, an
  *               integer, nor have a default: the topic of each of those
  *               schemas is refused and not made, and the cause is said.
+ *            4. an 'e2e' column cannot be a pkey2 of its topic: the engine
+ *               reads a secondary key, and the client writes another text
+ *               at each update. The topic is refused and not made.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -44,6 +47,7 @@
 #define E2E_2   "e2e:1:a1b2c3d4:BBBBBBBBBBBBBBBB:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3OA=="
 #define MSG_NOT_E2E "Value of an 'e2e' column is not encrypted by the client (e2e:1:<key id>:<nonce>:<ciphertext>): refused"
 #define MSG_BAD_COL "An 'e2e' column is a plain string that the engine never reads"
+#define MSG_BAD_PKEY2 "Topic refused: a pkey2 is an 'e2e' column"
 
 /***************************************************************
  *              Prototypes
@@ -57,6 +61,7 @@ PRIVATE yev_loop_h yev_loop;
 PRIVATE char path_root[PATH_MAX];
 PRIVATE char path_database[PATH_MAX];
 PRIVATE int bad_col_logs = 0;
+PRIVATE int bad_pkey2_logs = 0;
 
 /*
  *  The logs that say why an 'e2e' column is refused, counted
@@ -66,14 +71,18 @@ PRIVATE int count_bad_cols(void *v, int priority, const char *bf, size_t len)
     if(strstr(bf, MSG_BAD_COL)) {
         bad_col_logs++;
     }
+    if(strstr(bf, MSG_BAD_PKEY2)) {
+        bad_pkey2_logs++;
+    }
     return 0;
 }
 
 /*
  *  The schema of a treedb with one topic, `notes`, whose column `secret`
- *  has the description `secret_col` (a json text with single quotes)
+ *  has the description `secret_col` (a json text with single quotes), and
+ *  whose pkey2s is `pkey2s` ("": none)
  */
-PRIVATE json_t *schema_with(const char *secret_col)
+PRIVATE json_t *schema_with_pkey2s(const char *secret_col, const char *pkey2s)
 {
     char schema[4096];
     snprintf(schema, sizeof(schema), "\
@@ -84,6 +93,7 @@ PRIVATE json_t *schema_with(const char *secret_col)
         {                                                           \n\
             'id': 'notes',                                          \n\
             'pkey': 'id',                                           \n\
+            'pkey2s': '%s',                                         \n\
             'system_flag': 'sf_string_key',                         \n\
             'topic_version': '1',                                   \n\
             'cols': {                                               \n\
@@ -104,9 +114,14 @@ PRIVATE json_t *schema_with(const char *secret_col)
         }                                                           \n\
     ]                                                               \n\
 }                                                                   \n\
-", secret_col);
+", pkey2s, secret_col);
     helper_quote2doublequote(schema);
     return legalstring2json(schema, TRUE);
+}
+
+PRIVATE json_t *schema_with(const char *secret_col)
+{
+    return schema_with_pkey2s(secret_col, "");
 }
 
 #define GOOD_COL "{'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag': ['persistent','writable','e2e']}"
@@ -262,6 +277,56 @@ PRIVATE int test_bad_columns(void)
 }
 
 /***************************************************************************
+ *  4. An 'e2e' column cannot be a pkey2
+ ***************************************************************************/
+PRIVATE int test_e2e_pkey2(void)
+{
+    int result = 0;
+    char topic_path[PATH_MAX];
+    build_path(topic_path, sizeof(topic_path), path_database, "notes", NULL);
+
+    /*
+     *  The same topic with a pkey2 that is a plain column is made
+     */
+    set_expected_results("4. a pkey2 that is not e2e", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    json_t *tranger = startup();
+    bad_pkey2_logs = 0;
+    json_t *treedb = treedb_open_db(tranger, TREEDB, schema_with_pkey2s(GOOD_COL, "title"), 0);
+    discard_expected_results();
+    if(!treedb || !is_directory(topic_path) || bad_pkey2_logs != 0) {
+        printf("%sERROR%s --> 4: a topic with a plain pkey2 was not made\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(treedb) {
+        treedb_close_db(tranger, TREEDB);
+    }
+    tranger2_shutdown(tranger);
+
+    set_expected_results("4. a pkey2 that is an e2e column", NULL, NULL, NULL, 0);
+    rmrdir(path_database);
+    tranger = startup();
+    bad_pkey2_logs = 0;
+    treedb = treedb_open_db(tranger, TREEDB, schema_with_pkey2s(GOOD_COL, "secret"), 0);
+    int seen = bad_pkey2_logs;
+    discard_expected_results();
+    if(is_directory(topic_path)) {
+        printf("%sERROR%s --> 4: the topic with an e2e pkey2 was made\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(seen < 1) {
+        printf("%sERROR%s --> 4: the cause was not said\n", On_Red BWhite, Color_Off);
+        result += -1;
+    }
+    if(treedb) {
+        treedb_close_db(tranger, TREEDB);
+    }
+    tranger2_shutdown(tranger);
+
+    return result;
+}
+
+/***************************************************************************
  *  do_test
  ***************************************************************************/
 PRIVATE int do_test(void)
@@ -276,6 +341,7 @@ PRIVATE int do_test(void)
 
     result += test_values();
     result += test_bad_columns();
+    result += test_e2e_pkey2();
 
     rmrdir(path_database);
     return result;

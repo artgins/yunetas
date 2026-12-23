@@ -169,7 +169,9 @@ PUBLIC int treedb_set_callback(
                         // gobj-js e2e.js) and the treedb keeps that text. A
                         // plain value is refused. Only on a plain "string":
                         // not a hook, fkey, enum, file, time, now, rowid,
-                        // template, inherit, not the id, and no default.
+                        // template, inherit, not the id, no default, and
+                        // not a pkey2 of its topic (the client writes
+                        // another text at each update of the same value).
                         // The server cannot filter, sort nor check it.
         "stats"         // field with stats implicit "readable"
         "rstats"        // field with resettable stats implicit "stats"

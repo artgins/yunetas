@@ -23,6 +23,10 @@
  *        whose group of a topic is not a name: a CRITICAL at its
  *        `on_critical_error`, and its add-record is refused. A record of
  *        a group is never written with the key of the store.
+ *      - a store that encrypted, opened by a C_TRANGER whose config names
+ *        no `keys_file`: said once at its start (a CRITICAL at its
+ *        `on_critical_error` in a master, an ERROR in a replica), and not
+ *        only at each record that is refused.
  *
  *  The first C_TRANGER is the yuno; the others are services of it, on
  *  other stores.
@@ -438,6 +442,70 @@ PRIVATE int do_test(void)
     check_bool("nothing was written", access(path_content, F_OK) != 0 || filesize(path_content) == 0, TRUE);
     global_result += test_json(NULL);
     rmrdir(path_groups);
+
+    /*-------------------------------------------------*
+     *      A store that encrypted, and a config with no keys_file
+     *-------------------------------------------------*/
+    char path_database6[PATH_MAX];
+    build_path(path_database6, sizeof(path_database6), path_root, DATABASE "6", NULL);
+    rmrdir(path_database6);
+    set_expected_results("cipher: the setup of a store that encrypted", NULL, NULL, NULL, 0);
+    json_t *encrypted_store = tranger2_startup(0,
+        json_pack("{s:s, s:s, s:b, s:i}",
+            "path", path_root,
+            "database", DATABASE "6",
+            "master", 1,
+            "on_critical_error", 0
+        ), 0);
+    check_int("the store gets its keys", tranger2_set_keys_from_file(encrypted_store, path_keys), 0);
+    tranger2_shutdown(encrypted_store);
+    discard_expected_results();
+
+    set_expected_results("cipher: an encrypted store and no keys_file",
+        json_pack("[{s:s}, {s:s}, {s:s}]",
+            "msg", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read and its appends are refused",
+            "msg", "Cannot append record, it must be encrypted and it cannot be: nothing written",
+            "msg", "The store is encrypted and this yuno has no keys_file: its encrypted records are not read"
+        ), NULL, NULL, 1
+    );
+    hgobj tranger6 = gobj_create_service(
+        "tranger6",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i}",
+            "path", path_root,
+            "database", DATABASE "6",
+            "master", 1,
+            "on_critical_error", LOG_OPT_TRACE_STACK
+        ),
+        yuno
+    );
+    if(!tranger6) {
+        printf("%s: FAIL (the sixth C_TRANGER)\n", APP);
+        return -1;
+    }
+    check_int("create-topic", command_result(tranger6, "create-topic",
+        json_pack("{s:s}", "topic_name", TOPIC_NAME)), 0);
+    check_bool("add-record in an encrypted store with no keys_file: refused", add_record(tranger6, 1) < 0, TRUE);
+    gobj_destroy(tranger6);
+
+    hgobj tranger7 = gobj_create_service(
+        "tranger7",
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:i}",
+            "path", path_root,
+            "database", DATABASE "6",
+            "master", 0,
+            "on_critical_error", LOG_OPT_TRACE_STACK
+        ),
+        yuno
+    );
+    if(!tranger7) {
+        printf("%s: FAIL (the seventh C_TRANGER)\n", APP);
+        return -1;
+    }
+    gobj_destroy(tranger7);
+    global_result += test_json(NULL);
+    rmrdir(path_database6);
 
     unlink(path_keys);
     return global_result;

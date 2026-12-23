@@ -703,6 +703,7 @@ PRIVATE sdata_desc_t pm_export_store_key[] = {
 SDATAPM (DTP_STRING,    "name",         0,              0,          "The name of the keys (list-store-keys)"),
 SDATAPM (DTP_STRING,    "group",        0,              0,          "The keys of a group of the store <name>, not those of the store"),
 SDATAPM (DTP_JSON,      "recipient",    0,              0,          "The public key of who gets the keys, as node-wrap-key of its node answers it: {\"alg\": \"X25519MLKEM768\", \"public\": \"<base64>\"}"),
+SDATAPM (DTP_STRING,    "fingerprint",  0,              0,          "The fingerprint of that public key, as node-wrap-key says it ON THE NODE OF THE RECIPIENT. Read it there by a way you trust (its console), not by the channel the public key came by: a public key changed on its way would get the keys, and its fingerprint is not this one. The keys are wrapped only for the public key of this fingerprint"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_import_store_key[] = {
@@ -1319,9 +1320,9 @@ SDATACM2 (DTP_SCHEMA,   "list-store-keys",  SDF_AUTHZ_X,        0,              
 SDATACM2 (DTP_SCHEMA,   "create-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_create_store_key,"Make the keys of an encrypted store: a new file <name>.keys with one random key, mode 0600. A name that exists is refused. Put its path in the keys_file of the tranger of the yuno. A lost file is lost data: keep a copy of it away from the backup of the store"),
 SDATACM2 (DTP_SCHEMA,   "rotate-store-key", SDF_AUTHZ_X,        0,                  pm_store_key,   cmd_rotate_store_key,"Add a key version to the keys <name>, the new current one. The old versions stay, to read the old records. Then reload-keys in the tranger of each yuno of the store: the replicas first, the master last"),
 SDATACM2 (DTP_SCHEMA,   "delete-store-key", SDF_AUTHZ_X,        0,                  pm_delete_store_key, cmd_delete_store_key,"Delete the keys <name>. Every record encrypted with them is lost for good, in the store and in each copy of it. force=1 is required"),
-SDATACM2 (DTP_SCHEMA,   "node-wrap-key",    SDF_AUTHZ_X,        0,                  0,              cmd_node_wrap_key,"The public key of this node for the wraps of keys (X25519MLKEM768, post-quantum), made at the first call. It is not a secret: give it to the node that exports keys for this one (export-store-key recipient=)"),
-SDATACM2 (DTP_SCHEMA,   "export-store-key", SDF_AUTHZ_X,        0,                  pm_export_store_key, cmd_export_store_key,"Wrap the keys <name> (or those of its group) for the public key of a recipient: only the private key of the recipient opens the answer, which has no key in clear. For a replica on another node, or a safe copy"),
-SDATACM2 (DTP_SCHEMA,   "import-store-key", SDF_AUTHZ_X,        0,                  pm_import_store_key, cmd_import_store_key,"Open keys that export-store-key of another node wrapped for the public key of THIS node (node-wrap-key), and make the keys <name> with them. A name that exists is refused"),
+SDATACM2 (DTP_SCHEMA,   "node-wrap-key",    SDF_AUTHZ_X,        0,                  0,              cmd_node_wrap_key,"The public key of this node for the wraps of keys (X25519MLKEM768, post-quantum) and its fingerprint, made at the first call. The public key is not a secret: give it to the node that exports keys for this one (export-store-key recipient=). Its fingerprint goes by a way you trust (read it here, on the console of this node): it is what says that the public key that arrived is this one"),
+SDATACM2 (DTP_SCHEMA,   "export-store-key", SDF_AUTHZ_X,        0,                  pm_export_store_key, cmd_export_store_key,"Wrap the keys <name> (or those of its group) for the public key of a recipient, checked against its fingerprint: only the private key of the recipient opens the answer, which has no key in clear. The answer says the fingerprint of the keys (keys_fingerprint): import-store-key must answer the same one. For a replica on another node, or a safe copy"),
+SDATACM2 (DTP_SCHEMA,   "import-store-key", SDF_AUTHZ_X,        0,                  pm_import_store_key, cmd_import_store_key,"Open keys that export-store-key of another node wrapped for the public key of THIS node (node-wrap-key), and make the keys <name> with them. A name that exists is refused. Anybody with the public key of this node can wrap keys for it: compare the fingerprint this command answers with the keys_fingerprint that export-store-key answered"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nWeb server\n----------"),
 SDATACM2 (DTP_SCHEMA,   "webserver-status", SDF_AUTHZ_X,        0,                  0,              cmd_webserver_status,"The web server of the node (nginx of webserver_dir): its version, its unit, and its master process: pid, the user it runs as, its start, its workers"),
@@ -13087,14 +13088,18 @@ PRIVATE json_t *cmd_create_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
 PRIVATE json_t *cmd_rotate_store_key(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    const char *group = kw_get_str(gobj, kw, "group", "", 0);
     char path[PATH_MAX];
     json_t *why;
-    if(!store_key_path(gobj, name, kw_get_str(gobj, kw, "group", "", 0), path, sizeof(path), &why)) {
+    if(!store_key_path(gobj, name, group, path, sizeof(path), &why)) {
         return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
     }
     if(access(path, F_OK) != 0) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: no keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name),
+            empty_string(group)?
+                json_sprintf("%s: no keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name):
+                json_sprintf("%s: no keys of the group %s of %s (list-store-keys name=%s)",
+                    gobj_yuno_role_plus_name(), group, name, name),
             0, 0, kw);
     }
 
@@ -13102,26 +13107,36 @@ PRIVATE json_t *cmd_rotate_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     if(!jn_info) {
         // Error already logged
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: cannot add a key to the keys %s, they are as they were (see the log)",
-                gobj_yuno_role_plus_name(), name),
+            empty_string(group)?
+                json_sprintf("%s: cannot add a key to the keys %s, they are as they were (see the log)",
+                    gobj_yuno_role_plus_name(), name):
+                json_sprintf("%s: cannot add a key to the keys of the group %s of %s, they are as they were (see the log)",
+                    gobj_yuno_role_plus_name(), group, name),
             0, 0, kw);
     }
     json_int_t current = kw_get_int(gobj, jn_info, "current", 0, 0);
     json_object_set_new(jn_info, "name", json_string(name));
     json_object_set_new(jn_info, "path", json_string(path));
+    if(!empty_string(group)) {
+        json_object_set_new(jn_info, "group", json_string(group));
+    }
 
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INFO,
         "msg",          "%s", "Keys of a store rotated",
         "name",         "%s", name,
+        "group",        "%s", group,
         "path",         "%s", path,
         "current",      "%d", (int)current,
         NULL
     );
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: keys %s have the version %d. Now reload-keys in the tranger of each yuno of the store: the replicas first, the master last",
-            gobj_yuno_role_plus_name(), name, (int)current),
+        empty_string(group)?
+            json_sprintf("%s: keys %s have the version %d. Now reload-keys in the tranger of each yuno of the store: the replicas first, the master last",
+                gobj_yuno_role_plus_name(), name, (int)current):
+            json_sprintf("%s: keys of the group %s of %s have the version %d. Now reload-keys in the tranger of each yuno of the store: the replicas first, the master last",
+                gobj_yuno_role_plus_name(), group, name, (int)current),
         0, jn_info, kw);
 }
 
@@ -13131,21 +13146,28 @@ PRIVATE json_t *cmd_rotate_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
 PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    const char *group = kw_get_str(gobj, kw, "group", "", 0);
     BOOL force = kw_get_bool(gobj, kw, "force", 0, 0);
     char path[PATH_MAX];
     json_t *why;
-    if(!store_key_path(gobj, name, kw_get_str(gobj, kw, "group", "", 0), path, sizeof(path), &why)) {
+    if(!store_key_path(gobj, name, group, path, sizeof(path), &why)) {
         return msg_iev_build_response(gobj, -1, why, 0, 0, kw);
     }
     if(access(path, F_OK) != 0) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: no keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name),
+            empty_string(group)?
+                json_sprintf("%s: no keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name):
+                json_sprintf("%s: no keys of the group %s of %s (list-store-keys name=%s)",
+                    gobj_yuno_role_plus_name(), group, name, name),
             0, 0, kw);
     }
     if(!force) {
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: every record encrypted with the keys %s is lost for good without them. force=1 to delete them",
-                gobj_yuno_role_plus_name(), name),
+            empty_string(group)?
+                json_sprintf("%s: every record encrypted with the keys %s is lost for good without them. force=1 to delete them",
+                    gobj_yuno_role_plus_name(), name):
+                json_sprintf("%s: every record encrypted with the keys of the group %s of %s is lost for good without them. force=1 to delete them",
+                    gobj_yuno_role_plus_name(), group, name),
             0, 0, kw);
     }
     if(unlink(path) < 0) {
@@ -13169,12 +13191,23 @@ PRIVATE json_t *cmd_delete_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
         "msgset",       "%s", MSGSET_INFO,
         "msg",          "%s", "Keys of a store deleted: the records encrypted with them cannot be read any more",
         "name",         "%s", name,
+        "group",        "%s", group,
         "path",         "%s", path,
         NULL
     );
+    /*
+     *  The file is gone, the keys in the memory of a running yuno are
+     *  not: it goes on reading AND WRITING with them, and what it writes
+     *  from now on is lost when it stops. The answer says how to end
+     *  that: reload-keys forgets the keys of the groups, and it keeps the
+     *  keys of the store when their file does not load.
+     */
     return msg_iev_build_response(gobj, 0,
-        json_sprintf("%s: keys %s deleted. A yuno that has them in memory reads its store until it stops",
-            gobj_yuno_role_plus_name(), name),
+        empty_string(group)?
+            json_sprintf("%s: keys %s deleted. A yuno that has them in memory goes on reading AND WRITING its store with them until it stops, and reload-keys does not end that (a file that does not load changes nothing). Every record it writes from now on is lost for good: stop the yuno now",
+                gobj_yuno_role_plus_name(), name):
+            json_sprintf("%s: keys of the group %s of %s deleted. A yuno that has them in memory goes on reading AND WRITING the records of the group with them, and every record it writes from now on is lost for good: reload-keys in its tranger now (it forgets the keys of the groups), or stop the yuno",
+                gobj_yuno_role_plus_name(), group, name),
         0, 0, kw);
 }
 
@@ -13251,6 +13284,19 @@ PRIVATE json_t *cmd_export_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
                 gobj_yuno_role_plus_name()),
             0, 0, kw);
     }
+    /*
+     *  A public key is not a secret, and it is not authentic either: the
+     *  one that arrives can be another one's. Its fingerprint, read on
+     *  the node of the recipient, says that it is the right one.
+     */
+    const char *fingerprint = kw_get_str(gobj, kw, "fingerprint", "", 0);
+    if(empty_string(fingerprint)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: fingerprint, the one that node-wrap-key says on the node of the recipient: read it there, not where the public key came from",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw);
+    }
+    json_object_set_new(jn_recipient, "fingerprint", json_string(fingerprint));
     if(access(path, F_OK) != 0) {
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: no keys %s (list-store-keys)", gobj_yuno_role_plus_name(), name),
@@ -13261,7 +13307,7 @@ PRIVATE json_t *cmd_export_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
     if(!jn_wrapped) {
         // Error already logged
         return msg_iev_build_response(gobj, -1,
-            json_sprintf("%s: cannot wrap the keys %s for that recipient (see the log)",
+            json_sprintf("%s: the keys %s are not wrapped: the recipient is not a public key of a wrap, or it is not the one of the fingerprint (see the log)",
                 gobj_yuno_role_plus_name(), name),
             0, 0, kw);
     }
@@ -13271,6 +13317,8 @@ PRIVATE json_t *cmd_export_store_key(hgobj gobj, const char *cmd, json_t *kw, hg
         "msg",          "%s", "Keys of a store wrapped for a recipient",
         "name",         "%s", name,
         "group",        "%s", group,
+        "recipient_fingerprint", "%s", kw_get_str(gobj, jn_wrapped, "recipient_fingerprint", "", 0),
+        "keys_fingerprint", "%s", kw_get_str(gobj, jn_wrapped, "keys_fingerprint", "", 0),
         NULL
     );
     return msg_iev_build_response(gobj, 0,

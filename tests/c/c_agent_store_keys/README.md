@@ -24,15 +24,25 @@ encrypted stores of its node (`kernel/c/timeranger2/DESIGN-encryption-at-rest.md
   the group `"{key}"` of a topic the store makes `<key>.keys` by itself, so
   `AA:BB:CC:01`, `user@example.com` and `tenant 1` are created, rotated,
   listed and deleted too. The name of a store stays of `[A-Za-z0-9._-]`.
+  The answers of `rotate-store-key` and `delete-store-key` of a group name
+  the group (*"...keys of the group dev1 of mydb..."*).
 - `node-wrap-key` makes the wrap key of the node at its first call (a
   private file `0600` in `.wrap`, mode `0700`) and always answers the same
-  public key. `export-store-key` wraps the keys for a public key: it
-  refuses no recipient, a bad public key and no keys, and its answer has no
-  key in clear. `import-store-key` refuses a changed wrap, a name that
-  exists, and a node with no wrap key; with a good wrap it makes the same
-  keys in a file `0600`.
+  public key, with its fingerprint (32 hex digits). `export-store-key`
+  wraps the keys for a public key: it refuses no recipient, a bad public
+  key and no keys, and its answer has no key in clear. It needs
+  `fingerprint=`: with none, with the fingerprint of another key, and with
+  the wrong one in the parameter and the right one inside the recipient, it
+  wraps nothing. The fingerprint in capitals is the same one. The wrap says
+  who it is for (`recipient_fingerprint`) and the fingerprint of its keys
+  (`keys_fingerprint`), which is the one that `list-store-keys` answers.
+  `import-store-key` refuses a changed wrap, a name that exists, and a node
+  with no wrap key; with a good wrap it makes the same keys in a file
+  `0600`, and it answers their fingerprint.
 - `delete-store-key` is refused without `force=1`, for the keys of a store
-  and for those of a group.
+  and for those of a group. Its answer says that a yuno that has the keys
+  in memory goes on WRITING with them, and how to end that: stop the yuno
+  (the keys of a store), or `reload-keys` (the keys of a group).
 
 No answer has a key. After the agent stops in order, `run_test.sh` checks
 that its log and the audit of its commands have no key either, that

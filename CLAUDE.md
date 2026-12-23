@@ -1206,7 +1206,7 @@ per CPU core, with inter-yuno messaging.
 - Append-only log files (`tranger2_open_topic`, `tranger2_append_record`).
 - Key-value index for fast retrieval by primary key or time range.
 - Used by MQTT broker (sessions/subscriptions/queues) and treedb.
-- **Encryption at rest** (after 7.34.57): a store with keys
+- **Encryption at rest** (after 7.35.0): a store with keys
   (`keys_file` of `C_TRANGER`, `tranger2_set_keys()`) writes each record
   encrypted; a group of keys can have a keyring of its own
   (`groups_keys_dir`, `topic_groups`); a treedb column flagged `e2e` holds a

@@ -19,6 +19,11 @@ be.
    or has a `default`, is refused and not made, and the cause is said (*"An
    'e2e' column is a plain string that the engine never reads"*).
 
+4. A topic that names its `e2e` column in its `pkey2s` is refused and not
+   made (*"Topic refused: a pkey2 is an 'e2e' column"*): the engine reads a
+   secondary key, and the client writes another text at each update. The
+   same topic with another column as its `pkey2s` opens.
+
 The values of the test are the ones of `tests/e2e.test.js` of gobj-js: the
 two sides must take and refuse the same shapes.
 

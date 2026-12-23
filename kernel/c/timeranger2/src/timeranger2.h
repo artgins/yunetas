@@ -340,8 +340,9 @@ PUBLIC int tranger2_shutdown(json_t *tranger);
    `current` the new one; the old files stay readable while their version
    is in the keyring.
 
-   Return 0, or -1 (logged): a bad keyring, or too many stores with keys
-   in the process. On -1 nothing changed: the tranger keeps the keys it had.
+   Return 0, or -1 (logged): a bad keyring, or no memory. On -1 nothing
+   changed: the tranger keeps the keys it had. A process has as many stores
+   with keys as it needs.
 
    A binary that calls this function links the TLS libraries
    (${OPENSSL_LIBS} ${MBEDTLS_LIBS}); one that never gives keys to a store
@@ -390,7 +391,12 @@ PUBLIC int tranger2_set_keys_from_file(
    tranger2_keys_file_info(): what the file holds.
 
    The three return a json that is yours, or NULL (logged):
-       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   `fingerprint`: 32 hex digits, the same for two files with the same keys
+   under the same versions (whatever the order they are written in), and
+   another one after a rotation. It says nothing of the keys. It is how
+   two holders know that they have the same keys.
 */
 PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize);
 PUBLIC json_t *tranger2_keys_file_create(hgobj gobj, const char *path);
@@ -410,22 +416,41 @@ PUBLIC json_t *tranger2_keys_file_info(hgobj gobj, const char *path);
    tranger2_wrap_keypair_create(): makes the private key of a holder in a
    NEW file, mode 0600 (a file that exists is never replaced), and returns
    its public key (yours):
-       {"alg": "X25519MLKEM768", "public": "<base64>"}
-   The public key is not a secret: it is what the others wrap for.
+       {"alg": "X25519MLKEM768", "public": "<base64>",
+        "fingerprint": "8f3a1c9e4b7d2a605e1f8c3b9d4a7e12"}
+   The public key is not a secret: it is what the others wrap for. It is
+   not authentic either: who carries it can put another one in its place.
+   Its `fingerprint` (32 hex digits) is what its holder gives to the one
+   that wraps, by a channel that the public key did not take.
 
-   tranger2_wrap_public_key(): the public key of a private file (yours).
+   tranger2_wrap_public_key(): the public key of a private file (yours),
+   with its fingerprint.
 
    tranger2_keys_file_wrap(): the file of keys `keys_path`, wrapped for
-   `jn_public` (NOT owned). Return (yours), with no secret in it:
+   `jn_public` (NOT owned). When `jn_public` has a "fingerprint", the
+   public key must be the one of that fingerprint, or nothing is wrapped
+   (NULL, the ERROR "The public key is not the one of its fingerprint: the
+   keys are not wrapped for it"). A caller that takes the public key from a
+   channel it does not trust sets there the fingerprint it got from the
+   holder (the agent does, with the `fingerprint` of export-store-key).
+   Return (yours), with no secret in it:
        {"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM",
-        "kem": "<base64>", "nonce": "<base64>", "data": "<base64>"}
+        "kem": "<base64>", "nonce": "<base64>", "data": "<base64>",
+        "recipient_fingerprint": "<of the public key it is for>",
+        "keys_fingerprint": "<of the keys inside>"}
+   The bytes of the KEM and the public key of the holder are authenticated
+   with the keys: the wrap is bound to its exchange.
 
    tranger2_keys_file_unwrap(): opens `jn_wrapped` (NOT owned) with the
    private key of `private_path` and writes the keys in the NEW file
    `keys_path` (never replaced). Wrapped keys that are for another private
-   key, or whose bytes changed, do not open: NULL, an ERROR, nothing
-   written. Return what the file holds, never a key (yours):
-       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}
+   key, whose bytes changed, or that are not the keys of their
+   `keys_fingerprint`, do not open: NULL, an ERROR, nothing written. Return
+   what the file holds, never a key (yours):
+       {"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm",
+        "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}
+   Anybody with the public key can wrap keys for it: the caller compares
+   that fingerprint with the one the sender said.
 
    All return NULL (logged) on error.
 */
@@ -459,7 +484,7 @@ PUBLIC json_t *tranger2_keys_file_unwrap(
    (tranger2_keys_file_create(), tranger2_keys_file_rotate()). The
    directory is of its owner alone (0700), or it is refused. A file is
    read the first time a record of its group is written or read, and kept
-   (about 7 KB of memory for each group in use). With `autocreate` a
+   (about 2.4 KB of memory for each group in use). With `autocreate` a
    master makes the file of a group at its first record, and the
    directory when it is not there; without it, the keeper makes each one.
    An empty directory name takes the directory away. Return 0 or -1

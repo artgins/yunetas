@@ -183,14 +183,23 @@ files stay in clear. The file is json and only its owner reads it (mode
 
 Make a key with `openssl rand -hex 32`. Put the path in the config, never the
 key. Every yuno that reads the store needs the file: the master and each
-replica. A utility reads the store with `--key-file=<path>`.
+replica. A utility reads the store with `--key-file=<path>`, and the records
+of its groups with `--groups-dir=<directory>` too:
+
+```bash
+tr2list /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys --groups-dir=/yuneta/agent/keys/mydb.groups
+```
 
 A store that encrypted keeps a marker. If it is opened with no keys, it
 refuses every append, with the ERROR *"Cannot append record, it must be
 encrypted and it cannot be: nothing written"*. A `keys_file` that does not
 load is a CRITICAL at `on_critical_error`, and the store refuses its appends
-too. **A lost key is lost data.** The command `cipher-info` says what the
-store does:
+too. A store with the marker and a config with no `keys_file` says it once
+at the start of the yuno: a master with the CRITICAL *"The store is
+encrypted and this yuno has no keys_file: its encrypted records are not read
+and its appends are refused"* (at `on_critical_error`), a replica with the
+same ERROR for its reads. **A lost key is lost data.** The command
+`cipher-info` says what the store does:
 
 ```bash
 command-yuno id=<id> service=<tranger> command=cipher-info
@@ -267,7 +276,9 @@ A group with no file of keys is locked: its records are not read, and its
 appends are refused. Delete the keys of a group
 (`delete-store-key name=mydb group=<group> force=1`, then `reload-keys`), and
 its whole history is unreadable, in the store and in each copy of it. No
-other group is touched. A group in use holds about 7 KB of memory.
+other group is touched. Until that `reload-keys` the yuno reads and writes
+the records of the group with the keys it has in memory. A group in use
+holds about 2.4 KB of memory.
 
 The directory is of its owner alone (mode `0700`). A directory that is
 refused is a CRITICAL at `on_critical_error`, and the store refuses its
@@ -288,6 +299,11 @@ loses power loses those seconds. With `sync_ms` a master asks the kernel to
 write what the store wrote, every `sync_ms` milliseconds and at its stop. The
 call (`tranger2_sync()`, a `syncfs()`) blocks the yuno while the disk writes.
 It makes the store safer, not faster. With 0 there is no timer.
+
+The timer is a `C_TIMER`, and it is checked at each periodic time of the
+yuno (`timeout_periodic` of `C_YUNO`, 1 second by default). So the store is
+not synced more often than that: `"sync_ms": 100` syncs once a second, and a
+power cut can lose up to that second.
 
 ```json
 "kw": {

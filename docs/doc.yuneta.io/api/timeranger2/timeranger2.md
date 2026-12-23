@@ -4074,8 +4074,8 @@ int tranger2_set_keys(
 
 **Returns**
 
-`0`, or `-1` (logged) for a bad keyring or too many stores with keys in the
-process. On `-1` the tranger keeps the keys it had.
+`0`, or `-1` (logged) for a bad keyring or no memory. On `-1` the tranger
+keeps the keys it had. A process has as many stores with keys as it needs.
 
 **Notes**
 
@@ -4093,7 +4093,8 @@ process. On `-1` the tranger keeps the keys it had.
   ([`tranger2_backup_topic()`](#tranger2_backup_topic) does it) is still
   read, and what is appended to it is read too.
 - Every reader of the files needs the keys: the master, each replica, the
-  utilities (`--key-file`).
+  utilities (`--key-file`, and `--groups-dir` for the records of the
+  groups).
 - A binary that calls it links the TLS libraries (`${OPENSSL_LIBS}
   ${MBEDTLS_LIBS}`).
 - **A lost key is lost data.**
@@ -4190,7 +4191,7 @@ json_t *tranger2_keys_file_create(
 **Returns**
 
 A json that is yours, and never a key:
-`{"current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm"}`.
+`{"current": 1, "versions": [1], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`.
 `NULL` (logged) when the file exists (*"Cannot create the file of keys, it
 exists"*) or cannot be written.
 
@@ -4225,9 +4226,10 @@ json_t *tranger2_keys_file_rotate(
 **Returns**
 
 A json that is yours, for example
-`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`.
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`.
 `NULL` (logged) when the file does not load, is not a keyring or cannot be
-written. The file is then as it was.
+written. The file is then as it was. The fingerprint is another one after a
+rotation.
 
 **Notes**
 
@@ -4262,8 +4264,23 @@ json_t *tranger2_keys_file_info(
 **Returns**
 
 A json that is yours, for example
-`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`,
+`{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "5d0c7a1e94b2f3a86c1d2e0f7b9a4c35"}`,
 or `NULL` (logged) when the file does not load or is not a keyring.
+
+**Notes**
+
+- `fingerprint` is 32 hex digits: the same for two files with the same keys
+  under the same versions, whatever the order they are written in, and
+  another one after a rotation. It says nothing of the keys (each key enters
+  it through an HMAC with a label that no data key uses). Two holders
+  compare it to know that they have the same keys: the master and a replica
+  node, a file and its copy in the safe place.
+- Example:
+
+  ```C
+  json_t *jn_info = tranger2_keys_file_info(gobj, "/yuneta/agent/keys/mydb.keys");
+  const char *fingerprint = kw_get_str(gobj, jn_info, "fingerprint", "", 0);
+  ```
 
 ---
 
@@ -4478,11 +4495,13 @@ json_t *tranger2_wrap_keypair_create(
 
 **Returns**
 
-The public key, yours: `{"alg": "X25519MLKEM768", "public": "<base64>"}`. `NULL` (logged) when the file exists, cannot be written, or the build has no OpenSSL 3.5 or later.
+The public key, yours: `{"alg": "X25519MLKEM768", "public": "<base64>", "fingerprint": "<32 hex digits>"}`. `NULL` (logged) when the file exists, cannot be written, or the build has no OpenSSL 3.5 or later.
 
 **Notes**
 
-The public key is not a secret: it is what the others wrap for. The command `node-wrap-key` of the agent calls it.
+- The public key is not a secret: it is what the others wrap for. It is not authentic either: who carries it to the one that wraps can put another public key in its place.
+- The `fingerprint` is what the holder gives to the one that wraps, by a channel that the public key did not take. [`tranger2_keys_file_wrap()`](#tranger2_keys_file_wrap) wraps only for the public key of the fingerprint it is given.
+- The command `node-wrap-key` of the agent calls it.
 
 ---
 
@@ -4507,7 +4526,7 @@ json_t *tranger2_wrap_public_key(
 
 **Returns**
 
-`{"alg": "X25519MLKEM768", "public": "<base64>"}`, yours, or `NULL` (logged).
+`{"alg": "X25519MLKEM768", "public": "<base64>", "fingerprint": "<32 hex digits>"}`, yours, or `NULL` (logged).
 
 **Notes**
 
@@ -4534,15 +4553,24 @@ json_t *tranger2_keys_file_wrap(
 |---|---|---|
 | `gobj` | `hgobj` | The gobj for the logs, or `0`. |
 | `keys_path` | `const char *` | The file of keys to wrap. |
-| `jn_public` | `json_t *` | The public key of the holder (not owned). |
+| `jn_public` | `json_t *` | The public key of the holder (not owned): `{"alg", "public"}`, and the `"fingerprint"` that the holder said. |
 
 **Returns**
 
-The wrap, yours: `{"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "<base64>", "nonce": "<base64>", "data": "<base64>"}`. `NULL` (logged) when the file is not a keyring or the public key is not one.
+The wrap, yours: `{"wrap": 1, "alg": "X25519MLKEM768+AES-256-GCM", "kem": "<base64>", "nonce": "<base64>", "data": "<base64>", "recipient_fingerprint": "<of the public key>", "keys_fingerprint": "<of the keys inside>"}`. `NULL` (logged) when the file is not a keyring, the public key is not one, or it is not the public key of its `"fingerprint"` (*"The public key is not the one of its fingerprint: the keys are not wrapped for it"*).
 
 **Notes**
 
-The hybrid KEM gives a shared secret; the keys are encrypted with AES-256-GCM under a key derived from it. The command `export-store-key` of the agent calls it. It needs the OpenSSL backend.
+- The hybrid KEM gives a shared secret; the keys are encrypted with AES-256-GCM under a key derived from it. The bytes of the KEM and the public key of the holder are authenticated with the keys, so the wrap is bound to its exchange.
+- **Give the fingerprint when the public key came by a channel you do not trust.** Set in `jn_public` the fingerprint that the holder gave by another way, never the one that came with the public key:
+
+  ```C
+  json_object_set_new(jn_public, "fingerprint", json_string(fingerprint_read_on_the_other_node));
+  json_t *jn_wrapped = tranger2_keys_file_wrap(gobj, "/yuneta/agent/keys/mydb.keys", jn_public);
+  ```
+
+  With no `"fingerprint"` the function wraps for the public key as it is.
+- The command `export-store-key` of the agent calls it, and its `fingerprint=` is required. It needs the OpenSSL backend.
 
 ---
 
@@ -4571,11 +4599,13 @@ json_t *tranger2_keys_file_unwrap(
 
 **Returns**
 
-What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm"}`. `NULL` (logged), with nothing written, when the wrap is for another private key, its bytes changed, or the file exists.
+What the new file holds, never a key (yours): `{"current": 2, "versions": [1, 2], "encrypt": true, "suite": "aes-256-gcm", "fingerprint": "<32 hex digits>"}`. `NULL` (logged), with nothing written, when the wrap is for another private key (*"The wrapped keys are for another holder..."*), its bytes changed, its keys are not those of its `keys_fingerprint`, or the file exists.
 
 **Notes**
 
-The command `import-store-key` of the agent calls it.
+- Anybody that has the public key can wrap keys for it, so a wrap that opens is not a wrap from the right sender. Compare the `fingerprint` of the answer with the `keys_fingerprint` that the sender said.
+- A wrap made before the wrap was bound to its exchange (it has no `recipient_fingerprint`) does not open.
+- The command `import-store-key` of the agent calls it.
 
 ---
 

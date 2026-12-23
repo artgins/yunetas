@@ -1,5 +1,149 @@
 # **Changelog**
 
+## Unreleased (encryption at rest)
+
+Encryption at rest of the stores, in three levels: the key of the system
+(L1), the key of a group (L2) and the key of the end user (L3). It is not in
+7.35.0. The design, what each level protects and what it does not, is in
+`kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13 to §16.
+
+### Added
+
+- **Encryption at rest of a timeranger2 store, with a key of the system.** A
+  store that is given keys writes each new record encrypted (AES-256-GCM). The
+  key of each file is derived from the key of the store, and it is never
+  written. Set the new attribute `keys_file` of `C_TRANGER` to the path of a
+  json file, mode `0600`: `{"keys": {"1": "<64 hex digits>"}}`. From C, call
+  `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
+  files stay in clear. A record is bound to its topic (the name in its
+  `topic_desc.json`, so a topic whose directory was renamed is still read),
+  its key, its file and its offset. A version of a key is written as its
+  decimal digits (`"1"`, not `"01"`). A store holds plain and encrypted
+  records together, so an old store needs no migration. A store that
+  encrypted and is opened with no keys refuses every append: it never writes
+  plain records because a key file was lost. `C_TRANGER` says it once at its
+  start, a CRITICAL in a master, when the store is encrypted and its config
+  names no `keys_file`. The new command `cipher-info` of `C_TRANGER` says
+  whether the store has keys and its key versions. **A lost key is lost
+  data.** See §13.
+- **It hides the records from who reads the disk. It does not protect them
+  from who can write it.** The md2 row of a record is in clear and has no
+  tag, so who writes the files of a store can take records away or put a
+  plain record in the place of an encrypted one. The keys are files of the
+  user `yuneta`: who has a shell of that user on the node, or the role
+  `agent-deploy`, reads them. L1 and L2 protect a disk, a backup or an
+  archive batch that leaves the node. Only L3 holds against the people who
+  run the node.
+- **`--key-file` and `--groups-dir` in the utilities.** `tr2list`,
+  `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and `list_queue_msgs2`
+  read an encrypted store with `--key-file=<file>`, and the records of its
+  groups with `--groups-dir=<directory>` too. Example: `tr2list
+  /yuneta/store/myapp/mydb/tracks --key-file=/yuneta/agent/keys/mydb.keys
+  --groups-dir=/yuneta/agent/keys/mydb.groups`.
+- **The agent keeps the keys of the encrypted stores.** Four new commands:
+  `create-store-key name=<name>` makes `/yuneta/agent/keys/<name>.keys` (mode
+  `0600`) with a random key, `rotate-store-key` adds a key version to it,
+  `list-store-keys` lists the files with their versions, and
+  `delete-store-key name=<name> force=1` deletes one, and every record
+  encrypted with it is lost. No answer, log or audit record has a key. Each
+  answer that describes keys has their `fingerprint`: 32 hex digits, the same
+  for two files with the same keys, that say nothing of the keys. The
+  directory is the new attribute `store_keys_dir`. `list-store-keys` is in the
+  role `agent-read`, the other three in `agent-deploy`. `C_TRANGER` has the
+  new command `reload-keys`, which reads its `keys_file` again: after a
+  rotation, reload the replicas first and the master last. New calls of the
+  store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
+  `tranger2_keys_file_rotate()` and `tranger2_keys_file_info()`. See §14.
+- **`delete-store-key` deletes the file, not the keys in the memory of a yuno
+  that runs.** That yuno goes on reading and writing with them, and what it
+  writes from then on is lost when it stops. The answer of the command says
+  so, and how to end it: stop the yuno of the store (`reload-keys` keeps the
+  keys of a store when their file does not load), or send `reload-keys` for
+  the keys of a group.
+- **The key of a group, in an encrypted store.** A group is a set of keys of
+  the store (a device, a user, a tenant) whose records are encrypted with a
+  keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
+  group and its whole history is unreadable, in the store and in each copy,
+  with no other group touched. A group with no file of keys is locked: its
+  records are not read and its appends are refused. A record of a group is
+  never written with the key of the store: a group said with no directory of
+  groups refuses the appends of its keys too, and `topic_groups` with no
+  `groups_keys_dir` is a critical error of `C_TRANGER`. New attributes of
+  `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
+  (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
+  `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
+  `tranger2_set_key_group()`, `tranger2_set_group_resolver()`,
+  `tranger2_forget_group()` and `tranger2_group_name_ok()`. The commands of
+  the keys of the agent take `group=<group>`, with any name that the store
+  can give a group (with `"{key}"` it is a key: `AA:BB:CC:01`,
+  `user@example.com`), and their answers name the group. With keys that say
+  `"encrypt": false` the groups only read. A group in use holds about 2.4 KB
+  of memory. Not for a topic of a treedb. See §15.
+- **Keys go to another node wrapped for its public key, post-quantum.** New
+  commands of the agent: `node-wrap-key` answers the public key of the node
+  (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768) and its fingerprint,
+  `export-store-key name=<name> recipient=<public key>
+  fingerprint=<fingerprint>` wraps the keys for it, and `import-store-key
+  name=<name> wrapped=<wrap>` opens them on the node that has the private
+  key. The wrap has no key in clear. **`fingerprint=` is required**: a public
+  key is not authentic, and who carries it can put another one in its place.
+  Read the fingerprint on the node of the recipient, and give it by a way
+  that is not the channel of the public key. `export-store-key` wraps only
+  for the public key of that fingerprint. It answers the fingerprint of the
+  keys, and `import-store-key` must answer the same one. New calls:
+  `tranger2_wrap_keypair_create()`, `tranger2_wrap_public_key()`,
+  `tranger2_keys_file_wrap()` and `tranger2_keys_file_unwrap()`. It needs the
+  OpenSSL backend. `node-wrap-key` is in the role `agent-read`, the other two
+  in `agent-deploy`. See §15.
+- **The column flag `e2e` of a treedb: a value that only its end user
+  reads.** The client encrypts the value (`e2e.js` of gobj-js) and the treedb
+  keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no
+  key. A plain value in such a column is refused at the create and at the
+  update. The column is a plain `string`: with `hook`, `fkey`, `enum`,
+  `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, with
+  a `default`, or named in the `pkey2s` of its topic, the topic is refused.
+  The server cannot filter nor sort the value. The meta-schema moves to
+  `schema_version` 20 (`topic_version` 13 of `cols`). Example: `'secret':
+  {'header': 'Private notes', 'fillspace': 30, 'type': 'string', 'flag':
+  ['persistent', 'writable', 'e2e']}`. A lost passphrase is lost data. Users
+  share a value with a shared key, wrapped for the public key of each one
+  with X25519 and ML-KEM-768 (gobj-js). The platform carries those public
+  keys, so a share is as sure as the check of their fingerprints by the
+  users. See §16.
+- **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
+  `sync_ms` a master asks the kernel, on a timer, to write to the disk what
+  the store wrote. A power cut then loses that time at most. The default is 0:
+  never, as before. The call blocks the yuno while the disk writes. The timer
+  is checked at each periodic time of the yuno (1 second by default), so the
+  store is not synced more often than that. See
+  `kernel/c/timeranger2/DESIGN-deferred-writes.md` §9.
+
+### Changed
+
+- **`sf_cipher_record` is implemented.** Up to 7.35.0 a topic created with
+  this flag wrote plain records. Now its appends are encrypted, and they are
+  refused when the store has no keys. No code of the SDK used the flag.
+  `sf_zip_record` is still not implemented.
+- **A binary that gives keys to a store links the TLS libraries**
+  (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}` in its `CMakeLists.txt`): one that calls
+  `tranger2_set_keys()` or `tranger2_set_keys_from_file()`, or that has
+  `C_TRANGER`. The yunos already link them. A binary that only reads or
+  writes a plain store links as before.
+
+### Performance
+
+- **What encryption at rest costs.** A store with no keys costs the same as
+  before. With keys, an append costs 14 to 20 % more in time, and 18 % more
+  instructions, with one key and with 1 000 keys written in turn. The load of
+  a record costs 24 % more. `perf_timeranger2 cipher` measures it, with the
+  new cases `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted`
+  (200 000 appends over 500 keys). The data key of each file in use is kept
+  with its cipher in a cache that grows with the files in use, and a cell
+  that is not used for a minute is released: one key that writes a new file
+  each day holds 2.4 KB after 400 days, and 579 KB without that. The first
+  cache had 64 cells: with 256 keys written in turn an append then cost 138 %
+  more instructions. The table is in §13.
+
 ## Unreleased
 
 The corrections of the review of 7.34.57.
@@ -56,16 +200,6 @@ The corrections of the review of 7.34.57.
 
 ### Changed
 
-- **`sf_cipher_record` is implemented.** Up to 7.34.57 a topic created with
-  this flag wrote plain records. Now its appends are encrypted, and they are
-  refused when the store has no keys. No code of the SDK used the flag.
-  `sf_zip_record` is still not implemented.
-- **A binary that gives keys to a store links the TLS libraries**
-  (`${OPENSSL_LIBS} ${MBEDTLS_LIBS}` in its `CMakeLists.txt`): one that calls
-  `tranger2_set_keys()` or `tranger2_set_keys_from_file()`, or that has
-  `C_TRANGER`. The yunos already link them. A binary that only reads or
-  writes a plain store links as before.
-
 - **`update-realm` and `update-public-service` need an `id`**, as
   `delete-realm` does. With no `id` they are refused. Up to 7.34.57 they
   changed every realm, or every public service, of the node and answered
@@ -74,85 +208,6 @@ The corrections of the review of 7.34.57.
 
 ### Added
 
-- **Encryption at rest of a timeranger2 store, with a key of the system.** A
-  store that is given keys writes each new record encrypted (AES-256-GCM). The
-  key of each file is derived from the key of the store, and it is never
-  written. Set the new attribute `keys_file` of `C_TRANGER` to the path of a
-  json file, mode `0600`: `{"keys": {"1": "<64 hex digits>"}}`. From C, call
-  `tranger2_set_keys()`. The md2 files, the names of the keys and the topic
-  files stay in clear. A record is bound to its topic (the name in its
-  `topic_desc.json`, so a topic whose directory was renamed is still read),
-  its key, its file and its offset. A version of a key is written as its
-  decimal digits (`"1"`, not `"01"`). A store holds plain and encrypted
-  records together, so an old store needs no migration. A store that encrypted and is opened with
-  no keys refuses every append: it never writes plain records because a key
-  file was lost. `tr2list`, `tr2search`, `tr2keys`, `treedb_list`,
-  `msg2db_list` and `list_queue_msgs2` read such a store with `--key-file`.
-  The new command `cipher-info` of `C_TRANGER` says whether the store has keys
-  and its key versions. **A lost key is lost data.** An append costs 14 % more
-  and a read 24 % more; a store with no keys costs the same as before. The key
-  of a group and the key of the end user are not implemented. See
-  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §13.
-- **The agent keeps the keys of the encrypted stores.** Four new commands:
-  `create-store-key name=<name>` makes `/yuneta/agent/keys/<name>.keys` (mode
-  `0600`) with a random key, `rotate-store-key` adds a key version to it,
-  `list-store-keys` lists the files with their versions, and
-  `delete-store-key name=<name> force=1` deletes one, and every record
-  encrypted with it is lost. No answer, log or audit record has a key. The
-  directory is the new attribute `store_keys_dir`. `list-store-keys` is in the
-  role `agent-read`, the other three in `agent-deploy`. `C_TRANGER` has the
-  new command `reload-keys`, which reads its `keys_file` again: after a
-  rotation, reload the replicas first and the master last. New calls of the
-  store: `tranger2_generate_key()`, `tranger2_keys_file_create()`,
-  `tranger2_keys_file_rotate()` and `tranger2_keys_file_info()`. See
-  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §14.
-- **The key of a group, in an encrypted store.** A group is a set of keys of
-  the store (a device, a user, a tenant) whose records are encrypted with a
-  keyring of their own, `<groups_keys_dir>/<group>.keys`. Delete the keys of a
-  group and its whole history is unreadable, in the store and in each copy,
-  with no other group touched. A group with no file of keys is locked: its
-  records are not read and its appends are refused. A record of a group is
-  never written with the key of the store: a group said with no directory of
-  groups refuses the appends of its keys too, and `topic_groups` with no
-  `groups_keys_dir` is a critical error of `C_TRANGER`. New attributes of
-  `C_TRANGER`: `groups_keys_dir`, `groups_autocreate` and `topic_groups`
-  (`{"<topic>": "<group>"}`; `"{key}"` is a keyring for each key). New calls:
-  `tranger2_set_groups_dir()`, `tranger2_set_topic_group()`,
-  `tranger2_set_key_group()`, `tranger2_set_group_resolver()`,
-  `tranger2_forget_group()` and `tranger2_group_name_ok()`. The commands of
-  the keys of the agent take `group=<group>`, with any name that the store
-  can give a group (with `"{key}"` it is a key: `AA:BB:CC:01`,
-  `user@example.com`). With keys that say `"encrypt": false` the groups only
-  read. Not for a topic of a treedb.
-- **Keys go to another node wrapped for its public key, post-quantum.** New
-  commands of the agent: `node-wrap-key` answers the public key of the node
-  (X25519MLKEM768, the hybrid of X25519 and ML-KEM-768), `export-store-key
-  name=<name> recipient=<public key>` wraps the keys for it, and
-  `import-store-key name=<name> wrapped=<wrap>` opens them on the node that
-  has the private key. The wrap has no key in clear. New calls:
-  `tranger2_wrap_keypair_create()`, `tranger2_wrap_public_key()`,
-  `tranger2_keys_file_wrap()` and `tranger2_keys_file_unwrap()`. It needs the
-  OpenSSL backend. `node-wrap-key` is in the role `agent-read`, the other two
-  in `agent-deploy`. See `kernel/c/timeranger2/DESIGN-encryption-at-rest.md`
-  §15.
-- **The column flag `e2e` of a treedb: a value that only its end user
-  reads.** The client encrypts the value (`e2e.js` of gobj-js) and the treedb
-  keeps the text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The server has no
-  key. A plain value in such a column is refused at the create and at the
-  update. The column is a plain `string`: with `hook`, `fkey`, `enum`,
-  `file`, `time`, `now`, `rowid`, `template` or `inherit`, on the `id`, or
-  with a `default`, the topic is refused. The server cannot filter nor sort
-  the value. The meta-schema moves to `schema_version` 20 (`topic_version`
-  13 of `cols`). Example: `'secret': {'header': 'Private notes', 'fillspace':
-  30, 'type': 'string', 'flag': ['persistent', 'writable', 'e2e']}`. A lost
-  passphrase is lost data. Users share a value with a shared key, wrapped for
-  the public key of each one with X25519 and ML-KEM-768 (gobj-js). See
-  `kernel/c/timeranger2/DESIGN-encryption-at-rest.md` §16.
-- **`tranger2_sync()` and the attribute `sync_ms` of `C_TRANGER`.** With
-  `sync_ms` a master asks the kernel, on a timer, to write to the disk what
-  the store wrote. A power cut then loses that time at most. The default is 0:
-  never, as before. The call blocks the yuno while the disk writes. See
-  `kernel/c/timeranger2/DESIGN-deferred-writes.md` §9.
 - **`C_TASK_MANAGER`: a number in `after_group`.** Of the tasks that wait for
   their group, the one with the lowest number runs first. `true` is 1, and
   equal numbers run in order of arrival, as before.

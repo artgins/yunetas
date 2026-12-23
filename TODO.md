@@ -720,7 +720,12 @@ application's gate (one application).
   wrapped data key beside each file). Groups in a topic of a treedb. The
   wrap of §15 on the mbedTLS backend (it needs ML-KEM). The treedb views of
   gobj-ui reading and writing an `e2e` column with the key of the user. The
-  agent sending `reload-keys` to the yunos after a rotation.
+  agent sending `reload-keys` to the yunos after a rotation. Integrity
+  against who can write the disk: the md2 rows have no tag, so a plain
+  record can take the place of an encrypted one (§13). Public keys that
+  prove whose they are: today a person compares a fingerprint, for the wrap
+  of a node (§15) and for the share of an end user (§16). The pool of nonces
+  of a group keyring, 1.5 KB of its 2.4 KB.
 - **Compressed records (`sf_zip_record`)**: not implemented, on purpose
   (`kernel/c/timeranger2/DESIGN-compression.md` §9). First the measure of its
   §6 on three real stores; it also adds an external library to every binary.
