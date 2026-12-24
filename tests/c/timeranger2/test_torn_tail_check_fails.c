@@ -623,7 +623,7 @@ PRIVATE int open_small_block_master(const char *what, size_t max_block, off_t md
     int result = 0;
     size_t default_block = gbmem_get_maximum_block();
     set_expected_results(what, expected, NULL, NULL, 1);
-    gbmem_setup(max_block, 0, 0, 0, 0);
+    gbmem_setup(max_block, 0);
     size_t tracking = max_block - gbmem_get_maximum_block();    // what memory tracking adds to a block
     json_t *tranger = startup();
     json_t *topic = tranger? tranger2_open_topic(tranger, TOPIC_NAME, FALSE): NULL;
@@ -634,7 +634,7 @@ PRIVATE int open_small_block_master(const char *what, size_t max_block, off_t md
     if(tranger) {
         tranger2_shutdown(tranger);
     }
-    gbmem_setup(default_block + tracking, 0, 0, 0, 0);
+    gbmem_setup(default_block + tracking, 0);
     result += test_json(NULL);
     result += expect_size(what, "md2", md2_size);
     return result;
@@ -758,7 +758,7 @@ PRIVATE int open_in_child(
     if(pid == 0) {
         int result = 0;
         set_expected_results(what, expected, NULL, NULL, 1);
-        gbmem_setup(max_block, 0, 0, 0, 0);
+        gbmem_setup(max_block, 0);
         json_t *tranger = startup();
         json_t *topic = tranger? tranger2_open_topic(tranger, TOPIC_NAME, FALSE): NULL;
         if(!topic) {

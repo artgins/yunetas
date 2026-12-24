@@ -191,8 +191,8 @@ Applies to every file under `kernel/c/`, `modules/c/`, `utils/c/`, `yunos/c/`, `
 **Why:** Yuneta's allocator is swapped at startup via `gbmem_set_allocators()` and
 `json_set_alloc_funcs()`. Mixing libc with `gbmem_*` causes pointers allocated by one
 to be freed by the other — heap corruption or leaks that bypass `CONFIG_DEBUG_TRACK_MEMORY`.
-Memory tracking, size limits (`MEM_MAX_BLOCK`, `MEM_MAX_SYSTEM_MEMORY`) and the
-superblock pool only work if every allocation goes through `gbmem_*`. Jansson is
+Memory tracking and the size limits (`MEM_MAX_BLOCK`, `MEM_MAX_SYSTEM_MEMORY`)
+only work if every allocation goes through `gbmem_*`. Jansson is
 already routed through `gbmem_*`, so all `json_*` APIs are safe.
 
 **Exception:** third-party code in `kernel/c/linux-ext-libs/` (OpenSSL, liburing, …)

@@ -1,5 +1,18 @@
 # **Changelog**
 
+## Unreleased
+
+### Changed
+
+- **BREAKING: `gbmem_setup()` takes two parameters, and `gbmem_shutdown()` is
+  removed.** They were left over from the memory manager of Yuneta v6, whose code
+  v7 does not carry. `use_own_system_memory`, `mem_min_block` and `mem_superblock` had
+  no effect, and `gbmem_shutdown()` was empty. If your code calls them, change
+  `gbmem_setup(block, total, FALSE, 0, 0);` to `gbmem_setup(block, total);` and
+  delete the call to `gbmem_shutdown()`. A yuno does not change: its `main.c`
+  calls `yuneta_setup()`, which keeps its parameters. The last three have no
+  effect there either.
+
 ## v7.36.1 (2026-12-24)
 
 7.36.0 said that a core dump carries no key of an encrypted store. That was

@@ -56,9 +56,7 @@ the agent materializes the configuration files.
 `main.c` declares that the yuno handles large workloads:
 
 ```
-MEM_MIN_BLOCK         512 B
 MEM_MAX_BLOCK         1 GiB
-MEM_SUPERBLOCK        1 GiB
 MEM_MAX_SYSTEM_MEMORY 16 GiB
 ```
 

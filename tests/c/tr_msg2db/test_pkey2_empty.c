@@ -270,10 +270,7 @@ int main(int argc, char *argv[])
 
     gbmem_setup(
         256*1024L,
-        1024*1024*1024L,
-        FALSE,
-        0,
-        0
+        1024*1024*1024L
     );
     gobj_start_up(argc, argv, NULL, NULL, NULL, NULL, NULL, NULL);
 

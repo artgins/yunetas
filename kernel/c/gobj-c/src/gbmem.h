@@ -57,14 +57,8 @@ typedef void (*sys_free_fn_t)(void * ptr);
  **************************************************************/
 PUBLIC int gbmem_setup( /* If you don't use the defaults, call this before gobj_start_up */
     size_t mem_max_block,          /* largest memory block, default 16M */
-    size_t mem_max_system_memory,  /* maximum system memory, default 64M */
-    BOOL   use_own_system_memory,  /* Use internal memory manager */
-    // Below parameters are used only in internal memory manager:
-    size_t mem_min_block,          /* smaller memory block, default 512 */
-    size_t mem_superblock          /* superblock, default 16M */
+    size_t mem_max_system_memory   /* maximum system memory, default 64M */
 );
-
-PUBLIC void gbmem_shutdown(void);
 
 PUBLIC int gbmem_set_allocators(
     sys_malloc_fn_t malloc_func,

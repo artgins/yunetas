@@ -331,10 +331,7 @@ Initializes the memory manager with custom configuration parameters.
 ```C
 int gbmem_setup(
     size_t mem_max_block,
-    size_t mem_max_system_memory,
-    BOOL use_own_system_memory,
-    size_t mem_min_block,
-    size_t mem_superblock
+    size_t mem_max_system_memory
 );
 ```
 
@@ -344,9 +341,6 @@ int gbmem_setup(
 |---|---|---|
 | `mem_max_block` | `size_t` | Maximum size of a single allocation block. Default is 16 MB. |
 | `mem_max_system_memory` | `size_t` | Maximum total memory the allocator can use. Default is 64 MB. |
-| `use_own_system_memory` | `BOOL` | No effect. Pass `FALSE`. |
-| `mem_min_block` | `size_t` | No effect. Pass `0`. |
-| `mem_superblock` | `size_t` | No effect. Pass `0`. |
 
 **Returns**
 
@@ -356,32 +350,16 @@ int gbmem_setup(
 
 Must be called before any other `gbmem_*` allocation function. Typically called once during yuno initialization.
 
-The last three parameters belonged to the memory manager of Yuneta v6, which kept its own pools of blocks. Yuneta v7 uses the `malloc()` of the C library, and the pools are discarded because they are slower. The parameters stay so that the callers do not change.
-
----
-
-(gbmem_shutdown)=
-## [`gbmem_shutdown()`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/gobj-c/src/gbmem.c#L131)
-
-Stops the memory manager and cleans up resources.
+A `0` keeps the default of that parameter:
 
 ```C
-void gbmem_shutdown(void);
+gbmem_setup(
+    0,                      // mem_max_block: the default
+    1024*1024*1024L         // mem_max_system_memory: 1 GB
+);
 ```
 
-**Parameters**
-
-| Key | Type | Description |
-|---|---|---|
-| `-` | `-` | This function does not take any parameters. |
-
-**Returns**
-
-None.
-
-**Notes**
-
-Must be called during yuno shutdown. After this call, no further `gbmem_*` allocation functions must be used.
+Up to 7.36.1 the function took three more parameters, which had no effect: `use_own_system_memory`, `mem_min_block` and `mem_superblock`. If your code gives them, remove them.
 
 ---
 

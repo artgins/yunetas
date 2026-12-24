@@ -1138,16 +1138,14 @@ Header: `gobj-c/src/gbmem.h`
 A tracked allocator. All of Yuneta uses it. The allocator counts all memory taken with `gbmem_malloc()`. If `CONFIG_DEBUG_TRACK_MEMORY` is enabled, `print_track_mem()` reports each leak at shutdown. This is what catches memory leaks in the test suite.
 
 ```c
-// Setup / shutdown
-int   gbmem_setup(size_t mem_max_block, size_t mem_max_system_memory,
-    BOOL use_own_system_memory, size_t mem_min_block, size_t mem_superblock);
-void  gbmem_shutdown(void);
+// Setup (0 keeps the default)
+int   gbmem_setup(size_t mem_max_block, size_t mem_max_system_memory);
 
 // Plug a custom allocator (default uses the system malloc)
 int   gbmem_set_allocators(void *(*malloc_fn)(size_t),
-                           void (*free_fn)(void *),
                            void *(*realloc_fn)(void *, size_t),
-                           void *(*calloc_fn)(size_t, size_t));
+                           void *(*calloc_fn)(size_t, size_t),
+                           void (*free_fn)(void *));
 int   gbmem_get_allocators(void *(**malloc_fn)(size_t),
                            void (**free_fn)(void *),
                            void *(**realloc_fn)(void *, size_t),

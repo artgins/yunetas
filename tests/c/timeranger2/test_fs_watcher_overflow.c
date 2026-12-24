@@ -2027,10 +2027,7 @@ int main(int argc, char *argv[])
 {
     gbmem_setup(
         0,                          // mem_max_block, the default
-        (size_t)512*1024*1024,      // mem_max_system_memory: ~70000 watched paths
-        FALSE,                      // use_own_system_memory
-        0,                          // mem_min_block
-        0                           // mem_superblock
+        (size_t)512*1024*1024       // mem_max_system_memory: ~70000 watched paths
     );
 
     sys_malloc_fn_t malloc_func;

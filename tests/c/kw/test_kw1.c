@@ -1651,7 +1651,7 @@ int main(int argc, char *argv[])
      *  test_json_refcounts_report_scales() (the default system memory, 64
      *  MB, does not hold them with CONFIG_DEBUG_TRACK_MEMORY)
      */
-    gbmem_setup(0, 1024*1024*1024L, FALSE, 0, 0);
+    gbmem_setup(0, 1024*1024*1024L);
 
     gbmem_get_allocators(
         &malloc_func,

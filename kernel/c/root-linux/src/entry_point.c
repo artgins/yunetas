@@ -96,12 +96,8 @@ PRIVATE json_function_fn __stats_parser_fn__ = stats_parser;
 PRIVATE authorization_checker_fn __authz_checker_fn__ = authz_checker;
 PRIVATE authentication_parser_fn __authentication_parser_fn__ = authentication_parser;
 
-uint64_t MEM_MIN_BLOCK = 512;                     /* smaller memory block */
 uint64_t MEM_MAX_BLOCK = 16*1024LL*1024LL;         /* largest memory block */
-uint64_t MEM_SUPERBLOCK = 16*1024LL*1024LL;        /* super-block size */
 uint64_t MEM_MAX_SYSTEM_MEMORY = 64*1024LL*1024LL; /* maximum core memory */
-
-BOOL USE_OWN_SYSTEM_MEMORY = FALSE;
 
 /***************************************************************************
  *      Structures
@@ -293,16 +289,12 @@ PUBLIC int yuneta_setup(
         __authentication_parser_fn__ = authentication_parser;
     }
 
-    USE_OWN_SYSTEM_MEMORY = use_own_system_memory;
+    (void)use_own_system_memory;
+    (void)mem_min_block;
+    (void)mem_superblock;
 
-    if(mem_min_block) {
-        MEM_MIN_BLOCK = mem_min_block;
-    }
     if(mem_max_block) {
         MEM_MAX_BLOCK = mem_max_block;
-    }
-    if(mem_superblock) {
-        MEM_SUPERBLOCK = mem_superblock;
     }
     if(mem_max_system_memory) {
         MEM_MAX_SYSTEM_MEMORY = mem_max_system_memory;
@@ -512,10 +504,7 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
      *---------------------------------------------------*/
     gbmem_setup(
         MEM_MAX_BLOCK,          // max_block, largest memory block
-        MEM_MAX_SYSTEM_MEMORY,  // max_system_memory, maximum system memory
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY   // max_system_memory, maximum system memory
     );
 
     glog_init();

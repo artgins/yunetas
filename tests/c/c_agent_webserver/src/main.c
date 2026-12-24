@@ -529,7 +529,7 @@ PRIVATE int check_files(int argc, char *argv[])
  ***************************************************************************/
 int main(int argc, char *argv[])
 {
-    gbmem_setup(0, 0, FALSE, 0, 0);
+    gbmem_setup(0, 0);
     sys_malloc_fn_t malloc_func;
     sys_free_fn_t free_func;
     gbmem_get_json_allocators(&malloc_func, &free_func);

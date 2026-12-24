@@ -41,9 +41,9 @@ int yuneta_setup(
 | `authentication_parser` | `authentication_parser_fn` | Authentication parser (`NULL` uses the default `C_AUTHZ` monoclass). |
 | `mem_max_block` | `size_t` | Largest memory block size for the allocator. |
 | `mem_max_system_memory` | `size_t` | Maximum system memory the allocator can use. |
-| `use_own_system_memory` | `BOOL` | `TRUE` to use the custom memory allocator. |
-| `mem_min_block` | `size_t` | Smallest memory block size. |
-| `mem_superblock` | `size_t` | Super-block size. |
+| `use_own_system_memory` | `BOOL` | No effect. Pass `FALSE`. |
+| `mem_min_block` | `size_t` | No effect. Pass `0`. |
+| `mem_superblock` | `size_t` | No effect. Pass `0`. |
 
 **Returns**
 

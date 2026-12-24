@@ -137,11 +137,6 @@ int gobj_start_up(
 | `global_statistics_parser` | `json_function_fn` | Global statistics parser function. |
 | `global_authorization_checker` | `authorization_checker_fn` | Global authorization checker function. |
 | `global_authentication_parser` | `authentication_parser_fn` | Global authentication parser function. |
-| `mem_max_block` | `size_t` | Maximum memory block size. |
-| `mem_max_system_memory` | `size_t` | Maximum system memory allocation. |
-| `use_own_system_memory` | `BOOL` | Flag to use internal memory manager. |
-| `mem_min_block` | `size_t` | Minimum memory block size (used only in internal memory manager). |
-| `mem_superblock` | `size_t` | Superblock size (used only in internal memory manager). |
 
 **Returns**
 

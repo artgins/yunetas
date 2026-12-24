@@ -342,10 +342,7 @@ int main(int argc, char *argv[])
 {
     gbmem_setup(
         0,          // mem_max_block, the default
-        0,          // mem_max_system_memory, the default
-        FALSE,      // use_own_system_memory
-        0,          // mem_min_block
-        0           // mem_superblock
+        0           // mem_max_system_memory, the default
     );
 
     sys_malloc_fn_t malloc_func;

@@ -478,10 +478,7 @@ int main(int argc, char *argv[])
      */
     gbmem_setup(
         0,
-        1024*1024*1024L,
-        FALSE,
-        0,
-        0
+        1024*1024*1024L
     );
     gobj_start_up(argc, argv, NULL, NULL, NULL, NULL, NULL, NULL);
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);

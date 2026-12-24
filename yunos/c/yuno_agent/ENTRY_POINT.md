@@ -66,10 +66,11 @@ Call before `yuneta_entry_point()` if you want to override any of:
 | `stats_parser`                   | internal `stats_parser()`                              | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
 | [`authz_checker`](#authz_checker)                  | [`C_AUTHZ`](#gclass-c-authz) monoclass checker                            | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
 | [`authentication_parser`](#authentication_parser)          | `C_AUTHZ` parser                                       | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
-| `MEM_MIN_BLOCK` / `MEM_MAX_BLOCK`| 512 B (no effect) / 16 MiB                             | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)           |
-| `MEM_SUPERBLOCK`                 | 16 MiB (no effect)                                     | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
+| `MEM_MAX_BLOCK`                  | 16 MiB                                                 | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)           |
 | `MEM_MAX_SYSTEM_MEMORY`          | 64 MiB                                                 | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
-| `USE_OWN_SYSTEM_MEMORY`          | `FALSE` (no effect: gbmem always uses libc malloc)     | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
+
+The last three parameters of `yuneta_setup()` (`use_own_system_memory`,
+`mem_min_block`, `mem_superblock`) have no effect.
 
 The memory tunables are passed straight to [`gbmem_setup()`](#gbmem_setup) later. Yunos
 that handle large messages (image proxies, mqtt brokers under load) bump
@@ -118,8 +119,7 @@ calls `dup2` for fd 1 and fd 2. After this, no inherited fd survives.
 ```c
 gbmem_get_json_allocators(&malloc_func, &free_func);
 json_set_alloc_funcs(malloc_func, free_func);     // jansson now uses gbmem
-gbmem_setup(MEM_MAX_BLOCK, MEM_MAX_SYSTEM_MEMORY, USE_OWN_SYSTEM_MEMORY,
-            MEM_MIN_BLOCK, MEM_SUPERBLOCK);
+gbmem_setup(MEM_MAX_BLOCK, MEM_MAX_SYSTEM_MEMORY);
 ```
 
 After this line, every `json_*` allocation goes through `gbmem_*` and is

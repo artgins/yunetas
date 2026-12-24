@@ -3215,10 +3215,7 @@ int main(int argc, char *argv[])
 
     gbmem_setup(
         512*1024*1024L,         // max_block: a 130 MB record of 7.25.4 is measured
-        4*1024*1024*1024L,      // max_system_memory
-        FALSE,
-        0,
-        0
+        4*1024*1024*1024L       // max_system_memory
     );
 
     unsigned long memory_check_list[] = {0}; // WARNING: list ended with 0

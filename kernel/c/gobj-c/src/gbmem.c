@@ -9,12 +9,6 @@
  *  __max_system_memory__) and, with CONFIG_DEBUG_TRACK_MEMORY, the record
  *  of every block that the gbmem audit reads at the end.
  *
- *  Yuneta v6 kept its own pools of blocks by size, a design that came from
- *  zmalloc.c of MAWK; v7 carries none of that code. They are discarded:
- *  measured on 2026-12-24, slower than glibc's malloc() (TODO.md). Their
- *  parameters of gbmem_setup() (use_own_system_memory, mem_min_block,
- *  mem_superblock) stay in the API and do nothing.
- *
  *              Copyright (c) 1996-2023 Niyamaka.
  *              Copyright (c) 2024-2026, ArtGins.
  *              All Rights Reserved.
@@ -103,19 +97,8 @@ PRIVATE size_t __cur_system_memory__ = 0;   /* current system memory */
  ***************************************************************************/
 PUBLIC int gbmem_setup( /* If you don't use the defaults, call this before gobj_start_up */
     size_t                      mem_max_block,          /* largest memory block, default 16M */
-    size_t                      mem_max_system_memory,  /* maximum system memory, default 64M */
-    BOOL                        use_own_system_memory,  /* Use internal memory manager */
-    // Below parameters are used only in internal memory manager:
-    size_t                      mem_min_block,          /* smaller memory block, default 512 */
-    size_t                      mem_superblock          /* superblock, default 16M */
+    size_t                      mem_max_system_memory   /* maximum system memory, default 64M */
 ) {
-    /*
-     *  Of the memory manager of v6, discarded: no effect
-     */
-    (void)use_own_system_memory;
-    (void)mem_min_block;
-    (void)mem_superblock;
-
     if(mem_max_block) {
         __max_block__ = mem_max_block;
     }
@@ -124,14 +107,6 @@ PUBLIC int gbmem_setup( /* If you don't use the defaults, call this before gobj_
     }
 
     return 0;
-}
-
-/***************************************************************************
- *     Close memory manager
- ***************************************************************************/
-PUBLIC void gbmem_shutdown(void)
-{
-
 }
 
 /***************************************************************************

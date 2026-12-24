@@ -978,10 +978,7 @@ int main(int argc, char *argv[])
 
     gbmem_setup(
         MEM_MAX_BLOCK,  // max_block, largest memory block
-        MEM_MAX_SYSTEM_MEMORY, // max_system_memory, maximum system memory
-        FALSE,
-        0,
-        0
+        MEM_MAX_SYSTEM_MEMORY  // max_system_memory, maximum system memory
     );
 
     gobj_start_up(

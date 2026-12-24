@@ -339,14 +339,20 @@ All yunos link the standard kernel libraries. Some yunos have more dependencies:
 | mqtt_broker | `${MODULE_MQTT}` |
 | dba_postgres | `libyunetas-c_postgres.a`, `pq` |
 
-All yunos are built with `add_yuno_executable()`. They use the standard pattern for the memory configuration:
+All yunos are built with `add_yuno_executable()`. Each `main.c` gives its memory limits to `yuneta_setup()`:
 
 ```c
-json_t *kw = json_pack("{s:I, s:I, s:I, s:i}",
-    "MEM_MAX_BLOCK", (json_int_t)max_block,
-    "MEM_MAX_SYSTEM_MEMORY", (json_int_t)max_system,
-    "MEM_SUPERBLOCK", (json_int_t)superblock,    // optional
-    "MEM_MIN_BLOCK", 512
+yuneta_setup(
+    NULL,                   // persistent_attrs, default internal dbsimple
+    NULL,                   // command_parser, default internal command_parser
+    NULL,                   // stats_parser, default internal stats_parser
+    NULL,                   // authz_checker, default Monoclass C_AUTHZ
+    NULL,                   // authentication_parser, default Monoclass C_AUTHZ
+    MEM_MAX_BLOCK,          // for example 200*1024*1024L
+    MEM_MAX_SYSTEM_MEMORY,  // for example 2*1024*1024*1024L
+    FALSE,                  // use_own_system_memory: no effect
+    0,                      // mem_min_block: no effect
+    0                       // mem_superblock: no effect
 );
 ```
 

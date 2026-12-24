@@ -1081,11 +1081,11 @@ be weighed again, not as settled. The first one was measured and settled on
 
 - **gbmem's own memory manager, the pools of yuneta V6.** **DISCARDED**
   (user, 2026-12-24). V6 had pools of blocks by size and v7 does not carry
-  the code. The switch stays unused (`USE_OWN_SYSTEM_MEMORY` in
-  `gbmem_setup()`, `FALSE` in every yuno). The algorithm of V6 was written
-  again for a test and linked with the benchmarks of 7.36.1. The table
-  compares three options with the `malloc()` of glibc 2.43. It gives the
-  change of the time of one operation, so a plus is slower:
+  the code. What was left of it in `gbmem.c` and `gbmem.h` is removed. The
+  algorithm of V6 was written again for a test and linked with the
+  benchmarks of 7.36.1. The table compares three options with the `malloc()`
+  of glibc 2.43. It gives the change of the time of one operation, so a plus
+  is slower:
 
   | | V6 (blocks of 512 bytes) | New pools (classes of 16 bytes) | `tcache_count=200` |
   |---|---|---|---|
