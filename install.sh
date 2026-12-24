@@ -293,7 +293,7 @@ export YUNETAS_FORCE_OVER_SOURCE
 
 # ----- Download & install the package ---------------------------------------
 #
-# The package is about 370 MB. /tmp is a tmpfs on Debian 13, so a download
+# The package is about 500 MB. /tmp is a tmpfs on Debian 13, so a download
 # there is held in RAM, and a board of 2 GB runs short of memory. /var/tmp is
 # on disk. A signal ends the script through its EXIT trap, which removes the
 # download.
@@ -305,8 +305,71 @@ trap 'rm -rf "$TMP"' EXIT
 trap 'exit 130' INT TERM HUP
 PKG="${TMP}/$(basename "$ASSET_URL")"
 
+# Seconds since the boot: a clock set by NTP does not move them.
+uptime_seconds() {
+    read -r up_seconds up_idle < /proc/uptime
+    printf '%s' "${up_seconds%%.*}"
+}
+
+# One curl for each attempt, on the same file: --continue-at asks for the bytes
+# that are missing. It is not --retry of curl: --retry does not repeat a
+# transfer that is cut (18), and each retry goes back to the byte where that
+# curl started, so a link that cuts never brings a big package. The download
+# goes on while the file grows. It ends after 5 attempts in a row with no new
+# byte, at a cut after 2 hours, or at once when the failure is final (a 404, a
+# certificate, a disk with no space).
+#
+# /usr/libexec/yuneta/install-package has the same loop in its download_url().
+download() {    # url file
+    most=0
+    idle=0
+    end=$(($(uptime_seconds) + 7200))
+    while :; do
+        rc=0
+        http=$(curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
+            --write-out '%{http_code}' --continue-at - -o "$2" "$1") || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            return 0
+        fi
+        size=$(stat -c %s "$2" 2>/dev/null) || size=0
+        if [ "$http" = "416" ] && [ "$size" -gt 0 ]; then
+            return 0    # the server has no byte after these: the sha256 decides
+        fi
+
+        case "${rc}:${http}" in
+            5:*|6:*|7:*|16:*|18:*|28:*|33:*|35:*|52:*|55:*|56:*|92:*)
+                ;;
+            22:408|22:429|22:500|22:502|22:503|22:504)
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+        if [ "$size" -gt "$most" ]; then
+            most="$size"
+            idle=0
+            pause=5
+        else
+            idle=$((idle + 1))
+            pause=$((idle * 10))
+        fi
+        if [ "$idle" -ge 5 ] || [ "$(uptime_seconds)" -ge "$end" ]; then
+            return 1
+        fi
+        if [ "$rc" -eq 33 ]; then
+            rm -f "$2"    # the server does not continue a download: start again
+            size=0
+        fi
+        echo "[!] The download was cut: it continues at byte ${size} in ${pause} s." >&2
+        sleep "$pause"
+    done
+}
+
 echo "[i] Downloading $(basename "$PKG")"
-curl -fsSL -o "$PKG" "$ASSET_URL"
+if ! download "$ASSET_URL" "$PKG"; then
+    echo "ERROR: cannot download ${ASSET_URL}: nothing installed." >&2
+    exit 1
+fi
 
 # ----- Check the package against the SHA256SUMS of its release --------------
 #
@@ -324,7 +387,7 @@ if [ -n "$SUMS_URL" ]; then
         echo "ERROR: 'sha256sum' not found: cannot check ${PKG_NAME} against SHA256SUMS." >&2
         exit 1
     fi
-    if ! curl -fsSL -o "${TMP}/SHA256SUMS" "$SUMS_URL"; then
+    if ! download "$SUMS_URL" "${TMP}/SHA256SUMS"; then
         echo "ERROR: cannot download ${SUMS_URL}: ${PKG_NAME} not installed." >&2
         exit 1
     fi

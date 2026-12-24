@@ -1,5 +1,52 @@
 # **Changelog**
 
+## v7.37.1 (2026-12-24)
+
+This release makes the download of a package continue after a cut. It changes
+the root program of `install-package` and `install.sh`. No C code changes, so
+a yuno compiled with 7.37.0 does not have to be compiled again.
+
+### Before you use it
+
+- **A node uses the program that it already has.** It downloads this release
+  with its old program, so the fix acts from the update after this one. If the
+  link of a node cuts today, copy the package to the store of the node with a
+  tool that continues, for example `rsync --partial`. Then use
+  `install-stored-package`.
+
+### Fixed
+
+- **A download that is cut continues from the byte where it stopped.** Up to
+  7.37.0, `install-package` ran `curl --retry 3`. `curl` does not repeat a
+  transfer that the network cuts (exit code 18 or 56). After a timeout it does,
+  but from byte 0. So a node with a bad link never got a package of 500 MB, and
+  the install ended with `download-failed`. Now the program runs `curl` again
+  on the same file and asks only for the bytes that are missing.
+    - The download goes on while the file grows. It ends after 5 attempts in a
+      row with no new byte, or at a cut after 2 hours. The pause before an
+      attempt is 5 seconds, and 10 to 40 seconds after an attempt with no new
+      byte.
+    - A failure that cannot pass ends it at once, as before: a 404, a
+      certificate that is not valid, a disk with no space, a package over 1 GiB.
+    - The program checks the sha256 of the whole file at the end, as before.
+    - The journal has one line for each cut, and `install-package-status` shows
+      it:
+
+      ```text
+      install-package: download cut at 171048960 bytes, rc=18 http=206: it continues in 5 s
+      ```
+
+- **`install.sh` does the same**, for the package and for `SHA256SUMS`. Up to
+  7.37.0, it stopped at the first cut.
+
+### Tests
+
+- `packages/tests/test-install-package.sh` runs the real `curl` against an
+  https server that does not finish its answers
+  (`packages/tests/cutting-https-server.py`). `packages/tests/test-install-sh.sh`
+  is new, and does the same with the download of `install.sh`. Both passed with
+  `curl` 7.76.1 (Rocky 9), 8.14.1 (Debian 13) and 8.18.0.
+
 ## v7.37.0 (2026-12-24)
 
 This release removes from the API what was left of the memory manager of

@@ -9,7 +9,7 @@ Functions for initializing and launching a yuno application.
 ---
 
 (yuneta_setup)=
-## [`yuneta_setup()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/entry_point.c#L257)
+## [`yuneta_setup()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/entry_point.c#L257)
 
 Configures the yuneta runtime: persistent-attribute handlers,
 command / stats parsers, authentication / authorization callbacks,
@@ -69,7 +69,7 @@ the call, and delete their macros from the `main.c`.
 ---
 
 (yuneta_entry_point)=
-## [`yuneta_entry_point()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/entry_point.c#L333)
+## [`yuneta_entry_point()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/entry_point.c#L333)
 
 Main entry point for a yuno application. Parses command-line arguments,
 loads configuration, sets up the environment, creates the yuno GObj tree,
@@ -174,7 +174,7 @@ Deeper treatment, including reading the output:
 ---
 
 (set_auto_kill_time)=
-## [`set_auto_kill_time()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/entry_point.c#L1097)
+## [`set_auto_kill_time()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/entry_point.c#L1097)
 
 For testing: kills the yuno after a specified number of seconds.
 Only effective when the yuno is **not** running as a daemon.
@@ -196,7 +196,7 @@ This function does not return a value.
 ---
 
 (yuneta_is_daemon)=
-## [`yuneta_is_daemon()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/entry_point.c#L1105)
+## [`yuneta_is_daemon()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/entry_point.c#L1105)
 
 `TRUE` when the process was launched with `--start`, that is, it runs as a
 daemon under the ydaemon watcher. `FALSE` for a plain foreground process: a
@@ -223,7 +223,7 @@ if(!yuneta_is_daemon()) {
 ---
 
 (yuneta_json_config)=
-## [`yuneta_json_config()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/entry_point.c#L1113)
+## [`yuneta_json_config()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/entry_point.c#L1113)
 
 Returns the currently loaded JSON configuration object.
 
@@ -245,7 +245,7 @@ by the caller — do not modify or free it.
 ---
 
 (run_services)=
-## [`run_services()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/manage_services.c#L36)
+## [`run_services()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/manage_services.c#L36)
 
 Starts and plays services and the yuno in priority order.
 Calls `gobj_start()` on the yuno, starts autostart services,
@@ -269,7 +269,7 @@ This function does not return a value.
 ---
 
 (stop_services)=
-## [`stop_services()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/manage_services.c#L62)
+## [`stop_services()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/manage_services.c#L62)
 
 Pauses and stops services and the yuno in reverse priority order
 (priority 9 down to 0).
@@ -291,7 +291,7 @@ This function does not return a value.
 ---
 
 (yuno_shutdown)=
-## [`yuno_shutdown()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/manage_services.c#L92)
+## [`yuno_shutdown()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/manage_services.c#L92)
 
 Stops the yuno by marking it as shutting down and stopping the
 event loop.
@@ -318,7 +318,7 @@ This function does not return a value.
 ---
 
 (yunetas_register_c_core)=
-## [`yunetas_register_c_core()`](https://github.com/artgins/yunetas/blob/7.37.0/kernel/c/root-linux/src/yunetas_register.c#L52)
+## [`yunetas_register_c_core()`](https://github.com/artgins/yunetas/blob/7.37.1/kernel/c/root-linux/src/yunetas_register.c#L52)
 
 Registers all built-in runtime GClasses in one call. This is the
 centralized registration point invoked during yuno startup.

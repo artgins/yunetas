@@ -530,9 +530,12 @@ and then this one: ask install-package-status when this agent is back
 - `result`: the end of the last install. It is one of these lines:
     - `done <rc>`: the package manager ran and ended with `<rc>`. `done 0`
       is a success.
-    - `download-failed <rc>`: `curl` failed with the exit code `<rc>`. For
-      example, `63` is a file larger than 1 GiB, and `28` is a server that
-      sent less than 1 KB/s for 2 minutes.
+    - `download-failed <rc>`: the download ended without the whole package,
+      and `<rc>` is the exit code of the last `curl`. For example, `63` is a
+      file larger than 1 GiB, `22` is an HTTP error such as a 404, and `18` or
+      `56` is a transfer that the network cut. After a cut, the download
+      continues several times before this result
+      ([How a download continues](#agent22-download-continues)).
     - `sha256-mismatch`: the download does not have the sha256 given.
     - `not-yuneta-agent <file>`: the download is a package, but not
       `yuneta-agent`.
@@ -568,9 +571,9 @@ change it. The install has these steps:
 4. The unit runs `/usr/libexec/yuneta/install-package run`. It downloads
    the package into `/var/lib/yuneta/install-package/download.<random>/`
    with `curl`, `https` only, also on each redirect. The download stops at
-   1 GiB, and also when the server sends less than 1 KB/s for 2 minutes.
-   After a transient error (a timeout, an HTTP 5xx), `curl` tries 3 more
-   times.
+   1 GiB. If the transfer is cut, or if the server sends less than 1 KB/s
+   for 2 minutes, the download continues from the byte where it stopped
+   ([How a download continues](#agent22-download-continues)).
    The user agent is `yuneta-<version of the installed package>`, for
    example `yuneta-7.34.54` (7.34.55+). So `webstats` knows the request as
    ours on the node that serves the package.
@@ -623,6 +626,49 @@ Each step has a reason:
   an error.
 - `agent22` restarts during the install, and it forgets the install. So
   `install-package-status` reads the result from a file and from the journal.
+
+(agent22-download-continues)=
+### How a download continues
+
+A package has about 500 MB, and a bad link can cut the transfer many times.
+From 7.37.1 on, the unit then runs `curl` again on the same file, and asks only
+for the bytes that are missing. The journal has one line for each cut:
+
+```text
+install-package: download https://example.com/yuneta-agent-7.37.1-1-riscv64.deb
+install-package: download cut at 171048960 bytes, rc=18 http=206: it continues in 5 s
+install-package: download cut at 268435456 bytes, rc=56 http=206: it continues in 5 s
+install-package: sha256 ok, installing yuneta-agent-7.37.1-1-riscv64.deb
+```
+
+`install-package-status` shows these lines, so you can follow a slow download
+from the control center.
+
+- The download goes on while the file grows. The pause before an attempt is 5
+  seconds.
+- After an attempt with no new byte, the pause is 10, 20, 30 and then 40
+  seconds. The fifth attempt in a row with no new byte ends the download.
+- After 2 hours, the next cut ends the download. A transfer that is not cut
+  goes on.
+- A failure that cannot pass ends the download at once. Examples are a 404, a
+  certificate that is not valid, a disk with no space and a package larger than
+  1 GiB.
+- If the server does not accept to continue (`rc=33`), the download starts
+  again from the first byte. The nginx of a node and GitHub accept it.
+- The sha256 of the whole file decides at the end. A file that was joined
+  badly is not installed.
+
+The option `--retry` of `curl` does not do this. It does not repeat a transfer
+that is cut, and each retry starts at the byte where that `curl` started. Up to
+7.37.0, `install-package` used it, and a node whose link cut every few minutes
+never got a package.
+
+A node downloads with the `install-package` that it has. So a node with 7.37.0
+or before downloads the next release in the old way. If its link cuts, copy the
+package to the node with `rsync --partial`, which continues too, and use
+[`install-stored-package`](#agent22-stored-packages).
+
+### What install-package refuses
 
 `install-package` refuses these cases. Nothing is written and nothing is
 started:
@@ -1521,5 +1567,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.37.0/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.37.1/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.

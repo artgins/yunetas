@@ -64,9 +64,10 @@
 #        yuneta (runuser), at most MAX_BYTES; a node without runuser is
 #        refused at `start`. From a url: download with curl only, https on
 #        every redirect too, at most
-#        MAX_BYTES (1 GiB; a package is about 370 MB). curl stops a download
-#        under 1 KB/s for 2 minutes, and tries 3 more times. wget is not
-#        used: its --https-only applies only to its recursive mode, so it
+#        MAX_BYTES (1 GiB; a package is about 500 MB). curl stops a transfer
+#        under 1 KB/s for 2 minutes. A transfer that is cut, or that stops,
+#        continues from the byte where it was: see download_url(). wget is
+#        not used: its --https-only applies only to its recursive mode, so it
 #        follows a redirect to http. A node without curl is refused at
 #        `start`. curl runs with --globoff, and a url with [ ] { } is
 #        refused anyway: curl reads them as a glob, one transfer per match
@@ -100,8 +101,9 @@
 #   For tests only: run by a user that is not root, with
 #   YUNETA_INSTALL_PACKAGE_TEST_ROOT set, every path is under that
 #   directory, the owner checked is that user, and
-#   YUNETA_INSTALL_PACKAGE_TEST_MAX_BYTES can lower MAX_BYTES. As root both
-#   variables are ignored.
+#   YUNETA_INSTALL_PACKAGE_TEST_MAX_BYTES and
+#   YUNETA_INSTALL_PACKAGE_TEST_MAX_SECONDS can lower MAX_BYTES and
+#   MAX_SECONDS. As root the three variables are ignored.
 #
 #   Copyright (c) 2026, ArtGins.
 #
@@ -113,6 +115,8 @@ umask 022
 PROGRAM="/usr/libexec/yuneta/install-package"
 UNIT_PREFIX="yuneta-install-package-"
 MAX_BYTES=1073741824
+MAX_SECONDS=7200        # of a download: past them, a cut ends it
+MAX_IDLE_ATTEMPTS=5     # attempts in a row that bring no new byte
 
 if [ "$(id -u)" = "0" ]; then
     ROOT=""
@@ -124,6 +128,7 @@ elif [ -n "${YUNETA_INSTALL_PACKAGE_TEST_ROOT:-}" ]; then
     OWNER="$(id -u)"
     PROGRAM="$0"
     MAX_BYTES="${YUNETA_INSTALL_PACKAGE_TEST_MAX_BYTES:-$MAX_BYTES}"
+    MAX_SECONDS="${YUNETA_INSTALL_PACKAGE_TEST_MAX_SECONDS:-$MAX_SECONDS}"
 else
     echo "refused: run it as root (sudo -n $PROGRAM ...)"
     exit 2
@@ -421,24 +426,102 @@ user_agent() {    # name
     printf 'yuneta-%s' "$installed"
 }
 
+#
+#   Seconds since the boot: a clock set by NTP does not move them
+#
+uptime_seconds() {
+    read -r up_seconds up_idle < /proc/uptime
+    printf '%s' "${up_seconds%%.*}"
+}
+
+#
+#   A curl that failed for a cause that can pass: the name or the connection
+#   (5, 6, 7, 35), a transfer that was cut or that stopped (16, 18, 28, 52,
+#   55, 56, 92), a server that does not continue a download (33), or an
+#   answer of a server that is busy. Any other failure is final: a 404, a
+#   certificate, a disk with no space, a file over MAX_BYTES.
+#
+failure_can_pass() {    # rc http_code
+    case "$1" in
+        5|6|7|16|18|28|33|35|52|55|56|92)
+            return 0
+            ;;
+        22)
+            case "$2" in
+                408|429|500|502|503|504)
+                    return 0
+                    ;;
+            esac
+            ;;
+    esac
+    return 1
+}
+
+#
+#   One curl for each attempt, on the same file: --continue-at asks for the
+#   bytes that are missing. It is not --retry of curl: --retry does not
+#   repeat a transfer that is cut (18), and each retry goes back to the byte
+#   where that curl started, so a link that cuts never brings a big package.
+#   The download goes on while the file grows. The sha256 is checked on the
+#   whole file after it, so a bad join is not installed.
+#
+#   A deploy center reads these lines in the journal (install-package-status):
+#   the last one of this program that starts with "download ", and not with
+#   "download FAILED", says that the download goes on. Keep their text.
+#
+#   install.sh has the same loop in its download().
+#
 download_url() {    # url file user_agent
     say "download $1"
-    (
-        # Over MAX_BYTES a write fails (EFBIG) instead of killing curl: a
-        # curl older than 8.4 checks --max-filesize only against the
-        # Content-Length the server sends. ulimit -f counts 512-byte blocks.
-        trap '' XFSZ
-        ulimit -f $((MAX_BYTES / 512))
-        exec curl -fsSL --globoff --proto =https --proto-redir =https --retry 3 \
-            --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
-            --max-filesize "$MAX_BYTES" --user-agent "$3" -o "$2" "$1"
-    )
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        say "download FAILED rc=$rc"
-        result "download-failed $rc"
-        exit 11
-    fi
+    most=0
+    idle=0
+    end=$(($(uptime_seconds) + MAX_SECONDS))
+    while :; do
+        http="$(
+            # Over MAX_BYTES a write fails (EFBIG) instead of killing curl: a
+            # curl older than 8.4 checks --max-filesize only against the
+            # Content-Length the server sends. ulimit -f counts 512-byte
+            # blocks.
+            trap '' XFSZ
+            ulimit -f $((MAX_BYTES / 512))
+            exec curl -fsSL --globoff --proto =https --proto-redir =https \
+                --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
+                --max-filesize "$MAX_BYTES" --write-out '%{http_code}' \
+                --continue-at - --user-agent "$3" -o "$2" "$1"
+        )"
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            return 0
+        fi
+        size="$(stat -c %s "$2" 2>/dev/null)" || size=0
+        if [ "$http" = "416" ] && [ "$size" -gt 0 ]; then
+            say "the server has no byte after the $size of the download"
+            return 0
+        fi
+
+        if [ "$size" -gt "$most" ]; then
+            most="$size"
+            idle=0
+            pause=5
+        else
+            idle=$((idle + 1))
+            pause=$((idle * 10))
+        fi
+        if ! failure_can_pass "$rc" "$http" || [ "$idle" -ge "$MAX_IDLE_ATTEMPTS" ] ||
+                [ "$(uptime_seconds)" -ge "$end" ]; then
+            say "the last answer: http ${http:-none}, and $size bytes are here"
+            say "download FAILED rc=$rc"
+            result "download-failed $rc"
+            exit 11
+        fi
+        if [ "$rc" -eq 33 ]; then
+            say "download cut at $size bytes, rc=33: the server does not continue it, it starts again in $pause s"
+            rm -f "$2"
+        else
+            say "download cut at $size bytes, rc=$rc http=${http:-none}: it continues in $pause s"
+        fi
+        sleep "$pause"
+    done
 }
 
 #

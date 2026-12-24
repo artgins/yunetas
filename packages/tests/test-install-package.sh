@@ -83,7 +83,8 @@ reset() {
 
 ip() {
     env -i PATH="${STUBS}:${TOOLS}" YUNETA_INSTALL_PACKAGE_TEST_ROOT="$ROOT" \
-        ${MAX:+YUNETA_INSTALL_PACKAGE_TEST_MAX_BYTES="$MAX"} "$PROGRAM" "$@" 2>&1
+        ${MAX:+YUNETA_INSTALL_PACKAGE_TEST_MAX_BYTES="$MAX"} \
+        ${MAX_SECONDS:+YUNETA_INSTALL_PACKAGE_TEST_MAX_SECONDS="$MAX_SECONDS"} "$PROGRAM" "$@" 2>&1
 }
 
 calls() {    # the calls of one tool, one per line
@@ -243,11 +244,13 @@ check "run: apt-get install of the download, keeping the configurations" \
     "$(grep -c '^apt-get install -y -o Dpkg::Options::=--force-confold .*/download\.[A-Za-z0-9]*/yuneta-agent-7.31.29-1-amd64.deb$' "$LOG")" "1"
 check "run: the download dir is removed" "$(ls -d "${STATE}"/download.* 2>/dev/null | wc -l)" "0"
 curl_line="$(grep '^curl ' "$LOG")"
-for opt in "--globoff" "--proto =https" "--proto-redir =https" "--retry 3" "--connect-timeout 30" \
+for opt in "--globoff" "--proto =https" "--proto-redir =https" "--continue-at -" "--connect-timeout 30" \
         "--speed-limit 1024" "--speed-time 120" "--max-filesize 1073741824" \
         "--user-agent yuneta-7.31.28"; do
     check "run: curl $opt" "$(printf '%s\n' "$curl_line" | grep -c -- " $opt ")" "1"
 done
+check "run: one curl, with no --retry (each retry of curl loses the bytes it has)" \
+    "$(printf '%s\n' "$curl_line" | grep -vc -- ' --retry')" "1"
 check "run: curl downloads into the state dir of root" \
     "$(printf '%s\n' "$curl_line" | grep -c -- "-o ${STATE}/download\.")" "1"
 
@@ -311,10 +314,139 @@ check "run, dpkg-deb fails: says it" "$(echo "$out" | grep -c 'dpkg-deb cannot r
 check "run, dpkg-deb fails: nothing installed" "$(calls apt-get)" "0"
 
 run_ok_setup
-stub curl 'exit 22'
+stub curl 'printf 404; exit 22'
 ip run >/dev/null
 check "run, download fails: result" "$(cat "${STATE}/result")" "download-failed 22"
 check "run, download fails: nothing installed" "$(calls apt-get)" "0"
+check "run, a 404 is final: one curl" "$(calls curl)" "1"
+
+#
+#   What ends a download that is cut. `sleep` is a stub: its calls are the
+#   pauses, and nobody waits for them.
+#
+for rc in 23 60 63; do
+    run_ok_setup
+    stub sleep ':'
+    stub curl "exit $rc"
+    ip run >/dev/null
+    check "run, curl $rc is final: result" "$(cat "${STATE}/result")" "download-failed $rc"
+    check "run, curl $rc is final: one curl" "$(calls curl)" "1"
+done
+
+run_ok_setup
+stub sleep ':'
+stub curl 'printf 000; exit 7'
+ip run >/dev/null
+check "run, no connection: result" "$(cat "${STATE}/result")" "download-failed 7"
+check "run, no connection: five attempts" "$(calls curl)" "5"
+check "run, no connection: the pauses" \
+    "$(grep '^sleep ' "$LOG" | awk '{print $2}' | paste -sd, -)" "10,20,30,40"
+
+run_ok_setup
+stub sleep ':'
+stub curl 'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then printf x >> "$2"; fi; shift; done; printf 200; exit 18'
+MAX_SECONDS=0 ip run >/dev/null
+check "run, cut past the time of a download: result" "$(cat "${STATE}/result")" "download-failed 18"
+check "run, cut past the time of a download: one curl" "$(calls curl)" "1"
+
+#
+#   The real curl, against a server that does not finish its answers. The
+#   stub adds the certificate of the server, and makes 120 s of a transfer
+#   that stops be 1.
+#
+REAL_CURL="$(command -v curl)"
+if [ -n "$REAL_CURL" ] && command -v python3 >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1; then
+    BIG="${WORK}/big"
+    SERVER_LOG="${WORK}/server.log"
+    head -c 1000000 /dev/urandom > "$BIG"
+    if ! openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+            -addext subjectAltName=DNS:localhost -keyout "${WORK}/key" -out "${WORK}/cert" 2>/dev/null; then
+        echo "FAIL - openssl cannot make a certificate"
+        exit 1
+    fi
+    cat "${WORK}/cert" "${WORK}/key" > "${WORK}/server.pem"
+    python3 "${HERE}/cutting-https-server.py" "${WORK}/server.pem" "$BIG" "$SERVER_LOG" > "${WORK}/port" &
+    SERVER_PID=$!
+    trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+    for _ in $(seq 50); do
+        if [ -s "${WORK}/port" ]; then
+            break
+        fi
+        sleep 0.1
+    done
+    PORT="$(cat "${WORK}/port")"
+
+    real_run() {    # mode
+        run_ok_setup
+        : > "$SERVER_LOG"
+        stub sleep ':'
+        stub curl 'for a; do shift; if [ "$a" = 120 ]; then a=1; fi; set -- "$@" "$a"; done
+exec "'"$REAL_CURL"'" --cacert "'"${WORK}/cert"'" --noproxy "*" "$@"'
+        stub apt-get 'if [ "$1" = install ]; then for f; do :; done; cp "$f" "'"${WORK}/installed"'"; fi'
+        rm -f "${WORK}/installed"
+        printf '%s' "https://localhost:${PORT}/$1/yuneta-agent-7.31.29-1-amd64.deb" > "${STATE}/url"
+        sha256sum "$BIG" | cut -c1-64 > "${STATE}/sha256"
+        out="$(ip run)"
+    }
+    asked() {    # the first byte of each request, in one line
+        awk '{print $2}' "$SERVER_LOG" | paste -sd, -
+    }
+    installed_whole() {    # what
+        check "$1: result" "$(cat "${STATE}/result")" "done 0"
+        check "$1: the package installed is the whole file" \
+            "$(cmp "$BIG" "${WORK}/installed" && echo same)" "same"
+    }
+
+    real_run cut
+    installed_whole "real curl, cut"
+    check "real curl, cut: each attempt continues" "$(asked)" "0,300000,600000,900000"
+    check "real curl, cut: each cut is in the journal, with its bytes" \
+        "$(echo "$out" | grep -E '^install-package: download cut at [0-9]+ bytes, rc=[0-9]+ http=20[06]: it continues in 5 s$' |
+            awk '{print $5}' | paste -sd, -)" "300000,600000,900000"
+
+    real_run stall
+    installed_whole "real curl, stall"
+    check "real curl, stall: the second attempt continues" "$(asked)" "0,300000"
+    check "real curl, stall: it is a timeout of curl" \
+        "$(echo "$out" | grep -c '^install-package: download cut at 300000 bytes, rc=28 ')" "1"
+
+    real_run busy
+    installed_whole "real curl, 503 twice"
+    check "real curl, 503 twice: three requests" "$(asked)" "0,0,0"
+
+    real_run extra
+    installed_whole "real curl, cut after the last byte"
+
+    real_run norange
+    check "real curl, a server that does not continue: result" \
+        "$(sed 's/ .*//' "${STATE}/result")" "download-failed"
+    check "real curl, a server that does not continue: it ends" \
+        "$( [ "$(wc -l < "$SERVER_LOG")" -le 7 ] && echo ends)" "ends"
+    check "real curl, a server that does not continue: nothing installed" "$(calls apt-get)" "0"
+    check "real curl, a server that does not continue: says it" \
+        "$(echo "$out" | grep -m1 -oE '^install-package: download cut at 300000 bytes, rc=33: the server does not continue it')" \
+        "install-package: download cut at 300000 bytes, rc=33: the server does not continue it"
+
+    real_run gone
+    check "real curl, 404: result" "$(cat "${STATE}/result")" "download-failed 22"
+    check "real curl, 404: one request" "$(wc -l < "$SERVER_LOG")" "1"
+    check "real curl, 404: the line that a deploy center reads" \
+        "$(echo "$out" | grep -c '^install-package: download FAILED rc=22$')" "1"
+
+    real_run silent
+    check "real curl, no answer: result" "$(sed 's/ .*//' "${STATE}/result")" "download-failed"
+    check "real curl, no answer: nothing installed" "$(calls apt-get)" "0"
+
+    MAX=524288 real_run cut
+    check "real curl, over the bound: result" "$(sed 's/ .*//' "${STATE}/result")" "download-failed"
+    check "real curl, over the bound: nothing installed" "$(calls apt-get)" "0"
+    unset MAX
+
+    kill "$SERVER_PID"
+    trap 'rm -rf "$WORK"' EXIT
+else
+    echo "skip - no curl, no python3 or no openssl on this machine: the real curl is not checked"
+fi
 
 run_ok_setup
 rm -f "${STUBS}/curl"

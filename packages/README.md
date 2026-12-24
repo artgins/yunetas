@@ -187,10 +187,14 @@ a download.
 `tests/test-install-package.sh` tests it as a normal user, in a fake root,
 with stubs for `curl`, `systemd-run`, `systemctl`, `apt-get`, `dpkg-deb`,
 `dnf`, `rpm` and `journalctl`. It runs the installs from a URL and from the
-store:
+store. For the downloads that are cut, it runs the real `curl` against
+`tests/cutting-https-server.py`, an `https` server on the same machine that does
+not finish its answers. `tests/test-install-sh.sh` does the same with the
+download of `install.sh`:
 
 ```bash
 packages/tests/test-install-package.sh
+packages/tests/test-install-sh.sh
 ```
 
 The user `yuneta` and its groups, in the `postinst` and in the `%post`, have
