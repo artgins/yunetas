@@ -30,6 +30,14 @@
 #   http(s) transfer that moves less than 1000 bytes per second for 120 s.
 #   pip keeps its own limit: a read waits 15 s at most (its --timeout).
 #
+#   The job runs with umask 002: what it makes below /yuneta can be written
+#   by the group yuneta, as the postinst of the package sets it, so another
+#   user of the group can build in the same tree (up to 7.36.1 it had the 022
+#   of the agents, and left directories closed to the group). Two things keep
+#   the group out: the yunetas CLI, which is not below /yuneta, and the log
+#   directory of nginx, which logrotate skips when the group can write in it.
+#   The packagers set a umask of their own: the package is the same.
+#
 #   The steps, each named in `status` (key=value lines, rewritten whole):
 #     1 check     the tree is clean: no file of the tree or of a submodule
 #                 changed. A submodule that only points at another commit
@@ -69,6 +77,8 @@
 DIR=$(dirname "$(readlink -f "$0")")
 SRC=/yuneta/development/yunetas
 STATUS="$DIR/status"
+NGINX_LOGS=/yuneta/bin/nginx/logs
+umask 002
 
 #
 #   One job at a time
@@ -300,7 +310,7 @@ echo "yunetas CLI: ${cli_before:-none} before the upgrade, ${TAG_CLI_VERSION:-no
 if ! command -v pipx > /dev/null; then
     echo "WARNING: no pipx in the PATH: the yunetas CLI is not upgraded"
 else
-    timeout -k 60 "$NET_TIMEOUT" pipx upgrade yunetas
+    (umask 022; exec timeout -k 60 "$NET_TIMEOUT" pipx upgrade yunetas)
     rc=$?
     if [ $rc -eq 124 ]; then
         echo "WARNING: pipx upgrade yunetas did not end in $NET_TIMEOUT s: the job goes on with the CLI it has"
@@ -352,6 +362,9 @@ else
     net "./extrae.sh" env -C "$EXT" ./extrae.sh
     if ! (cd "$EXT" && ./configure-libs.sh); then
         fail step-failed "./configure-libs.sh failed"
+    fi
+    if [ -d "$NGINX_LOGS" ] && ! chmod g-w "$NGINX_LOGS"; then
+        echo "WARNING: cannot close $NGINX_LOGS to the group: logrotate skips the logs of nginx"
     fi
 fi
 

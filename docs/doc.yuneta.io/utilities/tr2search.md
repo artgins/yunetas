@@ -46,4 +46,4 @@ is missing, it is not the one of the store, or the record is of a group and
 ## See also
 
 - [`tr2list`](tr2list.md), [`tr2keys`](tr2keys.md).
-- [`utils/c/tr2search/README.md`](https://github.com/artgins/yunetas/blob/7.36.1/utils/c/tr2search/README.md).
+- [`utils/c/tr2search/README.md`](https://github.com/artgins/yunetas/blob/7.37.0/utils/c/tr2search/README.md).

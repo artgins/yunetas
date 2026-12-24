@@ -1,6 +1,21 @@
 # **Changelog**
 
-## Unreleased
+## v7.37.0 (2026-12-24)
+
+This release removes from the API what was left of the memory manager of
+Yuneta v6. It had no effect, so no yuno behaves in another way. But the `main.c`
+of every yuno has to change before it compiles.
+
+### Before you use it
+
+- **Who has to act.** Who compiles yunos of their own. Remove three arguments
+  from the call of `yuneta_setup()` in each `main.c`. The next section shows
+  how.
+- **The order in a node.** First the SDK, then the projects. In a node that
+  builds from source, bring the new `main.c` of the registered projects before
+  you run `build-package`. Its last step builds them with the new SDK, and it
+  fails at a project with the old call. The package is already made then.
+- **A node with only the package and no projects** has nothing to do.
 
 ### Changed
 
@@ -39,6 +54,24 @@
   `environment`**: `use_system_memory`, `log_gbmem_info`, `MEM_MIN_BLOCK`,
   `MEM_MAX_BLOCK`, `MEM_SUPERBLOCK` and `MEM_MAX_SYSTEM_MEMORY`. No code read
   them. The limits of the memory are the macros of the `main.c`.
+
+### Fixed
+
+- **`build-package` of agent22 left directories that the group `yuneta` could
+  not write.** The rule of `/yuneta` is that the group writes in each directory
+  that it can enter. The job had the umask 022 of the agents, so a second user of
+  the group could not build in the same tree. Now it has umask 002. The CLI that
+  the job upgrades with `pipx` keeps 022, and the log directory of nginx stays
+  closed to the group, because `logrotate` skips it if not. The package does not
+  change: its two packagers set their own umask. The directories that a job left
+  before keep their mode. To correct them, run this as their owner:
+
+  ```bash
+  find /yuneta/development/yunetas -user "$(id -un)" -type d -perm -g=x ! -perm -g=w -exec chmod g+ws {} +
+  ```
+
+  The external libraries have a second cause in their own installers, and it is
+  not corrected yet (`TODO.md`).
 
 ## v7.36.1 (2026-12-24)
 

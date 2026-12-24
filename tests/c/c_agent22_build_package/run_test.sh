@@ -35,7 +35,9 @@
 #        with GIT_HTTP_LOW_SPEED_LIMIT 1000 and GIT_HTTP_LOW_SPEED_TIME 120
 #        (pip keeps its own limit). With build_net_timeout 3, a git fetch
 #        that hangs (origin is an ext:: transport that sleeps) ends the job
-#        at step 2, step-failed, "did not end in 3 s".
+#        at step 2, step-failed, "did not end in 3 s". The job has umask
+#        002 (what it makes, the group can write), 022 for pipx, and leaves
+#        the log directory of nginx closed to the group.
 #     3c. A submodule left at its old commit (a step 2 cut after the
 #        checkout) is no change: the job ends done, with the submodule at
 #        the commit of the tag. A changed file, or a new one, inside the
@@ -142,6 +144,7 @@ case "$1" in
         tr '\0' ' ' < /proc/$PPID/cmdline >> /yuneta/job.cmdline
         echo >> /yuneta/job.cmdline
         cat /proc/$$/oom_score_adj >> /yuneta/job.oom
+        echo "yunetas $(umask)" >> /yuneta/umasks
         if [ -f /yuneta/package-fails ]; then
             echo "fake yunetas package: the builder failed"
             exit 1
@@ -186,6 +189,7 @@ EOF
 cat > "$WORK/fake-pipx" <<'EOF'
 #!/bin/bash
 echo "$*" >> /yuneta/pipx.calls
+echo "pipx $(umask)" >> /yuneta/umasks
 if [ -f /yuneta/pipx-fails ]; then
     echo "fake pipx: no network"
     exit 1
@@ -488,6 +492,14 @@ ended "build-package-status lines=21" failed step-failed 2
 data_has "build-package-status lines=21" "any('git fetch --tags did not end in 3 s (build_net_timeout of agent22)' in l for l in d['log'])"
 [ "$(head -1 "$WORK/job-source.oom" 2>/dev/null)" = "1000" ] ||
     fail "the job does not run with an oom_score_adj of 1000 (the fake yunetas read '$(head -1 "$WORK/job-source.oom" 2>/dev/null)')"
+#   The umask of the job: 002, but for the CLI; the logs of nginx stay closed
+data_has "build-package-status lines=60" "'configure-libs umask 0002' in d['log']"
+[ "$(sort -u "$WORK/umasks-source" 2>/dev/null | tr '\n' ' ')" = "pipx 0022 yunetas 0002 " ] ||
+    fail "the job does not run yunetas with umask 002 and pipx with 022: '$(sort -u "$WORK/umasks-source" 2>/dev/null | tr '\n' ' ')'"
+grep -q "^d....w..*/packages/deb/dist$" "$WORK/modes-source" 2>/dev/null ||
+    fail "a directory that the job made cannot be written by the group: '$(cat "$WORK/modes-source" 2>/dev/null)'"
+grep -q "^d....-..*/bin/nginx/logs$" "$WORK/modes-source" 2>/dev/null ||
+    fail "the log directory of nginx can be written by the group: '$(cat "$WORK/modes-source" 2>/dev/null)'"
 ended "build-package-status lines=18" failed job-lost 2
 #   4. reasons of read-built-package, the permission
 refused "read-built-package file=nothere.deb" not-a-package

@@ -32,6 +32,7 @@
 WORK=$1
 PHASE=$2
 shift 2
+umask 022       # the one of the agents in a node
 SRC=/yuneta/development/yunetas
 G="git -c user.name=test -c user.email=test@sandbox.test -c init.defaultBranch=main"
 
@@ -60,7 +61,8 @@ printf 'CONFIG_RELEASE=y\n# CONFIG_DEBUG_TRACK_MEMORY is not set\n' > /yuneta/re
 #
 if [ "$PHASE" = source ]; then
     #   configure-libs.sh says the jobs of make that the real one takes
-    #   (MAKEFLAGS=-j$(nproc)), and the bounds of its network steps
+    #   (MAKEFLAGS=-j$(nproc)), the bounds of its network steps and its
+    #   umask, and makes the log directory of nginx, as the real one does
     write_configure() {
         printf '#!/bin/bash\nVERSION="%s"\necho "configure-libs $VERSION"\n' "$1" \
             > kernel/c/linux-ext-libs/configure-libs.sh
@@ -68,6 +70,8 @@ if [ "$PHASE" = source ]; then
 export MAKEFLAGS="-j$(nproc)"
 echo "configure-libs MAKEFLAGS=$MAKEFLAGS"
 echo "configure-libs net GIT_HTTP_LOW_SPEED_LIMIT=$GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME=$GIT_HTTP_LOW_SPEED_TIME"
+echo "configure-libs umask $(umask)"
+mkdir -p /yuneta/bin/nginx/logs
 echo "$VERSION" > VERSION_INSTALLED.txt
 EOF
         chmod +x kernel/c/linux-ext-libs/configure-libs.sh
@@ -160,4 +164,6 @@ cp /yuneta/job.cmdline "$WORK/job-$PHASE.cmdline" 2>/dev/null
 cp /yuneta/job.oom "$WORK/job-$PHASE.oom" 2>/dev/null
 cp /yuneta/yunetas.calls "$WORK/yunetas-$PHASE.calls" 2>/dev/null
 cp /yuneta/pipx.calls "$WORK/pipx-$PHASE.calls" 2>/dev/null
+cp /yuneta/umasks "$WORK/umasks-$PHASE" 2>/dev/null
+stat -c '%A %n' /yuneta/bin/nginx/logs "$SRC/packages/deb/dist" > "$WORK/modes-$PHASE" 2>/dev/null
 exit 0

@@ -30,17 +30,10 @@ Severity in parentheses where one was assigned.
   write.** The rule of `/yuneta` is `g+ws` in each directory that the group can
   enter, as the `postinst` of the `.deb` sets it. Nothing is writable by others.
   The effect: a second user of the group `yuneta` cannot build or install over
-  the files of the first one. Seen 2026-12-24 on two nodes. There are two
-  causes, and each one has its own fix. Both fixes are approved, and each one
-  waits for its moment:
-    - **The umask of the build.** The agents run with umask 0022, and
-      `umask_of_children()` gives it to the job of `build-package`. Then the
-      2700 directories of `kernel/c/linux-ext-libs/build` are 2755. Fix:
-      `umask 002` at the start of `yunos/c/yuno_agent22/src/build_package_job.sh`.
-      When: the next release that changes agent22. Before it, compare the modes
-      of a package made with each umask. A file outside `/yuneta` must not
-      become 664. The two packagers set `umask 022` themselves, but a file that
-      they copy with its mode keeps it.
+  the files of the first one. Seen 2026-12-24 on two nodes. There were two
+  causes. 7.37.0 corrected the first one, the umask of the job of
+  `build-package`. The fix of the second one is approved, and it waits for its
+  moment:
     - **The installers of the libraries.** Some set the mode themselves, for
       example `install -m 755 -d` in the `Makefile` of liburing. With umask 0002,
       19 of the 45 directories of `outputs_ext` are still wrong, and 10 have a

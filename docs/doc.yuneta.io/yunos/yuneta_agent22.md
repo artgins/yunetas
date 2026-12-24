@@ -947,6 +947,13 @@ job, with a reason:
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
 | 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
 
+The job has umask 002, so the group `yuneta` can write in what the job makes
+below `/yuneta`. A second user of the group can then build in the same tree.
+Two things stay closed to the group: the CLI that `pipx` installs, and the
+log directory of nginx (`/yuneta/bin/nginx/logs`). `logrotate` skips the logs of
+nginx if the group can write in their directory. Up to 7.36.1 the job had the
+umask of the agents, 022.
+
 The job builds a tag of the repository, whatever `main` is at. It leaves
 the tree at the tag, with a detached HEAD. To work on the node again, run
 `git checkout main && git pull --recurse-submodules` there. Up to 7.32.11
@@ -1514,5 +1521,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.36.1/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.37.0/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.
