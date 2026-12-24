@@ -4562,7 +4562,7 @@ int tranger2_set_keys_from_file(
 | Key | Type | Description |
 |---|---|---|
 | `tranger` | `json_t *` | The tranger. |
-| `path` | `const char *` | The path of the file of keys, for example `/yuneta/store/keys/mydb.keys`. |
+| `path` | `const char *` | The path of the file of keys, for example `/yuneta/agent/keys/mydb.keys`. |
 
 **Returns**
 

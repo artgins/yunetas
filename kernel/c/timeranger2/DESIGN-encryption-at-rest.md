@@ -425,7 +425,7 @@ the yuno, in its configuration:
     "path": "/yuneta/store/myapp",
     "database": "mydb",
     "master": true,
-    "keys_file": "/yuneta/store/keys/mydb.keys"
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
 }
 ```
 
@@ -438,7 +438,7 @@ tranger2_set_keys(tranger, json_pack("{s:{s:s}}", "keys", "1", hex_key));
 A utility reads an encrypted store with `--key-file`:
 
 ```bash
-tr2list /yuneta/store/myapp/mydb/mytopic --key-file=/yuneta/store/keys/mydb.keys
+tr2list /yuneta/store/myapp/mydb/mytopic --key-file=/yuneta/agent/keys/mydb.keys
 ```
 
 `tr2list`, `tr2search`, `tr2keys`, `treedb_list`, `msg2db_list` and

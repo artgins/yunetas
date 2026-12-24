@@ -22,6 +22,8 @@ event loop, and TLS.
 - [Settings](guide_settings.md) — configuration merging and overrides.
 - [Authorization](guide_authz.md) — [`C_AUTHZ`](#gclass-c-authz), roles, and permissions.
 - [Timeranger2](guide_timeranger2.md) — the append-only time-series store.
+- [Encrypting and Compressing a Store](guide_encrypt_store.md) — the keys of a
+  store, their rotation and recovery, and the compression of its old files.
 - [Event Loop](guide_yev_loop.md) — the io_uring-based async loop.
 - [ytls](guide_tls.md) — the runtime-selectable TLS abstraction.
 - [Certificate Management](guide_cert_management.md) — issuing, reloading, and

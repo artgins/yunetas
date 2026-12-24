@@ -177,12 +177,14 @@ files stay in clear. The file is json and only its owner reads it (mode
     "path": "/yuneta/store/myapp",
     "database": "mydb",
     "master": true,
-    "keys_file": "/yuneta/store/keys/mydb.keys"
+    "keys_file": "/yuneta/agent/keys/mydb.keys"
 }
 ```
 
-Make a key with `openssl rand -hex 32`. Put the path in the config, never the
-key. Every yuno that reads the store needs the file: the master and each
+The agent makes this file with `create-store-key name=mydb`
+([its commands](#yuneta-agent-store-keys)). The steps from a plain store to an
+encrypted one are in [the guide](#guide-encrypt-store). Put the path in the
+config, never the key. Every yuno that reads the store needs the file: the master and each
 replica. A utility reads the store with `--key-file=<path>`, and the records
 of its groups with `--groups-dir=<directory>` too:
 
