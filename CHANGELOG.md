@@ -366,8 +366,9 @@ same files as with 7.35.0.
   checks of a page in a real browser (`src/yui_page_checks.js`). The build of
   an app can now fail on the `title` of a `C_YUI_WINDOW`, because
   `validate-locales` reads it as an i18n key. For a title that is data, use
-  `title_prefix`. gui_agent 1.8.7, gui_treedb 1.6.3 and the project template
-  take gobj-ui 7.35.5. The detail is in the CHANGELOG of gobj-ui.
+  `title_prefix`. The detail is in the CHANGELOG of gobj-ui.
+- **gui_agent 1.8.8, gui_treedb 1.6.4 and the project template take gobj-ui
+  7.36.0 and gobj-js 7.36.0.** The schema editor knows the column flag `e2e`.
 
 ### Performance
 
