@@ -344,9 +344,9 @@ int gbmem_setup(
 |---|---|---|
 | `mem_max_block` | `size_t` | Maximum size of a single allocation block. Default is 16 MB. |
 | `mem_max_system_memory` | `size_t` | Maximum total memory the allocator can use. Default is 64 MB. |
-| `use_own_system_memory` | `BOOL` | Reserved for future use. |
-| `mem_min_block` | `size_t` | Minimum block size. Default is 512 bytes. |
-| `mem_superblock` | `size_t` | Superblock size. Default is 16 MB. |
+| `use_own_system_memory` | `BOOL` | No effect. Pass `FALSE`. |
+| `mem_min_block` | `size_t` | No effect. Pass `0`. |
+| `mem_superblock` | `size_t` | No effect. Pass `0`. |
 
 **Returns**
 
@@ -355,6 +355,8 @@ int gbmem_setup(
 **Notes**
 
 Must be called before any other `gbmem_*` allocation function. Typically called once during yuno initialization.
+
+The last three parameters belonged to the memory manager of Yuneta v6, which kept its own pools of blocks. Yuneta v7 uses the `malloc()` of the C library, and the pools are discarded because they are slower. The parameters stay so that the callers do not change.
 
 ---
 
