@@ -10,9 +10,10 @@
  *  of every block that the gbmem audit reads at the end.
  *
  *  Yuneta v6 kept its own pools of blocks by size, a design that came from
- *  zmalloc.c of MAWK; v7 carries none of that code. The parameters of
- *  gbmem_setup() for an own memory manager (use_own_system_memory,
- *  mem_min_block, mem_superblock) are kept for it, unused (TODO.md).
+ *  zmalloc.c of MAWK; v7 carries none of that code. They are discarded:
+ *  measured on 2026-12-24, slower than glibc's malloc() (TODO.md). Their
+ *  parameters of gbmem_setup() (use_own_system_memory, mem_min_block,
+ *  mem_superblock) stay in the API and do nothing.
  *
  *              Copyright (c) 1996-2023 Niyamaka.
  *              Copyright (c) 2024-2026, ArtGins.
@@ -109,7 +110,7 @@ PUBLIC int gbmem_setup( /* If you don't use the defaults, call this before gobj_
     size_t                      mem_superblock          /* superblock, default 16M */
 ) {
     /*
-     *  TODO: To use in internal memory manager
+     *  Of the memory manager of v6, discarded: no effect
      */
     (void)use_own_system_memory;
     (void)mem_min_block;
