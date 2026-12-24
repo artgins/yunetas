@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Encryption at rest in Yuneta: choose what happened, such as a stolen backup or an operator with a shell, and see which records open. The key of the store, the key of a group and the key of the end user, what stays in clear, what a lost key costs and the time that each record takes.">
+
+<!--
+    The three levels of encryption of a store of timeranger2.
+
+    A standalone document (no external requests) served at
+    /store-encryption, installed by deploy.sh the same way as
+    /treedb-system-topics: myst copies no raw files, so the build output
+    gets it from there.
+
+    Every rule here is read off
+    kernel/c/timeranger2/DESIGN-encryption-at-rest.md (13 to 16), and the
+    times off performance/reports/7.36.0.json (tr2.cipher_appends_*).
+    When one of the two changes, this page changes too. The steps are not
+    here: they are in guide/guide_encrypt_store.md.
+
+    It asks for SDK 7.36.1, not 7.36.0, because the sentence about the
+    memory dump is true in every processor only since that version.
+-->
+<script>
+(function () {
+    "use strict";
+
+    var stored = null;
+    try {
+        stored = localStorage.getItem("myst:theme");
+    } catch (e) {
+        stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+        stored = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    document.documentElement.setAttribute("data-theme", stored);
+}());
+</script>
+
+<title>Three keys of a store</title>
+
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/pwa/icon-192.png">
+<script src="/pwa/register-sw.js" defer></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --paper: #EFF2F1;
+    --raise: #FAFBFA;
+    --sunk:  #E2E8E5;
+    --ink:   #141918;
+    --muted: #4F5A56;
+    --rule:  #CCD5D1;
+    --l1:    #0B6E5F;   /* the key of the store     */
+    --l2:    #3D4EA8;   /* the key of a group       */
+    --l3:    #93450C;   /* the key of the end user  */
+    --open:  #9F2B30;   /* readable, in clear       */
+    --l1-bg: #D5EAE4;
+    --l2-bg: #DEE3F8;
+    --l3-bg: #F5E2D2;
+    --open-bg: #F6DEDE;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #0C100F;
+    --raise: #141918;
+    --sunk:  #080B0A;
+    --ink:   #E2E9E6;
+    --muted: #9AA6A2;
+    --rule:  #2A3330;
+    --l1:    #3FC3A9;
+    --l2:    #9AA6F5;
+    --l3:    #E9A05C;
+    --open:  #F0868C;
+    --l1-bg: #0E2A25;
+    --l2-bg: #1A2040;
+    --l3-bg: #33200F;
+    --open-bg: #351A1D;
+  }
+
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 16px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+    overflow-x: clip;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; padding: .55rem max(5vw, 16px);
+    border-bottom: 1px solid var(--rule); background: var(--raise);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .topbar a { color: var(--muted); text-decoration: none; font-size: .8rem; letter-spacing: .02em; }
+  .topbar a:hover { color: var(--ink); }
+  .theme-toggle {
+    border: 1px solid var(--rule); border-radius: 3px; padding: .28rem .4rem;
+    background: var(--paper); color: var(--muted); cursor: pointer;
+    display: inline-flex; line-height: 0;
+  }
+  .theme-toggle:hover { color: var(--ink); border-color: var(--muted); }
+  .theme-toggle svg { width: 16px; height: 16px; }
+  :root[data-theme="dark"] .icon-sun { display: none; }
+  :root[data-theme="light"] .icon-moon { display: none; }
+  :focus-visible { outline: 3px solid var(--l2); outline-offset: 2px; }
+
+  .band { padding: clamp(28px, 4vw, 56px) max(5vw, 16px); }
+  .band > div { max-width: 1160px; margin-inline: auto; }
+  .band.raise { background: var(--raise); }
+  .band.sunk { background: var(--sunk); }
+
+  h1, h2 {
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.08; font-weight: 600; text-wrap: balance; margin: 0 0 12px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 50px); }
+  h2 { font-size: clamp(25px, 3vw, 34px); }
+  h3 { margin: 0 0 6px; font-size: 18px; }
+  p { max-width: 68ch; margin: 0 0 14px; }
+  p.after { margin-top: 14px; }
+  p.note { color: var(--muted); font-size: 14px; }
+  ul { padding-left: 20px; margin: 0; max-width: 68ch; }
+  a { color: var(--l1); }
+  code, pre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+  code { overflow-wrap: anywhere; }
+  pre {
+    overflow-x: auto; margin: 10px 0 0; padding: 12px;
+    background: var(--sunk); border-radius: 6px; line-height: 1.5;
+  }
+
+  /*  What happened, and what it opens  */
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
+  .pick button {
+    font: inherit; min-height: 44px; padding: 8px 14px; text-align: left;
+    border: 1px solid var(--muted); border-radius: 6px;
+    background: var(--raise); color: var(--ink); cursor: pointer;
+  }
+  .pick button[aria-pressed="true"] {
+    background: var(--ink); color: var(--paper); border-color: var(--ink);
+  }
+  .board { display: grid; gap: 8px; }
+  .rec {
+    display: grid; grid-template-columns: 44px minmax(0, 190px) minmax(0, 1fr) 92px;
+    gap: 14px; align-items: center; padding: 14px 16px; border-radius: 8px;
+    background: var(--bg);
+  }
+  .rec svg { width: 34px; height: 40px; }
+  .rec b { display: block; }
+  .rec small { font-size: 14px; color: var(--muted); }
+  .rec .value { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; }
+  .rec .state { font-weight: 700; text-align: right; }
+  .rec svg, .rec .state { color: var(--fg); }
+  .lv0, .rec.is-open { --bg: var(--open-bg); --fg: var(--open); }
+  .lv1 { --bg: var(--l1-bg); --fg: var(--l1); }
+  .lv2 { --bg: var(--l2-bg); --fg: var(--l2); }
+  .lv3 { --bg: var(--l3-bg); --fg: var(--l3); }
+  #why { margin-top: 16px; min-height: 4.7em; }
+
+  .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+  .three > div { border-top: 6px solid var(--fg); padding-top: 14px; }
+
+  .path { display: grid; grid-template-columns: 150px repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 18px; }
+  .path div { padding: 12px; border-radius: 6px; background: var(--bg, transparent); }
+  .path .head { font-weight: 700; padding-block: 4px; }
+
+  .lost { margin-top: 14px; }
+  .lost > div {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr);
+    gap: 20px; padding-block: 16px; border-top: 1px solid var(--rule);
+  }
+
+  .bar { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 12px; align-items: center; margin-block: 8px; }
+  .bar i { display: block; height: 30px; border-radius: 0 4px 4px 0; background: var(--fg); }
+  .bar span {
+    display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 10px;
+    align-items: center; font-variant-numeric: tabular-nums;
+  }
+  .bar.plain { --fg: var(--muted); }
+
+  @media (max-width: 720px) {
+    .three { grid-template-columns: minmax(0, 1fr); }
+    .rec { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 4px 12px; }
+    .rec svg { width: 28px; height: 34px; }
+    .rec .value { grid-column: 2 / -1; grid-row: 2; }
+    .path { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .path .level { grid-column: 1 / -1; padding: 10px 0 0; }
+    .path .corner { display: none; }
+    .path div { font-size: 14px; padding: 9px; }
+    .lost > div { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    .bar { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <a href="/">&larr; Yuneta documentation</a>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch theme" aria-label="Switch theme">
+    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.2"/>
+      <path d="M12 2.4v2.3M12 19.3v2.3M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.4 12h2.3M19.3 12h2.3M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6"/>
+    </svg>
+    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M20.4 14.3A8.6 8.6 0 0 1 9.7 3.6a8.6 8.6 0 1 0 10.7 10.7z"/>
+    </svg>
+  </button>
+</nav>
+
+<main>
+
+<section class="band">
+<div>
+  <h1>Three keys, and who can open each record</h1>
+  <p>A store of Yuneta can keep its data encrypted on the disk, from version 7.36.1. It has three
+  levels of key. Choose what happened, and see which records that person can read.</p>
+  <div class="pick" id="pick" role="group" aria-label="What happened"></div>
+  <div class="board" id="board"></div>
+  <p id="why" aria-live="polite"></p>
+  <noscript><p>This part needs JavaScript. The rest of the page does not.</p></noscript>
+  <p class="note">The records are examples. The three levels are off by default. The key of a group
+  needs the key of the store too.</p>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>Each key lives in a different place</h2>
+  <p>The nearer the key is to the person who owns the data, the fewer people can read it, and the
+  less the server can do with it.</p>
+  <div class="three">
+    <div class="lv1">
+      <h3>The key of the store</h3>
+      <p>One file of keys for the whole store. The agent of the node makes it. Use it for a disk, a
+      backup or an archive that leaves the node.</p>
+      <pre>"tranger.keys_file":
+  "/yuneta/agent/keys/mydb.keys"</pre>
+    </div>
+    <div class="lv2">
+      <h3>The key of a group</h3>
+      <p>A file of keys for each device, user or customer. Delete that file and its copies, and the
+      history of that group is unreadable. No other group changes.</p>
+      <pre>"tranger.topic_groups":
+  {"tracks": "{key}"}</pre>
+    </div>
+    <div class="lv3">
+      <h3>The key of the end user</h3>
+      <p>A key made in the browser and closed with a passphrase. The server stores the text and has
+      no key, so it cannot filter or sort the value.</p>
+      <pre>'flag': ['persistent',
+  'writable', 'e2e']</pre>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>Only the third level is closed before it reaches the server</h2>
+  <p>With the first two, the running yuno (a process of Yuneta) has the keys and works with the data
+  in clear. The disk is what they protect.</p>
+  <div class="path">
+    <div class="head corner"></div>
+    <div class="head">Browser</div>
+    <div class="head">Memory of the yuno</div>
+    <div class="head">Disk</div>
+
+    <div class="head level">Key of the store</div>
+    <div class="lv0">In clear</div>
+    <div class="lv0">In clear</div>
+    <div class="lv1">Encrypted</div>
+
+    <div class="head level">Key of a group</div>
+    <div class="lv0">In clear</div>
+    <div class="lv0">In clear</div>
+    <div class="lv2">Encrypted</div>
+
+    <div class="head level">Key of the end user</div>
+    <div class="lv0">In clear, for its user</div>
+    <div class="lv3">Encrypted</div>
+    <div class="lv3">Encrypted</div>
+  </div>
+</div>
+</section>
+
+<section class="band sunk">
+<div>
+  <h2>What stays readable at every level</h2>
+  <p>The store finds its records by these parts, so it cannot encrypt them:</p>
+  <ul>
+    <li>The name of each key, such as the id of a device or of a node of a treedb.</li>
+    <li>The times of each record and its size.</li>
+    <li>The names of the topics and of their columns.</li>
+  </ul>
+  <p class="after">Two more places need care. The files attached to a <code>file</code> column are
+  stored in clear. And the memory dump of a yuno that crashed carries no key of the store, but it
+  has, in clear, the records that the yuno was working with.</p>
+  <p>The first two levels hide the data from a person who reads the disk. They do not stop a person
+  who can write on it: that person can remove records, or replace one with a plain record.</p>
+</div>
+</section>
+
+<section class="band raise">
+<div>
+  <h2>A lost key is lost data</h2>
+  <p>Yuneta keeps no other copy of any of the three. This is what goes with each one, and what
+  prevents it.</p>
+  <div class="lost">
+    <div>
+      <h3>The file of the store</h3>
+      <span>Every record written with it.</span>
+      <span>Copy the file outside the node when you make it and after each rotation. Keep it apart
+      from the backup of the data.</span>
+    </div>
+    <div>
+      <h3>The file of a group</h3>
+      <span>The history of that group. The other groups stay.</span>
+      <span>Copy the directory of the groups too. To erase a customer on purpose, delete those
+      copies as well.</span>
+    </div>
+    <div>
+      <h3>The passphrase of a user</h3>
+      <span>The values of that user. No administrator can recover them.</span>
+      <span>Tell the user before the first value. An organization can keep a second passphrase, but
+      then its holder reads the values too.</span>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="band">
+<div>
+  <h2>Less than one microsecond more for each record</h2>
+  <p>The time to append one record of 60 bytes to one key. Small records are the worst case, because
+  most of the cost is per record.</p>
+  <div class="bar plain"><b>Plain</b><span><i style="width:71%"></i>2.08 µs</span></div>
+  <div class="bar lv1"><b>Key of the store</b><span><i style="width:90.3%"></i>2.65 µs</span></div>
+  <div class="bar lv2"><b>Key of a group</b><span><i style="width:100%"></i>2.93 µs</span></div>
+  <p class="note after">Measured in the <a href="/performance">performance study</a> of 7.36.0. The
+  third level costs the server nothing to encrypt. The passphrase takes about 0.5 seconds in a
+  computer, once for each session.</p>
+
+  <h3 class="after">Before you turn it on</h3>
+  <p>Update the agent, and every program that opens the store, to 7.36.1 or later. A version before
+  7.36 writes new records in clear in an encrypted store, and says nothing.</p>
+  <p>The steps are in <a href="/guide-encrypt-store">Encrypting and compressing a store</a>.</p>
+</div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /*
+   *  The records: class of the level, name, who closes it, in clear, on the disk
+   */
+  var RECORDS = [
+    ["lv0", "The index", "Always in clear",
+      "dev-17 · 09:14:02 · 61 bytes", "dev-17 · 09:14:02 · 61 bytes"],
+    ["lv1", "An alarm", "Key of the store",
+      '{"alarm": "door open", "level": 2}', "9f 3c a1 07 e4 5b 28 d0 6a c2"],
+    ["lv2", "A position of dev-17", "Key of the group dev-17",
+      '{"lat": 40.41, "lon": -3.70}', "c7 10 8e f2 39 b4 6d 51 0a ee"],
+    ["lv3", "A private note", "Key of the end user",
+      '"call the clinic on Monday"', "e2e:1:4b7d2a60:…:…"]
+  ];
+
+  /*
+   *  What happened, which of the four records it opens, and why
+   */
+  var CASES = [
+    ["A backup of the store is stolen", [true, false, false, false],
+      "The thief sees which devices exist, when they sent data and how much. The content is closed, " +
+      "because the keys are not kept with the store."],
+    ["The backup had the keys too", [true, true, true, false],
+      "A copy of all /yuneta carries /yuneta/agent/keys. With those files the first two levels are " +
+      "open. Leave that directory out of the backup."],
+    ["Someone has only the file of the store", [true, true, false, false],
+      "The key of the store does not open the records of a group. Each group has a file of its own."],
+    ["An operator has a shell on the node", [true, true, true, false],
+      "The files of keys belong to the user of the yunos, so who runs the node reads them. Only the " +
+      "key of the end user never reaches the node. A weak passphrase can still be guessed."],
+    ["The group was deleted, and its copies", [true, true, false, false],
+      "Nobody can read the positions of dev-17 any more, not even the operators who hold every other " +
+      "key. The other records stay as they were."],
+    ["Someone changes the web page", [false, false, false, true],
+      "This is the limit of the third level. The page that asks for the passphrase comes from the web " +
+      "server, and a changed page can take it. Access to that server alone does not open the store."]
+  ];
+
+  var pick = document.getElementById("pick");
+  var board = document.getElementById("board");
+  var why = document.getElementById("why");
+
+  function element(tag, class_name, text) {
+    var $el = document.createElement(tag);
+    if (class_name) {
+      $el.className = class_name;
+    }
+    if (text) {
+      $el.textContent = text;
+    }
+    return $el;
+  }
+
+  function padlock(is_open) {
+    var $lock = element("div");
+    $lock.innerHTML =
+      '<svg viewBox="0 0 34 40" aria-hidden="true">' +
+      '<path d="M9 18V11a8 8 0 0 1 16 0' + (is_open ? 'v1" transform="rotate(24 25 18)"' : 'v7"') +
+      ' fill="none" stroke="currentColor" stroke-width="4"/>' +
+      '<rect x="3" y="18" width="28" height="20" rx="3" fill="currentColor"/></svg>';
+    return $lock;
+  }
+
+  function show(n) {
+    Array.prototype.forEach.call(pick.children, function ($button, i) {
+      $button.setAttribute("aria-pressed", i === n ? "true" : "false");
+    });
+    board.textContent = "";
+    RECORDS.forEach(function (record, i) {
+      var is_open = CASES[n][1][i];
+      var value = is_open ? record[3] : record[4];
+      if (i === 0 && !is_open) {
+        value = "not reached";
+      }
+      var $record = element("div", "rec " + record[0] + (is_open ? " is-open" : ""));
+      var $name = element("div");
+      $name.appendChild(element("b", "", record[1]));
+      $name.appendChild(element("small", "", record[2]));
+      $record.appendChild(padlock(is_open));
+      $record.appendChild($name);
+      $record.appendChild(element("div", "value", value));
+      $record.appendChild(element("div", "state", is_open ? "Readable" : "Closed"));
+      board.appendChild($record);
+    });
+    why.textContent = CASES[n][2];
+  }
+
+  CASES.forEach(function (c, i) {
+    var $button = element("button", "", c[0]);
+    $button.type = "button";
+    $button.addEventListener("click", function () {
+      show(i);
+    });
+    pick.appendChild($button);
+  });
+  show(0);
+}());
+</script>
+
+<script>
+(function () {
+  "use strict";
+
+  var STORE_KEY = "myst:theme";
+  function applyTheme(t) {
+    document.documentElement.setAttribute("data-theme", t);
+  }
+  document.getElementById("theme-toggle").addEventListener("click", function () {
+    var now = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(now);
+    try {
+      localStorage.setItem(STORE_KEY, now);
+    } catch (e) {
+      /*  a private window forbids it; the page still works  */
+    }
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function (e) {
+    var stored = null;
+    try {
+      stored = localStorage.getItem(STORE_KEY);
+    } catch (err) {
+      stored = null;
+    }
+    if (stored !== "light" && stored !== "dark") {
+      applyTheme(e.matches ? "dark" : "light");
+    }
+  });
+}());
+</script>
+</body>
+</html>

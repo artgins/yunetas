@@ -408,7 +408,7 @@ echo "pwa manifest, icons and service worker installed at /pwa (cache ${SW_VERSI
 #   check after the loop enforces that last step, per band.
 #
 WALKTHROUGHS="login-flow three-layers treedb-files"
-REFERENCES="package-transition navigation treedb-system-topics"
+REFERENCES="package-transition navigation treedb-system-topics store-encryption"
 ESSAYS="high-semantics"
 
 for _walkthrough in ${WALKTHROUGHS} ${REFERENCES} ${ESSAYS}; do

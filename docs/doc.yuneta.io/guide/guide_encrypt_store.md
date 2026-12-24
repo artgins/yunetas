@@ -6,6 +6,9 @@ and then to compressed files. The encryption needs SDK 7.36.1 or later, and the
 compression needs 7.36.0 or later. Both features are off by default, and you can
 use one without the other.
 
+The page [Three keys of a store](https://doc.yuneta.io/store-encryption) shows
+who can open each record at each level of encryption.
+
 The examples use these names. Replace them with yours:
 
 | Name | What it is |
