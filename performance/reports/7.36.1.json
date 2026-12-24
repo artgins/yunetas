@@ -1,0 +1,733 @@
+{
+ "schema": "yuneta-perf-report/1",
+ "version": "7.36.1",
+ "previous": "7.36.0",
+ "date": "2026-12-24",
+ "machine": {
+  "kind": "laptop",
+  "model": "Acer Nitro AN517-53",
+  "cpu": "11th Gen Intel Core i7-11370H @ 3.30 GHz",
+  "cores": 4,
+  "threads": 8,
+  "cpu_max_ghz": 4.8,
+  "l3_cache": "12 MiB",
+  "cpu_governor": "powersave (intel_pstate)",
+  "ram": "31 GiB",
+  "disk": "Samsung SSD 990 PRO 2TB (NVMe)",
+  "filesystem": "ext4",
+  "kernel": "Linux 7.0.0-48-generic x86_64",
+  "distro": "Ubuntu 26.04.1 LTS",
+  "glibc": "2.43",
+  "shared": "A development machine, idle but for a desktop session: every round ran under the lock of the measurements; the two agents of the machine, a logcenter, a webstats and an emailsender stayed up, idle"
+ },
+ "build": {
+  "compiler": "gcc 15.2.0",
+  "build_type": "RelWithDebInfo (-O2 -g -DNDEBUG)",
+  "fully_static": true,
+  "debug_track_memory": true,
+  "debug_with_backtrace": true,
+  "tls": "OpenSSL 3.6.5 (bundled, static) on both sides; linux-ext-libs 1.38 for 7.35.0 and 1.39 for 7.36.0, which adds zstd 1.6.0; mbedTLS not built on this machine",
+  "note": "CONFIG_DEBUG_TRACK_MEMORY is on (the .config of this machine): every allocation is tracked. A build without it does less work per allocation; that build was not measured here."
+ },
+ "method": {
+  "ab": "Written on 2026-12-24, before the tag. A short study: 7.36.1 (c1d0c5d0d) changes three C files of the SDK. tr2_cipher.c and tr2_secret.c zero 4 KB of the stack after each encrypted record, which the phase `cipher` of perf_timeranger2 runs. yev_loop.c changes one condition in the completions of a stopped event: no benchmark takes that branch, and the echoes are measured because it is in the function that handles every completion. The other figures run no changed code: their last measure is the study of 7.36.0. Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds. Mean +- standard deviation (median), t = the change over its standard error; |t| < 3 is noise.",
+  "tag_run": "The absolute figures of 7.36.1 are its side of the A/B run (c1d0c5d0d), measured on 2026-12-24."
+ },
+ "story": {
+  "title": "Yuneta 7.36.1 against 7.36.0",
+  "lead": "7.36.1 leaves no key of a store in a core dump, in every processor. Of the 12 figures that run its code, 10 stay inside their noise.",
+  "hero": {
+   "value": "10 / 12",
+   "text": "figures inside their noise against 7.36.0."
+  },
+  "tiles": [
+   [
+    "tr2.cipher_appends_encrypted",
+    "Append of an encrypted record"
+   ]
+  ],
+  "append_note": "",
+  "ab_sub": "The benchmarks that run changed code, built from the tree of each release and run in rotation: 8 rounds. A change inside its whisker is noise.",
+  "prices_sub": "What got slower, how much, and what it buys.",
+  "prices": [
+   [
+    "tr2.cipher_load_encrypted",
+    "Load of a record, encrypted"
+   ]
+  ],
+  "no_prices": "None.",
+  "abs_sub": "Absolute figures of the 7.36.1 build (c1d0c5d0d), measured on 2026-12-24 as its side of the A/B run.",
+  "ab_order": [
+   "tr2.cipher_appends_encrypted",
+   "tr2.cipher_appends_group",
+   "tr2.cipher_load_encrypted",
+   "tr2.cipher_load_group",
+   "tr2.cipher_appends_keys_encrypted",
+   "tr2.cipher_appends_plain",
+   "tr2.cipher_load_plain",
+   "tr2.cipher_appends_keys_plain",
+   "net.yev_ping_pong",
+   "net.yev_ping_pong_persist",
+   "net.tcp_echo",
+   "net.tls_echo"
+  ]
+ },
+ "ab": [
+  {
+   "id": "tr2.cipher_appends_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_encrypted",
+   "label": "Append to one key, encrypted",
+   "meaning": "The same append in a store with a key of the system (L1).",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 2.6179,
+    "sd": 0.0307,
+    "median": 2.6095
+   },
+   "current": {
+    "mean": 2.6265,
+    "sd": 0.0254,
+    "median": 2.621
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 0.33,
+   "t": 0.61,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_appends_group",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_group",
+   "label": "Append to one key, key of a group",
+   "meaning": "The same append when the topic has a key of its own (L2).",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 2.9114,
+    "sd": 0.0274,
+    "median": 2.92
+   },
+   "current": {
+    "mean": 2.9405,
+    "sd": 0.0659,
+    "median": 2.926
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 1.0,
+   "t": 1.16,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_load_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_encrypted",
+   "label": "Load of a record, encrypted",
+   "meaning": "The same load in an encrypted store, with the record authenticated.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 1.7361,
+    "sd": 0.0153,
+    "median": 1.7315
+   },
+   "current": {
+    "mean": 1.7636,
+    "sd": 0.0129,
+    "median": 1.761
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 1.58,
+   "t": 3.89,
+   "verdict": "price",
+   "reason": "The store zeroes 4 KB of the stack after each encrypted record, so that a core dump has no key of the store: 24 ns measured alone, 0.03 us in the load. The append pays the same, inside its noise."
+  },
+  {
+   "id": "tr2.cipher_load_group",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_group",
+   "label": "Load of a record, key of a group",
+   "meaning": "The same load when the topic has a key of its own.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 1.8046,
+    "sd": 0.0187,
+    "median": 1.8025
+   },
+   "current": {
+    "mean": 1.8397,
+    "sd": 0.0337,
+    "median": 1.823
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 1.95,
+   "t": 2.58,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_appends_keys_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_keys_encrypted",
+   "label": "Append over 500 keys, encrypted",
+   "meaning": "The same, encrypted: each file has its data key.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 3.8459,
+    "sd": 0.0598,
+    "median": 3.8225
+   },
+   "current": {
+    "mean": 3.8774,
+    "sd": 0.0632,
+    "median": 3.8555
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 0.82,
+   "t": 1.02,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_appends_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_plain",
+   "label": "Append to one key, plain store",
+   "meaning": "What an append costs in a store with no keys.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 2.0694,
+    "sd": 0.0488,
+    "median": 2.0615
+   },
+   "current": {
+    "mean": 2.065,
+    "sd": 0.0439,
+    "median": 2.049
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": -0.21,
+   "t": -0.19,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_load_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_plain",
+   "label": "Load of a record, plain store",
+   "meaning": "What a record costs to read from the disk.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 1.2464,
+    "sd": 0.0103,
+    "median": 1.245
+   },
+   "current": {
+    "mean": 1.2551,
+    "sd": 0.0218,
+    "median": 1.2475
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 0.7,
+   "t": 1.03,
+   "verdict": "noise"
+  },
+  {
+   "id": "tr2.cipher_appends_keys_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_keys_plain",
+   "label": "Append over 500 keys, plain store",
+   "meaning": "A store of devices: each append goes to the file of another key.",
+   "unit": "us",
+   "better": "lower",
+   "scope": "release",
+   "previous": {
+    "mean": 3.195,
+    "sd": 0.1179,
+    "median": 3.163
+   },
+   "current": {
+    "mean": 3.1881,
+    "sd": 0.0434,
+    "median": 3.173
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": -0.22,
+   "t": -0.15,
+   "verdict": "noise"
+  },
+  {
+   "id": "net.yev_ping_pong",
+   "group": "event loop",
+   "bench": "perf_yev_ping_pong",
+   "case": "",
+   "label": "Raw io_uring echo (1 KB messages)",
+   "meaning": "The ceiling of the event loop alone, no gobj layer.",
+   "unit": "K msg/s",
+   "better": "higher",
+   "scope": "release",
+   "previous": {
+    "mean": 144.8605,
+    "sd": 1.3791,
+    "median": 145.35
+   },
+   "current": {
+    "mean": 145.0397,
+    "sd": 0.8241,
+    "median": 145.2482
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 0.12,
+   "t": 0.32,
+   "verdict": "noise"
+  },
+  {
+   "id": "net.yev_ping_pong_persist",
+   "group": "event loop",
+   "bench": "perf_yev_ping_pong2",
+   "case": "",
+   "label": "Raw io_uring echo + one timeranger2 append per message",
+   "meaning": "The event loop storing every message it receives.",
+   "unit": "K msg/s",
+   "better": "higher",
+   "scope": "release",
+   "previous": {
+    "mean": 96.6857,
+    "sd": 0.3466,
+    "median": 96.7286
+   },
+   "current": {
+    "mean": 96.4964,
+    "sd": 0.4847,
+    "median": 96.5071
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": -0.2,
+   "t": -0.9,
+   "verdict": "noise"
+  },
+  {
+   "id": "net.tcp_echo",
+   "group": "event loop",
+   "bench": "perf_tcp_test4",
+   "case": "",
+   "label": "TCP echo through the full gobj stack",
+   "short": "TCP echo, gobj stack",
+   "meaning": "Round trips of a ~140-byte JSON message: C_IOGATE, C_TCP_S, C_PROT_TCP4H, C_CHANNEL.",
+   "unit": "round trips/s",
+   "better": "higher",
+   "scope": "release",
+   "previous": {
+    "mean": 64276.625,
+    "sd": 492.9349,
+    "median": 64504.5
+   },
+   "current": {
+    "mean": 63665.875,
+    "sd": 469.3708,
+    "median": 63763.5
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": -0.95,
+   "t": -2.54,
+   "verdict": "noise"
+  },
+  {
+   "id": "net.tls_echo",
+   "group": "event loop",
+   "bench": "perf_tcps_test4",
+   "case": "",
+   "label": "TLS echo through the full gobj stack (OpenSSL)",
+   "short": "TLS echo, gobj stack",
+   "meaning": "The same round trips, encrypted.",
+   "unit": "round trips/s",
+   "better": "higher",
+   "scope": "release",
+   "previous": {
+    "mean": 45832,
+    "sd": 317.6247,
+    "median": 45911.5
+   },
+   "current": {
+    "mean": 46314.5,
+    "sd": 190.3838,
+    "median": 46338.0
+   },
+   "n": 8,
+   "method": "Each release built from its own git worktree, with the same .config, compiler and external libraries (linux-ext-libs 1.39), the binaries pinned to one CPU (taskset -c 6) and run in rotation, the order turned each round, a sync and a 3 s pause before each run: 8 rounds.",
+   "change_pct": 1.05,
+   "t": 3.69,
+   "verdict": "gain",
+   "reason": "No code of 7.36.1 is on the path of TLS. The binaries are linked again with three objects of another size, so the code is in another place. The study does not claim it."
+  }
+ ],
+ "figures": [
+  {
+   "id": "tr2.cipher_appends_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_encrypted",
+   "label": "Append to one key, encrypted",
+   "meaning": "The same append in a store with a key of the system (L1).",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 2.6265,
+   "median": 2.621,
+   "min": 2.598,
+   "max": 2.658,
+   "sd": 0.0254,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_appends_group",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_group",
+   "label": "Append to one key, key of a group",
+   "meaning": "The same append when the topic has a key of its own (L2).",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 2.9405,
+   "median": 2.926,
+   "min": 2.866,
+   "max": 3.092,
+   "sd": 0.0659,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_load_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_encrypted",
+   "label": "Load of a record, encrypted",
+   "meaning": "The same load in an encrypted store, with the record authenticated.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 1.7636,
+   "median": 1.761,
+   "min": 1.747,
+   "max": 1.782,
+   "sd": 0.0129,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_load_group",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_group",
+   "label": "Load of a record, key of a group",
+   "meaning": "The same load when the topic has a key of its own.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 1.8397,
+   "median": 1.823,
+   "min": 1.804,
+   "max": 1.895,
+   "sd": 0.0337,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_appends_keys_encrypted",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_keys_encrypted",
+   "label": "Append over 500 keys, encrypted",
+   "meaning": "The same, encrypted: each file has its data key.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 3.8774,
+   "median": 3.8555,
+   "min": 3.812,
+   "max": 3.963,
+   "sd": 0.0632,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_appends_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_plain",
+   "label": "Append to one key, plain store",
+   "meaning": "What an append costs in a store with no keys.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 2.065,
+   "median": 2.049,
+   "min": 2.028,
+   "max": 2.152,
+   "sd": 0.0439,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_load_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_load_plain",
+   "label": "Load of a record, plain store",
+   "meaning": "What a record costs to read from the disk.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 1.2551,
+   "median": 1.2475,
+   "min": 1.24,
+   "max": 1.307,
+   "sd": 0.0218,
+   "n": 8
+  },
+  {
+   "id": "tr2.cipher_appends_keys_plain",
+   "group": "timeranger2",
+   "bench": "perf_timeranger2",
+   "case": "cipher_appends_keys_plain",
+   "label": "Append over 500 keys, plain store",
+   "meaning": "A store of devices: each append goes to the file of another key.",
+   "unit": "us",
+   "better": "lower",
+   "source": "ab-current",
+   "mean": 3.1881,
+   "median": 3.173,
+   "min": 3.138,
+   "max": 3.272,
+   "sd": 0.0434,
+   "n": 8
+  },
+  {
+   "id": "net.yev_ping_pong",
+   "group": "event loop",
+   "bench": "perf_yev_ping_pong",
+   "case": "",
+   "label": "Raw io_uring echo (1 KB messages)",
+   "meaning": "The ceiling of the event loop alone, no gobj layer.",
+   "unit": "K msg/s",
+   "better": "higher",
+   "source": "ab-current",
+   "mean": 145.0397,
+   "median": 145.2482,
+   "min": 143.5714,
+   "max": 145.9,
+   "sd": 0.8241,
+   "n": 8
+  },
+  {
+   "id": "net.yev_ping_pong_persist",
+   "group": "event loop",
+   "bench": "perf_yev_ping_pong2",
+   "case": "",
+   "label": "Raw io_uring echo + one timeranger2 append per message",
+   "meaning": "The event loop storing every message it receives.",
+   "unit": "K msg/s",
+   "better": "higher",
+   "source": "ab-current",
+   "mean": 96.4964,
+   "median": 96.5071,
+   "min": 95.4429,
+   "max": 97.0,
+   "sd": 0.4847,
+   "n": 8
+  },
+  {
+   "id": "net.tcp_echo",
+   "group": "event loop",
+   "bench": "perf_tcp_test4",
+   "case": "",
+   "label": "TCP echo through the full gobj stack",
+   "meaning": "Round trips of a ~140-byte JSON message: C_IOGATE, C_TCP_S, C_PROT_TCP4H, C_CHANNEL.",
+   "unit": "round trips/s",
+   "better": "higher",
+   "source": "ab-current",
+   "mean": 63665.875,
+   "median": 63763.5,
+   "min": 62786,
+   "max": 64264,
+   "sd": 469.3708,
+   "n": 8
+  },
+  {
+   "id": "net.tls_echo",
+   "group": "event loop",
+   "bench": "perf_tcps_test4",
+   "case": "",
+   "label": "TLS echo through the full gobj stack (OpenSSL)",
+   "meaning": "The same round trips, encrypted.",
+   "unit": "round trips/s",
+   "better": "higher",
+   "source": "ab-current",
+   "mean": 46314.5,
+   "median": 46338.0,
+   "min": 45870,
+   "max": 46471,
+   "sd": 190.3838,
+   "n": 8
+  }
+ ],
+ "binaries": [
+  {
+   "name": "auth_bff",
+   "kind": "yuno",
+   "bytes": 37835944,
+   "stripped_bytes": 11416440,
+   "text": 10611702,
+   "data": 787996,
+   "bss": 121260,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "controlcenter",
+   "kind": "yuno",
+   "bytes": 38197152,
+   "stripped_bytes": 11540824,
+   "text": 10717886,
+   "data": 806332,
+   "bss": 121100,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "emailsender",
+   "kind": "yuno",
+   "bytes": 38062312,
+   "stripped_bytes": 11498264,
+   "text": 10674526,
+   "data": 805372,
+   "bss": 121228,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "logcenter",
+   "kind": "yuno",
+   "bytes": 37947760,
+   "stripped_bytes": 11451352,
+   "text": 10641574,
+   "data": 790588,
+   "bss": 121260,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "mqtt_broker",
+   "kind": "yuno",
+   "bytes": 38820552,
+   "stripped_bytes": 11777400,
+   "text": 10897686,
+   "data": 863836,
+   "bss": 121260,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "sgateway",
+   "kind": "yuno",
+   "bytes": 37864056,
+   "stripped_bytes": 11425784,
+   "text": 10617990,
+   "data": 789404,
+   "bss": 121228,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "watchfs",
+   "kind": "yuno",
+   "bytes": 37878376,
+   "stripped_bytes": 11429240,
+   "text": 10623998,
+   "data": 788828,
+   "bss": 121132,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "webstats",
+   "kind": "yuno",
+   "bytes": 38186680,
+   "stripped_bytes": 11540184,
+   "text": 10727334,
+   "data": 794556,
+   "bss": 121228,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "archive_sender",
+   "kind": "yuno",
+   "bytes": 37932544,
+   "stripped_bytes": 11451256,
+   "text": 10641566,
+   "data": 790300,
+   "bss": 121228,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "archive_keeper",
+   "kind": "yuno",
+   "bytes": 37908952,
+   "stripped_bytes": 11441912,
+   "text": 10636022,
+   "data": 789148,
+   "bss": 121228,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "yuneta_agent",
+   "kind": "agent",
+   "bytes": 39729296,
+   "stripped_bytes": 12098784,
+   "text": 11150790,
+   "data": 932836,
+   "bss": 122828,
+   "static": true,
+   "tls": "openssl"
+  },
+  {
+   "name": "perf_yev_ping_pong",
+   "kind": "bench",
+   "bytes": 7072696,
+   "stripped_bytes": 2600008,
+   "text": 2550348,
+   "data": 32628,
+   "bss": 80720,
+   "static": true,
+   "tls": "openssl"
+  }
+ ]
+}
