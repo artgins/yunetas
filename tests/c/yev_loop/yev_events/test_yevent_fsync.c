@@ -13,7 +13,8 @@
  *              started again with a file and works.
  *          D.  Stopped with its fsync in the kernel, and the fd closed: one
  *              callback, no warning, whatever ends first (the fsync or its
- *              cancel). Many times.
+ *              cancel). Many times, each one with an event of its own: the
+ *              end of an fsync can come late in a machine with load.
  *          E.  Destroyed with its fsync in the kernel: no callback.
  *          F.  No fd: it does not start.
  *
@@ -155,9 +156,9 @@ PRIVATE void do_test(void)
     for(int i = 0; i < ROUNDS; i++) {
         callbacks = 0;
         int fd3 = new_file("three");
-        yev_set_fd(yev_event, fd3);
-        yev_start_event(yev_event);
-        expect_int("D. the stop", yev_stop_event(yev_event), 0);
+        yev_event_h yev_event3 = yev_create_fsync_event(yev_loop, fsync_callback, 0, fd3);
+        yev_start_event(yev_event3);
+        expect_int("D. the stop", yev_stop_event(yev_event3), 0);
         close(fd3);
         wait_callbacks(1);
         expect_int("D. one callback", callbacks, 1);
@@ -167,6 +168,7 @@ PRIVATE void do_test(void)
         }
         spend_ms(5);    // the end of an fsync that the cancel did not reach
         expect_int("D. still one callback", callbacks, 1);
+        yev_destroy_event(yev_event3);
     }
     result += test_json(NULL);
 

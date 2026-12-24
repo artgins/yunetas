@@ -1,5 +1,50 @@
 # **Changelog**
 
+## v7.36.1 (2026-12-24)
+
+7.36.0 said that a core dump carries no key of an encrypted store. That was
+not true in every processor. This release corrects it.
+
+### Before you use it
+
+- **Who has to act.** Only who already encrypts a store with 7.36.0, which is off
+  by default. Update the yunos of that store and the agent. If a yuno or an
+  agent of 7.36.0 crashed, treat its file in `/var/crash` as a file with keys.
+  If that file left the node, rotate the key of the store. The records written
+  before the rotation keep their old key.
+
+### Fixed
+
+- **With ChaCha20-Poly1305, the core dump had the data key of a file of
+  records.** It happens in a processor with no AVX-512. There the code of
+  OpenSSL keeps the key on the stack, and nothing cleared it after the
+  record. That data key opens the records of that file. The default,
+  AES-256-GCM, did not leave it. Now the store zeroes that stack after each
+  record that it writes or reads. The price is 0.03 microseconds for each
+  encrypted record: the load of one goes from 1.74 to 1.76 (+1.6 %), and the
+  append stays inside its noise. A store with no keys pays nothing.
+- **The process that made a key had half of that key in its heap.** It happens
+  with both ciphers, in a processor with no instructions for AES (seen in
+  riscv64). The random generator of OpenSSL keeps the last 16 bytes that it
+  gave until it is asked again. Half of a key does not open a store. Now
+  `tranger2_generate_key()` asks again before it returns.
+- **A WARNING that said nothing useful, at the stop of an fsync.** A worker of
+  the kernel can take an fsync, and see its cancel before it begins to write.
+  Then its end comes as `-ECANCELED` after the event is `STOPPED`, and the loop
+  logged *"receive event in stopped state"*. The callback was called once, as
+  it must be. The store destroys its events at the stop, so it did not log it.
+
+### Tests
+
+- **`test_cipher_core_dump` runs once for each of five processors.** It hides
+  instructions from OpenSSL with `OPENSSL_ia32cap`. With the library of 7.36.0
+  it fails in four of them. The suite of 7.36.0 ran on a machine that has
+  AVX-512, and found nothing.
+- **Three tests do not depend on the speed of the machine any more.**
+  `test_c_tranger_sync` waits for the end of each sync, and not for 50 ms.
+  `test_c_tranger_compress` counts the slices with no clock.
+  `test_yevent_fsync` uses a new event in each round.
+
 ## v7.36.0 (2026-12-24)
 
 The data of timeranger2 can be encrypted on the disk. There are three levels:
@@ -61,7 +106,8 @@ same files as with 7.35.0.
   `agent-deploy`, reads them. L1 and L2 protect a disk, a backup or an
   archive batch that leaves the node. Only L3 holds against the people who
   run the node.
-- **A core dump carries no key.** A yuno that crashes leaves a copy of its
+- **A core dump carries no key** (in every processor since 7.36.1, see
+  there). A yuno that crashes leaves a copy of its
   memory in `/var/crash`, and that file is often taken to another machine. The
   keys of the stores and of their groups, and the data keys of their files,
   live in pages that the kernel does not dump (`MADV_DONTDUMP`), and no copy

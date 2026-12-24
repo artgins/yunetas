@@ -1395,11 +1395,12 @@ PRIVATE int callback_cqe(yev_loop_t *yev_loop, struct io_uring_cqe *cqe)
              *          this cause a log_warning "receive event in stopped state"
              *          the event is ignored
              */
-            if(yev_event->type == YEV_FSYNC_TYPE && cqe_res >= 0) {
+            if(yev_event->type == YEV_FSYNC_TYPE && (cqe_res >= 0 || cqe_res == -ECANCELED)) {
                 /*
-                 *  An fsync that the kernel had begun is not canceled: the
-                 *  cancel answered -EALREADY, which stopped the event, and
-                 *  this is the end of the fsync
+                 *  An fsync that a worker of the kernel had taken: the cancel
+                 *  answered -EALREADY, which stopped the event, and this is
+                 *  the end of the fsync. -ECANCELED when the worker saw the
+                 *  cancel before it began to write
                  */
                 return 0;
             }

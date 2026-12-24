@@ -841,6 +841,18 @@ the groups, not the data keys of the files, not the text of a file of keys.
 | The cipher contexts of OpenSSL, in the heap | One for each suite and direction in the process. A record sets its key in the context and takes it away when it is done |
 | The text of a file of keys, while it is read | It is read into those pages, and not with `fopen()`, which frees its buffer with the text in it |
 | The buffers of jansson, when the text is parsed or written | Zeroed before they are freed, and the stack that jansson used too |
+| The stack that the cipher of a record used | Zeroed after each record, 4 KB of it (`tr2_secret_wipe_cipher_stack()`, 7.36.1) |
+| The random generator of OpenSSL, in the process that makes a key | It is asked for 32 bytes more, which take the place of the last ones that it kept (7.36.1) |
+
+The last two depend on the processor, because OpenSSL has other code for each
+one. In a processor with no AVX-512, its ChaCha20 keeps the key on the stack.
+In a processor with no instructions for AES (a riscv64), its random generator
+keeps in the heap the last 16 bytes that it gave. 7.36.0 cleared neither: with
+ChaCha20-Poly1305 a dump had the data keys of the files in use, and the
+process that made a key had half of it. A test on one machine does not see
+this. So the test runs once for each of five processors: it hides instructions
+from OpenSSL with the variable `OPENSSL_ia32cap`. The cipher of the wrap of the
+keys (`export-store-key`) was looked at too, and it leaves none.
 
 This is what you can check in a dump of your own. The program looks for the
 key of a store in it, as the store holds it:
@@ -878,7 +890,8 @@ none.
 The cost is about 0.15 microseconds for each record that is written or read:
 an append of an encrypted record went from 2.47 to 2.64, and its load from
 1.77 to 1.94 (the median of six runs, old and new in turns, on a noisy virtual
-machine). In exchange a group in use takes less memory (§15). The test
+machine). The wipe of the stack of 7.36.1 adds 0.03 microseconds more
+(`performance/reports/7.36.1.json`). In exchange a group in use takes less memory (§15). The test
 is `test_cipher_core_dump`: it reads its own memory as the kernel does to
 write a core, and looks for the keys in it.
 

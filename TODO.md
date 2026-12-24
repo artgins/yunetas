@@ -164,6 +164,11 @@ application's gate (one application).
   (`tests/c/tr_treedb_e2e`, `tests/e2e.test.js` of gobj-js). Nor a test of a
   replica yuno of an encrypted store on another node with keys brought by
   `export-store-key` / `import-store-key`.
+- **`test_c_ycli_request_answers` failed once in some 30 runs of the suite**
+  (2026-12-24, `yunetas test` with 8 jobs): *"the wait for the command 'help
+  cmd=read-file' ended in time"*. That command got no answer in 10 seconds,
+  and every other check passed. Another run, of 2026-12-22, passed but took the
+  same 15 seconds more. Alone it passes. The cause is not known.
 - **No test cuts the power.** What a power cut leaves is made by hand in the
   files (`tests/c/timeranger2`), and that a sync reaches the disk is taken
   from the kernel's word.

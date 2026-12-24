@@ -30,6 +30,14 @@
  *  in the packages) zeroes a block that is freed, and would hide a key left
  *  in one.
  *
+ *  And all of that once for each processor of processors[]: OpenSSL has
+ *  other code for each one, and what it leaves behind is not the same. 7.36.0
+ *  left the data key of ChaCha20-Poly1305 on the stack in a processor with
+ *  no AVX-512, and half of a new key in the heap in one with no AES. The
+ *  machine that ran the suite has both. OPENSSL_ia32cap hides instructions
+ *  of an x86_64 from OpenSSL, which reads it before main(): each processor is
+ *  a process of its own.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ****************************************************************************/
@@ -89,6 +97,19 @@ typedef struct {
 /***************************************************************
  *              Data
  ***************************************************************/
+PRIVATE const struct {
+    const char *name;
+    const char *ia32cap;    // OPENSSL_ia32cap, NULL: not set
+} processors[] = {
+    {"this processor", NULL},
+#if defined(CONFIG_HAVE_OPENSSL) && defined(__x86_64__)
+    {"no AVX-512", ":~0xC0030000"},
+    {"no AVX-512 and no AVX2", ":~0xC0030020"},
+    {"no AES and no SSSE3", "~0x200020000000000"},
+    {"no instructions of its own", ""},
+#endif
+};
+
 PRIVATE yev_loop_h yev_loop;
 PRIVATE hidden_t *hidden;
 PRIVATE char path_root[PATH_MAX];
@@ -606,10 +627,42 @@ PRIVATE void *libc_malloc(size_t size)
 }
 
 /***************************************************************************
+ *  The test once for each processor, in a process of its own
+ ***************************************************************************/
+PRIVATE int test_processors(const char *program)
+{
+    int result = 0;
+    for(size_t i = 0; i < ARRAY_SIZE(processors); i++) {
+        printf("==> %s\n", processors[i].name);
+        fflush(stdout);
+        pid_t pid = fork();
+        if(pid == 0) {
+            if(processors[i].ia32cap) {
+                setenv("OPENSSL_ia32cap", processors[i].ia32cap, 1);
+            } else {
+                unsetenv("OPENSSL_ia32cap");
+            }
+            execl("/proc/self/exe", program, processors[i].name, (char *)NULL);
+            _exit(127);
+        }
+        int status = -1;
+        if(pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            printf("%sERROR --> %s%s: the test failed\n", On_Red BWhite, Color_Off, processors[i].name);
+            result += -1;
+        }
+    }
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
 {
+    if(argc == 1) {
+        return test_exit_code(test_processors(argv[0]));
+    }
+
     fflush(stdout);
     pid_t child = fork();
     if(child == 0) {

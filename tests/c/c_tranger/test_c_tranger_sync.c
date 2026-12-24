@@ -26,7 +26,8 @@
  *         somebody who asks, EV_TRANGER_SYNC works all the same.
  *
  *  The C_TRANGER is a service of a C_YUNO, whose loop is run by hand, and
- *  the subscriber is a gobj of the test.
+ *  the subscriber is a gobj of the test. Each step waits for the end of its
+ *  sync, not for a time: a disk with load can take long for an fsync.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -53,6 +54,10 @@ PRIVATE int fsyncs = 0;
 PRIVATE BOOL fsync_fails = FALSE;
 PRIVATE int not_a_file[2];
 
+PRIVATE int syncs_on = 0;       // 1: the store waits for the end of a sync
+PRIVATE tranger2_sync_callback_t store_callback;
+PRIVATE void *store_user_data;
+
 PRIVATE int answers = 0;
 PRIVATE int last_result = 99;
 PRIVATE json_int_t last_gen = 0;
@@ -66,6 +71,8 @@ int __real_syncfs(int fd);
 int __wrap_syncfs(int fd);
 int __real_yev_start_event(yev_event_h yev_event);
 int __wrap_yev_start_event(yev_event_h yev_event);
+int __real_tranger2_start_sync(json_t *tranger, tranger2_sync_callback_t callback, void *user_data);
+int __wrap_tranger2_start_sync(json_t *tranger, tranger2_sync_callback_t callback, void *user_data);
 
 int __wrap_syncfs(int fd)
 {
@@ -82,6 +89,23 @@ int __wrap_yev_start_event(yev_event_h yev_event)
         }
     }
     return __real_yev_start_event(yev_event);
+}
+
+PRIVATE void sync_ended(json_t *tranger, uint64_t gen, int result, void *user_data)
+{
+    syncs_on = 0;
+    store_callback(tranger, gen, result, store_user_data);  // it can start another one
+}
+
+int __wrap_tranger2_start_sync(json_t *tranger, tranger2_sync_callback_t callback, void *user_data)
+{
+    store_callback = callback;
+    store_user_data = user_data;
+    int ret = __real_tranger2_start_sync(tranger, sync_ended, user_data);
+    if(ret > 0) {
+        syncs_on = 1;
+    }
+    return ret;
 }
 
 /***************************************************************
@@ -169,6 +193,21 @@ PRIVATE void run_loop(int ms)
     }
 }
 
+/*
+ *  Until the store waits for no sync and `n` answers came, ten seconds at
+ *  most. And a bit more: no other answer comes
+ */
+PRIVATE void wait_answers(int n)
+{
+    uint64_t timeout = start_msectimer(10*1000);
+    while((syncs_on || answers < n) && !test_msectimer(timeout)) {
+        yev_loop_run_once(yuno_event_loop());
+        usleep(1000);
+    }
+    check_int("   the sync ended", syncs_on, 0);
+    run_loop(20);
+}
+
 PRIVATE hgobj create_store(
     const char *name,
     const char *path,
@@ -223,7 +262,7 @@ PRIVATE void do_test(hgobj yuno)
     json_int_t gen = (json_int_t)tranger2_write_gen();
     check_int("2. asked", gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener), 0);
     check_int("2. no answer inside the event", answers, 0);
-    run_loop(50);
+    wait_answers(1);
     check_int("2. one answer", answers, 1);
     check_int("2. it is in the disk", last_result, 0);
     check_int("2. up to the append", last_gen, gen);
@@ -235,7 +274,7 @@ PRIVATE void do_test(hgobj yuno)
     check_int("3. asked with nothing written",
         gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener), 0);
     check_int("3. no answer inside the event", answers, 0);
-    run_loop(20);
+    wait_answers(1);
     check_int("3. one answer", answers, 1);
     check_int("3. it is in the disk", last_result, 0);
     check_int("3. no fsync", fsyncs + syncfs_calls, 0);
@@ -249,7 +288,7 @@ PRIVATE void do_test(hgobj yuno)
     gen = (json_int_t)tranger2_write_gen();
     gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
     gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
-    run_loop(50);
+    wait_answers(2);
     check_int("4. two answers for four", answers, 2);
     check_int("4. the last one, up to the last append", last_gen, gen);
     check_int("4. two syncs of two files", fsyncs, 4);
@@ -258,7 +297,7 @@ PRIVATE void do_test(hgobj yuno)
     reset_counters();
     append(tranger, "A");
     gobj_send_event(store, EV_TIMEOUT_PERIODIC, json_object(), store);
-    run_loop(50);
+    wait_answers(0);
     check_int("5. the timer syncs", fsyncs, 2);
     check_int("5. nobody asked: nobody is told", answers, 0);
 
@@ -267,7 +306,7 @@ PRIVATE void do_test(hgobj yuno)
     append(tranger, "A");
     fsync_fails = TRUE;
     gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
-    run_loop(50);
+    wait_answers(1);
     fsync_fails = FALSE;
     check_int("6. one answer", answers, 1);
     check_int("6. it is not in the disk", last_result, -1);
@@ -282,7 +321,7 @@ PRIVATE void do_test(hgobj yuno)
         append(tranger, "A");   // the fsync that fails can have it
         gen = (json_int_t)tranger2_write_gen();
         gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
-        run_loop(50);
+        wait_answers(2);
         check_int("6. written meanwhile: the failure and the next", answers, 2);
         check_int("6. the failure came first", first_result, -1);
         check_int("6. and it has the append", first_gen, gen);
@@ -294,6 +333,7 @@ PRIVATE void do_test(hgobj yuno)
     append(tranger, "A");
     gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
     gobj_stop(store);
+    syncs_on = 0;       // the stop ends it, with no callback
     run_loop(50);
     check_int("7. the stop: one syncfs()", syncfs_calls, 1);
     check_int("7. no answer", answers, 0);
@@ -320,7 +360,7 @@ PRIVATE void do_test(hgobj yuno)
     tranger2_topic(tranger, TOPIC_NAME);
     append(tranger, "A");
     gobj_send_event(store, EV_TRANGER_SYNC, json_object(), listener);
-    run_loop(20);
+    wait_answers(1);
     check_int("9. asked: one answer", answers, 1);
     check_int("9. it is in the disk", last_result, 0);
     gobj_stop(store);

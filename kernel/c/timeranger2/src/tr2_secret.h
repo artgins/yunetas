@@ -56,6 +56,12 @@ PUBLIC void tr2_secret_text_free(char *text, size_t size);
 PUBLIC json_t *tr2_secret_json_loadb(const char *text, size_t len, size_t flags, json_error_t *error);
 PUBLIC char *tr2_secret_json_dumps(json_t *jn, size_t flags);
 
+/*
+ *  Zero the stack that the cipher of a record used. Call it from the
+ *  function that called the cipher, just after it.
+ */
+PUBLIC void tr2_secret_wipe_cipher_stack(void);
+
 #ifdef __cplusplus
 }
 #endif

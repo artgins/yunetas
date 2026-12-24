@@ -20,6 +20,9 @@
  *                had. tr2_secret_json_loadb() and tr2_secret_json_dumps()
  *                zero each block that jansson frees, and the stack that it
  *                used: it dumps through a buffer in a local variable.
+ *              - the cipher of a record can leave its key on the stack: the
+ *                ChaCha20 of OpenSSL does it in a processor with no
+ *                AVX-512. tr2_secret_wipe_cipher_stack() zeroes it.
  *
  *          These pages are not of gbmem: its blocks share their pages with
  *          any other block of the process, and MADV_DONTDUMP works on
@@ -50,6 +53,7 @@
 #define CHUNK_HEAD  1                                   // places of a chunk taken by chunk_t
 #define CHUNK_PLACES (CHUNK_SIZE/TR2_SECRET_SIZE)       // 2048
 #define STACK_USED  (32*1024)                           // more than jansson uses for a file of keys
+#define CIPHER_STACK_USED 4096                          // more than a cipher uses (1024 is enough for OpenSSL 3.6.5)
 
 /***************************************************************
  *              Structures
@@ -194,6 +198,18 @@ PUBLIC char *tr2_secret_json_dumps(json_t *jn, size_t flags)
     json_guard_end();
     wipe_stack();
     return text;
+}
+
+/***************************************************************************
+ *  Zero the stack that a cipher used. See its prototype.
+ *  In each record: a memset, that the compiler cannot remove, and not the
+ *  bytes one by one of tr2_wipe(). Never inline, as wipe_stack()
+ ***************************************************************************/
+PUBLIC __attribute__((noinline)) void tr2_secret_wipe_cipher_stack(void)
+{
+    uint8_t frame[CIPHER_STACK_USED];
+    memset(frame, 0, sizeof(frame));
+    __asm__ volatile("" : : "r"(frame) : "memory");
 }
 
 

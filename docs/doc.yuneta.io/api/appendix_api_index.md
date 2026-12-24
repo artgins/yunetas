@@ -1877,7 +1877,7 @@ it by hand, run the script.
 
 94. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
-### `tr2_secret.h` — 6 functions
+### `tr2_secret.h` — 7 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_secret.h`
 
@@ -1892,6 +1892,8 @@ it by hand, run the script.
 5. **`tr2_secret_json_loadb`** — `PUBLIC json_t *tr2_secret_json_loadb(const char *text, size_t len, size_t flags, json_error_t *error)`
 
 6. **`tr2_secret_json_dumps`** — `PUBLIC char *tr2_secret_json_dumps(json_t *jn, size_t flags)`
+
+7. **`tr2_secret_wipe_cipher_stack`** — `PUBLIC void tr2_secret_wipe_cipher_stack(void)`
 
 ### `tr2_sync.h` — 11 functions
 
@@ -2165,7 +2167,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 231 functions**
+**Total: 232 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2602,7 +2604,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1137 functions** sorted alphabetically with their source header.
+All **1138 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3448,6 +3450,7 @@ All **1137 functions** sorted alphabetically with their source header.
 | **`tr2_secret_new`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_text_free`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_text_new`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
+| **`tr2_secret_wipe_cipher_stack`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_sync_all_done`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_sync_free`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_sync_is_pending`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |

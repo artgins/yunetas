@@ -21,7 +21,9 @@
  *      7. A topic closed in the middle ends the work, and it is not opened
  *         again. The service is destroyed in the turn of its stop.
  *
- *  The C_TRANGER is a service of a C_YUNO, whose loop is run by hand.
+ *  The C_TRANGER is a service of a C_YUNO, whose loop is run by hand. In 2 the
+ *  time of a slice is over at once, so each one does the least that it can:
+ *  a fast processor did all that work in the 5 milliseconds of one slice.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -45,6 +47,37 @@
  ***************************************************************/
 PRIVATE int global_result = 0;
 PRIVATE char path_root[PATH_MAX];
+PRIVATE BOOL short_slices = FALSE;
+PRIVATE BOOL in_short_slice = FALSE;
+PRIVATE int slices = 0;             // that left work for another one
+PRIVATE int slices_no_limit = 0;
+
+/***************************************************************
+ *              Prototypes
+ ***************************************************************/
+int __real_tranger2_compress_step(tranger2_compress_t *job, int max_ms);
+int __wrap_tranger2_compress_step(tranger2_compress_t *job, int max_ms);
+uint64_t __real_start_msectimer(uint64_t milliseconds);
+uint64_t __wrap_start_msectimer(uint64_t milliseconds);
+
+uint64_t __wrap_start_msectimer(uint64_t milliseconds)
+{
+    return in_short_slice? 1: __real_start_msectimer(milliseconds);     // 1: over since long ago
+}
+
+int __wrap_tranger2_compress_step(tranger2_compress_t *job, int max_ms)
+{
+    if(max_ms <= 0) {
+        slices_no_limit++;
+    }
+    in_short_slice = short_slices;
+    int more = __real_tranger2_compress_step(job, max_ms);
+    in_short_slice = FALSE;
+    if(more) {
+        slices++;
+    }
+    return more;
+}
 
 /***************************************************************
  *              Check helpers
@@ -166,25 +199,22 @@ PRIVATE json_t *compress_info(hgobj store)
 }
 
 /*
- *  Until there is no work left. Return the turns with work
+ *  Until there is no work left
  */
-PRIVATE int run_until_done(hgobj store)
+PRIVATE void run_until_done(hgobj store)
 {
     uint64_t timeout = start_msectimer(20*1000);
-    int turns = 0;
     while(!test_msectimer(timeout)) {
         json_t *jn_info = compress_info(store);
         BOOL working = !json_is_null(json_object_get(jn_info, "working")) ||
             kw_get_int(0, jn_info, "waiting", 0, KW_REQUIRED) > 0;
         JSON_DECREF(jn_info)
         if(!working) {
-            return turns;
+            return;
         }
-        turns++;
         run_loop(5);
     }
     check_int("the work ends", 0, 1);
-    return turns;
 }
 
 /***************************************************************
@@ -226,9 +256,13 @@ PRIVATE void do_test(hgobj yuno)
     check_int("5. a service that is stopped has no timer", gobj_child_size(store), 0);
     gobj_start(store);
     check_int("2. a timer", gobj_child_size(store), 1);
+    short_slices = TRUE;
     gobj_send_event(store, EV_TIMEOUT, json_object(), store);   // not 10 seconds
-    int turns = run_until_done(store);
-    check_int("2. in slices", turns > 1, TRUE);
+    run_until_done(store);
+    short_slices = FALSE;
+    check_int("2. in slices", slices > 5, TRUE);    // more than its files
+    printf("     slices: %d\n", slices);
+    check_int("2. each one with a limit", slices_no_limit, 0);
     check_int("2. compressed", count_files(".zjson"), 5);
     check_int("2. the records of A", good_records(tranger, "A"), 15000);
     check_int("2. the records of B", good_records(tranger, "B"), 2000);
@@ -305,7 +339,7 @@ PRIVATE void do_test(hgobj yuno)
     /*----------------------------------*/
     command(store, "expand-key-files", json_pack("{s:s}", "topic_name", TOPIC_NAME));
     run_until_done(store);
-    add_records(tranger, TOPIC_NAME, "C", 1, 80000);    // more than a slice
+    add_records(tranger, TOPIC_NAME, "C", 1, 160000);   // more than a slice
     age_files();
     command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME, "key", "C"));
     gobj_send_event(store, EV_TIMEOUT, json_object(), store);
@@ -317,7 +351,7 @@ PRIVATE void do_test(hgobj yuno)
     check_int("6. nor by command",
         command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME, "key", "C")), -1);
     gobj_start(store);
-    check_int("6. the records of C", good_records(tranger, "C"), 80000);
+    check_int("6. the records of C", good_records(tranger, "C"), 160000);
 
     /*----------------------------------*/
     command(store, "compress-key-files", json_pack("{s:s, s:s}", "topic_name", TOPIC_NAME, "key", "C"));

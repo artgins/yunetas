@@ -20,7 +20,7 @@ There is no threading. To scale, you run one yuno per CPU core, and the yunos ex
 
 - The loop never loses a submission. When the submission queue is full, the loop flushes it and asks again. If the kernel still takes nothing, the loop KEEPS the submission and makes it at the next cycle, in order, with one WARNING (*"Submission queue full and the kernel takes nothing: kept for the next cycle"*). If a failed `io_uring_submit()` left an entry in the queue, the loop submits it again at each cycle. It logs a WARNING when this starts, an ERROR after 100 cycles, and after that ERROR an INFO when the kernel takes the entry. Only a submission that the loop has no memory to keep fails. The loop logs a CRITICAL *"No memory to keep a submission"*. Then the caller answers -1 with an ERROR that says what did not happen. Up to 7.25.4, a full queue ended the process.
 - A stop of a RUNNING event reaches the callback as `STOPPED` with `-ECANCELED` (or the error of the operation). It gets there in one of two ways:
-    - By a cancel in the kernel.
+    - By a cancel in the kernel. An fsync that a worker of the kernel already took cannot be canceled. The cancel says so (`-EALREADY`), and the callback gets that error. The end of the fsync comes later, with its result or with `-ECANCELED`, and the loop drops it without a log.
     - By a take-back, when the submission of the event is kept or still in the queue. The loop makes that completion and delivers it at the next cycle. This is also true when a posted action made the stop.
 - A stop does NOT reach the callback in these cases:
     - The event is IDLE and not a timer. It becomes `STOPPED` at once. An IDLE timer gets its callback at once, with `-ECANCELED`.

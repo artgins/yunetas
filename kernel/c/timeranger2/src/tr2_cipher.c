@@ -463,6 +463,17 @@ PUBLIC int tranger2_generate_key(hgobj gobj, char *bf, size_t bfsize)
     }
     bf[2*TR2_STORE_KEY_SIZE] = 0;
     tr2_wipe(raw, sizeof(raw));
+
+    /*
+     *  In a processor with no instructions for AES the random generator of
+     *  OpenSSL keeps in the heap the last 16 bytes that it gave, half of
+     *  this key, until it is asked again
+     */
+    uint8_t next[TR2_STORE_KEY_SIZE];
+    if(random_bytes(gobj, next, sizeof(next)) < 0) {
+        tr2_wipe(bf, bfsize);
+        return -1;  // Error already logged
+    }
     return 0;
 }
 
@@ -2661,6 +2672,7 @@ PRIVATE int aead_seal(
     if(EVP_EncryptInit_ex(ctx, NULL, NULL, no_key, NULL) != 1) {
         good = FALSE;
     }
+    tr2_secret_wipe_cipher_stack();
     if(!good) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2693,6 +2705,7 @@ PRIVATE int aead_seal(
         );
         psa_destroy_key(key_id);
     }
+    tr2_secret_wipe_cipher_stack();
     if(status != PSA_SUCCESS || out_len != plain_len + TR2_FRAME_TAG_SIZE) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2746,6 +2759,7 @@ PRIVATE int aead_open(
     if(EVP_DecryptInit_ex(ctx, NULL, NULL, no_key, NULL) != 1) {
         good = FALSE;
     }
+    tr2_secret_wipe_cipher_stack();
     if(!good) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -2782,6 +2796,7 @@ PRIVATE int aead_open(
         );
         psa_destroy_key(key_id);
     }
+    tr2_secret_wipe_cipher_stack();
     if(status == PSA_ERROR_INVALID_SIGNATURE) {
         return TR2_CIPHER_BAD_TAG;
     }

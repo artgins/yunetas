@@ -86,8 +86,15 @@ foreach(test ${SRCS})
     )
     target_link_options(${binary} PUBLIC LINKER:-Map=${binary}.map)
     if(test STREQUAL "test_c_tranger_sync")
-        # The test counts each syncfs() and each fsync of the loop
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=syncfs" "-Wl,--wrap=yev_start_event")
+        # The test counts each syncfs() and each fsync of the loop, and sees
+        # the end of each sync
+        target_link_options(${binary} PRIVATE
+            "-Wl,--wrap=syncfs" "-Wl,--wrap=yev_start_event" "-Wl,--wrap=tranger2_start_sync"
+        )
+    endif()
+    if(test STREQUAL "test_c_tranger_compress")
+        # The test counts the slices of the compression, and makes them short
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=tranger2_compress_step" "-Wl,--wrap=start_msectimer")
     endif()
 
     add_test("${current_directory_name}/${test}" ${binary})
