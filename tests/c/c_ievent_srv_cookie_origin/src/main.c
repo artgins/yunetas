@@ -34,10 +34,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
-#define MEM_SUPERBLOCK          0
 #define MEM_MAX_SYSTEM_MEMORY   0
 
 #define REFUSED_MSG "Identity card refused: the Origin of the upgrade is not allowed to use the session cookie"
@@ -577,10 +574,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker
         test_authentication_parser,
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     result += yuneta_entry_point(

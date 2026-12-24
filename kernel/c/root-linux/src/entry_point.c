@@ -261,10 +261,7 @@ PUBLIC int yuneta_setup(
     authorization_checker_fn    authz_checker,          // default Monoclass C_AUTHZ
     authentication_parser_fn    authentication_parser,    // default Monoclass C_AUTHZ
     size_t                      mem_max_block,
-    size_t                      mem_max_system_memory,
-    BOOL                        use_own_system_memory,
-    size_t                      mem_min_block,
-    size_t                      mem_superblock
+    size_t                      mem_max_system_memory
 )
 {
     if(persistent_attrs) {
@@ -288,10 +285,6 @@ PUBLIC int yuneta_setup(
     if(authentication_parser) {
         __authentication_parser_fn__ = authentication_parser;
     }
-
-    (void)use_own_system_memory;
-    (void)mem_min_block;
-    (void)mem_superblock;
 
     if(mem_max_block) {
         MEM_MAX_BLOCK = mem_max_block;

@@ -1781,10 +1781,7 @@ int yuneta_setup(
     authorization_checker_fn authz_checker,
     authentication_parser_fn authentication_parser,
     size_t mem_max_block,
-    size_t mem_max_system_memory,
-    BOOL use_own_system_memory,
-    size_t mem_min_block,
-    size_t mem_superblock
+    size_t mem_max_system_memory
 );
 
 // Main entry point (parses args, loads config, starts event loop)

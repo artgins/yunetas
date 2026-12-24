@@ -22,10 +22,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
-#define MEM_SUPERBLOCK          0
 /*
  *  The driver builds a frame of 1000001 json integers to send it: with
  *  CONFIG_DEBUG_TRACK_MEMORY that tree alone is past the 64 MB a test yuno
@@ -377,10 +374,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker
         test_authentication_parser,
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     result += yuneta_entry_point(

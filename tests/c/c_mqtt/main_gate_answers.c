@@ -24,10 +24,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
-#define MEM_SUPERBLOCK          0
 #define MEM_MAX_SYSTEM_MEMORY   (1024*1024*1024L)  // before the bound the floods grew past the default 64 MB
 
 #define WORK_DIR        "@WORK_DIR@"   // placeholder: the dir of this run (test_work_dir.c)
@@ -218,10 +215,7 @@ int main(int argc, char *argv[])
         test_authz_checker, // authz_checker: allow all in self-contained test
         NULL,       // authentication_parser
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     result += yuneta_entry_point(

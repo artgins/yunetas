@@ -26,10 +26,7 @@
  *  largest block is the next power of two above the base64: a tool of
  *  files_max_size (128 MB) is 171 MB of base64 and a block of 256 MB.
  */
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           512
 #define MEM_MAX_BLOCK           (512*1024*1024L)     // 512*M
-#define MEM_SUPERBLOCK          (512*1024*1024L)     // 512*M
 #define MEM_MAX_SYSTEM_MEMORY   (4*1024*1024*1024L)  // 4*G
 
 /***************************************************************************
@@ -150,10 +147,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker, use default
         NULL,       // authenticate_parser, use default
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
     return yuneta_entry_point(
         argc, argv,

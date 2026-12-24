@@ -349,10 +349,7 @@ yuneta_setup(
     NULL,                   // authz_checker, default Monoclass C_AUTHZ
     NULL,                   // authentication_parser, default Monoclass C_AUTHZ
     MEM_MAX_BLOCK,          // for example 200*1024*1024L
-    MEM_MAX_SYSTEM_MEMORY,  // for example 2*1024*1024*1024L
-    FALSE,                  // use_own_system_memory: no effect
-    0,                      // mem_min_block: no effect
-    0                       // mem_superblock: no effect
+    MEM_MAX_SYSTEM_MEMORY   // for example 2*1024*1024*1024L
 );
 ```
 

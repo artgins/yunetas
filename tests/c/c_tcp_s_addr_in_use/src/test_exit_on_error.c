@@ -50,10 +50,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
-#define MEM_SUPERBLOCK          0
 #define MEM_MAX_SYSTEM_MEMORY   0
 
 #define TCP_HELD_PORT   7784
@@ -191,10 +188,7 @@ PRIVATE void run_yuno(int argc, char *argv[], char *variable_config)
         NULL,       // authz_checker
         NULL,       // authentication_parser
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
     yuneta_entry_point(
         argc, argv,

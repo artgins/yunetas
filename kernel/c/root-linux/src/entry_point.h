@@ -28,10 +28,7 @@ PUBLIC int yuneta_setup(
     authorization_checker_fn    authz_checker,          // default Monoclass C_AUTHZ
     authentication_parser_fn    authentication_parser,  // default Monoclass C_AUTHZ
     size_t                      mem_max_block,
-    size_t                      mem_max_system_memory,
-    BOOL                        use_own_system_memory,  // no effect: of the memory manager of v6
-    size_t                      mem_min_block,          // no effect: the same
-    size_t                      mem_superblock          // no effect: the same
+    size_t                      mem_max_system_memory
 );
 
 /*

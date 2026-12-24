@@ -550,9 +550,6 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker, default Monoclass C_AUTHZ
         NULL,       // authentication_parser, default Monoclass C_AUTHZ
         0,
-        0,
-        FALSE, //USE_OWN_SYSTEM_MEMORY,
-        0,
         0
     );
     int ret = yuneta_entry_point(

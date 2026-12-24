@@ -69,9 +69,6 @@ Call before `yuneta_entry_point()` if you want to override any of:
 | `MEM_MAX_BLOCK`                  | 16 MiB                                                 | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)           |
 | `MEM_MAX_SYSTEM_MEMORY`          | 64 MiB                                                 | [`entry_point.c`](https://github.com/artgins/yunetas/blob/7.36.1/kernel/c/root-linux/src/entry_point.c)              |
 
-The last three parameters of `yuneta_setup()` (`use_own_system_memory`,
-`mem_min_block`, `mem_superblock`) have no effect.
-
 The memory tunables are passed straight to [`gbmem_setup()`](#gbmem_setup) later. Yunos
 that handle large messages (image proxies, mqtt brokers under load) bump
 `MEM_MAX_BLOCK` and `MEM_MAX_SYSTEM_MEMORY`. See [`yuno_agent/src/main.c`](https://github.com/artgins/yunetas/blob/7.36.1/yunos/c/yuno_agent/src/main.c)

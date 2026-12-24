@@ -4,14 +4,41 @@
 
 ### Changed
 
+- **BREAKING: `yuneta_setup()` loses its last three parameters.** Every yuno
+  calls it in its `main.c`, so every yuno has to change before it compiles
+  with this release. `use_own_system_memory`, `mem_min_block` and
+  `mem_superblock` were left over from the memory manager of Yuneta v6, whose code
+  v7 does not carry, and they had no effect. The memory of a yuno does not
+  change. Delete the three arguments, and the three macros that only they used:
+
+  ```C
+  // Up to 7.36.1
+  yuneta_setup(
+      NULL, NULL, NULL, NULL, NULL,
+      MEM_MAX_BLOCK, MEM_MAX_SYSTEM_MEMORY,
+      USE_OWN_SYSTEM_MEMORY, MEM_MIN_BLOCK, MEM_SUPERBLOCK
+  );
+
+  // From this release
+  yuneta_setup(
+      NULL, NULL, NULL, NULL, NULL,
+      MEM_MAX_BLOCK, MEM_MAX_SYSTEM_MEMORY
+  );
+  ```
+
+  A `main.c` with the old call stops the build with *"too many arguments to
+  function 'yuneta_setup'"*. A `main.c` with the new call does not compile
+  with an SDK of 7.36.1 or older. Update the SDK of the node first, then its
+  projects. A yuno that is already built keeps working.
 - **BREAKING: `gbmem_setup()` takes two parameters, and `gbmem_shutdown()` is
-  removed.** They were left over from the memory manager of Yuneta v6, whose code
-  v7 does not carry. `use_own_system_memory`, `mem_min_block` and `mem_superblock` had
-  no effect, and `gbmem_shutdown()` was empty. If your code calls them, change
-  `gbmem_setup(block, total, FALSE, 0, 0);` to `gbmem_setup(block, total);` and
-  delete the call to `gbmem_shutdown()`. A yuno does not change: its `main.c`
-  calls `yuneta_setup()`, which keeps its parameters. The last three have no
-  effect there either.
+  removed**, for the same reason. The same three parameters had no effect in
+  `gbmem_setup()`, and `gbmem_shutdown()` was empty. If your code calls them,
+  change `gbmem_setup(block, total, FALSE, 0, 0);` to
+  `gbmem_setup(block, total);` and delete the call to `gbmem_shutdown()`.
+- **The template `yuno_standalone` of `yuno-skeleton` loses six keys of its
+  `environment`**: `use_system_memory`, `log_gbmem_info`, `MEM_MIN_BLOCK`,
+  `MEM_MAX_BLOCK`, `MEM_SUPERBLOCK` and `MEM_MAX_SYSTEM_MEMORY`. No code read
+  them. The limits of the memory are the macros of the `main.c`.
 
 ## v7.36.1 (2026-12-24)
 

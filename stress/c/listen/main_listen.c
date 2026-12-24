@@ -19,10 +19,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           512
 #define MEM_MAX_BLOCK           209715200       // 200*M
-#define MEM_SUPERBLOCK          209715200       // 200*M
 #define MEM_MAX_SYSTEM_MEMORY   17179869184 // 16 G // 2147483648      // 2*G
 
 /***************************************************************************
@@ -248,10 +245,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker, default Monoclass C_AUTHZ
         NULL,       // authentication_parser, default Monoclass C_AUTHZ
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     result += yuneta_entry_point(

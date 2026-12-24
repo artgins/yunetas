@@ -2421,7 +2421,7 @@ it by hand, run the script.
 
 **Source:** `kernel/c/root-linux/src/entry_point.h`
 
-1. [**`yuneta_setup`**](runtime/runtime_entry_point.md#yuneta_setup) — `PUBLIC int yuneta_setup( const persistent_attrs_t *persistent_attrs, json_function_fn command_parser, json_function_fn stats_parser, authorization_checker_fn authz_checker, authentication_parser_fn authentication_parser, size_t mem_max_block, size_t mem_max_system_memory, BOOL use_own_system_memory, size_t mem_min_block, size_t mem_superblock )`
+1. [**`yuneta_setup`**](runtime/runtime_entry_point.md#yuneta_setup) — `PUBLIC int yuneta_setup( const persistent_attrs_t *persistent_attrs, json_function_fn command_parser, json_function_fn stats_parser, authorization_checker_fn authz_checker, authentication_parser_fn authentication_parser, size_t mem_max_block, size_t mem_max_system_memory )`
 
 2. [**`yuneta_entry_point`**](runtime/runtime_entry_point.md#yuneta_entry_point) — `PUBLIC int yuneta_entry_point(int argc, char *argv[], const char *APP_NAME, const char *APP_VERSION, const char *APP_SUPPORT, const char *APP_DOC, const char *APP_DATETIME, const char *fixed_config, const char *variable_config, int (*register_yuno_and_more)(void), void (*cleaning_fn)(void) )`
 

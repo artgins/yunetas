@@ -23,10 +23,7 @@ int yuneta_setup(
     authorization_checker_fn    authz_checker,
     authentication_parser_fn    authentication_parser,
     size_t                      mem_max_block,
-    size_t                      mem_max_system_memory,
-    BOOL                        use_own_system_memory,
-    size_t                      mem_min_block,
-    size_t                      mem_superblock
+    size_t                      mem_max_system_memory
 );
 ```
 
@@ -39,15 +36,35 @@ int yuneta_setup(
 | `stats_parser` | `json_function_fn` | Custom stats parser (`NULL` uses the built-in `stats_parser`). |
 | `authz_checker` | `authorization_checker_fn` | Authorization checker (`NULL` uses the default `C_AUTHZ` monoclass). |
 | `authentication_parser` | `authentication_parser_fn` | Authentication parser (`NULL` uses the default `C_AUTHZ` monoclass). |
-| `mem_max_block` | `size_t` | Largest memory block size for the allocator. |
-| `mem_max_system_memory` | `size_t` | Maximum system memory the allocator can use. |
-| `use_own_system_memory` | `BOOL` | No effect. Pass `FALSE`. |
-| `mem_min_block` | `size_t` | No effect. Pass `0`. |
-| `mem_superblock` | `size_t` | No effect. Pass `0`. |
+| `mem_max_block` | `size_t` | Largest memory block, in bytes (`0` uses the default, 16 MiB). |
+| `mem_max_system_memory` | `size_t` | Maximum memory of the process, in bytes (`0` uses the default, 64 MiB). |
 
 **Returns**
 
 `0` on success.
+
+**Example**
+
+```C
+#define MEM_MAX_BLOCK           (200*1024*1024L)        // 200*M
+#define MEM_MAX_SYSTEM_MEMORY   (2*1024*1024*1024L)     // 2*G
+
+yuneta_setup(
+    NULL,       // persistent_attrs, default internal dbsimple
+    NULL,       // command_parser, default internal command_parser
+    NULL,       // stats_parser, default internal stats_parser
+    NULL,       // authz_checker, default Monoclass C_AUTHZ
+    NULL,       // authentication_parser, default Monoclass C_AUTHZ
+    MEM_MAX_BLOCK,
+    MEM_MAX_SYSTEM_MEMORY
+);
+```
+
+:::{note}
+Up to 7.36.1 the function took three more parameters, which had no effect:
+`use_own_system_memory`, `mem_min_block` and `mem_superblock`. Delete them from
+the call, and delete their macros from the `main.c`.
+:::
 
 ---
 

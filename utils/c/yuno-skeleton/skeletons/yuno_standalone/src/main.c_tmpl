@@ -46,10 +46,7 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state);
 #define APP_SUPPORT     "<{{author_email}}>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           512
 #define MEM_MAX_BLOCK           (1*1024*1024*1024L)     // 1*G
-#define MEM_SUPERBLOCK          (1*1024*1024*1024L)     // 1*G
 #define MEM_MAX_SYSTEM_MEMORY   (16*1024*1024*1024L)    // 16*G
 
 /***************************************************************************
@@ -68,12 +65,6 @@ PRIVATE char variable_config[]= "\
     '__json_config_variables__': {                                  \n\
     },                                                              \n\
     'environment': {                                                \n\
-        'use_system_memory': true,                                  \n\
-        'log_gbmem_info': false,                                    \n\
-        'MEM_MIN_BLOCK': 512,                                       \n\
-        'MEM_MAX_BLOCK': 209715200,             #^^  200*M          \n\
-        'MEM_SUPERBLOCK': 209715200,            #^^  200*M          \n\
-        'MEM_MAX_SYSTEM_MEMORY': 2147483648,    #^^ 2*G             \n\
         'console_log_handlers': {                                   \n\
             'to_stdout': {                                          \n\
                 'handler_type': 'stdout',                           \n\
@@ -373,10 +364,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker, default Monoclass C_AUTHZ
         NULL,       // authenticate_parser, default Monoclass C_AUTHZ
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        FALSE, //USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
     int ret = yuneta_entry_point(
         idx, argvs,

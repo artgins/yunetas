@@ -31,15 +31,12 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
 #define DEBUG_MEMORY            false
-#define MEM_MIN_BLOCK           0       // use default
 /*
  *  The max block is the max of a websocket message (less one byte). 1 MB
  *  instead of the default 16 MB: the message that is too big is 1.2 MB.
  */
 #define MEM_MAX_BLOCK           (1*1024*1024L)
-#define MEM_SUPERBLOCK          0       // use default
 #define MEM_MAX_SYSTEM_MEMORY   0       // use default
 
 /***************************************************************************
@@ -291,10 +288,7 @@ int main(int argc, char *argv[])
         NULL,       // authz_checker, default Monoclass C_AUTHZ
         NULL,       // authentication_parser, default Monoclass C_AUTHZ
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     result += yuneta_entry_point(

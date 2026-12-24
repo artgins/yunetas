@@ -87,10 +87,7 @@
 
 #define SHADOWED_DENY   "A deny of the user's roles is not applied"
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0
 #define MEM_MAX_BLOCK           0
-#define MEM_SUPERBLOCK          0
 #define MEM_MAX_SYSTEM_MEMORY   0
 
 /***************************************************************
@@ -635,10 +632,7 @@ int main(int argc, char *argv[])
         NULL,                   // authz_checker: C_AUTHZ's
         NULL,                   // authentication_parser
         MEM_MAX_BLOCK,
-        MEM_MAX_SYSTEM_MEMORY,
-        USE_OWN_SYSTEM_MEMORY,
-        MEM_MIN_BLOCK,
-        MEM_SUPERBLOCK
+        MEM_MAX_SYSTEM_MEMORY
     );
 
     int result = yuneta_entry_point(

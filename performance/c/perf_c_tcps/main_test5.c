@@ -32,10 +32,7 @@
 #define APP_SUPPORT     "<support@artgins.com>"
 #define APP_DATETIME    __DATE__ " " __TIME__
 
-#define USE_OWN_SYSTEM_MEMORY   FALSE
-#define MEM_MIN_BLOCK           0       // use default
 #define MEM_MAX_BLOCK           0       // use default
-#define MEM_SUPERBLOCK          0       // use default
 #define MEM_MAX_SYSTEM_MEMORY   0       // use default
 
 /***************************************************************************
@@ -295,9 +292,6 @@ int main(int argc, char *argv[])
         NULL,       // stats_parser, default internal stats_parser
         NULL,       // authz_checker, default Monoclass C_AUTHZ
         NULL,       // authentication_parser, default Monoclass C_AUTHZ
-        0,
-        0,
-        FALSE,
         0,
         0
     );
