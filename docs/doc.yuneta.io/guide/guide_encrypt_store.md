@@ -2,8 +2,9 @@
 # Encrypting and compressing a store
 
 This guide takes a store of timeranger2 from plain files to encrypted files,
-and then to compressed files. It needs SDK 7.36.0 or later. Both features are
-off by default, and you can use one without the other.
+and then to compressed files. The encryption needs SDK 7.36.1 or later, and the
+compression needs 7.36.0 or later. Both features are off by default, and you can
+use one without the other.
 
 The examples use these names. Replace them with yours:
 
@@ -24,8 +25,9 @@ writes each new record in clear and says nothing.
 
 Run the commands on the node of the yuno.
 
-1. Update every yuno and every tool that opens the store to SDK 7.36.0 or later.
-   Include the replicas.
+1. Update the agent, and every yuno and every tool that opens the store, to SDK
+   7.36.1 or later. Include the replicas. SDK 7.36.0 encrypts the same files, but
+   in some processors its core dump can have a key of the store.
 
 2. Make the keys:
 
