@@ -1076,17 +1076,50 @@ kernel was not touched.
 ### Memory and jansson (from the performance round of 7.28.0)
 
 Three decisions of the user (2026-10-24), each one with doubts: kept here to
-be weighed again, not as settled.
+be weighed again, not as settled. The first one was measured and settled on
+2026-12-24.
 
-- **gbmem's own memory manager, the pools of yuneta V6.** **FUTURE.**
-  glibc's `malloc()` and `free()` were 13% to 22% of the instructions of
-  the network benchmarks in an audit (`perf_tcp_test4`,
-  `perf_ievent`, `perf_mqtt`, `perf_auth_bff`). V6 had pools of blocks by
-  size (from MAWK's `zmalloc`); the switch is still there
-  (`USE_OWN_SYSTEM_MEMORY` in `gbmem_setup()`, `FALSE` in every yuno) and
-  the code was not carried to v7. One thread, so no locks. The price: what
-  a pool keeps is not given back to the system, so a process stays at the
-  size of its peak.
+- **gbmem's own memory manager, the pools of yuneta V6.** **DISCARDED**
+  (user, 2026-12-24). V6 had pools of blocks by size and v7 does not carry
+  the code. The switch stays unused (`USE_OWN_SYSTEM_MEMORY` in
+  `gbmem_setup()`, `FALSE` in every yuno). The algorithm of V6 was written
+  again for a test and linked with the benchmarks of 7.36.1. The table
+  compares three options with the `malloc()` of glibc 2.43. It gives the
+  change of the time of one operation, so a plus is slower:
+
+  | | V6 (blocks of 512 bytes) | New pools (classes of 16 bytes) | `tcache_count=200` |
+  |---|---|---|---|
+  | `perf_ievent` | +12% | -7% | -4% |
+  | `perf_mqtt` | +7% | -10% | -7% |
+  | `perf_tr_treedb_read`, views | x2.2 to x3 (one round) | +32% to +42% | -15% to -22% |
+  | Memory of the network benchmarks (8 MB) | 212 MB | 9 MB | 8 MB |
+  | Memory of `perf_tr_treedb_read` (65 MB) | 609 MB | 66 MB | 65 MB |
+
+    - **V6 loses** because it gives 512 bytes to a request of 75 bytes, sets
+      the whole block to zero and takes a mutex. With blocks of 32 bytes it
+      loses too. It never joins free blocks: buffers that grow, with 20 MB
+      alive, took 5 GB (34 MB with glibc). It takes a superblock at the
+      start, 200 MB to 1 GB with the values of the `main.c` files. And it
+      comes from `zmalloc.c` of MAWK (GPL-2.0).
+    - **New pools** win in the network and lose in the reads of a treedb,
+      with fewer instructions and more cycles. The probable cause is that the
+      nodes end up scattered in memory.
+    - **The limit of any allocator** is its part of the CPU time: 10% to 20%
+      in the network benchmarks, 7% in `perf_tr_treedb`, 25% in
+      `perf_c_treedb`.
+
+  Two alternatives, **FUTURE**:
+
+    - **A larger cache of glibc**, for a node that only carries traffic. It
+      needs no code: `GLIBC_TUNABLES=glibc.malloc.tcache_count=200` in the
+      environment of the process. With glibc 2.41, the one of the nodes
+      (wattyzer, 8 rounds), it gains less: `perf_ievent` -4%, `perf_mqtt`
+      -3%, and the reads of a treedb go from -6% to +18%. A yuno must inherit
+      it from the agent (`run_process2()` keeps the environment). That is
+      read in the code, not tested.
+    - **Fewer allocations.** One round trip of `perf_ievent` makes some 326
+      of them, and one of `perf_mqtt` some 230. To make fewer helps the
+      network and the treedb, with any allocator.
 - **The ESP32 copy of jansson stays as it is** (2.14 with the lexer fix by
   hand, `kernel/c/root-esp32/components/esp_jansson`). **FUTURE.** To make
   it Yuneta's jansson: a build setting for the size of the dump buffer (on
