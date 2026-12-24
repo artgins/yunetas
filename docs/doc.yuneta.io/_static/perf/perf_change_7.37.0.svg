@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 572" width="900" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-label="Yuneta 7.37.0 against 7.36.1: change of the time one operation takes">
+<title>Yuneta 7.37.0 against 7.36.1: change of the time one operation takes</title>
+<style>
+  .bg { fill: #fcfcfb; stroke: rgba(11,11,11,0.10); }
+  .t { fill: #0b0b0b; font-size: 15px; font-weight: 600; }
+  .l { fill: #0b0b0b; font-size: 12.5px; }
+  .m { fill: #6f6d68; font-size: 11.5px; }
+  .g { fill: #6f6d68; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+  .v { fill: #52514e; font-size: 12px; }
+  .grid { stroke: #e1e0d9; stroke-width: 1; }
+  .zero { stroke: #a3a198; stroke-width: 1; }
+  .gain { fill: #2a78d6; } .price { fill: #e34948; } .noise { fill: #b9b7ae; }
+  .cur { fill: #2a78d6; } .prev { fill: #9b9991; }
+  .curl { stroke: #2a78d6; stroke-width: 2; fill: none; }
+  .w { stroke: #52514e; stroke-width: 1.5; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #1a1a19; stroke: rgba(255,255,255,0.10); }
+    .t, .l { fill: #ffffff; } .m, .g { fill: #a3a198; } .v { fill: #c3c2b7; }
+    .grid { stroke: #2c2c2a; } .zero { stroke: #5c5b56; }
+    .gain, .cur { fill: #3987e5; } .price { fill: #e66767; } .noise { fill: #5c5b56; } .prev { fill: #7a786f; }
+    .curl { stroke: #3987e5; } .w { stroke: #c3c2b7; }
+  }
+</style>
+<rect class="bg" x="0.5" y="0.5" width="899" height="571" rx="10"/>
+<text class="t" x="20" y="30">Yuneta 7.37.0 against 7.36.1: change of the time one operation takes</text>
+<text class="m" x="20" y="48">left of zero is faster &#183; blue faster, grey within noise, red a price paid on purpose &#183; whisker &#177;1 sd &#183; bars past +40% are cut (factor on the right)</text>
+<line class="grid" x1="330.0" x2="330.0" y1="66" y2="540"/>
+<text class="m" x="330.0" y="556" text-anchor="middle">-100%</text>
+<line class="grid" x1="408.6" x2="408.6" y1="66" y2="540"/>
+<text class="m" x="408.6" y="556" text-anchor="middle">-75%</text>
+<line class="grid" x1="487.1" x2="487.1" y1="66" y2="540"/>
+<text class="m" x="487.1" y="556" text-anchor="middle">-50%</text>
+<line class="grid" x1="565.7" x2="565.7" y1="66" y2="540"/>
+<text class="m" x="565.7" y="556" text-anchor="middle">-25%</text>
+<line class="grid" x1="644.3" x2="644.3" y1="66" y2="540"/>
+<text class="m" x="644.3" y="556" text-anchor="middle">0%</text>
+<line class="grid" x1="722.9" x2="722.9" y1="66" y2="540"/>
+<text class="m" x="722.9" y="556" text-anchor="middle">+25%</text>
+<line class="zero" x1="644.3" x2="644.3" y1="66" y2="540"/>
+<text class="g" x="20" y="84">EVENT LOOP</text>
+<text class="l" x="20" y="106">Inter-yuno events</text>
+<rect class="noise" x="644.0" y="97" width="1.0" height="10" rx="2"><title>Inter-yuno event round trips (websocket): -0.1%</title></rect>
+<path class="w" d="M638.8 102 H649.2 M638.8 98 V106 M649.2 98 V106"/>
+<text class="v" x="880" y="106" text-anchor="end">-0.1%</text>
+<text class="l" x="20" y="128">MQTT QoS 0 publications through the broker</text>
+<rect class="noise" x="640.5" y="119" width="3.8" height="10" rx="2"><title>MQTT QoS 0 publications through the broker: -1.2%</title></rect>
+<path class="w" d="M636.3 124 H644.8 M636.3 120 V128 M644.8 120 V128"/>
+<text class="v" x="880" y="128" text-anchor="end">-1.2%</text>
+<text class="l" x="20" y="150">TCP echo, gobj stack</text>
+<rect class="noise" x="644.3" y="141" width="2.8" height="10" rx="2"><title>TCP echo through the full gobj stack: +0.9%</title></rect>
+<path class="w" d="M643.9 146 H650.3 M643.9 142 V150 M650.3 142 V150"/>
+<text class="v" x="880" y="150" text-anchor="end">+0.9%</text>
+<text class="l" x="20" y="172">Raw io_uring echo (1 KB messages)</text>
+<rect class="noise" x="644.3" y="163" width="1.0" height="10" rx="2"><title>Raw io_uring echo (1 KB messages): +0.2%</title></rect>
+<path class="w" d="M641.3 168 H648.4 M641.3 164 V172 M648.4 164 V172"/>
+<text class="v" x="880" y="172" text-anchor="end">+0.2%</text>
+<text class="g" x="20" y="198">TREEDB</text>
+<text class="l" x="20" y="220">Update a node in memory</text>
+<rect class="noise" x="644.3" y="211" width="3.4" height="10" rx="2"><title>Update a node in memory: +1.1%</title></rect>
+<path class="w" d="M633.6 216 H661.8 M633.6 212 V220 M661.8 212 V220"/>
+<text class="v" x="880" y="220" text-anchor="end">+1.1%</text>
+<text class="l" x="20" y="242">Update a node and save it</text>
+<rect class="noise" x="643.6" y="233" width="1.0" height="10" rx="2"><title>Update a node and save it: -0.2%</title></rect>
+<path class="w" d="M638.5 238 H648.6 M638.5 234 V242 M648.6 234 V242"/>
+<text class="v" x="880" y="242" text-anchor="end">-0.2%</text>
+<text class="l" x="20" y="264">Link or unlink two nodes</text>
+<rect class="noise" x="644.3" y="255" width="1.4" height="10" rx="2"><title>Link or unlink two nodes: +0.5%</title></rect>
+<path class="w" d="M642.9 260 H648.5 M642.9 256 V264 M648.5 256 V264"/>
+<text class="v" x="880" y="264" text-anchor="end">+0.5%</text>
+<text class="l" x="20" y="286">Create a node</text>
+<rect class="noise" x="644.3" y="277" width="1.0" height="10" rx="2"><title>Create a node (half of them linked): +0.1%</title></rect>
+<path class="w" d="M633.9 282 H655.2 M633.9 278 V286 M655.2 278 V286"/>
+<text class="v" x="880" y="286" text-anchor="end">+0.1%</text>
+<text class="l" x="20" y="308">Reopen the treedb</text>
+<rect class="noise" x="641.7" y="299" width="2.6" height="10" rx="2"><title>Reopen the treedb: -0.8%</title></rect>
+<path class="w" d="M636.9 304 H646.4 M636.9 300 V308 M646.4 300 V308"/>
+<text class="v" x="880" y="308" text-anchor="end">-0.8%</text>
+<text class="l" x="20" y="330">Forced delete of a node</text>
+<rect class="noise" x="644.1" y="321" width="1.0" height="10" rx="2"><title>Forced delete of a node: -0.1%</title></rect>
+<path class="w" d="M641.3 326 H646.8 M641.3 322 V330 M646.8 322 V330"/>
+<text class="v" x="880" y="330" text-anchor="end">-0.1%</text>
+<text class="l" x="20" y="352">Delete a parent of 200 children</text>
+<rect class="noise" x="644.3" y="343" width="1.0" height="10" rx="2"><title>Forced delete of a parent with 200 children: +0.0%</title></rect>
+<path class="w" d="M635.5 348 H653.2 M635.5 344 V352 M653.2 344 V352"/>
+<text class="v" x="880" y="352" text-anchor="end">+0.0%</text>
+<text class="g" x="20" y="378">TREEDB READS</text>
+<text class="l" x="20" y="400">Open a treedb (per node)</text>
+<rect class="noise" x="643.7" y="391" width="1.0" height="10" rx="2"><title>Open a treedb of 8 000 users (per node): -0.2%</title></rect>
+<path class="w" d="M636.1 396 H651.3 M636.1 392 V400 M651.3 392 V400"/>
+<text class="v" x="880" y="400" text-anchor="end">-0.2%</text>
+<text class="l" x="20" y="422">List nodes</text>
+<rect class="noise" x="631.3" y="413" width="13.0" height="10" rx="2"><title>List the nodes of a topic (per node): -4.1%</title></rect>
+<path class="w" d="M598.8 418 H663.8 M598.8 414 V422 M663.8 414 V422"/>
+<text class="v" x="880" y="422" text-anchor="end">-4.1%</text>
+<text class="l" x="20" y="444">List with a filter</text>
+<rect class="noise" x="622.4" y="435" width="21.8" height="10" rx="2"><title>List with a filter of one column (per node looked at): -6.9%</title></rect>
+<path class="w" d="M460.0 440 H770.0 M460.0 436 V444 M770.0 436 V444"/>
+<text class="v" x="880" y="444" text-anchor="end">-6.9%</text>
+<text class="l" x="20" y="466">Views of users</text>
+<rect class="noise" x="636.6" y="457" width="7.6" height="10" rx="2"><title>The views of every user (per user): -2.4%</title></rect>
+<path class="w" d="M628.0 462 H645.3 M628.0 458 V466 M645.3 458 V466"/>
+<text class="v" x="880" y="466" text-anchor="end">-2.4%</text>
+<text class="l" x="20" y="488">Views of departments</text>
+<rect class="noise" x="642.5" y="479" width="1.8" height="10" rx="2"><title>The views of every department, ~50 users in its hook (per department): -0.6%</title></rect>
+<path class="w" d="M627.1 484 H657.8 M627.1 480 V488 M657.8 480 V488"/>
+<text class="v" x="880" y="488" text-anchor="end">-0.6%</text>
+<text class="l" x="20" y="510">Get a node + view</text>
+<rect class="noise" x="642.3" y="501" width="2.0" height="10" rx="2"><title>Get a node and its view, one by one (per user): -0.6%</title></rect>
+<path class="w" d="M627.0 506 H657.6 M627.0 502 V510 M657.6 502 V510"/>
+<text class="v" x="880" y="510" text-anchor="end">-0.6%</text>
+<text class="l" x="20" y="532">Views as json text</text>
+<rect class="noise" x="626.6" y="523" width="17.7" height="10" rx="2"><title>The json text of the view of each user (per user): -5.6%</title></rect>
+<path class="w" d="M601.9 528 H651.3 M601.9 524 V532 M651.3 524 V532"/>
+<text class="v" x="880" y="532" text-anchor="end">-5.6%</text>
+</svg>
