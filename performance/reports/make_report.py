@@ -402,14 +402,14 @@ def diverging_chart(entries, version, prev, lo=-100.0, hi=40.0):
     return '\n'.join(out)
 
 
-def paired_card(title, rows, unit, reason, change=None, better='lower'):
+def paired_card(title, rows, unit, reason, change=None, change_css='v-price'):
     """
     rows: [(label, value, css)]; one scale per card, starting at zero.
     """
     hi = max(v for _, v, _ in rows) * 1.02
     out = ['<div class="card"><h3>%s</h3>' % esc(title)]
     if change:
-        out.append('<div class="ch v-price">%s</div>' % esc(change))
+        out.append('<div class="ch %s">%s</div>' % (change_css, esc(change)))
     for lab, v, css in rows:
         w = xpos(v, 0, hi)
         tip = '%s: %s %s' % (lab, fmt(v), unit)
@@ -542,6 +542,11 @@ def build_html(rep, reports):
         if ch <= -33.4:
             amount = '%.1fx' % (100.0 / (100.0 + ch))
             word = 'faster'
+        if e['verdict'] == 'noise':
+            tiles.append(tile(label, fmt(e['current']['mean'], e['unit']),
+                              'the same as %s (%s), inside its noise' % (
+                                  esc(prev), esc(fmt(e['previous']['mean'], e['unit'])))))
+            return
         tiles.append(tile(label, fmt(e['current']['mean'], e['unit']),
                           '<span class="%s">%s %s</span> than %s (%s)' % (
                               cls, esc(amount), word, esc(prev), esc(fmt(e['previous']['mean'], e['unit'])))))
@@ -573,6 +578,19 @@ def build_html(rep, reports):
 
     H.append('<div class="card machine"><b>Measured on</b> %s. Build: %s, %s, fully static, TLS %s. '
              '%s</div>' % (esc(machine_line), esc(b['build_type']), esc(b['compiler']), esc(b['tls']), esc(b['note'])))
+
+    # ---- optional: what a feature of the release costs or saves, figures of this release only
+    compare = story.get('compare')
+    if compare:
+        H.append('<h2>%s</h2>' % md_code(compare['title']))
+        H.append('<p class="sub">%s</p>' % md_code(compare.get('sub', '')))
+        cards_ = []
+        for c in compare['cards']:
+            rows_ = [(lab, fg(i)['mean'], 'bar-' + css) for lab, i, css in c['rows'] if fg(i)]
+            if rows_:
+                cards_.append(paired_card(c['title'], rows_, c['unit'], c.get('text', ''), c.get('change'),
+                                          'v-gain' if c.get('better') else 'v-price'))
+        H.append('<div class="multi">%s</div>' % '\n'.join(cards_))
 
     # ---- absolute figures
     H.append('<h2>What one machine does with %s</h2>' % esc(version))
@@ -751,7 +769,9 @@ def build_html(rep, reports):
                  (cur_label or version, e['current']['mean'], 'bar-cur')]
         if extra_rows:
             rows_ += extra_rows
-        cards.append(paired_card(title, rows_, e['unit'], e.get('reason', ''), e.get('change_text') or ratio_text(e)))
+        # The title says what is counted: a long unit does not fit in the card
+        unit_ = '/s' if e['unit'] in ('round trips/s', 'appends/s', 'records/s') else e['unit']
+        cards.append(paired_card(title, rows_, unit_, e.get('reason', ''), e.get('change_text') or ratio_text(e)))
 
     if 'prices' in story:
         for i, title in story['prices']:

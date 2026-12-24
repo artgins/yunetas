@@ -79,12 +79,14 @@ in one key and ten files, with positions made at random.
 | | Plain | Compressed |
 |---|---|---|
 | Size of the content | 39.1 MB | 4.4 MB |
-| Load of the key in order, per record | 2.81 µs | 2.63 µs |
-| One record here and one there | 7.2 µs | 41 µs |
-| Open of the topic | 136 µs | 159 µs |
+| Load of the key in order, per record | 2.75 µs | 2.61 µs |
+| One record here and one there | 7.3 µs | 40 µs |
+| Open of the topic | 116 µs | 284 µs |
 
-To compress them costs 0.52 microseconds per record, one time. To expand them
-costs 0.65.
+To compress them costs 1.2 microseconds per record, one time, with the write to
+the disk. To expand them costs 1.3. In a run of this phase alone, with a disk
+that has nothing else to write, they cost 0.5 and 0.7. The figures are of the
+study of 7.36.0 (`performance/reports/7.36.0.json`).
 
 A store that compresses nothing pays nothing. An append makes the same
 instructions as before the change. The time of an append in 100 keys moves by

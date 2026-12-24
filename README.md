@@ -105,11 +105,12 @@ an event.
 ## Performance
 
 A release that changes a lot of code ships a performance report against the
-release before. The latest is 7.34.0: MQTT QoS 0 round trips are 21% faster,
-inter-yuno events 9% faster, and timeranger2 reads 10% to 13% faster.
-[Report](performance/reports/7.34.0.html) ·
-[rendered view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.34.0/performance/reports/7.34.0.html) ·
-[raw figures](performance/reports/7.34.0.json)
+release before. The latest is 7.36.0: a record encrypted on the disk costs
+0.6 microseconds more to store, and the old files of a device take 9 times
+less space compressed.
+[Report](performance/reports/7.36.0.html) ·
+[rendered view](https://htmlpreview.github.io/?https://github.com/artgins/yunetas/blob/7.36.0/performance/reports/7.36.0.html) ·
+[raw figures](performance/reports/7.36.0.json)
 
 Every report: [performance/reports/](performance/reports/README.md). The trend:
 [doc.yuneta.io/performance](https://doc.yuneta.io/performance/).

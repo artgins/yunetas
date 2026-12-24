@@ -602,13 +602,14 @@ so is a file with a version written twice:
 ### Cost, measured
 
 `perf_timeranger2 cipher`, 200 000 records of about 60 bytes in one key,
-AES-256-GCM on OpenSSL 3.6.5, in a virtual machine (the ratio matters, not the
-figures):
+AES-256-GCM on OpenSSL 3.6.5, on the machine of the study of 7.36.0
+(`performance/reports/7.36.0.json`):
 
 | Case | Plain | Encrypted | |
 |---|---|---|---|
-| An append | 1.63 µs | 1.86 µs | +14 % |
-| The load of a record | 0.95 µs | 1.18 µs | +24 % |
+| An append | 2.08 µs | 2.65 µs | +27 % |
+| An append over 500 keys in turn | 3.11 µs | 3.79 µs | +22 % |
+| The load of a record | 1.26 µs | 1.73 µs | +38 % |
 | On disk, per record | | 31 bytes more | |
 
 A store with no keys pays nothing: the test is one bit of the `system_flag`
@@ -620,7 +621,9 @@ measures that too (`cipher_appends_keys_*`: 200 000 appends over 500 keys in
 turn). The review measured the same appends with the first cache (64 cells)
 and with this one, as instructions for each append (`valgrind
 --tool=callgrind`, the difference of two runs of 2 000 and 12 000 records):
-a count that does not change with the load of the machine.
+a count that does not change with the load of the machine. The count is from
+before the cipher contexts were taken out of the cache (*The core dumps*, below),
+which adds about 0.15 microseconds to each record.
 
 | Keys written in turn | Plain | Encrypted, cache of 64 | Encrypted, this cache |
 |---|---|---|---|
@@ -1131,12 +1134,12 @@ the recipient are authenticated with the keys. A wrap made before this
 
 ### Cost, measured
 
-`perf_timeranger2 cipher`, the best of seven runs on a noisy virtual machine:
+`perf_timeranger2 cipher`, on the machine of the study of 7.36.0:
 
 | Case | Plain | Key of the store | Key of a group |
 |---|---|---|---|
-| An append | 2.50 µs | 2.95 µs | 3.26 µs |
-| The load of a record | 1.43 µs | 1.80 µs | 1.87 µs |
+| An append | 2.08 µs | 2.65 µs | 2.93 µs |
+| The load of a record | 1.26 µs | 1.73 µs | 1.79 µs |
 | On disk, per record | | 31 bytes more | 39 bytes more |
 
 A group in use holds its keyring in memory, about 2.3 KB (measured: 1 000

@@ -238,8 +238,8 @@ same files as with 7.35.0.
 - **Several records in one append: `tranger2_append_records()`.** It takes a
   list of records, and writes the ones that go one after the other to the same
   key with two system calls, not four for each. The store is the same as with one
-  append for each record. In a topic with one key a record goes from 2.35 to
-  1.20 microseconds in lists of 20, and to 1.03 in lists of 100.
+  append for each record. In a topic with one key a record goes from 2.28 to
+  1.12 microseconds in lists of 20, and to 0.98 in lists of 100.
   `trq_append_msgs()` is the same for a queue.
 - **`C_QIOGATE` can save the messages of a burst together: `save_batch_msgs`.**
   The default is 1: each message is saved when it arrives, as always. With more,
@@ -374,12 +374,14 @@ same files as with 7.35.0.
 - **What encryption at rest costs.** A store with no keys costs the same as
   before: +0.4 % in an append, the mean of four links of each version. The
   place of the code in the binary moves the same code of 7.35.0 by 15 % (2.13
-  to 2.46 µs), so one link of each version compares nothing. With keys, an
-  append costs 14 to 20 % more in time, and 18 % more instructions, with one key
-  and with 1 000 keys written in turn. The load of
-  a record costs 24 % more. `perf_timeranger2 cipher` measures it, with the
-  new cases `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted`
-  (200 000 appends over 500 keys). The data key of each file in use is kept
+  to 2.46 µs), so one link of each version compares nothing. With keys, a
+  record costs about 0.6 µs more to append: 2.08 to 2.65 µs (+27 %) in one key,
+  and 3.11 to 3.79 µs (+22 %) over 500 keys in turn. With the key of a group it
+  is 2.93 µs. The load of a record costs 0.5 µs more: 1.26 to 1.73 µs (+38 %).
+  These records have 60 bytes, the worst case, because most of the cost is per
+  record. `perf_timeranger2 cipher` measures it, with the new cases
+  `cipher_appends_keys_plain` and `cipher_appends_keys_encrypted` (200 000
+  appends over 500 keys). The data key of each file in use is kept
   with its cipher in a cache that grows with the files in use, and a cell
   that is not used for a minute is released: one key that writes a new file
   each day holds 2.4 KB after 400 days, and 579 KB without that. The first
@@ -402,6 +404,13 @@ same files as with 7.35.0.
   the two versions aligned in the same way, the new one is 1.5 % faster. The
   reads are between -1.7 % and +1.1 %. The new phase `compress` of
   `perf_timeranger2` measures a store that uses it.
+- **The study of this release has a report**:
+  `performance/reports/7.36.0.html`. 67 of 82 figures are inside their noise
+  against 7.35.0. A message through a `C_QIOGATE` costs 0.3 to 0.4 µs more
+  (3 %), because the gate looks at its time before it saves it (see *Fixed*).
+  The TCP, TLS and MQTT echoes are 2 to 3 % slower with the same instructions:
+  it is the place of the code in the binary. 7.35.0 linked with the event loop
+  of 7.36.0 is as fast as 7.35.0.
 
 ## v7.35.0 (2026-12-23)
 
