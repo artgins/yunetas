@@ -1,6 +1,6 @@
 # **Changelog**
 
-## Unreleased
+## v7.39.0 (2026-12-25)
 
 The store of a yuno now has a copy: `C_TRANGER` makes it while the yuno works, each day
 if you want, and `tr2restore` makes a store again from it. And a node with an agent 7.38
