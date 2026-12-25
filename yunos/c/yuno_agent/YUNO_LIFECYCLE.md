@@ -1216,8 +1216,8 @@ running", grep the agent log for `does NOT move forward` before anything else.
   columns of its row, of the binary it runs, of its configuration, its realm
   and its public services -- no runtime, no hook, no `_geometry`, and none
   of the saved columns that are no input of a launch: `must_play`,
-  `traced`, `start_priority`, and the `yunos` fkeys of the binary and the
-  configuration). For each running yuno, `restart_nodes()` keeps its runtime
+  `traced`, `start_priority`, the `yunos` fkeys of the binary and the
+  configuration, and the `build` of the binary). For each running yuno, `restart_nodes()` keeps its runtime
   (running, pids, channel, launch) before the reload of the treedb, and
   after the reload it compares the signature of a launch made NOW against the
   noted one. The same one gets its runtime back and lives on. A changed one
@@ -1247,8 +1247,9 @@ running", grep the agent log for `does NOT move forward` before anything else.
   file -- launched by an agent up to 7.29.1 -- is launched again too: what it runs is not known. So the first
   restart of the node after the agent is upgraded past 7.29.1 relaunches the
   yunos it did not launch, once. The agent logs *"Node restart: only the yunos whose launch
-  changed"* with `kept`, `restarted`, `stopped` and `launch_not_known` (the
-  restarted ones with no launch noted). Up to 7.28.10 every yuno was killed:
+  changed"* with `kept`, `restarted`, `stopped`, `launch_not_known` (the
+  restarted ones with no launch noted) and `changed` (7.39.0+): what is
+  different in each one, for example `{"7601": ["binary.version"]}`. Up to 7.28.10 every yuno was killed:
   the reload loses what the agent keeps in memory of a running yuno, and
   without the kill the agent can launch it again beside itself.
 
@@ -1260,6 +1261,13 @@ running", grep the agent log for `does NOT move forward` before anything else.
     `traced` and `start_priority` (a `trace-on-yuno`, a new start order) or
     a new release linked to the same binary restarted yunos whose launch had
     not changed.
+
+    The launch can be noted by an agent of another SDK, whose schema had other
+    columns. A column that only one of the two signatures has counts as a
+    change only when it has a value (7.39.0+). In 7.38.0 and 7.38.1 the new
+    column `build` of the binaries was in the signature, so the first
+    `activate-snap` or `deactivate-snap` after the upgrade of the agent
+    restarted every yuno, one time.
 
     The yunos it does kill are SIGKILLed (or stopped in order, with
     [`timeout_orderly_stop`](#yuneta-agent-orderly-stop)). It relaunches them

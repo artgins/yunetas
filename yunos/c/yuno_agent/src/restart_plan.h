@@ -30,9 +30,9 @@ extern "C"{
  *  the runtime of the yuno, the hooks, the metadata of the record -- says
  *  nothing about how it is launched. Nor do some saved ones, left out too:
  *  `must_play`, `traced` and `start_priority` of the yuno, and the `yunos`
- *  fkeys of its binary and configuration (the rows linked to them). A
- *  record that is not found is a null. Returns a new dict, to be compared
- *  with json_equal().
+ *  fkeys of its binary and configuration (the rows linked to them), and the
+ *  `build` of its binary. A record that is not found is a null. Returns a
+ *  new dict, to be compared with launch_changes().
  */
 PUBLIC json_t *yuno_launch_signature(
     hgobj gobj,
@@ -85,6 +85,23 @@ PUBLIC json_t *yuno_runtime_fields(
     hgobj gobj,
     hgobj gobj_resource,
     json_t *yuno
+);
+
+/*
+ *  What is not the same in two launch signatures (not owned): a new list,
+ *  empty when they are of the same launch, of "<part>.<column>"
+ *  ("binary.version", "yuno.name_version", "public_services.<id>.<column>"),
+ *  or "<part>" when the whole record came or went.
+ *
+ *  The signature that was noted can be of an agent of another SDK, whose
+ *  schema had other columns. So a column that only one of the two has is a
+ *  change only if it has a value, not when it is empty (a column that a new
+ *  schema adds: up to 7.38.1 it restarted every yuno of the node, once). And
+ *  one that is no input of a launch is not looked at in either of them.
+ */
+PUBLIC json_t *launch_changes(
+    json_t *signature_launched,
+    json_t *signature_after
 );
 
 /*

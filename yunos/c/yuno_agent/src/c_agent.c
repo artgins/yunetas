@@ -20778,6 +20778,7 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
     if(!all) {
         json_t *jn_kept = json_array();
         json_t *jn_restarted = json_array();
+        json_t *jn_changed = json_object();
         json_t *jn_stopped = json_array();
         json_t *jn_unknown = json_array();  // restarted: not launched by this agent
         const char *before_id; json_t *jn_b;
@@ -20795,6 +20796,11 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
                 json_object_get(jn_b, "signature"),
                 jn_signature_after
             );
+            if(strcmp(decision, "restart")==0 && json_object_get(jn_b, "signature")) {
+                json_object_set_new(jn_changed, before_id,
+                    launch_changes(json_object_get(jn_b, "signature"), jn_signature_after)
+                );
+            }
             JSON_DECREF(jn_signature_after)
 
             if(strcmp(decision, "keep")==0) {
@@ -20827,12 +20833,14 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
             "msg",          "%s", "Node restart: only the yunos whose launch changed",
             "kept",         "%j", jn_kept,
             "restarted",    "%j", jn_restarted,
+            "changed",      "%j", jn_changed,
             "stopped",      "%j", jn_stopped,
             "launch_not_known", "%j", jn_unknown,
             NULL
         );
         JSON_DECREF(jn_kept)
         JSON_DECREF(jn_restarted)
+        JSON_DECREF(jn_changed)
         JSON_DECREF(jn_stopped)
         JSON_DECREF(jn_unknown)
     }

@@ -60,6 +60,7 @@ PRIVATE const char *not_launch_columns[][2] = {
     {"yunos",           "traced"},          // set on a running yuno (trace-on-yuno)
     {"yunos",           "start_priority"},  // the order of the launches, not a launch
     {"binaries",        "yunos"},           // the rows linked: another release linked to it
+    {"binaries",        "build"},           // the commits it was built from: said, never read to launch it
     {"configurations",  "yunos"},           // the same
     {0, 0}
 };
@@ -302,6 +303,114 @@ PUBLIC json_t *yuno_runtime_fields(
 }
 
 /***************************************************************************
+ *  A column with this value says no more than one that is not there
+ ***************************************************************************/
+PRIVATE BOOL is_unset(json_t *jn_value)
+{
+    switch(jn_value? json_typeof(jn_value): JSON_NULL) {
+        case JSON_OBJECT:
+            return json_object_size(jn_value) == 0? TRUE: FALSE;
+        case JSON_ARRAY:
+            return json_array_size(jn_value) == 0? TRUE: FALSE;
+        case JSON_STRING:
+            return json_string_length(jn_value) == 0? TRUE: FALSE;
+        case JSON_INTEGER:
+            return json_integer_value(jn_value) == 0? TRUE: FALSE;
+        case JSON_REAL:
+            return json_real_value(jn_value) == 0.0? TRUE: FALSE;
+        case JSON_TRUE:
+            return FALSE;
+        case JSON_FALSE:
+        case JSON_NULL:
+            break;
+    }
+    return TRUE;
+}
+
+/***************************************************************************
+ *  The columns of a record that changed, added to `jn_changes` as
+ *  "<part>.<column>", or "<part>" when the record itself came or went.
+ *
+ *  The two signatures can be of agents with different schemas: a column that
+ *  only one of them has is a change only when it has a value, and one that is
+ *  no input of a launch is not looked at, whoever wrote it.
+ ***************************************************************************/
+PRIVATE void record_changes(
+    json_t *jn_changes, // not owned
+    const char *part,
+    const char *topic_name,
+    json_t *launched,   // not owned
+    json_t *after       // not owned
+)
+{
+    if(!json_is_object(launched) || !json_is_object(after)) {
+        if(json_is_object(launched) || json_is_object(after)) {
+            json_array_append_new(jn_changes, json_string(part));
+        }
+        return;
+    }
+    json_t *jn_cols = json_object();
+    json_object_update(jn_cols, launched);
+    json_object_update(jn_cols, after);
+    const char *col; json_t *jn_col;
+    json_object_foreach(jn_cols, col, jn_col) {
+        json_t *jn_launched = json_object_get(launched, col);
+        json_t *jn_after = json_object_get(after, col);
+        if(!is_a_launch_column(topic_name, col)) {
+            continue;
+        }
+        if(jn_launched && jn_after? json_equal(jn_launched, jn_after): is_unset(jn_col)) {
+            continue;
+        }
+        json_array_append_new(jn_changes, json_sprintf("%s.%s", part, col));
+    }
+    JSON_DECREF(jn_cols)
+}
+
+/***************************************************************************
+ *  See restart_plan.h
+ ***************************************************************************/
+PUBLIC json_t *launch_changes(
+    json_t *signature_launched,
+    json_t *signature_after
+)
+{
+    static const struct {
+        const char *part; const char *topic_name;
+    } parts[] = {
+        {"yuno",            "yunos"},
+        {"binary",          "binaries"},
+        {"configuration",   "configurations"},
+        {"realm",           "realms"},
+    };
+
+    json_t *jn_changes = json_array();
+    for(size_t i=0; i<ARRAY_SIZE(parts); i++) {
+        record_changes(jn_changes, parts[i].part, parts[i].topic_name,
+            json_object_get(signature_launched, parts[i].part),
+            json_object_get(signature_after, parts[i].part)
+        );
+    }
+
+    json_t *launched_services = json_object_get(signature_launched, "public_services");
+    json_t *after_services = json_object_get(signature_after, "public_services");
+    json_t *jn_services = json_object();
+    json_object_update(jn_services, launched_services);
+    json_object_update(jn_services, after_services);
+    const char *service; json_t *jn_service;
+    json_object_foreach(jn_services, service, jn_service) {
+        char part[NAME_MAX];
+        snprintf(part, sizeof(part), "public_services.%s", service);    // for the log: cut is good
+        record_changes(jn_changes, part, "public_services",
+            json_object_get(launched_services, service),
+            json_object_get(after_services, service)
+        );
+    }
+    JSON_DECREF(jn_services)
+    return jn_changes;
+}
+
+/***************************************************************************
  *  See restart_plan.h
  ***************************************************************************/
 PUBLIC const char *restart_decision(
@@ -316,8 +425,11 @@ PUBLIC const char *restart_decision(
     if(json_is_true(json_object_get(jn_yuno, "yuno_disabled"))) {
         return "stop";      // a disabled yuno does not run (disable-yuno kills it)
     }
-    if(signature_launched && json_equal(signature_launched, signature_after)) {
-        return "keep";
+    if(!signature_launched) {
+        return "restart";   // not launched by this agent: not known
     }
-    return "restart";   // changed, or not launched by this agent: not known
+    json_t *jn_changes = launch_changes(signature_launched, signature_after);
+    BOOL changed = json_array_size(jn_changes) > 0? TRUE: FALSE;
+    JSON_DECREF(jn_changes)
+    return changed? "restart": "keep";
 }

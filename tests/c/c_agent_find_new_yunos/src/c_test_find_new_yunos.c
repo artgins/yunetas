@@ -1361,9 +1361,28 @@ PRIVATE int check_restart_plan(hgobj gobj, hgobj gobj_node)
     json_t *sig_disabled_same = json_deep_copy(sig_before);
     json_object_set_new(json_object_get(sig_disabled_same, "yuno"), "yuno_disabled", json_true());
 
+    /*
+     *  Signatures noted by the agent of another SDK
+     */
+    json_t *sig_older = json_deep_copy(sig_before);     // its binaries had no `build`, and its yunos a column less
+    json_object_del(json_object_get(sig_older, "binary"), "build");
+    json_t *sig_newer = json_deep_copy(sig_before);
+    json_object_set_new(json_object_get(sig_newer, "yuno"), "a_new_column", json_object());
+    json_object_set_new(json_object_get(sig_newer, "realm"), "another_one", json_string(""));
+    json_t *sig_newer_set = json_deep_copy(sig_newer);
+    json_object_set_new(json_object_get(sig_newer_set, "yuno"), "a_new_column", json_integer(1));
+    json_t *sig_7_38 = json_deep_copy(sig_before);      // the one of 7.38.0 noted the `build`
+    json_object_set_new(json_object_get(sig_7_38, "binary"), "build",
+        json_pack("{s:s}", "sdk_commit", "0123456789ab"));
+
     struct {
         const char *what; json_t *before; json_t *after; const char *expected;
     } cases[] = {
+        {"noted by an agent with no `build`",       sig_older, sig_before, "keep"},
+        {"noted by an agent that noted `build`",    sig_7_38, sig_before, "keep"},
+        {"a new column with no value",              sig_older, sig_newer, "keep"},
+        {"a new column with a value",               sig_older, sig_newer_set, "restart"},
+        {"a column that is not there any more",     sig_newer_set, sig_before, "restart"},
         {"the same launch",                 sig_before, sig_running, "keep"},
         {"another configuration",           sig_before, sig_config, "restart"},
         {"changed and disabled now",        sig_before, sig_disabled, "stop"},
@@ -1379,6 +1398,35 @@ PRIVATE int check_restart_plan(hgobj gobj, hgobj gobj_node)
         }
     }
 
+    /*
+     *  What changed, for the log
+     */
+    json_t *jn_changes = launch_changes(sig_before, sig_config);
+    json_t *jn_expected = json_pack("[s]", "configuration.zcontent");
+    if(!json_equal(jn_changes, jn_expected)) {
+        result += fail_check(gobj, "restart plan: what changed", "configuration.zcontent");
+    }
+    JSON_DECREF(jn_changes)
+    JSON_DECREF(jn_expected)
+    if(json_object_get(jn_binary, "build")) {
+        result += fail_check(gobj, "restart plan: the `build` of the binary is in the signature", "");
+    }
+    json_t *sig_services = json_deep_copy(sig_before);
+    json_object_set_new(json_object_get(sig_services, "public_services"), "s1",
+        json_pack("{s:i}", "port", 1996));
+    jn_changes = launch_changes(sig_services, sig_before);
+    jn_expected = json_pack("[s]", "public_services.s1");
+    if(!json_equal(jn_changes, jn_expected)) {
+        result += fail_check(gobj, "restart plan: a public service that is gone", "");
+    }
+    JSON_DECREF(jn_changes)
+    JSON_DECREF(jn_expected)
+    JSON_DECREF(sig_services)
+
+    JSON_DECREF(sig_older)
+    JSON_DECREF(sig_newer)
+    JSON_DECREF(sig_newer_set)
+    JSON_DECREF(sig_7_38)
     JSON_DECREF(sig_before)
     JSON_DECREF(sig_running)
     JSON_DECREF(sig_config)
