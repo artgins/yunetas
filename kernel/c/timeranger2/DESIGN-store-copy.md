@@ -1,7 +1,7 @@
 # Design: a coherent copy of a live store, and its restore
 
 Status: **IMPLEMENTED** (2026-12-25), off by default: `copy_directory` of `C_TRANGER`, or
-`tranger2_open_copy()`. The shipping of §7 is **not written yet**. The live replica of the entry
+`tranger2_open_copy()`. The shipping of §7 is designed and **not written yet**. The live replica of the entry
 *"A copy of a live store"* of `TODO.md` §5 is not here.
 
 ## 1. The problem
@@ -184,33 +184,124 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
   another disk. If another user can change a directory above one of them, look at where it goes
   before you restore as root.
 
-## 7. Shipping it (not written yet)
+## 7. Shipping it (designed, not written yet)
 
-`archive_sender` ships the batches of an archive. A copy is a tree of many files, and
-most of them are the same as in the last copy. So `archive_sender` and `archive_keeper` learn a
-second kind of batch, in the `native` transport:
+The copy of §3 is in the disk of the store. This section takes it to another machine.
+`archive_sender` and `archive_keeper` do it, over the same frames (`C_PROT_TCP4H`, mutual TLS) as
+the batches of an archive. A copy is not a batch: it can have a million files, and most of them are
+the same as in the last copy.
 
-1. The sender sends the list.
-2. The keeper compares it with the list of its last copy of that store. It links
-   from its last copy each file with the same path, size and time, and asks for the others.
-3. The sender sends them, `size` bytes of each one, with their sha256. The keeper
-   makes the copy whole, as it does with a batch, and says `stored`.
+### 7.1 Who does what
 
-A daily copy then costs the files of the day. The first one costs the whole store.
+- **`C_COPY_SENDER`**, a second service of `archive_sender`, with a link of its own
+  (`output_service`). The first copy of a store can take hours. A batch cannot wait behind it on
+  the same link: `max_archive_bytes` removes the oldest ones that wait.
+- **`C_COPY_RECEIVER`**, a child of `C_ARCHIVE_KEEPER` for each copy that arrives. The keeper looks
+  at the node and at its certificate, as for a batch, and gives the frames of the copy to its child.
+- The layout and its rules (the list, the links, the names) stay in `timeranger2`, in
+  `tr2_copy.c`. The two gclasses have the frames, the timers and the answers.
 
-What the contract has to say before it is written:
+### 7.2 How the sender knows that a copy is new
 
-- **How the sender knows that a copy is new.** A mark, as the `.ready/` of the archive.
-- **A plain directory is a batch too**: a directory of files that is not a store, for example
-  the binaries that a node keeps. It has the same protocol, and the sender makes its list. Its
-  files are not linked in a copy, so a file that changes while the sender reads it is sent again.
-- **The order.** When the records of a store name files of such a directory, the directory is
-  sent AFTER the copy of the store. Then each file that the copy names is in the keeper, or was
-  removed later.
-- **The keeper has its own number of copies**, different from `copies_kept` of the store.
-- **The way back.** The keeper has the copy with the layout of §3, so `tr2restore` reads it
-  there. To restore in a new machine: send the directory of the copy to it (`rsync -a`), and run
-  `tr2restore` there.
+The last step of a copy makes the file `<copy_directory>/.ready/<database>` again. The sender
+watches that one directory (`C_FS`), as it does with the archive. A mark says only "look": the
+sender then reads the names of `<copy_directory>/<database>/` and takes the newest copy. It also
+looks when it plays, and when its link opens.
+
+**The sender remembers nothing on the disk.** It offers its newest copy, and a keeper that has it
+says `stored` at once. So a restart of the sender costs one frame for each store.
+
+Only the newest copy travels. When a newer one appears while one is on its way, the sender goes on
+with the old one as long as its files are there. When `copies_kept` of the store removes them,
+the sender leaves it and offers the new one. What the keeper received is not lost (§7.4).
+
+### 7.3 The frames
+
+A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `data` does.
+
+| Frame | From | Fields | Answer |
+|---|---|---|---|
+| `copy-begin` | sender | `node`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
+| `copy-want` | keeper | `copy`, `lines`: ranges of lines of `files.jsonl`, `[[from, to], ...]`, ascending. Line 0 is `files.jsonl` itself | the `copy-data` of each line, in that order |
+| `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack` with the bytes, or `copy-refused` |
+| `copy-stored` | keeper | `copy` | |
+| `copy-refused` | keeper | `copy`, `msg` | tried again after `retry_period` |
+
+```json
+{"cmd": "copy-begin", "node": "node-b", "copy": "tr_tracks/1798201046", "list_size": 3512018,
+ "list_sha256": "9f2c...", "manifest": {"database": "tr_tracks", "copy_id": "1798201046", "files": 41233}}
+{"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[0, 0]]}
+{"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[17, 17], [230, 233]]}
+```
+
+- **The keeper asks, the sender obeys.** So neither has the list in memory: the keeper reads its
+  file of the list while it works, and the sender reads its own one forward.
+- **The window is in bytes**, not in frames. Most of the files of a store are small. With few
+  frames in flight, the copy waits for the network and not for the disk.
+- **Several `copy-want` can be waiting**, so the sender always has work.
+
+### 7.4 What the keeper does
+
+```
+<copies_directory>/<node>/<database>/
+    store.json
+    .part-<copy_id>/        the one that arrives
+    <copy_id>/              store/, files.jsonl, manifest.json, as in §3
+```
+
+1. It asks for the list, and compares it with `list_sha256`.
+2. It reads the list, in slices. A directory: it makes it. A file: it looks for the same path, size
+   and `mtime` in `.part-<copy_id>`, in the newest copy, and in a `.part-` of another copy. The first one
+   that has it gives a link. If none has it, the keeper asks for it. It asks for no file of 0 bytes.
+3. A file that arrives whole, with its `sha256`: `fsync()`, and only then its `mtime`. **The `mtime`
+   is the mark of a file that is whole and in the disk.** So a link that closes, or a power cut, loses the
+   files that were on their way and no other one.
+4. No line is left: `fsync()` of the directories, the manifest, `rename()` to `<copy_id>`,
+   `fsync()` of its directory. Then the copies over `copies_kept` go, and `copy-stored`.
+
+- `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
+  slow does not stop the other channels.
+- **A `.part-` stays when its channel closes**, not as the one of a batch. The next copy
+  of the store that is whole removes it.
+- A file that the keeper has with another size or `mtime` is sent whole. A store writes a new file
+  each day (`filename_mask`), so what travels each day is small. A topic with one file for ever travels
+  whole each day.
+- The flags of a record that changed after `T1` (§2) change the `mtime` of the file at the
+  sender, not the one in the list. The next copy has the new `mtime`, so it brings the file again.
+
+### 7.5 What a peer can do
+
+The list and the manifest are bytes of a peer. The keeper takes only: a node of its certificate, a
+database that is one plain name, a `copy_id` of digits, and paths inside the tree
+(`path_is_inside()`), each one after its directory. It makes only directories and plain files. Two stores of a
+node with a database of the same name: the second one is refused (`store.json`), as in §3. A size that
+does not fit in the free space is refused before its first byte.
+
+### 7.6 A plain directory
+
+A directory of files that is not a store, for example the binaries that a node keeps. The
+sender makes its list, in a directory of its own, and from there it is a copy, with `"kind": "directory"`
+in its manifest.
+
+- Its files are not linked. The sender looks at each file after it read it. If its size or its
+  `mtime` are not the ones of the list, the sender makes a new list and offers a new copy. The files
+  that arrived are linked in it.
+- **It goes after a store**: `"after": "<database>"`. When the records of a store name
+  files of the directory, the directory is listed only when the keeper has the copy of the store. So each
+  file that the copy names is in the keeper, or somebody removed it later.
+- A symbolic link is not sent. The report has how many there are.
+
+### 7.7 When it does not work
+
+A copy that does not arrive is the failure that nobody sees until the day of the restore. When the
+newest copy of a store waits more than `copy_alert_after` seconds, the sender raises the alert
+`copy_not_shipped`, with the cause. It is over when the keeper says `copy-stored`.
+
+### 7.8 The way back
+
+The copy in the keeper has the layout of §3, so `tr2restore` reads it there. To restore in a new
+machine: send the directory of the copy to it (`rsync -a`), and run `tr2restore` there. The files have the
+owner and the mode of the keeper, so change the owner if the store is of another user.
 
 ## 8. `C_TRANGER`
 
