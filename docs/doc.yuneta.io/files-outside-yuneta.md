@@ -72,6 +72,11 @@ puts in `/etc` is in one of these two groups. Up to 7.31.28, the `.deb` did
 not mark `sysctl.d/99-yuneta-core.conf` and `limits.d/99-yuneta-core.conf`.
 Each upgrade replaced them and removed the changes of the operator.
 
+The package of the benchmarks, `yuneta-perf` (7.37.2+), puts only its two files
+of license text outside `/yuneta`: in `/usr/share/doc/yuneta-perf/` in the
+`.deb`, and in `/usr/share/licenses/yuneta-perf/` in the `.rpm`. It has no
+install scripts.
+
 The scripts in `/usr/libexec/yuneta` run as root, so they are not in
 `/yuneta`. The user `yuneta` owns `/yuneta`, and it must not be able to change
 a script that root runs.

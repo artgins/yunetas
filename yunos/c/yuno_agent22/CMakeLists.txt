@@ -61,8 +61,8 @@ SET (YUNO_HDRS
 #----------------------------------------#
 #   The job of build-package, a script
 #   that the binary carries. ONE target
-#   makes the header: with the command in
-#   the sources of both executables, a
+#   makes the headers: with the command
+#   in the sources of both executables, a
 #   parallel make ran it twice at once,
 #   and one run deleted the other's .tmp
 #----------------------------------------#
@@ -79,13 +79,29 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
     COMMENT "Embedding build_package_job.sh"
 )
-add_custom_target(build_package_job_header DEPENDS "${BUILD_PACKAGE_JOB_H}")
+#----------------------------------------#
+#   The job of check-projects, the same way
+#----------------------------------------#
+set(CHECK_PROJECTS_JOB_H "${CMAKE_CURRENT_BINARY_DIR}/check_projects_job.h")
+add_custom_command(
+    OUTPUT "${CHECK_PROJECTS_JOB_H}"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DIN=${CMAKE_CURRENT_SOURCE_DIR}/src/check_projects_job.py"
+        "-DOUT=${CHECK_PROJECTS_JOB_H}"
+        "-DNAME=check_projects_job_py"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/check_projects_job.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/embed_text.cmake"
+    COMMENT "Embedding check_projects_job.py"
+)
+add_custom_target(agent22_jobs_headers DEPENDS "${BUILD_PACKAGE_JOB_H}" "${CHECK_PROJECTS_JOB_H}")
 
 ##############################################
 #   yuno
 ##############################################
 add_yuno_executable(${PROJECT_NAME} ${YUNO_SRCS} ${YUNO_HDRS})
-add_dependencies(${PROJECT_NAME} build_package_job_header)
+add_dependencies(${PROJECT_NAME} agent22_jobs_headers)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)
@@ -115,7 +131,7 @@ SET (YUNO44_SRCS
 SET (YUNO44_HDRS
 )
 add_yuno_executable("yuneta_agent44" ${YUNO44_SRCS} ${YUNO44_HDRS})
-add_dependencies("yuneta_agent44" build_package_job_header)
+add_dependencies("yuneta_agent44" agent22_jobs_headers)
 target_include_directories("yuneta_agent44" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(CONFIG_FULLY_STATIC)

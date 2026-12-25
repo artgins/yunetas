@@ -48,7 +48,9 @@ The workflow `.github/workflows/release-packages.yml` builds the AMD64
 `.deb` and the x86_64 `.rpm` when a GitHub release is published. It uploads
 each package with its `<package>.sha256`. A last job joins every `.sha256`
 of the release into `SHA256SUMS`. `install.sh` and the operators of
-`install-package` read the sha256 of a package there.
+`install-package` read the sha256 of a package there. Since 7.37.2 the
+workflow also makes and uploads `yuneta-perf`, the
+[package of the benchmarks](#the-package-of-the-benchmarks).
 
 `SHA256SUMS` certifies the package, not what the package was built from. A
 package built from an input that somebody changed upstream has a correct
@@ -118,6 +120,7 @@ differ only in the packaging format and the install glue of each distro.
 packages/
 ├── README.md       <- this index
 ├── templates/      <- shared files: agent config samples, agent units, yuneta-node-uuid, yuneta-node-label, yuneta-agent-cert
+├── make-yuneta-perf.sh <- the package of the benchmarks, .deb or .rpm
 ├── install-yuneta-node-uuid.sh <- the node uuid by hand, on a node without the package
 ├── install-yuneta-agent-cert.sh <- the agent's own certificate by hand, on a node without the package
 ├── install-yuneta-root-programs.sh <- the other programs of root of the package by hand, on a node without the package
@@ -129,6 +132,32 @@ packages/
 Both packagers share `templates/`. They reference it by absolute path from
 `$YUNETAS_BASE/packages/templates/`. For this reason, `templates/` stays at
 this level and not inside `deb/` or `rpm/`.
+
+## The package of the benchmarks
+
+`make-yuneta-perf.sh` makes the package `yuneta-perf`: the benchmarks of the
+SDK (`perf_*`) and `static_binary_test`. They are static programs, to
+measure a machine by hand. Run it after `yunetas build`:
+
+```bash
+packages/make-yuneta-perf.sh deb   # -> deb/dist/yuneta-perf-<ver>-<rel>-<arch>.deb
+packages/make-yuneta-perf.sh rpm   # -> rpm/dist/yuneta-perf-<ver>-<rel>.<arch>.rpm
+```
+
+It packs the files that the `install_manifest.txt` of `performance/c/*` and
+`utils/c/test-static` name. It puts them in
+`/yuneta/development/yunetas/outputs/bin`, the place that they had in the
+package of the agent up to 7.37.1. It has no scripts and needs no other
+package. It does not install beside a `yuneta-agent` older than 7.37.2, which
+has the same files: `apt` and `dnf` say so.
+
+`yunetas package` does not make it. `list-built-packages` does not give it,
+and `install-package` and the store of a node do not take it. Install it by hand.
+`tests/test-yuneta-perf.sh` tests it with a fake tree:
+
+```bash
+packages/tests/test-yuneta-perf.sh
+```
 
 ## The node uuid
 

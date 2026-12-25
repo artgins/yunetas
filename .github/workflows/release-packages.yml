@@ -2,11 +2,12 @@ name: Release runtime packages (.deb + .rpm)
 
 # Builds the AMD64 .deb and the x86_64 .rpm when a GitHub Release is
 # published, and uploads both as release assets, each with its
-# `<package>.sha256`. A last job joins the lines of every `.sha256` of the
-# release into `SHA256SUMS`, the
-# file an operator reads the sha256 from: agent22's install-package installs a
-# package only when its sha256 is the one given, and without this file the
-# only way to get it was to download the 370 MB package first.
+# `<package>.sha256`. The same with yuneta-perf, the package of the
+# benchmarks (packages/make-yuneta-perf.sh). A last job joins the lines of
+# every `.sha256` of the release into `SHA256SUMS`, the file an operator reads
+# the sha256 from: agent22's install-package installs a package only when its
+# sha256 is the one given, and without this file the only way to get it was to
+# download the 370 MB package first.
 #
 # Each package is built ON ITS OWN DISTRIBUTION, in its own job. That is not
 # cosmetic. Besides the static binaries — which really do run anywhere — each
@@ -172,13 +173,25 @@ jobs:
           ./AMD64.sh
           ls -la dist/
 
+      - name: Build the .deb of the benchmarks (yuneta-perf)
+        id: perf
+        shell: bash
+        run: |
+          # Out of the package of the agent since 7.37.2. A manual run on an
+          # older tag has no packager for it.
+          if [ -x packages/make-yuneta-perf.sh ]; then
+            packages/make-yuneta-perf.sh deb
+            echo "made=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: sha256 of the .deb
         shell: bash
         run: |
           # One line per package, "<hash>  <file name>", the format sha256sum -c
           # reads. Written in dist/ so the name in the line has no directory.
           cd packages/deb/dist
-          for f in yuneta-agent-*-amd64.deb; do
+          shopt -s nullglob
+          for f in yuneta-agent-*-amd64.deb yuneta-perf-*-amd64.deb; do
             sha256sum "$f" > "$f.sha256"
             cat "$f.sha256"
           done
@@ -205,6 +218,16 @@ jobs:
           files: |
             packages/deb/dist/yuneta-agent-*-amd64.deb
             packages/deb/dist/yuneta-agent-*-amd64.deb.sha256
+          fail_on_unmatched_files: true
+
+      - name: Upload the .deb of the benchmarks to GitHub Release
+        if: ${{ steps.perf.outputs.made == 'true' }}
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          files: |
+            packages/deb/dist/yuneta-perf-*-amd64.deb
+            packages/deb/dist/yuneta-perf-*-amd64.deb.sha256
           fail_on_unmatched_files: true
 
   rpm:
@@ -306,11 +329,22 @@ jobs:
           ./x86_64.sh
           ls -la dist/
 
+      - name: Build the .rpm of the benchmarks (yuneta-perf)
+        id: perf
+        shell: bash
+        run: |
+          # As in the deb job
+          if [ -x packages/make-yuneta-perf.sh ]; then
+            packages/make-yuneta-perf.sh rpm
+            echo "made=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: sha256 of the .rpm
         shell: bash
         run: |
           cd packages/rpm/dist
-          for f in yuneta-agent-*.x86_64.rpm; do
+          shopt -s nullglob
+          for f in yuneta-agent-*.x86_64.rpm yuneta-perf-*.x86_64.rpm; do
             sha256sum "$f" > "$f.sha256"
             cat "$f.sha256"
           done
@@ -335,6 +369,16 @@ jobs:
           files: |
             packages/rpm/dist/yuneta-agent-*.x86_64.rpm
             packages/rpm/dist/yuneta-agent-*.x86_64.rpm.sha256
+          fail_on_unmatched_files: true
+
+      - name: Upload the .rpm of the benchmarks to GitHub Release
+        if: ${{ steps.perf.outputs.made == 'true' }}
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          files: |
+            packages/rpm/dist/yuneta-perf-*.x86_64.rpm
+            packages/rpm/dist/yuneta-perf-*.x86_64.rpm.sha256
           fail_on_unmatched_files: true
 
   checksums:
@@ -376,11 +420,11 @@ jobs:
           # -1, and install.sh takes the highest revision and looks for ITS
           # line, so the file lists all of them (up to 7.31.29 it had to
           # hold exactly one of each, and a repackage left SHA256SUMS with
-          # the -1 line only). At least one of each, or no file: a
-          # SHA256SUMS that lacks one would look complete to whoever reads
-          # it.
-          test "$(grep -c '\.deb$' SHA256SUMS)" -ge 1
-          test "$(grep -c '\.rpm$' SHA256SUMS)" -ge 1
+          # the -1 line only). At least one yuneta-agent of each, or no
+          # file: a SHA256SUMS that lacks one would look complete to whoever
+          # reads it. (yuneta-perf has its lines too, and does not count.)
+          test "$(grep -c ' yuneta-agent-.*\.deb$' SHA256SUMS)" -ge 1
+          test "$(grep -c ' yuneta-agent-.*\.rpm$' SHA256SUMS)" -ge 1
           test "$(awk '{print $2}' SHA256SUMS | sort | uniq -d | wc -l)" = "0"
 
       - name: Upload SHA256SUMS to GitHub Release

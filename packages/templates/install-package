@@ -64,7 +64,7 @@
 #        yuneta (runuser), at most MAX_BYTES; a node without runuser is
 #        refused at `start`. From a url: download with curl only, https on
 #        every redirect too, at most
-#        MAX_BYTES (1 GiB; a package is about 500 MB). curl stops a transfer
+#        MAX_BYTES (1 GiB; a package is about 400 MB). curl stops a transfer
 #        under 1 KB/s for 2 minutes. A transfer that is cut, or that stops,
 #        continues from the byte where it was: see download_url(). wget is
 #        not used: its --https-only applies only to its recursive mode, so it

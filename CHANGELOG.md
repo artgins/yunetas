@@ -1,5 +1,80 @@
 # **Changelog**
 
+## v7.37.2 (2026-12-25)
+
+This release adds what a deploy center needs to know of the registered projects
+of a node, and takes the benchmarks out of the package of the agent. It
+changes `agent22` and the packages. No library changes, so a yuno compiled with
+7.37.0 or 7.37.1 does not have to be compiled again.
+
+### Before you use it
+
+- **Who has to act.** Two cases:
+    - A program that reads `build-package-status`. A registered project that
+      does not build does not end the job as `failed` any more. Read
+      `projects_failed`.
+    - Who runs the benchmarks (`perf_*`) or `static_binary_test` on a node of
+      packages. The upgrade removes them. Install the package `yuneta-perf`.
+
+### Added
+
+- **`check-projects` and `check-projects-status` of `agent22`** say what each
+  registered project of a node has against its remote: branch, commits ahead
+  and behind, and changes that nobody committed. `build-package` builds the
+  projects as they are on the disk, and up to 7.37.1 nobody was able to see from outside
+  that one was old. The first command starts a job and answers at once. The job
+  runs `git fetch` in each project and changes no file. The permission is
+  `build-packages`:
+
+  ```bash
+  ycommand --url=wss://<control center>:1997 <login options> \
+    -c 'command-agent agent_id=<node> cmd2agent="check-projects"'
+  ycommand --url=wss://<control center>:1997 <login options> \
+    -c 'command-agent agent_id=<node> cmd2agent="check-projects-status"'
+  ```
+
+  This is a project of the answer:
+
+  ```json
+  {"name": "myapp", "branch": "main", "ahead": 0, "behind": 2, "dirty": true, "error": ""}
+  ```
+
+- **`install_package_hosts` of `agent22`**: the hosts that `install-package`
+  accepts. A URL of another host is refused with the reason `host-not-allowed`.
+  It is a second barrier when an attacker controls the deploy center that gives
+  the URL and the sha256. The default is empty: any host, as before.
+
+  ```json
+  "Agent22.install_package_hosts": ["github.com"]
+  ```
+
+- **The package `yuneta-perf`** (`.deb` and `.rpm`), with the benchmarks of the
+  SDK and `static_binary_test`. The release has it beside `yuneta-agent`, with
+  its sha256 in `SHA256SUMS`. `packages/make-yuneta-perf.sh` makes it.
+
+### Changed
+
+- **The package of the agent has no benchmarks.** The `.deb` of amd64 goes from
+  480 MB to about 365 MB, and a node has 470 MB more of free disk.
+- **`build-package` builds each registered project apart.** A project that
+  does not build is in `projects_failed`, with its reason (`build-failed` or
+  `no-directory`), and the job ends `done` with its package. Up to 7.37.1 the
+  first project that failed ended the job as `failed`, with no package in the
+  answer, and the projects after it were not built:
+
+  ```json
+  {"state": "done", "projects_failed": [{"name": "myapp", "reason": "build-failed"}]}
+  ```
+
+### Tests
+
+- `c_agent22_build_package` has nine registered projects, one for each case of
+  `check-projects`, and the projects that do not build.
+- `c_agent22_install_package` has the hosts, with URLs that write an accepted
+  host as their user or in their path.
+- `packages/tests/test-yuneta-perf.sh` is new. It makes the `.deb` and the
+  `.rpm` of a fake tree.
+
 ## v7.37.1 (2026-12-24)
 
 This release makes the download of a package continue after a cut. It changes

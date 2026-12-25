@@ -224,11 +224,15 @@ done
 install -D -m 0644 "${YUNETAS_BASE}/LICENSE.txt"          "${WORKDIR}/usr/share/doc/${PROJECT}/copyright"
 install -D -m 0644 "${YUNETAS_BASE}/THIRD-PARTY-NOTICES"  "${WORKDIR}/usr/share/doc/${PROJECT}/THIRD-PARTY-NOTICES"
 
-# Strip lab load-generators from the payload: stress_* have no place on a
-# production node. perf_* stay on purpose — fully static benchmarks, handy
-# to measure the target machine.
+# Strip the lab programs from the payload: the load generators (stress_*)
+# have no place on a production node, and the benchmarks (perf_*, and
+# static_binary_test) have a package of their own, yuneta-perf
+# (packages/make-yuneta-perf.sh). Up to 7.37.1 they went in this one, 470 MB
+# of the disk of each node.
 rm -f "${WORKDIR}"/yuneta/development/yunetas/outputs/yunos/stress_* \
-      "${WORKDIR}"/yuneta/development/yunetas/outputs/bin/stress_*
+      "${WORKDIR}"/yuneta/development/yunetas/outputs/bin/stress_* \
+      "${WORKDIR}"/yuneta/development/yunetas/outputs/bin/perf_* \
+      "${WORKDIR}"/yuneta/development/yunetas/outputs/bin/static_binary_test
 
 #
 #   The web server configuration belongs to the NODE, not to the builder.

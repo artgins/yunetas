@@ -27,6 +27,7 @@
 #include <c_tcp.h>
 #include "c_agent22.h"
 #include "build_package_job.h"
+#include "check_projects_job.h"
 
 /***************************************************************************
  *              Constants
@@ -119,9 +120,16 @@
  */
 #define BUILD_PACKAGE_DIR           "/yuneta/agent/build-package"
 #define BUILD_PACKAGE_JOB           "/yuneta/agent/build-package/job.sh"
-#define BUILD_PACKAGE_STATUS_MAX    4096    // bytes of `status` read
+#define BUILD_PACKAGE_STATUS_MAX    16384   // bytes of `status` read
 #define BUILD_PACKAGE_LOG_READ      65536   // bytes of the end of `job.log` read
 #define BUILD_PACKAGE_LOG_MAX       16384   // bytes of the log that a status gives
+/*
+ *  check-projects: the same with its own job (check_projects_job.py), that
+ *  asks each registered project what it has against its remote. Its
+ *  `status` is a json that the job writes whole after each project.
+ */
+#define CHECK_PROJECTS_DIR          "/yuneta/agent/check-projects"
+#define CHECK_PROJECTS_JOB          "/yuneta/agent/check-projects/job.py"
 
 
 /***************************************************************************
@@ -155,6 +163,7 @@ PRIVATE long main_agent_unit_pid(hgobj gobj);
 PRIVATE BOOL main_agent_runs(void);
 PRIVATE int copy_running_main_agent(hgobj gobj, char *path, size_t path_size);
 PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize);
+PRIVATE BOOL package_host_allowed(hgobj gobj, const char *url, char *host, size_t host_size);
 PRIVATE int write_small_file(hgobj gobj, const char *dir, const char *name, const char *text, int mode);
 PRIVATE int read_small_file(hgobj gobj, const char *dir, const char *name, char *bf, size_t bfsize);
 PRIVATE json_t *command_output_lines(const char *command, json_int_t timeout_ms);
@@ -169,9 +178,11 @@ PRIVATE json_t *directory_entry(const char *dir, const char *name, json_t *ids);
 PRIVATE int compare_names(const void *a, const void *b);
 PRIVATE BOOL tag_names_a_release(const char *tag);
 PRIVATE json_t *read_build_package_status(hgobj gobj);
-PRIVATE int build_package_lock_held(hgobj gobj);
-PRIVATE BOOL build_package_job_alive(hgobj gobj);
+PRIVATE int job_lock_held(hgobj gobj, const char *dir);
+PRIVATE BOOL job_alive(hgobj gobj, const char *dir, const char *job);
 PRIVATE BOOL build_package_runs(hgobj gobj);
+PRIVATE json_t *failed_projects_to_json(const char *text);
+PRIVATE json_t *read_check_projects_status(hgobj gobj);
 PRIVATE json_t *read_build_package_log(hgobj gobj, int lines);
 PRIVATE json_t *log_line_to_json(const char *line, size_t len);
 PRIVATE int built_packages_target(char *bf, size_t bfsize);
@@ -225,6 +236,8 @@ PRIVATE json_t *cmd_list_built_packages(hgobj gobj, const char *cmd, json_t *kw,
 PRIVATE json_t *cmd_read_built_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_check_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_directory(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -352,9 +365,13 @@ SDATACM2 (DTP_SCHEMA,    "install-stored-package",0,            0,              
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nPackages built on this node\n---------------------------"),
 SDATACM2 (DTP_SCHEMA,    "build-package",   0,                  0,                  pm_build_package,cmd_build_package,"Build the package of this node at a tag, in a process of its own (a restart of the agents does not stop it): git fetch and a checkout of the tag (a detached HEAD), the yunetas CLI upgraded from PyPI (pipx upgrade yunetas; a failure is a WARNING), the external libraries when they changed, yunetas package, the registered projects. The tag is the version of this agent22 or a newer one: an older one is refused (older-tag). Only on a node that builds from source and is not a development machine. The answer comes at once: build-package-status says how it goes, and list-built-packages gives the package"),
-SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, the yunetas CLI after the upgrade (cli_version) and the one of the tag (tag_cli_version), and the end of its log"),
+SDATACM2 (DTP_SCHEMA,    "build-package-status",0,              0,                  pm_build_package_status,cmd_build_package_status,"How the last build-package goes: its state (idle, running, done, failed), its step, its reason when it failed, its package when done, the registered projects that did not build (projects_failed: the job is done, with its package), the yunetas CLI after the upgrade (cli_version) and the one of the tag (tag_cli_version), and the end of its log"),
 SDATACM2 (DTP_SCHEMA,    "list-built-packages",0,               0,                  0,              cmd_list_built_packages,"The packages that `yunetas package` made on this node, newest first: each with its size, its mtime and its sha256 (of its .sha256). Only those of the target of this node, in packages/<deb|rpm>/dist of the sources. Only on a node that builds from source"),
 SDATACM2 (DTP_SCHEMA,    "read-built-package",0,                0,                  pm_read_built_package,cmd_read_built_package,"A chunk of a package that list-built-packages gives, in base64 (content64), with the size, the mtime and the sha256 of the file. Read it chunk by chunk, one request at a time (a read while the link holds the answer of another is refused: busy), and check its sha256 at the end"),
+
+SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nProjects registered on this node\n--------------------------------"),
+SDATACM2 (DTP_SCHEMA,    "check-projects",  0,                  0,                  0,              cmd_check_projects,"Ask each registered project of this node (yunetas register-project) what it has against its remote, in a process of its own: a git fetch, then its branch, its commit, the commit of its upstream, the commits ahead and behind and whether its work tree has changes. No file of the project, no branch and no index changes. Not on a development machine. The answer comes at once: check-projects-status gives the projects. Permission build-packages"),
+SDATACM2 (DTP_SCHEMA,    "check-projects-status",0,             0,                  0,              cmd_check_projects_status,"How the last check-projects goes: its state (idle, running, done, failed), its reason when it failed, and the projects checked so far, each with name, path, branch, commit, remote_commit, ahead, behind, dirty, error and error_detail. Permission build-packages"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nFiles of the node\n-----------------"),
 SDATACM2 (DTP_SCHEMA,    "list-directory",  0,                  0,                  pm_list_directory,cmd_list_directory,"The entries of one directory of the node, not of its subdirectories, sorted by name: name, type, size, mtime, mode, owner and group, and the target of a link. Any directory that the user of the agents can read, " TEXT_OF(LIST_DIRECTORY_MAX_ENTRIES) " entries at most (truncated says that there were more). Refused busy while the link holds the answer of another request. Permission read-files"),
@@ -376,7 +393,8 @@ SDATA (DTP_INTEGER,     "console_pause_tx_bytes",SDF_WR,        "1048576",      
 SDATA (DTP_INTEGER,     "console_max_tx_bytes",SDF_WR,          "33554432",     "Most bytes the link may have waiting to be sent when a console writes, whatever paused it: over it the console is closed as with console_max_tx_queue. 0: no bound"),
 SDATA (DTP_BOOLEAN,     "development_machine",SDF_RD,           "0",            "This node is a development machine: it gives no packages to a deploy center. list-built-packages, read-built-package, build-package and build-package-status refuse, and upgrade-agent keeps no copy of the old main agent. Set it in the json file of agent22"),
 SDATA (DTP_INTEGER,     "build_jobs",       SDF_RD,             "0",            "Jobs of make of build-package when the command gives none, and the most that it may give: fit them to the memory of the node. 0: the default of yunetas, and the cores at most"),
-SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. Fit it to the network of the node. 0: no limit"),
+SDATA (DTP_INTEGER,     "build_net_timeout",SDF_RD,             "7200",         "Seconds that each network step of a build-package job may last (git fetch, git submodule update, extrae.sh): over it the step is stopped and the job fails, step-failed. The same for the git fetch of each project of a check-projects job, which goes on with the next one (fetch-timeout). Fit it to the network of the node. 0: no limit"),
+SDATA (DTP_LIST,        "install_package_hosts",SDF_RD,         "[]",           "Hosts that install-package downloads from, [\"github.com\"] for example: the host of the url must be one of them, whatever its port, or the command is refused (host-not-allowed). A redirect of that host is followed. Set it in the json file of agent22. []: any host"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary of upgrade-agent (the one uploaded, and the one that runs) has to answer its --print-role: over it the binary is killed and taken for no agent. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that systemctl, journalctl, dpkg-query or rpm have to end when a command only reads with them (install-package-status, the unit of the main agent): over it the program is killed and its output is taken for empty. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_POINTER,     "user_data",        0,                  0,              "User data"),
@@ -412,7 +430,7 @@ SDATAAUTHZ (DTP_SCHEMA, "restart-agent",    0,      0,      0,      "Permission 
 SDATAAUTHZ (DTP_SCHEMA, "set-leaf",         0,      0,      0,      "Permission to close or open the node (set-leaf): the gate of the commands of the main agent and the users and roles of its Authz.initial_load. Equivalent to root over the main agent: it says who commands it"),
 SDATAAUTHZ (DTP_SCHEMA, "read-built-packages",0,    0,      0,      "Permission to list the packages that `yunetas package` made on this node and to read them (list-built-packages, read-built-package). It reads those files and nothing else"),
 SDATAAUTHZ (DTP_SCHEMA, "read-files",       0,      0,      0,      "Permission to list the directories of the node and to read its files (list-directory, read-file-chunk): every one that the user of the agents can read, the private key of the agent, the TLS keys and the ssh keys of that user among them. It reads, and writes nothing"),
-SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
+SDATAAUTHZ (DTP_SCHEMA, "build-packages",   0,      0,      0,      "Permission to build the package of this node at a tag (build-package) and to see how it goes (build-package-status), and to see what its registered projects have against their remotes (check-projects, check-projects-status). It chooses the version that the node runs after its next restart, as upgrade-agent does: the job runs as the owner of the agents, checks out the tag (the version of agent22 or a newer one, never older), builds the external libraries (the web server of /yuneta/bin among them), the SDK and the registered projects, and replaces the agents on disk (it does not restart them)"),
 SDATA_END()
 };
 
@@ -1512,7 +1530,7 @@ PRIVATE json_t *cmd_restart_agent(hgobj gobj, const char *cmd, json_t *kw, hgobj
         );
     }
 
-    int held = build_package_lock_held(gobj);
+    int held = job_lock_held(gobj, BUILD_PACKAGE_DIR);
     if(held > 0) {
         return refuse_command(gobj, "busy",
             json_sprintf(
@@ -1884,7 +1902,7 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
     /*----------------------------------------*
      *  The main agent can be restarted
      *----------------------------------------*/
-    int held = build_package_lock_held(gobj);
+    int held = job_lock_held(gobj, BUILD_PACKAGE_DIR);
     if(held != 0) {
         return refuse_command(gobj, held > 0? "busy" : "build-lock-error",
             json_sprintf(held > 0?
@@ -2095,7 +2113,10 @@ PRIVATE json_t *cmd_set_leaf(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  *  PACKAGE_PROGRAM start`): it checks the data again, refuses a link,
  *  copies the data to PACKAGE_STATE_DIR (root's) and starts the unit, which
  *  downloads there, checks the sha256 and that the package is yuneta-agent,
- *  and installs it. Nothing of the operator's goes through a command line
+ *  and installs it. The host of the url must be one of
+ *  install_package_hosts, when that list has any: a second barrier for the
+ *  day that whoever gives the url and the sha256 is not who it was.
+ *  Nothing of the operator's goes through a command line
  *  (systemd expands '%' and '$' there). Refused on a node that builds from
  *  source (the preinst refuses it too), on a package with no
  *  PACKAGE_PROGRAM (7.31.29 or before), and by the program while another
@@ -2149,6 +2170,25 @@ PRIVATE json_t *cmd_install_package(hgobj gobj, const char *cmd, json_t *kw, hgo
             ),
             0,
             0,
+            kw  // owned
+        );
+    }
+
+    char host[NAME_MAX];
+    if(!package_host_allowed(gobj, url, host, sizeof(host))) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_OPERATIONAL,
+            "msg",          "%s", "install-package refused: its host is not in install_package_hosts",
+            "host",         "%s", host,
+            NULL
+        );
+        return refuse_command(gobj, "host-not-allowed",
+            json_sprintf(
+                "%s: this node takes no package from the host '%s': it is not in "
+                "install_package_hosts of agent22",
+                gobj_yuno_role_plus_name(), host
+            ),
             kw  // owned
         );
     }
@@ -3694,7 +3734,8 @@ PRIVATE json_t *cmd_read_file_chunk(hgobj gobj, const char *cmd, json_t *kw, hgo
  *  Its steps: the tree must be clean; git fetch --tags and a checkout of
  *  the tag with its submodules (a detached HEAD, whatever main is at);
  *  .config must be the release one; the external libraries when they
- *  changed; yunetas package; yunetas build of the registered projects.
+ *  changed; yunetas package; yunetas build of each registered project (one
+ *  that does not build does not end the job: projects_failed).
  *  The build replaces the agents on disk and does not restart them.
  *  `jobs` is never more than build_jobs (or the cores, when it is 0): the
  *  memory of the node bounds it, and up to 7.32.13 a command could ask 256.
@@ -3926,7 +3967,9 @@ PRIVATE json_t *cmd_build_package(hgobj gobj, const char *cmd, json_t *kw, hgobj
  *  How the last build-package goes, from the `status` that its job
  *  rewrites at each step: state (idle when none ran, running, done,
  *  failed), job_id, pid, tag, jobs, step and step_name, reason (when it
- *  failed), exit_code, started_at and ended_at, and the end of its log
+ *  failed), exit_code, started_at and ended_at, projects_failed (the
+ *  registered projects that did not build, of a job that ended done: up to
+ *  7.37.1 the first one ended the job, failed), and the end of its log
  *  (`lines` lines, BUILD_PACKAGE_LOG_MAX bytes at most). A job that says
  *  running, holds no lock and whose pid runs no job died (a reboot, a
  *  kill -9): it is failed, reason job-lost. When done: file, size, mtime and sha256 of its package, as
@@ -4007,11 +4050,13 @@ PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw
             kw_get_str(gobj, jn_data, "step_name", "", 0)
         );
     } else if(strcmp(state, "done") == 0) {
-        jn_comment = json_sprintf("%s: build-package job %s (tag %s): done, %s",
+        int failed = (int)json_array_size(json_object_get(jn_data, "projects_failed"));
+        jn_comment = json_sprintf("%s: build-package job %s (tag %s): done, %s%s",
             gobj_yuno_role_plus_name(),
             kw_get_str(gobj, jn_data, "job_id", "", 0),
             kw_get_str(gobj, jn_data, "tag", "", 0),
-            package
+            package,
+            failed? ", and some registered projects did not build (projects_failed)" : ""
         );
     } else {
         jn_comment = json_sprintf("%s: build-package job %s (tag %s): %s (%s) at step %d %s",
@@ -4022,6 +4067,176 @@ PRIVATE json_t *cmd_build_package_status(hgobj gobj, const char *cmd, json_t *kw
             kw_get_str(gobj, jn_data, "reason", "", 0),
             (int)kw_get_int(gobj, jn_data, "step", 0, 0),
             kw_get_str(gobj, jn_data, "step_name", "", 0)
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+
+/***************************************************************************
+ *  What each registered project of this node has against its remote, for a
+ *  deploy center that is going to ask for a build-package: that job builds
+ *  the projects as they are on the disk. A git fetch can wait for the
+ *  network, so it runs in a job of its own (check_projects_job.py, that this
+ *  binary carries), as build-package does, and this answers at once:
+ *  check-projects-status gives the projects. It changes no file of a
+ *  project. It runs on a node of packages too: a node of packages can build
+ *  its projects against its sparse SDK.
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_projects(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "build-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
+    json_t *jn_last = read_check_projects_status(gobj);
+    BOOL runs = strcmp(kw_get_str(gobj, jn_last, "state", "", 0), "running") == 0? TRUE : FALSE;
+    JSON_DECREF(jn_last)
+    if(runs) {
+        return refuse_command(gobj, "busy",
+            json_sprintf(
+                "%s: a check-projects job runs: check-projects-status says how it goes",
+                gobj_yuno_role_plus_name()
+            ),
+            kw  // owned
+        );
+    }
+
+    if(!is_directory(CHECK_PROJECTS_DIR) && mkrdir(CHECK_PROJECTS_DIR, yuneta_xpermission()) < 0) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot create '%s'", gobj_yuno_role_plus_name(), CHECK_PROJECTS_DIR),
+            kw  // owned
+        );
+    }
+
+    time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    char job_id[32];
+    char started_at[32];
+    strftime(job_id, sizeof(job_id), "%Y%m%dT%H%M%SZ", &tm);
+    strftime(started_at, sizeof(started_at), "%Y-%m-%dT%H:%M:%SZ", &tm);
+
+    /*
+     *  The pid of the last job goes before the status of this one: a status
+     *  that says running with the pid 0 is a job that did not start
+     */
+    char status[256];
+    snprintf(status, sizeof(status),
+        "{\"job_id\": \"%s\", \"state\": \"running\", \"reason\": \"\", \"detail\": \"\", "
+        "\"started_at\": \"%s\", \"ended_at\": \"\", \"projects\": []}\n",
+        job_id, started_at
+    );
+    if(write_small_file(gobj, CHECK_PROJECTS_DIR, "pid", "0\n", 0644) < 0 ||
+            write_small_file(gobj, CHECK_PROJECTS_DIR, "job.py", check_projects_job_py, 0600) < 0 ||
+            write_small_file(gobj, CHECK_PROJECTS_DIR, "status", status, 0644) < 0) {
+        // Error already logged
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot write the job in '%s'",
+                gobj_yuno_role_plus_name(), CHECK_PROJECTS_DIR),
+            kw  // owned
+        );
+    }
+
+    char net_timeout[32];
+    snprintf(net_timeout, sizeof(net_timeout), "%d",
+        (int)gobj_read_integer_attr(gobj, "build_net_timeout"));
+    pid_t pid = launch_daemon(
+        TRUE, "/usr/bin/python3", "-I", CHECK_PROJECTS_JOB, job_id, net_timeout, NULL
+    );
+    if(pid <= 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "launch_daemon() FAILED: the check-projects job did not start",
+            "job",          "%s", CHECK_PROJECTS_JOB,
+            "errno",        "%d", errno,
+            "strerror",     "%s", strerror(errno),
+            NULL
+        );
+        // The status that is left, running with no job, is read as job-lost
+        return refuse_command(gobj, "launch-failed",
+            json_sprintf("%s: cannot start the job %s (/usr/bin/python3)",
+                gobj_yuno_role_plus_name(), CHECK_PROJECTS_JOB),
+            kw  // owned
+        );
+    }
+    char pid_text[32];
+    snprintf(pid_text, sizeof(pid_text), "%d\n", (int)pid);
+    write_small_file(gobj, CHECK_PROJECTS_DIR, "pid", pid_text, 0644);  // a failure is logged
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf(
+            "%s: check-projects started: job %s, pid %d. check-projects-status gives the projects",
+            gobj_yuno_role_plus_name(), job_id, (int)pid
+        ),
+        0,
+        json_pack("{s:s, s:i, s:s}",
+            "job_id", job_id,
+            "pid", (int)pid,
+            "state", "running"
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  How the last check-projects goes, from the `status` that its job writes
+ *  after each project: state (idle when none ran, running, done, failed),
+ *  reason and detail (when it failed), job_id, pid, started_at, ended_at,
+ *  and the projects checked so far, in the order of the registry. A project
+ *  that cannot be checked does not fail the job: its `error` says why.
+ ***************************************************************************/
+PRIVATE json_t *cmd_check_projects_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *permission = "build-packages";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return refuse_command(gobj, "no-permission",
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            kw  // owned
+        );
+    }
+
+    if(gobj_read_bool_attr(gobj, "development_machine")) {
+        return refuse_development_machine(gobj, kw);
+    }
+
+    json_t *jn_data = read_check_projects_status(gobj);
+    const char *state = kw_get_str(gobj, jn_data, "state", "", 0);
+    const char *reason = kw_get_str(gobj, jn_data, "reason", "", 0);
+    json_t *jn_comment;
+    if(strcmp(state, "idle") == 0) {
+        jn_comment = json_sprintf("%s: no check-projects job ran on this node",
+            gobj_yuno_role_plus_name());
+    } else {
+        jn_comment = json_sprintf("%s: check-projects job %s: %s%s%s, %d projects checked",
+            gobj_yuno_role_plus_name(),
+            kw_get_str(gobj, jn_data, "job_id", "", 0),
+            state,
+            empty_string(reason)? "" : " ",
+            reason,
+            (int)json_array_size(json_object_get(jn_data, "projects"))
         );
     }
 
@@ -4328,6 +4543,47 @@ PRIVATE const char *package_file_name(const char *url, char *bf, size_t bfsize)
     }
     memcpy(bf, name, len + 1);
     return bf;
+}
+
+/***************************************************************************
+ *  Whether install_package_hosts takes the host of `url` (one that
+ *  package_file_name() took): one of its names, in any case, or any host
+ *  when the list is empty. The host goes to `host`, empty when the url has
+ *  none (or it does not fit): refused then by a list with names. It is the
+ *  one that curl connects to: what follows the last '@' of the authority,
+ *  with no port, so https://github.com@example.com/ is example.com.
+ ***************************************************************************/
+PRIVATE BOOL package_host_allowed(hgobj gobj, const char *url, char *host, size_t host_size)
+{
+    host[0] = 0;
+    const char *authority = url + strlen("https://");
+    size_t len = strcspn(authority, "/?#");
+    const char *at = memrchr(authority, '@', len);
+    if(at) {
+        len -= (size_t)(at + 1 - authority);
+        authority = at + 1;
+    }
+    const char *colon = memchr(authority, ':', len);
+    if(colon) {
+        len = (size_t)(colon - authority);
+    }
+    if(len > 0 && len < host_size) {
+        memcpy(host, authority, len);
+        host[len] = 0;
+    }
+
+    json_t *jn_hosts = gobj_read_json_attr(gobj, "install_package_hosts");
+    if(json_array_size(jn_hosts) == 0) {
+        return TRUE;
+    }
+    int idx; json_t *jn_host;
+    json_array_foreach(jn_hosts, idx, jn_host) {
+        const char *allowed = json_string_value(jn_host);
+        if(!empty_string(allowed) && strcasecmp(allowed, host) == 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /***************************************************************************
@@ -4810,6 +5066,10 @@ PRIVATE json_t *read_build_package_status(hgobj gobj)
                 break;
             }
         }
+        if(strcmp(key, "projects_failed") == 0) {
+            json_object_set_new(jn_status, key, failed_projects_to_json(value));
+            known = TRUE;
+        }
         for(int i = 0; !known && number_keys[i]; i++) {
             if(strcmp(key, number_keys[i]) == 0) {
                 char *end = NULL;
@@ -4841,7 +5101,8 @@ PRIVATE json_t *read_build_package_status(hgobj gobj)
         json_object_set_new(jn_status, "state", json_string("failed"));
         json_object_set_new(jn_status, "reason", json_string("job-lost"));
     } else if(strcmp(state, "running") == 0) {
-        if(build_package_lock_held(gobj) == 0 && !build_package_job_alive(gobj)) {
+        if(job_lock_held(gobj, BUILD_PACKAGE_DIR) == 0 &&
+                !job_alive(gobj, BUILD_PACKAGE_DIR, BUILD_PACKAGE_JOB)) {
             json_object_set_new(jn_status, "state", json_string("failed"));
             json_object_set_new(jn_status, "reason", json_string("job-lost"));
         }
@@ -4850,15 +5111,15 @@ PRIVATE json_t *read_build_package_status(hgobj gobj)
 }
 
 /***************************************************************************
- *  Whether a build-package job holds its lock (it holds it while it runs):
- *  1 held, 0 free (or no lock file), -1 cannot tell (logged). The lock is
- *  taken here for an instant only: a job that starts meanwhile waits for
- *  it (flock -w 30).
+ *  Whether the job of `dir` (build-package, check-projects) holds its lock
+ *  (it holds it while it runs): 1 held, 0 free (or no lock file), -1 cannot
+ *  tell (logged). The lock is taken here for an instant only: a job that
+ *  starts meanwhile waits for it (30 s).
  ***************************************************************************/
-PRIVATE int build_package_lock_held(hgobj gobj)
+PRIVATE int job_lock_held(hgobj gobj, const char *dir)
 {
     char path[PATH_MAX];
-    if(!build_path(path, sizeof(path), BUILD_PACKAGE_DIR, "lock", NULL)) {
+    if(!build_path(path, sizeof(path), dir, "lock", NULL)) {
         return -1;  // Error already logged
     }
     int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -4869,7 +5130,7 @@ PRIVATE int build_package_lock_held(hgobj gobj)
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "Cannot open the lock of build-package",
+            "msg",          "%s", "Cannot open the lock of a job",
             "path",         "%s", path,
             "errno",        "%d", errno,
             "strerror",     "%s", strerror(errno),
@@ -4885,7 +5146,7 @@ PRIVATE int build_package_lock_held(hgobj gobj)
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "flock() FAILED on the lock of build-package",
+                "msg",          "%s", "flock() FAILED on the lock of a job",
                 "path",         "%s", path,
                 "errno",        "%d", errno,
                 "strerror",     "%s", strerror(errno),
@@ -4904,10 +5165,10 @@ PRIVATE int build_package_lock_held(hgobj gobj)
  *  start). After a reboot the pid can be another process: its cmdline
  *  tells.
  ***************************************************************************/
-PRIVATE BOOL build_package_job_alive(hgobj gobj)
+PRIVATE BOOL job_alive(hgobj gobj, const char *dir, const char *job)
 {
     char pid_text[32];
-    if(read_small_file(gobj, BUILD_PACKAGE_DIR, "pid", pid_text, sizeof(pid_text)) <= 0) {
+    if(read_small_file(gobj, dir, "pid", pid_text, sizeof(pid_text)) <= 0) {
         return FALSE;   // no job started, or it never got its pid
     }
     pid_t pid = (pid_t)atoi(pid_text);
@@ -4921,7 +5182,60 @@ PRIVATE BOOL build_package_job_alive(hgobj gobj)
     if(read_process_cmdline(cmdline, sizeof(cmdline), pid) < 0) {
         return FALSE;
     }
-    return strstr(cmdline, BUILD_PACKAGE_JOB)? TRUE : FALSE;
+    return strstr(cmdline, job)? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  The projects_failed of the status of build-package, `<name>:<reason>`
+ *  with a blank between two, as [{"name", "reason"}]
+ ***************************************************************************/
+PRIVATE json_t *failed_projects_to_json(const char *text)
+{
+    json_t *jn_projects = json_array();
+    const char *p = text;
+    while(*p) {
+        size_t len = strcspn(p, " ");
+        const char *colon = memchr(p, ':', len);
+        if(colon) {
+            json_array_append_new(jn_projects, json_pack("{s:s%, s:s%}",
+                "name", p, (size_t)(colon - p),
+                "reason", colon + 1, len - (size_t)(colon + 1 - p)
+            ));
+        }
+        p += len;
+        while(*p == ' ') {
+            p++;
+        }
+    }
+    return jn_projects;
+}
+
+/***************************************************************************
+ *  The status of the last check-projects job: the json that its job writes
+ *  after each project, and the pid that agent22 wrote when it started it.
+ *  {"state": "idle"} when none ran. A job that says running, holds no lock
+ *  and whose pid runs no job died: failed, reason job-lost.
+ ***************************************************************************/
+PRIVATE json_t *read_check_projects_status(hgobj gobj)
+{
+    json_t *jn_status = load_json_from_file(gobj, CHECK_PROJECTS_DIR, "status", 0);
+    if(!jn_status) {
+        // No job ran, or error already logged
+        return json_pack("{s:s, s:[]}", "state", "idle", "projects");
+    }
+
+    char pid_text[32];
+    if(read_small_file(gobj, CHECK_PROJECTS_DIR, "pid", pid_text, sizeof(pid_text)) > 0) {
+        json_object_set_new(jn_status, "pid", json_integer(atoi(pid_text)));
+    }
+    if(strcmp(kw_get_str(gobj, jn_status, "state", "", 0), "running") == 0) {
+        if(job_lock_held(gobj, CHECK_PROJECTS_DIR) == 0 &&
+                !job_alive(gobj, CHECK_PROJECTS_DIR, CHECK_PROJECTS_JOB)) {
+            json_object_set_new(jn_status, "state", json_string("failed"));
+            json_object_set_new(jn_status, "reason", json_string("job-lost"));
+        }
+    }
+    return jn_status;
 }
 
 /***************************************************************************

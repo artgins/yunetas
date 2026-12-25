@@ -164,6 +164,40 @@ build are pinned by their content, and some are not:
 
 `packages/README.md` has the full list.
 
+(yuneta-perf-package)=
+### The package of the benchmarks
+
+The benchmarks of the SDK (`perf_*`) and `static_binary_test` are in a
+package of their own since 7.37.2, `yuneta-perf`. They are static programs
+that measure a machine. No yuno and no build needs them. Up to 7.37.1 they
+were in `yuneta-agent`, and each node had 470 MB more on its disk.
+
+`install.sh` does not install it. If you want to measure a machine, download
+the `.deb` or the `.rpm` of `yuneta-perf` from the release and install it:
+
+```bash
+# Debian / Ubuntu
+curl -fLO https://github.com/artgins/yunetas/releases/download/7.37.2/yuneta-perf-7.37.2-1-amd64.deb
+sudo apt install ./yuneta-perf-7.37.2-1-amd64.deb
+
+# RHEL / Rocky / Alma
+sudo dnf install https://github.com/artgins/yunetas/releases/download/7.37.2/yuneta-perf-7.37.2-1.el9.x86_64.rpm
+```
+
+The programs go to the directory that they had before,
+`/yuneta/development/yunetas/outputs/bin`:
+
+```bash
+/yuneta/development/yunetas/outputs/bin/perf_timeranger2 --small
+```
+
+The package needs no other package, so you can install it on a machine
+without Yuneta. It does not go on a node with a `yuneta-agent` older than
+7.37.2, because that package has the same files. Upgrade `yuneta-agent`
+first. [Benchmarks](benchmarks.md) describes each program.
+
+### Files in the system directories
+
 The package puts almost all its files in `/yuneta`. The files that it puts in
 the system directories, the system files that it changes, and the features
 that need `sudo` are in [Files outside `/yuneta`](#files-outside-yuneta).
@@ -185,7 +219,7 @@ resolves the archives with no message. The binary then corrupts its heap at run
 time. You get a SIGABRT inside `malloc` some seconds after the start. There is
 no framework error before it, and the stack shows unrelated code. This is the
 same fault that
-[`libc_guard.cmake`](https://github.com/artgins/yunetas/blob/7.37.1/tools/cmake/libc_guard.cmake)
+[`libc_guard.cmake`](https://github.com/artgins/yunetas/blob/7.37.2/tools/cmake/libc_guard.cmake)
 catches at configure time.
 
 You can install the package on such a node. But it must be a decision:
@@ -494,7 +528,7 @@ sudo dnf -y install ./yuneta-agent-<version>-<release>.x86_64.rpm
 You can also build the package yourself, for a different architecture or with
 different options. First [build from source](#build-from-source). Then run
 `packages/deb/<ARCH>.sh` or `packages/rpm/<arch>.sh`. See
-[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.37.1/packages).
+[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.37.2/packages).
 
 The package installs the agent, the CLI tools and the bundled nginx under
 `/yuneta/`. It creates the `yuneta` system user. It applies the kernel tuning
@@ -506,7 +540,7 @@ and the build `.config` (`outputs/`, `outputs_ext/`, `tools/` and `.config`,
 with no sources). This base path is the SAME path as a full source checkout.
 Your projects thus compile against the published runtime with no source tree
 and with no difference of layout. The full inventory is in
-[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.37.1/packages).
+[`packages/README.md`](https://github.com/artgins/yunetas/tree/7.37.2/packages).
 
 > 🔴 **The sparse SDK compiles only on the glibc that built the package.** The
 > `outputs/lib/*.a` files of the package are static archives. They reference
@@ -629,7 +663,7 @@ and with no difference of layout. The full inventory is in
 > ℹ️ **You can build the `.deb` yourself** and not use the published asset.
 > See `packages/README.md` for the four wrapper scripts, one for each
 > architecture
-> ([`AMD64.sh`](https://github.com/artgins/yunetas/blob/7.37.1/packages/deb/AMD64.sh), [`ARM32.sh`](https://github.com/artgins/yunetas/blob/7.37.1/packages/deb/ARM32.sh), [`ARMhf.sh`](https://github.com/artgins/yunetas/blob/7.37.1/packages/deb/ARMhf.sh), [`RISCV64.sh`](https://github.com/artgins/yunetas/blob/7.37.1/packages/deb/RISCV64.sh)). The SDK must be built
+> ([`AMD64.sh`](https://github.com/artgins/yunetas/blob/7.37.2/packages/deb/AMD64.sh), [`ARM32.sh`](https://github.com/artgins/yunetas/blob/7.37.2/packages/deb/ARM32.sh), [`ARMhf.sh`](https://github.com/artgins/yunetas/blob/7.37.2/packages/deb/ARMhf.sh), [`RISCV64.sh`](https://github.com/artgins/yunetas/blob/7.37.2/packages/deb/RISCV64.sh)). The SDK must be built
 > first (next section).
 >
 > On a machine that builds from source, [`yunetas package`](#cli-package)
@@ -1412,7 +1446,7 @@ sudo nft list table inet f2b-table     # or: sudo iptables -L f2b-yuneta-nginx-p
 > `restorecon -R /yuneta/bin/nginx/logs`.
 
 The full detail is in
-[`packages/deb/README.md`](https://github.com/artgins/yunetas/blob/7.37.1/packages/deb/README.md).
+[`packages/deb/README.md`](https://github.com/artgins/yunetas/blob/7.37.2/packages/deb/README.md).
 
 ---
 
@@ -1709,7 +1743,7 @@ cd /yuneta/development/yunetas
 source yunetas-env.sh
 ```
 
-[`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.37.1/yunetas-env.sh) exports four variables. It also puts `/yuneta/bin` and
+[`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.37.2/yunetas-env.sh) exports four variables. It also puts `/yuneta/bin` and
 `$YUNETAS_BASE/scripts` at the start of `PATH`:
 
 | Variable              | Value                                       |
@@ -1728,7 +1762,7 @@ source yunetas-env.sh
 > Register them with `yunetas register-project` (below).
 
 > ⚠️ **Source the file again in each shell.** A new SSH session, a cron job
-> and CI must source [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.37.1/yunetas-env.sh) again. Without it, [`ybatch`](#util-ybatch), [`ycommand`](#util-ycommand)
+> and CI must source [`yunetas-env.sh`](https://github.com/artgins/yunetas/blob/7.37.2/yunetas-env.sh) again. Without it, [`ybatch`](#util-ybatch), [`ycommand`](#util-ycommand)
 > and [`yshutdown`](#util-yshutdown) are not on `PATH`. The deploy scripts then
 > fail with "command not found".
 
@@ -1792,7 +1826,7 @@ and `yunetas test` warn when the `.config` is not the one of the last
 ```
 ~~~~
 
-> ⚠️ **Save `.config`, or the build fails.** If you change the compiler, run [`./set_compiler.sh`](https://github.com/artgins/yunetas/blob/7.37.1/set_compiler.sh) again. It builds the external
+> ⚠️ **Save `.config`, or the build fails.** If you change the compiler, run [`./set_compiler.sh`](https://github.com/artgins/yunetas/blob/7.37.2/set_compiler.sh) again. It builds the external
 > libraries with the correct toolchain.
 
 **Every build has exploit mitigations.** `tools/cmake/project.cmake` compiles

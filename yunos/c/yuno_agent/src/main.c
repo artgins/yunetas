@@ -116,7 +116,9 @@ PRIVATE char fixed_config[]= "\
  *  takes the packages that `yunetas package` made on a node that builds
  *  from source), and `agent22-build-packages` (build-package and
  *  build-package-status, 7.32.10+: the deploy center has such a node make
- *  its package at a tag; the tag is the version the node runs after its
+ *  its package at a tag; check-projects and check-projects-status,
+ *  7.37.2+: what the registered projects have against their remotes; the
+ *  tag is the version the node runs after its
  *  next restart, its agents and its web server, so it is as much as
  *  upgrade-agent, and agent22 refuses a tag older than itself), and
  *  `agent22-restart-agent` (restart-agent, 7.34.21+: this agent restarts
@@ -560,7 +562,7 @@ PRIVATE char variable_config[]= "\
                 {                                                   \n\
                     'id': 'agent22-build-packages',                 \n\
                     'disabled': false,                              \n\
-                    'description': 'build-package and build-package-status of agent22, nothing else: the tag built, never older than agent22, is the version of the node after its restart', \n\
+                    'description': 'build-package, check-projects and their status in agent22, nothing else: the tag built, never older than agent22, is the version of the node after its restart', \n\
                     'realm_id': '*',                                \n\
                     'parent_role_id': '',                           \n\
                     'service': 'agent22',                           \n\

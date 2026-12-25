@@ -6,7 +6,9 @@ sandbox, with the control center of
 (`control_center.py`). The test sends `build-package` and
 `build-package-status`. A deploy center uses these two commands to have a
 node that builds from source make its package at a tag. Then it takes the
-package with `list-built-packages` and `read-built-package`.
+package with `list-built-packages` and `read-built-package`. The test also
+sends `check-projects` and `check-projects-status`, which say what the
+registered projects of the node have against their remotes.
 
 `sandbox.sh` makes the node of the sandbox. It runs in user, mount, network
 and pid namespaces of its own:
@@ -29,7 +31,11 @@ and pid namespaces of its own:
   that runs it. Its `build` builds nothing. Its `config diff` answers 0
   when `.config` is the release configuration, and 1 when it is not.
 
-The test runs two phases. In the first phase the node builds from source.
+- Nine registered projects, `proj1` to `proj9`, one for each case of
+  `check-projects`. Most of them are real git repositories with a remote of
+  their own.
+
+The test runs two phases at the same time, each in its sandbox. In the first phase the node builds from source.
 The json of agent22 sets `"Agent22.build_jobs": 3` and
 `"Agent22.build_net_timeout": 3`. In the second phase the
 node is a development machine (`"Agent22.development_machine": true`).
@@ -49,7 +55,8 @@ node is a development machine (`"Agent22.development_machine": true`).
 
    Then the job is `done` at step 6, `projects`. It checked out the tag
    (a detached HEAD), built the external libraries (1.1), and ran
-   `yunetas package -y -j 3` and `yunetas build proj1 proj2 -j 3`. The status gives the
+   `yunetas package -y -j 3`, `yunetas build proj1 -j 3` and
+   `yunetas build proj2 -j 3`. The status gives the
    package with the size, mtime and sha256 that `list-built-packages`
    gives.
    In step 2 the job ran `pipx upgrade yunetas` (a fake `pipx`: it moves
@@ -59,6 +66,29 @@ node is a development machine (`"Agent22.development_machine": true`).
    the CLI is older than the one of the tag. A job with a `pipx` that fails
    ends `done`, with the WARNING *"pipx upgrade yunetas failed (exit 1)"*
    in its log. `TAG_BASE` names no CLI: its `tag_cli_version` is empty.
+   A registered project that does not build does not end the job. The job ends
+   `done`, with its package and the other project built, and `projects_failed`
+   names the project: `build-failed`, or `no-directory` when its directory is
+   not there. Up to 7.37.1 the job ended `failed` with `step-failed`.
+
+   `check-projects` answers at once, and a second one is refused with `busy`
+   while its job runs. `check-projects-status` says `idle` before any job.
+   Then it gives the projects in the order of the registry:
+
+   | Project | What the status says |
+   |---------|----------------------|
+   | `proj1` | 1 commit ahead, 1 behind, and `dirty` |
+   | `proj2` | the same commit as its remote |
+   | `proj3` | `no-directory` |
+   | `proj4` | `not-a-repository` |
+   | `proj5` | `detached-head` |
+   | `proj6` | `no-upstream` |
+   | `proj7` | `fetch-failed`, with no password of the URL |
+   | `proj8`, `proj9` | `fetch-timeout`, in the 3 s of `build_net_timeout` |
+
+   The job changes nothing in the work tree of `proj1`. A registry that is not
+   JSON ends the job `failed` with `bad-registry`, and a job that died is
+   `job-lost`.
 3. Each failure ends the job with its reason and step:
 
    | Case | Reason | Step |
@@ -108,16 +138,18 @@ node is a development machine (`"Agent22.development_machine": true`).
 4. The refusals of `read-built-package` carry their reason:
    `not-a-package` for a file that is not there, and `bad-parameter` for
    `length=0`. An operator whose role is `agent22-read-built-packages`
-   gets `no-permission` for `build-package`. An operator whose role is
-   `agent22-build-packages` runs `build-package-status`, and gets
+   gets `no-permission` for `build-package` and `check-projects`. An operator
+   whose role is `agent22-build-packages` runs `build-package-status` and
+   `check-projects-status`, and gets
    `no-permission` for `list-built-packages`.
 5. After `rm -rf kernel/`, the node runs from a package.
    `build-package`, `build-package-status` and `upgrade-agent` are refused
-   with `package-node`.
+   with `package-node`. `check-projects` runs there too.
 6. On a development machine, the card does not say it (7.34.39+). From
    7.32.10 to 7.34.38 it said `development_machine true`.
-   `list-built-packages`, `read-built-package`, `build-package` and
-   `build-package-status` are refused with `development-machine`.
+   `list-built-packages`, `read-built-package`, `build-package`,
+   `build-package-status`, `check-projects` and `check-projects-status` are
+   refused with `development-machine`.
 
 In both phases the agent then ends in order (exit 0), with no *"system
 memory not free"* and no ERROR in its log.
@@ -128,5 +160,5 @@ Run it by hand:
 bash tests/c/c_agent22_build_package/run_test.sh yunos/c/yuno_agent22/build/yuneta_agent22
 ```
 
-It takes about 95 s. It exits 77 (skipped) when the machine cannot run it,
+It takes about 2 minutes and 15 seconds. It exits 77 (skipped) when the machine cannot run it,
 and says why.

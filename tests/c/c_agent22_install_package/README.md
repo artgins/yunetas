@@ -30,6 +30,12 @@ and to read the files.
    writes only `url` and `sha256` in `/yuneta/agent/install-package`.
 3. `agent22` refuses an `http://` URL, and a URL with a `curl` pattern
    (`https://example.com/[1-1000000000]/<file>`).
+   The json of `agent22` accepts two hosts,
+   `"Agent22.install_package_hosts": ["GitHub.com", "example.com"]`. The URL of
+   item 2, of `github.com`, starts. A URL of `example.org` is refused with the
+   reason `host-not-allowed`, also when it has `github.com` as its user
+   (`https://github.com@example.org/`) or in its path. A URL of `example.com`
+   with a user and a port goes on to the next check.
 4. `install-package-status` reads `result` from
    `/var/lib/yuneta/install-package`. When that file is not there, it reads
    the `result` that an older `agent22` left in

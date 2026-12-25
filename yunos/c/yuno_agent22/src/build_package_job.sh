@@ -60,8 +60,13 @@
 #                 installed external libraries are not those of
 #                 configure-libs.sh (its VERSION)
 #     5 package   yunetas package -y (it makes outputs/ again)
-#     6 projects  yunetas build of the registered projects: the package
-#                 made outputs/ again without their yunos
+#     6 projects  yunetas build of each registered project: the package
+#                 made outputs/ again without their yunos. A project that
+#                 does not build is a WARNING: the package is made, the
+#                 other projects are built, and the job ends done with the
+#                 project in projects_failed (up to 7.37.1 the job was
+#                 failed, step-failed, and the projects after it were not
+#                 built)
 #
 #   A failure ends the job with state=failed and a reason that a program
 #   can read: dirty-tree, unknown-tag, config-not-release, stopped,
@@ -136,6 +141,7 @@ ENDED_AT=""
 PACKAGE=""
 CLI_VERSION=""
 TAG_CLI_VERSION=""
+PROJECTS_FAILED=""      # <name>:<reason>, one blank between two
 
 write_status() {
     {
@@ -152,6 +158,7 @@ write_status() {
         echo "package=$PACKAGE"
         echo "cli_version=$CLI_VERSION"
         echo "tag_cli_version=$TAG_CLI_VERSION"
+        echo "projects_failed=$PROJECTS_FAILED"
     } > "$STATUS.tmp" && mv -f "$STATUS.tmp" "$STATUS"
 }
 
@@ -408,22 +415,34 @@ except FileNotFoundError:
 for project in registry.get("projects", []):
     name = project.get("name", "")
     if re.match(r"^[A-Za-z0-9._-]+$", name):
-        print(name)
+        print(name + "\t" + project.get("path", ""))
 PY
 )
 rc=$?
 if [ $rc -ne 0 ]; then
     fail step-failed "cannot read the registered projects in $HOME/.yuneta/projects.json"
 fi
+project_failed() {     # name, reason, what happened
+    echo "WARNING: $3. The package is made and the job goes on: outputs/ has no yunos of $1"
+    PROJECTS_FAILED+="${PROJECTS_FAILED:+ }$1:$2"
+    write_status
+}
 if [ -z "$projects" ]; then
     echo "no registered project"
 else
-    # shellcheck disable=SC2086 # one word per project, in the order of the registry
-    yunetas build $projects "${JOBS_OPTION[@]}"
-    rc=$?
-    if [ $rc -ne 0 ]; then
-        fail step-failed "yunetas build of the projects ($(echo $projects)) ended with $rc" $rc
-    fi
+    #   One build for each project, in the order of the registry: one that
+    #   fails does not stop the next ones
+    while IFS=$'\t' read -r project path; do
+        if [ ! -d "$path" ]; then
+            project_failed "$project" no-directory "the project $project has no directory '$path'"
+            continue
+        fi
+        yunetas build "$project" "${JOBS_OPTION[@]}" < /dev/null
+        rc=$?
+        if [ $rc -ne 0 ]; then
+            project_failed "$project" build-failed "yunetas build $project ended with $rc"
+        fi
+    done <<< "$projects"
 fi
 
 end_job done "" 0

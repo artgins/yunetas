@@ -41,7 +41,7 @@ The node is of one of two kinds:
 the command. So `install-package` and `install-stored-package` refuse a node
 that builds from source, and `upgrade-agent`, `list-built-packages`,
 `read-built-package`, `build-package` and `build-package-status` refuse a
-package node (see
+package node. `check-projects` takes both kinds (see
 [Reasons of a refusal](#agent22-refusal-reasons)).
 
 The package database does not show the difference. Each node that runs the
@@ -100,8 +100,9 @@ The card of the node does not say it (7.34.39+). From 7.32.10 to 7.34.38 it
 had the key `development_machine`. The deploy center marks a development
 machine in its own treedb and leaves it out of its sources of packages. On a
 development machine, `list-built-packages`,
-`read-built-package`, `build-package` and `build-package-status` refuse,
-with the reason `development-machine` (see
+`read-built-package`, `build-package`, `build-package-status`,
+`check-projects` and `check-projects-status` refuse, with the reason
+`development-machine` (see
 [Reasons of a refusal](#agent22-refusal-reasons)). The default is false.
 
 ## Remote consoles (PTY)
@@ -126,6 +127,8 @@ node and stream keystrokes/output to it:
 | `read-built-package` | `file`, `offset`, `length` | A chunk of one of them, in base64 |
 | `build-package` | `tag`, `jobs` | Build the package of a source node at a tag ([Building a package on a source node](#agent22-build-package)) |
 | `build-package-status` | `lines` | How the last `build-package` goes |
+| `check-projects` | — | Ask each registered project what it has against its remote ([The registered projects of a node](#agent22-check-projects)) |
+| `check-projects-status` | — | The projects of the last `check-projects` |
 | `help` | — | Command help |
 
 A `write-tty` that cannot be written is refused, and the link to the control
@@ -557,6 +560,25 @@ the answer is empty, and the log has an ERROR *"Command killed: it did not end
 in its time"*. Up to 7.34.57 `agent22` waited for it, and answered nobody
 meanwhile.
 
+By default, `install-package` takes the URL of any host. To accept some hosts
+only, name them in the json file of `agent22` (7.37.2+):
+
+```json
+"global": {
+    "Agent22.install_package_hosts": ["github.com", "packages.example.com"]
+}
+```
+
+A URL of another host is then refused, with the reason `host-not-allowed` in
+`data.reason`. The list is a second barrier: it helps when an attacker
+controls the deploy center that gives the URL and the sha256. The rules are:
+
+- The host must be one of the names, in any case. The port does not count.
+- A redirect of an accepted host is followed. The packages of a GitHub release
+  need it: `github.com` sends `curl` to another host.
+- No command changes the list. `agent22` reads it at its start.
+- It does not apply to `install-stored-package`, which downloads nothing.
+
 The root part of the install is a program of the package,
 `/usr/libexec/yuneta/install-package`. Root owns it, so `yuneta` cannot
 change it. The install has these steps:
@@ -630,7 +652,7 @@ Each step has a reason:
 (agent22-download-continues)=
 ### How a download continues
 
-A package has about 500 MB, and a bad link can cut the transfer many times.
+A package has about 400 MB, and a bad link can cut the transfer many times.
 From 7.37.1 on, the unit then runs `curl` again on the same file, and asks only
 for the bytes that are missing. The journal has one line for each cut:
 
@@ -991,7 +1013,7 @@ job, with a reason:
 | 3 | `config` | Makes sure that `.config` is the release configuration, with `yunetas config diff` (CLI 1.4.0 or newer). Up to 7.34.10 the job ran the `alldefconfig` script. The job never changes `.config`. | `config-not-release`, `step-failed` |
 | 4 | `ext-libs` | Runs `./extrae.sh && ./configure-libs.sh` when the installed external libraries are not those of the tag. `./extrae.sh` clones the libraries, and lasts `build_net_timeout` seconds at most. `./configure-libs.sh` compiles them with `jobs` jobs. It also uses the network, with the limits below. | `step-failed` |
 | 5 | `package` | Runs `yunetas package -y`. It builds the SDK from scratch and makes the package and its `.sha256` in `packages/<deb|rpm>/dist/`. | `step-failed` |
-| 6 | `projects` | Runs `yunetas build` of the registered projects, in the order of the registry. The step before made `outputs/` again without their yunos. | `step-failed` |
+| 6 | `projects` | Runs `yunetas build <project>` for each registered project, in the order of the registry. The step before made `outputs/` again without their yunos. A project that does not build does not end the job: see `projects_failed` below. | `step-failed` (the registry cannot be read) |
 
 The job has umask 002, so the group `yuneta` can write in what the job makes
 below `/yuneta`. A second user of the group can then build in the same tree.
@@ -1069,6 +1091,7 @@ restart.
     "package": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
     "cli_version": "1.1.2",
     "tag_cli_version": "1.1.2",
+    "projects_failed": [],
     "file": "yuneta-agent-7.32.10-1-amd64-debian-13.deb",
     "size": 413730112,
     "mtime": 1796206262,
@@ -1091,6 +1114,29 @@ When the job is `done`, `file`, `size`, `mtime` and `sha256` are the values
 that `list-built-packages` gives for the package. A job that a reboot or a
 `kill -9` stopped says `failed`, with the reason `job-lost`. A job that got
 a signal says `failed`, with the reason `stopped`.
+
+`projects_failed` (7.37.2+) names the registered projects that did not
+build. The package has no part of a project, so the job builds the other
+projects and ends `done`, with its package. The log has a WARNING for each
+one. For example:
+
+```json
+"state": "done",
+"projects_failed": [
+    {"name": "myapp", "reason": "build-failed"},
+    {"name": "oldapp", "reason": "no-directory"}
+]
+```
+
+| Reason | Why |
+|--------|-----|
+| `build-failed` | `yunetas build <project>` ended with an error. The log has its output. |
+| `no-directory` | The path of the registry is not a directory. |
+
+`outputs/` has no yunos of a project that failed. Correct the project and
+run `yunetas build <project>` on the node. Up to 7.37.1 the first project
+that failed ended the job, `failed` with `step-failed`: the projects after it
+were not built, and the answer did not give the package that was made.
 
 The job runs as the owner of the agents, in a process of its own (a daemon
 of `agent22`), with a niceness of 10 so that the yunos of the node go first.
@@ -1157,11 +1203,111 @@ out of range), and `busy` (a job runs).
 While a job runs, `upgrade-agent` refuses with `busy` too: both write the
 main agent on disk.
 
+(agent22-check-projects)=
+### The registered projects of a node
+
+Step 6 of `build-package` builds the registered projects as they are on the
+disk of the node. The job does not update them. `check-projects` (7.37.2+)
+says, for each one, what it has against its remote: the commits that nobody
+pulled, the commits that nobody pushed, and the changes that nobody
+committed. A registered project is one of `yunetas register-project`.
+
+```bash
+# 1. Start the job. The answer comes at once, with the job_id and the pid.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="check-projects"'
+
+# 2. Read the projects.
+ycommand --url=wss://<control center>:1997 <login options> \
+  -c 'command-agent agent_id=<node> cmd2agent="check-projects-status"'
+```
+
+This is a job that ended. `myapp` is two commits behind its remote and has a
+changed file. The network of the remote of `oldapp` did not answer:
+
+```json
+{
+    "job_id": "20261225T091500Z",
+    "pid": 5120,
+    "state": "done",
+    "reason": "",
+    "detail": "",
+    "started_at": "2026-12-25T09:15:00Z",
+    "ended_at": "2026-12-25T09:15:04Z",
+    "projects": [
+        {
+            "name": "myapp",
+            "path": "/yuneta/development/projects/myapp",
+            "branch": "main",
+            "commit": "4d1f0c6b8f0c1c2f7a90b7c5a0a5b8a3f6f6c001",
+            "remote_commit": "9a7be2f51d0f4a3f8d6c2b1e0f9a8b7c6d5e4f30",
+            "ahead": 0,
+            "behind": 2,
+            "dirty": true,
+            "error": "",
+            "error_detail": ""
+        },
+        {
+            "name": "oldapp",
+            "path": "/yuneta/development/projects/oldapp",
+            "branch": "main",
+            "commit": "0b5c3a1e2d4f60718293a4b5c6d7e8f901234567",
+            "remote_commit": "0b5c3a1e2d4f60718293a4b5c6d7e8f901234567",
+            "ahead": 0,
+            "behind": 0,
+            "dirty": false,
+            "error": "fetch-failed",
+            "error_detail": "fatal: unable to access 'https://git.example.com/oldapp.git/': Could not resolve host: git.example.com"
+        }
+    ]
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `branch`, `commit` | The branch that is checked out, and its commit. |
+| `remote_commit` | The commit of its upstream, the branch of the remote that it follows. |
+| `ahead`, `behind` | The commits that only the node has, and the commits that only the remote has. |
+| `dirty` | The work tree has changes: a changed file, a submodule at another commit, or a new file that `.gitignore` does not name. |
+| `error`, `error_detail` | Why the project cannot be checked: a word for a program, and a text for a person. The text has no user and no password of a URL. |
+
+A value that the job cannot know is `null`, or `""` when it is a text.
+
+| `error` | Why |
+|---------|-----|
+| `no-directory` | The path of the registry is not a directory. |
+| `not-a-repository` | The directory has no `.git`. |
+| `git-failed` | A git command failed: for example, a repository with no commit, or one of another user. |
+| `detached-head` | No branch is checked out, so there is nothing to compare with. |
+| `no-upstream` | The branch follows no branch of a remote. |
+| `fetch-failed`, `fetch-timeout` | `git fetch` failed, or did not end in `build_net_timeout` seconds. `remote_commit`, `ahead` and `behind` are those of the last fetch that worked. |
+
+A project with an error does not stop the job, which goes on with the next
+one. `state` is `idle` (no job ran), `running`, `done` or `failed`. While it is
+`running`, `projects` has the projects checked so far. The reasons of a job
+that `failed` are `bad-registry` (`~/.yuneta/projects.json` cannot be read),
+`stopped` (it got a signal), `job-lost` (a reboot or a `kill -9`) and
+`job-error`. `detail` has the text.
+
+The job runs `git fetch` in each project, and changes nothing else: no file, no
+branch and no index. It runs as the owner of the agents, with a niceness of 10
+and the umask 002. Nobody is there to type a password, so git asks for none: a
+project with a private remote needs a credential that the user of the agents
+can use alone. `build_net_timeout` is the limit of each fetch, one after
+the other. A transfer over HTTP or HTTPS that stalls ends in 120 seconds.
+
+The commands work on a package node too, because such a node can build its
+projects against its SDK. They refuse a
+[development machine](#agent22-development-machine). Their permission is
+`build-packages`. `agent22` keeps the files of the job in
+`/yuneta/agent/check-projects/`.
+
 (agent22-refusal-reasons)=
 ### Reasons of a refusal
 
 The commands of the packages (`list-built-packages`, `read-built-package`,
-`build-package`, `build-package-status`) and `upgrade-agent` give a reason
+`build-package`, `build-package-status`), the two of the projects
+(`check-projects`, `check-projects-status`) and `upgrade-agent` give a reason
 with a refusal (7.32.10+). The comment is for a person, and its words can
 change. A program reads `data.reason`:
 
@@ -1175,9 +1321,9 @@ change. A program reads `data.reason`:
 
 | Reason | Commands | Why |
 |--------|----------|-----|
-| `no-permission` | all five | The operator has no permission for the command. |
-| `development-machine` | the four of the packages | The node is a [development machine](#agent22-development-machine). |
-| `package-node` | all five | The node runs from a package. |
+| `no-permission` | all | The operator has no permission for the command. |
+| `development-machine` | the four of the packages, the two of the projects | The node is a [development machine](#agent22-development-machine). |
+| `package-node` | the four of the packages, `upgrade-agent` | The node runs from a package. |
 | `no-target` | `list-built-packages`, `read-built-package` | The os-release of the node gives no `ID` and `VERSION_ID`. |
 | `bad-parameter` | `read-built-package`, `build-package`, `build-package-status` | A value is out of range: `length`, `offset`, `jobs` or `lines`. |
 | `not-a-package` | `read-built-package` | The file is not one that `list-built-packages` gives. |
@@ -1185,8 +1331,9 @@ change. A program reads `data.reason`:
 | `bad-tag` | `build-package` | The tag is not digits and dots. |
 | `older-tag` | `build-package` | The tag is older than the version of `agent22`. The data also has `tag` and `running_version`. |
 | `busy` | `build-package`, `upgrade-agent` | A `build-package` job runs. |
+| `busy` | `check-projects` | A `check-projects` job runs. |
 | `busy` | `read-built-package` | The link to the control center holds an answer that is not sent yet (8 MiB or more). |
-| `launch-failed` | `build-package` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
+| `launch-failed` | `build-package`, `check-projects` | `agent22` cannot write the job or start it. The log of `agent22` says why. |
 
 The steps of a job that failed have reasons of their own, in the table of
 the steps above, and `job-lost` and `stopped`.
@@ -1403,7 +1550,7 @@ start. After a change in the main agent, a restart of `agent22` was necessary.
 | `restart-agent` | `restart-agent` |
 | `set-leaf` | `set-leaf` |
 | `list-built-packages`, `read-built-package` | `read-built-packages` |
-| `build-package`, `build-package-status` | `build-packages` |
+| `build-package`, `build-package-status`, `check-projects`, `check-projects-status` | `build-packages` |
 | `list-directory`, `read-file-chunk` | `read-files` |
 | `help` | none |
 
@@ -1417,7 +1564,7 @@ deploys the nodes:
 | `agent22-upload-packages` | `upload-packages` (`upload-package` and `list-stored-packages`) | 7.34.18 |
 | `agent22-upgrade-agent` | `upgrade-agent` | 7.32.5 |
 | `agent22-read-built-packages` | `read-built-packages` (`list-built-packages` and `read-built-package`) | 7.32.9 |
-| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
+| `agent22-build-packages` | `build-packages` (`build-package` and `build-package-status`, and `check-projects` and `check-projects-status` since 7.37.2). The tag that it builds is the version of the node after its next restart, so it grants as much as `upgrade-agent`. | 7.32.10 |
 | `agent22-restart-agent` | `restart-agent` | 7.34.21 |
 | `agent22-set-leaf` | `set-leaf`. It says who commands the main agent, so it grants as much as root over it. | 7.34.40 |
 
@@ -1567,5 +1714,5 @@ by default, so they run for that user too.
 
 ## Variant
 
-The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.37.1/yunos/c/yuno_agent22/src/main44.c)), a second flavour
+The same sources also build **`yuneta_agent44`** ([`main44.c`](https://github.com/artgins/yunetas/blob/7.37.2/yunos/c/yuno_agent22/src/main44.c)), a second flavour
 of the minimal agent.

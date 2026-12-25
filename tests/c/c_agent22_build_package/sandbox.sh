@@ -114,8 +114,37 @@ EOF
     echo '__version__ = "1.0.2"' > utils/python/tui_yunetas/yunetas/__version__.py
     $G add utils || exit 1
     $G commit -qam "$TAG_NEXT" && $G tag "$TAG_NEXT" && $G push -q origin main --tags || exit 1
-    printf '{"projects": [{"name": "proj1", "path": "/x"}, {"name": "proj2", "path": "/y"}]}\n' \
+    #   The registered projects: proj1 and proj2, clones of proj.git. For
+    #   check-projects the test puts projects-all.json in the place of the
+    #   registry, with a project for each case:
+    #     proj1  one commit of its own, a changed file, and behind one that
+    #            reached origin after its clone (only a fetch sees it)
+    #     proj2  as its remote
+    #     proj3  no directory       proj4  no repository
+    #     proj5  a detached HEAD    proj6  a branch with no upstream
+    #     proj7  a remote that refuses the connection, with a password in
+    #            its url            proj8, proj9  a remote that never answers
+    $G init -q --bare /yuneta/proj.git && mkdir /yuneta/projwork || exit 1
+    (cd /yuneta/projwork && $G init -q && echo one > f && $G add f && $G commit -qm one &&
+        $G push -q /yuneta/proj.git main) || exit 1
+    for n in 1 5 6 7 8 9; do
+        $G clone -q /yuneta/proj.git /yuneta/proj$n || exit 1
+    done
+    (cd /yuneta/projwork && echo two > f && $G commit -qam two && $G push -q /yuneta/proj.git main) || exit 1
+    $G clone -q /yuneta/proj.git /yuneta/proj2 || exit 1
+    (cd /yuneta/proj1 && echo own > own && $G add own && $G commit -qm own && echo changed >> f) || exit 1
+    mkdir /yuneta/proj4
+    $G -C /yuneta/proj5 checkout -q --detach || exit 1
+    $G -C /yuneta/proj6 checkout -q -b local --no-track || exit 1
+    $G -C /yuneta/proj7 remote set-url origin https://bob:hunter2@127.0.0.1:1/proj.git || exit 1
+    for n in 8 9; do
+        $G -C /yuneta/proj$n config protocol.ext.allow always || exit 1
+        $G -C /yuneta/proj$n remote set-url origin 'ext::sleep 60' || exit 1
+    done
+    printf '{"projects": [{"name": "proj1", "path": "/yuneta/proj1"}, {"name": "proj2", "path": "/yuneta/proj2"}]}\n' \
         > /yuneta/.yuneta/projects.json
+    python3 -I -c 'import json; print(json.dumps({"projects": [
+        {"name": f"proj{n}", "path": f"/yuneta/proj{n}"} for n in range(1, 10)]}))' > /yuneta/projects-all.json
     echo 8 > /yuneta/package-secs
 else
     mkdir -p $SRC/kernel $SRC/.git

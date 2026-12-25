@@ -317,7 +317,8 @@ Since 7.32.7 the builder strips the rest of the files of the build machine
 too, with the same rules as the `.deb` builder. In `conf/` it keeps only what
 the nginx build installs there. It takes out `sbin/*.old` and the
 `__pycache__` directories of `tools/`. Since 7.32.8, `outputs/` keeps only
-the files that the SDK installed. The rules
+the files that the SDK installed. Since 7.37.2 the benchmarks of `outputs/bin`
+go in the package `yuneta-perf`. The rules
 are in [the README of the `.deb`](../deb/README.md).
 
 - `%pre` copies `/yuneta/bin/nginx/conf/nginx.conf` to

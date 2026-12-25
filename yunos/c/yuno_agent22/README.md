@@ -54,7 +54,9 @@ describes them in *Taking a package of a source node*.
 `build-package tag=<tag>` (7.32.10+) has such a node make that package. The
 job checks out the tag (a detached HEAD, whatever `main` is at, since
 7.32.12), builds the external libraries when they changed, runs `yunetas
-package` and builds the registered projects. It runs as a daemon of `agent22` and answers at once.
+package` and builds each registered project. A project that does not build is
+in `projects_failed` of the status, and the job ends `done` with its package
+(7.37.2+). It runs as a daemon of `agent22` and answers at once.
 The tag is the version that the node runs after its next restart, so a tag
 older than `agent22` is refused with the reason `older-tag`. The job gives
 way to the yunos: a niceness of 10, and an `oom_score_adj` of 1000. It runs
@@ -80,6 +82,14 @@ in `data.reason`. The page describes them in *Building a package on a
 source node*. The job is the script `src/build_package_job.sh`: the binary
 carries it, made into `build_package_job.h` by `embed_text.cmake` at build
 time.
+
+`check-projects` (7.37.2+) asks each registered project of the node what it
+has against its remote, and `check-projects-status` gives the answer: branch,
+commits, commits ahead and behind, and changes not committed. It runs `git
+fetch` and changes no file. It has a job of its own,
+`src/check_projects_job.py`, that the binary carries in the same way. The
+permission is `build-packages`. The page describes it in *The registered
+projects of a node*.
 
 `list-directory path=<path>` and `read-file-chunk path=<path> offset=<n>`
 (7.34.4+) list a directory of the node and read a file, in chunks of 8 MiB

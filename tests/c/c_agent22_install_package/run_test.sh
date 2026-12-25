@@ -24,6 +24,11 @@
 #        /var/lib/yuneta/install-package, root's; agent22 wrote no script.
 #     3. An http url, and one with a curl glob ([], {}), are refused by
 #        agent22.
+#     3b. With Agent22.install_package_hosts ["GitHub.com", "example.com"], a
+#        url of another host is refused (host-not-allowed), also one that
+#        writes github.com as its user or in its path. The url of 2, of
+#        github.com, starts. One of example.com with a user and a port goes
+#        on to the next check (its sha256 is bad).
 #     4. install-package-status reads the result of root's directory, and
 #        the one an agent22 of 7.31.29 left in /yuneta/agent/install-package
 #        when root's has none.
@@ -106,6 +111,7 @@ cat > "$WORK/yuneta_agent22.json" <<'EOF'
         "agent22.timeout_shell_command": 1000,
         "authz.master": true,
         "authz.authz_service": "agent",
+        "Agent22.install_package_hosts": ["GitHub.com", "example.com"],
         "authz.initial_load": {
             "roles": [
                 {
@@ -170,6 +176,10 @@ timeout 120 unshare -rmn --pid --fork --mount-proc bash -c "
         'SH stat -c \"STATE MODE %a %u\" /var/lib/yuneta/install-package' \
         'install-package url=http://example.com/$PKG sha256=$SHA' \
         'install-package url=https://example.com/[1-1000000000]/$PKG sha256=$SHA' \
+        'DATA install-package url=https://example.org/$PKG sha256=$SHA' \
+        'DATA install-package url=https://github.com@example.org/$PKG sha256=$SHA' \
+        'DATA install-package url=https://example.org:443/github.com/$PKG sha256=$SHA' \
+        'DATA install-package url=https://bob@example.com:8443/$PKG sha256=bad' \
         'install-package-status' \
         'SH echo \"done 0\" > /var/lib/yuneta/install-package/result' \
         'install-package-status' \
@@ -244,6 +254,13 @@ answers "install-package url=https://example.com/\[1-1000000000\]/$PKG sha256=$S
     fail "a url with a curl glob ([1-1000000000]) was not refused"
 comments "install-package url=https://example.com/\[1-1000000000\]/$PKG sha256=$SHA" 1 | grep -q 'url must be https://' ||
     fail "a url with a curl glob was not refused by agent22 itself"
+#   3b. the hosts
+for u in "https://example.org/$PKG" "https://github.com@example.org/$PKG" "https://example.org:443/github.com/$PKG"; do
+    grep -F "DATA 'install-package url=$u " "$WORK/cc.out" | grep -q '"host-not-allowed"' ||
+        fail "a url of a host that is not in install_package_hosts was not refused: $u"
+done
+grep -F "install-package url=https://bob@example.com:8443/$PKG" "$WORK/cc.out" | grep -q 'sha256 must be 64 hex digits' ||
+    fail "a url of a host of install_package_hosts, with a user and a port, was refused for its host"
 #   4. install-package-status
 comments "$L_STATUS" 1 | grep -q 'install-package: no result (running, or none ran)' ||
     fail "install-package-status while it runs: not 'no result'"

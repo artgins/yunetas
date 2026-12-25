@@ -689,10 +689,6 @@ application's gate (one application).
   rule for a peer's data. Today a yuno that reads a peer's json must check
   each value with `json_is_*()` first. Proposed: a flag of the readers for
   a peer's data.
-- **`install-package` of agent22 takes a package from any `https://`
-  host** (from V105). A list of the hosts it accepts (an attribute of
-  agent22, empty for any) is a second barrier when the deploy center that
-  gives the URL is compromised.
 - **`ycommand` takes a secret only on its command line.** A command that
   sets a secret (`set-kc-config kc_admin_client_secret=`, `set-user` of a
   client link, `set-email-user`) puts it in the argv of `ycommand` for the
@@ -755,8 +751,9 @@ application's gate (one application).
 
 The user asked what is missing after 7.37.1. The sessions Yuneta Dev and Yuneta
 Deploy answered with these six proposals, in the order to do them. The user
-approved to write them here. No code is approved. What changes the behavior of
-today is off by default.
+approved the work on the same day, for the points on which the two sessions
+agree. What changes the behavior of today is off by default. Each entry goes
+out of this file with the release that has it.
 
 - **A store does not say which SDK can open it.** 7.36.0 has two formats that an
   older SDK does not know. An SDK of 7.35 or before writes plain records in an
