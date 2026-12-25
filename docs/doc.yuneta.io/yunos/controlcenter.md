@@ -671,7 +671,8 @@ When the network of many nodes fails, they are in the same email, because the ag
 waits 30 seconds (`alert_delay`).
 
 The attribute `timeout_node_lost` has the time in seconds. With `0`, no node
-is lost:
+is lost. When you change it, the time of the nodes that are not connected starts
+again:
 
 ```bash
 ycommand -c 'command-yuno id=<cc> service=__yuno__ command=write-attr gobj_name=controlcenter attribute=timeout_node_lost value=1800'

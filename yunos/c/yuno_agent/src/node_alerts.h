@@ -64,6 +64,12 @@ PUBLIC json_t *node_alerts_email(json_t *alerts, const char *node);
 PUBLIC void node_alerts_mailed(json_t *alerts);
 
 /*
+ *  That email did not go: `in_email` (not owned), a copy of the table made
+ *  before node_alerts_mailed(), says what is to be mailed again.
+ */
+PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *in_email);
+
+/*
  *  The alerts that ended leave the table (nobody gets an email of them).
  */
 PUBLIC void node_alerts_drop_ended(json_t *alerts);

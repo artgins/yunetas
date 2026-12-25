@@ -75,6 +75,12 @@ key is local (the channel a message came in by and a pointer of this process),
 and the queue sends what it keeps to the peer. Up to 7.30.26 it was queued (red:
 *"the queue with_metadata keeps no __temp__"*).
 
+At the end `output-q3` is stopped while it refuses messages
+(`min_free_disk_percentage` `101`), and it starts with its queue blocked again. The
+yuno is degraded by `queue_not_open`. When the try of the gate opens the queue, the
+yuno is degraded by `queue_refuses_messages`, because the disk is still too full
+(red: the yuno says `ok` while its gate refuses messages).
+
 ## Run
 
 ```bash

@@ -7,7 +7,9 @@
 #
 #   0. install-binary keeps in the row of the binary how it was built, and the
 #      command print-role of the yuno says the same.
-#   1. A yuno that says nothing: not busy, health ok, verdict ok.
+#   1. A yuno that says nothing: not busy, health ok, verdict ok. A ycommand
+#      is not a yuno: it says nothing to the agent (run_test.sh looks at the
+#      log of the agent).
 #   2. Busy: check-yunos says it, with its code and its text. kill-yuno (with
 #      force=1 too), deactivate-snap all=1 and activate-snap are refused at
 #      once, name the yuno, and it goes on with the same pid.
@@ -23,8 +25,9 @@
 #   9. Its loop blocked for some seconds: the watcher says it, and the yuno
 #      says the end of it. With restart_loop_blocked the watcher ends it, and
 #      launches it again: verdict restarted. run_test.sh looks at the logs.
-#   10. The oldest SDK of its stores. One that the binary of the snap meets:
-#      activate-snap goes on. A later one: refused at once, nothing done, with
+#   10. The oldest SDK of its stores. The yuno reads a store that an SDK
+#      7.37 compressed, which says no version: it says 7.36.0 then, and not at
+#      its next start. The binary of the snap meets it: activate-snap goes on. A later one: refused at once, nothing done, with
 #      the yuno, its SDK and the one it needs; and also with a new process
 #      that does not say it. A text that is no version is ignored.
 #   Then the agent is started again (--after-restart): the yuno, alive and
@@ -39,6 +42,7 @@ import base64
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -94,6 +98,7 @@ async def snap_refused(ws, what):
     check("%s: the yuno, its SDK and the one it needs: %s" % (what, data),
         len(data) == 1 and data[0].get("id") == YID and data[0].get("yuno_role") == "status_teller"
         and data[0].get("yuno_name") == "x" and data[0].get("min_sdk_version") == "99.0.0"
+        and data[0].get("yuno_disabled") is False
         and data[0].get("yuneta_version", "").count(".") == 2 and data[0].get("role_version"))
 
 
@@ -171,6 +176,10 @@ async def main():
     check("1. not busy, health ok", row.get("busy") is False and row.get("health") == "ok"
         and row.get("busy_since") == 0 and row.get("health_since") == 0)
     check("1. no yuno degraded", data.get("counts", {}).get("degraded") == 0)
+
+    for i in range(3):
+        r = subprocess.run(["/yuneta/bin/ycommand", "-c", "list-yunos"], capture_output=True, text=True, timeout=10)
+        check("1. a ycommand", r.returncode == 0 and "status_teller" in r.stdout)
 
     #   2. busy
     r = await ask(ws, "shoot-snap", {"name": "s1"})
@@ -281,7 +290,9 @@ async def main():
 
     #   10. the oldest SDK of its stores
     check("10. nothing said: %r" % row.get("min_sdk_version"), row.get("min_sdk_version") == "")
-    await tell(ws, "tell-min-sdk sdk=7.36.0")
+    r = await ask(ws, "command-yuno id=%s service=status_teller command=read-compressed-store" % YID, {})
+    check("10. read-compressed-store: %s" % r.get("comment"),
+        r.get("result") == 0 and r.get("comment") == "before the read: ''")
     row, data = await row_when(ws, "10. said", lambda r: r["min_sdk_version"] == "7.36.0")
     active = await activated(ws, "10. activate-snap", "activate-snap", {"name": "s1"})
     check("10. s1 is active: %s" % active, active == [True])

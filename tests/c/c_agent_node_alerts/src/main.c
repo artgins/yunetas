@@ -105,6 +105,39 @@ PRIVATE void test_table(void)
     node_alerts_mailed(alerts);
     ok_or_fail(json_object_size(alerts)==0, "its end mailed, it leaves the table");
 
+    /*
+     *  An email that did not go: "p" ended before it, "q" started, "r" was
+     *  mailed before and ended, "s" was mailed before and lasts. After it "p"
+     *  starts again, "q" ends and "t" is new.
+     */
+    json_t *others = json_object();
+    start(others, "r", "one");
+    start(others, "s", "one");
+    node_alerts_mailed(others);
+    start(others, "p", "one");
+    node_alert_off(others, "p");
+    start(others, "q", "one");
+    node_alert_off(others, "r");
+    json_t *in_email = json_deep_copy(others);
+    node_alerts_mailed(others);
+    ok_or_fail(!node_alerts_to_mail(others), "all said by the email");
+    start(others, "p", "one");
+    node_alert_off(others, "q");
+    start(others, "t", "one");
+    node_alerts_not_mailed(others, in_email);
+    ok_or_fail(field(others, "p", "mailed")==0 && field(others, "p", "times")==2 && field(others, "p", "until")==0,
+        "not sent: an alert that started again has its 2 starts to mail");
+    ok_or_fail(field(others, "q", "mailed")==0 && field(others, "q", "times")==1 && field(others, "q", "until")>0,
+        "not sent: one that ended after it has its start and its end to mail");
+    ok_or_fail(field(others, "r", "mailed")==1 && field(others, "r", "until")>0,
+        "not sent: an end that it said is to mail again");
+    ok_or_fail(field(others, "s", "mailed")==1 && field(others, "s", "until")==0,
+        "not sent: one that lasts and an email said, as it was");
+    ok_or_fail(field(others, "t", "mailed")==0 && field(others, "t", "times")==1,
+        "not sent: one that started after it, as it was");
+    JSON_DECREF(in_email)
+    JSON_DECREF(others)
+
     start(alerts, "b", "one");
     node_alert_off(alerts, "b");
     start(alerts, "b", "one");

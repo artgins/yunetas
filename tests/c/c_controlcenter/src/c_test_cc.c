@@ -193,6 +193,7 @@ typedef struct _PRIVATE_DATA {
 
     hgobj node_back;        // case 61: the session of the node that comes back in time
     hgobj node_not_it;      // case 61: a session with the uuid of a node, and not its key
+    hgobj node_always;      // case 61: a node connected while timeout_node_lost goes from 0 to 1
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -5720,8 +5721,12 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
  *      other has it because set-lost-alert says so. In phase 4 the same
  *      command takes the alert of uuid-lost-3 away, and list-nodes says
  *      which nodes have it.
+ *      With timeout_node_lost 0 one node leaves (uuid-lost-9) and one stays
+ *      (uuid-lost-10): once it is 1 again, the first has its alert.
  ***************************************************************************/
-#define LOST_NODES 6
+#define LOST_NODES 8
+#define LOST_9     6    // it leaves with timeout_node_lost 0
+#define LOST_10    7    // connected all the time
 
 PRIVATE const struct {
     const char *uuid;
@@ -5733,7 +5738,9 @@ PRIVATE const struct {
     {"uuid-lost-3", "host-lost-3", "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"},
     {"uuid-lost-4", "host-lost-4", "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a"},
     {"uuid-lost-5", "host-lost-5", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"},
-    {"uuid-lost-6", "host-lost-6", "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a"}
+    {"uuid-lost-6", "host-lost-6", "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a"},
+    {"uuid-lost-9", "host-lost-9", "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e"},
+    {"uuid-lost-10", "host-lost-10", "8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e8e"}
 };
 
 PRIVATE hgobj open_lost_node(hgobj gobj, int n, const char *name)
@@ -5804,11 +5811,30 @@ PRIVATE int test_nodes_leave(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
 
-    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 0);     // the nodes of the cases before
-    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 1);
+    /*
+     *  The nodes of the cases before: nobody wants their alert
+     */
+    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
+    json_t *jn_nodes = gobj_list_nodes(treedb, "nodes", 0, 0, gobj);
+    size_t idx; json_t *jn_node;
+    json_array_foreach(jn_nodes, idx, jn_node) {
+        json_decref(gobj_update_node(treedb, "nodes", json_pack("{s:s, s:s}",
+            "id", kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED), "lost_alert", "off"), 0, gobj));
+    }
+    JSON_DECREF(jn_nodes)
+
+    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 0);
     for(int i = 0; i < LOST_NODES; i++) {
         ret += accept_node_with(gobj, priv->client1, lost_nodes[i].uuid, lost_nodes[i].key,
             0, "accepted", "61: accept-node");
+    }
+    hgobj channel9 = open_lost_node(gobj, LOST_9, lost_nodes[LOST_9].host);
+    agent_channel_closes(gobj, channel9);
+    close_session(channel9);
+    priv->node_always = open_lost_node(gobj, LOST_10, lost_nodes[LOST_10].host);
+    gobj_write_integer_attr(priv->cc, "timeout_node_lost", 1);
+
+    for(int i = 0; i < LOST_9; i++) {
         hgobj channel = open_lost_node(gobj, i, lost_nodes[i].host);
         agent_channel_closes(gobj, channel);
         close_session(channel);
@@ -5827,8 +5853,9 @@ PRIVATE int test_nodes_lost(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
 
-    ret += check_lost_nodes(gobj, "uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
+    ret += check_lost_nodes(gobj, "uuid-lost-9 uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
         "61: the nodes that did not come back");
+    ret += set_lost_alert(gobj, "uuid-lost-9", FALSE);
     hgobj channel = open_lost_node(gobj, 0, "lost-1-back");
     ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
         "61: a node that comes back");
@@ -5855,6 +5882,7 @@ PRIVATE int test_nodes_lost(hgobj gobj)
     close_session(channel2);
     close_session(priv->node_back);
     close_session(priv->node_not_it);
+    close_session(priv->node_always);
     return ret;
 }
 

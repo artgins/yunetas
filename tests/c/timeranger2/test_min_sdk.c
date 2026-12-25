@@ -13,6 +13,8 @@
  *      4. a store compressed by an SDK that did not write it (7.36, 7.37)
  *         gets it when a master reads a compressed file, and not from a
  *         replica.
+ *         Who opened the store is told each time the versions go up
+ *         (tranger2_set_min_sdk_callback()), in 2, 3 and 4: a replica, never.
  *      5. a store that a newer SDK must write: a master is refused, with
  *         nothing written and the lock free, and a replica reads.
  *      6. a store that a newer SDK must read: a replica is refused too.
@@ -175,6 +177,14 @@ PRIVATE int compress(json_t *tranger)
     return files;
 }
 
+/*  The callback of tranger2_set_min_sdk_callback()  */
+PRIVATE void on_min_sdk(json_t *tranger, void *user_data)
+{
+    if(strcmp(tranger2_min_sdk_version(tranger, TRUE), "7.36.0") == 0) {    // the new one already
+        (*(int *)user_data)++;
+    }
+}
+
 PRIVATE int records_read;
 PRIVATE int on_record(
     json_t *tranger,
@@ -215,14 +225,17 @@ PRIVATE int read_all(json_t *tranger)
 PRIVATE int test_formats(void)
 {
     int result = 0;
+    int told = 0;
     json_t *tranger;
 
     set_expected_results("1. a plain store", NULL, NULL, NULL, 1);
     tranger = startup(TRUE);
+    tranger2_set_min_sdk_callback(tranger, on_min_sdk, &told);
     result += expect("1. to read", tranger2_min_sdk_version(tranger, FALSE), "");
     result += expect("1. to write", tranger2_min_sdk_version(tranger, TRUE), "");
     result += expect_int("1. the records", read_all(tranger), RECORDS);
     result += expect_marker("1. the file", "");
+    result += expect_int("1. nobody told", told, 0);
     result += test_json(NULL);
 
     set_expected_results("2. a store with keys",
@@ -231,7 +244,9 @@ PRIVATE int test_formats(void)
     result += expect_marker("2. the file", "7.36.0 7.36.0");
     result += expect("2. to read", tranger2_min_sdk_version(tranger, FALSE), "7.36.0");
     result += expect("2. to write", tranger2_min_sdk_version(tranger, TRUE), "7.36.0");
+    result += expect_int("2. told", told, 1);
     result += expect_int("2. the keys again", set_keys(tranger, TRUE), 0);
+    result += expect_int("2. not told again", told, 1);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 
@@ -273,7 +288,9 @@ PRIVATE int test_formats(void)
     set_expected_results("3. a compressed file",
         json_pack("[{s:s}]", "msg", MSG_NOW_NEEDS), NULL, NULL, 1);
     tranger = startup(TRUE);
+    tranger2_set_min_sdk_callback(tranger, on_min_sdk, &told);
     result += expect_int("3. compressed", compress(tranger), 1);
+    result += expect_int("3. told", told, 2);
     result += expect_marker("3. the file", "7.36.0 7.36.0");
     result += expect_int("3. the records compressed", read_all(tranger), RECORDS);
     tranger2_shutdown(tranger);
@@ -282,7 +299,9 @@ PRIVATE int test_formats(void)
     unlink(path_marker);
     set_expected_results("4. compressed by an SDK that did not say it, a replica", NULL, NULL, NULL, 1);
     tranger = startup(FALSE);
+    tranger2_set_min_sdk_callback(tranger, on_min_sdk, &told);
     result += expect_int("4. the records in a replica", read_all(tranger), RECORDS);
+    result += expect_int("4. a replica is not told", told, 2);
     result += expect_marker("4. a replica writes nothing", "");
     tranger2_shutdown(tranger);
     result += test_json(NULL);
@@ -290,8 +309,21 @@ PRIVATE int test_formats(void)
     set_expected_results("4. the same, a master",
         json_pack("[{s:s}]", "msg", MSG_NOW_NEEDS), NULL, NULL, 1);
     tranger = startup(TRUE);
+    tranger2_set_min_sdk_callback(tranger, on_min_sdk, &told);
     result += expect_int("4. the records in a master", read_all(tranger), RECORDS);
     result += expect_marker("4. a master says it", "7.36.0 7.36.0");
+    result += expect_int("4. told", told, 3);
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+
+    unlink(path_marker);
+    set_expected_results("4. with its callback taken away",
+        json_pack("[{s:s}]", "msg", MSG_NOW_NEEDS), NULL, NULL, 1);
+    tranger = startup(TRUE);
+    tranger2_set_min_sdk_callback(tranger, on_min_sdk, &told);
+    tranger2_set_min_sdk_callback(tranger, NULL, NULL);
+    result += expect_int("4. the records again", read_all(tranger), RECORDS);
+    result += expect_int("4. nobody told", told, 3);
     tranger2_shutdown(tranger);
     result += test_json(NULL);
 

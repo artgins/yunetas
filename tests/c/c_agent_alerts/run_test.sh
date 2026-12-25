@@ -101,8 +101,10 @@ grep -q "^first agent exit code 0$" "$WORK/client.rc" || fail "the agent did not
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not sent")
 [ "$n" = "1" ] || fail "$n ERRORs of an email with no emailsender, expected 1"
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not in the queue of emailsender")
+[ "$n" = "1" ] || fail "$n ERRORs of an email that emailsender refuses, expected 1"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
-[ "$n" = "1" ] || fail "$n ERRORs in the log of the agent, expected 1"
+[ "$n" = "2" ] || fail "$n ERRORs in the log of the agent, expected 2"
 grep -aq "a gobj ended without saying" "$WORK/agent.log" "$WORK/yuno.log" && fail "an alert or a fault forgotten: its gobj is there"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"

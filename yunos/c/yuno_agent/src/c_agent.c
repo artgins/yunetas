@@ -196,6 +196,7 @@ PRIVATE void retry_alerts_email(hgobj gobj, json_t *yuno);
 PRIVATE void end_alerts_of_gone_yunos(hgobj gobj);
 PRIVATE void arm_alerts_email(hgobj gobj);
 PRIVATE void send_alerts_email(hgobj gobj);
+PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, const char *comment);
 PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
@@ -1641,6 +1642,8 @@ typedef struct _PRIVATE_DATA {
     hgobj alerts_timer;
     BOOL alerts_email_armed;
     BOOL alerts_email_failed;       // said: no emailsender takes it
+    BOOL alerts_email_refused;      // said: emailsender does not queue it
+    json_t *alerts_in_email;        // {yuno_id, alerts}: of the email that waits for the answer of emailsender
     uint64_t t_alerts_email;        // msectimer: no email before
 
     /*
@@ -2000,6 +2003,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->yuno_opens);
     JSON_DECREF(priv->yunos_status);
     JSON_DECREF(priv->node_alerts);
+    JSON_DECREF(priv->alerts_in_email);
     JSON_DECREF(priv->stopped_yunos);
     if(priv->check_binaries_fd >= 0) {
         close(priv->check_binaries_fd);
@@ -18371,7 +18375,8 @@ PRIVATE void arm_alerts_email(hgobj gobj)
         node_alerts_drop_ended(priv->node_alerts);
         return;
     }
-    if(priv->alerts_email_armed || priv->alerts_email_failed || !node_alerts_to_mail(priv->node_alerts)) {
+    if(priv->alerts_email_armed || priv->alerts_email_failed || priv->alerts_in_email ||
+            !node_alerts_to_mail(priv->node_alerts)) {
         return;
     }
     json_int_t delay = gobj_read_integer_attr(gobj, "alert_delay");
@@ -18421,8 +18426,14 @@ PRIVATE void send_alerts_email(hgobj gobj)
             "subject", json_object_get(jn_email, "subject"),
             "body", json_object_get(jn_email, "body")
         );
+        kw_set_subdict_value(gobj, kw_email, "__md_iev__", "agent_alerts_email",
+            json_pack("{s:s}", "yuno_id", SDATA_GET_ID(yuno)));
         if(command_to_yuno(gobj, yuno, "send-email", kw_email, gobj) >= 0) {
             sent = TRUE;
+            priv->alerts_in_email = json_pack("{s:s, s:o}",     // arm_alerts_email(): one at a time
+                "yuno_id", SDATA_GET_ID(yuno),
+                "alerts", json_deep_copy(priv->node_alerts)
+            );
             break;
         }
     }
@@ -18444,6 +18455,44 @@ PRIVATE void send_alerts_email(hgobj gobj)
     JSON_DECREF(jn_email)
     node_alerts_mailed(priv->node_alerts);
     priv->t_alerts_email = start_msectimer(gobj_read_integer_attr(gobj, "alert_min_period"));
+}
+
+/***************************************************************************
+ *  What the emailsender `yuno_id` did with the email of the alerts. Not in
+ *  its queue: its alerts are to be mailed again, `alert_min_period` later.
+ *  An emailsender that ended with no answer did not queue it, as far as the
+ *  agent knows: an email twice is better than none.
+ ***************************************************************************/
+PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, const char *comment)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->alerts_in_email ||
+            strcmp(kw_get_str(gobj, priv->alerts_in_email, "yuno_id", "", KW_REQUIRED), yuno_id)!=0) {
+        return;     // no email of it waits
+    }
+    if(queued) {
+        priv->alerts_email_refused = FALSE;
+    } else {
+        node_alerts_not_mailed(
+            priv->node_alerts,
+            kw_get_dict(gobj, priv->alerts_in_email, "alerts", 0, KW_REQUIRED)
+        );
+        if(!priv->alerts_email_refused) {
+            priv->alerts_email_refused = TRUE;
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "The email of the alerts is not in the queue of emailsender: tried again later",
+                "yuno_id",      "%s", yuno_id,
+                "alert_to",     "%s", gobj_read_str_attr(gobj, "alert_to"),
+                "comment",      "%s", comment,
+                NULL
+            );
+        }
+    }
+    JSON_DECREF(priv->alerts_in_email)
+    arm_alerts_email(gobj);
 }
 
 /***************************************************************************
@@ -18766,10 +18815,12 @@ PRIVATE json_t *refuse_snap_of_older_sdk(
         const char *yuneta_version = sdk_of_binary(gobj,
             kw_get_str(gobj, binary, "binary", "", KW_REQUIRED), jn_versions);
         if(version_cmp(yuneta_version, min_sdk_version) < 0) {
-            json_array_append_new(jn_old, json_pack("{s:s, s:s, s:s, s:s, s:s, s:s}",
+            // disabled in the snap too: enabled some day, that binary opens the store
+            json_array_append_new(jn_old, json_pack("{s:s, s:s, s:s, s:b, s:s, s:s, s:s}",
                 "id", yuno_id,
                 "yuno_role", yuno_role,
                 "yuno_name", kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED),
+                "yuno_disabled", kw_get_bool(gobj, yuno, "yuno_disabled", 0, KW_REQUIRED),
                 "role_version", role_version,
                 "yuneta_version", yuneta_version,
                 "min_sdk_version", min_sdk_version
@@ -20610,6 +20661,7 @@ PRIVATE void kill_running_yuno(hgobj gobj, json_t *yuno, json_t *jn_killed)
         );
     }
     json_object_del(priv->yunos_status, SDATA_GET_ID(yuno));
+    alerts_email_answer(gobj, SDATA_GET_ID(yuno), FALSE, "the yuno is stopped, with no answer");
     kill_yuno(gobj, yuno);
     note_killed(gobj, jn_killed, SDATA_GET_ID(yuno), jn_pids);
     JSON_DECREF(jn_pids)
@@ -23040,6 +23092,11 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     json_object_set_new(priv->yunos_status, yuno_id, jn_status);
     keep_min_sdk(gobj, yuno_id, json_string_value(json_object_get(kw, "min_sdk_version")));
 
+    if(json_object_get(priv->stopped_yunos, yuno_id)) {
+        KW_DECREF(kw)
+        return 0;   // kill_yuno() ended its alerts: what it says while it stops starts none
+    }
+
     json_t *yuno = gobj_get_node(
         priv->resource,
         "yunos",
@@ -23280,13 +23337,23 @@ PRIVATE int ac_command_yuno_answer(hgobj gobj, gobj_event_t event, json_t *kw, h
     if(for_agent) {
         /*
          *  Command requested by the agent itself: nothing to forward. The
-         *  answer to a publish-stats says whether the yuno publishes; any
+         *  answer to a publish-stats says whether the yuno publishes, the
+         *  one to the send-email of the alerts whether it is queued; any
          *  other that failed (a trace-on-yuno) is said.
          */
         json_t *jn_publish_md = kw_get_dict(gobj, kw, "__md_iev__`agent_publish", 0, 0);
+        json_t *jn_alerts_md = kw_get_dict(gobj, kw, "__md_iev__`agent_alerts_email", 0, 0);
         if(jn_publish_md) {
             if(answer_is_of_its_yuno(gobj, event, jn_publish_md, kw)) {
                 publication_answer(gobj, jn_publish_md, kw);
+            }
+        } else if(jn_alerts_md) {
+            if(answer_is_of_its_yuno(gobj, event, jn_alerts_md, kw)) {
+                alerts_email_answer(gobj,
+                    kw_get_str(gobj, jn_alerts_md, "yuno_id", "", KW_REQUIRED),
+                    kw_get_int(gobj, kw, "result", -1, KW_WILD_NUMBER) >= 0,
+                    kw_get_str(gobj, kw, "comment", "", 0)
+                );
             }
         } else if(kw_get_int(gobj, kw, "result", 0, KW_WILD_NUMBER) < 0) {
             gobj_log_warning(gobj, 0,
@@ -23733,6 +23800,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     );
 
     json_object_del(priv->yunos_status, SDATA_GET_ID(yuno));
+    alerts_email_answer(gobj, SDATA_GET_ID(yuno), FALSE, "the yuno ended with no answer");
     if(!json_object_get(priv->stopped_yunos, SDATA_GET_ID(yuno))) {
         yuno_is_down(gobj, yuno, TRUE);
     }

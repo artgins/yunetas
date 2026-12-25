@@ -9,7 +9,7 @@
 #   certificate for its 1993. The log of the yuno has one WARNING of a gobj
 #   that ended without saying that its work was over (case 6).
 #
-#   Usage: run_test.sh <yuneta_agent binary> <status_teller binary>
+#   Usage: run_test.sh <yuneta_agent binary> <status_teller binary> <ycommand binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
 #
 #   Copyright (c) 2026, ArtGins.
@@ -22,6 +22,7 @@
 HERE=$(dirname "$(readlink -f "$0")")
 AGENT="$1"
 YUNO="$2"
+YCOMMAND="$3"
 CLIENT="$HERE/../c_agent_sandbox/client.py"
 skip() {
     echo "SKIPPED: $1"
@@ -29,6 +30,7 @@ skip() {
 }
 [ -x "$AGENT" ] || skip "no agent binary at '$AGENT' (built by yunetas build)"
 [ -x "$YUNO" ] || skip "no status_teller binary at '$YUNO' (built with the tests)"
+[ -x "$YCOMMAND" ] || skip "no ycommand binary at '$YCOMMAND' (built by yunetas build)"
 [ -f "$CLIENT" ] || skip "no client at '$CLIENT'"
 python3 -c "import websockets" 2>/dev/null || skip "python3 without the websockets module"
 command -v ip >/dev/null || skip "no 'ip' command to bring up the loopback of the sandbox"
@@ -42,6 +44,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cp "$AGENT" "$WORK/yuneta_agent"
 cp "$YUNO" "$WORK/status_teller"
+cp "$YCOMMAND" "$WORK/ycommand"
 cp "$CLIENT" "$WORK/sandbox_client.py"
 cp "$HERE/client.py" "$HERE/agent.json" "$WORK/"
 printf 'yuneta:x:0:0:yuneta:/yuneta:/bin/bash\n' > "$WORK/passwd"
@@ -54,6 +57,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
     mount --bind '$WORK/group' /etc/group || exit 1
     mkdir -p /yuneta/agent/certs /yuneta/realms/agent /yuneta/store/certs /yuneta/bin
     cp '$WORK/yuneta_agent' /yuneta/agent/yuneta_agent
+    cp '$WORK/ycommand' /yuneta/bin/ycommand
     cp '$WORK/agent.json' /yuneta/agent/yuneta_agent.json
     cd /yuneta/agent
     ulimit -c 0
@@ -100,6 +104,7 @@ n=$(grep -ac "a gobj ended without saying that its work is over: not busy any mo
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
+grep -aq "ack not from a yuno: dropped" "$WORK/agent.log" && fail "a ycommand said a status to the agent"
 expect() {      # <times> <message in the log of the yuno>
     n=$(grep -a "^ERROR" "$WORK/yuno.log" | grep -ac "\"msg\": \"$2\"")
     [ "$n" = "$1" ] || fail "'$2': $n ERRORs, expected $1"

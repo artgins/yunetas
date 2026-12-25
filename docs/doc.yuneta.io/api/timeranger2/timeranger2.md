@@ -5211,6 +5211,52 @@ if(!empty_string(min_sdk)) {
 
 ---
 
+(tranger2_set_min_sdk_callback)=
+## [`tranger2_set_min_sdk_callback()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/timeranger2/src/timeranger2.c#L1)
+
+Know when the versions of [](#tranger2_min_sdk_version) go up while the store is
+open. Three things raise them: the keys of the store, the first compressed file, and
+the read of a file that an SDK 7.36 or 7.37 compressed.
+
+```C
+typedef void (*tranger2_min_sdk_callback_t)(json_t *tranger, void *user_data);
+
+int tranger2_set_min_sdk_callback(
+    json_t                     *tranger,
+    tranger2_min_sdk_callback_t callback,
+    void                       *user_data
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `callback` | `tranger2_min_sdk_callback_t` | The function to call. `NULL` removes the one there is. |
+| `user_data` | `void *` | Passed to the callback. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+A tranger has one callback. The function of the tranger that raises the version calls
+it, so the callback must not shut the tranger. A replica never raises the versions, and
+its callback is not called. Example:
+
+```C
+PRIVATE void on_min_sdk(json_t *tranger, void *user_data)
+{
+    printf("Now it needs an SDK %s\n", tranger2_min_sdk_version(tranger, TRUE));
+}
+
+tranger2_set_min_sdk_callback(tranger, on_min_sdk, NULL);
+```
+
+---
+
 (tranger2_sync)=
 ## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/timeranger2/src/timeranger2.c#L3002)
 

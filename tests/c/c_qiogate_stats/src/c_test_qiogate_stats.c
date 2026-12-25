@@ -530,7 +530,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             break;
 
-        default:
+        case 3:
             {
                 check(gobj, "the try of the gate opens the queue: queue_ready true",
                     gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
@@ -607,10 +607,49 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     gobj
                 );
                 check(gobj, "a message with a __temp__ is queued", ret == 0);
+
+                /*
+                 *  Stopped while it refuses messages, and started with a
+                 *  queue that cannot be opened: the try that opens it finds
+                 *  a gate that refuses them still
+                 */
+                gobj_write_integer_attr(priv->gobj_q3, "min_free_disk_percentage", 101);
+                usleep(1100*1000);      // the free disk is looked at once a second
+                check(gobj, "output-q3 refuses messages", gobj_send_event(
+                    priv->gobj_q3,
+                    EV_SEND_MESSAGE,
+                    json_pack("{s:s, s:i}", "id", "1", "n", N_HELD + 4),
+                    gobj
+                ) == -1);
                 gobj_stop(priv->gobj_q3);
                 check(gobj, "the queue with_metadata keeps no __temp__", queued_without_temp(gobj));
-                set_yuno_must_die();
+                check(gobj, "its yuno is not degraded with the gate stopped",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "ok")==0
+                );
+                rename(QUEUES_PATH "/blocked", QUEUES_PATH "/away");
+                int fd = open(QUEUES_PATH "/blocked", O_CREAT|O_WRONLY, 0660);
+                if(fd >= 0) {
+                    close(fd);
+                }
+                gobj_start(priv->gobj_q3);
+                check(gobj, "output-q3 starts with its queue not open",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_not_open")==0
+                );
+                unlink(QUEUES_PATH "/blocked");
+                rename(QUEUES_PATH "/away", QUEUES_PATH "/blocked");
+                set_timeout(priv->timer, 2000);     // its try at 1 s
             }
+            break;
+
+        default:
+            check(gobj, "the try of output-q3 opens the queue",
+                gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
+            );
+            check(gobj, "and the yuno is degraded, because the gate refuses messages",
+                strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_refuses_messages")==0
+            );
+            gobj_stop(priv->gobj_q3);
+            set_yuno_must_die();
             break;
     }
 

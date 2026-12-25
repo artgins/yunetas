@@ -632,6 +632,21 @@ PUBLIC int tranger2_require_keys(json_t *tranger);
 PUBLIC const char *tranger2_min_sdk_version(json_t *tranger, BOOL to_write);
 
 /*
+   `callback` is called each time the version of above goes up while the
+   store is open (7.38.0): keys are set, a file is compressed, or a file
+   that an SDK 7.36 or 7.37 compressed is read, that wrote no version. It is
+   called from the function of the tranger that did it, so it must not shut
+   the tranger. Only for a master: a replica never moves the version. One
+   per tranger; NULL takes it away. Always returns 0.
+*/
+typedef void (*tranger2_min_sdk_callback_t)(json_t *tranger, void *user_data);
+PUBLIC int tranger2_set_min_sdk_callback(
+    json_t *tranger,
+    tranger2_min_sdk_callback_t callback,
+    void *user_data
+);
+
+/*
    Durability against a power cut. An append does not wait for the disk
    (write(), no fsync()): the kernel has the bytes, so a yuno that dies
    loses nothing, and a machine that loses power loses what the kernel had

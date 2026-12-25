@@ -87,6 +87,7 @@ PRIVATE int open_queue(hgobj gobj);
 PRIVATE void queue_not_ready(hgobj gobj, BOOL retry);
 PRIVATE void open_queue_again(hgobj gobj);
 PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
+PRIVATE void say_health_of_open_queue(hgobj gobj);
 PRIVATE int send_batch_messages(
     hgobj gobj,
     q_msg_t *msg,
@@ -415,9 +416,7 @@ PRIVATE int mt_start(hgobj gobj)
     } else {
         trq_load(priv->trq_msgs);
         priv->alert_level = queue_alert_level(gobj);
-        if(priv->refusing_msgs) {   // since before its last stop, which took the fault back
-            say_health(gobj, "queue_refuses_messages", gobj_read_str_attr(gobj, "tranger_database"));
-        }
+        say_health_of_open_queue(gobj);
     }
 
     return 0;
@@ -945,6 +944,21 @@ PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
 }
 
 /***************************************************************************
+ *  The queue is open. A gate that refused messages before its last stop
+ *  refuses them until its next look at the disk
+ ***************************************************************************/
+PRIVATE void say_health_of_open_queue(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->refusing_msgs) {
+        say_health(gobj, "queue_refuses_messages", gobj_read_str_attr(gobj, "tranger_database"));
+    } else {
+        say_health(gobj, NULL, NULL);
+    }
+}
+
+/***************************************************************************
  *  The queue could not be opened at the start. The queue is the role of a
  *  qiogate: with exitOnError (-1 by default) the yuno exits here, at the
  *  open, with one ERROR, and its watcher launches it again (up to 7.30.17
@@ -1033,7 +1047,7 @@ PRIVATE void open_queue_again(hgobj gobj)
         "msgs_in_queue","%ld", (long)trq_size(priv->trq_msgs),
         NULL
     );
-    say_health(gobj, NULL, NULL);
+    say_health_of_open_queue(gobj);
 
     if(priv->bottom_side_opened) {
         send_batch_messages(gobj, 0, NULL);

@@ -2731,6 +2731,13 @@ PRIVATE int store_needs_sdk(
     );
     json_object_update(tranger, jn_marker);
     JSON_DECREF(jn_marker)
+
+    tranger2_min_sdk_callback_t callback = (tranger2_min_sdk_callback_t)(size_t)json_integer_value(
+        json_object_get(tranger, "__min_sdk_callback__"));
+    if(callback) {
+        callback(tranger, (void *)(size_t)json_integer_value(
+            json_object_get(tranger, "__min_sdk_callback_data__")));
+    }
     return 0;
 }
 
@@ -2745,6 +2752,25 @@ PUBLIC const char *tranger2_min_sdk_version(json_t *tranger, BOOL to_write)
         return "";
     }
     return (to_write && version_cmp(min_write, min_read) > 0)? min_write: min_read;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC int tranger2_set_min_sdk_callback(
+    json_t *tranger,
+    tranger2_min_sdk_callback_t callback,
+    void *user_data
+)
+{
+    if(!callback) {
+        json_object_del(tranger, "__min_sdk_callback__");
+        json_object_del(tranger, "__min_sdk_callback_data__");
+        return 0;
+    }
+    json_object_set_new(tranger, "__min_sdk_callback__", json_integer((json_int_t)(size_t)callback));
+    json_object_set_new(tranger, "__min_sdk_callback_data__", json_integer((json_int_t)(size_t)user_data));
+    return 0;
 }
 
 /***************************************************************************

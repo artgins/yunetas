@@ -6462,12 +6462,17 @@ PRIVATE void note_nodes_not_connected(hgobj gobj)
     if(!priv->gobj_treedb_controlcenter) {
         return;     // Error already logged
     }
+    json_t *jn_keys = presented_keys_by_uuid(gobj);
     json_t *jn_nodes = gobj_list_nodes(priv->gobj_treedb_controlcenter, "nodes", 0, 0, gobj);
     size_t idx; json_t *jn_node;
     json_array_foreach(jn_nodes, idx, jn_node) {
-        note_lost_node(gobj, jn_node);
+        const char *node_id = kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED);
+        if(!node_is_connected(gobj, jn_node, json_object_get(jn_keys, node_id))) {
+            note_lost_node(gobj, jn_node);
+        }
     }
     JSON_DECREF(jn_nodes)
+    JSON_DECREF(jn_keys)
 }
 
 /***************************************************************************
@@ -6523,6 +6528,7 @@ PRIVATE void restart_time_of_lost_nodes(hgobj gobj)
     json_object_foreach(priv->lost_nodes, node_id, jn_lost) {
         json_object_set_new(jn_lost, "until", json_integer((json_int_t)start_msectimer(timeout * 1000)));
     }
+    note_nodes_not_connected(gobj);     // from 0: nobody noted the nodes that left meanwhile
     arm_lost_nodes_timer(gobj);
 }
 

@@ -91,5 +91,6 @@ add_test(
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/run_test.sh
         ${YUNETAS_BASE}/yunos/c/yuno_agent/build/yuneta_agent
         $<TARGET_FILE:status_teller>
+        ${YUNETAS_BASE}/utils/c/ycommand/build/ycommand
 )
 set_tests_properties(${PROJECT_NAME} PROPERTIES SKIP_RETURN_CODE 77)

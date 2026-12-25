@@ -666,7 +666,8 @@ file is of any SDK. The master writes the file when it gets keys, also keys
 that only read (`"encrypt": false`), and before the first
 compressed file takes its place. A store that 7.36 or 7.37 encrypted gets the
 file at its next start with keys. A store that they compressed gets it when the
-master reads a compressed file.
+master reads a compressed file. `C_TRANGER` tells its yuno each time that the
+versions go up (`tranger2_set_min_sdk_callback()`), and the yuno tells the agent.
 
 `tranger2_startup()` compares them with its own SDK, and it refuses a store
 that needs a later one, with a CRITICAL at `on_critical_error`: *"This SDK is

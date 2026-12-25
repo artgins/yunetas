@@ -1381,9 +1381,11 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
 
         /*
          *  The agent takes the status of its yunos: the one of now, and each
-         *  change from now on
+         *  change from now on. A program with no yuno_id is not a yuno of
+         *  the agent (ycommand, ystats, ybatch...): it has nothing to tell
          */
         if(is_link_to_my_agent(gobj) &&
+                !empty_string(gobj_yuno_id()) &&
                 kw_get_bool(gobj, kw, "takes_yuno_status", 0, 0) &&
                 gobj_current_state(gobj) == ST_SESSION) {
             gobj_subscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);

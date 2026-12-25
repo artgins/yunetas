@@ -35,6 +35,7 @@ PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src
 PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_read_compressed_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_end_child(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_block_loop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -95,6 +96,7 @@ SDATACM (DTP_SCHEMA,    "tell-busy",        0,                  pm_tell_busy,   
 SDATACM (DTP_SCHEMA,    "tell-health",      0,                  pm_tell_health, cmd_tell_health,"Tell the yuno its health"),
 SDATACM (DTP_SCHEMA,    "tell-alert",       0,                  pm_tell_alert,  cmd_tell_alert, "Tell the yuno an alert, or that it is over"),
 SDATACM (DTP_SCHEMA,    "tell-min-sdk",     0,                  pm_tell_min_sdk,cmd_tell_min_sdk,"Tell the yuno the oldest SDK that can open its stores"),
+SDATACM (DTP_SCHEMA,    "read-compressed-store",0,              0,              cmd_read_compressed_store,"Read, through a C_TRANGER, a store that an SDK 7.37 compressed: it did not write which SDK can open it"),
 SDATACM (DTP_SCHEMA,    "end-child",        0,                  0,              cmd_end_child,  "Destroy the child, whatever it said"),
 SDATACM (DTP_SCHEMA,    "block-loop",       0,                  pm_block_loop,  cmd_block_loop, "Block the event loop, after the answer"),
 SDATA_END()
@@ -139,6 +141,7 @@ typedef struct _PRIVATE_DATA {
     hgobj child;            // it says what it is told, and it is destroyed by end-child
     int32_t timeout;
     json_int_t block_seconds;
+    BOOL degraded;
 } PRIVATE_DATA;
 
 
@@ -211,6 +214,13 @@ PRIVATE int mt_start(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_stop(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->degraded) {
+        // as the gclasses of the SDK do: a gobj that is stopped has no fault
+        priv->degraded = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
     return 0;
 }
 
@@ -309,6 +319,9 @@ PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src
  ***************************************************************************/
 PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->degraded = strcmp(kw_get_str(gobj, kw, "is_health", "", 0), "degraded")==0;
     int ret = gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
         "health", kw_get_str(gobj, kw, "is_health", "", 0),
         "why", kw_get_str(gobj, kw, "why", "", 0),
@@ -340,6 +353,75 @@ PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj 
         "min_sdk_version", kw_get_str(gobj, kw, "sdk", "", 0)
     ), gobj);
     return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE int on_store_record(
+    json_t *tranger,
+    json_t *topic,
+    const char *key,
+    json_t *list,
+    json_int_t rowid,
+    md2_record_ex_t *md_record,
+    json_t *record
+)
+{
+    JSON_DECREF(record)
+    return 0;
+}
+
+/***************************************************************************
+ *  The store is made and compressed with no C_TRANGER, and then its file of
+ *  the versions is removed. The C_TRANGER that opens it says nothing at its
+ *  start, and it knows the version when a compressed file is read.
+ ***************************************************************************/
+PRIVATE json_t *cmd_read_compressed_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *path = "/yuneta/store/teller";
+    const char *database = "old";
+    const char *topic_name = "topic";
+    const json_int_t day1 = 946684800;  // 2000-01-01
+
+    mkrdir(path, 02770);
+    json_t *tranger = tranger2_startup(gobj, json_pack("{s:s, s:s, s:b}",
+        "path", path, "database", database, "master", 1), 0);
+    tranger2_create_topic(tranger, topic_name, "id", "tm", NULL, sf_string_key,
+        json_pack("{s:s, s:I, s:s}", "id", "", "tm", (json_int_t)0, "text", ""), 0);
+    for(int i = 0; i < 200; i++) {
+        md2_record_ex_t md = {0};
+        tranger2_append_record(tranger, topic_name, (uint64_t)(day1 + i), 0, &md,
+            json_pack("{s:s, s:I, s:s}", "id", "A", "tm", day1 + i,
+                "text", "the same text in each record, to be compressed"));
+    }
+    int ret = system("find /yuneta/store/teller/old/topic/keys -type f -exec touch -d '2001-01-01' {} +");
+    json_t *jn_report = tranger2_compress_key_files(tranger, topic_name, "", day1 + 10*24*60*60);
+    if(kw_get_int(gobj, jn_report, "files", 0, 0) != 1) {
+        ret = -1;
+    }
+    JSON_DECREF(jn_report)
+    tranger2_shutdown(tranger);
+    ret += unlink("/yuneta/store/teller/old/__timeranger2__.min_sdk");
+
+    hgobj gobj_tranger = gobj_create_service("old_store", C_TRANGER,
+        json_pack("{s:s, s:s, s:b}", "path", path, "database", database, "master", 1), gobj);
+    gobj_start(gobj_tranger);
+    tranger = gobj_read_pointer_attr(gobj_tranger, "tranger");
+    json_t *jn_comment = json_sprintf("before the read: '%s'", gobj_read_str_attr(gobj_yuno(), "min_sdk_version"));
+    json_t *list = tranger2_open_list(tranger, topic_name,
+        json_pack("{s:I, s:I}",
+            "to_rowid", (json_int_t)-1,     // not realtime
+            "load_record_callback", (json_int_t)(size_t)on_store_record
+        ),
+        json_object(), "", FALSE, ""
+    );
+    if(list) {
+        tranger2_close_list(tranger, list);
+    } else {
+        ret = -1;
+    }
+    return msg_iev_build_response(gobj, ret, jn_comment, 0, 0, kw);
 }
 
 /***************************************************************************

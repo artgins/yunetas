@@ -469,6 +469,7 @@ PRIVATE json_t *refuse_foreign_handle(
     hgobj src
 );
 PRIVATE void say_min_sdk(hgobj gobj);
+PRIVATE void min_sdk_went_up(json_t *tranger, void *user_data);
 PRIVATE BOOL command_is_external(json_t *kw);
 PRIVATE BOOL refuse_peer_topic_name(hgobj gobj, BOOL peer, const char *topic_name);
 PRIVATE const char *schema_owner_of_topic(json_t *tranger, const char *topic_name);
@@ -1000,6 +1001,9 @@ PRIVATE void mt_create(hgobj gobj)
     }
 
     say_min_sdk(gobj);
+    if(priv->tranger) {
+        tranger2_set_min_sdk_callback(priv->tranger, min_sdk_went_up, gobj);
+    }
 
     if(gobj_read_integer_attr(gobj, "sync_ms") > 0 && gobj_read_bool_attr(gobj, "master")) {
         priv->gobj_sync_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
@@ -1072,8 +1076,8 @@ PRIVATE int set_store_groups(hgobj gobj)
 
 /***************************************************************************
  *  Tell the yuno which SDK can open the store (tranger2_min_sdk_version()):
- *  its agent does not go back to an older binary then. Said when it can have
- *  changed: the yuno keeps the highest one, and tells only a change.
+ *  its agent does not go back to an older binary then. Said at the open, and
+ *  each time it goes up. The yuno keeps the highest one of its stores.
  ***************************************************************************/
 PRIVATE void say_min_sdk(hgobj gobj)
 {
@@ -1093,6 +1097,14 @@ PRIVATE void say_min_sdk(hgobj gobj)
             gobj
         );
     }
+}
+
+/***************************************************************************
+ *  Callback of tranger2_set_min_sdk_callback()
+ ***************************************************************************/
+PRIVATE void min_sdk_went_up(json_t *tranger, void *user_data)
+{
+    say_min_sdk((hgobj)user_data);
 }
 
 /***************************************************************************
@@ -2810,7 +2822,6 @@ PRIVATE void end_compress_job(hgobj gobj)
     }
     json_object_set_new(jn_report, "t", json_integer((json_int_t)time_in_seconds()));
     json_object_set_new(priv->compress_reports, topic_name, jn_report);
-    say_min_sdk(gobj);
 }
 
 /***************************************************************************
@@ -3090,8 +3101,6 @@ PRIVATE json_t *cmd_reload_keys(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             kw  // owned
         );
     }
-
-    say_min_sdk(gobj);
 
     /*
      *  The groups again, as in mt_create: keys that did not load at the

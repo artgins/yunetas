@@ -2359,6 +2359,9 @@ What to know:
 
 - When no `emailsender` plays in the node, the agent logs one ERROR and keeps
   the alerts. The email goes when an `emailsender` plays.
+- When the `emailsender` answers that the email is not in its queue, the agent
+  logs one ERROR. The alerts are not `mailed`, and the agent sends the email again
+  after `alert_min_period`.
 - The table is in memory. After a restart of the agent, the alerts that last
   are said again, with a new email.
 - A node that is off sends no email. The control center says it, with the alert
@@ -2434,6 +2437,7 @@ ycommand -c 'activate-snap name=pre-upgrade-20261230'
         "id": "7601",
         "yuno_role": "db_history",
         "yuno_name": "one",
+        "yuno_disabled": false,
         "role_version": "2.4.0",
         "yuneta_version": "7.35.0",
         "min_sdk_version": "7.36.0"
@@ -2450,6 +2454,9 @@ then the old binary writes plain records in an encrypted store.
   `ignore_min_sdk=1`.
 - A yuno that did not run one time with an SDK of 7.38.0 said nothing, and the
   agent does not refuse for it.
+- A yuno that the snap has disabled counts too. The snap does not start it, but
+  the old binary opens the store when somebody enables the yuno. The field
+  `yuno_disabled` says it. If no other yuno is in the list, use `ignore_min_sdk=1`.
 - A binary that does not say its SDK counts as an old one. Then `yuneta_version`
   is empty.
 - Only `activate-snap` looks at it. `update-binary` and `install-binary` do not.
