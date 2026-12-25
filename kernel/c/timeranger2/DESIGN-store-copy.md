@@ -200,6 +200,21 @@ the same as in the last copy.
   at the node and at its certificate, as for a batch, and gives the frames of the copy to its child.
 - The layout and its rules (the list, the links, the names) stay in `timeranger2`, in
   `tr2_copy.c`. The two gclasses have the frames, the timers and the answers.
+- **One `archive_sender` for a node.** Its `C_COPY_SENDER` has a list of sources: the directories of
+  copies, each one with one store or more, and the plain directories (§7.6). They go one after
+  another by the same link:
+
+```json
+{"name": "copy_sender", "gclass": "C_COPY_SENDER", "kw": {
+    "output_service": "__copy_side__",
+    "copy_directories": ["/yuneta/store/copies"],
+    "directories": [
+        {"name": "binaries", "path": "/yuneta/store/myapp/binaries",
+         "after": "treedb_myapp", "exclude": ["*.part"]},
+        {"name": "builds", "path": "/yuneta/store/myapp/builds", "after": "treedb_myapp"}
+    ]
+}}
+```
 
 ### 7.2 How the sender knows that a copy is new
 
@@ -214,6 +229,12 @@ says `stored` at once. So a restart of the sender costs one frame for each store
 Only the newest copy travels. When a newer one appears while one is on its way, the sender goes on
 with the old one as long as its files are there. When `copies_kept` of the store removes them,
 the sender leaves it and offers the new one. What the keeper received is not lost (§7.4).
+
+**A copy that is on its way has no lock**, so a `copies_kept` or a `delete-copy` can take it out.
+The change to the newer copy costs little: the keeper links from the `.part-` that it has, and asks only
+for the files that are not there. So a first shipping that takes four days, with a copy each day,
+ends. Each day it has to bring what changed in that day, and no more. A lock is worse: with a
+sender that died, no copy goes out and the disk of the store fills.
 
 ### 7.3 The frames
 
@@ -274,8 +295,11 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 The list and the manifest are bytes of a peer. The keeper takes only: a node of its certificate, a
 database that is one plain name, a `copy_id` of digits, and paths inside the tree
 (`path_is_inside()`), each one after its directory. It makes only directories and plain files. Two stores of a
-node with a database of the same name: the second one is refused (`store.json`), as in §3. A size that
-does not fit in the free space is refused before its first byte.
+node with a database of the same name: the second one is refused (`store.json`), as in §3.
+
+A copy that leaves less than `min_free_percent` of the disk of the keeper is refused, and the keeper has
+the alert `copies_disk_low`. It knows the bytes to ask for when it ends the list, before the first
+file.
 
 ### 7.6 A plain directory
 
@@ -283,25 +307,71 @@ A directory of files that is not a store, for example the binaries that a node k
 sender makes its list, in a directory of its own, and from there it is a copy, with `"kind": "directory"`
 in its manifest.
 
-- Its files are not linked. The sender looks at each file after it read it. If its size or its
+- **The keeper has versions of it, and not a mirror.** They are copies as the ones of a store, linked
+  between them, `copies_kept` of them. A file that somebody removes at the origin by mistake is in the
+  older ones. A version costs the files that are new in it.
+- `exclude` has patterns of names (`fnmatch()`). A file that is written with another name and then
+  renamed is excluded with the first one: `*.part`.
+- Its files are not linked at the origin. The sender looks at each file after it read it. If its size or its
   `mtime` are not the ones of the list, the sender makes a new list and offers a new copy. The files
   that arrived are linked in it.
 - **It goes after a store**: `"after": "<database>"`. When the records of a store name
   files of the directory, the directory is listed only when the keeper has the copy of the store. So each
-  file that the copy names is in the keeper, or somebody removed it later.
+  file that the copy names is in the keeper, or somebody removed it later. Several directories can go
+  after the same store.
 - A symbolic link is not sent. The report has how many there are.
 
-### 7.7 When it does not work
+### 7.7 The order between two stores
 
-A copy that does not arrive is the failure that nobody sees until the day of the restore. When the
-newest copy of a store waits more than `copy_alert_after` seconds, the sender raises the alert
-`copy_not_shipped`, with the cause. It is over when the keeper says `copy-stored`.
+The records of a store can name records of another one: a treedb with the runs, and a store with the
+readings of each run. What counts there is the time of the copies, and not the order of the
+shipping. **The store that is named has its copy later than the store that names it.** Then each name
+of the first copy is in the second one. Two times of `copy_at` do it, one in the `kw` of each store:
 
-### 7.8 The way back
+```json
+"kw": {"path": "/yuneta/store/myapp/treedb_myapp", "copy_at": "03:00"}
+"kw": {"path": "/yuneta/store/myapp/tr_readings", "copy_at": "03:20"}
+```
+
+To restore, take a copy of the first store, and the oldest copy of the second one with a later
+`copy_id`: it is the time of the copy.
+
+### 7.8 When it does not work
+
+A copy that does not arrive is the failure that nobody sees until the day of the restore. Each
+side has its alert:
+
+- **The sender**: `copy_not_shipped`, when the newest copy of a source waits more than
+  `copy_alert_after` seconds, with the cause. It is over when the keeper says `copy-stored`.
+- **The keeper**: `copy_late`, when the newest copy that it has of a source is older than its hours.
+  If the machine of the origin dies, only the keeper is there to say it. The configuration names the
+  sources, so one that never arrived has its alert too:
+
+```json
+{"expected_copies": {"node-b": {"treedb_myapp": 30, "binaries": 30}}}
+```
+
+  The age is the one of the `copy_id`, the time of the copy at the origin. The timer of the keeper is
+  set for the first source that will be late.
+
+### 7.9 The way back
 
 The copy in the keeper has the layout of §3, so `tr2restore` reads it there. To restore in a new
 machine: send the directory of the copy to it (`rsync -a`), and run `tr2restore` there. The files have the
 owner and the mode of the keeper, so change the owner if the store is of another user.
+
+A version of a plain directory needs no program. Its files are in `<copy_id>/store/`, and a copy
+of them (`cp -a`) is the restore. Never a link: the keeper has the same file in several versions.
+
+### 7.10 What comes later
+
+- **The files of the keeper are read again now and then.** With hard links, a file that the disk
+  damaged is damaged in all the copies. The first version already keeps the `sha256` of each file that
+  arrives, in an extended attribute (`user.sha256`): it goes with the file, so the links have it too.
+- **The way back with no SSH.** A sealed node has none. The keeper sends a copy to a node, with the
+  same frames in the other direction.
+- **The certificates.** Mutual TLS needs a client certificate for each node, and today somebody makes it by
+  hand. The identity of the agent of the node can sign one.
 
 ## 8. `C_TRANGER`
 
