@@ -293,7 +293,7 @@ export YUNETAS_FORCE_OVER_SOURCE
 
 # ----- Download & install the package ---------------------------------------
 #
-# The package is about 400 MB. /tmp is a tmpfs on Debian 13, so a download
+# The package is about 350 MB. /tmp is a tmpfs on Debian 13, so a download
 # there is held in RAM, and a board of 2 GB runs short of memory. /var/tmp is
 # on disk. A signal ends the script through its EXIT trap, which removes the
 # download.

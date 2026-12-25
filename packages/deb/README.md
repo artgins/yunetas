@@ -357,7 +357,7 @@ only web server.
 Since 7.37.2 the builder takes out the benchmarks too: `perf_*` and
 `static_binary_test` of `outputs/bin`. They are in the package `yuneta-perf`
 ([the README of the packages](../README.md#the-package-of-the-benchmarks)).
-The `.deb` of amd64 went from 480 MB to about 365 MB.
+The `.deb` of amd64 went from 480 MB to 330 MB.
 
 The builder also strips each `__pycache__` directory from `tools/`. The python
 tools leave them when they run on the build machine.

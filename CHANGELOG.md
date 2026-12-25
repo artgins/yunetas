@@ -55,7 +55,7 @@ changes `agent22` and the packages. No library changes, so a yuno compiled with
 ### Changed
 
 - **The package of the agent has no benchmarks.** The `.deb` of amd64 goes from
-  480 MB to about 365 MB, and a node has 470 MB more of free disk.
+  480 MB to 330 MB, and a node has 470 MB more of free disk.
 
 ### Changed behavior of the agents
 

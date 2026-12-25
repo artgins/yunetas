@@ -652,7 +652,7 @@ Each step has a reason:
 (agent22-download-continues)=
 ### How a download continues
 
-A package has about 400 MB, and a bad link can cut the transfer many times.
+A package has about 350 MB, and a bad link can cut the transfer many times.
 From 7.37.1 on, the unit then runs `curl` again on the same file, and asks only
 for the bytes that are missing. The journal has one line for each cut:
 
@@ -791,7 +791,7 @@ Each answer of `upload-package` has `file`, `size`, `received` and
 When a package comes in, the store keeps that package and the package of the
 version installed, and removes the others with their `.sha256`. There is no
 downgrade: a package older than the one installed is never installed again,
-and each package is about 400 MB. The version of a file is what `dpkg-deb`
+and each package is about 350 MB. The version of a file is what `dpkg-deb`
 or `rpm` reads in it. The version installed is what `dpkg-query` or `rpm`
 says. A link, or another file with the name of a package, stays. `agent22`
 does this after each upload, and the CLI after each copy into the store.
@@ -886,7 +886,7 @@ ycommand --url=wss://<control center>:1997 <login options> \
 
 Send one request at a time. The control center drops a client that has 32
 MB of answers waiting (`client_max_tx_bytes`), and a chunk of 8 MiB is
-about 11 MB of base64. A package of 400 MB is about 50 chunks.
+about 11 MB of base64. A package of 350 MB is about 44 chunks.
 
 `agent22` holds this rule too. While the link to the control center holds
 8 MiB or more of answers not sent (the `cur_tx_bytes` of its transport), a
