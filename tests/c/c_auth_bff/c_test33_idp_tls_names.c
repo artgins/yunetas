@@ -11,10 +11,10 @@
  *          Checks, when the answer is there:
  *            - the login is answered 502 auth_service_unavailable;
  *            - the C_TCP of each IdP ("bff-1-idp", "bff-1-idp2") verifies
- *              against the host of its own url: ssl_server_name
+ *              against the host of its own url: tls_verified_name
  *              "localhost" and "127.0.0.1";
- *            - the crypto attr of the BFF has no ssl_server_name (its
- *              outbounds got copies of it).
+ *            - the crypto attr of the BFF, the one dict both C_TCPs were
+ *              given, has no ssl_server_name.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -242,7 +242,7 @@ PRIVATE void check_the_answer(hgobj gobj)
 
 
 /***************************************************************************
- *  The ssl_server_name of a C_TCP of the BFF side, by its name
+ *  The name a C_TCP of the BFF side verifies its server against
  ***************************************************************************/
 PRIVATE const char *server_name_of(hgobj gobj, const char *tcp_name)
 {
@@ -258,8 +258,7 @@ PRIVATE const char *server_name_of(hgobj gobj, const char *tcp_name)
     const char *name = NULL;
     if(dl && json_array_size(dl) == 1) {
         hgobj tcp = (hgobj)(size_t)json_integer_value(json_array_get(dl, 0));
-        name = json_string_value(json_object_get(
-            gobj_read_json_attr(tcp, "crypto"), "ssl_server_name"));
+        name = gobj_read_str_attr(tcp, "tls_verified_name");
     } else {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -294,7 +293,7 @@ PRIVATE void check_the_names(hgobj gobj)
                 "msg",          "%s", "test33_idp_tls_names: an IdP is verified against another name",
                 "tcp",          "%s", idps[i].tcp,
                 "expected",     "%s", idps[i].expected,
-                "ssl_server_name", "%s", name? name : "(none)",
+                "tls_verified_name", "%s", name? name : "(none)",
                 NULL
             );
         }

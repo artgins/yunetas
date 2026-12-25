@@ -4479,12 +4479,10 @@ PRIVATE void create_idp_outbound(hgobj gobj, IDP_SLOT *slot, const char *http_ur
     }
 
     /*
-     *  Each outbound gets its OWN copy of `crypto`: C_TCP writes the
-     *  ssl_server_name of its url into the crypto dict it is given, and a
-     *  dict attr is held by reference, so one dict shared by the IdPs
-     *  verified the second IdP against the name of the first.
+     *  One dict for every IdP: each C_TCP verifies its server against the
+     *  host of its own url, and writes nothing in the dict
      */
-    json_t *jn_crypto = json_deep_copy(gobj_read_json_attr(gobj, "crypto"));
+    json_t *jn_crypto = json_incref(gobj_read_json_attr(gobj, "crypto"));
     if(!jn_crypto) {
         jn_crypto = json_object();  /* not a dict: json2item logged it */
     }

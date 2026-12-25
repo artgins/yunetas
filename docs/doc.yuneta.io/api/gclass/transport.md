@@ -15,7 +15,7 @@ TCP transport: client and client-of-server. Supports optional TLS/SSL.
 
 | Property | Value |
 |----------|-------|
-| **States** | `ST_STOPPED`, `ST_DISCONNECTED`, `ST_WAIT_STOPPED`, `ST_WAIT_CONNECTED`, `ST_WAIT_HANDSHAKE`, `ST_CONNECTED` |
+| **States** | `ST_STOPPED`, `ST_DISCONNECTED`, `ST_WAIT_STOPPED`, `ST_WAIT_CONNECTED`, `ST_WAIT_HANDSHAKE`, `ST_CONNECTED`, `ST_WAIT_DISCONNECTED` (a drop after what is held is sent, since 7.40.0) |
 | **Input events** | `EV_CONNECT`, `EV_TX_DATA`, `EV_DROP`, `EV_TIMEOUT`, `EV_ACCEPT_AGAIN` (a clisrv, from its `C_TCP_S`: see *An accept that fails*) |
 | **Output events** | `EV_CONNECTED`, `EV_DISCONNECTED`, `EV_RX_DATA`, `EV_TX_READY`, `EV_STOPPED` (the stop is done) |
 
@@ -40,8 +40,11 @@ TCP transport: client and client-of-server. Supports optional TLS/SSL.
 | `rxBytes` | `integer` | Total bytes received (stat). |
 | `txMsgs` / `rxMsgs` | `integer` | Messages of the host taken to be written, and reads that brought data (stats). One message is written at a time, so `txMsgs` moves as the peer takes what was written: a host that watches a slow peer for progress reads it. Counted in clear and over TLS alike. Up to 7.30.26 only the clear path counted `txMsgs`, and over TLS it stayed `0`. |
 | `max_tx_queue` | `integer` | Most messages waiting behind the one being written (writable, default `0`: no limit). A message over it drops the OLDEST waiting one, with an ERROR every `max_tx_queue` drops. |
+| `max_tx_bytes` | `integer` | Most bytes held to be sent, the `cur_tx_bytes` below (writable, default `0`: no limit, since 7.40.0). See *A bound for a peer that does not read*. |
 | `cur_tx_queue` | `integer` | Messages waiting behind the one being written (read-only). |
-| `cur_tx_bytes` | `integer` | Bytes of the messages of the host held to be sent: the ones waiting and the one being written, until its write ends (read-only, since 7.30.27). It is the memory a peer that does not read makes the yuno hold, whatever the size of each message: `cur_tx_queue` counts a frame of 1 KB and one of 200 MB the same. Kept as a counter, so a read costs nothing. A host bounds a peer by it, also through the bottom chain of a channel: `if(gobj_read_integer_attr(gobj_channel, "cur_tx_bytes") >= max_bytes) { gobj_send_event(gobj_channel, EV_DROP, 0, gobj); }` |
+| `cur_tx_bytes` | `integer` | Bytes of the messages of the host held to be sent: the ones waiting and the one being written, until its write ends (read-only, since 7.30.27). It is the memory a peer that does not read makes the yuno hold, whatever the size of each message: `cur_tx_queue` counts a frame of 1 KB and one of 200 MB the same. Kept as a counter, so a read costs nothing. A host bounds a peer by it, also through the bottom chain of a channel: `if(gobj_read_integer_attr(gobj_channel, "cur_tx_bytes") >= max_bytes) { gobj_send_event(gobj_channel, EV_DROP, 0, gobj); }`. `max_tx_bytes` is the same bound in the transport, for every protocol. |
+| `timeout_linger` | `integer` | Milliseconds that a drop after the send waits for the peer to close its side (default `2000`, since 7.40.0). The time starts again each time the peer takes bytes. `0`: no wait. See *A drop after what is held is sent*. |
+| `tls_verified_name` | `string` | A client with TLS: the name that the certificate of the server is verified against, and the SNI that is sent (read-only, since 7.40.0). It is the `ssl_server_name` of `crypto`, or the host of `url`. |
 | `max_tx_in_progress` | `integer` | Most writes ever in flight at once on the connection (stat, since 7.25.8). `1` is the rule, see *One write in flight*. `0` before the first write. |
 | `txMsgsDroppedAtStop` | `integer` | Messages queued to send and dropped by a local stop (stat, since 7.30.27), see *What a stop drops*. |
 | `peername` | `string` | Remote peer address (read-only). |
@@ -81,6 +84,65 @@ On the server, `"ssl_verify_mode": "required"` in the `crypto` of the
 `C_TCP_S` refuses a client without a certificate of the CA in the handshake.
 The client's `crypto` gives its own with `ssl_certificate` and
 `ssl_certificate_key`. Example: `archive_keeper`.
+
+### A bound for a peer that does not read
+
+A peer that stays connected and does not read makes the yuno hold all that is
+sent to it. `max_tx_bytes` puts a limit to that memory (since 7.40.0):
+
+```C
+{
+    'name': 'input-(^^__range__^^)',
+    'gclass': 'C_TCP',
+    'kw': {
+        'max_tx_bytes': 67108864
+    }
+}
+```
+
+When a message finds others held, and with them passes the limit, `C_TCP` drops the
+connection and frees what it holds. The log has ONE warning for the connection, *"The
+bytes held to be sent pass max_tx_bytes, connection dropped"*, and `disconnect_cause`
+says it too. `EV_TX_DATA` answers `-1`.
+
+- A message with nothing before it always goes, whatever its size.
+- The limit is a bound of memory. It does not measure the peer. The queue moves only
+  when a write ends, so a burst that passes the limit in one turn of the event loop also
+  drops a peer that reads. Set the limit well over the largest burst of the host.
+- A client that connects on demand (`timeout_inactivity`) holds its messages while it is
+  not connected. There is no peer to drop, so the OLDEST messages are thrown away, with an
+  ERROR at the first one. A warning gives the count at the next connection.
+
+### A drop after what is held is sent
+
+A plain `EV_DROP` closes at once. The peer loses the messages that wait, and also the
+bytes that the kernel holds, because every socket closes with a reset. When the last
+message must arrive (an error that you answer before you close, for example), ask for the
+drop after the send (since 7.40.0):
+
+```C
+gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kw_answer, gobj);
+gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
+```
+
+`C_TCP` goes to `ST_WAIT_DISCONNECTED` and does these steps:
+
+1. It writes all the messages that wait.
+2. With TLS, it sends the `close_notify`.
+3. It ends its side of the connection (`shutdown(SHUT_WR)`).
+4. It closes the socket when the peer closes its side, or when the peer takes no byte for
+   `timeout_linger` ms.
+
+`EV_DISCONNECTED` comes at the end, as in every drop. In the meantime:
+
+- What the peer sends is read and thrown away.
+- The host gets no `EV_TX_READY`. A message that the host sends is not sent. The
+  warning *"tcp data sent while the connection closes, dropped"* counts it.
+- A peer that takes no data in `timeout_stop_tx` ms is aborted.
+- A plain `EV_DROP` or a stop ends the wait at once. A second `after_tx` changes nothing.
+
+In the other states there is nothing of the host to send, so the event is a plain
+`EV_DROP`.
 
 ### The deadline of the TLS handshake
 

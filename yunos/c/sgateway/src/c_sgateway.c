@@ -570,7 +570,6 @@ PRIVATE int create_output_side(hgobj gobj)
 /***************************************************************************
  *  The client C_TCP of the output side: created with the url at the first
  *  play, its url and crypto written at the next ones (it is stopped then).
- *  A copy of crypto: the C_TCP writes its ssl_server_name in it.
  *  The gateway hears its EV_TX_READY (the back-pressure of the client) and
  *  its EV_STOPPED (a stop that waited for its write in flight).
  ***************************************************************************/

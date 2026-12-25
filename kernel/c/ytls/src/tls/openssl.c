@@ -1430,8 +1430,19 @@ PRIVATE void shutdown_sskt(hsskt sskt_)
 {
     sskt_t *sskt = sskt_;
 
-    SSL_shutdown(sskt->ssl);
-    flush_encrypted_data(sskt);
+    ERR_clear_error(); // see do_handshake() note on stale error-queue entries
+    if(SSL_shutdown(sskt->ssl) < 0) {   // 0: our close_notify is sent, the peer's has not come
+        char error[256];
+        gobj_log_error(sskt->ytls->gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_OPENSSL,
+            "msg",              "%s", "SSL_shutdown() FAILED",
+            "serror",           "%s", take_openssl_error(error, sizeof(error)),
+            "ssl_server_name",  "%s", sskt->ytls->ssl_server_name,
+            NULL
+        );
+    }
+    flush_encrypted_data(sskt); // the owner may free the session inside: not touched after
 }
 
 /***************************************************************************

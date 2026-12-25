@@ -15,6 +15,8 @@
 #include <poll.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/ioctl.h>
+#include <linux/sockios.h>
 
 #include <gobj.h>
 #include <g_ev_kernel.h>
@@ -156,6 +158,39 @@
             gobj_send_event(gobj_channel, EV_DROP, 0, gobj);
         }
 
+    `max_tx_bytes` (0, the default: no limit) is that bound in the transport,
+    for every protocol: a message that finds others held, and with them would
+    pass it, drops the connection, with ONE warning. A message with nothing
+    before it always goes, whatever its size. It is a bound of MEMORY, not a
+    measure of the peer: the queue moves only at the end of a write, in the
+    event loop, so a burst that passes it in one turn drops also a peer that
+    reads. Set it well over the largest burst of the host. A client that
+    connects on demand (timeout_inactivity) holds its messages while it is
+    not connected, and there is no peer to drop: past the bound the oldest
+    ones are thrown away, as `max_tx_queue` does.
+
+        {'gclass': 'C_TCP', 'kw': {'max_tx_bytes': 67108864}}
+
+    A drop after what is held is sent. EV_DROP closes at once: what waits in
+    the tx queue is lost, and so is what the kernel still holds, because every
+    socket closes with SO_LINGER 0 (a RST). A protocol whose last message must
+    arrive (an error answered before the close, a DISCONNECT) asks for it:
+
+        gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP,
+            json_pack("{s:b}", "after_tx", 1), gobj);
+
+    In ST_CONNECTED it goes to ST_WAIT_DISCONNECTED: the tx queue is written
+    to its end, then (TLS) the close_notify, then the end of this side
+    (shutdown(SHUT_WR)), and the connection closes when the peer closes its
+    own, or `timeout_linger` ms after the peer took the last byte. In that
+    state the host has left: what the peer sends is read and thrown away (a
+    socket closed with unread bytes is a RST too), no EV_TX_READY is
+    published, and an EV_TX_DATA is counted as one of a connection that
+    closes. A peer that takes nothing in `timeout_stop_tx` ms is aborted, as
+    in any stop. A plain EV_DROP, or a stop, ends it at once. In the other
+    states, where nothing of the host is going out, it is a plain EV_DROP.
+    EV_DISCONNECTED ends it as it ends every connection.
+
     The write in flight is kept (yev_tx, one at a time). A host that
     destroys its C_TCP before EV_STOPPED (in the turn of its stop, with a
     write in flight) gets it canceled at the destroy, and the loop frees it
@@ -225,7 +260,10 @@ PRIVATE void bound_the_write_in_flight(hgobj gobj);
 PRIVATE void log_closing_drops(hgobj gobj);
 PRIVATE void set_connected(hgobj gobj, int fd);
 PRIVATE void set_inactivity_timeout(hgobj gobj);
-PRIVATE void resume_reading(hgobj gobj);
+PRIVATE int resume_reading(hgobj gobj);
+PRIVATE void drop_after_tx(hgobj gobj);
+PRIVATE void end_the_tx(hgobj gobj);
+PRIVATE void say_thrown_away(hgobj gobj);
 PRIVATE void say_suppressed_handshakes(hgobj gobj);
 PRIVATE int start_pending_writes(hgobj gobj);
 PRIVATE int start_write_event(hgobj gobj, yev_event_h yev_write_event);
@@ -258,6 +296,7 @@ SDATA (DTP_STRING,  "url",              SDF_RD,         "",         "Url to conn
 SDATA (DTP_BOOLEAN, "use_ssl",          SDF_RD,         "FALSE",    "True if schema is secure. Set internally if client, externally is clisrv"),
 SDATA (DTP_DICT,    "crypto",           SDF_RD,         "{}",       "Crypto config"),
 SDATA (DTP_POINTER, "ytls",             0,              0,          "TLS handler"),
+SDATA (DTP_STRING,  "tls_verified_name",SDF_RD,         "",         "Client with TLS, written by the gobj: the name the certificate of the server is verified against (and the SNI sent), the 'ssl_server_name' of 'crypto' or else the host of 'url'"),
 SDATA (DTP_INTEGER, "fd_clisrv",        SDF_RD,         0,          "socket fd of clisrv"),
 SDATA (DTP_INTEGER, "fd_listen",        SDF_RD,         0,          "socket accept listen"),
 SDATA (DTP_POINTER, "tcp_s",            0,              0,          "The C_TCP_S whose connection this clisrv holds, written by it: at the accept (legacy method) or at its start (new method). What its connection stats count by"),
@@ -273,6 +312,7 @@ SDATA (DTP_BOOLEAN, "skip_cert_cn",     SDF_RD,         "TRUE",     "Skip verifi
 SDATA (DTP_BOOLEAN, "no_tx_ready_event",SDF_RD,         0,          "Set TRUE if you don't want EV_TX_READY event"),
 
 SDATA (DTP_INTEGER, "max_tx_queue",     SDF_WR,         0,          "Maximum messages in tx queue. Default is 0: no limit."),
+SDATA (DTP_INTEGER, "max_tx_bytes",     SDF_WR,         0,          "Maximum bytes held to be sent (cur_tx_bytes). A message that finds others held, and with them would pass it, drops the connection, with one warning; a message with nothing before it always goes. A bound of memory: a burst that passes it in one turn of the loop drops also a peer that reads. In a client that connects on demand (timeout_inactivity), while it is not connected, the oldest messages are thrown away instead. Default is 0: no limit."),
 SDATA (DTP_INTEGER, "cur_tx_queue",     SDF_RD,         0,          "Current messages in tx queue"),
 SDATA (DTP_INTEGER, "cur_tx_bytes",     SDF_RD,         0,          "Bytes of the messages of the host held to be sent: the ones waiting in the tx queue and the one being written, until its write ends. What a slow peer makes this yuno hold, whatever the size of each message"),
 SDATA (DTP_BOOLEAN, "rx_paused",        SDF_WR,         "FALSE",    "Flow control of the host. TRUE: no more reads of data are started (the read in flight still ends and publishes its data; the reads of a TLS handshake go on). FALSE: the read held by the pause starts again. A relay pauses the side it reads while the other side has data to write, and resumes it at the EV_TX_READY of that side"),
@@ -282,6 +322,7 @@ SDATA (DTP_INTEGER, "timeout_between_connections", SDF_RD, "2000", "Idle timeout
 SDATA (DTP_INTEGER, "timeout_between_connections_max", SDF_RD, "0", "If > timeout_between_connections, reconnect uses exponential backoff from the base up to this cap (ms), resetting to base once a connection is established. 0 = disabled (legacy fixed interval)."),
 SDATA (DTP_INTEGER, "timeout_inactivity", SDF_RD,       "-1", "Inactivity timeout in milliseconds to close the connection. Reconnect when new data arrived. With -1 never close."),
 SDATA (DTP_INTEGER, "timeout_stop_tx",  SDF_RD,         "10000", "A stop (or a drop) waits for the write in flight: a peer that does not take its data for this many ms aborts the connection (TCP_USER_TIMEOUT), so the stop ends. 0: no bound"),
+SDATA (DTP_INTEGER, "timeout_linger",   SDF_RD,         "2000", "EV_DROP with \"after_tx\": true: once all is sent, how many ms to wait for the peer to close its side, counted from the last byte it took. 0: no wait, the socket closes when the kernel has the last byte, and the peer can lose it"),
 SDATA (DTP_INTEGER, "timeout_tls_handshake", SDF_RD,    "10000", "A TLS handshake that has not ended in this many ms drops the connection, with a warning: a peer that sends nothing, or too little, holds no connection longer. A client then reconnects as after any failed connection. 0: no deadline"),
 SDATA (DTP_BOOLEAN, "connect_on_start", SDF_RD,         "TRUE",     "Client: connect when started. FALSE: stay in ST_DISCONNECTED until the owner sends EV_CONNECT (connections on demand)"),
 SDATA (DTP_STRING,  "disconnect_cause", SDF_RD|SDF_STATS, "",       "Why the last connection, or the last attempt to connect, ended: the error of the socket, a TLS failure with its reason, 'Local dropping', 'Inactivity timeout', 'Local stop'. The first cause of an end is kept. Emptied when a connection attempt starts (EV_CONNECT or the reconnect timer) and when a connection begins"),
@@ -365,6 +406,9 @@ typedef struct _PRIVATE_DATA {
     json_int_t cur_tx_bytes;        // dl_tx and gbuf_txing, kept as they change (cur_tx_bytes)
     json_int_t max_tx_queue;
     json_int_t tx_queue_dropped;    // writes dropped by a full queue, said 1 of max_tx_queue
+    json_int_t max_tx_bytes;
+    json_int_t thrown_away_msgs;    // not connected, past max_tx_bytes: the first is said, and the count when it connects
+    json_int_t thrown_away_bytes;
     dl_list_t dl_tx_encrypted;      // TLS output waiting for the write in flight
 
     BOOL no_tx_ready_event;
@@ -378,6 +422,9 @@ typedef struct _PRIVATE_DATA {
 
     json_int_t closing_dropped_msgs;    // EV_TX_DATA while closing, said when the close ends
     json_int_t closing_dropped_bytes;
+
+    BOOL close_notify_sent;         // the end of a drop after tx (see end_the_tx())
+    int linger_outq;                // bytes the peer had not taken yet at the last look
 
     alive_t *alive;                 // the markers of the publishes in progress (see alive_t)
 } PRIVATE_DATA;
@@ -433,6 +480,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(url,                   gobj_read_str_attr)
     SET_PRIV(no_tx_ready_event,     gobj_read_bool_attr)
     SET_PRIV(max_tx_queue,          gobj_read_integer_attr)
+    SET_PRIV(max_tx_bytes,          gobj_read_integer_attr)
     SET_PRIV(rx_paused,             gobj_read_bool_attr)
 }
 
@@ -452,6 +500,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(url,                   gobj_read_str_attr)
     ELIF_EQ_SET_PRIV(no_tx_ready_event,     gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(max_tx_queue,          gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(max_tx_bytes,          gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(rx_paused,             gobj_read_bool_attr)
     END_EQ_SET_PRIV()
 
@@ -762,6 +811,7 @@ PRIVATE void mt_destroy(hgobj gobj)
      */
 
     log_closing_drops(gobj);    // destroyed in ST_WAIT_STOPPED: its close never ended
+    say_thrown_away(gobj);
 
     /*
      *  A clisrv destroyed before its stop ended never publishes its
@@ -900,20 +950,26 @@ PRIVATE void set_inactivity_timeout(hgobj gobj)
  *  The host resumes the reading it paused (rx_paused): the read held by
  *  the pause starts again. Only a held read: one in flight goes on as it
  *  is, and the one of a publish in progress is started by its callback.
+ *  A drop after tx resumes it too: what comes is thrown away.
+ *
+ *  -1: the read did not start and the connection is over, maybe the gobj:
+ *  not touched after this.
  ***************************************************************************/
-PRIVATE void resume_reading(hgobj gobj)
+PRIVATE int resume_reading(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!priv->rx_held) {
-        return;
+        return 0;
     }
     priv->rx_held = FALSE;
-    if(priv->yev_reading && yev_event_is_idle(priv->yev_reading) &&
-            gobj_in_this_state(gobj, ST_CONNECTED)) {
+    if(priv->yev_reading && yev_event_is_idle(priv->yev_reading) && (
+            gobj_in_this_state(gobj, ST_CONNECTED) ||
+            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED))) {
         gbuffer_clear(yev_get_gbuf(priv->yev_reading));
-        start_read_event(gobj);     // on failure the connection is dropped
+        return start_read_event(gobj);
     }
+    return 0;
 }
 
 /***************************************************************************
@@ -949,6 +1005,8 @@ PRIVATE void set_connected(hgobj gobj, int fd)
     gobj_write_str_attr(gobj, "disconnect_cause", "");    // a clisrv gets no EV_CONNECT
 
     log_closing_drops(gobj);    // a new connection starts its own count
+    say_thrown_away(gobj);
+    priv->close_notify_sent = FALSE;
 
     gobj_write_bool_attr(gobj, "connected", TRUE);
     get_peer_and_sock_name(gobj, fd);
@@ -1913,6 +1971,67 @@ PRIVATE void post_tx_ready(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Not connected (a client that connects on demand), so there is no peer to
+ *  drop: past max_tx_bytes the oldest messages go, to make room for this
+ *  one. The first is said, with an ERROR, and the count of all of them when
+ *  it connects or is destroyed (say_thrown_away()).
+ ***************************************************************************/
+PRIVATE void make_room_in_the_tx_queue(hgobj gobj, gbuffer_t *gbuf)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->max_tx_bytes <= 0) {
+        return;
+    }
+    json_int_t len = (json_int_t)gbuffer_leftbytes(gbuf);
+    gbuffer_t *gbuf_first;
+    while(priv->cur_tx_bytes + len > priv->max_tx_bytes && (gbuf_first = dl_first(&priv->dl_tx))) {
+        json_int_t len_first = (json_int_t)gbuffer_leftbytes(gbuf_first);
+        if(priv->thrown_away_msgs == 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "tcp not connected and max_tx_bytes passed: the oldest message is thrown away",
+                "url",          "%s", gobj_read_str_attr(gobj, "url"),
+                "cur_tx_queue", "%d", (int)dl_size(&priv->dl_tx),
+                "cur_tx_bytes", "%ld", (long)priv->cur_tx_bytes,
+                "len",          "%ld", (long)len,
+                "max_tx_bytes", "%ld", (long)priv->max_tx_bytes,
+                NULL
+            );
+        }
+        priv->thrown_away_msgs++;
+        priv->thrown_away_bytes += len_first;
+        dl_delete(&priv->dl_tx, gbuf_first, 0);
+        priv->cur_tx_bytes -= len_first;
+        gbuffer_decref(gbuf_first);
+    }
+}
+
+/***************************************************************************
+ *  The count of what make_room_in_the_tx_queue() threw away
+ ***************************************************************************/
+PRIVATE void say_thrown_away(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->thrown_away_msgs > 1) {    // one alone is said already
+        gobj_log_warning(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_CONNECT_DISCONNECT,
+            "msg",              "%s", "tcp messages thrown away while not connected, max_tx_bytes passed",
+            "url",              "%s", gobj_read_str_attr(gobj, "url"),
+            "dropped_msgs",     "%ld", (long)priv->thrown_away_msgs,
+            "dropped_bytes",    "%ld", (long)priv->thrown_away_bytes,
+            "max_tx_bytes",     "%ld", (long)priv->max_tx_bytes,
+            NULL
+        );
+    }
+    priv->thrown_away_msgs = 0;
+    priv->thrown_away_bytes = 0;
+}
+
+/***************************************************************************
  *  Enqueue data
  ***************************************************************************/
 PRIVATE int enqueue_write(hgobj gobj, gbuffer_t *gbuf)
@@ -1998,6 +2117,122 @@ PRIVATE void log_closing_drops(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The socket of the connection, -1 if none
+ ***************************************************************************/
+PRIVATE int connection_fd(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    int fd = priv->__clisrv__? priv->fd_clisrv : (priv->yev_connect? yev_get_fd(priv->yev_connect) : -1);
+    return fd > 0? fd : -1;
+}
+
+/***************************************************************************
+ *  EV_DROP with "after_tx" of a connection that is up: the connection ends
+ *  when what is held is sent (see "A drop after what is held is sent" in
+ *  the header). The gobj may be gone at the return.
+ ***************************************************************************/
+PRIVATE void drop_after_tx(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_change_state(gobj, ST_WAIT_DISCONNECTED);
+    if(priv->gobj_timer) {
+        clear_timeout(priv->gobj_timer);    // the inactivity of a client
+    }
+
+    if(resume_reading(gobj) < 0) {
+        return;     // the connection is over, maybe the gobj
+    }
+    if(start_pending_writes(gobj) < 0) {    // dropped in its EV_CONNECTED, with messages queued before it
+        return;     // the connection is over, maybe the gobj
+    }
+
+    if(priv->tx_in_progress > 0 || priv->gbuf_txing) {  // gbuf_txing alone: up the stack, being encrypted
+        bound_the_write_in_flight(gobj);    // the end of the writes goes on in yev_callback()
+    } else {
+        end_the_tx(gobj);
+    }
+}
+
+/***************************************************************************
+ *  A drop after tx, with nothing left to write: the end of the TLS session
+ *  (its record is one write more, and its end calls here again), then the
+ *  end of this side of the connection, which the kernel sends behind all it
+ *  still holds, and a time for the peer to close its own: its end comes by
+ *  the read. The gobj may be gone at the return.
+ ***************************************************************************/
+PRIVATE void end_the_tx(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->sskt && !priv->close_notify_sent) {
+        priv->close_notify_sent = TRUE;
+        alive_t marker;
+        alive_push(priv, &marker);
+        ytls_shutdown(priv->ytls, priv->sskt);
+        if(!marker.alive) {
+            return;     // its write did not start, and the host destroyed the gobj
+        }
+        alive_pop(priv, &marker);
+        if(!gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
+            return;     // its write did not start: the connection is over
+        }
+        if(priv->tx_in_progress > 0) {
+            return;
+        }
+    }
+
+    json_int_t timeout_linger = gobj_read_integer_attr(gobj, "timeout_linger");
+    int fd = connection_fd(gobj);
+    if(timeout_linger <= 0 || fd < 0) {
+        try_to_stop_yevents(gobj);
+        return;
+    }
+
+    if(ioctl(fd, SIOCOUTQ, &priv->linger_outq) < 0) {
+        priv->linger_outq = 0;  // no more than one timeout_linger
+    }
+    if(shutdown(fd, SHUT_WR) < 0) {
+        if(errno != ENOTCONN) { // the peer reset it: over
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_SYSTEM,
+                "msg",          "%s", "shutdown(SHUT_WR) FAILED",
+                "fd",           "%d", fd,
+                "errno",        "%d", errno,
+                "strerror",     "%s", strerror(errno),
+                NULL
+            );
+        }
+        try_to_stop_yevents(gobj);
+        return;
+    }
+
+    if(!priv->gobj_timer) {     // a clisrv in clear has none
+        priv->gobj_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    }
+    set_timeout(priv->gobj_timer, timeout_linger);
+}
+
+/***************************************************************************
+ *  TCP_USER_TIMEOUT of bound_the_write_in_flight()
+ ***************************************************************************/
+PRIVATE void say_tx_not_taken(hgobj gobj)
+{
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+        "msg",          "%s", "The peer did not take the data in flight in timeout_stop_tx, connection aborted",
+        "timeout_stop_tx", "%d", (int)gobj_read_integer_attr(gobj, "timeout_stop_tx"),
+        "url",          "%s", gobj_read_str_attr(gobj, "url"),
+        "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+        "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+        NULL
+    );
+}
+
+/***************************************************************************
  *  A stop waits for the write in flight, which ends when the peer takes its
  *  data. A peer that never does (it does not read, its window stays at
  *  zero) held the stop for ever: a clisrv in ST_WAIT_STOPPED, and its
@@ -2012,14 +2247,12 @@ PRIVATE void log_closing_drops(hgobj gobj)
  ***************************************************************************/
 PRIVATE void bound_the_write_in_flight(hgobj gobj)
 {
-    PRIVATE_DATA *priv = gobj_priv_data(gobj);
-
     unsigned int timeout = (unsigned int)gobj_read_integer_attr(gobj, "timeout_stop_tx");
     if(timeout == 0) {
         return;
     }
-    int fd = priv->__clisrv__? priv->fd_clisrv : (priv->yev_connect? yev_get_fd(priv->yev_connect) : -1);
-    if(fd <= 0) {
+    int fd = connection_fd(gobj);
+    if(fd < 0) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_INTERNAL,
@@ -2073,15 +2306,16 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
     }
 
     /*
-     *  The timer of a connection: the deadline of the TLS handshake, or the
-     *  inactivity timer. Either would fire into ST_WAIT_STOPPED, where a
+     *  The timer of a connection: the deadline of the TLS handshake, the
+     *  inactivity timer, or the linger of a drop after tx. Any would fire into ST_WAIT_STOPPED, where a
      *  drop waits for its write in flight (up to 7.30.16 the inactivity
      *  one did: "Event NOT DEFINED in state"). A client's reconnect timer
      *  is armed afterwards, by set_disconnected().
      */
     if(priv->gobj_timer && (
             gobj_in_this_state(gobj, ST_WAIT_HANDSHAKE) ||
-            gobj_in_this_state(gobj, ST_CONNECTED))) {
+            gobj_in_this_state(gobj, ST_CONNECTED) ||
+            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED))) {
         clear_timeout(priv->gobj_timer);
     }
 
@@ -2156,6 +2390,15 @@ PRIVATE void try_to_stop_yevents(hgobj gobj)  // IDEMPOTENT
     // );
 
     if(to_wait_stopped) {
+        /*
+         *  What is queued behind the write in flight goes nowhere now: its
+         *  memory does not wait for the peer (timeout_stop_tx). A connection
+         *  its host was not told of keeps it (see set_disconnected())
+         */
+        if(priv->inform_disconnection) {
+            flush_the_tx_queue(gobj);
+            dl_flush(&priv->dl_tx_encrypted, (fnfree)gbuffer_decref);
+        }
         gobj_change_state(gobj, ST_WAIT_STOPPED);
     } else {
         log_closing_drops(gobj);
@@ -2374,6 +2617,11 @@ PUBLIC int ytls_on_clear_data_callback(hgobj gobj, gbuffer_t *gbuf)
 {
     //PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
+        GBUFFER_DECREF(gbuf)    // the host dropped the connection (drop_after_tx())
+        return 0;
+    }
+
     uint32_t trace_level = gobj_trace_level(gobj);
     if(trace_level & TRACE_TRAFFIC) {
         gobj_trace_dump_gbuf(gobj, gbuf, "decrypted data");
@@ -2460,6 +2708,19 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                     priv->rxMsgs++;
                     priv->rxBytes += (json_int_t)gbuffer_leftbytes(gbuf);
 
+                    if(gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED) &&
+                            (!priv->use_ssl || priv->close_notify_sent)) {
+                        /*
+                         *  The host dropped the connection (drop_after_tx()):
+                         *  thrown away. A TLS session is fed while it still
+                         *  writes, and its clear data goes in
+                         *  ytls_on_clear_data_callback()
+                         */
+                        gbuffer_clear(gbuf);
+                        start_read_event(gobj); // on failure the connection is dropped, the gobj may be gone
+                        break;
+                    }
+
                     set_inactivity_timeout(gobj); // rx activity: reset timer
 
                     int ret = 0;
@@ -2539,6 +2800,11 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                      */
                     set_disconnect_cause(gobj, "%s", strerror(-yev_get_result(yev_event)));
 
+                    if(yev_get_result(yev_event) == -ETIMEDOUT &&
+                            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
+                        say_tx_not_taken(gobj);     // the read got the error of the socket before the write
+                    }
+
                     if(trace) {
                         gobj_log_debug(gobj, 0,
                             "function",     "%s", __FUNCTION__,
@@ -2592,6 +2858,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
 
                         gbuffer_t *gbuf_encrypted = dl_first(&priv->dl_tx_encrypted);
                         if(gbuf_encrypted && (gobj_in_this_state(gobj, ST_CONNECTED) ||
+                                gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED) ||
                                 gobj_in_this_state(gobj, ST_WAIT_HANDSHAKE))) {
                             /*
                              *  TLS output waiting: it goes before the next
@@ -2602,6 +2869,14 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                         } else if(gobj_in_this_state(gobj, ST_CONNECTED)) {
                             // Avoid while doing handshaking
                             try_more_writes(gobj);
+                        } else if(gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
+                            // A drop after tx: the next message, or the end
+                            release_the_message_written(gobj);
+                            if(dl_size(&priv->dl_tx) > 0) {
+                                start_pending_writes(gobj); // on failure: logged, dropped
+                            } else {
+                                end_the_tx(gobj);
+                            }
                         } else if(gobj_in_this_state(gobj, ST_WAIT_STOPPED)) {
                             try_to_stop_yevents(gobj);
                         }
@@ -2616,19 +2891,10 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                      */
                     set_disconnect_cause(gobj, "%s", strerror(-yev_get_result(yev_event)));
 
-                    if(yev_get_result(yev_event) == -ETIMEDOUT &&
-                            gobj_in_this_state(gobj, ST_WAIT_STOPPED)) {
-                        // TCP_USER_TIMEOUT of bound_the_write_in_flight()
-                        gobj_log_warning(gobj, 0,
-                            "function",     "%s", __FUNCTION__,
-                            "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
-                            "msg",          "%s", "The peer did not take the data in flight in timeout_stop_tx, connection aborted",
-                            "timeout_stop_tx", "%d", (int)gobj_read_integer_attr(gobj, "timeout_stop_tx"),
-                            "url",          "%s", gobj_read_str_attr(gobj, "url"),
-                            "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
-                            "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
-                            NULL
-                        );
+                    if(yev_get_result(yev_event) == -ETIMEDOUT && (
+                            gobj_in_this_state(gobj, ST_WAIT_STOPPED) ||
+                            gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED))) {
+                        say_tx_not_taken(gobj);
                     }
 
                     if(trace) {
@@ -2862,7 +3128,14 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(priv->use_ssl) {
         if(!priv->ytls) {
-            json_t *jn_crypto = gobj_read_json_attr(gobj, "crypto");
+            /*
+             *  A copy: `crypto` is held by reference, and its creator may
+             *  have given the same dict to the client of another host. Up to
+             *  7.39.0 the name of the url was written in the attr, and the
+             *  second client verified its server against the name of the
+             *  first.
+             */
+            json_t *jn_crypto = json_deep_copy(gobj_read_json_attr(gobj, "crypto"));
             /*
              *  A config-supplied ssl_server_name wins (cert pinning where the
              *  pinned cert's name differs from the dialed host); otherwise
@@ -2891,7 +3164,11 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     }
                 }
             }
+            gobj_write_str_attr(gobj, "tls_verified_name",
+                kw_get_str(gobj, jn_crypto, "ssl_server_name", "", 0)
+            );
             priv->ytls = ytls_init(gobj, jn_crypto, FALSE);
+            JSON_DECREF(jn_crypto)
             if(!priv->ytls) {
                 // Error already logged (ytls refuses insecure clients by default)
                 set_disconnect_cause(gobj, "TLS: the client configuration is refused");
@@ -2922,6 +3199,31 @@ PRIVATE int ac_connect(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     return 0;
+}
+
+/***************************************************************************
+ *  The peer makes this yuno hold more than max_tx_bytes: dropped. The state
+ *  changes, so it is said once per connection.
+ ***************************************************************************/
+PRIVATE void drop_over_max_tx_bytes(hgobj gobj, gbuffer_t *gbuf)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_log_warning(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+        "msg",          "%s", "The bytes held to be sent pass max_tx_bytes, connection dropped",
+        "url",          "%s", gobj_read_str_attr(gobj, "url"),
+        "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+        "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+        "cur_tx_queue", "%d", (int)dl_size(&priv->dl_tx),
+        "cur_tx_bytes", "%ld", (long)priv->cur_tx_bytes,
+        "len",          "%ld", (long)gbuffer_leftbytes(gbuf),
+        "max_tx_bytes", "%ld", (long)priv->max_tx_bytes,
+        NULL
+    );
+    set_disconnect_cause(gobj, "The bytes held to be sent pass max_tx_bytes");
+    try_to_stop_yevents(gobj);
 }
 
 /***************************************************************************
@@ -2956,6 +3258,11 @@ PRIVATE int ac_tx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         priv->cur_tx_bytes += (json_int_t)gbuffer_leftbytes(gbuf);
         take_the_message_to_write(gobj, gbuffer_incref(gbuf));
         write_data(gobj);
+    } else if(priv->max_tx_bytes > 0 &&
+            priv->cur_tx_bytes + (json_int_t)gbuffer_leftbytes(gbuf) > priv->max_tx_bytes) {
+        drop_over_max_tx_bytes(gobj, gbuf);     // Warning already logged; the gobj may be gone
+        KW_DECREF(kw)
+        return -1;
     } else {
         enqueue_write(gobj, gbuffer_incref(gbuf));
     }
@@ -3025,14 +3332,47 @@ PRIVATE int ac_tx_ready_posted(hgobj gobj, gobj_event_t event, json_t *kw, hgobj
 }
 
 /***************************************************************************
- *
+ *  Drop the connection: now, or with "after_tx" when what is held to be
+ *  sent is sent (see the header). A second "after_tx" changes nothing, and
+ *  a plain EV_DROP ends the one in progress.
  ***************************************************************************/
 PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    set_disconnect_cause(gobj, "Local dropping");
-    try_to_stop_yevents(gobj);
+    BOOL after_tx = kw? kw_get_bool(gobj, kw, "after_tx", 0, 0) : FALSE;
 
-    JSON_DECREF(kw)
+    set_disconnect_cause(gobj, "Local dropping");
+    if(after_tx && gobj_in_this_state(gobj, ST_CONNECTED)) {
+        drop_after_tx(gobj);
+    } else if(after_tx && gobj_in_this_state(gobj, ST_WAIT_DISCONNECTED)) {
+        // on its way
+    } else {
+        try_to_stop_yevents(gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  A drop after tx: the peer has not closed in timeout_linger. While it
+ *  goes on taking what the kernel holds it has the time again; else the
+ *  connection is closed. Not a failure: all was sent, or the peer left.
+ ***************************************************************************/
+PRIVATE int ac_timeout_linger(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    KW_DECREF(kw)
+
+    int outq = 0;
+    int fd = connection_fd(gobj);
+    if(fd > 0 && ioctl(fd, SIOCOUTQ, &outq) == 0 && outq < priv->linger_outq) {
+        priv->linger_outq = outq;
+        set_timeout(priv->gobj_timer, gobj_read_integer_attr(gobj, "timeout_linger"));
+        return 0;
+    }
+
+    try_to_stop_yevents(gobj);
     return 0;
 }
 
@@ -3137,6 +3477,7 @@ PRIVATE int ac_tx_data_disconnected(hgobj gobj, gobj_event_t event, json_t *kw, 
     mark_secret_gbuffer(gobj, kw, gbuf);
 
     if(priv->timeout_inactivity > 0) {
+        make_room_in_the_tx_queue(gobj, gbuf);
         enqueue_write(gobj, gbuffer_incref(gbuf));
         clear_timeout(priv->gobj_timer);
         gobj_send_event(gobj, EV_CONNECT, 0, gobj);
@@ -3210,6 +3551,7 @@ PRIVATE int ac_tx_data_queued(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
     mark_secret_gbuffer(gobj, kw, gbuf);
 
     if(priv->timeout_inactivity > 0) {
+        make_room_in_the_tx_queue(gobj, gbuf);
         enqueue_write(gobj, gbuffer_incref(gbuf));
     } else {
         /*
@@ -3372,6 +3714,15 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {0,0,0}
     };
 
+    ev_action_t st_wait_disconnected[] = {  // a drop after tx (drop_after_tx())
+        {EV_TX_DATA,                ac_tx_data_closing,         0},
+        {EV_SEND_ENCRYPTED_DATA,    ac_send_encrypted_data,     0},
+        {EV_TIMEOUT,                ac_timeout_linger,          0},
+        {EV_DROP,                   ac_drop,                    0},
+        {EV_TX_READY,               ac_tx_ready_posted,         0},
+        {0,0,0}
+    };
+
     ev_action_t st_wait_handshake[] = {
         {EV_SEND_ENCRYPTED_DATA,    ac_send_encrypted_data,     0},
         {EV_TX_DATA,                ac_tx_data_queued,          0},
@@ -3397,6 +3748,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {ST_WAIT_CONNECTED,     st_wait_connected},
 
         /* Order is important. Below are the connected states */
+        {ST_WAIT_DISCONNECTED,  st_wait_disconnected},
         {ST_WAIT_HANDSHAKE,     st_wait_handshake},
         {ST_CONNECTED,          st_connected},
         {0, 0}

@@ -4,9 +4,9 @@
  *          Self-contained auth_bff test: each IdP of `issuers` is
  *          verified against its OWN name. A BFF with two https issuers,
  *          `localhost` and `127.0.0.1`, on ports where nobody listens: both
- *          outbounds set up TLS (C_TCP writes the ssl_server_name of its url
- *          into its crypto dict) and are refused. Up to the first build of
- *          7.31.6 the two shared the BFF's crypto dict, so the second was
+ *          outbounds set up TLS and are refused. They share the BFF's crypto
+ *          dict, and in the first build of 7.31.6 C_TCP wrote the
+ *          ssl_server_name of its url into it, so the second was
  *          verified against the name of the first ("hostname mismatch" in
  *          production, auth.artgins.es checked as auth.artgins.com).
  *

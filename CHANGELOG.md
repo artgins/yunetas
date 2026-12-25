@@ -21,6 +21,38 @@
     - A queue and a topic of a treedb or a msg2db are refused.
     - `retention-info` shows the work and the last report of each topic. A pass that
       fails raises the alert `store_retention_failed`.
+- **A bound for a peer that does not read: `max_tx_bytes` of `C_TCP`.** The memory of what
+  is held to be sent to one connection has a limit, for every protocol:
+
+  ```json
+  "kw": {
+      "max_tx_bytes": 67108864
+  }
+  ```
+
+    - It is 0 by default: no limit.
+    - The message that passes it drops the connection, with ONE warning. A message with
+      nothing before it always goes.
+    - Set it well over the largest burst: the bound does not measure the peer.
+- **A drop after what is held is sent: `EV_DROP` with `after_tx`.** `C_TCP` writes what
+  waits, ends its side (with TLS, after the `close_notify`) and closes when the peer does,
+  or after `timeout_linger` (2 s) with no byte taken. A plain `EV_DROP` does not change:
+
+  ```C
+  gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
+  ```
+
+- **`tls_verified_name` of `C_TCP`**: the name that a client verifies its server against.
+
+### Fixed
+
+- **`C_TCP` does not write in the `crypto` that its creator gives it.** It wrote the
+  `ssl_server_name` of its url there. Two clients with the same dict and different hosts
+  got the second one verified against the name of the first.
+- **A dropped connection frees its queue at once.** When the peer did not read, the
+  messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
+- **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of
+  OpenSSL. There, the next operation of another connection took it as its own.
 
 ## v7.39.0 (2026-12-25)
 

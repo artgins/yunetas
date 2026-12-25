@@ -914,7 +914,7 @@ Tracing provides verbose output for debugging purposes. It must be used with cau
 (ytls_shutdown)=
 ## [`ytls_shutdown()`](https://github.com/artgins/yunetas/blob/7.39.0/kernel/c/ytls/src/ytls.c#L279)
 
-The `ytls_shutdown()` function terminates a secure connection associated with the given `hsskt` session within the specified `hytls` context.
+The `ytls_shutdown()` function writes the `close_notify` of TLS: it tells the peer that no more data comes on this session. The record goes out through the `on_encrypted_data_cb` of the session, as all its encrypted data does.
 
 ```C
 void ytls_shutdown(
@@ -936,7 +936,17 @@ This function does not return a value.
 
 **Notes**
 
-After calling `ytls_shutdown()`, the secure session `sskt` must no longer be used.
+After `ytls_shutdown()`, send no more data on `sskt`. The session can still decrypt what the peer sends. Free it with [`ytls_free_secure_filter()`](<#ytls_free_secure_filter>).
+
+The owner can free the session inside its `on_encrypted_data_cb`, for example when the write of the record fails. Do not touch `sskt` after the call if your callback can do that.
+
+Example, the end of a connection: the record first, then the end of this side of the socket.
+
+```C
+ytls_shutdown(priv->ytls, priv->sskt);  // the close_notify goes to on_encrypted_data_cb
+/* when its write ends: */
+shutdown(fd, SHUT_WR);
+```
 
 ---
 

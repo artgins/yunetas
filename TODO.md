@@ -63,17 +63,6 @@ Severity in parentheses where one was assigned.
   already reports the same failure as the warning `email_send_failed`, so
   this command can answer the error code `email_send_failed`. Seen
   2026-11-23 with a test address in example.org.
-- **`C_TCP` writes `ssl_server_name` into a `crypto` dict it may share with
-  its creator** (`c_tcp.c`, the TLS set-up of a client connect). A dict
-  attr is held by reference, so a gclass that gives the same `crypto` json
-  to two TLS clients of different hosts gets the second one verified against
-  the name of the first ("hostname mismatch"), and its own `crypto` attr
-  written too. Seen 2026-11-17 in `C_AUTH_BFF` with two IdPs (7.31.6,
-  auth.artgins.es checked as auth.artgins.com); fixed there in 7.31.7 by
-  giving each outbound its own copy (`tests/c/c_auth_bff/test33_idp_tls_names`).
-  The cause is `C_TCP`: proposed, build the dict for `ytls_init()` as a copy
-  with the server name, and never write the attr. Check first whether
-  anything reads `ssl_server_name` back from a `C_TCP`'s `crypto`.
 
 - **A knocking node that comes back with another key: the control center
   keeps the first one** (`c_controlcenter.c`, seen 2026-11-14 at the node
@@ -636,6 +625,8 @@ application's gate (one application).
       `max_queued_bytes` (the QoS 1/2 queue of a session),
       `max_retained_messages` and `max_retained_payload`,
       `max_qos0_unwritten_bytes` (QoS 0 to a subscriber that does not read).
+    - `C_TCP`: `max_tx_bytes` (what is held to be sent to one connection: a
+      retained burst or a fan-out of a broker, and every other protocol).
     - `C_TRANGER`: `max_command_records`, `max_owner_handles`,
       `watch_rt_disks` (false for a master nobody follows from outside: the
       queues of a broker).
@@ -707,42 +698,14 @@ application's gate (one application).
   publishes the ordinal of the request each answer belongs to, and `C_TASK`
   drops what is not its own. It changes the `C_TASK` contract for every user
   of `C_PROT_HTTP_CL` (`C_AUTH_BFF`, `c_task_authenticate`).
-- **A read pause in `C_TCP`.** `C_PROT_HTTP_SR` cannot stop reading a peer, so it holds
-  what the peer pipelines, up to `max_rx_held`, and drops a peer that passes it even if it
-  reads. A pause would let TCP slow the peer and remove that limit.
-- **`EV_DROP` in `C_TCP` closes without flushing what is queued to send.** A protocol
-  that answers and then drops the peer loses the answer when the send has not finished
-  (`C_PROT_MQTT`, removed after 7.30.26, lost its DISCONNECT 0x93 and the PUBRECs before
-  it that way; `C_PROT_MQTT2` waits `timeout_close` after a DISCONNECT of MQTT 5, and
-  drops a 3.1.1 connection when its `EV_TX_READY` says the answers are written, after
-  7.30.26). A "close after the queue is sent" in the transport
-  fixes it for every protocol.
-- **The send queue of `C_TCP` has no byte bound: a peer that does not read takes the
-  memory of the yuno.** `max_tx_queue` counts messages, not bytes, and is 0 (no limit) by
-  default. Seen with `C_MQTT_BROKER`: each SUBSCRIBE that matches a retained message sends
-  it straight to the channel (`retain__queue`), so an authenticated client that sends 3000
-  SUBSCRIBEs of a filter with a retained message of 100 KB, and does not read, took the
-  broker from 12.6 to 307 MB. A byte bound in the transport (drop the peer past it, said
-  once) fixes it for every protocol; not done, by decision (the case needs an
-  authenticated client). What `C_PROT_MQTT2` itself ANSWERS is bounded since the release
-  after 7.30.26, anonymous peers included: `max_unwritten_bytes` pauses the reading of a peer
-  past it and drops one that takes nothing for `timeout_close` while answers wait in the
-  protocol (a connection holds the bound and one read). A non-reader whose answers all
-  fit in the kernels is idle, not dropped: only its keepalive or the pool ends it, as
-  any connection that sends nothing. What stays unbounded is what a broker FORWARDS to a
-  subscriber (a retained burst, a fan-out), and the queue of the transport after a drop,
-  up to `timeout_stop_tx`. Since 7.31.0 `C_TCP` says what it holds in bytes
-  (`cur_tx_bytes`, a counter: reading it costs nothing), and the agent's consoles and the
-  control center's web clients bound themselves with it; the bound in the transport
-  itself, for every protocol, is still not there. After 7.33.0 the QoS 0 messages a
-  broker forwards have a bound of their own, off by default
-  (`max_qos0_unwritten_bytes` of `C_PROT_MQTT2`, see *Limits delivered off* in section 4).
-  A retained burst of QoS 1/2 and the other protocols still have none.
+- **`C_PROT_HTTP_SR` does not pause the reading of a peer.** It holds what the peer
+  pipelines, up to `max_rx_held`, and drops a peer that passes it even if it reads. With
+  `rx_paused` of `C_TCP` (since 7.30.18), TCP can slow the peer and the drop is not needed.
 - **`mqtt_broker` sets no `max_packet_size`, and the `0` of `C_PROT_MQTT2` is no limit:**
   a client with a session makes the broker hold a packet of up to 256 MB per connection
-  before `message_size_limit` is checked. Same family as the send queue of `C_TCP` above
-  (the case needs an authenticated client); a bound in the broker's input config fixes it.
-  Not done, by decision.
+  before `message_size_limit` is checked. Same family as the bytes held to be sent
+  (`max_tx_bytes` of `C_TCP`), and the case needs an authenticated client. A bound in the
+  broker's input config fixes it. Not done, by decision.
 - **`C_PROT_HTTP_SR` reads `cur_tx_queue` of the transport by name** at each request and
   answer, about 0.35 µs of a round trip. A way to read it with no walk over the attributes
   would recover part of the price of 7.30.0.

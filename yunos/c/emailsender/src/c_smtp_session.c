@@ -336,9 +336,7 @@ PRIVATE void mt_destroy(hgobj gobj)
  *      A bottom built before the url was changed (the owner writes it:
  *      set-email-user, set-url-from) is given the new url before it starts:
  *      C_TCP takes its url at each start and at each connect. It is given
- *      a fresh copy of the crypto too, because C_TCP writes into the one it
- *      holds the ssl_server_name of the host it connected to; that is also
- *      why the bottom gets a COPY and not our own attr.
+ *      a copy of the crypto too.
  ***************************************************************************/
 PRIVATE int mt_start(hgobj gobj)
 {

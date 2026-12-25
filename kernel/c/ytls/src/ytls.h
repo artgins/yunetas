@@ -292,7 +292,9 @@ PUBLIC hsskt ytls_new_secure_filter(
 );
 
 /**rst**
-    Shutdown secure connection
+    Shutdown secure connection: sends the close_notify, the last record of
+    this side. It comes by on_encrypted_data_cb, inside this call, and the
+    owner may free the session there. After it nothing more can be encrypted.
 **rst**/
 PUBLIC void ytls_shutdown(hytls ytls, hsskt sskt);
 
