@@ -1021,6 +1021,27 @@ PRIVATE int test_later_changes(void)
     result += expect_int("12. the restore", restore(jn_report), 0);
     result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
     JSON_DECREF(jn_report)
+    result += test_json(NULL);
+
+    /*----------------------------------*/
+    set_expected_results("12. a cut of a topic that was open in the copy", json_pack("[{s:s}]",
+        "msg", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut"
+    ), NULL, NULL, 1);
+    in_root("rm -rf copies/* restored");
+    tranger2_close_topic(tranger, "tracks");
+    in_root("cd store/tracks/keys/K002 && truncate -s -20 2000-01-04.json && touch -d 2001-01-02 2000-01-04.json "
+        "&& touch -d 2001-01-01 2000-01-04.md2");
+    tranger2_open_topic(tranger, "tracks", TRUE);       // it does not cut it: the content is newer
+    jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    take_reference();
+    tranger2_close_topic(tranger, "tracks");
+    in_root("touch store/tracks/keys/K002/2000-01-04.md2");
+    tranger2_open_topic(tranger, "tracks", TRUE);
+    result += expect_int("12. the file was cut", in_root(
+        "cmp -s store/tracks/keys/K002/2000-01-04.md2 reference/tracks/keys/K002/2000-01-04.md2"), 1);
+    result += expect_int("12. the restore", restore(jn_report), 0);
+    result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
+    JSON_DECREF(jn_report)
     tranger2_shutdown(tranger);
     result += test_json(NULL);
     return result;
@@ -1034,7 +1055,9 @@ PRIVATE int test_walks(void)
     int result = 0;
 
     /*----------------------------------*/
-    set_expected_results("13. a big topic is renamed", NULL, NULL, NULL, 1);
+    set_expected_results("13. a big topic is renamed", json_pack("[{s:s}]",
+        "msg", "Cannot delete a copy of a store, there is no copy with that id"
+    ), NULL, NULL, 1);
     json_t *tranger = fill_store(FALSE, FALSE);
     in_root("rm -rf copies/*; mkdir -p copies/store/2020; echo mine > copies/store/2020/file");
     tranger2_copy_t *job = tranger2_open_copy(tranger, path_copies, 1, TRANGER2_COPY);
@@ -1062,7 +1085,14 @@ PRIVATE int test_walks(void)
     result += expect_int("13. the restore", restore(jn_report), 0);
     result += expect_int("13. it is the store", in_root("diff -r reference restored"), 0);
     JSON_DECREF(jn_report)
+    for(int i = 0; i < 4; i++) {
+        json_decref(run_copy(tranger, 0, TRANGER2_COPY));
+    }
+    json_t *jn_copies = tranger2_list_copies(0, path_copies, "store");
+    result += expect_int("13. the copies", (long)json_array_size(jn_copies), 5);
+    JSON_DECREF(jn_copies)
     json_decref(run_copy(tranger, 1, TRANGER2_COPY));
+    result += expect_int("13. it is not a copy", tranger2_delete_copy(0, path_copies, "store", "2020"), -1);
     result += expect_int("13. the directory of somebody else", in_root(
         "test $(ls -A copies/store | wc -l) = 3 && grep -q mine copies/store/2020/file"), 0);
     result += test_json(NULL);

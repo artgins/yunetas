@@ -48,6 +48,10 @@ It keeps the mode, the times and the holes of each file. When root runs it, it k
 owner of the files too. If another user runs it, the files are of that user:
 run it as the user of the yuno.
 
+It opens no link that is inside the copy. The two paths that you give are followed as they
+are, and one of their directories can be a link. If another user can change those
+directories, look at where they go before you run it as root.
+
 If the machine stops in the middle, `<DIRECTORY>.new` stays. Remove it, and run the
 command again.
 

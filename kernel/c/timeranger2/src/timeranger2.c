@@ -19529,27 +19529,28 @@ static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t conte
 }
 
 /***************************************************************************
- *  See tr2_copy.h. Of a topic that is open, the open cut it already
+ *  See tr2_copy.h
  ***************************************************************************/
-PUBLIC BOOL tr2_md2_waits_for_its_cut(json_t *tranger, const char *topic_name, const char *md2_path, off_t size)
+PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)
 {
     if(size % (off_t)sizeof(md2_record_t) != 0) {
-        return TRUE;
+        return 1;
     }
     size_t ln = strlen(md2_path);
-    if(size == 0 || ln < 4 || ln >= PATH_MAX ||
-            json_object_get(json_object_get(tranger, "topics"), topic_name)) {
-        return FALSE;
+    if(size == 0 || ln < 4 || ln >= PATH_MAX) {
+        return 0;
     }
     md2_record_t row;
     int fd = open(md2_path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if(fd < 0) {
-        return FALSE;   // the link of the copy says it
+        return -1;
     }
     ssize_t got = pread(fd, &row, sizeof(row), size - (off_t)sizeof(row));
+    int err = got < 0? errno: 0;
     close(fd);
     if(got != (ssize_t)sizeof(row)) {
-        return FALSE;
+        errno = err;
+        return -1;
     }
     row.__offset__ = ntohll(row.__offset__);
     row.__size__ = ntohll(row.__size__);
@@ -19557,7 +19558,7 @@ PUBLIC BOOL tr2_md2_waits_for_its_cut(json_t *tranger, const char *topic_name, c
     char content_path[PATH_MAX + 8];
     struct stat st;
     snprintf(content_path, sizeof(content_path), "%.*sjson", (int)(ln - strlen("md2")), md2_path);
-    return stat_content(content_path, &st) == 0 && !row_content_is_inside(&row, (uint64_t)st.st_size);
+    return (stat_content(content_path, &st) == 0 && row_content_is_inside(&row, (uint64_t)st.st_size))? 0: 1;
 }
 
 /***************************************************************************

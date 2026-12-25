@@ -2423,8 +2423,9 @@ json_t *tranger2_list_copies(
 **Returns**
 
 A list, and it is yours: the manifest of each copy with its `path`, the oldest
-first. With no copies the list is empty. A copy whose manifest is not read is
-not in the list, and an ERROR says it.
+first. With no copies the list is empty. A directory with no manifest is of
+somebody else, and it is not in the list. A copy with a damaged manifest, or with the
+manifest of another copy, is not in the list either, and an ERROR says it.
 
 **Example**
 

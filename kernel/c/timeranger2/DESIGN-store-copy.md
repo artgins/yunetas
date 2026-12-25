@@ -78,8 +78,9 @@ path of a directory ends in `/`:
   the bytes. A reader of the copy takes `size` bytes of each file and never more.
 - **One kind of file gets shorter**: the `.md2` of a key that a crash or a power cut left with a
   part of a row, or with rows whose content never reached the disk. The master cuts it when
-  it opens the topic. If the copy finds such a file, and its topic is not open yet, the copy has the
-  bytes and not a link (`tr2_md2_waits_for_its_cut()`).
+  it opens the topic, or later, when it loads the key. So the copy looks at the last row of each
+  `.md2`. If the file can get shorter, the copy has its bytes and not a link
+  (`tr2_md2_can_be_cut()`).
 - **`copy_id`** is the time of `T1` in seconds, or the `copy_id` of the last copy plus one
   if that is not greater. So two copies in one second, or a clock that somebody set back, do not
   put a new copy before an old one. A name that starts with `.` is not a copy.
@@ -178,7 +179,10 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
 - Root reads the copy of another user, restores in a directory of that user, and the user can change
   the two meanwhile. So the new directories are only of who restores until the last file is written,
   and each path is opened from the descriptor of the copy or of the new store, with no link in it.
-  Then nobody can make root write in another place, or bring a private file of root to the store.
+  Then nobody can put a link inside the copy, or inside the new store, that takes root to another place.
+- The two paths that you give are followed as they are, because `/yuneta` itself can be a link to
+  another disk. If another user can change a directory above one of them, look at where it goes
+  before you restore as root.
 
 ## 7. Shipping it (not written yet)
 

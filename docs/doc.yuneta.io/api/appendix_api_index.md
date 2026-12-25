@@ -1909,7 +1909,7 @@ it by hand, run the script.
 
 5. **`tr2_close_wr_files`** — `PUBLIC void tr2_close_wr_files(json_t *tranger)`
 
-6. **`tr2_md2_waits_for_its_cut`** — `PUBLIC BOOL tr2_md2_waits_for_its_cut( json_t *tranger, const char *topic_name, const char *md2_path, off_t size )`
+6. **`tr2_md2_can_be_cut`** — `PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size)`
 
 7. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
 
@@ -3491,7 +3491,7 @@ All **1157 functions** sorted alphabetically with their source header.
 | **`tr2_copy_note_replaced`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_store_closed`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_copy_tree`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
-| **`tr2_md2_waits_for_its_cut`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_md2_can_be_cut`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_replace_store_json`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_revive_tranger`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_free`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
