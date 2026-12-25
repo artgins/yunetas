@@ -1454,10 +1454,10 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     hgobj channel_gobj = gobj_bottom_gobj(gobj); // See firstly if it's a tube
-    if(!channel_gobj) {
+    if(!channel_gobj && kw) {
         channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
     }
-    if(!channel_gobj) {
+    if(!channel_gobj && kw) {
         const char *channel = kw_get_str(gobj, kw, "__temp__`channel", "", 0);
         if(!empty_string(channel)) {
             channel_gobj = gobj_child_by_name(gobj, channel);
@@ -1469,7 +1469,7 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
     }
 
-    BOOL after_tx = kw_get_bool(gobj, kw, "after_tx", 0, 0);   // of the transport, goes down
+    BOOL after_tx = kw? kw_get_bool(gobj, kw, "after_tx", 0, 0) : FALSE;   // of the transport, goes down
 
     /*
      *  Only drop one
