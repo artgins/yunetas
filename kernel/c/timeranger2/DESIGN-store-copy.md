@@ -202,12 +202,15 @@ the same as in the last copy.
   `tr2_copy.c`. The two gclasses have the frames, the timers and the answers.
 - **One `archive_sender` for a node.** Its `C_COPY_SENDER` has a list of sources: the directories of
   copies, each one with one store or more, and the plain directories (§7.6). They go one after
-  another by the same link:
+  another by the same link. `stores` is only for a store that names another one (§7.7):
 
 ```json
 {"name": "copy_sender", "gclass": "C_COPY_SENDER", "kw": {
     "output_service": "__copy_side__",
     "copy_directories": ["/yuneta/store/copies"],
+    "stores": [
+        {"name": "tr_readings", "after": "treedb_myapp"}
+    ],
     "directories": [
         {"name": "binaries", "path": "/yuneta/store/myapp/binaries",
          "after": "treedb_myapp", "exclude": ["*.part"]},
@@ -244,6 +247,7 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 |---|---|---|---|
 | `copy-begin` | sender | `node`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
 | `copy-want` | keeper | `copy`, `lines`: ranges of lines of `files.jsonl`, `[[from, to], ...]`, ascending. Line 0 is `files.jsonl` itself | the `copy-data` of each line, in that order |
+| `copy-want` | keeper | `copy`, `line`, `have`, `have_sha256`: one file that grew (§7.4), the bytes of it that the keeper has, and their hash | the `copy-data` of that line, from `offset` `have` if the hash is the same, or from 0 |
 | `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack` with the bytes, or `copy-refused` |
 | `copy-stored` | keeper | `copy` | |
 | `copy-refused` | keeper | `copy`, `msg` | tried again after `retry_period` |
@@ -283,10 +287,16 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 - `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
   slow does not stop the other channels.
 - **A `.part-` stays when its channel closes**, not as the one of a batch. The next copy
-  of the store that is whole removes it.
-- A file that the keeper has with another size or `mtime` is sent whole. A store writes a new file
-  each day (`filename_mask`), so what travels each day is small. A topic with one file for ever travels
-  whole each day.
+  of the store that is whole removes it. `delete-copy` of the keeper reaches it too: a wipe of sensitive
+  data at the origin (§2) ends only when no copy has them, and one that did not finish is a copy.
+- **A file that grew sends only its tail.** A content file of a store only grows, or is replaced. So
+  when the keeper has the same path with a smaller size, it asks with `have` and `have_sha256`, the hash
+  that it keeps with the file. The sender reads its first `have` bytes, in slices, and compares. The
+  same: the keeper copies what it has (`FICLONE`, or `copy_file_range()` when the filesystem has no
+  clones), adds the tail and checks the hash of the whole file. Another one, as in a `.md2` with
+  flags that changed: the file is sent whole. **Why:** a history with a file for each year had
+  1.1 GB in it, and 0.1 MB more each day. The disk of the keeper has a whole file for each
+  copy, if the filesystem has no clones: then keep few copies.
 - The flags of a record that changed after `T1` (§2) change the `mtime` of the file at the
   sender, not the one in the list. The next copy has the new `mtime`, so it brings the file again.
 
@@ -333,8 +343,14 @@ of the first copy is in the second one. Two times of `copy_at` do it, one in the
 "kw": {"path": "/yuneta/store/myapp/tr_readings", "copy_at": "03:20"}
 ```
 
-To restore, take a copy of the first store, and the oldest copy of the second one with a later
-`copy_id`: it is the time of the copy.
+Two times are not a promise. A yuno that did not run at those times makes both copies 10 seconds after its
+start, and a copy that failed is tried again an hour later. Then the copy of the store that is named
+can be the earlier one. So the restore looks at the times, and not at the days: take a copy of the
+first store, and the oldest copy of the second one with a later `copy_id` (it is the time of the
+copy). If there is none, take the previous copy of the first store. **It needs two copies of each
+store in the keeper**, at least. The sender says it with a WARNING, when it has the names of the two
+stores: `"after"` in `stores` (§7.1). It sends the copy all the same, because each copy is good by
+itself.
 
 ### 7.8 When it does not work
 
