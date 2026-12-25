@@ -204,22 +204,6 @@ PRIVATE int join_path(char *bf, size_t bfsize, const char *root, const char *rel
 }
 
 /***************************************************************************
- *  0, or -1 with errno
- ***************************************************************************/
-PRIVATE int sync_directory(const char *directory)
-{
-    int fd = open(directory, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    if(fd < 0) {
-        return -1;
-    }
-    int ret = fsync(fd);
-    int err = errno;
-    close(fd);
-    errno = err;
-    return ret;
-}
-
-/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_int_t mtime_of(const struct stat *st)
@@ -1738,13 +1722,19 @@ PUBLIC int tranger2_delete_copy(
 
 
 /***************************************************************************
- *  The restore of a copy, in hand
+ *  The restore of a copy, in hand.
+ *
+ *  Root restores in a directory of the user of the yunos, for that user. So
+ *  that user cannot be able to put a link in the way of what root writes:
+ *  every path of the new store is opened from `target`, and its directories
+ *  are only of who restores until the last file is written.
  ***************************************************************************/
 typedef struct {
     hgobj gobj;
     const char *copy;       // the directory of the copy
     char tree[PATH_MAX];    // <copy>/store
-    char target[PATH_MAX];  // <directory>.new, "": only look at the copy
+    int parent;             // the directory where the new store goes
+    int target;             // <directory>.new, -1: only look at the copy
     char *bf;               // gbmem, COPY_IO_SIZE
 } restore_t;
 
@@ -1840,22 +1830,65 @@ PRIVATE int give_owner(int fd, const struct stat *st)
 }
 
 /***************************************************************************
- *  A directory as the one of `st`. Return 0, or -1 with errno
+ *  The owner and the mode of a directory of the new store: the ones of the
+ *  copy. `rel` "": the store itself. Return 0, or -1 with errno
  ***************************************************************************/
-PRIVATE int make_directory_as(const char *path, const struct stat *st)
+PRIVATE int dress_directory(restore_t *restore, const char *rel)
 {
-    if(mkdir(path, 0700) < 0) {
+    char from[PATH_MAX];
+    struct stat st;
+    if(join_path(from, sizeof(from), restore->tree, rel) < 0 || lstat(from, &st) < 0) {
         return -1;
     }
-    int fd = open(path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int fd = rel[0]?
+        openat(restore->target, rel, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):
+        fcntl(restore->target, F_DUPFD_CLOEXEC, 0);
     if(fd < 0) {
         return -1;
     }
-    int ret = (give_owner(fd, st) < 0 || fchmod(fd, st->st_mode & 07777) < 0)? -1: 0;
+    int ret = (give_owner(fd, &st) < 0 || fchmod(fd, st.st_mode & 02777) < 0)? -1: 0;
     int err = errno;
     close(fd);
     errno = err;
     return ret;
+}
+
+/***************************************************************************
+ *  Remove `name` of the directory `parent`, and all that it has. It follows
+ *  no link. Return 0, or -1 with errno
+ ***************************************************************************/
+PRIVATE int remove_tree_at(int parent, const char *name, int depth)
+{
+    int fd = openat(parent, name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        return unlinkat(parent, name, 0);
+    }
+    if(depth >= COPY_WALK_DEPTH) {
+        close(fd);
+        errno = ELOOP;
+        return -1;
+    }
+    DIR *dir = fdopendir(fd);
+    if(!dir) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
+    int ret = 0;
+    struct dirent *entry;
+    while(ret == 0 && (errno = 0, entry = readdir(dir))) {
+        if(strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) {
+            ret = remove_tree_at(fd, entry->d_name, depth + 1);
+        }
+    }
+    int err = errno;
+    closedir(dir);
+    if(ret < 0 || err != 0) {
+        errno = err;
+        return -1;
+    }
+    return unlinkat(parent, name, AT_REMOVEDIR);
 }
 
 /***************************************************************************
@@ -1865,7 +1898,6 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
 {
     char rel[PATH_MAX];
     char from[PATH_MAX];
-    char to[PATH_MAX];
     struct stat st;
 
     size_t len = strlen(name);
@@ -1874,8 +1906,7 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
         return restore_failed(restore, "Copy of a store not good, its list has a path that is not of a store", name, 0);
     }
     snprintf(rel, sizeof(rel), "%.*s", (int)(is_dir? len - 1: len), name);
-    if(join_path(from, sizeof(from), restore->tree, rel) < 0 ||
-            join_path(to, sizeof(to), restore->target, rel) < 0) {
+    if(join_path(from, sizeof(from), restore->tree, rel) < 0) {
         return restore_failed(restore, "Cannot restore the copy of a store, a path is too long", rel, errno);
     }
 
@@ -1891,13 +1922,13 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
         close(in);
         return restore_failed(restore, "Copy of a store not good, a file is shorter than its list says, or is not a file", rel, 0);
     }
-    if(!restore->target[0]) {
+    if(restore->target < 0) {
         close(in);
         return 0;
     }
     if(is_dir) {
         close(in);
-        if(make_directory_as(to, &st) < 0) {
+        if(mkdirat(restore->target, rel, 0700) < 0) {
             return restore_failed(restore, "Cannot restore the copy of a store, a directory cannot be made", rel, errno);
         }
         return 0;
@@ -1907,9 +1938,9 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
         {.tv_nsec = UTIME_OMIT},
         {.tv_sec = (time_t)(mtime/1000000000), .tv_nsec = (long)(mtime%1000000000)}
     };
-    int out = open(to, O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0600);
+    int out = openat(restore->target, rel, O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0600);
     int ret = (out < 0 || copy_bytes(in, out, (off_t)size, restore->bf) < 0 ||
-        give_owner(out, &st) < 0 || fchmod(out, st.st_mode & 07777) < 0 || futimens(out, times) < 0)? -1: 0;
+        give_owner(out, &st) < 0 || fchmod(out, st.st_mode & 0777) < 0 || futimens(out, times) < 0)? -1: 0;
     int err = errno;
     if(out >= 0 && close(out) < 0 && ret == 0) {
         ret = -1;
@@ -1985,9 +2016,7 @@ PRIVATE int restore_list(restore_t *restore, json_t *jn_manifest)
         for(size_t i = 0; ret == 0 && i < n_dirs; i++) {
             ret = restore_entry(restore, dirs[i], 0, 0);    // Error already logged
         }
-        GBMEM_FREE(dirs)
     }
-    JSON_DECREF(jn_dirs)
 
     if(ret == 0) {
         rewind(list);
@@ -2011,6 +2040,23 @@ PRIVATE int restore_list(restore_t *restore, json_t *jn_manifest)
             bytes != json_integer_value(json_object_get(jn_manifest, "bytes")))) {
         ret = restore_failed(restore, "Copy of a store not good, its list is not the one of its manifest", COPY_LIST, 0);
     }
+
+    /*
+     *  The deepest ones first: one that has its owner is reached only
+     *  through the ones that do not have it yet
+     */
+    for(size_t i = n_dirs; ret == 0 && restore->target >= 0 && i > 0; i--) {
+        char rel[PATH_MAX];
+        snprintf(rel, sizeof(rel), "%.*s", (int)(strlen(dirs[i - 1]) - 1), dirs[i - 1]);
+        if(dress_directory(restore, rel) < 0) {
+            ret = restore_failed(restore, "Cannot restore the copy of a store, a directory cannot have its owner and its mode", rel, errno);
+        }
+    }
+    if(ret == 0 && restore->target >= 0 && dress_directory(restore, "") < 0) {
+        ret = restore_failed(restore, "Cannot restore the copy of a store, a directory cannot have its owner and its mode", COPY_TREE, errno);
+    }
+    GBMEM_FREE(dirs)
+    JSON_DECREF(jn_dirs)
     if(list) {
         fclose(list);
     }
@@ -2019,15 +2065,62 @@ PRIVATE int restore_list(restore_t *restore, json_t *jn_manifest)
 }
 
 /***************************************************************************
+ *  Make `new_name` in the directory of `final_path`, for who restores only.
+ *  Return NULL, or why it cannot be, with errno
+ ***************************************************************************/
+PRIVATE const char *open_target(restore_t *restore, const char *final_path, const char *new_name)
+{
+    char parent[PATH_MAX];
+    struct stat st;
+
+    snprintf(parent, sizeof(parent), "%s", final_path);
+    char *slash = strrchr(parent, '/');
+    const char *name = slash? final_path + (slash - parent) + 1: final_path;
+    if(!slash) {
+        snprintf(parent, sizeof(parent), ".");
+    } else {
+        slash[slash == parent? 1: 0] = 0;
+    }
+    restore->parent = open(parent, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(restore->parent < 0) {
+        return "Cannot restore the copy of a store, the directory above it cannot be opened";
+    }
+    errno = 0;
+    if(!name[0] || fstatat(restore->parent, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        return "Cannot restore the copy of a store, the directory exists: move it away";
+    }
+    if(fstatat(restore->parent, new_name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = 0;
+        return "Cannot restore the copy of a store, a restore that did not finish left its directory: remove it";
+    }
+    if(mkdirat(restore->parent, new_name, 0700) < 0) {
+        return "Cannot restore the copy of a store, its directory cannot be made";
+    }
+    restore->target = openat(restore->parent, new_name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(restore->target < 0) {
+        return "Cannot restore the copy of a store, its directory cannot be opened";
+    }
+    if(fstat(restore->target, &st) < 0 || st.st_uid != geteuid() || (st.st_mode & 0077)) {
+        close(restore->target);
+        restore->target = -1;
+        errno = 0;
+        return "Cannot restore the copy of a store, somebody changed its directory";
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  See the header
  ***************************************************************************/
 PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const char *directory)
 {
-    restore_t restore = {0};
+    restore_t restore = {.parent = -1, .target = -1};
     char copy[PATH_MAX];
     char path[PATH_MAX];
     char final_path[PATH_MAX] = {0};
-    struct stat st;
+    char new_name[NAME_MAX + 1] = {0};
+    const char *final_name = "";
+    BOOL only_look = empty_string(directory);
 
     restore.gobj = gobj;
     restore.copy = copy;
@@ -2046,63 +2139,54 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
         return NULL;
     }
 
-    if(!empty_string(directory)) {
+    int ret = 0;
+    if(!only_look) {
         if(!build_path(final_path, sizeof(final_path), directory, NULL)) {
             JSON_DECREF(jn_manifest)
             return NULL;    // Error already logged
         }
-        const char *refusal = NULL;
-        int err = 0;
-        if(snprintf(restore.target, sizeof(restore.target), "%s.new", final_path) >= (int)sizeof(restore.target)) {
+        const char *slash = strrchr(final_path, '/');
+        final_name = slash? slash + 1: final_path;
+        const char *refusal;
+        if(snprintf(new_name, sizeof(new_name), "%s.new", final_name) >= (int)sizeof(new_name)) {
+            errno = ENAMETOOLONG;
             refusal = "Cannot restore the copy of a store, the path is too long";
-        } else if(lstat(final_path, &st) == 0) {
-            refusal = "Cannot restore the copy of a store, the directory exists: move it away";
-        } else if(lstat(restore.target, &st) == 0) {
-            refusal = "Cannot restore the copy of a store, a restore that did not finish left its directory: remove it";
-        } else if(stat(restore.tree, &st) < 0 || make_directory_as(restore.target, &st) < 0) {
-            refusal = "Cannot restore the copy of a store, its directory cannot be made";
-            err = errno;
+        } else {
+            refusal = open_target(&restore, final_path, new_name);
         }
         if(refusal) {
-            restore_failed(&restore, refusal, err? restore.target: final_path, err);
-            JSON_DECREF(jn_manifest)
-            return NULL;
+            ret = restore_failed(&restore, refusal, final_path, errno);
+        } else {
+            restore.bf = GBMEM_MALLOC(COPY_IO_SIZE);
+            if(!restore.bf) {
+                ret = restore_failed(&restore, "Cannot restore the copy of a store, no memory", final_path, 0);
+            }
         }
-        restore.bf = GBMEM_MALLOC(COPY_IO_SIZE);
     }
 
-    int ret = 0;
-    if(restore.target[0] && !restore.bf) {
-        ret = restore_failed(&restore, "Cannot restore the copy of a store, no memory", restore.target, 0);
-    }
     if(ret == 0) {
         ret = restore_list(&restore, jn_manifest);      // Error already logged
     }
-    if(ret == 0 && restore.target[0]) {
-        char parent[PATH_MAX];
-        snprintf(parent, sizeof(parent), "%s", final_path);
-        char *slash = strrchr(parent, '/');
-        if(!slash) {
-            snprintf(parent, sizeof(parent), ".");
-        } else {
-            slash[slash == parent? 1: 0] = 0;
-        }
-        int fd = open(restore.target, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-        if(fd < 0 || syncfs(fd) < 0 || rename(restore.target, final_path) < 0) {
+    if(ret == 0 && !only_look) {
+        if(syncfs(restore.target) < 0 ||
+                renameat(restore.parent, new_name, restore.parent, final_name) < 0) {
             ret = restore_failed(&restore, "Cannot restore the copy of a store, its files cannot be synced and named", final_path, errno);
-        } else if(sync_directory(parent) < 0) {
+        } else if(fsync(restore.parent) < 0) {
             /*
              *  The store is whole and in its disk: only its name can be
              *  lost, and only with a power cut now
              */
-            restore_failed(&restore, "The copy of a store is restored, but the directory above it cannot be synced", parent, errno);
-        }
-        if(fd >= 0) {
-            close(fd);
+            restore_failed(&restore, "The copy of a store is restored, but the directory above it cannot be synced", final_path, errno);
         }
     }
-    if(ret < 0 && restore.target[0] && is_directory(restore.target)) {
-        rmrdir(restore.target);     // a failure is logged by rmrdir
+    if(ret < 0 && restore.target >= 0 && remove_tree_at(restore.parent, new_name, 0) < 0) {
+        restore_failed(&restore, "Cannot remove what a restore that failed left", new_name, errno);
+    }
+    if(restore.target >= 0) {
+        close(restore.target);
+    }
+    if(restore.parent >= 0) {
+        close(restore.parent);
     }
     GBMEM_FREE(restore.bf)
     if(ret < 0) {

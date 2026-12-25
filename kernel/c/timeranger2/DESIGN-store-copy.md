@@ -26,8 +26,11 @@ The copy is the store at one instant, `T1`, between two events of the yuno.
 - A key, a topic or a file that the store removed before `T1` is not there.
 - **The flags of a record can be newer than `T1`.** `tranger2_write_user_flag()` and
   `tranger2_delete_instance()` write in a row that exists. The copy shares its files
-  with the store (§3), so it shows them until somebody ships or restores it. A wipe
-  of sensitive data (`zero_payload`) reaches the copy too, and that is good.
+  with the store (§3), so it shows them until somebody ships or restores it.
+- **A wipe of sensitive data (`zero_payload`) does not reach the copies.** A copy has what
+  the store had, also a file that the store compressed, expanded or removed later. In
+  some cases the wiped file is the same in the two, but nobody can count on it. After a wipe,
+  delete the copies that are older than it (`delete-copy`), in each machine that has them.
 - The copy of an encrypted store is encrypted with the same keys. **It has no key.**
   The manifest says `encrypted`, and who restores needs the file of keys
   (`export-store-key` of the agent).
@@ -164,6 +167,10 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
   tree. Then there is no new directory.
 - It keeps the mode, the `mtime` and the holes of each file. When root restores, it
   keeps the owner too, so the yuno can open its store.
+- Root restores in a directory of another user, and that user can change it meanwhile. So the
+  new directories are only of who restores until the last file is written, each path is opened from
+  the descriptor of the new store, and no link is followed. Then nobody can send a file of root to
+  another place.
 
 ## 7. Shipping it (not written yet)
 

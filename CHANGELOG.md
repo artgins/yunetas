@@ -32,6 +32,8 @@ does not restart all its yunos in its first deploy.
   damaged store, not from a lost disk. Take it to another machine with `rsync -a`.
 - **A copy of an encrypted store does not have its keys.** Without the file of keys the copy
   is lost data.
+- **A copy keeps what the store deletes later**, also a record that somebody wiped
+  (`zero_payload`). After a wipe, delete the copies that are older than it (`delete-copy`).
 
 ### Added
 

@@ -831,6 +831,9 @@ PRIVATE int test_program(void)
         "grep -q '\"copy_id\"' manifest && test ! -e restored"), 0);
     result += expect_int("9. the restore", in_root(
         TR2RESTORE_BIN " copies/store/[0-9]* restored >/dev/null 2>&1 && diff -r reference restored"), 0);
+    result += expect_int("9. the modes", in_root(
+        "test \"$(cd store && find . -path '*/disks/*' -prune -o -name '*.lock' -prune -o -printf '%P %m\\n' | sort)\" = "
+        "\"$(cd restored && find . -path '*/disks/*' -prune -o -name '*.lock' -prune -o -printf '%P %m\\n' | sort)\""), 0);
     result += expect_int("9. over a store that is there", in_root(
         TR2RESTORE_BIN " copies/store/[0-9]* restored >manifest 2>said"), 1);
     result += expect_int("9. it says it", in_root(

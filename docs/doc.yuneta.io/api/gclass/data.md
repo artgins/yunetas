@@ -494,6 +494,10 @@ round goes on to its end, and `last_round_us` says how long it was. A copy takes
 no disk when it is made. It keeps the files that the store purges, compresses
 or deletes later, until the copy is removed.
 
+**A copy keeps what the store deletes later.** That includes a record that somebody
+wiped (`zero_payload` of [`tranger2_delete_instance()`](#tranger2_delete_instance)).
+If the record must not be in any place, delete the copies that are older than the wipe.
+
 **It is a copy on the same disk.** It protects from a mistake (a key that
 somebody deleted, a new release that wrote bad records), not from a disk that
 dies. For that, send the directory of the copy to another machine.

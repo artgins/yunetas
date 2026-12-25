@@ -2766,6 +2766,9 @@ Side effects to be aware of:
   that copy. With a full disk it answers `-1` with a CRITICAL that does not end
   the process, and you can call it again. The old bytes stay in free blocks of
   the disk until the disk uses them again.
+- The wipe is of the store. The [copies of the store](#tranger2_open_copy) and the
+  [archives](#tranger2_archive_key_files) that were made before it can have the content.
+  Remove them too: `delete-copy` of [`C_TRANGER`](#c-tranger-copy-directory).
 - With `zero_payload`, the row is marked deleted BEFORE the wipe. A wipe
   that fails answers `-1` with the row already dead. Call it again with the same
   parameters when the cause is gone. A wipe cut part way

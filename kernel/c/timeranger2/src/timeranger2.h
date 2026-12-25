@@ -1844,6 +1844,9 @@ PUBLIC BOOL tranger2_record_in_purged_period(
     needs room for that copy: with a full disk it answers -1 (a CRITICAL that
     does not end the process, whatever on_critical_error says), nothing
     changed but the mark of the row, and it can be called again.
+    The wipe is of the store. What was taken out of it before stays with its
+    content: the copies of the store (tranger2_open_copy()) and the archives
+    (tranger2_archive_key_files()).
 
     Irrecoverable. Master-only.
 */
