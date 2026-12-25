@@ -179,6 +179,40 @@ gobj_send_event(gobj_yuno(), EV_YUNO_MIN_SDK, json_pack("{s:s}",
 ), gobj);
 ```
 
+(c_yuno_stores)=
+### The stores that it has (`stores`)
+
+The yuno knows each store of timeranger2 that its process opened as its master (7.41.0+),
+also one that no `C_TRANGER` opened. The attribute `stores` has them by their directory:
+
+```bash
+ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=one attribute=stores'
+```
+
+```json
+{
+    "/yuneta/store/app/tr_tracks": {
+        "database": "tr_tracks",
+        "gobj": "tracks",
+        "copy_directory": "/yuneta/copies",
+        "copy_at": "03:30",
+        "copies_kept": 2,
+        "last_try": "ok",
+        "last_try_cause": "",
+        "last_try_t": 1798201046
+    }
+}
+```
+
+`gobj` is the `C_TRANGER` that has the store, and the three fields of the copies are of
+its configuration. `last_try` says how the last work of [a copy](#c-tranger-copy-directory) ended since the
+yuno started. The yuno tells all this to its agent, and
+[`list-stores`](#yuneta-agent-list-stores) of the agent has the stores of all the node.
+
+You do not have to write code for it. timeranger2 says each store that opens
+([](#tranger2_set_store_opened_callback)), and `C_TRANGER` says each copy
+(`EV_YUNO_STORE`).
+
 (c_yuno_publish_stats)=
 ### Publishing its stats (`publish-stats`)
 

@@ -138,6 +138,7 @@ PRIVATE json_t *cmd_reload_certs(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_cert_expiry_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE int check_cert_expiry(hgobj gobj);
 PRIVATE void say_disk_low(hgobj gobj);
+PRIVATE void store_opened(json_t *tranger, hgobj gobj_store);
 PRIVATE int cb_walk_reload_certs(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE int cb_walk_cert_expiry(hgobj child, void *user_data, void *user_data2, void *user_data3);
 PRIVATE json_t *cmd_view_gclass(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -561,6 +562,7 @@ SDATA (DTP_STRING,  "health_detail",    SDF_RD|SDF_STATS,"",            "Text of
 SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that fault, 0 when ok"),
 SDATA (DTP_LIST,    "alerts",           SDF_RD,         "[]",           "What somebody has to look at in a yuno that works: [{gobj, why, id, detail, since}], said by its gobjs (EV_YUNO_ALERT)"),
 SDATA (DTP_STRING,  "min_sdk_version",  SDF_RD,         "",             "The oldest SDK whose binary of this yuno can open its stores, the highest one said by its gobjs (EV_YUNO_MIN_SDK). Empty: any"),
+SDATA (DTP_DICT,    "stores",           SDF_RD,         "{}",           "The stores of timeranger2 that this yuno opened as their master since it started: {path: {database, gobj, copy_directory, copy_at, copies_kept, last_try, last_try_cause, last_try_t}}. An empty gobj: no C_TRANGER has it, so nothing can copy it"),
 SDATA (DTP_INTEGER, "disk_alert_percent",SDF_WR|SDF_PERSIST,"10",       "An alert disk_low while disk_min_free_percent is below it, until 2 points above it. 0: no alert"),
 
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
@@ -669,7 +671,7 @@ typedef struct _PRIVATE_DATA {
     json_t *alert_gobjs;        // the same, of EV_YUNO_ALERT: {"gobj_full_name`why`id": ...}
     json_int_t disk_alert_percent;
     BOOL disk_alert_said;
-    BOOL status_to_tell;        // its alerts changed: EV_YUNO_STATUS in the next tick
+    BOOL status_to_tell;        // its alerts or its stores changed: EV_YUNO_STATUS in the next tick
 } PRIVATE_DATA;
 
 
@@ -888,6 +890,7 @@ PRIVATE void mt_create(hgobj gobj)
     priv->busy_gobjs = json_object();
     priv->degraded_gobjs = json_object();
     priv->alert_gobjs = json_object();
+    tranger2_set_store_opened_callback(store_opened);
 
     char role_plus_name[NAME_MAX];
     if(empty_string(gobj_yuno_name())) {
@@ -1147,6 +1150,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->busy_gobjs)
     JSON_DECREF(priv->degraded_gobjs)
     JSON_DECREF(priv->alert_gobjs)
+    tranger2_set_store_opened_callback(NULL);
 }
 
 /***************************************************************************
@@ -6951,6 +6955,7 @@ PRIVATE void update_yuno_status(hgobj gobj, BOOL tell)
     }
     json_object_set_new(kw_status, "alerts", jn_alerts);
     json_object_set(kw_status, "min_sdk_version", gobj_read_attr(gobj, "min_sdk_version", gobj));
+    json_object_set(kw_status, "stores", gobj_read_attr(gobj, "stores", gobj));
 
     BOOL changed = FALSE;
     const char *attr; json_t *jn_value;
@@ -6976,6 +6981,46 @@ PRIVATE void update_yuno_status(hgobj gobj, BOOL tell)
 }
 
 /***************************************************************************
+ *  One of its stores, new or changed: the agent knows it in the next tick (a
+ *  yuno can open many in its start)
+ ***************************************************************************/
+PRIVATE void note_store(hgobj gobj, const char *path, json_t *jn_store) // jn_store owned
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_stores = json_copy(gobj_read_json_attr(gobj, "stores"));  // the old one can be in a status on its way
+    json_object_set_new(jn_stores, path, jn_store);
+    gobj_write_new_json_attr(gobj, "stores", jn_stores);
+    priv->status_to_tell = TRUE;
+}
+
+/***************************************************************************
+ *  Callback of tranger2_set_store_opened_callback(): this process has a
+ *  store open as its master. Only a C_TRANGER has the attributes of a copy:
+ *  a store that another code opens has nobody to copy it.
+ ***************************************************************************/
+PRIVATE void store_opened(json_t *tranger, hgobj gobj_store)
+{
+    hgobj gobj = gobj_yuno();
+    const char *path = json_string_value(json_object_get(tranger, "directory"));
+    const char *database = json_string_value(json_object_get(tranger, "database"));
+
+    BOOL copies = gobj_store && gobj_has_attr(gobj_store, "copy_directory");
+    json_t *jn_store = json_pack("{s:s, s:s, s:s, s:s, s:I, s:s, s:s, s:I}",
+        "database", database,
+        "gobj", !copies? "" :
+            gobj_is_service(gobj_store)? gobj_name(gobj_store) : gobj_full_name(gobj_store),
+        "copy_directory", copies? gobj_read_str_attr(gobj_store, "copy_directory") : "",
+        "copy_at", copies? gobj_read_str_attr(gobj_store, "copy_at") : "",
+        "copies_kept", copies? (json_int_t)gobj_read_integer_attr(gobj_store, "copies_kept") : 0,
+        "last_try", "",
+        "last_try_cause", "",
+        "last_try_t", (json_int_t)0
+    );
+    note_store(gobj, path, jn_store);
+}
+
+/***************************************************************************
  *  The status that changed only in its alerts, once in each tick: a control
  *  center that loses its network says one alert for each of its nodes, and
  *  the status has the whole list
@@ -6988,7 +7033,7 @@ PRIVATE void tell_yuno_status(hgobj gobj)
     const char *attrs[] = {
         "busy", "busy_why", "busy_detail", "busy_since",
         "health", "health_why", "health_detail", "health_since", "alerts",
-        "min_sdk_version", 0
+        "min_sdk_version", "stores", 0
     };
     json_t *kw_status = json_object();
     for(int i = 0; attrs[i]; i++) {
@@ -7311,6 +7356,33 @@ PRIVATE int ac_yuno_min_sdk(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
+ *  A C_TRANGER says how the last work of a copy of its store ended
+ ***************************************************************************/
+PRIVATE int ac_yuno_store(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *path = kw_get_str(gobj, kw, "path", "", KW_REQUIRED);
+    json_t *jn_store = json_object_get(gobj_read_json_attr(gobj, "stores"), path); // a key: the path is data
+    if(!jn_store) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "EV_YUNO_STORE of a store that this yuno did not open as its master",
+            "path",         "%s", path,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
+    jn_store = json_copy(jn_store);
+    json_object_update_existing(jn_store, kw);
+    note_store(gobj, path, jn_store);
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  This event comes from timer0
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -7382,6 +7454,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_HEALTH,            ac_yuno_health,         0},
         {EV_YUNO_ALERT,             ac_yuno_alert,          0},
         {EV_YUNO_MIN_SDK,           ac_yuno_min_sdk,        0},
+        {EV_YUNO_STORE,             ac_yuno_store,          0},
         {EV_STOPPED,                ac_stopped,             0},
         {0,0,0}
     };
@@ -7397,6 +7470,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_HEALTH,            0},     // the same
         {EV_YUNO_ALERT,             0},     // the same
         {EV_YUNO_MIN_SDK,           0},     // the same
+        {EV_YUNO_STORE,             0},     // the same
         {EV_STOPPED,                0},
         {0, 0}
     };

@@ -647,6 +647,25 @@ PUBLIC int tranger2_set_min_sdk_callback(
 );
 
 /*
+   Call `callback` when this process has a store open as its master, at the
+   end of tranger2_startup(): who watches the stores of a yuno knows them all,
+   also the ones that no C_TRANGER opens. `gobj` is the one given to
+   tranger2_startup(), it can be NULL. A replica is not said. One for the
+   process, C_YUNO sets it; NULL takes it away. Always returns 0.
+*/
+typedef void (*tranger2_store_opened_callback_t)(json_t *tranger, hgobj gobj);
+PUBLIC int tranger2_set_store_opened_callback(
+    tranger2_store_opened_callback_t callback
+);
+
+/*
+   Does the store of this directory encrypt its records? Asked to the disk
+   (its marker), so nobody has to have the store open. FALSE for a directory
+   that is no store.
+*/
+PUBLIC BOOL tranger2_is_encrypted_store(const char *directory);
+
+/*
    Durability against a power cut. An append does not wait for the disk
    (write(), no fsync()): the kernel has the bytes, so a yuno that dies
    loses nothing, and a machine that loses power loses what the kernel had

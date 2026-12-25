@@ -129,16 +129,25 @@ GOBJ_DECLARE_EVENT(EV_SEND_COMMAND_ANSWER);
  *                      What the yuno wrote needs a binary of that SDK or of a
  *                      later one (C_TRANGER, for its store). The yuno keeps
  *                      the highest one.
+ *      EV_YUNO_STORE   {"path": "/yuneta/store/app/tr_tracks", "last_try": "failed",
+ *                       "last_try_cause": "...", "last_try_t": 1798201046}
+ *                      How the last work of a copy of that store ended
+ *                      (C_TRANGER). The yuno knows by itself which stores it
+ *                      has: timeranger2 says each one that opens as a master.
  *  and what the yuno then tells its agent (public in C_AGENT), when it changes:
  *      EV_YUNO_STATUS  {"busy", "busy_why", "busy_detail", "busy_since",
  *                       "health", "health_why", "health_detail", "health_since",
  *                       "alerts": [{"gobj", "why", "id", "detail", "since"}],
- *                       "min_sdk_version"}
+ *                       "min_sdk_version",
+ *                       "stores": {path: {"database", "gobj", "copy_directory",
+ *                                         "copy_at", "copies_kept", "last_try",
+ *                                         "last_try_cause", "last_try_t"}}}
  */
 GOBJ_DECLARE_EVENT(EV_YUNO_BUSY);
 GOBJ_DECLARE_EVENT(EV_YUNO_HEALTH);
 GOBJ_DECLARE_EVENT(EV_YUNO_ALERT);
 GOBJ_DECLARE_EVENT(EV_YUNO_MIN_SDK);
+GOBJ_DECLARE_EVENT(EV_YUNO_STORE);
 GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
 
 /***************************************************

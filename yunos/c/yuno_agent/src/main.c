@@ -395,6 +395,7 @@ PRIVATE char variable_config[]= "\
                             'cert-sync-status',                     \n\
                             'info-certs',                           \n\
                             'list-store-keys',                      \n\
+                            'list-stores',                          \n\
                             'webserver-status',                     \n\
                             'list-webserver-confs',                 \n\
                             'list-webserver-backups',               \n\

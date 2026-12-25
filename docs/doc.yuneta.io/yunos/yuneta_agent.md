@@ -1408,7 +1408,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of
@@ -2591,6 +2591,62 @@ then the old binary writes plain records in an encrypted store.
 - A binary that does not say its SDK counts as an old one. Then `yuneta_version`
   is empty.
 - Only `activate-snap` looks at it. `update-binary` and `install-binary` do not.
+
+(yuneta-agent-list-stores)=
+## The stores of the node and their copies (`list-stores`)
+
+Since 7.41.0 the agent lists the stores of [timeranger2](#timeranger2) that the yunos
+of its node opened to write, with the newest copy of each one. So you see which store
+has no copy:
+
+```bash
+ycommand -c 'list-stores'
+ycommand -c 'list-stores no_copy=1'                 # only the ones that are not `copied`
+ycommand -c 'list-stores yuno_role=db_history'      # also id, realm_id and yuno_name
+```
+
+```text
+yuneta_agent^node-a: 7 stores, 6 with no copy, 1 yunos that do not say their stores
+```
+
+The `state` of a store is one of these:
+
+| `state` | Meaning |
+|---|---|
+| `copied` | It has a copy. |
+| `no-copy` | It has no copy, and it can have one. `why` says what is missing. |
+| `cannot` | Nothing can copy it: its yuno opens it with no `C_TRANGER`, and a `C_TRANGER` is who makes the copies. |
+| `unknown` | The yuno does not say its stores: its binary is of an SDK before 7.41.0, or it did not run yet. The row has no `path`. |
+
+To give a copy to a store that says `no-copy`, configure
+[`copy_directory` and `copy_at`](#c-tranger-copy-directory) in its `C_TRANGER`.
+
+These are the fields of each row. The times are seconds (UTC), and 0 is no time:
+
+| Field | |
+|---|---|
+| `yuno_id`, `yuno_role`, `yuno_name` | The yuno of the store. The stores of the agent have an empty `yuno_id`. |
+| `yuneta_version` | The SDK of its binary. Empty if the agent does not know it yet. |
+| `running`, `open` | The yuno runs, and it opened the store since it started. |
+| `state`, `why` | See above. `why` is empty when the store is `copied`. |
+| `path`, `database` | The directory of the store, and its name in a copy. |
+| `gobj` | The `C_TRANGER` that has it. Empty: none. |
+| `encrypted` | The store [encrypts its records](#guide-encrypt-store). |
+| `copy_directory`, `copy_at`, `copies_kept` | The configuration of the copies. |
+| `last_copy_id`, `last_copy_t`, `last_copy_files`, `last_copy_bytes` | The newest copy. |
+| `last_try`, `last_try_t`, `last_try_cause` | `ok` or `failed`: how the last work of a copy ended, when, and why it failed. |
+| `seen_t` | When the yuno last said the store. |
+
+- Each yuno [says its stores](#c_yuno_stores) to the agent, and the agent keeps them on its disk (`yunos_stores`). So
+  the stores of a yuno that does not run are in the list too.
+- The agent reads the copies in the disk when you ask. So a copy that somebody deleted by
+  hand is not in the list.
+- A store that the yuno does not open any more stays in the list, with `open` false,
+  because its data is still in the disk. It leaves the list when its directory does not exist, or when
+  its yuno is deleted.
+- A copy that failed does not change the `state` of a store that has an older copy. Look
+  at `last_try` too, or at the alert `store_copy_failed` of [`list-alerts`](#yuneta-agent-alerts).
+- The role `agent-read` grants this command.
 
 (yuneta-agent-crash-yuno)=
 ## Crashing a yuno on purpose (`crash-yuno`)

@@ -399,7 +399,7 @@ pages: the configuration bounds their rows.
 | `why` | Why it is not `copied`, in words |
 | `path`, `database` | The directory of the store, and its name in a copy |
 | `gobj` | The service `C_TRANGER` that has it. `""`: the program opened it with no `C_TRANGER`, so its `state` is `cannot` |
-| `encrypted` | It has records that are encrypted |
+| `encrypted` | It encrypts its records |
 | `copy_directory`, `copy_at`, `copies_kept` | As in §8. An empty `copy_directory`: it has no copy |
 | `last_copy_id`, `last_copy_t`, `last_copy_files`, `last_copy_bytes` | The newest copy |
 | `last_try_t`, `last_try`, `last_try_cause` | When the last work of a copy ended, `ok` or `failed`, and the cause |

@@ -5620,6 +5620,83 @@ tranger2_set_min_sdk_callback(tranger, on_min_sdk, NULL);
 
 ---
 
+(tranger2_set_store_opened_callback)=
+## `tranger2_set_store_opened_callback()`
+
+Know each store that this process opens as its master (7.41.0+).
+`tranger2_startup()` calls the callback at its end.
+
+```C
+typedef void (*tranger2_store_opened_callback_t)(json_t *tranger, hgobj gobj);
+
+int tranger2_set_store_opened_callback(
+    tranger2_store_opened_callback_t callback
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `callback` | `tranger2_store_opened_callback_t` | The function to call. `NULL` removes the one there is. It gets the tranger, and the `gobj` of the call to `tranger2_startup()`, which can be `NULL`. |
+
+**Returns**
+
+Always `0`.
+
+**Notes**
+
+A process has one callback, and [`C_YUNO`](#c_yuno_stores) uses it. Do not set another one in
+a yuno, because its agent then does not know the stores. The callback is not called for a
+replica. Example, in a program that is not a yuno:
+
+```C
+PRIVATE void on_store_opened(json_t *tranger, hgobj gobj)
+{
+    printf("Opened: %s\n", json_string_value(json_object_get(tranger, "directory")));
+}
+
+tranger2_set_store_opened_callback(on_store_opened);
+```
+
+---
+
+(tranger2_is_encrypted_store)=
+## `tranger2_is_encrypted_store()`
+
+Does the store of this directory encrypt its records? (7.41.0+). It looks at the disk, so
+the store does not have to be open.
+
+```C
+BOOL tranger2_is_encrypted_store(
+    const char *directory
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `directory` | `const char *` | The directory of the store: its `path` and its `database`. |
+
+**Returns**
+
+`TRUE` if the store encrypts its records. `FALSE` if it does not, or if the directory is
+not a store.
+
+**Notes**
+
+A store that got keys with `"encrypt": false` answers `FALSE`, and its old records are
+still encrypted. Example:
+
+```C
+if(tranger2_is_encrypted_store("/yuneta/store/app/tr_tracks")) {
+    printf("A copy of this store needs its keys\n");
+}
+```
+
+---
+
 (tranger2_sync)=
 ## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/timeranger2.c#L3239)
 

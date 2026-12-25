@@ -1,5 +1,29 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **`list-stores` of the agent: the stores of the node, and which one has no copy.** One row
+  for each store of timeranger2 that a yuno of the node opened to write, with its newest
+  copy and how the last work of a copy ended:
+
+    ```bash
+    ycommand -c 'list-stores'
+    ycommand -c 'list-stores no_copy=1'
+    ```
+
+    - `state` is `copied`, `no-copy`, `cannot` (its yuno opens it with no `C_TRANGER`) or
+      `unknown` (the binary of the yuno is of an SDK before this one, so it does not say its stores).
+    - The agent keeps what the yunos say, so the stores of a yuno that does not run are in the list.
+    - The role `agent-read` grants it. An agent that starts with this release updates that
+      role in its store.
+- **A yuno knows its stores: the attribute `stores` of `C_YUNO`**, and the event
+  `EV_YUNO_STORE` with which `C_TRANGER` says how a copy ended. A yuno needs no change in
+  its code.
+- **timeranger2**: `tranger2_set_store_opened_callback()` says each store that the process opens
+  as its master, and `tranger2_is_encrypted_store()` says if the store of a directory encrypts.
+
 ## v7.40.0 (2026-12-25)
 
 A connection that closes does not lose its last bytes any more, and a peer that does not

@@ -36,6 +36,8 @@ PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_read_compressed_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_open_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_open_bare_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_end_child(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_block_loop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -86,6 +88,13 @@ SDATAPM (DTP_INTEGER,   "seconds",      0,              "0",        "Seconds"),
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_open_store[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "store_name",   0,              "",         "Name of the store, and of its C_TRANGER"),
+SDATAPM (DTP_STRING,    "store_copies", 0,              "",         "copy_directory of the C_TRANGER"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
@@ -97,6 +106,8 @@ SDATACM (DTP_SCHEMA,    "tell-health",      0,                  pm_tell_health, 
 SDATACM (DTP_SCHEMA,    "tell-alert",       0,                  pm_tell_alert,  cmd_tell_alert, "Tell the yuno an alert, or that it is over"),
 SDATACM (DTP_SCHEMA,    "tell-min-sdk",     0,                  pm_tell_min_sdk,cmd_tell_min_sdk,"Tell the yuno the oldest SDK that can open its stores"),
 SDATACM (DTP_SCHEMA,    "read-compressed-store",0,              0,              cmd_read_compressed_store,"Read, through a C_TRANGER, a store that an SDK 7.37 compressed: it did not write which SDK can open it"),
+SDATACM (DTP_SCHEMA,    "open-store",       0,                  pm_open_store,  cmd_open_store, "Open a store of /yuneta/store/teller with a C_TRANGER"),
+SDATACM (DTP_SCHEMA,    "open-bare-store",  0,                  pm_open_store,  cmd_open_bare_store,"Open a store of /yuneta/store/teller with no C_TRANGER"),
 SDATACM (DTP_SCHEMA,    "end-child",        0,                  0,              cmd_end_child,  "Destroy the child, whatever it said"),
 SDATACM (DTP_SCHEMA,    "block-loop",       0,                  pm_block_loop,  cmd_block_loop, "Block the event loop, after the answer"),
 SDATA_END()
@@ -143,6 +154,7 @@ typedef struct _PRIVATE_DATA {
     int32_t timeout;
     json_int_t block_seconds;
     BOOL degraded;
+    json_t *bare_store;     // the tranger of open-bare-store
 } PRIVATE_DATA;
 
 
@@ -200,6 +212,12 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
  ***************************************************************************/
 PRIVATE void mt_destroy(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->bare_store) {
+        tranger2_shutdown(priv->bare_store);
+        priv->bare_store = NULL;
+    }
 }
 
 /***************************************************************************
@@ -425,6 +443,49 @@ PRIVATE json_t *cmd_read_compressed_store(hgobj gobj, const char *cmd, json_t *k
         ret = -1;
     }
     return msg_iev_build_response(gobj, ret, jn_comment, 0, 0, kw);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_open_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    const char *store_name = kw_get_str(gobj, kw, "store_name", "", 0);
+
+    hgobj gobj_tranger = gobj_create_service(store_name, C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:s}",
+            "path", "/yuneta/store/teller",
+            "database", store_name,
+            "master", 1,
+            "copy_directory", kw_get_str(gobj, kw, "store_copies", "", 0)
+        ),
+        gobj
+    );
+    gobj_start(gobj_tranger);
+    json_t *tranger = gobj_read_pointer_attr(gobj_tranger, "tranger");
+    json_t *topic = tranger2_create_topic(tranger, "topic", "id", "tm", NULL, sf_string_key,
+        json_pack("{s:s, s:I}", "id", "", "tm", (json_int_t)0), 0);
+    md2_record_ex_t md = {0};
+    int ret = !topic? -1 : tranger2_append_record(tranger, "topic", (uint64_t)time_in_seconds(), 0, &md,
+        json_pack("{s:s, s:I}", "id", "A", "tm", (json_int_t)time_in_seconds()));
+    return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_open_bare_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->bare_store) {
+        priv->bare_store = tranger2_startup(gobj, json_pack("{s:s, s:s, s:b}",
+            "path", "/yuneta/store/teller",
+            "database", kw_get_str(gobj, kw, "store_name", "", 0),
+            "master", 1
+        ), 0);
+    }
+    return msg_iev_build_response(gobj, priv->bare_store? 0 : -1, 0, 0, 0, kw);
 }
 
 /***************************************************************************

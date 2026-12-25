@@ -62,6 +62,8 @@
 #define MAX_FAILED_YUNOS_NAMED  50  // the answer of kill-yuno names these, and counts the rest
 #define ANSWER_DROP_LOG_INTERVAL_MS (10*1000)   // one WARNING of each kind of answer dropped per interval
 #define SDK_VERSION_MAX         32  // the text of a version of the SDK
+#define SDK_SAYS_STORES         "7.41.0"    // the first one whose yunos say their stores
+#define YUNO_STORES_MAX         1000    // the stores of a yuno, kept capped
 #define YUNO_STATUS_TEXT_MAX    512 // a text of the status of a yuno (busy_detail, ...), kept capped
 #define ANSWER_NAME_SHOWN       129 // a requester's name of an answer, as a log shows it: masked, capped
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
@@ -191,7 +193,8 @@ PRIVATE void note_yuno_open(
     json_int_t launch_id,
     BOOL launched_by_agent,
     const char *yuno_release,
-    const char *yuno_startdate
+    const char *yuno_startdate,
+    const char *yuneta_version
 );
 PRIVATE json_t *find_living_yuno_pids(hgobj gobj, json_t *yuno);
 PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet);
@@ -215,6 +218,7 @@ PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
 PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_version);
+PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said);
 PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
@@ -566,6 +570,7 @@ PRIVATE void end_check_binaries(hgobj gobj, const char *state);
 PRIVATE json_t *cmd_configs_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_public_services_instances(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_listening_ports(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_stores(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE json_t *cmd_ping(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_uuid(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -831,6 +836,16 @@ SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Realm id"),
 SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno role"),
 SDATAPM (DTP_STRING,    "yuno_name",    0,              0,          "Yuno name"),
 SDATAPM (DTP_BOOLEAN,   "all",          0,              0,          "Also the listening sockets of the node that no yuno holds"),
+SDATA_END()
+};
+
+PRIVATE sdata_desc_t pm_list_stores[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              0,          "Yuno id"),
+SDATAPM (DTP_STRING,    "realm_id",     0,              0,          "Realm id"),
+SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno role"),
+SDATAPM (DTP_STRING,    "yuno_name",    0,              0,          "Yuno name"),
+SDATAPM (DTP_BOOLEAN,   "no_copy",      0,              0,          "Only the ones whose state is not `copied`"),
 SDATA_END()
 };
 
@@ -1429,6 +1444,7 @@ SDATACM2 (DTP_SCHEMA,   "read-file",        SDF_AUTHZ_X,        a_read_file,    
 SDATACM2 (DTP_SCHEMA,   "read-binary-file", SDF_AUTHZ_X,        a_read_binary_file, pm_read_binary_file, 0,         "Read a binary file (encoded in base64)"),
 
 SDATACM2 (DTP_SCHEMA,   "",                 0,                  0,                  0,              0,              "\nStores\n------"),
+SDATACM2 (DTP_SCHEMA,   "list-stores",      SDF_AUTHZ_X,        0,                  pm_list_stores, cmd_list_stores, "The stores of timeranger2 that the yunos of the node opened to write, and the newest copy of each one: copied, no-copy, cannot (nothing can copy it) or unknown (its yuno does not say its stores). no_copy=1: only the ones with no copy"),
 SDATACM2 (DTP_SCHEMA,   "check-store",      SDF_AUTHZ_X,        0,                  pm_check_store, cmd_check_store, "Check a timeranger2 topic of /yuneta/store with tr2check, in a job of its own (permission check-store): records, keys, duplicates, gaps, rate, latency. It answers at once: check-store-status gives the result"),
 SDATACM2 (DTP_SCHEMA,   "check-store-status",SDF_AUTHZ_X,       0,                  pm_check_store_status, cmd_check_store_status, "The state of a job of check-store, and its result when it ended (permission check-store)"),
 SDATACM2 (DTP_SCHEMA,   "delete-store",     SDF_AUTHZ_X,        0,                  pm_delete_store, cmd_delete_store, "Delete a directory of /yuneta/store of yunos of this agent, none of them running and no file of it open (permission delete-store). The space is freed in the background"),
@@ -1551,6 +1567,7 @@ SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
 SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
+SDATA (DTP_DICT,        "yunos_stores",     SDF_RD|SDF_PERSIST, "{}",           "The stores of timeranger2 that each yuno said, for list-stores: {yuno_id: {yuneta_version, says, stores: {path: {database, gobj, copy_directory, copy_at, copies_kept, last_try, last_try_cause, last_try_t, open, seen_t}}}}"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
@@ -11304,6 +11321,250 @@ PRIVATE json_t *cmd_list_listening_ports(hgobj gobj, const char *cmd, json_t *kw
 }
 
 /***************************************************************************
+ *  The rows of list-stores
+ ***************************************************************************/
+static const json_desc_t stores_desc[] = {
+// Name             Type        Defaults    Fillspace
+{"state",           "string",   "",         "8"},
+{"yuno_id",         "string",   "",         "10"},
+{"yuno_role",       "string",   "",         "16"},
+{"yuno_name",       "string",   "",         "14"},
+{"path",            "string",   "",         "50"},
+{"why",             "string",   "",         "40"},
+{"last_copy_id",    "string",   "",         "20"},
+{"last_copy_t",     "integer",  "0",        "11"},
+{"last_copy_files", "integer",  "0",        "15"},
+{"last_copy_bytes", "integer",  "0",        "15"},
+{"last_try",        "string",   "",         "8"},
+{"last_try_t",      "integer",  "0",        "11"},
+{"last_try_cause",  "string",   "",         "30"},
+{"copy_directory",  "string",   "",         "30"},
+{"copy_at",         "string",   "",         "10"},
+{"copies_kept",     "integer",  "0",        "11"},
+{"encrypted",       "boolean",  "0",        "9"},
+{"running",         "boolean",  "0",        "7"},
+{"open",            "boolean",  "0",        "5"},
+{"database",        "string",   "",         "20"},
+{"gobj",            "string",   "",         "20"},
+{"yuneta_version",  "string",   "",         "14"},
+{"seen_t",          "integer",  "0",        "11"},
+{0}
+};
+
+/***************************************************************************
+ *  A row of list-stores with who has the store
+ ***************************************************************************/
+PRIVATE json_t *new_store_row(
+    hgobj gobj,
+    const char *yuno_id,
+    const char *yuno_role,
+    const char *yuno_name,
+    const char *yuneta_version,
+    BOOL running
+)
+{
+    json_t *jn_row = create_json_record(gobj, stores_desc);
+    json_object_set_new(jn_row, "yuno_id", json_string(yuno_id));
+    json_object_set_new(jn_row, "yuno_role", json_string(yuno_role));
+    json_object_set_new(jn_row, "yuno_name", json_string(yuno_name));
+    json_object_set_new(jn_row, "yuneta_version", json_string(yuneta_version));
+    json_object_set_new(jn_row, "running", running? json_true():json_false());
+    return jn_row;
+}
+
+/***************************************************************************
+ *  What the disk says now of a store: if it encrypts, and its newest copy.
+ *  With them, its state.
+ ***************************************************************************/
+PRIVATE void complete_store_row(hgobj gobj, json_t *jn_row, const char *path)
+{
+    json_object_set_new(jn_row, "path", json_string(path));
+    json_object_set_new(jn_row, "encrypted",
+        tranger2_is_encrypted_store(path)? json_true():json_false());
+
+    const char *copy_directory = kw_get_str(gobj, jn_row, "copy_directory", "", KW_REQUIRED);
+    const char *database = kw_get_str(gobj, jn_row, "database", "", KW_REQUIRED);
+    if(!empty_string(copy_directory) && !empty_string(database)) {
+        json_t *jn_copies = tranger2_list_copies(gobj, copy_directory, database);
+        for(size_t i = json_array_size(jn_copies); i > 0; i--) {    // the oldest first
+            json_t *jn_copy = json_array_get(jn_copies, i - 1);
+            if(strcmp(kw_get_str(gobj, jn_copy, "directory", "", 0), path) == 0) {
+                json_object_set(jn_row, "last_copy_id", json_object_get(jn_copy, "copy_id"));
+                json_object_set_new(jn_row, "last_copy_t",
+                    json_integer(kw_get_int(gobj, jn_copy, "t", 0, 0)));
+                json_object_set_new(jn_row, "last_copy_files",
+                    json_integer(kw_get_int(gobj, jn_copy, "files", 0, 0)));
+                json_object_set_new(jn_row, "last_copy_bytes",
+                    json_integer(kw_get_int(gobj, jn_copy, "bytes", 0, 0)));
+                break;
+            }
+        }
+        JSON_DECREF(jn_copies)
+    }
+
+    const char *state = "no-copy";
+    const char *why = "";
+    if(!empty_string(kw_get_str(gobj, jn_row, "last_copy_id", "", 0))) {
+        state = "copied";
+    } else if(empty_string(kw_get_str(gobj, jn_row, "gobj", "", 0))) {
+        state = "cannot";
+        why = "its yuno opens it with no C_TRANGER, that is who makes the copies";
+    } else if(empty_string(copy_directory)) {
+        why = "its C_TRANGER has no copy_directory";
+    } else if(strcmp(kw_get_str(gobj, jn_row, "last_try", "", 0), "failed") == 0) {
+        why = "the last copy failed, see last_try_cause";
+    } else if(empty_string(kw_get_str(gobj, jn_row, "copy_at", "", 0))) {
+        why = "its C_TRANGER has no copy_at, and nobody asked for a copy (copy-store)";
+    } else {
+        why = "the time of its first copy (copy_at) did not come yet";
+    }
+    json_object_set_new(jn_row, "state", json_string(state));
+    json_object_set_new(jn_row, "why", json_string(why));
+}
+
+/***************************************************************************
+ *  The stores of a yuno as rows, by their path: two yunos can say the same
+ *  one (it changed its yuno), and the row is of who said it last
+ ***************************************************************************/
+PRIVATE void add_store_rows(
+    hgobj gobj,
+    json_t *jn_rows,        // {path: row}
+    json_t *jn_row_of_yuno, // owned
+    json_t *jn_stores       // not owned
+)
+{
+    BOOL running = kw_get_bool(gobj, jn_row_of_yuno, "running", 0, KW_REQUIRED);
+    const char *path; json_t *jn_store;
+    json_object_foreach(jn_stores, path, jn_store) {
+        json_t *jn_other = json_object_get(jn_rows, path);  // a key: the path is data
+        if(jn_other && kw_get_int(gobj, jn_other, "seen_t", 0, 0) > kw_get_int(gobj, jn_store, "seen_t", 0, 0)) {
+            continue;
+        }
+        if(!is_directory(path)) {
+            continue;       // deleted
+        }
+        json_t *jn_row = json_copy(jn_row_of_yuno);
+        json_object_update_existing(jn_row, jn_store);
+        if(!running) {
+            json_object_set_new(jn_row, "open", json_false());
+        }
+        complete_store_row(gobj, jn_row, path);
+        json_object_set_new(jn_rows, path, jn_row);
+    }
+    JSON_DECREF(jn_row_of_yuno)
+}
+
+/***************************************************************************
+ *  The stores of the node with their copies: what each yuno said of its
+ *  stores (yunos_stores), and what the disk says now of the copies
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_stores(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    const char *realm_id = kw_get_str(gobj, kw, "realm_id", "", 0);
+    const char *yuno_role = kw_get_str(gobj, kw, "yuno_role", "", 0);
+    const char *yuno_name = kw_get_str(gobj, kw, "yuno_name", "", 0);
+    BOOL no_copy = kw_get_bool(gobj, kw, "no_copy", 0, 0);
+
+    json_t *jn_rows = json_object();
+    json_t *jn_unknown = json_array();
+
+    /*
+     *  The stores of the agent: no realm, no id
+     */
+    if(empty_string(id) && empty_string(realm_id) &&
+            (empty_string(yuno_role) || strcmp(yuno_role, gobj_yuno_role()) == 0) &&
+            (empty_string(yuno_name) || strcmp(yuno_name, gobj_yuno_name()) == 0)) {
+        json_t *jn_row = new_store_row(gobj,
+            "", gobj_yuno_role(), gobj_yuno_name(), YUNETA_VERSION, TRUE);
+        json_object_set_new(jn_row, "open", json_true());
+        json_object_set_new(jn_row, "seen_t", json_integer((json_int_t)time_in_seconds()));
+        add_store_rows(gobj, jn_rows, jn_row, gobj_read_json_attr(gobj_yuno(), "stores"));
+    }
+
+    json_t *jn_filter = json_object();
+    if(!empty_string(id)) {
+        json_object_set_new(jn_filter, "id", json_string(id));
+    }
+    json_t *iter = gobj_list_nodes(
+        priv->resource,
+        "yunos",
+        jn_filter,
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        src
+    );
+    json_t *jn_all = gobj_read_json_attr(gobj, "yunos_stores");     // not owned
+    int idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        const char *role = kw_get_str(gobj, yuno, "yuno_role", "", 0);
+        const char *name = kw_get_str(gobj, yuno, "yuno_name", "", 0);
+        if(!empty_string(realm_id) && strcmp(kw_get_str(gobj, yuno, "realm_id`0", "", 0), realm_id) != 0) {
+            continue;
+        }
+        if(!empty_string(yuno_role) && strcmp(role, yuno_role) != 0) {
+            continue;
+        }
+        if(!empty_string(yuno_name) && strcmp(name, yuno_name) != 0) {
+            continue;
+        }
+        const char *yuno_id = SDATA_GET_ID(yuno);
+        json_t *jn_said = json_object_get(jn_all, yuno_id);     // a key: the id is data
+        const char *version = json_string_value(json_object_get(jn_said, "yuneta_version"));
+        const char *version_up = json_string_value(json_object_get(
+            json_object_get(priv->yuno_opens, yuno_id), "yuneta_version"));
+        if(!empty_string(version_up)) {
+            version = version_up;
+        }
+        json_t *jn_row = new_store_row(gobj, yuno_id, role, name, version? version : "",
+            kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED));
+
+        if(!json_is_true(json_object_get(jn_said, "says"))) {
+            BOOL old = !empty_string(version) && version_cmp(version, SDK_SAYS_STORES) < 0;
+            json_t *jn_row_unknown = json_copy(jn_row);
+            json_object_set_new(jn_row_unknown, "state", json_string("unknown"));
+            json_object_set_new(jn_row_unknown, "why", json_string(old?
+                "its binary is of an SDK before " SDK_SAYS_STORES ", that does not say its stores" :
+                "it did not say its stores yet: it does when it runs"
+            ));
+            json_array_append_new(jn_unknown, jn_row_unknown);
+        }
+        add_store_rows(gobj, jn_rows, jn_row, json_object_get(jn_said, "stores"));
+    }
+    JSON_DECREF(iter)
+
+    json_t *jn_data = json_array();
+    int stores = 0;
+    int with_no_copy = 0;
+    const char *path; json_t *jn_row;
+    json_object_foreach(jn_rows, path, jn_row) {
+        BOOL copied = strcmp(kw_get_str(gobj, jn_row, "state", "", KW_REQUIRED), "copied") == 0;
+        stores++;
+        if(!copied) {
+            with_no_copy++;
+        }
+        if(!copied || !no_copy) {
+            json_array_append(jn_data, jn_row);
+        }
+    }
+    int unknown = (int)json_array_size(jn_unknown);
+    json_array_extend(jn_data, jn_unknown);
+    JSON_DECREF(jn_unknown)
+    JSON_DECREF(jn_rows)
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        json_sprintf("%s: %d stores, %d with no copy, %d yunos that do not say their stores",
+            gobj_yuno_role_plus_name(), stores, with_no_copy, unknown),
+        json_desc_to_schema(stores_desc),
+        jn_data, // owned
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_list_consoles(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -18571,7 +18832,8 @@ PRIVATE void note_yuno_open(
     json_int_t launch_id,
     BOOL launched_by_agent,
     const char *yuno_release,
-    const char *yuno_startdate
+    const char *yuno_startdate,
+    const char *yuneta_version
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -18610,6 +18872,8 @@ PRIVATE void note_yuno_open(
     }
     json_object_set_new(jn_noted, "yuno_release", json_string(yuno_release?yuno_release:""));
     json_object_set_new(jn_noted, "yuno_startdate", json_string(yuno_startdate?yuno_startdate:""));
+    json_object_set_new(jn_noted, "yuneta_version", json_string(
+        strlen(yuneta_version) < SDK_VERSION_MAX? yuneta_version : ""));
 }
 
 /***************************************************************************
@@ -19315,6 +19579,132 @@ PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_v
         "min_sdk_version", "%s", min_sdk_version,
         NULL
     );
+}
+
+/***************************************************************************
+ *  A path said by a yuno, "" when it is not one
+ ***************************************************************************/
+PRIVATE const char *said_path(const char *path)
+{
+    return (path && path[0] == '/' && strlen(path) < PATH_MAX)? path : "";
+}
+
+/***************************************************************************
+ *  A yuno said its stores (EV_YUNO_STATUS): NULL, its SDK is older than
+ *  7.41.0. They stay on disk, so that list-stores has also the ones of a
+ *  yuno that does not run. One that it does not open any more stays while
+ *  its directory is there: its data is still in the disk.
+ ***************************************************************************/
+PRIVATE void keep_stores(hgobj gobj, const char *yuno_id, json_t *jn_said)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_all = gobj_read_json_attr(gobj, "yunos_stores");     // not owned
+    json_t *jn_before = json_object_get(jn_all, yuno_id);           // a key: the id is data
+    json_t *jn_noted = json_object_get(priv->yuno_opens, yuno_id);
+    const char *yuneta_version = json_string_value(json_object_get(jn_noted, "yuneta_version"));
+    json_int_t now = (json_int_t)time_in_seconds();
+    json_t *jn_stores = json_object();
+
+    size_t n = 0;
+    const char *path; json_t *jn_store;
+    json_object_foreach(jn_said, path, jn_store) {
+        if(empty_string(said_path(path))) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "The directory of a store of a yuno is not an absolute path: ignored",
+                "yuno_id",      "%s", yuno_id,
+                "path",         "%.*s", YUNO_STATUS_TEXT_MAX, path,
+                NULL
+            );
+            continue;
+        }
+        if(n++ >= YUNO_STORES_MAX) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "A yuno says too many stores, the rest are left out",
+                "yuno_id",      "%s", yuno_id,
+                "stores",       "%d", (int)json_object_size(jn_said),
+                "max",          "%d", YUNO_STORES_MAX,
+                NULL
+            );
+            break;
+        }
+        json_object_set_new(jn_stores, path, json_pack(
+            "{s:o, s:o, s:s, s:o, s:I, s:o, s:o, s:I, s:b, s:I}",
+            "database", status_text(jn_store, "database"),
+            "gobj", status_text(jn_store, "gobj"),
+            "copy_directory", said_path(json_string_value(json_object_get(jn_store, "copy_directory"))),
+            "copy_at", status_text(jn_store, "copy_at"),
+            "copies_kept", json_integer_value(json_object_get(jn_store, "copies_kept")),
+            "last_try", status_text(jn_store, "last_try"),
+            "last_try_cause", status_text(jn_store, "last_try_cause"),
+            "last_try_t", json_integer_value(json_object_get(jn_store, "last_try_t")),
+            "open", 1,
+            "seen_t", now
+        ));
+    }
+
+    BOOL changed = !jn_before ||
+        json_is_true(json_object_get(jn_before, "says")) != (jn_said? TRUE:FALSE) ||
+        strcmp(kw_get_str(gobj, jn_before, "yuneta_version", "", 0), yuneta_version? yuneta_version : "") != 0;
+    json_t *jn_stores_before = json_object_get(jn_before, "stores");
+    json_object_foreach(jn_stores_before, path, jn_store) {
+        json_t *jn_now = json_object_get(jn_stores, path);
+        if(jn_now) {
+            // the yuno knows how a copy ended since it started: before that, the agent does
+            if(empty_string(kw_get_str(gobj, jn_now, "last_try", "", 0))) {
+                json_object_set(jn_now, "last_try", json_object_get(jn_store, "last_try"));
+                json_object_set(jn_now, "last_try_cause", json_object_get(jn_store, "last_try_cause"));
+                json_object_set(jn_now, "last_try_t", json_object_get(jn_store, "last_try_t"));
+            }
+            json_t *jn_same = json_copy(jn_now);
+            json_object_set(jn_same, "seen_t", json_object_get(jn_store, "seen_t"));
+            if(!json_equal(jn_same, jn_store)) {
+                changed = TRUE;
+            }
+            JSON_DECREF(jn_same)
+        } else if(is_directory(path)) {
+            if(json_is_true(json_object_get(jn_store, "open"))) {
+                changed = TRUE;
+            }
+            jn_now = json_copy(jn_store);
+            json_object_set_new(jn_now, "open", json_false());
+            json_object_set_new(jn_stores, path, jn_now);
+        } else {
+            changed = TRUE;
+        }
+    }
+    if(json_object_size(jn_stores) != json_object_size(jn_stores_before)) {
+        changed = TRUE;
+    }
+
+    json_t *jn_kept = json_object();
+    const char *id; json_t *jn_yuno;
+    json_object_foreach(jn_all, id, jn_yuno) {
+        json_t *yuno = !changed? NULL : gobj_get_node(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s}", "id", id),
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            gobj
+        );
+        if(!changed || yuno) {      // the ones deleted leave here
+            json_object_set(jn_kept, id, jn_yuno);
+        }
+        JSON_DECREF(yuno)
+    }
+    json_object_set_new(jn_kept, yuno_id, json_pack("{s:s, s:b, s:o}",
+        "yuneta_version", yuneta_version? yuneta_version : "",
+        "says", jn_said? 1:0,
+        "stores", jn_stores
+    ));
+    gobj_write_new_json_attr(gobj, "yunos_stores", jn_kept);
+    if(changed) {
+        gobj_save_persistent_attrs(gobj, json_string("yunos_stores"));
+    }
 }
 
 /***************************************************************************
@@ -23670,6 +24060,7 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     );
     json_object_set_new(priv->yunos_status, yuno_id, jn_status);
     keep_min_sdk(gobj, yuno_id, json_string_value(json_object_get(kw, "min_sdk_version")));
+    keep_stores(gobj, yuno_id, json_object_get(kw, "stores"));
 
     if(json_object_get(priv->stopped_yunos, yuno_id)) {
         KW_DECREF(kw)
@@ -24235,7 +24626,8 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         kw_get_int(gobj, kw, "identity_card`launch_id", 0, 0),
         launched_by_agent,
         yuno_release,
-        yuno_startdate
+        yuno_startdate,
+        kw_get_str(gobj, kw, "identity_card`yuneta_version", "", 0)
     );
 
     gobj_log_debug(gobj, 0,

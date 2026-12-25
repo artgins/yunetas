@@ -3100,6 +3100,25 @@ PRIVATE void end_store_alerts(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Tell the yuno how the last work of a copy ended: its agent has the list
+ *  of the stores of the node, with their copies (list-stores)
+ ***************************************************************************/
+PRIVATE void say_copy_try(hgobj gobj, const char *last_try, const char *cause)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->tranger || !gobj_has_event(gobj_yuno(), EV_YUNO_STORE, 0)) {
+        return;     // a yuno that is no C_YUNO has no agent
+    }
+    gobj_send_event(gobj_yuno(), EV_YUNO_STORE, json_pack("{s:s, s:s, s:s, s:I}",
+        "path", kw_get_str(gobj, priv->tranger, "directory", "", KW_REQUIRED),
+        "last_try", last_try,
+        "last_try_cause", cause,
+        "last_try_t", (json_int_t)time_in_seconds()
+    ), gobj);
+}
+
+/***************************************************************************
  *  A copy did not end well: said, and tried again later if copy_at asks it
  ***************************************************************************/
 PRIVATE void copy_not_made(hgobj gobj, const char *why)
@@ -3108,6 +3127,7 @@ PRIVATE void copy_not_made(hgobj gobj, const char *why)
 
     priv->t_copy_retry = start_msectimer(COPY_RETRY_MS);
     say_copy_alert(gobj, TRUE, why);
+    say_copy_try(gobj, "failed", why);
 }
 
 /***************************************************************************
@@ -3160,6 +3180,7 @@ PRIVATE void end_copy_job(hgobj gobj)
     }
     priv->t_copy_retry = 0;
     say_copy_alert(gobj, FALSE, "");
+    say_copy_try(gobj, "ok", "");
     gobj_log_info(gobj, 0,
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INFO,
@@ -4861,6 +4882,7 @@ PRIVATE json_t *cmd_copy_store(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         priv->copy_asked = TRUE;    // after the removal that is on
     } else if(open_copy_job(gobj, TRANGER2_COPY) < 0) {
         // Error already logged
+        say_copy_try(gobj, "failed", gobj_log_last_message());
         return msg_iev_build_response(gobj, -1,
             json_sprintf("%s: %s", gobj_yuno_role_plus_name(), gobj_log_last_message()),
             0, 0, kw

@@ -1207,6 +1207,7 @@ PRIVATE uint64_t md_write_gen = 0;  // raised by every write of md2 rows: see md
 PRIVATE BOOL old_files_not_looked_at = FALSE;    // the open of some key skipped old files: time_of_contents_on_disk()
 PRIVATE BOOL content_short_seen = FALSE;    // some file of this process had less content than its rows say
 PRIVATE uint8_t small_frame[2048];  // the frame of a usual encrypted record: no block for it
+PRIVATE tranger2_store_opened_callback_t store_opened_callback = NULL;  // who wants to know the stores of this process
 PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see feed_closed()
 
 /*
@@ -1525,7 +1526,30 @@ PUBLIC json_t *tranger2_startup(
         json_object_set_new(tranger, "cipher_required", json_true());
     }
 
+    if(master && store_opened_callback) {
+        store_opened_callback(tranger, gobj);
+    }
+
     return tranger;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC int tranger2_set_store_opened_callback(
+    tranger2_store_opened_callback_t callback
+)
+{
+    store_opened_callback = callback;
+    return 0;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC BOOL tranger2_is_encrypted_store(const char *directory)
+{
+    return file_exists(directory, CIPHER_MARKER);
 }
 
 /***************************************************************************

@@ -1484,7 +1484,7 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
             const char *attrs[] = {
                 "busy", "busy_why", "busy_detail", "busy_since",
                 "health", "health_why", "health_detail", "health_since", "alerts",
-                "min_sdk_version", 0
+                "min_sdk_version", "stores", 0
             };
             for(int i = 0; attrs[i]; i++) {
                 json_object_set(kw_status, attrs[i], gobj_read_attr(gobj_yuno(), attrs[i], gobj));
