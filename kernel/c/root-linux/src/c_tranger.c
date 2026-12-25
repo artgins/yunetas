@@ -3027,6 +3027,22 @@ PRIVATE time_t copy_time(hgobj gobj, time_t now, int days)
 }
 
 /***************************************************************************
+ *  The name of the store: of the open store, not of the attribute. A store
+ *  given by its `path` alone (the one of every treedb) has the attribute
+ *  empty, and tranger2_startup() takes the last segment of the path. In
+ *  7.39.0 the copies were looked for by the attribute: none was found, and
+ *  copy_at made one after another
+ ***************************************************************************/
+PRIVATE const char *store_name(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *database = priv->tranger?
+        json_string_value(json_object_get(priv->tranger, "database")) : NULL;
+    return database? database : gobj_read_str_attr(gobj, "database");
+}
+
+/***************************************************************************
  *  An alert of the store, of its copies or its retention: on at a work that
  *  fails, over at one that is good. `said` is what was said last.
  ***************************************************************************/
@@ -3046,7 +3062,7 @@ PRIVATE void say_store_alert(
     gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
         "alert", on,
         "why", why,
-        "id", gobj_read_str_attr(gobj, "database"),
+        "id", store_name(gobj),
         "detail", json_sprintf("%s: %s", what, detail)
     ), gobj);
 }
@@ -3124,7 +3140,7 @@ PRIVATE void end_copy_job(hgobj gobj)
         "function",     "%s", __FUNCTION__,
         "msgset",       "%s", MSGSET_INFO,
         "msg",          "%s", "Copy of the store made",
-        "database",     "%s", gobj_read_str_attr(gobj, "database"),
+        "database",     "%s", store_name(gobj),
         "copy_id",      "%s", kw_get_str(gobj, jn_report, "copy_id", "", KW_REQUIRED),
         "files",        "%ld", (long)kw_get_int(gobj, jn_report, "files", 0, KW_REQUIRED),
         "bytes",        "%ld", (long)kw_get_int(gobj, jn_report, "bytes", 0, KW_REQUIRED),
@@ -3156,7 +3172,7 @@ PRIVATE void look_at_copy_time(hgobj gobj)
     json_int_t newest = 0;
     int idx; json_t *jn_copy;
     json_t *jn_copies = tranger2_list_copies(gobj,
-        gobj_read_str_attr(gobj, "copy_directory"), gobj_read_str_attr(gobj, "database")
+        gobj_read_str_attr(gobj, "copy_directory"), store_name(gobj)
     );
     json_array_foreach(jn_copies, idx, jn_copy) {
         json_int_t t = kw_get_int(gobj, jn_copy, "t", 0, 0);
@@ -4834,7 +4850,7 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         0,
         json_pack("{s:o, s:o, s:O, s:s, s:I, s:s, s:I}",
             "copies", empty_string(copy_directory)? json_array():
-                tranger2_list_copies(gobj, copy_directory, gobj_read_str_attr(gobj, "database")),
+                tranger2_list_copies(gobj, copy_directory, store_name(gobj)),
             "working", priv->copy_job && !priv->copy_cleans?
                 tranger2_copy_report(priv->copy_job): json_null(),
             "last", priv->copy_report? priv->copy_report: json_null(),
@@ -4860,7 +4876,7 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     }
     const char *copy_id = kw_get_str(gobj, kw, "copy_id", "", 0);
     const char *copy_directory = gobj_read_str_attr(gobj, "copy_directory");
-    const char *database = gobj_read_str_attr(gobj, "database");
+    const char *database = store_name(gobj);
     BOOL found = FALSE;
     int idx; json_t *jn_copy;
     json_t *jn_copies = tranger2_list_copies(gobj, copy_directory, database);
@@ -8442,7 +8458,7 @@ PRIVATE int ac_tranger_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
             "msg",          "%s", "Only a running master syncs its store",
-            "database",     "%s", gobj_read_str_attr(gobj, "database"),
+            "database",     "%s", store_name(gobj),
             "src",          "%s", gobj_short_name(src),
             NULL
         );

@@ -20,6 +20,11 @@
  *      6. A replica and a stopped service.
  *      7. A stop in the middle: no copy, and the next one removes what it
  *         left.
+ *      8. A store given by its path alone, with no `database`, as the one of
+ *         every treedb is: copy_at makes ONE copy, and the commands and the
+ *         alert know its name. In 7.39.0 they looked for the copies in
+ *         copy_directory itself, so there was never one, and the next copy
+ *         began as the last ended.
  *
  *  The C_TRANGER is a service of a C_YUNO, whose loop is run by hand. The
  *  waits of the timer over 100 ms are of 100 ms (__wrap_set_timeout0()). In 7
@@ -125,6 +130,20 @@ PRIVATE hgobj create_store(const char *name, BOOL master, const char *copy_direc
         "on_critical_error", 0,
         "copy_directory", copy_directory,
         "copies_kept", copies_kept,
+        "copy_at", copy_at
+    ), yuno);
+}
+
+PRIVATE hgobj create_store_by_path(const char *copy_at, hgobj yuno)
+{
+    char path[PATH_MAX];
+    build_path(path, sizeof(path), path_test, STORE_NAME, NULL);
+    return gobj_create_service("store", C_TRANGER, json_pack("{s:s, s:b, s:i, s:s, s:i, s:s}",
+        "path", path,
+        "master", 1,
+        "on_critical_error", 0,
+        "copy_directory", path_copies,
+        "copies_kept", 2,
         "copy_at", copy_at
     ), yuno);
 }
@@ -383,6 +402,32 @@ PRIVATE void do_test(hgobj yuno)
     check_int("7. nothing is left", in_root("test $(ls -A copies/" STORE_NAME " | wc -l) = 2"), 0);
     gobj_stop(store);
     gobj_destroy(store);
+
+    /*----------------------------------*/
+    in_root("rm -rf copies/" STORE_NAME "");
+    store = create_store_by_path(at_minutes(-2), yuno);
+    gobj_start(store);
+    run_loop(300);
+    wait_copy(store);
+    check_int("8. the copy of a store with no database", n_copies(store), 1);
+    jn_data = list_copies(store);
+    snprintf(first_id, sizeof(first_id), "%s", kw_get_str(0, jn_data, "last`copy_id", "", KW_REQUIRED));
+    JSON_DECREF(jn_data)
+    run_loop(1000);
+    jn_data = list_copies(store);
+    check_int("8. and no other one", strcmp(first_id, kw_get_str(0, jn_data, "last`copy_id", "", KW_REQUIRED)), 0);
+    check_int("8. nor one on", json_is_object(json_object_get(jn_data, "working")), FALSE);
+    JSON_DECREF(jn_data)
+    in_root("mv copies away2");
+    check_int("8. a copy that fails", command(store, "copy-store", json_object()), -1);
+    json_t *jn_alert = json_array_get(gobj_read_json_attr(yuno, "alerts"), 0);
+    check_int("8. the alert names the store",
+        strcmp(kw_get_str(0, jn_alert, "id", "", KW_REQUIRED), STORE_NAME), 0);
+    in_root("mv away2 copies");
+    check_int("8. delete-copy", command(store, "delete-copy", json_pack("{s:s}", "copy_id", first_id)), 0);
+    check_int("8. it is not there", n_copies(store), 0);
+    gobj_stop(store);
+    gobj_destroy(store);
     if(global_result == 0) {
         rmrdir(path_test);
     }
@@ -401,12 +446,13 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
             "msg", "Alert: somebody has to look at it",
+            "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist"
         ),
         NULL, NULL, 1

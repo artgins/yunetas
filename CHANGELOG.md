@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- **`copy_at` works in a store given by its `path` alone, as the one of every treedb.** In
+  7.39.0 the `C_TRANGER` did not find the copies of such a store. `copy_at` made one after
+  another with no end, `list-copies` was empty and `delete-copy` found nothing. The copies
+  themselves were good. With 7.39.0, do not set `copy_at` in a yuno with a treedb.
 - **`C_TCP` does not write in the `crypto` that its creator gives it.** It wrote the
   `ssl_server_name` of its url there. Two clients with the same dict and different hosts
   got the second one verified against the name of the first.
@@ -82,6 +86,9 @@ does not restart all its yunos in its first deploy.
   }
   ```
 
+- **Known defect: do not set `copy_at` in a store given by its `path` alone, with no
+  `database`. The store of every treedb is one.** The yuno makes one copy after another,
+  with no end, and `list-copies` does not show them. The next release fixes it.
 - **A copy is in the same disk as its store.** It protects from a wrong command and from a
   damaged store, not from a lost disk. Take it to another machine with `rsync -a`.
 - **A copy of an encrypted store does not have its keys.** Without the file of keys the copy

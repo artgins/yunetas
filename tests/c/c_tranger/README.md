@@ -265,6 +265,9 @@ copy is coherent has its own test, `tests/c/timeranger2/test_store_copy.c`:
   one ends it.
 - A replica and a stopped service refuse the commands. A stop in the middle
   leaves no copy, and the next one removes what was left.
+- A store given by its `path` alone, with no `database`, as the one of every treedb:
+  `copy_at` makes one copy and no other, `list-copies` and `delete-copy` find it, and the
+  alert has the name of the store. In 7.39.0 one copy followed another with no end.
 
 `test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a
 purge is has its own test, `tests/c/timeranger2/test_delete_key_files.c`:
