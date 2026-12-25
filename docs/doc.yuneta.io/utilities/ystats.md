@@ -58,4 +58,4 @@ ystats -t 5 -c 'command-yuno yuno_role=logcenter service=__yuno__ command=info-m
 - [`ycommand`](ycommand.md) — one-shot `stats` / `stats-yuno` requests when you
   do not need a live refresh.
 - Repository README (for code navigators):
-  [`utils/c/ystats/README.md`](https://github.com/artgins/yunetas/blob/7.40.0/utils/c/ystats/README.md).
+  [`utils/c/ystats/README.md`](https://github.com/artgins/yunetas/blob/7.41.0/utils/c/ystats/README.md).

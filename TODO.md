@@ -726,30 +726,17 @@ out of this file with the release that has it.
     - The alerts of a node that disconnects do not end: nobody knows if they did.
       `node_lost` says the loss, and the agent says its open alerts when it is back.
     - The email names the node of the alert.
-- **The copy of a store in another machine, and then a live replica.**
-  `C_TRANGER` makes a coherent copy of its store (`copy_directory`), in the disk of
-  the store. `archive_sender` ships only the files that retention purged.
-  `replicate-node` and `upgrade-node` answer *"not implemented"*. A follower reads
+- **A replica that is live, in another machine.** Since 7.41.0 the copies of the stores go to
+  another machine (`archive_sender`, `archive_keeper`). A replica that follows its master is the next
+  step. `replicate-node` and `upgrade-node` answer *"not implemented"*. A follower reads
   hard links of its master and hears it with inotify, so the two need the same
-  filesystem. Two steps:
-    - **`archive_sender` ships the copies**, and `archive_keeper` keeps them. Only
-      the files that changed since the last copy travel. The contract is
-      `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
-    - **What copies there are, and which store has none** (user, 2026-12-25: it must be
-      documented and watched). Yuneta Deploy makes the view and its alert. It needs these
-      commands, that only read. In the agent, `list-stores`: the stores of the yunos of the
-      node, also of a stopped one, with its copies or with none, and encrypted or not. Each
-      yuno says them to the agent when it connects, as it says the oldest SDK of its stores.
-      A store that is opened with `tranger2_startup()` and no `C_TRANGER` must be there too.
-      In the keeper, `list-copies`: the source, the directory, and of each copy its time,
-      files, bytes and whether it is whole, and the copies that it expects and that never
-      came. In the sender, each source (also a plain directory) with its last copy in the keeper and
-      the one on its way. And a check of a copy in the keeper, with its date and its result.
-    - **A replica that is live.** A yuno reads the records after the last
-      `g_rowid` that it has, and then follows the master. The master gives both
-      things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.
-      A store with several masters is not a target of Yuneta
-      (`philosophy/typed_graph_model.md`).
+  filesystem. A yuno of the other machine reads the records after the last `g_rowid` that
+  it has, and then follows the master. The master gives both things today: `get-page` and
+  `open-rt` of `C_TRANGER`. There is one master. A store with several masters is not a
+  target of Yuneta (`philosophy/typed_graph_model.md`).
+- **The way back of a copy with no SSH, and the client certificates of the nodes.** A sealed node
+  has no SSH, so today nobody can bring a copy to it. And somebody makes the certificate of each
+  node by hand. `kernel/c/timeranger2/DESIGN-store-copy.md` §7.11 has the two.
 
 ### timeranger2 and C_TRANGER
 

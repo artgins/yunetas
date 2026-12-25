@@ -55,4 +55,4 @@ The tool ends with 1 when there is no store, no such group or metric, or a file 
 
 - [The history of the statistics of the agent](#yuneta-agent-stats-history).
 - [`ystats`](ystats.md): the statistics of a yuno that runs, now.
-- [`utils/c/stats_list/README.md`](https://github.com/artgins/yunetas/blob/7.40.0/utils/c/stats_list/README.md).
+- [`utils/c/stats_list/README.md`](https://github.com/artgins/yunetas/blob/7.41.0/utils/c/stats_list/README.md).

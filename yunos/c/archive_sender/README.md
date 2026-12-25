@@ -357,6 +357,9 @@ then sends only the copies.
 - Only the newest copy goes, one source at a time. The keeper asks for the files
   that it does not have. A store with 10 GB that changed 5 MB sends those 5 MB.
 - The sender does not remove or change a copy of the node.
+- The files of keys of an encrypted store do not go. The copy has the records as
+  they are on the disk of the node, encrypted. Keep the keys in another place (`export-store-key` of
+  the agent): nobody can read the copy without them.
 
 The yuno remembers nothing on the disk of what the keeper has. When it starts, it
 offers the newest copy of each source, and a keeper that has it says so.

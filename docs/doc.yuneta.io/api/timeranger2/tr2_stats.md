@@ -26,11 +26,11 @@ year (days). [`keep_days`](#c-tranger-keep-days) and `compress_after_days` of
 
 Source code:
 
-- [`tr2_stats.h`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.h)
-- [`tr2_stats.c`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c)
+- [`tr2_stats.h`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.h)
+- [`tr2_stats.c`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c)
 
 (rstats_get_data)=
-## [`rstats_get_data()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L1213)
+## [`rstats_get_data()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L1213)
 
 `rstats_get_data()` gives the values that the variables of a group had, a point for each
 unit of the metric or for each step.
@@ -117,7 +117,7 @@ JSON_DECREF(jn_data)
 ---
 
 (rstats_list_groups)=
-## [`rstats_list_groups()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L912)
+## [`rstats_list_groups()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L912)
 
 `rstats_list_groups()` lists the groups of a metric.
 
@@ -148,7 +148,7 @@ JSON_DECREF(jn_groups)
 ---
 
 (rstats_list_limits)=
-## [`rstats_list_limits()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L923)
+## [`rstats_list_limits()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L923)
 
 `rstats_list_limits()` gives the first and the last time that a group has in a metric.
 
@@ -189,7 +189,7 @@ if(jn_limits) {
 ---
 
 (rstats_list_metrics)=
-## [`rstats_list_metrics()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L889)
+## [`rstats_list_metrics()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L889)
 
 `rstats_list_metrics()` lists the metrics of a store. A topic that is not of statistics is not
 in the list, and it is not opened.
@@ -221,7 +221,7 @@ JSON_DECREF(jn_metrics)
 ---
 
 (rstats_list_variables)=
-## [`rstats_list_variables()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L1151)
+## [`rstats_list_variables()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L1151)
 
 `rstats_list_variables()` lists the variables of a group: the ones of its last 60 records.
 
@@ -259,7 +259,7 @@ JSON_DECREF(jn_names)
 ---
 
 (wstats_add_values)=
-## [`wstats_add_values()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L671)
+## [`wstats_add_values()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L671)
 
 `wstats_add_values()` takes a reading of the variables of a group.
 
@@ -324,7 +324,7 @@ wstats_add_values(stats, "node", time(NULL),
 ---
 
 (wstats_close)=
-## [`wstats_close()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L760)
+## [`wstats_close()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L760)
 
 `wstats_close()` writes what is reduced of the units that go on, and frees the handle.
 
@@ -360,7 +360,7 @@ tranger2_shutdown(tranger);     // after it: the close writes
 ---
 
 (wstats_open)=
-## [`wstats_open()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L309)
+## [`wstats_open()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L309)
 
 `wstats_open()` opens the metrics of a store to write them. A topic that is not there is made.
 
@@ -403,7 +403,7 @@ wstats_t *stats = wstats_open(gobj, tranger, json_pack("[{s:s, s:s}, {s:s, s:s}]
 ---
 
 (wstats_save_ended)=
-## [`wstats_save_ended()`](https://github.com/artgins/yunetas/blob/7.40.0/kernel/c/timeranger2/src/tr2_stats.c#L743)
+## [`wstats_save_ended()`](https://github.com/artgins/yunetas/blob/7.41.0/kernel/c/timeranger2/src/tr2_stats.c#L743)
 
 `wstats_save_ended()` writes the units of every group that ended before a time. A group with no
 more readings, for example a yuno that stopped, has nobody to write its last unit.

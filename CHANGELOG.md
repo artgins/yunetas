@@ -1,6 +1,20 @@
 # **Changelog**
 
-## Unreleased
+## v7.41.0 (2026-12-26)
+
+The copies of the stores go to another machine, and each node says which of its stores
+have a copy and which ones have none.
+
+### Before you use it
+
+- **What is new is off by default.** A node sends its copies when its `archive_sender` has the
+  service `copy_sender`, and a keeper takes them when it has a `copies_directory`.
+- **Update the keeper first**, and then the senders. The two sides must have this release.
+- **The keys of an encrypted store do not go with its copy.** The keeper has the
+  records as they are in the disk of the node, encrypted. Keep the files of keys in another place:
+  a copy with no keys cannot be read.
+- **`list-stores` shows the stores of the yunos that have this release.** The state of a yuno with
+  an older binary is `unknown`. Update the yunos of the node to see all its stores.
 
 ### Added
 

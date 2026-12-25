@@ -360,6 +360,10 @@ To restore on another machine, send the directory of the copy there with `rsync 
 run `tr2restore` there. For a plain directory, copy the files of `<copy_id>/store/` with
 `cp -a`. Do not link them and do not move them.
 
+If `list-copies` says that the copy is `encrypted`, the yuno needs the file of keys of
+the store to read it. The keeper does not have that file: bring it from the place where you keep
+it, and put its path in `keys_file`.
+
 ### The attributes of the copies
 
 | Attribute | Default | Meaning |
