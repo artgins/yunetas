@@ -1,6 +1,32 @@
 # **Changelog**
 
-## Unreleased
+## v7.38.0 (2026-12-25)
+
+A yuno now says to its agent what only the yuno knows: that it is busy, that it
+does not do all its work, that somebody has to look at something, and which SDK
+its stores need. The agent uses it: it does not stop a busy yuno, it refuses a
+snap that can damage a store, and it sends an email when something fails. The
+kernel changes, so compile every yuno again.
+
+### Before you use it
+
+- **Who has to act.** Two cases:
+    - Who has a script with `kill-yuno`, `disable-yuno`, `activate-snap` or
+      `deactivate-snap`. The four can now answer `-1` and do nothing. Read
+      *Changed behavior of the agents*. No yuno of the SDK says that it is busy,
+      so today the four commands go on as before in a node with no yuno of your
+      own that says it.
+    - Who reads `nodes` of the control center. `list-nodes` has one more column,
+      `lost_alert`.
+- **The emails are off.** To have them, write `alert_to` in the agent. The node needs a
+  yuno `emailsender` that works:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=alert_to value=ops@example.com'
+  ```
+
+- **The alerts and the version of a store need the yunos in 7.38.0**, not only the
+  agents. An older yuno says nothing. The control center needs 7.38.0 to say `node_lost`.
 
 ### Added
 
@@ -54,7 +80,7 @@
   there is no email:
 
   ```bash
-  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'
+  ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=alert_to value=ops@example.com'
   ycommand -c 'list-alerts'
   ```
 
@@ -77,8 +103,9 @@
   `__timeranger2__.min_sdk` in the store when it gets keys, and before the first
   compressed file. An SDK of 7.38.0 or later that is older than what the store
   needs does not open it, with a CRITICAL. The new function
-  `tranger2_min_sdk_version()` says it, and the attribute `min_sdk_version` of
-  `C_YUNO` has the highest one of its stores:
+  `tranger2_min_sdk_version()` says it, `tranger2_set_min_sdk_callback()` says
+  when it goes up, and the attribute `min_sdk_version` of `C_YUNO` has the
+  highest one of its stores:
 
   ```json
   {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
@@ -113,6 +140,16 @@ deploys.
 - **`send-email` of `emailsender` answers `-1` when the email is not queued**, for
   example because the yuno does not play. Up to 7.37.2 it answered that the
   email was in the queue, and the email was lost.
+
+### Tests
+
+- `c_agent_orderly_stop`, `c_agent_yuno_status` and `c_agent_alerts` are new. They
+  use the real agent in a sandbox, and `c_agent_alerts` the real `emailsender` too.
+- `c_agent_node_alerts` is new: the table of the alerts and the text of the email.
+- `build_facts` is new: a small project with its own git repository.
+- `timeranger2/test_min_sdk` is new: which SDK can open a store.
+- `c_controlcenter` has the case of `node_lost`, and `c_qiogate_stats` the case of a
+  gate that starts again while its queue refuses messages.
 
 ## v7.37.2 (2026-12-25)
 
