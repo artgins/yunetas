@@ -774,19 +774,8 @@ out of this file with the release that has it.
       (`__timeranger2__.encrypted`), and that is the other way.
     - To decide: how the agent refuses `activate-snap` when a binary is too old
       for a store. The agent does not know today which stores a yuno opens.
-- **A yuno that hangs, and a warning when something fails.** A yuno says its
-  health since 7.38.0 (`EV_YUNO_HEALTH`), but a yuno whose loop is blocked says
-  nothing. Three parts:
-    - **A yuno that hangs.** The watcher launches a yuno again only when its
-      process ends. The agent takes a yuno for running while its connection is
-      open, and the kernel answers the keepalive of TCP. So a yuno with its loop
-      blocked can be `ok`. Proposed: the loop leaves a mark of each turn where
-      the watcher reads it (`C_YUNO` has a tick each second, so an idle loop
-      turns too). The watcher logs an old mark. If the configuration says so, it
-      ends the process with a signal that leaves a core dump. The limit must be
-      longer than the calls that block on purpose (`timeout_shell_command` of
-      the agent is 20 s), and a debugger that stops the process must not start
-      it.
+- **A warning when something fails.** A yuno says its health since 7.38.0
+  (`EV_YUNO_HEALTH`), and its watcher says when its loop is blocked. Two parts:
     - **How long the loop is blocked.** The only message today is *"getaddrinfo()
       BLOCKED the event loop"*. Proposed: a statistic with the longest turn, and
       the gclass and the event that caused it. It reads the clock in each turn,

@@ -375,6 +375,35 @@ The relaunch counter (0 on the first run, incremented on each restart).
 
 ---
 
+(daemon_mark_loop)=
+### [`daemon_mark_loop()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/root-linux/src/ydaemon.c)
+
+`daemon_mark_loop()` tells the watcher that the event loop of the yuno turns
+now. `C_YUNO` calls it at each of its ticks, and an application has no need to
+call it. When it is not called again in `limit_ms`, the watcher logs that the
+loop is blocked (see [A yuno whose loop is blocked](#entry-point-blocked-loop)).
+In a process that has no watcher, it does nothing. Since 7.38.0.
+
+```C
+void daemon_mark_loop(uint32_t limit_ms, BOOL restart);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `limit_ms` | `uint32_t` | Milliseconds until the loop is taken for blocked. `0`: the watcher does not look. |
+| `restart` | `BOOL` | `TRUE`: the watcher also ends the yuno with SIGABRT and launches it again. |
+
+**Example**
+
+```C
+daemon_mark_loop(61000, FALSE);     // at each tick
+daemon_mark_loop(0, FALSE);         // the yuno is stopping: do not look
+```
+
+---
+
 (get_yuno_signal_set)=
 ### [`get_yuno_signal_set()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/root-linux/src/ydaemon.c#L1138)
 

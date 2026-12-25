@@ -74,6 +74,7 @@ unshare -rmn --pid --fork --mount-proc bash -c "
         wait \$APID
         echo \"\$2 agent exit code \$?\" >> '$WORK/client.rc'
     }
+    ulimit -c 0     # case 9 aborts the yuno on purpose
     run_agent '$WORK/agent.log' first '$WORK/status_teller'
     run_agent '$WORK/agent2.log' second --after-restart
     find /yuneta/realms -name 'status_teller-*.log' -exec cat {} + > '$WORK/yuno.log'
@@ -98,8 +99,15 @@ n=$(grep -ac "a gobj ended without saying that its work is over: not busy any mo
 grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "memory not free at the end of the agent or of the yuno"
 n=$(grep -a "^ERROR" "$WORK/agent.log" | grep -avc 'agent_secure_port')
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
-n=$(grep -ac "ERROR" "$WORK/yuno.log")
-[ "$n" = "0" ] || fail "$n ERRORs in the log of the yuno"
+expect() {      # <times> <message in the log of the yuno>
+    n=$(grep -a "^ERROR" "$WORK/yuno.log" | grep -ac "\"msg\": \"$2\"")
+    [ "$n" = "$1" ] || fail "'$2': $n ERRORs, expected $1"
+}
+expect 2 "The event loop of the yuno is blocked"
+expect 1 "The event loop was blocked, and turns again"
+expect 1 "Daemon relaunched"
+n=$(grep -ac "^ERROR" "$WORK/yuno.log")
+[ "$n" = "4" ] || fail "$n ERRORs in the log of the yuno, expected 4"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"
     grep -aE "ERROR|WARNING" "$WORK/agent.log" | cut -c1-600 | tail -40

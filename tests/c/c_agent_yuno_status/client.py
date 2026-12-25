@@ -18,6 +18,9 @@
 #   7. disable-yuno is refused too, and the yuno is not disabled. kill-yuno
 #      ignore_busy=1 kills it.
 #   8. disable-yuno ignore_busy=1 stops a busy yuno, and it is enabled again.
+#   9. Its loop blocked for some seconds: the watcher says it, and the yuno
+#      says the end of it. With restart_loop_blocked the watcher ends it, and
+#      launches it again: verdict restarted. run_test.sh looks at the logs.
 #   Then the agent is started again (--after-restart): the yuno, alive and
 #   busy, says it on its new link.
 #
@@ -94,9 +97,10 @@ async def run_when_gone(ws):
     return await sandbox.run_and_wait(ws, YID)
 
 
-def config(n):
-    return base64.b64encode(json.dumps(
-        {"__version__": "1", "__description__": "sandbox", "global": {"n": n}}).encode()).decode()
+def config(n, **yuno):
+    return base64.b64encode(json.dumps({
+        "__version__": "1", "__description__": "sandbox", "global": {"n": n}, "yuno": yuno
+    }).encode()).decode()
 
 
 async def main():
@@ -209,6 +213,30 @@ async def main():
     check("8. disable-yuno ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
     r = await ask(ws, "enable-yuno", {"id": YID})
     check("8. enable-yuno: %s" % r.get("comment"), r.get("result") == 0)
+
+    #   9. the loop blocked
+    r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": config(3, timeout_loop_blocked=1000)})
+    check("9. update-config: %s" % r.get("comment"), r.get("result") == 0)
+    running = await run_when_gone(ws)
+    check("9. it runs again", running is not None)
+    started = int(time.time())
+    pid = running["yuno_pid"]
+    await asyncio.sleep(5)          # the first look of the watcher after its first tick
+    await tell(ws, "block-loop seconds=7")
+    await asyncio.sleep(9)
+    row, data = await row_when(ws, "9. blocked for 7 s, it goes on", lambda r: r["verdict"] == "ok")
+    check("9. with the same pid", row.get("pid") == pid)
+    r = await ask(ws, "command-yuno id=%s service=__yuno__ command=write-attr gobj_name=x "
+        "attribute=restart_loop_blocked value=1" % YID, {})
+    check("9. restart_loop_blocked: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(1.5)        # its next tick tells it to the watcher
+    await tell(ws, "block-loop seconds=60")
+    again = await running_again(ws, pid, secs=20)
+    check("9. blocked for more: launched again", again is not None)
+    row, data = await sandbox.check_yunos(ws, YID, {"since": started})
+    check("9. the verdict: %s" % status_of(row), row.get("verdict") == "restarted" and row.get("restarts") == 1)
+    r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
+    check("9. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
 
     #   For the second start of the agent
     running = await run_when_gone(ws)

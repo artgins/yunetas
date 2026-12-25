@@ -17,12 +17,16 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <pwd.h>
 #include <signal.h>
 #include <time.h>
+#include <rotatory.h>
 #include "entry_point.h"
 #include "ydaemon.h"
 
@@ -41,6 +45,28 @@
 #define RELAUNCH_WAIT_MAX_S     60
 #define RELAUNCH_STABLE_MS      (60*1000)
 
+/*
+ *  The look at the loop of the yuno (look_at_the_loop()): how often with
+ *  nothing to measure, how often until its first tick, and how long an old
+ *  mark is let be before it is believed (never longer than its own limit)
+ */
+#define LOOP_IDLE_LOOK_MS       (60*1000)
+#define LOOP_START_LOOK_MS      (5*1000)
+#define LOOP_STARTING           UINT32_MAX  // the limit of a child that has not told its own yet
+#define LOOP_CONFIRM_MS         (5*1000)
+
+/******************************************************
+ *      Structures
+ ******************************************************/
+/*
+ *  What the yuno tells its watcher, in memory that the two share
+ */
+typedef struct {
+    volatile uint64_t t_turn;       // the last tick of its loop, monotonic ms; 0: do not look
+    volatile uint32_t limit_ms;     // older than this it is blocked
+    volatile uint32_t restart;      // end it then
+} loop_mark_t;
+
 /******************************************************
  *      Data
  ******************************************************/
@@ -54,6 +80,9 @@ PRIVATE volatile int watcher_pid = 0;
 PRIVATE volatile sig_atomic_t stop_requested = 0;   // the watcher got SIGQUIT: no relaunch
 PRIVATE volatile sig_atomic_t child_pid = 0;        // the child waited for: a SIGQUIT is passed to it
 PRIVATE const char *pid_file = NULL;
+PRIVATE loop_mark_t *loop_mark = NULL;              // NULL: not run by daemon_run()
+
+PRIVATE BOOL stop_pid_stat(pid_t pid, char *state, pid_t *ppid);
 
 /*
  *  The signals the watcher sets for itself, and what its starter gave it
@@ -288,6 +317,128 @@ PRIVATE void continue_as_daemon(const char *work_dir, const char *process_name)
 }
 
 /***************************************************************************
+ *  Is the loop of the yuno blocked? A process that lives is not a yuno that
+ *  works: its loop is one thread, and a call that never returns leaves its
+ *  connections open and nobody behind them. Its C_YUNO leaves a mark at each
+ *  tick (daemon_mark_loop()), and here is where an old one is seen. Said once
+ *  for each block; the end of it is said by the yuno, at its next tick.
+ *
+ *  An old mark is believed at the second look: a machine that was frozen
+ *  stops the two processes, and the watcher can wake up first. And not of a
+ *  process that a signal or a debugger holds.
+ *
+ *  Return the milliseconds until the next look.
+ ***************************************************************************/
+PRIVATE int look_at_the_loop(pid_t pid, const char *process_name)
+{
+    static uint64_t t_suspect = 0;      // the old mark of the last look
+    static uint64_t t_said = 0;         // the old mark already said
+
+    uint64_t t_turn = loop_mark->t_turn;
+    uint32_t limit_ms = loop_mark->limit_ms;
+    if(t_turn == 0 && limit_ms == LOOP_STARTING) {
+        return LOOP_START_LOOK_MS;
+    }
+    if(t_turn == 0 || limit_ms == 0) {
+        t_suspect = 0;
+        return LOOP_IDLE_LOOK_MS;
+    }
+    int look_ms = (int)MIN(limit_ms, LOOP_IDLE_LOOK_MS);
+    if(t_turn == t_said) {
+        t_suspect = 0;
+        return look_ms;
+    }
+
+    uint64_t now = time_in_milliseconds_monotonic();
+    uint64_t blocked_ms = now > t_turn? now - t_turn : 0;
+    if(blocked_ms <= limit_ms) {
+        t_suspect = 0;
+        return (int)MIN(limit_ms - blocked_ms + 1, LOOP_IDLE_LOOK_MS);
+    }
+
+    char state = 0;
+    pid_t ppid;
+    if(stop_pid_stat(pid, &state, &ppid) && (state == 'T' || state == 't')) {
+        t_suspect = 0;
+        return look_ms;
+    }
+    if(t_suspect != t_turn) {
+        t_suspect = t_turn;
+        return (int)MIN(limit_ms, LOOP_CONFIRM_MS);
+    }
+
+    t_said = t_turn;
+    BOOL restart = loop_mark->restart? TRUE : FALSE;
+    gobj_log_error(0, 0,
+        "gobj",             "%s", __FILE__,
+        "function",         "%s", __FUNCTION__,
+        "msgset",           "%s", MSGSET_SYSTEM,
+        "msg",              "%s", "The event loop of the yuno is blocked",
+        "process",          "%s", process_name,
+        "blocked_pid",      "%d", (int)pid,
+        "state",            "%c", state? state : '?',
+        "blocked_ms",       "%ld", (long)blocked_ms,
+        "limit_ms",         "%ld", (long)limit_ms,
+        "then",             "%s", restart?
+            "ended with SIGABRT, a core dump, and launched again" :
+            "left as it is (restart_loop_blocked false)",
+        NULL
+    );
+    rotatory_flush(0);  // a child of a later fork is not born with it to write
+    if(restart && kill(pid, SIGABRT) < 0) {
+        print_error(0, "kill(%d, SIGABRT) FAILED, errno %d %s", (int)pid, errno, strerror(errno));
+    }
+    return look_ms;
+}
+
+/***************************************************************************
+ *  Wait for the end of the child, and meanwhile look at its loop. The timer
+ *  is no polling: a time without a sign of life is the thing looked for. It
+ *  returns with the child ended, or when it cannot be waited for this way:
+ *  the caller waits for it anyway.
+ ***************************************************************************/
+PRIVATE void watch_the_child(pid_t pid, const char *process_name)
+{
+    if(!loop_mark) {
+        return;     // Error already printed
+    }
+    int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);   // CLOEXEC by itself
+    if(pidfd < 0) {
+        print_error(0, "pidfd_open() FAILED, errno %d %s: the loop of %s is not watched",
+            errno, strerror(errno), process_name
+        );
+        return;
+    }
+    while(TRUE) {
+        struct pollfd pfd = {.fd = pidfd, .events = POLLIN};
+        int ret = poll(&pfd, 1, look_at_the_loop(pid, process_name));
+        if(ret > 0) {
+            break;
+        }
+        if(ret < 0 && errno != EINTR) {
+            print_error(0, "poll() FAILED, errno %d %s: the loop of %s is not watched",
+                errno, strerror(errno), process_name
+            );
+            break;
+        }
+    }
+    close(pidfd);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PUBLIC void daemon_mark_loop(uint32_t limit_ms, BOOL restart)
+{
+    if(!loop_mark) {
+        return;
+    }
+    loop_mark->limit_ms = limit_ms;
+    loop_mark->restart = restart? 1 : 0;
+    loop_mark->t_turn = limit_ms > 0? time_in_milliseconds_monotonic() : 0;
+}
+
+/***************************************************************************
  *  Second fork
  ***************************************************************************/
 PRIVATE int relauncher(
@@ -343,6 +494,10 @@ PRIVATE int relauncher(
         return 1;   // a pending SIGQUIT reaches the handler as the mask is restored
     }
     uint64_t stable_timer = start_msectimer(RELAUNCH_STABLE_MS);
+    if(loop_mark) {
+        loop_mark->t_turn = 0;  // the one of the last child
+        loop_mark->limit_ms = LOOP_STARTING;
+    }
     pid_t pid = fork();
     if(debug) {
         print_error(0, "fork return pid %d, process %s, pid %d",
@@ -378,6 +533,7 @@ PRIVATE int relauncher(
          *  a pid that may be another process by now: until the waitpid() the
          *  child is a zombie, and a stop passed to it does nothing
          */
+        watch_the_child(pid, process_name);
         siginfo_t info;
         while(waitid(P_PID, (id_t)pid, &info, WEXITED|WNOWAIT) < 0) {
             if(errno != EINTR) {
@@ -591,6 +747,14 @@ PUBLIC int daemon_run(
 )
 {
     int ret;
+
+    loop_mark = mmap(NULL, sizeof(*loop_mark), PROT_READ|PROT_WRITE, MAP_SHARED|MAP_ANONYMOUS, -1, 0);
+    if(loop_mark == MAP_FAILED) {
+        loop_mark = NULL;
+        print_error(0, "mmap() FAILED, errno %d %s: the loop of %s is not watched",
+            errno, strerror(errno), process_name
+        );
+    }
 
     daemon_catch_signals();
     continue_as_daemon(work_dir, process_name);

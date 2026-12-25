@@ -400,6 +400,54 @@ MSGSET_SYSTEM "Daemon relaunched"  process=… pid=… relaunch_times=… relaun
 That log line is the **only** indication a watcher resurrection happened.
 If you see `relaunch_times > 0` after a quiet day, something crashed.
 
+(entry-point-blocked-loop)=
+### 4.3.1 A yuno whose loop is blocked
+
+A yuno has one thread. A call that does not return blocks its event loop. The
+process lives, its connections stay open, and the agent takes it for running.
+
+Since 7.38.0 the watcher looks at it. `C_YUNO` leaves a mark at each of its
+ticks (one second). The mark is in memory that the yuno shares with its watcher.
+When the mark is older than the limit, the watcher logs one ERROR, in the log of
+the yuno and in the logcenter:
+
+```text
+"msg": "The event loop of the yuno is blocked", "process": "status_teller^x",
+"blocked_pid": 54, "state": "S", "blocked_ms": 4001, "limit_ms": 2000
+```
+
+`state` is the state of the process in `/proc/<pid>/stat`: `R` is a loop that
+runs, `S` is a call that waits, and `D` is a wait for a disk. When the loop turns
+again, the yuno logs *"The event loop was blocked, and turns again"* with the
+time in `blocked_ms`.
+
+Two attributes of `C_YUNO` set it, in the configuration of the yuno or with
+`write-attr`:
+
+| Attribute | Default | Meaning |
+|-----------|---------|---------|
+| `timeout_loop_blocked` | `60000` | Milliseconds without a tick. `0`: the watcher does not look. |
+| `restart_loop_blocked` | `false` | The watcher also ends the yuno with SIGABRT and launches it again. The core dump goes to `/var/crash` (§8). |
+
+```json
+{
+    "yuno": {
+        "timeout_loop_blocked": 120000,
+        "restart_loop_blocked": true
+    }
+}
+```
+
+Make the limit longer than any call of the yuno that blocks on purpose. In the
+agent, `timeout_shell_command` is 20 seconds. These times are not counted:
+
+- The start of the yuno, until its first tick.
+- Its orderly stop.
+- The time that a signal (SIGSTOP) or a debugger holds the process.
+
+The watcher believes an old mark at its second look, five seconds later at most.
+So a machine that was frozen does not give a false alarm.
+
 ### 4.4 What the agent does and does not do
 
 - Auto-restart on crash is **the watcher's job**, not the agent's.

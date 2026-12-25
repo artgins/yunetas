@@ -24,6 +24,15 @@
   yuno tells its agent when it changes. `check-yunos` has the fields `busy`,
   `busy_why`, `busy_detail`, `busy_since`, `health`, `health_why`,
   `health_detail` and `health_since`, and the verdict `degraded`.
+- **The watcher says that the loop of a yuno is blocked.** It logs an ERROR when
+  the loop does not turn in 60 seconds (`timeout_loop_blocked` of `C_YUNO`, `0`
+  to not look). With `restart_loop_blocked` it also ends the yuno with a core
+  dump and launches it again. The yuno logs an ERROR when its loop turns again,
+  with the time that it was blocked:
+
+  ```json
+  {"yuno": {"timeout_loop_blocked": 120000, "restart_loop_blocked": true}}
+  ```
 - **`C_TCP_S`, `C_UDP_S` and `C_QIOGATE` say their faults.** A server that does
   not listen, that has no certificate or that does not accept makes its yuno
   `degraded`, and so does a queue that is not open or that refuses messages.

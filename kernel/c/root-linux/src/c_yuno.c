@@ -579,6 +579,8 @@ SDATA (DTP_DICT,    "trace_levels",     SDF_PERSIST,    "{}",           "Trace l
 SDATA (DTP_DICT,    "no_trace_levels",  SDF_PERSIST,    "{}",           "No trace levels"),
 SDATA (DTP_INTEGER, "timeout_periodic", SDF_RD,         "1000",         "Timeout periodic, in milliseconds. This periodic timeout feeds C_TIMER, the precision is important, but affect to performance, many C_TIMER gobjs will be consumed a lot of CPU"),
 SDATA (DTP_INTEGER, "timeout_stats",    SDF_RD,         "1000",         "timeout (milliseconds) for publishing stats."),
+SDATA (DTP_INTEGER, "timeout_loop_blocked", SDF_WR,     "60000",        "Milliseconds without a turn of the event loop to say that it is blocked, with one ERROR of the watcher of the yuno, and another one of the yuno when it turns again. 0: not looked at. Make it longer than any call of the yuno that blocks on purpose. Its start and its end are not counted"),
+SDATA (DTP_BOOLEAN, "restart_loop_blocked", SDF_WR,     "0",            "The watcher ends a yuno whose loop is blocked for timeout_loop_blocked, with SIGABRT (a core dump), and launches it again"),
 SDATA (DTP_INTEGER, "publish_stats_ttl",SDF_WR|SDF_PERSIST, "60000",    "Milliseconds a publish-stats lives unless asked again, when the request gives no ttl. 0 or -1: until stop=1 or its requester goes"),
 SDATA (DTP_INTEGER, "timeout_flush",    SDF_RD,         "2000",         "timeout (milliseconds) for rotatory flush"),
 SDATA (DTP_INTEGER, "timeout_restart",  SDF_PERSIST,    "0",            "timeout (seconds) to restart"),
@@ -639,6 +641,9 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_must_die;    // armed by the shutdown command, served by the periodic
     json_int_t timeout_flush;
     json_int_t timeout_stats;
+    json_int_t timeout_loop_blocked;
+    BOOL restart_loop_blocked;
+    uint64_t t_last_turn;       // the last tick, monotonic ms; 0: none yet
     json_int_t timeout_restart;
     json_int_t timeout_periodic;
     json_int_t timeout_cert_check;   // seconds
@@ -1016,6 +1021,8 @@ PRIVATE void mt_create(hgobj gobj)
 
     SET_PRIV(timeout_periodic,      gobj_read_integer_attr)
     SET_PRIV(timeout_stats,         gobj_read_integer_attr)
+    SET_PRIV(timeout_loop_blocked,  gobj_read_integer_attr)
+    SET_PRIV(restart_loop_blocked,  gobj_read_bool_attr)
     SET_PRIV(timeout_flush,         gobj_read_integer_attr)
     SET_PRIV(timeout_restart,       gobj_read_integer_attr)
     SET_PRIV(timeout_cert_check,    gobj_read_integer_attr)
@@ -1036,6 +1043,8 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
             set_timeout_periodic0(priv->gobj_timer, priv->timeout_periodic);
         }
     ELIF_EQ_SET_PRIV(timeout_stats,     gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(timeout_loop_blocked, gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(restart_loop_blocked, gobj_read_bool_attr)
     ELIF_EQ_SET_PRIV(timeout_flush,     gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(timeout_restart,   gobj_read_integer_attr)
         if(priv->timeout_restart > 0) {
@@ -6944,11 +6953,42 @@ PRIVATE void note_said(
 
 
 /***************************************************************************
+ *  The loop turns: told to the watcher (daemon_mark_loop()), which says a
+ *  loop that does not. When it was blocked, its end is said here, by the only
+ *  one that knows it. Up to one tick of the block is not seen.
+ ***************************************************************************/
+PRIVATE void mark_turn_of_the_loop(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(gobj_is_shutdowning()) {
+        return;     // yuno_shutdown() took the mark off
+    }
+    json_int_t limit_ms = priv->timeout_loop_blocked > 0?
+        priv->timeout_loop_blocked + priv->timeout_periodic : 0;
+    uint64_t now = time_in_milliseconds_monotonic();
+    if(limit_ms > 0 && priv->t_last_turn > 0 && now - priv->t_last_turn > (uint64_t)limit_ms) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The event loop was blocked, and turns again",
+            "blocked_ms",   "%ld", (long)(now - priv->t_last_turn),
+            "limit_ms",     "%ld", (long)limit_ms,
+            NULL
+        );
+    }
+    priv->t_last_turn = now;
+    daemon_mark_loop((uint32_t)MIN(limit_ms, INT32_MAX), priv->restart_loop_blocked);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    mark_turn_of_the_loop(gobj);
 
     if(priv->timeout_flush > 0 && test_msectimer(priv->t_flush)) {
         rotatory_flush(0);

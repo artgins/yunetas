@@ -8,6 +8,7 @@
 ***********************************************************************/
 #include <yev_loop.h>
 #include "c_yuno.h"
+#include "ydaemon.h"
 #include "manage_services.h"
 
 /***************************************************************
@@ -91,6 +92,7 @@ PUBLIC void stop_services(void)
  ***************************************************************************/
 PUBLIC void yuno_shutdown(void)
 {
+    daemon_mark_loop(0, FALSE);     // the end of a yuno can be long
     gobj_set_shutdown();
     yev_loop_reset_running(yuno_event_loop());
 }

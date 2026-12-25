@@ -59,6 +59,16 @@ PUBLIC int search_process(
 PUBLIC int get_relaunch_times(void);
 
 /*
+ *  The event loop of the yuno turns now: C_YUNO says it at each of its ticks.
+ *  When it is not said again in `limit_ms`, the watcher says that the loop is
+ *  blocked (one ERROR), and with `restart` it ends the yuno with SIGABRT (a
+ *  core dump) and launches it again. limit_ms 0: the watcher does not look
+ *  (the yuno is stopping, or it does not want it). Not run by the watcher, it
+ *  does nothing.
+ */
+PUBLIC void daemon_mark_loop(uint32_t limit_ms, BOOL restart);
+
+/*
  *  The signals a yuno reads from its signalfd (C_YUNO): SIGPIPE, SIGTERM,
  *  SIGALRM, SIGQUIT, SIGINT, SIGUSR1 and SIGUSR2. A yuno keeps them blocked
  *  from its start (yuneta_entry_point()) and every child of the watcher
