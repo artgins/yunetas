@@ -782,6 +782,7 @@ out of this file with the release that has it.
       copied up to a row whose content is there. A later
       `tranger2_write_user_flag()` or `tranger2_delete_instance()` changes the
       linked files too: the design must say what the copy promises.
+      The design is written: `kernel/c/timeranger2/DESIGN-store-copy.md`.
     - **A replica that is live.** A yuno reads the records after the last
       `g_rowid` that it has, and then follows the master. The master gives both
       things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.
