@@ -418,14 +418,15 @@ PRIVATE void do_test(hgobj yuno)
     check_int("8. and no other one", strcmp(first_id, kw_get_str(0, jn_data, "last`copy_id", "", KW_REQUIRED)), 0);
     check_int("8. nor one on", json_is_object(json_object_get(jn_data, "working")), FALSE);
     JSON_DECREF(jn_data)
-    in_root("mv copies away2");
-    check_int("8. a copy that fails", command(store, "copy-store", json_object()), -1);
-    json_t *jn_alert = json_array_get(gobj_read_json_attr(yuno, "alerts"), 0);
-    check_int("8. the alert names the store",
-        strcmp(kw_get_str(0, jn_alert, "id", "", KW_REQUIRED), STORE_NAME), 0);
-    in_root("mv away2 copies");
     check_int("8. delete-copy", command(store, "delete-copy", json_pack("{s:s}", "copy_id", first_id)), 0);
     check_int("8. it is not there", n_copies(store), 0);
+    gobj_stop(store);
+    in_root("mv copies away2");
+    gobj_start(store);
+    run_loop(500);
+    check_int("8. an alert", alerts(yuno, "copy_directory cannot be resolved"), 1);
+    json_t *jn_alert = json_array_get(gobj_read_json_attr(yuno, "alerts"), 0);
+    check_int("8. it names the store", strcmp(kw_get_str(0, jn_alert, "id", "", 0), STORE_NAME), 0);
     gobj_stop(store);
     gobj_destroy(store);
     if(global_result == 0) {
@@ -446,14 +447,15 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
             "msg", "Alert: somebody has to look at it",
             "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
-            "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist"
+            "msg", "Cannot copy the store, copy_directory cannot be resolved: it must exist",
+            "msg", "Alert: somebody has to look at it"
         ),
         NULL, NULL, 1
     );
