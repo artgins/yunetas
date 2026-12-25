@@ -245,7 +245,7 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 
 | Frame | From | Fields | Answer |
 |---|---|---|---|
-| `copy-begin` | sender | `node`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
+| `copy-begin` | sender | `node`, `node_uuid`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
 | `copy-want` | keeper | `copy`, `lines`: ranges of lines of `files.jsonl`, `[[from, to], ...]`, ascending. Line 0 is `files.jsonl` itself | the `copy-data` of each line, in that order |
 | `copy-want` | keeper | `copy`, `line`, `have`, `have_sha256`: one file that grew (§7.4), the bytes of it that the keeper has, and their hash | the `copy-data` of that line, from `offset` `have` if the hash is the same, or from 0 |
 | `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack` with the bytes, or `copy-refused` |
@@ -253,7 +253,7 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 | `copy-refused` | keeper | `copy`, `msg` | tried again after `retry_period` |
 
 ```json
-{"cmd": "copy-begin", "node": "node-b", "copy": "tr_tracks/1798201046", "list_size": 3512018,
+{"cmd": "copy-begin", "node": "node-b", "node_uuid": "...", "copy": "tr_tracks/1798201046", "list_size": 3512018,
  "list_sha256": "9f2c...", "manifest": {"database": "tr_tracks", "copy_id": "1798201046", "files": 41233}}
 {"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[0, 0]]}
 {"cmd": "copy-want", "copy": "tr_tracks/1798201046", "lines": [[17, 17], [230, 233]]}
@@ -383,20 +383,26 @@ of them (`cp -a`) is the restore. Never a link: the keeper has the same file in 
 
 A copy that nobody can list is a copy that nobody trusts. Three commands answer the three
 questions, and each one gives rows with the same fields always. A text field with no value is `""`, and a
-time with no value is 0.
+time with no value is 0. The times are numbers, seconds of UTC. **The directory of the store at its node
+joins the three lists**: `path` in the first one, `origin` in the other two, with `node_uuid`. The lists have no
+pages: the configuration bounds their rows.
 
 **Which stores does this node have, and which one has no copy?** `list-stores` of the agent
 (role `agent-read`), one row for each store that a yuno of the node opened to write:
 
 | Field | |
 |---|---|
-| `yuno_id`, `yuno` | The yuno, and its `role^name`. The stores of the agent have `yuno_id` `""` |
+| `yuno_id`, `yuno_role`, `yuno_name` | The yuno. The stores of the agent have `yuno_id` `""` |
+| `yuneta_version` | The SDK of its binary |
 | `running`, `open` | The yuno runs. It opened the store since it started |
+| `state` | `copied`: it has a copy. `no-copy`: it can have one, and there is none. `cannot`: nothing can copy it. `unknown`: the yuno does not say its stores |
+| `why` | Why it is not `copied`, in words |
 | `path`, `database` | The directory of the store, and its name in a copy |
-| `gobj` | The service `C_TRANGER` that has it. `""`: the program opened it with no `C_TRANGER`, so nothing can copy it |
+| `gobj` | The service `C_TRANGER` that has it. `""`: the program opened it with no `C_TRANGER`, so its `state` is `cannot` |
 | `encrypted` | It has records that are encrypted |
 | `copy_directory`, `copy_at`, `copies_kept` | As in §8. An empty `copy_directory`: it has no copy |
 | `last_copy_id`, `last_copy_t`, `last_copy_files`, `last_copy_bytes` | The newest copy |
+| `last_try_t`, `last_try`, `last_try_cause` | When the last work of a copy ended, `ok` or `failed`, and the cause |
 | `seen_t` | When the yuno last said it |
 
 ```bash
@@ -411,24 +417,29 @@ ycommand -c 'list-stores no_copy=1'
   does not run.
 - A store leaves the list when its directory does not exist, or when its yuno is deleted. One that the yuno
   does not open any more stays, with `open` false: its data is still in the disk.
-- A yuno built with an SDK before 7.41.0 does not say its stores. `list-stores` names those yunos in its
-  comment, so that a node with old yunos does not look complete.
+- **A yuno built with an SDK before 7.41.0 does not say its stores, and it has a row**, with `state` `unknown`
+  and an empty `path`. "It has no copy" and "nobody knows" are two answers.
+- The size of the store is not in the list: to know it, somebody has to walk the tree. `last_copy_bytes`
+  costs nothing.
 
 **What does the keeper have?** `list-copies` of `archive_keeper`, one row for each copy, and one for each
 source of `expected_copies` that has none:
 
 | Field | |
 |---|---|
-| `node`, `name`, `kind` | The node, the database or the name of the directory, and `store` or `directory` |
+| `node`, `node_uuid` | The node of the certificate, and the uuid that the sender says |
+| `name`, `kind`, `origin` | The database or the name of the directory, `store` or `directory`, and its directory at the node |
 | `copy_id`, `t` | The copy, and its time at the origin |
 | `state` | `whole`, `arriving`, or `missing`: it is expected, and it never came |
 | `files`, `bytes` | The ones of the manifest. With `arriving`, what it has to have |
+| `bytes_new` | What came by the network for it. The rest are links to the files of other copies, so the sum of `bytes` is not the disk that they take |
 | `files_here`, `bytes_here` | With `arriving`, what is already in the disk |
 | `arrived_t` | When it was whole here |
 | `path` | Its directory in the keeper |
 | `encrypted`, `min_read_version` | As in the manifest |
 | `expected_hours`, `late` | The hours of `expected_copies`, 0 if it is not there, and if the newest copy of the source is older |
-| `check`, `checked_t`, `damaged_files` | `""`: never read again. `checking`, `ok` or `damaged`, when, and how many files |
+| `check`, `checked_t` | `""`: never read again. `checking`, `ok` or `damaged`, and when |
+| `damaged_files`, `damaged` | How many files, and the paths of the first 20 |
 
 ```bash
 ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=list-copies'
@@ -437,7 +448,8 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
 
 - **`check-copy`** reads the files of a copy again and compares each one with the `sha256` that it had when
   it arrived (`user.sha256`, an extended attribute: it goes with the file, so the links have it too). With no
-  `copy_id` it takes the newest copy. It works in the background, one copy at a time and in slices.
+  `copy_id` it takes the newest copy. It answers at once and works in the background, one copy at a time and in
+  slices. The result is in `list-copies`.
 - **`check_days`** does it alone: the newest copy of each source is read again when its last check is older than
   those days (30 by default, 0 never). **Why:** with hard links, a file that the disk damaged is
   damaged in all the copies, and nobody sees it until the restore.
@@ -452,11 +464,11 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
 
 | Field | |
 |---|---|
-| `name`, `kind`, `path`, `after` | The source, `store` or `directory`, where it is, and the one that goes before |
+| `name`, `kind`, `origin`, `after` | The source, `store` or `directory`, where it is, and the one that goes before |
 | `state` | `stored`, `sending`, `waiting` (for the link, or for its turn), `failed`, or `no-copy` |
 | `newest_copy_id`, `newest_t` | The newest copy in this node |
 | `stored_copy_id`, `stored_t` | The last copy that the keeper said it has, since this yuno started |
-| `sending_copy_id` | The copy that is on its way |
+| `sending_copy_id`, `sending_since_t` | The copy that is on its way, and since when |
 | `files`, `bytes`, `files_left`, `bytes_left` | What the keeper asked for of it, and what is left |
 | `since_t` | Since when the newest copy waits. 0: it does not |
 | `cause` | Why it is not in the keeper: the last refusal, or the link that is closed |
