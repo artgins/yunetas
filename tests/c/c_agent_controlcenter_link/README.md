@@ -37,6 +37,11 @@ Up to 7.30.26 the request went up with the operator's channel of the agent
 answer (*"service of the event not found, event dropped"*) and the operator
 waited for its own timeout.
 
+While the link is down (the control center closes it), the agent says of itself
+the alert `link_lost` in `list-alerts`: `timeout_link_lost` of the link is 4 s in
+`agent.json`. The alert comes after that time and not before, and it is over when
+the link is in session again.
+
 Then answers that a session sends to the agent:
 
 - `bob`, a user with a password and a role for the service `agent` only

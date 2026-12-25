@@ -579,6 +579,12 @@ async def slow_reader_on_the_link(op):
         await link_frames_until(lambda: tty_events("EV_TTY_CLOSE", "tslow"), 30))
 
 
+async def link_lost_alerts(op):
+    """The alerts link_lost of the agent itself, about its link with the control center"""
+    r = (await op.ask("list-alerts")) or {}
+    return [a for a in r.get("data") or [] if a.get("why") == "link_lost"]
+
+
 async def console_while_the_link_is_down(op, in_session):
     """A console of the control center writes while its link is down, and
     another one floods and is paused for the link when it drops. And the
@@ -639,6 +645,19 @@ async def console_while_the_link_is_down(op, in_session):
         len(paused_before) == 1)
     check("console paused when the link dropped: released at the drop: %s" % paused_after,
         paused_after == [])
+    #   The alert link_lost comes timeout_link_lost (4 s) after the drop, not
+    #   before, and it is over when the link is in session again
+    before = await link_lost_alerts(op)
+    end = time.monotonic() + 7
+    lost = []
+    while not lost and not in_session.is_set() and time.monotonic() < end:
+        await asyncio.sleep(0.2)
+        lost = await link_lost_alerts(op)
+    check("link lost: no alert before its time: %s" % before, before == [])
+    check("link lost: the agent says it of itself: %s" % lost,
+        len(lost) == 1 and not in_session.is_set() and lost[0].get("id") == "controlcenter"
+        and lost[0].get("yuno_id") == "" and lost[0].get("kind") == "alert"
+        and "no session with 'controlcenter' since" in lost[0].get("detail", ""))
     #   The link connects again after its timeout_between_connections (10 s)
     try:
         await asyncio.wait_for(in_session.wait(), 30)
@@ -646,6 +665,11 @@ async def console_while_the_link_is_down(op, in_session):
         pass
     check("console while the link is down: the link connects again",
         in_session.is_set() and len(cc_writer) == n_links + 1)
+    end = time.monotonic() + 5
+    while lost and time.monotonic() < end:
+        await asyncio.sleep(0.2)
+        lost = await link_lost_alerts(op)
+    check("link lost: over when the link is in session again: %s" % lost, lost == [])
     tj_after = await console_routes(op, "tj")
     check("joined by the link: the link joined the console of the session: %s" % tj_before,
         tj_before is not None and len(tj_before) == 2)
@@ -823,6 +847,9 @@ async def main():
         check("%s: the agent ends the connection of the session that left" % held_line,
             await a.closed(10))
         a.close()
+        # The agent ends its side first (after_tx): it frees the channel when it
+        # sees this end closed
+        await asyncio.sleep(0.5)
         b = await session()
         check("%s: a session after it" % held_line, b is not None)
         if b is None:
@@ -840,6 +867,7 @@ async def main():
         check("%s: the agent ends the connection of the second session" % held_line,
             await b.closed(10))
         b.close()
+        await asyncio.sleep(0.5)    # as above: the next one takes it
 
     r = await op.ask("help cmd=command-agent")
     check("the agent still answers", bool(r) and r.get("result") == 0)

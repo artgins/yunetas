@@ -660,6 +660,9 @@ left, and the alert says its `last_seen`, which can be an hour old:
 
 In 7.38.0 and 7.39.0 the alert gave the time of the start as if the agent had left then.
 
+The node of the control center can be the one that is lost. Then
+[the agent of another node says it](#yuneta-agent-link-lost).
+
 A node accepted by its key has the alert. A node accepted without key
 (`accept-node without_key=1`) does not have it. `set-lost-alert` (permission
 `manage-nodes`) changes it for one node, for example a laptop that is off for days:

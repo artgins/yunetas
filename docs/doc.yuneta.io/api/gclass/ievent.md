@@ -51,7 +51,8 @@ subscription management.
 | `wanted_yuno_service` | `string` | Service name on the remote yuno. |
 | `url` | `string` | Connection URL. |
 | `jwt` | `string` | JSON Web Token for authentication. |
-| `timeout_idack` | `integer` | Identity-card ack timeout in seconds. |
+| `timeout_idack` | `integer` | Milliseconds to wait for the answer to the identity card (default `5000`). |
+| `timeout_link_lost` | `integer` | Milliseconds with no session to say the [alert `link_lost`](#ievent-link-lost) (default `0`: no alert). |
 | `verify_operator` | `boolean` | Verify the operator of each request of the server from an operator assertion signed for this node (default `false`). See below. |
 | `service_principal` | `string` | With `verify_operator`, the `__username__` of a request that carries no operator assertion. Empty: such a request is refused. |
 | `refuse_server_requests` | `boolean` | This link serves no command and no stats request of its server: each is answered with the refusal (default `false`: it serves them all). See *What a link serves of its server*. |
@@ -128,6 +129,40 @@ gobj_unsubscribe_event(priv->gobj_remote, EV_X, 0, gobj);   // not sent, and not
 ```
 
 ---
+
+(ievent-link-lost)=
+### The alert of a link that is lost (`timeout_link_lost`)
+
+The client connects again for ever, and each attempt that fails leaves a
+WARNING in the log. With `timeout_link_lost` (7.40.0+) the yuno also says an
+[alert](#c_yuno_alerts) when the link has no session for that time. The agent
+of the node then lists it, and mails it if it has `alert_to`:
+
+```json
+{
+    "name": "central",
+    "gclass": "C_IEVENT_CLI",
+    "kw": {
+        "url": "tcps://central.example.com:1800",
+        "remote_yuno_role": "db_history",
+        "remote_yuno_service": "db_history",
+        "timeout_link_lost": 600000
+    }
+}
+```
+
+- The time counts from the start of the client, or from the close of the last
+  session. So a link that never connected has its alert too.
+- A server that refuses the identity card gives no session, and the time goes
+  on.
+- The alert is over when the session opens, or when the client stops.
+- It is `0` by default, and there is no alert. You can write it while the yuno
+  runs, and the new time counts from that moment.
+- It is of no use in the link of a yuno with its own agent, because the alert
+  goes by that link. The agent says [`down`](#yuneta-agent-alerts) for it.
+
+The agent has such a link with its control center. The section
+[The control center itself is lost](#yuneta-agent-link-lost) shows its use.
 
 (gclass-c-ievent-srv)=
 ## C_IEVENT_SRV

@@ -45,6 +45,8 @@ PRIVATE int send_static_iev(
 );
 PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw, BOOL message);
 PRIVATE BOOL transport_closing(hgobj gobj);
+PRIVATE void link_is_down(hgobj gobj);
+PRIVATE void link_is_well(hgobj gobj);
 PRIVATE json_t *build_cli_ievent_request(
     hgobj gobj,
     const char *src_service,
@@ -94,6 +96,7 @@ SDATA (DTP_STRING,  "jwt",              SDF_PERSIST|SDF_SECRET,    "",         "
 SDATA (DTP_STRING,  "cert_pem",         SDF_PERSIST,    "",         "SSL server certification, PEM str format"),
 SDATA (DTP_JSON,    "extra_info",       SDF_RD,         "{}",       "dict data set by user, added to the identity card msg."),
 SDATA (DTP_INTEGER, "timeout_idack",    SDF_RD,         "5000",     "timeout waiting idAck"),
+SDATA (DTP_INTEGER, "timeout_link_lost",SDF_WR|SDF_PERSIST,"0",     "Milliseconds with no session with the remote yuno, from the start too, to say the alert link_lost of this yuno (the agent of the node lists it and mails it). It is over when the session is open. 0: no alert"),
 SDATA (DTP_BOOLEAN, "verify_operator",  SDF_RD,         "0",        "Verify the operator of each request of the server: its __operator_assertion__, a token the server signed for THIS node (aud = its node uuid), verified by this yuno's C_AUTHZ (assertion_jwks); its sub becomes the __username__ (refused if invalid); a request without one is of service_principal. Off: the __username__ the server says is taken, as up to 7.30.5"),
 SDATA (DTP_STRING,  "service_principal",SDF_RD,         "",         "With verify_operator, the __username__ of a request of the server that carries no operator assertion (a request of the server itself, a scheduled one). Empty: such a request is refused"),
 SDATA (DTP_BOOLEAN, "refuse_server_requests",SDF_RD,     "0",        "This link serves no command and no stats request of its server (EV_MT_COMMAND, EV_MT_STATS): each is answered with the refusal, ONE warning per session. False (default): the server of the link runs any command, and reads and resets the stats, of any service of this yuno, which the link to the yuno's agent and the agent's link to its control center need. Set it true in the kw of a link to a yuno that must not command this one (a gate's link to a central). Set in the config only"),
@@ -138,6 +141,9 @@ typedef struct _PRIVATE_DATA {
     BOOL refuse_server_requests;
     BOOL server_request_refusal_logged; // a command or a stats of the server was refused in this session
     char *id_refusal;       // why the remote refused the identity card, said at the close
+    hgobj gobj_timer_lost;  // of timeout_link_lost, made when it is set
+    time_t link_down_since; // no session since then, 0: in session, or stopped
+    BOOL link_lost_said;    // the alert link_lost of the yuno is on
 
 } PRIVATE_DATA;
 
@@ -193,6 +199,13 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     ELIF_EQ_SET_PRIV(remote_yuno_role,      gobj_read_str_attr)
     ELIF_EQ_SET_PRIV(remote_yuno_service,   gobj_read_str_attr)
     END_EQ_SET_PRIV()
+
+    if(strcmp(path, "timeout_link_lost")==0 && priv->link_down_since) {
+        time_t since = priv->link_down_since;
+        link_is_well(gobj);
+        link_is_down(gobj);     // the new time counts from now
+        priv->link_down_since = since;
+    }
 }
 
 /***************************************************************************
@@ -235,6 +248,7 @@ PRIVATE int mt_start(hgobj gobj)
         gobj_set_bottom_gobj(gobj, gobj_bottom);
     }
 
+    link_is_down(gobj);
     gobj_start(gobj_bottom_gobj(gobj));
 
     return 0;
@@ -248,6 +262,7 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout(priv->gobj_timer);
+    link_is_well(gobj);     // a link that is stopped is not lost
 
     gobj_stop(gobj_bottom_gobj(gobj));
 
@@ -768,6 +783,45 @@ PRIVATE json_t *own_kw_to_send(hgobj gobj, json_t *kw, BOOL message)
 }
 
 /***************************************************************************
+ *  No session from now: the alert link_lost comes after timeout_link_lost
+ ***************************************************************************/
+PRIVATE void link_is_down(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    time(&priv->link_down_since);
+    json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_link_lost");
+    if(timeout <= 0) {
+        return;
+    }
+    if(!priv->gobj_timer_lost) {
+        priv->gobj_timer_lost = gobj_create_pure_child("link_lost", C_TIMER, 0, gobj);
+    }
+    set_timeout(priv->gobj_timer_lost, timeout);
+}
+
+/***************************************************************************
+ *  In session, or stopped: the alert is over
+ ***************************************************************************/
+PRIVATE void link_is_well(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->link_down_since = 0;
+    if(priv->gobj_timer_lost) {
+        clear_timeout(priv->gobj_timer_lost);
+    }
+    if(priv->link_lost_said) {
+        priv->link_lost_said = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+            "alert", 0,
+            "why", "link_lost",
+            "id", gobj_name(gobj)
+        ), gobj);
+    }
+}
+
+/***************************************************************************
  *  TRUE when the transport below can carry nothing more: the server closed
  *  (a WebSocket Close, or a protocol error, puts C_WEBSOCKET in
  *  ST_DISCONNECTED at once, and so does C_PROT_TCP4H's), while the
@@ -1208,6 +1262,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    clear_timeout(priv->gobj_timer);    // closed before the answer to the identity card
     priv->closing_logged = FALSE;
     priv->play_pause_refusal_logged = FALSE;
     priv->server_request_refusal_logged = FALSE;
@@ -1228,6 +1283,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
          *  successful open.
          */
         priv->inform_on_close = FALSE;
+        if(gobj_is_running(gobj)) {
+            link_is_down(gobj);
+        }
         json_t *kw_on_close = json_pack("{s:s, s:s, s:s}",
             "remote_yuno_name", gobj_read_str_attr(gobj, "remote_yuno_name"),
             "remote_yuno_role", gobj_read_str_attr(gobj, "remote_yuno_role"),
@@ -1300,10 +1358,41 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  timeout_link_lost with no session
+ ***************************************************************************/
+PRIVATE int ac_link_lost(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src == priv->gobj_timer_lost && priv->link_down_since && !priv->link_lost_said &&
+            gobj_has_event(gobj_yuno(), EV_YUNO_ALERT, 0)) {
+        const char *role = gobj_read_str_attr(gobj, "wanted_yuno_role");
+        char since[90];
+        t2timestamp(since, sizeof(since), priv->link_down_since, TRUE);
+        priv->link_lost_said = TRUE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
+            "alert", 1,
+            "why", "link_lost",
+            "id", gobj_name(gobj),
+            "detail", json_sprintf("no session with '%s' since %s",
+                empty_string(role)? gobj_name(gobj) : role, since)
+        ), gobj);
+    }
+    JSON_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE int ac_timeout_wait_idAck(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src == priv->gobj_timer_lost) {
+        return ac_link_lost(gobj, event, kw, src);
+    }
+
     // TODO by here it fails
     gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
 
@@ -1364,6 +1453,7 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
         gobj_change_state(gobj, ST_SESSION);
 
         priv->inform_on_close = TRUE;
+        link_is_well(gobj);
 
         json_t *kw_on_open = json_pack("{s:s, s:s, s:s, s:O}",
             "remote_yuno_name", gobj_read_str_attr(gobj, "remote_yuno_name"),
@@ -2194,6 +2284,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *----------------------------------------*/
     ev_action_t st_disconnected[] = {
         {EV_ON_OPEN,            ac_on_open,             ST_WAIT_IDENTITY_CARD_ACK},
+        {EV_TIMEOUT,            ac_link_lost,           0},
         {EV_STOPPED,            ac_stopped,             0},
         {0,0,0}
     };
