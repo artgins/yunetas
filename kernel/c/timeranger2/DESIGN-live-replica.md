@@ -241,33 +241,72 @@ paths inside the tree, no symbolic links, the room in the disk, and a limit of r
 **A node that somebody controls can ruin its own replica**, because the replica does what the store says. The copies are for that. It
 cannot touch the replica of another node, nor its copies.
 
+### 7.4 The check
+
+A comparison of the list looks at the size and the `mtime`, and not at the bytes. A disk that is damaged changes neither. So each
+`check_days` (30, as in the copies), or with `check-replica`, the keeper compares the bytes:
+
+- It takes the files of the replica one after another, in slices, and asks the sender for the `sha256` of the same file, up to the same size
+  (`replica-check`, one frame for some files). The two read their own disk.
+- A file that somebody wrote meanwhile is left for the end. Its two hashes are of two instants.
+- **A difference is not repaired alone.** Nobody knows which of the two disks is the damaged one, and to bring the file of the store can remove the only
+  good one. The alert `replica_differs` says the files. `check-replica repair=1` brings them again from the store.
+
 ## 8. The promotion
 
 ```bash
-ycommand -c 'command-yuno id=<keeper> service=archive_keeper command=promote-replica replica_node=node-b replica_name=tr_tracks'
+ycommand -c 'command-yuno id=<keeper> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings dry=1'
+ycommand -c 'command-yuno id=<keeper> service=archive_keeper command=promote-replica replica_node=node-b replica_names=treedb_myapp,tr_readings'
 ```
 
-1. The keeper takes no more rounds of that store. It applies what the log has, and makes a checkpoint.
-2. `store/` goes, with one `rename()`, to the directory that the configuration of the keeper says. Never one of the command: who gives the
-   command must not choose where files go.
+**The replicas of a yuno are promoted together.** A yuno can have several stores, and the records of one name the
+records of another. With some of them new and the others empty, the yuno is worse than stopped. So the command takes the names of all
+of them (`*`: all the ones of the node), and does all or nothing:
 
-    ```json
-    {"promoted_directories": {"node-b": {"tr_tracks": "/yuneta/store/tracks/tr_tracks"}}}
-    ```
+1. It looks at everything that can fail, for all the names, before it changes anything: the replica is whole, its directory of destination is in
+   the configuration, is free and is on the same filesystem, this SDK can read the store (`min_read_version`). An encrypted store has a warning
+   in the answer: *"it needs its file of keys"*. **`dry=1` ends here**, and says the result for each name. Use it when the replica is new, and not
+   the day of the disaster.
+2. The keeper takes no more rounds of those stores. It applies what the logs have, and makes a checkpoint.
+3. It writes the list of the renames in the disk, and does them. A crash there goes on with the list at the next start.
+4. The answer has, for each name, the directory and the instant of the store (`t`). Each store is at its own instant. They are less than a
+   round apart when all of them were up to date.
 
-3. The answer has the directory and the instant of the store (`t`). The operator starts the yuno there.
+The directory of destination is of the configuration of the keeper, never of the command: who gives the command must not choose where
+files go.
+
+```json
+{"promoted_directories": {"node-b": {
+    "treedb_myapp": "/yuneta/store/myapp/treedb_myapp",
+    "tr_readings": "/yuneta/store/myapp/tr_readings"
+}}}
+```
 
 **Until the promotion, nobody opens `store/` to write.** `tranger2_startup()` refuses a master there, as in the tree of a copy.
 
-**The first machine can start again.** Its yuno starts too, and there are two stores that go on alone. Nobody in this design can stop
-a machine that nobody reaches. What the design does:
+**The store is only one part of a yuno.** To take the place of the first machine, the second one needs also the binary of the yuno, its
+configuration, its certificates, the file of keys of an encrypted store, the directories of files that its records name, and the clients must go to it (the
+DNS, the address of a gate). Prepare them before, and prove them.
+
+### 8.1 The first machine starts again
+
+Its yuno starts too, and there are two stores that go on alone. Nobody in this design can stop a machine that nobody reaches. What the design does:
 
 - The keeper refuses the rounds of a store that was promoted. The sender of the first machine raises the alert `replica_promoted`:
   *"another machine has the place of this store"*.
-- To go back, the old store is moved away, and its machine becomes the replica of the new one, with the same configuration in
-  the other direction.
-- Who sends the clients to one machine or to the other (the DNS, the address of a gate) is out of the store. It must be done after the first
-  yuno is stopped, or its machine is off.
+- The clients must go to the second machine only after the first yuno is stopped, or its machine is off.
+
+### 8.2 The way back
+
+The first machine has writes that never went out: the ones of its last second, and all the ones that it made alone if it went on. **Nobody can join two stores
+that went on alone.** One of the two is the good one, and it is the promoted one. So:
+
+1. Stop the yuno of the first machine.
+2. Move its store away, to a directory with the date. Nothing removes it: a person looks at what it has, and brings by hand what is missing.
+3. Configure the replica in the other direction: the journal in the second machine, and the keeper in the first one. The first base brings the whole
+   store. To save it, put the store that was moved away as the replica (`store/` with no `replica.json`): the comparison with the base asks only for what is
+   different, and cuts or removes what is not in the good one.
+4. When it is up to date, promote it with the same command, at an hour that you choose, with the yuno of the second machine stopped. Then nothing is lost.
 
 An automatic promotion needs a third machine that decides. With two machines, a network that is cut looks the same as a machine that is
 dead, and both write. It is not done.
@@ -279,15 +318,17 @@ dead, and both write. It is not done.
 | Field | |
 |---|---|
 | `node`, `node_uuid`, `name`, `origin` | As in `list-copies`: the directory of the store at its node joins the lists |
-| `state` | `base`: its files are on their way. `following`. `cut`: its link is closed. `failed`. `promoted`. `missing` |
-| `t` | The instant that the replica has, in seconds of UTC |
-| `seen_t` | When the node last said something. A store that nobody writes has an old `t` and a new `seen_t` |
+| `state` | `base`: its files are on their way. `following`. `no-link`: its node is not connected. `failed`. `promoted`. `missing` |
+| `t` | The instant that the replica has, in seconds of UTC: the end of its last round |
+| `behind_s` | **How many seconds of writes can be missing, at most.** 0: the link is open and there is no round after the one that it has. So a store that nobody writes has an old `t` and 0 here |
+| `seen_t` | When the node last was connected: now, if it is |
 | `epoch`, `round` | Where it is |
 | `files_left`, `bytes_left` | With `base`, what does not have yet |
+| `check`, `checked_t`, `different_files`, `different` | The last comparison of its bytes with the ones of the store (§7.4) |
 | `path`, `promoted_path` | The directory of the replica, and the one of its promotion |
 | `encrypted`, `min_read_version` | As in the manifest of a copy |
 | `expected`, `late` | It is in `expected_replicas`, and it is later than its time |
-| `cut_files`, `cut_bytes`, `cut_t` | The last time that the store was shorter than its replica (§7.2) |
+| `undone_files`, `undone_bytes`, `undone_t` | The last time that a power cut left the store shorter than its replica, and the replica took it back (§7.2) |
 | `cause` | Why it is not `following` |
 
 `list-replicated` of `C_REPLICA_SENDER`, one row for each store with a journal:
@@ -310,6 +351,7 @@ have neither a copy nor a replica.
 | `replica_behind` | the sender | The keeper does not have the rounds of the last `replica_alert_after` seconds (600) |
 | `replica_promoted` | the sender | The keeper has promoted that store |
 | `replica_late` | the keeper | A replica of `expected_replicas` had no news of its node for its seconds |
+| `replica_differs` | the keeper | The check found a file with other bytes (§7.4) |
 | `replica_failed` | the keeper | A round does not match and the base does not repair it, or its disk is full |
 
 ## 10. Configuration
@@ -355,7 +397,7 @@ A treedb is a store as any other one. `C_TREEDB` gives the three attributes to i
 3. **The two sides with no network** (`tr2_replica.h`): random operations, random cuts, and a stop of the keeper at any step, followed by
    its start. After each start, the replica is the store at the instant that `replica.json` says.
 4. **The two gclasses**, the lists and the alerts, with a real link that is cut.
-5. **The promotion**, with a yuno that starts on the promoted store and goes on writing.
+5. **The promotion** of several stores, with a crash between two renames, and a yuno that starts on them and goes on writing. The check. The way back.
 6. The documentation, the review, the study of performance.
 
 ## 12. What comes later
@@ -363,6 +405,8 @@ A treedb is a store as any other one. `C_TREEDB` gives the three attributes to i
 - **Readers in the machine of the replica.** A program can open the replica with `master` false and read what is there. It does not
   hear the new records, because the signals to the followers are made by the append of the master. After each round, the keeper can make
   the same signals (`disks/<rt_id>/`).
+- **The daily copy, made from the replica.** The keeper has the replica in its disk, so it can make the copies of each day there, with
+  hard links, as the yuno does with its store. Then the data goes one time by the network, and not two.
 - **To go on after an orderly stop** with no comparison with the base. It needs a proof that nobody wrote in the store while the journal was
   closed.
 
