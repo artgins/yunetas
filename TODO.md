@@ -774,13 +774,9 @@ out of this file with the release that has it.
       (`__timeranger2__.encrypted`), and that is the other way.
     - To decide: how the agent refuses `activate-snap` when a binary is too old
       for a store. The agent does not know today which stores a yuno opens.
-- **The health of a yuno, and a warning when something fails.** `playing` does
-  not say that a yuno does its work. `check-yunos` looks at the release, at
-  `running`, at `playing` and at the restarts. Seen 2026-12-16: a yuno that
-  started at the same time as the control center read 0 nodes, and stayed in
-  `playing` with every node shown as disconnected. Four parts:
-    - **Health: who says it.** The mechanism is done (`EV_YUNO_HEALTH`, the
-      verdict `degraded`). The gclasses of the SDK that know a fault must say it.
+- **A yuno that hangs, and a warning when something fails.** A yuno says its
+  health since 7.38.0 (`EV_YUNO_HEALTH`), but a yuno whose loop is blocked says
+  nothing. Three parts:
     - **A yuno that hangs.** The watcher launches a yuno again only when its
       process ends. The agent takes a yuno for running while its connection is
       open, and the kernel answers the keepalive of TCP. So a yuno with its loop

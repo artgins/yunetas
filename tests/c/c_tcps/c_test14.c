@@ -367,6 +367,10 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check(gobj, "tls_port does not listen", !gobj_read_bool_attr(tls_port, "listening"));
                 check(gobj, "tls_port has no TLS context", !gobj_read_bool_attr(tls_port, "tls_ready"));
                 check(gobj, "tls_port is a TLS url", gobj_read_bool_attr(tls_port, "use_ssl"));
+                check(gobj, "the yuno is degraded, its cause no_tls_context",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "degraded")==0 &&
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "no_tls_context")==0
+                );
 
                 int fd = connect_to(atoi(TEST14_PORT_PLAIN));
                 check(gobj, "a peer connects to plain_port", fd >= 0);
@@ -442,6 +446,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             if(!priv->client_started && gobj_read_bool_attr(tls_port, "listening")) {
                 priv->client_started = TRUE;
+                check(gobj, "the yuno is not degraded any more",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "ok")==0
+                );
                 gobj_start_tree(priv->gobj_output_side);
             }
             set_timeout(priv->timer, 500);

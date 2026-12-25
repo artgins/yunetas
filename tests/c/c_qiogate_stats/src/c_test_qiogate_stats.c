@@ -431,6 +431,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check(gobj, "and counts it in dropped_msgs",
                     gobj_read_integer_attr(q1, "dropped_msgs") == N_REFUSED
                 );
+                check(gobj, "and the yuno is degraded, its cause queue_refuses_messages",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_refuses_messages")==0
+                );
                 check(gobj, "and keeps what it had",
                     gobj_read_integer_attr(q1, "msgs_in_queue") == N_MSGS
                 );
@@ -460,6 +463,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 );
                 check(gobj, "the queue accepts messages again",
                     ret == 0 && gobj_read_integer_attr(q1, "msgs_in_queue") == N_MSGS + 1
+                );
+                check(gobj, "and the yuno is not degraded any more",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "ok")==0
                 );
                 check(gobj, "and dropped_msgs keeps its count",
                     gobj_read_integer_attr(q1, "dropped_msgs") == N_REFUSED
@@ -495,6 +501,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 check(gobj, "a queue that cannot be opened: queue_ready false",
                     !gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
                 );
+                check(gobj, "and the yuno is degraded, its cause queue_not_open",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "queue_not_open")==0
+                );
                 int refused = 0;
                 for(int i = 0; i < N_HELD; i++) {
                     if(gobj_send_event(
@@ -525,6 +534,9 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             {
                 check(gobj, "the try of the gate opens the queue: queue_ready true",
                     gobj_read_bool_attr(priv->gobj_q3, "queue_ready")
+                );
+                check(gobj, "and the yuno is not degraded",
+                    strcmp(gobj_read_str_attr(gobj_yuno(), "health"), "ok")==0
                 );
                 int ret = gobj_send_event(
                     priv->gobj_q3,

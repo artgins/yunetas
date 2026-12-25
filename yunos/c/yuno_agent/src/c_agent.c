@@ -185,6 +185,7 @@ PRIVATE void send_stop_before_kill(json_t *jn_pids);
 PRIVATE const char *highest_release(hgobj gobj, json_t *instances, const char *primary_release);
 PRIVATE BOOL yuno_is_busy(hgobj gobj, const char *yuno_id);
 PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno);
+PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
@@ -914,6 +915,7 @@ SDATAPM (DTP_STRING,    "yuno_role",    0,              0,          "Yuno Role")
 SDATAPM (DTP_STRING,    "yuno_name",    0,              0,          "Yuno Name"),
 SDATAPM (DTP_STRING,    "yuno_release", 0,              0,          "Yuno Release"),
 SDATAPM (DTP_STRING,    "yuno_tag",     0,              0,          "Yuno Tag"),
+SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Disable also a yuno that says it is busy (busy of check-yunos). Without it nothing changes when one of them is busy, and they are answered in data"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_trace_on_yuno[] = {
@@ -1606,8 +1608,8 @@ typedef struct _PRIVATE_DATA {
     /*
      *  What each running yuno says of itself (EV_YUNO_STATUS): {yuno_id:
      *  {busy, busy_why, busy_detail, busy_since, health, health_why,
-     *  health_detail, health_since}}. In memory; a yuno that said nothing is
-     *  not here: neither busy nor degraded
+     *  health_detail, health_since}}. In memory; a yuno older than 7.38.0
+     *  says nothing and is not here: not busy, and its health not known
      */
     json_t *yunos_status;
 
@@ -6453,7 +6455,7 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             "busy_why", "",
             "busy_detail", "",
             "busy_since", (json_int_t)0,
-            "health", running? "ok" : "",
+            "health", "",       // said by nobody: a yuno older than 7.38.0, or not running
             "health_why", "",
             "health_detail", "",
             "health_since", (json_int_t)0,
@@ -7528,20 +7530,12 @@ PRIVATE json_t *cmd_kill_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src
      *  One busy, and none is killed: refused at once, nothing touched
      */
     if(!ignore_busy) {
-        json_t *jn_busy = json_array();
-        int i; json_t *yuno_;
-        json_array_foreach(iter, i, yuno_) {
-            const char *id = SDATA_GET_ID(yuno_);
-            if(!(app && atoi(id) < 1000) && yuno_is_busy(gobj, id)) {
-                add_busy_yuno(gobj, jn_busy, yuno_);
-            }
-        }
-        if(json_array_size(jn_busy) > 0) {
+        json_t *jn_busy = busy_yunos_of(gobj, iter, app);
+        if(jn_busy) {
             JSON_DECREF(iter)
             JSON_DECREF(kw_unconnected)
             return busy_yunos_response(gobj, cmd, jn_busy, kw);
         }
-        JSON_DECREF(jn_busy)
     }
 
     /*
@@ -8255,6 +8249,8 @@ PRIVATE json_t* cmd_disable_yuno(hgobj gobj, const char* cmd, json_t* kw, hgobj 
     /*------------------------------------------------*
      *      Get the yunos
      *------------------------------------------------*/
+    BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
+    json_object_del(kw, "ignore_busy");     // kw is the filter of the yunos
     json_object_set_new(kw, "yuno_disabled", json_false());
 
     json_t *iter = gobj_list_nodes(
@@ -8276,6 +8272,12 @@ PRIVATE json_t* cmd_disable_yuno(hgobj gobj, const char* cmd, json_t* kw, hgobj 
             0,
             kw  // owned
         );
+    }
+
+    json_t *jn_busy = ignore_busy? NULL : busy_yunos_of(gobj, iter, FALSE);
+    if(jn_busy) {
+        JSON_DECREF(iter)
+        return busy_yunos_response(gobj, cmd, jn_busy, kw);
     }
 
     // Force kill, or an orderly stop with a deadline
@@ -18138,6 +18140,27 @@ PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno)
         "busy_detail", kw_get_str(gobj, jn_status, "busy_detail", "", 0),
         "busy_since", (json_int_t)kw_get_int(gobj, jn_status, "busy_since", 0, 0)
     ));
+}
+
+/***************************************************************************
+ *  The busy yunos of `iter` (with `app`, only those of an id of 1000 or more):
+ *  the rows of add_busy_yuno(), NULL if none
+ ***************************************************************************/
+PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app)  // iter not owned
+{
+    json_t *jn_busy = json_array();
+    int idx; json_t *yuno;
+    json_array_foreach(iter, idx, yuno) {
+        const char *yuno_id = SDATA_GET_ID(yuno);
+        if(!(app && atoi(yuno_id) < 1000) && yuno_is_busy(gobj, yuno_id)) {
+            add_busy_yuno(gobj, jn_busy, yuno);
+        }
+    }
+    if(json_array_size(jn_busy) == 0) {
+        JSON_DECREF(jn_busy)
+        return NULL;
+    }
+    return jn_busy;
 }
 
 /***************************************************************************

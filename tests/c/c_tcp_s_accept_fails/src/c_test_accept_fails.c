@@ -285,6 +285,17 @@ PRIVATE void check_server(hgobj gobj, const char *when, BOOL listening, int tcon
             NULL
         );
     }
+    const char *health_why = gobj_read_str_attr(gobj_yuno(), "health_why");
+    if(strcmp(health_why, listening? "" : "not_accepting")!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "TEST: wrong 'health_why' of the yuno",
+            "when",         "%s", when,
+            "got",          "%s", health_why,
+            NULL
+        );
+    }
     int accepted = (int)gobj_read_integer_attr(priv->server_port, "tconnxs");
     if(accepted != tconnxs) {
         gobj_log_error(gobj, 0,

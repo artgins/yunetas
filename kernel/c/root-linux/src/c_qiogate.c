@@ -86,6 +86,7 @@
 PRIVATE int open_queue(hgobj gobj);
 PRIVATE void queue_not_ready(hgobj gobj, BOOL retry);
 PRIVATE void open_queue_again(hgobj gobj);
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
 PRIVATE int send_batch_messages(
     hgobj gobj,
     q_msg_t *msg,
@@ -263,6 +264,7 @@ typedef struct _PRIVATE_DATA {
     uint64_t t_alert_email;
 
     json_int_t queue_retry_ms;  // the wait of the next try to open the queue; 0: open, or no try armed
+    BOOL fault_said;            // the yuno was told that this gate has a fault (say_health())
     int exitOnError;
 
     json_t *acks_waiting;       // [{"gen", "ack"}]: messages queued whose sender waits for the disk, in order
@@ -413,6 +415,9 @@ PRIVATE int mt_start(hgobj gobj)
     } else {
         trq_load(priv->trq_msgs);
         priv->alert_level = queue_alert_level(gobj);
+        if(priv->refusing_msgs) {   // since before its last stop, which took the fault back
+            say_health(gobj, "queue_refuses_messages", gobj_read_str_attr(gobj, "tranger_database"));
+        }
     }
 
     return 0;
@@ -427,6 +432,7 @@ PRIVATE int mt_stop(hgobj gobj)
 
     clear_timeout(priv->timer);
     priv->queue_retry_ms = 0;   // a stop takes back the tries of its start
+    say_health(gobj, NULL, NULL);
 
     save_messages(gobj);    // the ones of this turn: they go out at the next start
     close_queue(gobj);
@@ -917,6 +923,28 @@ PRIVATE int close_queue(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Tell the yuno a fault of this gate (`why`), or that it is over (NULL:
+ *  EV_YUNO_HEALTH). On the transitions only: nothing is sent while there was
+ *  no fault.
+ ***************************************************************************/
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(why) {
+        priv->fault_said = TRUE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+            "health", "degraded",
+            "why", why,
+            "detail", detail
+        ), gobj);
+    } else if(priv->fault_said) {
+        priv->fault_said = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
+}
+
+/***************************************************************************
  *  The queue could not be opened at the start. The queue is the role of a
  *  qiogate: with exitOnError (-1 by default) the yuno exits here, at the
  *  open, with one ERROR, and its watcher launches it again (up to 7.30.17
@@ -963,6 +991,7 @@ PRIVATE void queue_not_ready(hgobj gobj, BOOL retry)
             "topic_name",   "%s", gobj_read_str_attr(gobj, "topic_name"),
             NULL
         );
+        say_health(gobj, "queue_not_open", gobj_read_str_attr(gobj, "tranger_database"));
     }
     if(!retry) {
         return;
@@ -1004,6 +1033,7 @@ PRIVATE void open_queue_again(hgobj gobj)
         "msgs_in_queue","%ld", (long)trq_size(priv->trq_msgs),
         NULL
     );
+    say_health(gobj, NULL, NULL);
 
     if(priv->bottom_side_opened) {
         send_batch_messages(gobj, 0, NULL);
@@ -1501,6 +1531,7 @@ PRIVATE void start_refusing_messages(hgobj gobj, const char *cause, int free_per
         "msgs_in_queue","%ld", (long)(priv->trq_msgs? trq_size(priv->trq_msgs) : 0),
         NULL
     );
+    say_health(gobj, "queue_refuses_messages", cause);
 }
 
 /***************************************************************************
@@ -1559,6 +1590,7 @@ PRIVATE BOOL queue_refuses_messages(hgobj gobj)
             "queue",        "%s", gobj_read_str_attr(gobj, "tranger_database"),
             NULL
         );
+        say_health(gobj, NULL, NULL);
     }
     return FALSE;
 }

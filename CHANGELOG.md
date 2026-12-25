@@ -24,9 +24,12 @@
   yuno tells its agent when it changes. `check-yunos` has the fields `busy`,
   `busy_why`, `busy_detail`, `busy_since`, `health`, `health_why`,
   `health_detail` and `health_since`, and the verdict `degraded`.
-- **The agent does not stop a busy yuno.** `kill-yuno`, `activate-snap` and
-  `deactivate-snap` refuse at once and name the busy yunos. `ignore_busy=1` goes
-  on. A yuno that says nothing is not busy, so nothing changes for the yunos of
+- **`C_TCP_S`, `C_UDP_S` and `C_QIOGATE` say their faults.** A server that does
+  not listen, that has no certificate or that does not accept makes its yuno
+  `degraded`, and so does a queue that is not open or that refuses messages.
+- **The agent does not stop a busy yuno.** `kill-yuno`, `disable-yuno`,
+  `activate-snap` and `deactivate-snap` refuse at once and name the busy yunos.
+  `ignore_busy=1` goes on. A yuno that says nothing is not busy, so nothing changes for the yunos of
   today:
 
   ```bash

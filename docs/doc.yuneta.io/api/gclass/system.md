@@ -89,8 +89,20 @@ that its work or its fault is over, the yuno forgets it in the next second,
 with a WARNING. Do not put a secret in the texts: the agent keeps them and
 shows them.
 
+These gclasses of the SDK say their faults (`why`):
+
+| GClass | `why` | The fault |
+|--------|-------|-----------|
+| `C_TCP_S` | `not_listening` | Its listen failed (with `exitOnError` 0). |
+| `C_TCP_S` | `no_tls_context` | Its certificate or its key cannot be loaded (with `exitOnError` 0). |
+| `C_TCP_S` | `not_accepting` | An accept failed: no more files, or no memory. |
+| `C_UDP_S` | `not_listening` | Its listen failed (with `exitOnError` false), or its read stopped. |
+| `C_QIOGATE` | `queue_not_open` | Its queue cannot be opened (with `exitOnError` 0). |
+| `C_QIOGATE` | `queue_refuses_messages` | Its queue does not take messages, for example because its disk is full. |
+
 The yuno tells its agent only when something changes (`EV_YUNO_STATUS`, on the
-link that it has with the agent), and again when that link opens. An agent
+link that it has with the agent), and also each time that link opens. So an
+agent that starts again knows it when the yuno connects. An agent
 older than 7.38.0 gets nothing.
 
 (c_yuno_publish_stats)=

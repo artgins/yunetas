@@ -1380,8 +1380,8 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
         resend_subscriptions(gobj);
 
         /*
-         *  The agent takes the status of its yunos: each change from now on,
-         *  and the one of now if it is not the one of a yuno that starts
+         *  The agent takes the status of its yunos: the one of now, and each
+         *  change from now on
          */
         if(is_link_to_my_agent(gobj) &&
                 kw_get_bool(gobj, kw, "takes_yuno_status", 0, 0) &&
@@ -1396,12 +1396,7 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
             for(int i = 0; attrs[i]; i++) {
                 json_object_set(kw_status, attrs[i], gobj_read_attr(gobj_yuno(), attrs[i], gobj));
             }
-            if(kw_get_bool(gobj, kw_status, "busy", 0, 0) ||
-                    strcmp(kw_get_str(gobj, kw_status, "health", "", 0), "ok")!=0) {
-                gobj_send_event(gobj, EV_YUNO_STATUS, kw_status, gobj);
-            } else {
-                KW_DECREF(kw_status)
-            }
+            gobj_send_event(gobj, EV_YUNO_STATUS, kw_status, gobj);
         }
     }
 

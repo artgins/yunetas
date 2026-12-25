@@ -461,7 +461,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     BOOL stop_ok = strcmp(received, "deaf") == 0 &&
         gobj_in_this_state(priv->gobj_udp, ST_STOPPED) &&
-        priv->stopped == 1;
+        priv->stopped == 1 &&
+        strcmp(gobj_read_str_attr(gobj_yuno(), "health_why"), "not_listening")==0;
 
     /*
      *  2. A secure url is refused

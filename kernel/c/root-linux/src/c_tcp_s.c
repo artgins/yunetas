@@ -78,6 +78,7 @@ PRIVATE int yev_callback(yev_event_h yev_event);
 PRIVATE hgobj find_free_channel(hgobj gobj, json_t *jn_filter);
 GOBJ_DECLARE_EVENT(EV_LISTEN_AGAIN);
 PRIVATE int start_listening(hgobj gobj);
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
 PRIVATE BOOL listen_again_later(hgobj gobj);
 PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int err, BOOL retry);
 PRIVATE void tls_again_later(hgobj gobj);
@@ -213,6 +214,7 @@ typedef struct _PRIVATE_DATA {
     BOOL accept_down;               // an accept failed (its own, or a clisrv's), and it was said: until one is accepted, or it stops
     BOOL accept_retry_armed;        // the timer runs for the accepts that failed
     json_int_t accept_backoff_msec; // the wait of that timer; 0: no accept failed since the last one accepted
+    BOOL fault_said;                // the yuno was told that this server has a fault (say_health())
 
     yev_event_h yev_server_accept;
     int use_dups;
@@ -624,6 +626,7 @@ PRIVATE int start_listening(hgobj gobj)
         );
         priv->listen_down = FALSE;
     }
+    say_health(gobj, NULL, NULL);
 
     gobj_change_state(gobj, ST_IDLE);
 
@@ -802,6 +805,7 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->accept_retry_armed = FALSE;
     priv->accept_backoff_msec = 0;
     clear_timeout(priv->gobj_timer);
+    say_health(gobj, NULL, NULL);   // stopped is no fault
 
     if(priv->yev_server_accept) {
         yev_stop_event(priv->yev_server_accept);
@@ -847,6 +851,28 @@ PRIVATE int mt_stop(hgobj gobj)
 
 
 
+
+/***************************************************************************
+ *  Tell the yuno a fault of this server (`why`), or that it is over (NULL:
+ *  EV_YUNO_HEALTH). On the transitions only: nothing is sent while there was
+ *  no fault.
+ ***************************************************************************/
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(why) {
+        priv->fault_said = TRUE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+            "health", "degraded",
+            "why", why,
+            "detail", detail
+        ), gobj);
+    } else if(priv->fault_said) {
+        priv->fault_said = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
+}
 
 /***************************************************************************
  *  A peer on this host: 127.0.0.x, ::1, or 127.0.0.x seen by a dual-stack
@@ -966,6 +992,7 @@ PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int e
                 "not listening, the yuno goes on: write a good url to listen",
             NULL
         );
+        say_health(gobj, "not_listening", priv->url);
     }
     priv->listen_down = TRUE;
     priv->listen_retries = 0;
@@ -1013,6 +1040,7 @@ PRIVATE void tls_again_later(hgobj gobj)
             "ssl_trusted_certificate", "%s", kw_get_str(gobj, jn_crypto, "ssl_trusted_certificate", "", 0),
             NULL
         );
+        say_health(gobj, "no_tls_context", priv->url);
     } else {
         priv->tls_retry_msec *= 2;
         if(priv->tls_retry_msec > RETRY_MAX_MSEC) {
@@ -1092,6 +1120,7 @@ PRIVATE void accept_failed(hgobj gobj, int err)
             "then",         "%s", "the port stays open, the yuno goes on: tried again from 1 s up to each 60 s",
             NULL
         );
+        say_health(gobj, "not_accepting", priv->url);
     }
     accept_again_later(gobj);
 }
@@ -1220,6 +1249,7 @@ PRIVATE void accept_recovered(hgobj gobj)
             "url",          "%s", priv->url,
             NULL
         );
+        say_health(gobj, NULL, NULL);
     }
 }
 

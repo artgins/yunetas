@@ -66,6 +66,7 @@ typedef enum {
  ***************************************************************************/
 PRIVATE int yev_callback(yev_event_h yev_event);
 PRIVATE int start_listening(hgobj gobj);
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail);
 PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int err, BOOL retry);
 PRIVATE int udp_set_broadcast(int fd, int on);
 // PRIVATE int send_data(hgobj gobj, gbuffer_t *gbuf);
@@ -183,6 +184,7 @@ typedef struct _PRIVATE_DATA {
     BOOL listen_down;               // its listen failed, and it was said: until it listens, or stops
     json_int_t listen_backoff_msec; // the wait of the next try of a failed listen; 0: no try armed
     uint64_t t_addr_in_use;         // end of the wait for an address in use (msectimer); 0: none
+    BOOL fault_said;                // the yuno was told that this server has a fault (say_health())
 
     yev_event_h yev_server_udp;
     yev_event_h yev_reading;
@@ -507,6 +509,7 @@ PRIVATE int start_listening(hgobj gobj)
         priv->t_addr_in_use = 0;
     }
     priv->listen_backoff_msec = 0;
+    say_health(gobj, NULL, NULL);
 
     gobj_change_state(gobj, ST_IDLE);
 
@@ -524,6 +527,7 @@ PRIVATE int mt_stop(hgobj gobj)
     priv->listen_backoff_msec = 0;
     priv->t_addr_in_use = 0;
     clear_timeout(priv->gobj_timer);
+    say_health(gobj, NULL, NULL);   // stopped is no fault
 
     try_to_stop_yevents(gobj);
 
@@ -930,6 +934,28 @@ PRIVATE int send_data(hgobj gobj, gbuffer_t *gbuf)
 #endif
 
 /***************************************************************************
+ *  Tell the yuno a fault of this server (`why`), or that it is over (NULL:
+ *  EV_YUNO_HEALTH). On the transitions only: nothing is sent while there was
+ *  no fault.
+ ***************************************************************************/
+PRIVATE void say_health(hgobj gobj, const char *why, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(why) {
+        priv->fault_said = TRUE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+            "health", "degraded",
+            "why", why,
+            "detail", detail
+        ), gobj);
+    } else if(priv->fault_said) {
+        priv->fault_said = FALSE;
+        gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+    }
+}
+
+/***************************************************************************
  *  The listen failed. With exitOnError (TRUE by default) the yuno exits
  *  with code 0, as always: its watcher does not launch it again. With
  *  exitOnError FALSE -- a listener that is secondary for its yuno -- there
@@ -998,6 +1024,7 @@ PRIVATE int listen_failed(hgobj gobj, const char *msg, const char *msgset, int e
                 "not listening, the yuno goes on: a good url and a start are needed",
             NULL
         );
+        say_health(gobj, "not_listening", priv->url);
     }
 
     if(!retry) {
@@ -1200,6 +1227,8 @@ PRIVATE void note_refused_datagram(
  ***************************************************************************/
 PRIVATE void rearm_read(hgobj gobj, yev_event_h yev_event)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     gbuffer_t *gbuf = yev_get_gbuf(yev_event);
 
     if(gbuf && gbuf->refcount > 1) {
@@ -1214,6 +1243,7 @@ PRIVATE void rearm_read(hgobj gobj, yev_event_h yev_event)
                 "rx_buffer_size", "%ld", (long)rx_buffer_size,
                 NULL
             );
+            say_health(gobj, "not_listening", priv->url);
             try_to_stop_yevents(gobj);
             return;
         }
@@ -1238,6 +1268,7 @@ PRIVATE void rearm_read(hgobj gobj, yev_event_h yev_event)
             "rx_buffer_size", "%ld", (long)gobj_read_integer_attr(gobj, "rx_buffer_size"),
             NULL
         );
+        say_health(gobj, "not_listening", priv->url);
         try_to_stop_yevents(gobj);
     }
 }
@@ -1416,6 +1447,7 @@ PRIVATE int yev_callback(yev_event_h yev_event)
                             "fd",           "%d", yev_get_fd(yev_event),
                             NULL
                         );
+                        say_health(gobj, "not_listening", priv->url);
                     } else if(trace) {
                         gobj_log_debug(gobj, 0,
                             "function",     "%s", __FUNCTION__,

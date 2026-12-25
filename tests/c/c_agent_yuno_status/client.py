@@ -15,7 +15,9 @@
 #   5. Degraded: the verdict, its cause, its count; and ok again.
 #   6. Two gobjs busy: the first said is shown until it ends, then the other.
 #      One destroyed with its work said is forgotten.
-#   7. kill-yuno ignore_busy=1 kills it.
+#   7. disable-yuno is refused too, and the yuno is not disabled. kill-yuno
+#      ignore_busy=1 kills it.
+#   8. disable-yuno ignore_busy=1 stops a busy yuno, and it is enabled again.
 #   Then the agent is started again (--after-restart): the yuno, alive and
 #   busy, says it on its new link.
 #
@@ -84,6 +86,14 @@ async def running_again(ws, old_pid, secs=15):
     return None
 
 
+async def run_when_gone(ws):
+    for i in range(100):
+        if not sandbox.processes_named("status_teller"):
+            break
+        await asyncio.sleep(0.1)
+    return await sandbox.run_and_wait(ws, YID)
+
+
 def config(n):
     return base64.b64encode(json.dumps(
         {"__version__": "1", "__description__": "sandbox", "global": {"n": n}}).encode()).decode()
@@ -114,7 +124,7 @@ async def main():
     pid = running["yuno_pid"]
 
     #   1. nothing said
-    row, data = await row_when(ws, "1. nothing said", lambda r: r["verdict"] == "ok")
+    row, data = await row_when(ws, "1. nothing said", lambda r: r["verdict"] == "ok" and r["health"] == "ok")
     check("1. not busy, health ok", row.get("busy") is False and row.get("health") == "ok"
         and row.get("busy_since") == 0 and row.get("health_since") == 0)
     check("1. no yuno degraded", data.get("counts", {}).get("degraded") == 0)
@@ -182,17 +192,26 @@ async def main():
     #   7. kill-yuno
     await tell(ws, "tell-busy is_busy=1 why=job")
     await row_when(ws, "7. busy", lambda r: r["busy"] is True)
+    await refused(ws, "7. disable-yuno", "disable-yuno", {"id": YID})
+    r = await ask(ws, "list-yunos", {"id": YID})
+    check("7. it is not disabled", (r.get("data") or [{}])[0].get("yuno_disabled") is False)
     r = await ask(ws, "kill-yuno", {"id": YID, "ignore_busy": True}, secs=30)
     check("7. kill-yuno ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
     row, data = await row_when(ws, "7. it does not run, and is not busy", lambda r: r["verdict"] == "not running")
     check("7. no health of a yuno that does not run", row.get("busy") is False and row.get("health") == "")
 
+    #   8. disable-yuno
+    running = await run_when_gone(ws)
+    check("8. it runs again", running is not None)
+    await tell(ws, "tell-busy is_busy=1 why=job")
+    await row_when(ws, "8. busy", lambda r: r["busy"] is True)
+    r = await ask(ws, "disable-yuno", {"id": YID, "ignore_busy": True}, secs=30)
+    check("8. disable-yuno ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
+    r = await ask(ws, "enable-yuno", {"id": YID})
+    check("8. enable-yuno: %s" % r.get("comment"), r.get("result") == 0)
+
     #   For the second start of the agent
-    for i in range(100):
-        if not sandbox.processes_named("status_teller"):
-            break
-        await asyncio.sleep(0.1)
-    running = await sandbox.run_and_wait(ws, YID)
+    running = await run_when_gone(ws)
     check("it runs again", running is not None)
     await tell(ws, "tell-busy is_busy=1 why=job detail='a long one'")
     await row_when(ws, "busy when the agent stops", lambda r: r["busy"] is True)
