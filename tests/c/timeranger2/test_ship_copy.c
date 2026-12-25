@@ -14,10 +14,12 @@
  *         event loop.
  *      4. A large file that was cut goes on from where it was. If its bytes are
  *         not good, it comes whole.
- *      5. What is refused at the begin, and a disk with no room.
+ *      5. What is refused at the begin, and a disk with no room: for the
+ *         list, for the files, and when others write in it meanwhile.
  *      6. A node that lies: paths out of the tree, a list that is not its own, a
  *         part that nobody asked for, bytes that changed on their way. Nothing
- *         is written out of the directory of the copy.
+ *         is written out of the directory of the copy, and its list does not
+ *         keep its disk.
  *      7. The disk of the keeper damages a file: the check says it, and the
  *         next copy brings it again.
  *      8. A plain directory, whose files change while they go.
@@ -29,6 +31,9 @@
  *         copy.
  *     13. What the node does not do: a line that is not in the list, or one that
  *         is a directory.
+ *     14. A name of the tree that is a symbolic link now, or a directory above
+ *         it: the sender does not follow it.
+ *     15. An entry that cannot be removed: the others are.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -40,6 +45,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
 
@@ -55,6 +61,8 @@
 #define N_DIRS      6
 #define N_FILES     60
 #define DIRECTORY   "/origin/of/the/store"
+#define DEEP_10     "a/a/a/a/a/a/a/a/a/a/"
+#define DEEP_30     DEEP_10 DEEP_10 DEEP_10
 
 /***************************************************************
  *              Data
@@ -64,6 +72,8 @@ PRIVATE char path_kept[PATH_MAX];
 PRIVATE uint32_t seed = 1;
 PRIVATE BOOL one_unit = FALSE;
 PRIVATE int syncfs_to_fail = 0;
+PRIVATE long room_said = -1;                // free bytes of a disk of 1000000, -1: the real ones
+PRIVATE int room_after = 0;                 // looks at the room before that
 PRIVATE yev_loop_h yev_loop = 0;
 PRIVATE const char *list_order = "sort";    // of the lists that make_copy() writes
 PRIVATE const char *origin_said = DIRECTORY;
@@ -92,6 +102,8 @@ BOOL __real_test_msectimer(uint64_t value);
 BOOL __wrap_test_msectimer(uint64_t value);
 int __real_syncfs(int fd);
 int __wrap_syncfs(int fd);
+int __real_statvfs(const char *path, struct statvfs *buf);
+int __wrap_statvfs(const char *path, struct statvfs *buf);
 
 BOOL __wrap_test_msectimer(uint64_t value)
 {
@@ -105,6 +117,17 @@ int __wrap_syncfs(int fd)
         return -1;
     }
     return 0;   // the disk of a test does not need it
+}
+
+int __wrap_statvfs(const char *path, struct statvfs *buf)
+{
+    int ret = __real_statvfs(path, buf);
+    if(room_said >= 0 && --room_after < 0) {
+        buf->f_frsize = 1;
+        buf->f_blocks = 1000000;
+        buf->f_bavail = (fsblkcnt_t)room_said;
+    }
+    return ret;
 }
 
 /***************************************************************
@@ -790,9 +813,26 @@ PRIVATE int test_refused(void)
     cfg.min_free_percent = 100;
     link.no_space = FALSE;
     result += expect_int("5. no room", ship_of("db", "2001", NULL, &cfg, &link), TR2_SHIP_FAILED);
-    result += expect_text("5. no room, why", link.why, "no room in the disk of the copies: 100000 bytes");
+    result += expect_text("5. no room, why", link.why, "no room in the disk of the copies: ");
     result += expect_int("5. no room, it is said", link.no_space, TRUE);
+    result += expect_int("5. no list was asked for", in_root("test -e kept/db/.part-2001/files.jsonl"), 1);
+
+    cfg.min_free_percent = 10;
+    room_said = 150000;
+    link.no_space = FALSE;
+    result += expect_int("5. room for the list", ship_of("db", "2001", NULL, &cfg, &link), TR2_SHIP_FAILED);
+    result += expect_text("5. room for the list, why", link.why, "no room in the disk of the copies: 100000 bytes");
+    result += expect_int("5. room for the list, it is said", link.no_space, TRUE);
     result += expect_int("5. no file was asked for", link.files, 0);
+    room_said = 100001;
+    room_after = 2;     // the files, and the first part
+    link.no_space = FALSE;
+    result += expect_int("5. the room goes", ship_of("db", "2001", NULL, &cfg, &link), TR2_SHIP_FAILED);
+    result += expect_text("5. the room goes, why", link.why, "no room in the disk of the copies: ");
+    result += expect_int("5. the room goes, it is said", link.no_space, TRUE);
+    result += expect_int("5. the room goes, at the second part", link.sent, 20000);
+    room_said = -1;
+    room_after = 0;
     make_copy("2001");
     in_root("rm -rf kept/db/.part-2001; touch -r copies/db/2000/store/file origin/file");
     make_copy_of("db", "2002", TRUE);
@@ -814,6 +854,7 @@ PRIVATE int lying_list(const char *what, const char *lines, int files, int bytes
     int result = expect_int(what, ship("1001", &link), TR2_SHIP_FAILED);
     result += expect_text(what, link.why, cause);
     result += expect_int(what, link.own_fault, FALSE);
+    result += expect_int("6. its list is not kept", in_root("test -e kept/db/.part-1001/files.jsonl"), 1);
     result += expect_int("6. nothing out of its directory",
         in_root("test -z \"$(ls -A outside)\" && test \"$(ls -A kept)\" = db && ! ls -d kept/db/[0-9]* 2>/dev/null"), 0);
     end_ship(&link);
@@ -830,6 +871,8 @@ PRIVATE int test_liar(void)
     result += lying_list("6. only a slash", "[\"/\",0,0]\\n", 0, 0, "a path that is not of a copy");
     result += lying_list("6. twice a slash", "[\"a//b\",0,0]\\n", 1, 0, "a path that is not of a copy");
     result += lying_list("6. the tree itself", "[\"./\",0,0]\\n", 0, 0, "a path that is not of a copy");
+    result += lying_list("6. too deep", "[\"" DEEP_30 "a/\",0,0]\\n", 0, 0, "too many directories");
+    result += lying_list("6. too deep for a file", "[\"" DEEP_30 "a/f\",0,0]\\n", 1, 0, "too many directories");
     result += lying_list("6. no path", "[\"\",0,0]\\n", 1, 0, "its list is damaged");
     result += lying_list("6. not a list", "hello\\n", 1, 0, "its list is damaged");
     result += lying_list("6. a line that was cut", "[\"a\",0,0]", 1, 0, "its list is damaged");
@@ -1266,6 +1309,83 @@ PRIVATE int test_bad_keeper(void)
 }
 
 /***************************************************************************
+ *  Case 14
+ ***************************************************************************/
+PRIVATE int test_links(void)
+{
+    int result = 0;
+    char tree[PATH_MAX];
+    set_expected_results("14. a symbolic link in the tree", NULL, NULL, NULL, 1);
+    tr2_arriving_cfg_t cfg = default_cfg();
+    ship_t link = {0};
+    build_path(tree, sizeof(tree), path_test, "origin", NULL);
+
+    /*
+     *  What is outside has the size and the time of the list
+     */
+    static const char *changes[] = {
+        "mv origin/a outside/ && ln -s ../outside/a origin/a",
+        "mv origin/a/one outside/ && ln -s ../../outside/one origin/a/one",
+        "rm origin/a/one && mkfifo origin/a/one",
+        "rm origin/a/one && mkdir origin/a/one"
+    };
+    for(size_t i = 0; i < ARRAY_SIZE(changes); i++) {
+        for(int plain = 0; plain <= 1; plain++) {
+            clean_all();
+            in_root("rm -rf outside; mkdir -p outside origin/a");
+            put_bytes("origin/a/one", 0, 100000);
+            make_copy_of("db", "1001", TRUE);
+            if(plain) {
+                in_root("%s", changes[i]);
+            } else {
+                in_root("mv origin origin.old && mv copies/db/1001/store origin && %s; "
+                    "mv origin copies/db/1001/store && mv origin.old origin", changes[i]);
+            }
+            result += expect_int(changes[i], ship_of("db", "1001", plain? tree: NULL, &cfg, &link),
+                plain? TR2_SHIP_CHANGED: TR2_SHIP_FAILED);
+            result += expect_int("14. no file was sent", link.files, 0);
+            if(!plain) {
+                result += expect_text(changes[i], link.why, i >= 2? "is not the one of its list": "cannot be opened");
+            }
+        }
+    }
+    in_root("rm -rf outside");
+    end_ship(&link);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  Case 15
+ ***************************************************************************/
+PRIVATE int test_removal(void)
+{
+    int result = 0;
+    set_expected_results("15. an entry that cannot be removed", json_pack("[{s:s}]",
+        "msg", "Cannot remove the files of a copy that is not a copy any more: they keep their disk"
+    ), NULL, NULL, 1);
+    clean_all();
+    in_root("mkdir -p kept/db/1001/store kept/db/.old-1000/store/" DEEP_30 "a/a kept/db/.old-0999/store/a "
+        "kept/db/.old-1000a/store/" DEEP_30 "; touch kept/db/.old-1000a/store/b");
+    static const char *lefts[] = {".old-1000 1001 ", "1001 "};
+    for(int i = 0; i < 2; i++) {
+        tr2_removal_t *removal = tr2_open_removal(0, path_kept, "db");
+        if(!removal) {
+            return fail("15. the removal", "cannot be opened");
+        }
+        tr2_ship_t ret;
+        while((ret = tr2_removal_step(removal, 5)) == TR2_SHIP_BUSY) {
+        }
+        tr2_close_removal(removal);
+        result += expect_int("15. the removal", ret, i == 0? TR2_SHIP_FAILED: TR2_SHIP_DONE);
+        result += expect_int(lefts[i], in_root("test \"$(ls -A kept/db | tr '\\n' ' ')\" = '%s'", lefts[i]), 0);
+        in_root("rm -rf kept/db/.old-1000/store/a/a/a/a");
+    }
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -1309,6 +1429,8 @@ int main(int argc, char *argv[])
     result += test_with_loop();
     result += test_disk_fails();
     result += test_bad_keeper();
+    result += test_links();
+    result += test_removal();
     if(result == 0) {
         rmrdir(path_test);
     }

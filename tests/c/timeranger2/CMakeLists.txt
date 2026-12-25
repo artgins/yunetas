@@ -212,8 +212,8 @@ foreach(test ${SRCS})
     endif()
     if(test STREQUAL "test_ship_copy")
         # The test has slices of one unit in its own __wrap_test_msectimer(),
-        # and a disk that fails in __wrap_syncfs()
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs")
+        # and a disk that fails in __wrap_syncfs() or is full in __wrap_statvfs()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs,--wrap=statvfs")
     endif()
     if(test STREQUAL "test_store_copy")
         # Each step of the copy does one unit of work with the test's own

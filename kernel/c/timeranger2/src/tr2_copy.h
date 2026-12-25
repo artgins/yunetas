@@ -33,6 +33,7 @@ extern "C"{
  *              Constants
  ***************************************************************/
 #define COPY_WALK_DEPTH     32      // directories one in another
+#define COPY_PATH_DEPTH     (COPY_WALK_DEPTH - 2)   // of a path of a list: over it are its copy and COPY_TREE
 #define COPY_IO_SIZE        (256*1024)
 #define COPY_LINE_SIZE      (PATH_MAX*6 + 128)  // a path with every byte written \uXXXX
 
@@ -55,6 +56,7 @@ typedef struct {
     DIR *dirs[COPY_WALK_DEPTH];     // the directories open, one in another
     size_t lens[COPY_WALK_DEPTH];   // the length of each one in `rel`
     int depth;
+    char failed[NAME_MAX + 1];      // of a removal: the last entry that stays
 } tree_walk_t;
 
 typedef enum {
@@ -120,6 +122,13 @@ PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger);
 PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel);
 PUBLIC json_int_t tr2_mtime_of(const struct stat *st);     // nanoseconds
 PUBLIC BOOL tr2_path_is_inside(const char *rel);            // a path of a list stays inside its tree
+PUBLIC BOOL tr2_path_is_deep(const char *rel);              // it has more than COPY_PATH_DEPTH directories: nobody could remove it
+
+/*
+ *  Open `rel` to read, from the directory `dir`, with its stat. No part of it
+ *  can be a symbolic link. Return the descriptor, or -1 with errno
+ */
+PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st);
 
 PUBLIC int tr2_walk_enter(tree_walk_t *walk);               // 0, or -1 with errno
 PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk);      // WALK_ERROR: with errno
@@ -145,13 +154,13 @@ PUBLIC json_t *tr2_read_json_file(const char *path);
 PUBLIC BOOL tr2_is_copy_id(const char *name);
 PUBLIC BOOL tr2_is_copy(const char *base, const char *name);
 PUBLIC json_t *tr2_list_copy_names(const char *base);       // the oldest first, with names that are no copy
-PUBLIC BOOL tr2_find_entry(const char *base, const char *prefix, char *name, size_t name_size);
 PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id);
 
 /*
  *  A unit of the removal of every entry of `base` that begins with one of
  *  `prefixes` (it ends with NULL). `walk` has depth 0 the first time.
- *  Return 1: there is more, 0: nothing is left, -1: it cannot be (logged)
+ *  Return 1: there is more, 0: nothing is left, -1: what is left cannot be
+ *  removed (each one logged): the others are
  */
 PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes);
 

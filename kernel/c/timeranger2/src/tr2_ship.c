@@ -89,7 +89,7 @@
 struct tr2_outgoing_s {
     hgobj gobj;
     char path[PATH_MAX];        // the directory of the copy
-    char tree[PATH_MAX];        // where its files are
+    int tree;                   // the directory where its files are, open
     BOOL can_change;            // its files are not of the copy
     json_t *jn_manifest;
     json_int_t list_size;
@@ -347,17 +347,25 @@ PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, cons
     char path[PATH_MAX];
     const char *cause = "no memory";
     int err = 0;
+    if(out) {
+        out->tree = -1;
+        out->fd = -1;
+    }
     if(out && line && wants) {
         out->gobj = gobj;
-        out->fd = -1;
         out->line = line;
         out->wants = wants;
         out->can_change = tree? TRUE: FALSE;
         cause = "path too long";
         if(snprintf(out->path, sizeof(out->path), "%s", copy_path) < (int)sizeof(out->path) &&
-                tr2_join_path(out->tree, sizeof(out->tree), tree? tree: copy_path, tree? "": COPY_TREE) == 0 &&
-                tr2_join_path(path, sizeof(path), copy_path, COPY_MANIFEST) == 0) {
+                tr2_join_path(path, sizeof(path), copy_path, COPY_TREE) == 0) {
+            cause = "its files cannot be opened";
+            out->tree = open(tree? tree: path, O_PATH|O_DIRECTORY|O_CLOEXEC|(tree? 0: O_NOFOLLOW));
+            err = errno;
+        }
+        if(out->tree >= 0 && tr2_join_path(path, sizeof(path), copy_path, COPY_MANIFEST) == 0) {
             cause = "no manifest";
+            err = 0;
             out->jn_manifest = tr2_read_json_file(path);
             const char *copy_id = json_string_value(json_object_get(out->jn_manifest, "copy_id"));
             const char *database = json_string_value(json_object_get(out->jn_manifest, "database"));
@@ -392,7 +400,6 @@ PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, cons
     if(out) {
         out->line = line;
         out->wants = wants;
-        out->fd = -1;
         tr2_close_outgoing(out);
     } else {
         GBMEM_FREE(line)
@@ -411,6 +418,9 @@ PUBLIC void tr2_close_outgoing(tr2_outgoing_t *out)
     }
     if(out->fd >= 0) {
         close(out->fd);
+    }
+    if(out->tree >= 0) {
+        close(out->tree);
     }
     if(out->list) {
         fclose(out->list);
@@ -511,6 +521,20 @@ PUBLIC int tr2_outgoing_want(tr2_outgoing_t *out, json_t *kw)
 }
 
 /***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL is_file_of_list(const tr2_outgoing_t *out, const struct stat *st)
+{
+    if(!S_ISREG(st->st_mode)) {
+        return FALSE;
+    }
+    if(out->can_change) {
+        return ((json_int_t)st->st_size == out->file_size && tr2_mtime_of(st) == out->file_mtime)? TRUE: FALSE;
+    }
+    return (json_int_t)st->st_size >= out->file_size? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  Open the file of the next line asked for. BUSY: it is open, or the list
  *  is being read to reach it
  ***************************************************************************/
@@ -524,9 +548,7 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
     json_int_t line = json_integer_value(is_range?
         json_array_get(jn_want, 0): json_object_get(jn_want, "line"));
 
-    const char *root = out->tree;
     if(line == 0) {
-        root = out->path;
         snprintf(out->rel, sizeof(out->rel), COPY_LIST);
         out->file_size = out->list_size;
         out->file_mtime = 0;
@@ -560,16 +582,27 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
         }
     }
 
-    char path[PATH_MAX];
-    if(tr2_join_path(path, sizeof(path), root, out->rel) < 0) {
-        return outgoing_failed(out, "a path of the copy is too long", out->rel, 0);
+    /*
+     *  Nothing is read of what is not the file of the list. A file of a store
+     *  can grow after its copy, a link of it: its first bytes are the ones
+     */
+    struct stat st;
+    if(line == 0) {
+        out->fd = fcntl(fileno(out->list), F_DUPFD_CLOEXEC, 0);     // the one whose hash was said
+    } else {
+        out->fd = tr2_open_inside(out->tree, out->rel, &st);
     }
-    out->fd = open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(out->fd < 0) {
         if(out->can_change && line > 0) {
             return TR2_SHIP_CHANGED;
         }
         return outgoing_failed(out, "a file of the copy cannot be opened", out->rel, errno);
+    }
+    if(line > 0 && !is_file_of_list(out, &st)) {
+        close(out->fd);
+        out->fd = -1;
+        return out->can_change? TR2_SHIP_CHANGED:
+            outgoing_failed(out, "a file of the copy is not the one of its list", out->rel, 0);
     }
     out->file_line = line;
     out->offset = 0;
@@ -656,8 +689,8 @@ PUBLIC tr2_ship_t tr2_outgoing_read(
                 chunk->sha256[0] = 0;
                 if(chunk->last) {
                     struct stat st;
-                    if(out->can_change && out->file_line > 0 && (fstat(out->fd, &st) < 0 ||
-                            (json_int_t)st.st_size != out->file_size || tr2_mtime_of(&st) != out->file_mtime)) {
+                    if(out->can_change && out->file_line > 0 &&
+                            (fstat(out->fd, &st) < 0 || !is_file_of_list(out, &st))) {
                         return TR2_SHIP_CHANGED;
                     }
                     sha256_final_hex(&out->hash, chunk->sha256, sizeof(chunk->sha256));
@@ -688,6 +721,15 @@ PUBLIC tr2_ship_t tr2_outgoing_read(
  ***************************************************************************/
 PRIVATE tr2_ship_t arriving_failed(tr2_arriving_t *arriving, const char *msg, const char *path, int err)
 {
+    if(!err && arriving->state == ARRIVE_LINK) {
+        /*
+         *  What the list says is bad: it does not keep its disk
+         */
+        char list_path[PATH_MAX];
+        if(tr2_join_path(list_path, sizeof(list_path), arriving->part, COPY_LIST) == 0) {
+            unlink(list_path);
+        }
+    }
     arriving->state = ARRIVE_FAILED;
     arriving->own_fault = err? TRUE: FALSE;
     snprintf(arriving->why, sizeof(arriving->why), "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
@@ -1270,6 +1312,34 @@ PRIVATE tr2_ship_t sync_files(tr2_arriving_t *arriving)
 }
 
 /***************************************************************************
+ *  Is there room for `bytes` that are to come, and for the part of the disk
+ *  that stays free? Return 0, or -1 with the shipping failed
+ ***************************************************************************/
+PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes)
+{
+    struct statvfs vfs;
+    if(bytes <= 0) {
+        return 0;
+    }
+    if(statvfs(arriving->part, &vfs) < 0) {
+        arriving_failed(arriving, "the room of the disk cannot be read", arriving->part, errno);
+        return -1;
+    }
+    double total = (double)vfs.f_blocks*(double)vfs.f_frsize;
+    double left = (double)vfs.f_bavail*(double)vfs.f_frsize - (double)bytes;
+    if(left >= 0 && left*100 >= total*(double)arriving->cfg.min_free_percent) {
+        return 0;
+    }
+    arriving_failed(arriving, "no room in the disk of the copies", arriving->base, ENOSPC);
+    arriving->no_space = TRUE;
+    snprintf(arriving->why, sizeof(arriving->why),
+        "no room in the disk of the copies: %lld bytes are to come, and %d%% has to stay free",
+        (long long)bytes, arriving->cfg.min_free_percent
+    );
+    return -1;
+}
+
+/***************************************************************************
  *  The list of the last time can be here, whole or not
  ***************************************************************************/
 PRIVATE tr2_ship_t look_at_list(tr2_arriving_t *arriving)
@@ -1277,7 +1347,6 @@ PRIVATE tr2_ship_t look_at_list(tr2_arriving_t *arriving)
     char path[PATH_MAX];
     if(!arriving->list) {
         struct stat st;
-        struct statvfs vfs;
         if(tr2_join_path(path, sizeof(path), arriving->part, COPY_LIST) < 0) {
             return arriving_failed(arriving, "its path is too long", arriving->part, errno);
         }
@@ -1286,10 +1355,8 @@ PRIVATE tr2_ship_t look_at_list(tr2_arriving_t *arriving)
             sha256_init(&arriving->list_hash);
         }
         if(!arriving->list) {
-            if(statvfs(arriving->part, &vfs) == 0 &&
-                    (json_int_t)vfs.f_bavail*(json_int_t)vfs.f_frsize < arriving->list_size) {
-                arriving->no_space = TRUE;
-                return arriving_failed(arriving, "its list does not fit in the disk", arriving->base, ENOSPC);
+            if(look_at_room(arriving, arriving->list_size) < 0) {
+                return TR2_SHIP_FAILED;
             }
             asked_t *asked = new_asked(arriving, "", 0, arriving->list_size, 0);
             if(!asked) {
@@ -1416,20 +1483,7 @@ PRIVATE tr2_ship_t end_link(tr2_arriving_t *arriving)
             arriving->list_bytes != json_integer_value(json_object_get(arriving->jn_manifest, "bytes"))) {
         return arriving_failed(arriving, "its list is not the one of its manifest", COPY_LIST, 0);
     }
-    struct statvfs vfs;
-    if(statvfs(arriving->part, &vfs) < 0) {
-        return arriving_failed(arriving, "the room of the disk cannot be read", arriving->part, errno);
-    }
-    double total = (double)vfs.f_blocks*(double)vfs.f_frsize;
-    double left = (double)vfs.f_bavail*(double)vfs.f_frsize - (double)arriving->bytes_to_come;
-    if(arriving->bytes_to_come > 0 &&
-            (left < 0 || left*100 < total*(double)arriving->cfg.min_free_percent)) {
-        arriving_failed(arriving, "no room in the disk of the copies", arriving->base, ENOSPC);
-        arriving->no_space = TRUE;
-        snprintf(arriving->why, sizeof(arriving->why),
-            "no room in the disk of the copies: %lld bytes are to come, and %d%% has to stay free",
-            (long long)arriving->bytes_to_come, arriving->cfg.min_free_percent
-        );
+    if(look_at_room(arriving, arriving->bytes_to_come) < 0) {
         return TR2_SHIP_FAILED;
     }
     rewind(arriving->list);
@@ -1469,6 +1523,11 @@ PRIVATE int next_line(
     }
     if(len == 0 || len >= relsize || !tr2_path_is_inside(name)) {
         arriving_failed(arriving, "its list has a path that is not of a copy", len < PATH_MAX? name: "", 0);
+        JSON_DECREF(jn_line)
+        return -1;
+    }
+    if(tr2_path_is_deep(name)) {
+        arriving_failed(arriving, "its list has a path with too many directories", name, 0);
         JSON_DECREF(jn_line)
         return -1;
     }
@@ -1850,6 +1909,9 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
             arriving_failed(arriving, "a file cannot be made", name, errno);
             return -1;
         }
+    }
+    if(look_at_room(arriving, (json_int_t)size) < 0) {  // others write in that disk meanwhile
+        return -1;
     }
     if(write_all(arriving->out, data, size, (off_t)offset) < 0) {
         int err = errno;

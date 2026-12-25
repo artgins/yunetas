@@ -450,9 +450,10 @@ PUBLIC json_t *tr2_list_copy_names(const char *base)
 }
 
 /***************************************************************************
- *  An entry of a directory of copies that begins with `prefix`. FALSE: none
+ *  The first entry of a directory of copies, by name and after `after`, that
+ *  begins with one of `prefixes`. FALSE: none
  ***************************************************************************/
-PUBLIC BOOL tr2_find_entry(const char *base, const char *prefix, char *name, size_t name_size)
+PRIVATE BOOL find_entry(const char *base, const char **prefixes, const char *after, char *name, size_t name_size)
 {
     BOOL found = FALSE;
     DIR *dir = opendir(base);
@@ -460,10 +461,15 @@ PUBLIC BOOL tr2_find_entry(const char *base, const char *prefix, char *name, siz
         return FALSE;   // no copy was made here
     }
     struct dirent *entry;
-    while(!found && (entry = readdir(dir)) != NULL) {
-        if(strncmp(entry->d_name, prefix, strlen(prefix)) == 0) {
-            snprintf(name, name_size, "%s", entry->d_name);
-            found = TRUE;
+    while((entry = readdir(dir)) != NULL) {
+        if(strcmp(entry->d_name, after) <= 0 || (found && strcmp(entry->d_name, name) >= 0)) {
+            continue;
+        }
+        for(int i = 0; prefixes[i]; i++) {
+            if(strncmp(entry->d_name, prefixes[i], strlen(prefixes[i])) == 0) {
+                snprintf(name, name_size, "%s", entry->d_name);
+                found = TRUE;
+            }
         }
     }
     closedir(dir);
@@ -1260,16 +1266,14 @@ PRIVATE BOOL sync_unit(tranger2_copy_t *job)
 PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes)
 {
     char path[PATH_MAX];
+    char name[NAME_MAX + 1];
     const char *failed = NULL;
 
     if(walk->depth == 0) {
-        char name[NAME_MAX + 1];
-        BOOL found = FALSE;
-        for(int i = 0; prefixes[i] && !found; i++) {
-            found = tr2_find_entry(base, prefixes[i], name, sizeof(name));
-        }
-        if(!found) {
-            return 0;
+        if(!find_entry(base, prefixes, walk->failed, name, sizeof(name))) {
+            int ret = walk->failed[0]? -1: 0;   // Error already logged
+            walk->failed[0] = 0;
+            return ret;
         }
         walk->rel[0] = 0;
         if(tr2_join_path(walk->root, sizeof(walk->root), base, name) < 0 || tr2_walk_enter(walk) < 0) {
@@ -1277,6 +1281,7 @@ PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, cons
         }
     } else {
         struct stat st;
+        snprintf(name, sizeof(name), "%s", strrchr(walk->root, '/') + 1);
         walk_result_t result = tr2_walk_next(walk);
         if(result == WALK_ERROR || tr2_join_path(path, sizeof(path), walk->root, walk->rel) < 0) {
             failed = "Cannot read";
@@ -1304,14 +1309,16 @@ PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, cons
         "msgset",       "%s", MSGSET_SYSTEM,
         "msg",          "%s", "Cannot remove the files of a copy that is not a copy any more: they keep their disk",
         "step",         "%s", failed,
-        "root",         "%s", walk->root,
+        "directory",    "%s", base,
+        "entry",        "%s", name,
         "path",         "%s", walk->rel,
         "errno",        "%d", errno,
         "serrno",       "%s", strerror(errno),
         NULL
     );
     tr2_walk_close(walk);
-    return -1;
+    snprintf(walk->failed, sizeof(walk->failed), "%s", name);
+    return 1;
 }
 
 /***************************************************************************
@@ -1870,6 +1877,18 @@ PRIVATE int restore_failed(restore_t *restore, const char *msg, const char *path
 }
 
 /***************************************************************************
+ *  See tr2_copy.h
+ ***************************************************************************/
+PUBLIC BOOL tr2_path_is_deep(const char *rel)
+{
+    int directories = 0;
+    for(const char *p = strchr(rel, '/'); p; p = strchr(p + 1, '/')) {
+        directories++;
+    }
+    return directories > COPY_PATH_DEPTH? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  A path of the list stays inside the tree
  ***************************************************************************/
 PUBLIC BOOL tr2_path_is_inside(const char *rel)
@@ -1943,10 +1962,9 @@ PRIVATE int give_owner(int fd, const struct stat *st)
 }
 
 /***************************************************************************
- *  Open to read a path of the copy, from `top` or `tree`, with its stat. No
- *  part of it can be a link. Return the descriptor, or -1 with errno
+ *  See tr2_copy.h
  ***************************************************************************/
-PRIVATE int open_in_copy(int dir, const char *rel, struct stat *st)
+PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st)
 {
     struct open_how how = {
         .flags = O_RDONLY|O_NONBLOCK|O_CLOEXEC,     // nor wait for a fifo
@@ -1969,7 +1987,7 @@ PRIVATE int open_in_copy(int dir, const char *rel, struct stat *st)
 PRIVATE int dress_directory(restore_t *restore, const char *rel)
 {
     struct stat st;
-    int in = open_in_copy(restore->tree, rel, &st);
+    int in = tr2_open_inside(restore->tree, rel, &st);
     if(in < 0) {
         return -1;
     }
@@ -2039,7 +2057,7 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
         return restore_failed(restore, "Copy of a store not good, its list has a path that is not of a store", name, 0);
     }
     snprintf(rel, sizeof(rel), "%.*s", (int)(is_dir? len - 1: len), name);
-    int in = open_in_copy(restore->tree, rel, &st);
+    int in = tr2_open_inside(restore->tree, rel, &st);
     if(in < 0) {
         return restore_failed(restore, "Copy of a store not good, a file of its list cannot be read", rel, errno);
     }
@@ -2094,7 +2112,7 @@ PRIVATE int cmp_strings(const void *a, const void *b)
 PRIVATE int restore_list(restore_t *restore, json_t *jn_manifest)
 {
     struct stat st;
-    int fd = open_in_copy(restore->top, COPY_LIST, &st);
+    int fd = tr2_open_inside(restore->top, COPY_LIST, &st);
     FILE *list = fd >= 0? fdopen(fd, "r"): NULL;
     if(fd >= 0 && !list) {
         close(fd);
@@ -2255,7 +2273,7 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
     }
     json_t *jn_manifest = NULL;
     restore.top = open(copy, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    int fd = restore.top >= 0? open_in_copy(restore.top, COPY_MANIFEST, &st): -1;
+    int fd = restore.top >= 0? tr2_open_inside(restore.top, COPY_MANIFEST, &st): -1;
     if(fd >= 0) {
         jn_manifest = json_loadfd(fd, 0, NULL);
         close(fd);
@@ -2270,7 +2288,7 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
     }
 
     int ret = 0;
-    restore.tree = open_in_copy(restore.top, COPY_TREE, &st);
+    restore.tree = tr2_open_inside(restore.top, COPY_TREE, &st);
     if(restore.tree < 0) {
         ret = restore_failed(&restore, "Copy of a store not good, its files cannot be read", COPY_TREE, errno);
     }

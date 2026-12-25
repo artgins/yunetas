@@ -305,11 +305,18 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 The list and the manifest are bytes of a peer. The keeper takes only: a node of its certificate, a
 database that is one plain name, a `copy_id` of digits, and paths inside the tree
 (`path_is_inside()`), each one after its directory. It makes only directories and plain files. Two stores of a
-node with a database of the same name: the second one is refused (`store.json`), as in §3.
+node with a database of the same name: the second one is refused (`store.json`), as in §3. A path with more
+than 30 directories is refused too: the removal of a copy walks 32, and nobody could remove that one. The
+list of a copy that is refused for what the list says does not stay in the disk.
 
 A copy that leaves less than `min_free_percent` of the disk of the keeper is refused, and the keeper has
-the alert `copies_disk_low`. It knows the bytes to ask for when it ends the list, before the first
-file.
+the alert `copies_disk_low`. It looks at the room before it asks for the list, when it ends the list (it knows
+the bytes to ask for, before the first file), and with each part that arrives, because others write in that
+disk meanwhile.
+
+The sender reads each file from the directory of its tree, open, and follows no symbolic link in the path
+(`openat2()`). It looks at its type, its size and its `mtime` before it sends the first byte. So nobody that
+can write in a plain directory (§7.6) can make it send a file from another place.
 
 ### 7.6 A plain directory
 
