@@ -171,7 +171,7 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s, s:i}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "Starting yuno",
         "msg", "Playing yuno",
         "msg", "Websocket upgrade request refused",     // REFUSED
@@ -179,6 +179,11 @@ static int register_yuno_and_more(void)
         "msg", "Websocket Close received",              // PEER_CLOSE
             "close_code", 1000,
         "msg", "Websocket continuation frame with no message begun, connection closed",  // BIG_BAD
+        "msg", "The bytes held to be sent pass max_tx_bytes, connection dropped",            // OVER
+        "msg", "The bytes held to be sent pass max_tx_bytes, connection dropped",            // OVER_TWO
+        "msg", "Websocket continuation frame with no message begun, connection closed",  // LATE
+        "msg", "Websocket: the connection is closing, message not sent",
+        "msg", "Websocket continuation frame with no message begun, connection closed",  // LATE_DROP
         "msg", "TEST: the closes were checked",
         "msg", "Exit to die",
         "msg", "Pausing yuno",

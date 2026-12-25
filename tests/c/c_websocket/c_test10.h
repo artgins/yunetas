@@ -36,6 +36,7 @@ GOBJ_DECLARE_GCLASS(C_TEST10);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DECLARE_EVENT(EV_LATE);     // posted in the turn the server closes
 
 /***************************************************************
  *              Prototypes

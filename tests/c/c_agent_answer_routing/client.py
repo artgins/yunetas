@@ -316,6 +316,9 @@ async def left_before_its_answer(op_keep, yuno, yid, order, kw_order, answer_eve
     a.w.write(Peer.frame(0x8, struct.pack(">H", 1000)))
     check("%s: the agent ends the connection of the session that left" % order, await a.closed(10))
     a.close()
+    # The agent ends its side first (after_tx): it frees the channel when it
+    # sees this end closed
+    await asyncio.sleep(0.5)
     b = await session()
     if b is None:
         check("%s: a session after it" % order, False)
@@ -337,6 +340,7 @@ async def left_before_its_answer(op_keep, yuno, yid, order, kw_order, answer_eve
     b.w.write(Peer.frame(0x8, struct.pack(">H", 1000)))
     check("%s: the agent ends the connection of the second session" % order, await b.closed(10))
     b.close()
+    await asyncio.sleep(0.5)    # as above: the next one takes it
 
 
 def events_of(frames, event):

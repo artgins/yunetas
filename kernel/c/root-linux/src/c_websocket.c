@@ -195,6 +195,7 @@ typedef struct _PRIVATE_DATA {
 
     BOOL connected;
     char close_frame_sent;              // close frame sent
+    BOOL send_closing_said;             // a message refused while closing said on this connection
     BOOL inform_on_close;
 
     GHTTP_PARSER *parsing_request;      // A request parser instance
@@ -1853,6 +1854,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->connected = TRUE;
     priv->inform_on_close = FALSE;
     priv->close_frame_sent = FALSE;
+    priv->send_closing_said = FALSE;
     reset_message_state(gobj);
 
     /*
@@ -2495,10 +2497,10 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
                 if(jn_secret) {
                     json_object_set(kww, "__secret__", jn_secret);  // C_TCP hides its dump
                 }
-                gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);
+                int ret = gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);
 
                 KW_DECREF(kw)
-                return 0;
+                return ret;
             }
             // Error already logged: in two writes, as a bigger one
         }
@@ -2509,12 +2511,16 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
         );
         _add_frame_header(gobj, gbuf_header, TRUE, h_opcode, ln);
 
-        json_t *kww = json_pack("{s:I}",
-            "gbuffer", (json_int_t)(uintptr_t)gbuf_header
+        json_t *kww = json_pack("{s:I, s:I}",
+            "gbuffer", (json_int_t)(uintptr_t)gbuf_header,
+            "message_bytes", (json_int_t)(gbuffer_leftbytes(gbuf_header) + ln)
         );
-        gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);    // header
-        gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kw, gobj);     // paylaod
-        return 0;
+        if(gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj) < 0) {    // header
+            // Error already logged, by the transport
+            KW_DECREF(kw)
+            return -1;
+        }
+        return gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kw, gobj);     // payload
     }
 
     /*-------------------------------------------------*
@@ -2544,10 +2550,65 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
     json_t *kww = json_pack("{s:I}",
         "gbuffer", (json_int_t)(uintptr_t)gbuf
     );
-    gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);
+    int ret = gobj_send_event(gobj_bottom_gobj(gobj), EV_TX_DATA, kww, gobj);
 
     KW_DECREF(kw)
-    return 0;
+    return ret;
+}
+
+/***************************************************************************
+ *  A message for a connection that is closing (ws_close()): the channel is
+ *  open for its host until the transport is gone. Refused, said once per
+ *  connection. Without a connection it is a fault of the host.
+ ***************************************************************************/
+PRIVATE int ac_send_message_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->connected) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Websocket not connected, message not sent",
+            "src",          "%s", gobj_short_name(src),
+            NULL
+        );
+    } else if(!priv->send_closing_said) {
+        priv->send_closing_said = TRUE;
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "Websocket: the connection is closing, message not sent",
+            "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+            "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+            "src",          "%s", gobj_short_name(src),
+            NULL
+        );
+    }
+
+    KW_DECREF(kw)
+    return -1;
+}
+
+/***************************************************************************
+ *  A drop of a connection that is closing: a plain one ends it at once
+ ***************************************************************************/
+PRIVATE int ac_drop_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->connected) {
+        gobj_log_error(gobj, LOG_OPT_TRACE_STACK,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "Websocket not connected, nothing to drop",
+            "src",          "%s", gobj_short_name(src),
+            NULL
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
+    return gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, kw, gobj);
 }
 
 /***************************************************************************
@@ -2611,6 +2672,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_RX_DATA,            ac_rx_data_while_closing,           0},
         {EV_DISCONNECTED,       ac_disconnected,                    0},
         {EV_TIMEOUT,            ac_timeout_wait_disconnected,       0},
+        {EV_SEND_MESSAGE,       ac_send_message_closing,            0},
+        {EV_DROP,               ac_drop_closing,                    0},
         {EV_STOPPED,            ac_stopped,                         0},
         {EV_TX_READY,           0,                                  0},
         {0,0,0}

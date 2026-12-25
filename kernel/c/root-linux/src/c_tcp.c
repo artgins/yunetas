@@ -161,7 +161,9 @@
     `max_tx_bytes` (0, the default: no limit) is that bound in the transport,
     for every protocol: a message that finds others held, and with them would
     pass it, drops the connection, with ONE warning. A message with nothing
-    before it always goes, whatever its size. It is a bound of MEMORY, not a
+    before it always goes, whatever its size. One that comes in two events, a
+    header and then its content, says the bytes of both in the kw of the
+    first, "message_bytes": it is one message. It is a bound of MEMORY, not a
     measure of the peer: the queue moves only at the end of a write, in the
     event loop, so a burst that passes it in one turn drops also a peer that
     reads. Set it well over the largest burst of the host. A client that
@@ -182,7 +184,8 @@
     In ST_CONNECTED it goes to ST_WAIT_DISCONNECTED: the tx queue is written
     to its end, then (TLS) the close_notify, then the end of this side
     (shutdown(SHUT_WR)), and the connection closes when the peer closes its
-    own, or `timeout_linger` ms after the peer took the last byte. In that
+    own, or `timeout_linger` ms after the peer took the LAST byte: what the
+    kernel holds is not lost because the peer makes a pause. In that
     state the host has left: what the peer sends is read and thrown away (a
     socket closed with unread bytes is a RST too), no EV_TX_READY is
     published, and an EV_TX_DATA is counted as one of a connection that
@@ -428,7 +431,8 @@ typedef struct _PRIVATE_DATA {
 
     BOOL close_notify_sent;         // the end of a drop after tx (see end_the_tx())
     BOOL lingering;                 // all is written, the end of the peer is waited for
-    int linger_outq;                // bytes the peer had not taken yet at the last look
+    int linger_outq;                // bytes that the peer had still to take at the last look
+    BOOL tx_message_goes_on;        // the next EV_TX_DATA is the rest of a message ("message_bytes")
     uint64_t t_after_tx;            // the drop after tx ends here (timeout_after_tx)
 
     alive_t *alive;                 // the markers of the publishes in progress (see alive_t)
@@ -1012,6 +1016,7 @@ PRIVATE void set_connected(hgobj gobj, int fd)
     log_closing_drops(gobj);    // a new connection starts its own count
     say_thrown_away(gobj);
     priv->close_notify_sent = FALSE;
+    priv->tx_message_goes_on = FALSE;
     priv->lingering = FALSE;
 
     gobj_write_bool_attr(gobj, "connected", TRUE);
@@ -3261,6 +3266,14 @@ PRIVATE int ac_tx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         KW_DECREF(kw)
         return -1;
     }
+
+    /*
+     *  A message can come in two events, a header and then its content: the
+     *  first says the bytes of both, and max_tx_bytes looks at them there
+     */
+    BOOL rest_of_message = priv->tx_message_goes_on;
+    priv->tx_message_goes_on = FALSE;
+
     int checked = check_tx_data(gobj, gbuf);
     if(checked != 0) {
         if(checked > 0) {
@@ -3271,12 +3284,21 @@ PRIVATE int ac_tx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     mark_secret_gbuffer(gobj, kw, gbuf);
 
+    json_int_t message_bytes = (json_int_t)gbuffer_leftbytes(gbuf);
+    if(priv->max_tx_bytes > 0 && !rest_of_message) {
+        json_int_t both = kw_get_int(gobj, kw, "message_bytes", 0, 0);
+        if(both > message_bytes) {
+            message_bytes = both;
+            priv->tx_message_goes_on = TRUE;
+        }
+    }
+
     if(!priv->gbuf_txing) {
         priv->cur_tx_bytes += (json_int_t)gbuffer_leftbytes(gbuf);
         take_the_message_to_write(gobj, gbuffer_incref(gbuf));
         write_data(gobj);
-    } else if(priv->max_tx_bytes > 0 &&
-            priv->cur_tx_bytes + (json_int_t)gbuffer_leftbytes(gbuf) > priv->max_tx_bytes) {
+    } else if(priv->max_tx_bytes > 0 && !rest_of_message &&
+            priv->cur_tx_bytes + message_bytes > priv->max_tx_bytes) {
         drop_over_max_tx_bytes(gobj, gbuf);     // Warning already logged; the gobj may be gone
         KW_DECREF(kw)
         return -1;
@@ -3371,11 +3393,12 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
- *  A drop after tx: the peer has not closed in timeout_linger. While it
- *  goes on taking what the kernel holds it has the time again; else the
- *  connection is closed. Not a failure: all was sent, or the peer left.
- *  timeout_after_tx is the end of it all, also while there is still
- *  something to write.
+ *  A drop after tx: the peer has not closed in timeout_linger. The time
+ *  counts from the last byte that it took, so while the kernel holds
+ *  something the wait goes on: if the peer takes nothing, the kernel ends it
+ *  (timeout_stop_tx, see bound_the_write_in_flight()). After that it is not
+ *  a failure: the peer has it all. timeout_after_tx is the end of it all,
+ *  also while there is still something to write.
  ***************************************************************************/
 PRIVATE int ac_timeout_linger(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -3404,10 +3427,19 @@ PRIVATE int ac_timeout_linger(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
         try_to_stop_yevents(gobj);
         return 0;
     }
-    if(ret == 0 && outq < priv->linger_outq) {
+    if(ret == 0 && (outq > 0 || priv->linger_outq > 0)) {
         priv->linger_outq = outq;
-        set_timeout(priv->gobj_timer, gobj_read_integer_attr(gobj, "timeout_linger"));
-        return 0;
+        json_int_t left = gobj_read_integer_attr(gobj, "timeout_linger");
+        struct tcp_info info;
+        socklen_t len = sizeof(info);
+        memset(&info, 0, sizeof(info));
+        if(outq == 0 && getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &len) == 0) {
+            left -= (json_int_t)info.tcpi_last_ack_recv;    // ms since the last byte
+        }
+        if(left > 0) {
+            set_timeout(priv->gobj_timer, left);
+            return 0;
+        }
     }
 
     try_to_stop_yevents(gobj);

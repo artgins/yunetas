@@ -18,6 +18,20 @@
  *                          once drops the channel, by the gate, with
  *                          "after_tx": the peer, which reads 64 KB every
  *                          20 ms, gets the 2 MB
+ *              LIMIT       the same with a `max_tx_bytes` of 2 MB in the
+ *                          transport: the frame has 10 bytes more, but it
+ *                          is one message with nothing before it, and goes
+ *              OVER        the same limit, and a second message, that
+ *                          passes it: the host is told -1, and the
+ *                          connection is dropped
+ *              OVER_TWO    the same with a second message of 70000 bytes,
+ *                          a frame that goes in two writes
+ *              LATE        BIG_BAD, and in the next turn, the connection
+ *                          closing, the host sends two messages, refused
+ *                          with ONE warning, and a drop with "after_tx",
+ *                          that changes nothing
+ *              LATE_DROP   BIG_BAD, and in the next turn a plain drop of
+ *                          the host: it ends the connection at once
  *
  *          Up to 7.39.0 the server closed at once, and what was still to be
  *          sent was lost: the two peers of the 2 MB got the head of the frame
@@ -58,6 +72,11 @@ enum {
     PEER_CLOSE,
     BIG_BAD,
     HOST,
+    LIMIT,
+    OVER,
+    OVER_TWO,
+    LATE,
+    LATE_DROP,
     N_CASES
 };
 
@@ -81,6 +100,13 @@ PRIVATE const case_t cases[N_CASES] = {
     {"big_bad",     UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big" "\x80\x81" "\0\0\0\0" "b", 16,
                                                                         NULL, 0, 10 + BIG_MESSAGE + 4},
     {"host",        UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big", 9,     NULL, 0, 10 + BIG_MESSAGE},
+    {"limit",       UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big", 9,     NULL, 0, 10 + BIG_MESSAGE},
+    {"over",        UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big", 9,     NULL, 0, 0},
+    {"over_two",    UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big", 9,     NULL, 0, 0},
+    {"late",        UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big" "\x80\x81" "\0\0\0\0" "b", 16,
+                                                                        NULL, 0, 10 + BIG_MESSAGE + 4},
+    {"late_drop",   UPGRADE("13"),  "\x81\x83" "\0\0\0\0" "big" "\x80\x81" "\0\0\0\0" "b", 16,
+                                                                        NULL, 0, 0},
 };
 
 /***************************************************************************
@@ -114,6 +140,7 @@ PRIVATE const trace_level_t s_user_trace_level[16] = {
 typedef struct _PRIVATE_DATA {
     hgobj timer;
     hgobj gobj_input_side;
+    hgobj channel;              // of the case that is on
     int i;                      // the case that is on
     int fd;                     // its peer
     BOOL upgraded;
@@ -240,6 +267,23 @@ PRIVATE void test_fail(hgobj gobj, const char *what, json_int_t value, json_int_
 }
 
 /***************************************************************************
+ *  The host drops the channel, by the gate
+ ***************************************************************************/
+PRIVATE void drop_the_channel(hgobj gobj, BOOL after_tx)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_send_event(priv->gobj_input_side, EV_DROP,
+        json_pack("{s:b, s:{s:I}}",
+            "after_tx", after_tx,
+            "__temp__",
+                "channel_gobj", (json_int_t)(uintptr_t)priv->channel
+        ),
+        gobj
+    );
+}
+
+/***************************************************************************
  *  The peer of a case connects and sends its upgrade
  ***************************************************************************/
 PRIVATE void start_the_case(hgobj gobj)
@@ -265,6 +309,14 @@ PRIVATE void start_the_case(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The cases of a drop that does not wait for what is held
+ ***************************************************************************/
+PRIVATE BOOL is_cut(int i)
+{
+    return (i == LATE_DROP || i == OVER || i == OVER_TWO)? TRUE : FALSE;
+}
+
+/***************************************************************************
  *  The peer got the end of its connection: did it get all before it?
  ***************************************************************************/
 PRIVATE void check_the_case(hgobj gobj)
@@ -278,6 +330,12 @@ PRIVATE void check_the_case(hgobj gobj)
         if(len < c->last_len || memcmp(p, c->last, c->last_len) != 0) {
             test_fail(gobj, "TEST: the last bytes of the server are not the ones due",
                 (json_int_t)len, (json_int_t)c->last_len
+            );
+        }
+    } else if(is_cut(priv->i)) {
+        if(priv->after_the_head >= BIG_MESSAGE) {
+            test_fail(gobj, "TEST: the drop waited for what was held",
+                (json_int_t)priv->after_the_head, BIG_MESSAGE
             );
         }
     } else if(priv->after_the_head != c->big_len) {     // 10: the head of a frame of 64 bits of length
@@ -300,7 +358,9 @@ PRIVATE BOOL peer_reads(hgobj gobj)
         if(errno == EAGAIN || errno == EWOULDBLOCK) {
             return FALSE;
         }
-        test_fail(gobj, "TEST: the peer got a reset, not the end", errno, 0);
+        if(!is_cut(priv->i)) {
+            test_fail(gobj, "TEST: the peer got a reset, not the end", errno, 0);
+        }
         return TRUE;
     }
     if(n == 0) {
@@ -407,7 +467,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     json_int_t channel = kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
     gbuffer_t *gbuf = gbuffer_create(BIG_MESSAGE, BIG_MESSAGE);
-    if((priv->i != HOST && priv->i != BIG_BAD) || !channel || !gbuf) {
+    if(priv->i < BIG_BAD || !channel || !gbuf) {
         test_fail(gobj, "TEST: a message out of its case", 0, 0);
         GBUFFER_DECREF(gbuf)
         KW_DECREF(kw)
@@ -415,12 +475,50 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     memset(gbuffer_cur_rd_pointer(gbuf), 'x', BIG_MESSAGE);
     gbuffer_set_wr(gbuf, BIG_MESSAGE);
+    priv->channel = (hgobj)(uintptr_t)channel;
+    BOOL limit = priv->i == LIMIT || priv->i == OVER || priv->i == OVER_TWO;
+    gobj_write_integer_attr(priv->channel, "max_tx_bytes", limit? BIG_MESSAGE : 0);
     gobj_send_event((hgobj)(uintptr_t)channel, EV_SEND_MESSAGE,
         json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
-    if(priv->i == HOST) {
-        gobj_send_event(priv->gobj_input_side, EV_DROP,
-            json_pack("{s:b, s:{s:I}}", "after_tx", 1, "__temp__", "channel_gobj", channel), gobj);
+    if(priv->i == HOST || priv->i == LIMIT) {
+        drop_the_channel(gobj, TRUE);
+    } else if(priv->i == OVER || priv->i == OVER_TWO) {
+        size_t len = priv->i == OVER? 100 : 70000;
+        gbuf = gbuffer_create(len, len);
+        memset(gbuffer_cur_rd_pointer(gbuf), 'y', len);
+        gbuffer_set_wr(gbuf, len);
+        int ret = gobj_send_event(priv->channel, EV_SEND_MESSAGE,
+            json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
+        if(ret >= 0) {
+            test_fail(gobj, "TEST: a message over the limit was taken", ret, -1);
+        }
+    } else if(priv->i == LATE || priv->i == LATE_DROP) {
+        gobj_post_event(gobj, EV_LATE, json_object(), gobj);
     }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The turn after the server sent its Close frame, with the 2 MB going out
+ ***************************************************************************/
+PRIVATE int ac_late(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->i == LATE) {
+        for(int i=0; i<2; i++) {
+            gbuffer_t *gbuf = gbuffer_create(16, 16);
+            gbuffer_append_string(gbuf, "late");
+            int ret = gobj_send_event(priv->channel, EV_SEND_MESSAGE,
+                json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
+            if(ret >= 0) {
+                test_fail(gobj, "TEST: a message to a connection that closes was taken", ret, -1);
+            }
+        }
+    }
+    drop_the_channel(gobj, priv->i == LATE);
 
     KW_DECREF(kw)
     return 0;
@@ -480,6 +578,7 @@ GOBJ_DEFINE_GCLASS(C_TEST10);
 /*------------------------*
  *      Events
  *------------------------*/
+GOBJ_DEFINE_EVENT(EV_LATE);
 
 /***************************************************************************
  *
@@ -506,6 +605,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             ac_on_message,              0},
         {EV_ON_CLOSE,               ac_on_close,                0},
         {EV_TIMEOUT,                ac_timeout,                 0},
+        {EV_LATE,                   ac_late,                    0},
         {EV_STOPPED,                ac_stopped,                 0},
         {0,0,0}
     };
@@ -520,6 +620,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_MESSAGE,             0},
         {EV_ON_CLOSE,               0},
         {EV_TIMEOUT,                0},
+        {EV_LATE,                   0},
         {EV_STOPPED,                0},
         {0, 0}
     };

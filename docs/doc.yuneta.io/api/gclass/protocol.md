@@ -608,6 +608,12 @@ server:  2 MB, then 88 02 03 ea (Close, 1002), then the end      up to 7.39.0: 1
 
 If the host wants to close after its last message, it sends `EV_DROP` with `after_tx`.
 
+The host has its `EV_ON_CLOSE` when the TCP connection ends. Until then:
+
+- A message that the host sends is not sent, and `EV_SEND_MESSAGE` answers `-1`. There is ONE
+  warning for the connection, *"Websocket: the connection is closing, message not sent"*.
+- A plain `EV_DROP` ends the connection at once. One with `after_tx` changes nothing.
+
 A frame the peer must not send closes the connection (`1002`) with ONE
 warning (`MSGSET_PROTOCOL`, with `opcode`, `fin`, `rsv`, `frame_length`,
 `peername`, and a trace dump of the payload capped at 256 bytes):

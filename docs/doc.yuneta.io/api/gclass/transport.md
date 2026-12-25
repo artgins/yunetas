@@ -43,7 +43,7 @@ TCP transport: client and client-of-server. Supports optional TLS/SSL.
 | `max_tx_bytes` | `integer` | Most bytes held to be sent, the `cur_tx_bytes` below (writable, default `0`: no limit, since 7.40.0). See *A bound for a peer that does not read*. |
 | `cur_tx_queue` | `integer` | Messages waiting behind the one being written (read-only). |
 | `cur_tx_bytes` | `integer` | Bytes of the messages of the host held to be sent: the ones waiting and the one being written, until its write ends (read-only, since 7.30.27). It is the memory a peer that does not read makes the yuno hold, whatever the size of each message: `cur_tx_queue` counts a frame of 1 KB and one of 200 MB the same. Kept as a counter, so a read costs nothing. A host bounds a peer by it, also through the bottom chain of a channel: `if(gobj_read_integer_attr(gobj_channel, "cur_tx_bytes") >= max_bytes) { gobj_send_event(gobj_channel, EV_DROP, 0, gobj); }`. `max_tx_bytes` is the same bound in the transport, for every protocol. |
-| `timeout_linger` | `integer` | Milliseconds that a drop after the send waits for the peer to close its side (default `2000`, since 7.40.0). The time starts again each time the peer takes bytes. `0`: no wait. See *A drop after what is held is sent*. |
+| `timeout_linger` | `integer` | Milliseconds that a drop after the send waits for the peer to close its side (default `2000`, since 7.40.0). The time counts from the last byte that the peer took: while there is something that it did not take, `timeout_stop_tx` and `timeout_after_tx` are the bounds. `0`: no wait. See *A drop after what is held is sent*. |
 | `timeout_after_tx` | `integer` | The most milliseconds that a drop after the send can last, from the `EV_DROP` (default `60000`, `0`: no limit, since 7.40.0). When all is written, it can last up to `timeout_linger` more. |
 | `tls_verified_name` | `string` | A client with TLS: the name that the certificate of the server is verified against, and the SNI that is sent (read-only, since 7.40.0). It is the `ssl_server_name` of `crypto`, or the host of `url`. |
 | `max_tx_in_progress` | `integer` | Most writes ever in flight at once on the connection (stat, since 7.25.8). `1` is the rule, see *One write in flight*. `0` before the first write. |
@@ -107,6 +107,17 @@ bytes held to be sent pass max_tx_bytes, connection dropped"*, and `disconnect_c
 says it too. `EV_TX_DATA` answers `-1`.
 
 - A message with nothing before it always goes, whatever its size.
+- A protocol can send a message in two `EV_TX_DATA`: its header, and then its content. The
+  first one says the bytes of both in `message_bytes`, and `C_TCP` counts them as one
+  message. `C_WEBSOCKET` does it with a frame over 64 KB:
+
+  ```C
+  json_pack("{s:I, s:I}",
+      "gbuffer", (json_int_t)(uintptr_t)gbuf_header,
+      "message_bytes", (json_int_t)(gbuffer_leftbytes(gbuf_header) + payload_len)
+  )
+  ```
+
 - The limit is a bound of memory. It does not measure the peer. The queue moves only
   when a write ends, so a burst that passes the limit in one turn of the event loop also
   drops a peer that reads. Set the limit well over the largest burst of the host.
@@ -131,15 +142,17 @@ gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 
 1. It writes all the messages that wait.
 2. With TLS, it sends the `close_notify`.
 3. It ends its side of the connection (`shutdown(SHUT_WR)`).
-4. It closes the socket when the peer closes its side, or when the peer takes no byte for
-   `timeout_linger` ms.
+4. It waits until the peer has taken all, and then for the peer to close its side,
+   `timeout_linger` ms at most. Then it closes the socket.
 
 `EV_DISCONNECTED` comes at the end, as in every drop. In the meantime:
 
 - What the peer sends is read and thrown away.
 - The host gets no `EV_TX_READY`. A message that the host sends is not sent. The
   warning *"tcp data sent while the connection closes, dropped"* counts it.
-- A peer that takes no data in `timeout_stop_tx` ms is aborted.
+- A peer that takes no data in `timeout_stop_tx` ms is aborted, with the warning *"The peer
+  did not take the data in flight in timeout_stop_tx, connection aborted"*. A shorter pause of
+  the peer loses nothing.
 - A peer that reads, but too slowly, is dropped `timeout_after_tx` ms after the event, with
   the warning *"The peer did not take all that was sent in timeout_after_tx, connection
   dropped"*. Set it over the time that your largest answer needs.

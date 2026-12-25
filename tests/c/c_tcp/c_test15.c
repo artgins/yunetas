@@ -24,6 +24,9 @@
  *                          the last bytes long after they are written, and
  *                          the peer must get them all, because the time
  *                          starts again while it takes them
+ *              PAUSED_PEER 2 MB, that the kernel takes at once, to a peer
+ *                          that reads nothing in the first 3 seconds, with
+ *                          `timeout_linger` 500: it gets them all
  *              TRICKLE     8 MB to a peer that reads 8 KB every 20 ms:
  *                          `timeout_after_tx` 4000 drops it, with ONE
  *                          warning, while there is still a lot to write
@@ -35,8 +38,16 @@
  *                          gets the end, closes, and the clisrv sees it
  *              NO_CLOSE    the peer reads its 100 bytes and the end, and
  *                          does not close: `timeout_linger` 1000 ends it
+ *              BIG_NO_CLOSE the same with 2 MB, that the kernel still holds
+ *                          when they are written: the peer takes them at
+ *                          once, and `timeout_linger` 2000 counts from the
+ *                          last byte it took, not from the first look that
+ *                          finds them taken (that was twice the time)
  *              NO_READ     8 MB to a peer that never reads:
  *                          `timeout_stop_tx` 1000 aborts it, one warning
+ *              NO_READ_END the same with 2 MB, that the kernel takes at
+ *                          once: `timeout_linger` 500 does not close it in
+ *                          silence, `timeout_stop_tx` does with its warning
  *              PLAIN       a plain EV_DROP while it waits for a peer that
  *                          does not close (`timeout_linger` 60000) ends it
  *                          at once
@@ -68,16 +79,20 @@
  ***************************************************************************/
 #define MB              (1024*1024)
 #define PEER_RCVBUF     (64*1024)
+#define PAUSED_PEER_MS  3000        // it reads nothing in this time after the drop
 
 enum {
     SLOW = 0,
     SLOW_CLIENT,
     LINGER,
+    PAUSED_PEER,
     TRICKLE,
     TRICKLE_END,
     PAUSED,
     NO_CLOSE,
+    BIG_NO_CLOSE,
     NO_READ,
+    NO_READ_END,
     PLAIN,
     STOP,
     TLS_DATA,
@@ -104,6 +119,7 @@ typedef struct {
     size_t chunk;
     int timeout_linger;
     int timeout_after_tx;
+    int timeout_stop_tx;
     size_t peer_reads;      // at most, every 20 ms
     BOOL peer_closes;       // when it reads the end
     json_int_t min_ms;      // from the drop to EV_DISCONNECTED
@@ -111,20 +127,23 @@ typedef struct {
 } case_t;
 
 PRIVATE const case_t cases[N_CASES] = {
-/*  name            client  tls     to_send     chunk   linger  all     reads   closes  min_ms  max_ms */
-    {"slow",        FALSE,  FALSE,  8*MB,       MB,     5000,   60000,  MB,     TRUE,   100,    3000},
-    {"slow_client", TRUE,   FALSE,  4*MB,       MB,     5000,   60000,  MB,     TRUE,   60,     3000},
-    {"linger",      FALSE,  FALSE,  2*MB,       MB,     100,    0,      16*1024,TRUE,   1500,   9000},
-    {"trickle",     FALSE,  FALSE,  8*MB,       64*1024,5000,   4000,   8*1024, FALSE,  3900,   8000},
-    {"trickle_end", FALSE,  FALSE,  2*MB,       MB,     2000,   6000,   4*1024, FALSE,  5900,   9000},
-    {"paused",      FALSE,  FALSE,  0,          0,      5000,   60000,  MB,     TRUE,   0,      1000},
-    {"no_close",    FALSE,  FALSE,  100,        100,    1000,   60000,  MB,     FALSE,  900,    4500},
-    {"no_read",     FALSE,  FALSE,  8*MB,       MB,     5000,   60000,  0,      FALSE,  900,    9000},
-    {"plain",       FALSE,  FALSE,  100,        100,    60000,  0,      MB,     FALSE,  400,    1500},
-    {"stop",        FALSE,  FALSE,  100,        100,    60000,  60000,  MB,     FALSE,  400,    1500},
-    {"tls_data",    TRUE,   TRUE,   3*MB,       MB,     5000,   60000,  MB,     TRUE,   0,      3000},
-    {"tls_idle",    TRUE,   TRUE,   0,          0,      5000,   60000,  MB,     TRUE,   0,      1000},
-    {"on_connect",  TRUE,   FALSE,  300,        100,    5000,   60000,  MB,     TRUE,   0,      3000},
+/*   name            client  tls     to_send chunk    linger  all     stop_tx  reads    closes  min_ms  max_ms */
+    {"slow",         FALSE,  FALSE,  8*MB,   MB,      5000,   60000,  1000,    MB,      TRUE,   100,    3000},
+    {"slow_client",  TRUE,   FALSE,  4*MB,   MB,      5000,   60000,  1000,    MB,      TRUE,   60,     3000},
+    {"linger",       FALSE,  FALSE,  2*MB,   MB,      100,    0,      1000,    16*1024, TRUE,   1500,   9000},
+    {"paused_peer",  FALSE,  FALSE,  2*MB,   MB,      500,    60000,  10000,   MB,      TRUE,   2900,   6000},
+    {"trickle",      FALSE,  FALSE,  8*MB,   64*1024, 5000,   4000,   1000,    8*1024,  FALSE,  3900,   8000},
+    {"trickle_end",  FALSE,  FALSE,  2*MB,   MB,      2000,   6000,   1000,    4*1024,  FALSE,  5900,   9000},
+    {"paused",       FALSE,  FALSE,  0,      0,       5000,   60000,  1000,    MB,      TRUE,   0,      1000},
+    {"no_close",     FALSE,  FALSE,  100,    100,     1000,   60000,  1000,    MB,      FALSE,  900,    4500},
+    {"big_no_close", FALSE,  FALSE,  2*MB,   MB,      2000,   60000,  1000,    MB,      FALSE,  1900,   3900},
+    {"no_read",      FALSE,  FALSE,  8*MB,   MB,      5000,   60000,  1000,    0,       FALSE,  900,    9000},
+    {"no_read_end",  FALSE,  FALSE,  2*MB,   MB,      500,    60000,  2000,    0,       FALSE,  1900,   9000},
+    {"plain",        FALSE,  FALSE,  100,    100,     60000,  0,      1000,    MB,      FALSE,  400,    1500},
+    {"stop",         FALSE,  FALSE,  100,    100,     60000,  60000,  1000,    MB,      FALSE,  400,    1500},
+    {"tls_data",     TRUE,   TRUE,   3*MB,   MB,      5000,   60000,  1000,    MB,      TRUE,   0,      3000},
+    {"tls_idle",     TRUE,   TRUE,   0,      0,       5000,   60000,  1000,    MB,      TRUE,   0,      1000},
+    {"on_connect",   TRUE,   FALSE,  300,    100,     5000,   60000,  1000,    MB,      TRUE,   0,      3000},
 };
 
 /***************************************************************************
@@ -364,7 +383,7 @@ PRIVATE void create_the_case(hgobj gobj, int i)
     json_t *kw = json_pack("{s:i, s:i, s:i}",
         "timeout_linger", c->timeout_linger,
         "timeout_after_tx", c->timeout_after_tx,
-        "timeout_stop_tx", 1000
+        "timeout_stop_tx", c->timeout_stop_tx
     );
 
     if(c->client) {
@@ -514,6 +533,9 @@ PRIVATE void peer_reads(hgobj gobj, int i)
     char data[16*1024];
 
     if(priv->fd_peer[i] < 0 || !cases[i].peer_reads || priv->peer_got_the_end[i]) {
+        return;
+    }
+    if(i == PAUSED_PEER && time_in_milliseconds_monotonic() - priv->t_dropped < PAUSED_PEER_MS) {
         return;
     }
     size_t total = 0;
