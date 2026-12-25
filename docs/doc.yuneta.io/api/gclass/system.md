@@ -31,6 +31,8 @@ pushes as its `cpu` kind, read once a second (`timeout_stats`):
 | `uptime`, `start_date` | Seconds since the yuno started, and when. |
 | `mem_rss_kb` | Resident memory of the process, KB (`VmRSS`). |
 | `mem_node_total_mb`, `mem_node_available_percent` | Memory of the node, and the percent of it still available (`MemAvailable`). A ramdisk takes its size from here. |
+| `busy`, `busy_why`, `busy_detail`, `busy_since` | The yuno does a work that a stop loses (see [below](#c_yuno_status)). Since 7.38.0. |
+| `health`, `health_why`, `health_detail`, `health_since` | `ok` or `degraded` (see [below](#c_yuno_status)). Since 7.38.0. |
 | `disk_size_in_gigas`, `disk_free_percent` | Size and free percent of `/yuneta`. |
 | `disk_min_free_percent`, `disk_min_free_path`, `disk_min_free_size_gigas` | The FULLEST filesystem the yuno writes to: `/yuneta` and the store of each of its `C_TRANGER`s (a queue on a ramdisk, a store on another disk). Its free percent, a path of the yuno on it, its size. Since 7.28.4. |
 
@@ -49,6 +51,47 @@ a message it failed to save. Example, from `stats-yuno`:
 ```
 
 Test: `tests/c/c_yuno_stats`.
+
+(c_yuno_status)=
+### What a yuno says of itself: busy and health
+
+Since 7.38.0 a yuno can say two things that nobody sees from outside:
+
+- **Busy**: a stop now loses its work. The agent then refuses to
+  stop it (see [A busy yuno is not stopped](#yuneta-agent-busy)).
+- **Degraded**: it runs, and it does not do all its work. The agent says it in
+  the verdict of [`check-yunos`](#yuneta-agent-check-yunos).
+
+Any gobj of the yuno says it, with an event to the yuno:
+
+```c
+gobj_send_event(gobj_yuno(), EV_YUNO_BUSY, json_pack("{s:b, s:s, s:s}",
+    "busy", 1,
+    "why", "job",                       // a short code, for a program
+    "detail", "building the package"    // a text, for a person
+), gobj);
+/* ... the job ends */
+gobj_send_event(gobj_yuno(), EV_YUNO_BUSY, json_pack("{s:b}", "busy", 0), gobj);
+
+gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s, s:s, s:s}",
+    "health", "degraded",
+    "why", "db_down",
+    "detail", "no answer of the database"
+), gobj);
+/* ... the database answers again */
+gobj_send_event(gobj_yuno(), EV_YUNO_HEALTH, json_pack("{s:s}", "health", "ok"), gobj);
+```
+
+Say it when it starts and when it is over, not in each turn. The yuno keeps
+one work and one fault of each gobj. It is busy while one gobj is busy, and the
+attributes show the one that was said first. When a gobj ends without saying
+that its work or its fault is over, the yuno forgets it in the next second,
+with a WARNING. Do not put a secret in the texts: the agent keeps them and
+shows them.
+
+The yuno tells its agent only when something changes (`EV_YUNO_STATUS`, on the
+link that it has with the agent), and again when that link opens. An agent
+older than 7.38.0 gets nothing.
 
 (c_yuno_publish_stats)=
 ### Publishing its stats (`publish-stats`)

@@ -300,7 +300,7 @@ ycommand -c 'delete-public-service'                # refused: no id
 | `enable-yuno`      | `yuno_disabled := false`.                                                 |
 | `disable-yuno`     | Pauses the yuno if it plays, stops it if it runs (SIGKILL, or an orderly stop with `timeout_orderly_stop`: §4.5), then `yuno_disabled := true`. See §5.6. |
 | `run-yuno`         | Spawn matching `(disabled=false, running=false)` yunos. See §4.            |
-| `kill-yuno`        | Orderly shutdown of matching running yunos. Sends `signal2kill` (SIGQUIT by default). See §4. |
+| `kill-yuno`        | Orderly shutdown of matching running yunos. Sends `signal2kill` (SIGQUIT by default). See §4. Refused while one of them says that it is busy, without `ignore_busy=1` (7.38.0+), and so are `activate-snap` and `deactivate-snap`. |
 | `play-yuno`        | Send `EV_PLAY_YUNO` event over the yuno's channel. Flip `must_play=true`. |
 | `pause-yuno`       | Send `EV_PAUSE_YUNO` event over the yuno's channel. Flip `must_play=false`. |
 | `command-yuno`     | Wildcard: forward an arbitrary command to a running yuno's service.       |

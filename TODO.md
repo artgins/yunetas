@@ -779,8 +779,8 @@ out of this file with the release that has it.
   `running`, at `playing` and at the restarts. Seen 2026-12-16: a yuno that
   started at the same time as the control center read 0 nodes, and stayed in
   `playing` with every node shown as disconnected. Four parts:
-    - **Health.** `C_YUNO` publishes a health that each yuno sets: good, or
-      degraded with its cause. `check-yunos` has a verdict for it.
+    - **Health: who says it.** The mechanism is done (`EV_YUNO_HEALTH`, the
+      verdict `degraded`). The gclasses of the SDK that know a fault must say it.
     - **A yuno that hangs.** The watcher launches a yuno again only when its
       process ends. The agent takes a yuno for running while its connection is
       open, and the kernel answers the keepalive of TCP. So a yuno with its loop
@@ -801,16 +801,12 @@ out of this file with the release that has it.
       the certificates that expire, a yuno that its watcher launched again), and
       the control center adds a node lost for more than N minutes. One email at
       the start of a fault and one at its end, through `emailsender`.
-- **A yuno says that it is busy.** The orderly stop is done
-  (`timeout_orderly_stop` of the agent: SIGQUIT, a time to end, and then
-  SIGKILL). Seen 2026-12-01: an install ended a yuno in the middle of a long
-  job, and the log of the job was lost. Proposed: a yuno says that it is busy,
-  with a cause, and `activate-snap`, `deactivate-snap` and `kill-yuno` refuse at
-  once, or go on with `ignore_busy=1`.
-    - Three entries of this file have this cause: *A feed nobody reads any more
-      is fed for ever* (section 4), *The first start of the new `mqtt_broker`*
-      (section 6) and *`run-yuno` waits for the launcher of a yuno with no
-      timeout* (section 3).
+- **How a binary was built.** `--print-role` says the version and the date, and
+  not what the binary has inside. Add an object `build`: the compiler, the
+  build type, static or not, the TLS backends, the debug options, the glibc,
+  and the commits of the SDK and of the project, each with a mark when the
+  sources had changes with no commit. All of it is taken when the binary is
+  built. `install-binary` keeps it in a column `build` of its row.
 - **A copy of a live store, and then a replica on another node.** The live data
   of a store has no copy out of its disk. `archive_sender` ships only the files
   that retention purged. `export-db` gives the state of a treedb and not its

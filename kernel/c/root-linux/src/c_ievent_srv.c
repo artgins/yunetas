@@ -1390,6 +1390,13 @@ PRIVATE int ac_identity_card(hgobj gobj, gobj_event_t event, json_t *kw, hgobj s
     /*
      *      __RESPONSE__ __MESSAGE__
      */
+    if(gobj_has_event(gobj_service, EV_YUNO_STATUS, EVF_PUBLIC_EVENT)) {
+        /*
+         *  Its yunos may tell this service their status (7.38.0+): a server
+         *  that does not say it closes the channel of an event it does not know
+         */
+        json_object_set_new(jn_resp, "takes_yuno_status", json_true());
+    }
     KW_INCREF(kw)   // a kw: KW_DECREF()'d by msg_iev_set_back_metadata() and at the end
     json_t *kw_answer = msg_iev_set_back_metadata(
         gobj,

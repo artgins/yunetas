@@ -548,6 +548,15 @@ SDATA (DTP_INTEGER, "mem_rss_kb",       SDF_RD|SDF_STATS,"0",           "Residen
 SDATA (DTP_INTEGER, "mem_node_total_mb",SDF_RD|SDF_STATS,"0",           "Memory of the node, MB (MemTotal)"),
 SDATA (DTP_INTEGER, "mem_node_available_percent",SDF_RD|SDF_STATS,"0",  "Memory the node still has available, percent of its total (MemAvailable)"),
 
+SDATA (DTP_BOOLEAN, "busy",             SDF_RD|SDF_STATS,"0",           "The yuno does a work that a stop would lose, said by a gobj of it (EV_YUNO_BUSY). The agent refuses kill-yuno, activate-snap and deactivate-snap of a busy yuno, with no ignore_busy=1"),
+SDATA (DTP_STRING,  "busy_why",         SDF_RD|SDF_STATS,"",            "Short code of the work of a busy yuno"),
+SDATA (DTP_STRING,  "busy_detail",      SDF_RD|SDF_STATS,"",            "Text of the work of a busy yuno"),
+SDATA (DTP_INTEGER, "busy_since",       SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that work, 0 when not busy"),
+SDATA (DTP_STRING,  "health",           SDF_RD|SDF_STATS,"ok",          "ok, or degraded: the yuno runs and does not do all its work, said by a gobj of it (EV_YUNO_HEALTH)"),
+SDATA (DTP_STRING,  "health_why",       SDF_RD|SDF_STATS,"",            "Short code of the fault of a degraded yuno"),
+SDATA (DTP_STRING,  "health_detail",    SDF_RD|SDF_STATS,"",            "Text of the fault of a degraded yuno"),
+SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that fault, 0 when ok"),
+
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
 SDATA (DTP_LIST,    "required_services",SDF_RD,         "[]",           "Required services. Format: 'public_service_name[.yuno_name]'. TODO add alternative parameter: dict (jn_filter)"),
 SDATA (DTP_LIST,    "public_services",  SDF_RD,         "[]",           "Public services"),
@@ -643,6 +652,9 @@ typedef struct _PRIVATE_DATA {
     json_t *disk_paths;         // {"<st_dev>": "<a path of the yuno on it>"}, see load_disk_stats()
     json_t *publications;       // publish-stats: {"<requester> <service>": {...}}, see publish_stats_tick()
     uint64_t t_disk_paths;      // when the filesystems are looked for again
+
+    json_t *busy_gobjs;         // {gobj_full_name: {gobj, why, detail, since}}, the first said first
+    json_t *degraded_gobjs;     // the same, of EV_YUNO_HEALTH
 } PRIVATE_DATA;
 
 
@@ -858,6 +870,8 @@ PRIVATE void mt_create(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     priv->publications = json_object();
+    priv->busy_gobjs = json_object();
+    priv->degraded_gobjs = json_object();
 
     char role_plus_name[NAME_MAX];
     if(empty_string(gobj_yuno_name())) {
@@ -1105,6 +1119,8 @@ PRIVATE void mt_destroy(hgobj gobj)
     priv->yev_signal = 0;
     JSON_DECREF(priv->disk_paths)
     JSON_DECREF(priv->publications)
+    JSON_DECREF(priv->busy_gobjs)
+    JSON_DECREF(priv->degraded_gobjs)
 }
 
 /***************************************************************************
@@ -6794,6 +6810,129 @@ PRIVATE int check_cert_expiry(hgobj gobj)
     return 0;
 }
 
+/***************************************************************************
+ *  What the first gobj of `jn_said` (busy_gobjs or degraded_gobjs) said
+ ***************************************************************************/
+PRIVATE json_t *first_said(json_t *jn_said)   // not owned, NULL if none
+{
+    return json_object_iter_value(json_object_iter(jn_said));
+}
+
+PRIVATE const char *said_text(json_t *jn_first, const char *key)    // "" with nothing said
+{
+    const char *text = json_string_value(json_object_get(jn_first, key));
+    return text? text : "";
+}
+
+/***************************************************************************
+ *  Write in the attributes what the gobjs of the yuno said, and publish it
+ *  (EV_YUNO_STATUS, the link to the agent sends it) when it changed
+ ***************************************************************************/
+PRIVATE void update_yuno_status(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_busy = first_said(priv->busy_gobjs);
+    json_t *jn_degraded = first_said(priv->degraded_gobjs);
+    json_t *kw_status = json_pack("{s:b, s:s, s:s, s:I, s:s, s:s, s:s, s:I}",
+        "busy", jn_busy? 1:0,
+        "busy_why", said_text(jn_busy, "why"),
+        "busy_detail", said_text(jn_busy, "detail"),
+        "busy_since", json_integer_value(json_object_get(jn_busy, "since")),
+        "health", jn_degraded? "degraded":"ok",
+        "health_why", said_text(jn_degraded, "why"),
+        "health_detail", said_text(jn_degraded, "detail"),
+        "health_since", json_integer_value(json_object_get(jn_degraded, "since"))
+    );
+
+    BOOL changed = FALSE;
+    const char *attr; json_t *jn_value;
+    json_object_foreach(kw_status, attr, jn_value) {
+        json_t *jn_attr = gobj_read_attr(gobj, attr, gobj);     // not owned
+        if(!json_equal(jn_attr, jn_value)) {
+            changed = TRUE;
+            break;
+        }
+    }
+    if(!changed) {
+        KW_DECREF(kw_status)
+        return;
+    }
+    gobj_write_attrs(gobj, json_incref(kw_status), -1, gobj);
+
+    gobj_publish_event(gobj, EV_YUNO_STATUS, kw_status);
+}
+
+/***************************************************************************
+ *  A gobj destroyed with its work or its fault said, and never said over:
+ *  said for it, or the yuno would be busy or degraded until its end
+ ***************************************************************************/
+PRIVATE void forget_status_of_gone_gobjs(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL gone = FALSE;
+    json_t *jn_lists[2] = {priv->busy_gobjs, priv->degraded_gobjs};
+    for(int i = 0; i < 2; i++) {
+        const char *full_name; json_t *jn_said; void *n;
+        json_object_foreach_safe(jn_lists[i], n, full_name, jn_said) {
+            hgobj src = (hgobj)(size_t)json_integer_value(json_object_get(jn_said, "gobj"));
+            if(gobj_find_gobj(full_name) == src) {
+                continue;
+            }
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", i==0?
+                    "a gobj ended without saying that its work is over: not busy any more" :
+                    "a gobj ended without saying that its fault is over: not degraded any more",
+                "gobj_gone",    "%s", full_name,
+                "why",          "%s", kw_get_str(gobj, jn_said, "why", "", 0),
+                "detail",       "%s", kw_get_str(gobj, jn_said, "detail", "", 0),
+                NULL
+            );
+            json_object_del(jn_lists[i], full_name);
+            gone = TRUE;
+        }
+    }
+    if(gone) {
+        update_yuno_status(gobj);
+    }
+}
+
+/***************************************************************************
+ *  `src` says (`on`) or says over a work or a fault, `jn_said` being the
+ *  list where it goes. One per gobj: the last one said stays, with the time
+ *  of the first.
+ ***************************************************************************/
+PRIVATE void note_said(
+    hgobj gobj,
+    json_t *jn_said,    // not owned
+    BOOL on,
+    json_t *kw,         // not owned
+    hgobj src
+)
+{
+    const char *full_name = gobj_full_name(src);
+    json_t *jn_before = json_object_get(jn_said, full_name);
+    if(!on) {
+        if(jn_before) {
+            json_object_del(jn_said, full_name);
+        }
+    } else {
+        time_t now;
+        time(&now);
+        json_object_set_new(jn_said, full_name, json_pack("{s:I, s:s, s:s, s:I}",
+            "gobj", (json_int_t)(uintptr_t)src,
+            "why", kw_get_str(gobj, kw, "why", "", 0),
+            "detail", kw_get_str(gobj, kw, "detail", "", 0),
+            "since", jn_before?
+                json_integer_value(json_object_get(jn_before, "since")) : (json_int_t)now
+        ));
+    }
+    update_yuno_status(gobj);
+}
+
 
 
 
@@ -6850,6 +6989,10 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
         publish_stats_tick(gobj);
     }
 
+    if(json_object_size(priv->busy_gobjs) > 0 || json_object_size(priv->degraded_gobjs) > 0) {
+        forget_status_of_gone_gobjs(gobj);
+    }
+
     if(priv->timeout_cert_check > 0 && test_msectimer(priv->t_cert_check)) {
         check_cert_expiry(gobj);
         priv->t_cert_check = start_msectimer(priv->timeout_cert_check * 1000);
@@ -6857,6 +7000,51 @@ PRIVATE int ac_timeout_periodic(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 
     // Let others uses the periodic timer, WARNING: avoid a lot of C_TIMER's, bad performance!
     gobj_publish_event(gobj, EV_TIMEOUT_PERIODIC, kw_incref(kw));
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  A gobj of the yuno does a work that a stop would lose, or ended it:
+ *      {"busy": true, "why": "job", "detail": "building the package"}
+ *      {"busy": false}
+ ***************************************************************************/
+PRIVATE int ac_yuno_busy(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    note_said(gobj, priv->busy_gobjs, kw_get_bool(gobj, kw, "busy", 0, KW_REQUIRED), kw, src);
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  A gobj of the yuno has a fault and the yuno goes on, or it is over:
+ *      {"health": "degraded", "why": "db_down", "detail": "no answer of the database"}
+ *      {"health": "ok"}
+ ***************************************************************************/
+PRIVATE int ac_yuno_health(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *health = kw_get_str(gobj, kw, "health", "", KW_REQUIRED);
+    BOOL degraded = strcmp(health, "degraded")==0;
+    if(!degraded && strcmp(health, "ok")!=0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "health must be ok or degraded",
+            "health",       "%s", health,
+            "src",          "%s", gobj_full_name(src),
+            NULL
+        );
+        KW_DECREF(kw)
+        return -1;
+    }
+
+    note_said(gobj, priv->degraded_gobjs, degraded, kw, src);
 
     KW_DECREF(kw)
     return 0;
@@ -6930,6 +7118,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
      *----------------------------------------*/
     ev_action_t st_idle[] = {
         {EV_TIMEOUT_PERIODIC,       ac_timeout_periodic,    0},
+        {EV_YUNO_BUSY,              ac_yuno_busy,           0},
+        {EV_YUNO_HEALTH,            ac_yuno_health,         0},
         {EV_STOPPED,                ac_stopped,             0},
         {0,0,0}
     };
@@ -6940,6 +7130,9 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
 
     event_type_t event_types[] = {
         {EV_TIMEOUT_PERIODIC,       EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        {EV_YUNO_STATUS,            EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        {EV_YUNO_BUSY,              0},     // of a gobj of this yuno, never of a peer
+        {EV_YUNO_HEALTH,            0},     // the same
         {EV_STOPPED,                0},
         {0, 0}
     };

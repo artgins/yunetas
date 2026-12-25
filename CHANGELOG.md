@@ -19,6 +19,19 @@
 - **`check-yunos` says `restarting`**: true while an `activate-snap` or a
   `deactivate-snap` goes on. `yunetas upgrade-yunos --check-after N` (CLI 1.7.9)
   waits for its end, and then counts its `N` seconds.
+- **A yuno can say that it is busy, and that it is degraded.** A gobj sends
+  `EV_YUNO_BUSY` or `EV_YUNO_HEALTH` to its yuno, with a code and a text. The
+  yuno tells its agent when it changes. `check-yunos` has the fields `busy`,
+  `busy_why`, `busy_detail`, `busy_since`, `health`, `health_why`,
+  `health_detail` and `health_since`, and the verdict `degraded`.
+- **The agent does not stop a busy yuno.** `kill-yuno`, `activate-snap` and
+  `deactivate-snap` refuse at once and name the busy yunos. `ignore_busy=1` goes
+  on. A yuno that says nothing is not busy, so nothing changes for the yunos of
+  today:
+
+  ```bash
+  ycommand -c 'deactivate-snap ignore_busy=1'
+  ```
 
 ## v7.37.2 (2026-12-25)
 

@@ -1,0 +1,217 @@
+#
+#   What a yuno says of itself to the agent: busy and health
+#
+#   Run by run_test.sh inside the sandbox of c_agent_sandbox, whose client
+#   gives the frames and the helpers (sandbox_client.py, a copy of it). The
+#   yuno is status_teller, which says what its commands tell it.
+#
+#   1. A yuno that says nothing: not busy, health ok, verdict ok.
+#   2. Busy: check-yunos says it, with its code and its text. kill-yuno (with
+#      force=1 too), deactivate-snap all=1 and activate-snap are refused at
+#      once, name the yuno, and it goes on with the same pid.
+#   3. A deactivate-snap that keeps the busy yuno is not refused, and the yuno
+#      is busy after it. With its configuration changed it is refused.
+#   4. ignore_busy=1 restarts it; the new one is not busy.
+#   5. Degraded: the verdict, its cause, its count; and ok again.
+#   6. Two gobjs busy: the first said is shown until it ends, then the other.
+#      One destroyed with its work said is forgotten.
+#   7. kill-yuno ignore_busy=1 kills it.
+#   Then the agent is started again (--after-restart): the yuno, alive and
+#   busy, says it on its new link.
+#
+#   Copyright (c) 2026, ArtGins.
+#   All Rights Reserved.
+#
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+import sys
+import time
+
+spec = importlib.util.spec_from_file_location(
+    "sandbox_client", os.path.join(os.path.dirname(os.path.realpath(__file__)), "sandbox_client.py"))
+sandbox = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sandbox)
+check, ask, alive = sandbox.check, sandbox.ask, sandbox.alive
+
+YID = ""
+
+
+async def tell(ws, command):
+    r = await ask(ws, "command-yuno id=%s service=status_teller command=%s" % (YID, command), {})
+    check("%s: %s" % (command, r.get("comment")), r.get("result") == 0)
+
+
+async def row_when(ws, what, condition, secs=5):
+    """The row of the yuno in check-yunos when it meets the condition"""
+    end = time.monotonic() + secs
+    row, data = {}, {}
+    while time.monotonic() < end:
+        row, data = await sandbox.check_yunos(ws, YID, {})
+        if row and condition(row):
+            check("%s: %s" % (what, status_of(row)), True)
+            return row, data
+        await asyncio.sleep(0.05)
+    check("%s: %s" % (what, status_of(row)), False)
+    return row, data
+
+
+def status_of(row):
+    return {k: v for k, v in row.items() if k.startswith(("busy", "health", "verdict"))}
+
+
+async def refused(ws, what, cmd, kw):
+    start = time.monotonic()
+    r = await ask(ws, cmd, kw)
+    data = r.get("data") or []
+    check("%s: refused at once: %s" % (what, r.get("comment")),
+        r.get("result") == -1 and "ignore_busy=1" in (r.get("comment") or "") and time.monotonic() - start < 1)
+    check("%s: the busy yuno is named: %s" % (what, data),
+        len(data) == 1 and data[0].get("id") == YID and data[0].get("yuno_role") == "status_teller"
+        and data[0].get("yuno_name") == "x" and data[0].get("busy_why") == "job")
+
+
+async def running_again(ws, old_pid, secs=15):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        r = await ask(ws, "list-yunos", {"id": YID})
+        rows = r.get("data") or []
+        if rows and rows[0].get("yuno_running") and rows[0].get("yuno_pid") not in (0, old_pid):
+            return rows[0]
+        await asyncio.sleep(0.05)
+    return None
+
+
+def config(n):
+    return base64.b64encode(json.dumps(
+        {"__version__": "1", "__description__": "sandbox", "global": {"n": n}}).encode()).decode()
+
+
+async def main():
+    global YID
+    ws, ack = await sandbox.session()
+    check("a session of ycommand on 1991", ack.get("result") == 0)
+    await asyncio.sleep(6)      # the agent runs its enabled yunos once, some 3 s after its start
+    with open(sandbox.YUNO_BINARY, "rb") as f:
+        content64 = base64.b64encode(f.read()).decode()
+    for cmd, kw in (
+        ("create-realm", {"id": "w.prod.test", "realm_owner": "t", "realm_role": "prod",
+            "realm_name": "w", "realm_env": "test", "bind_ip": "127.0.0.1"}),
+        ("install-binary", {"id": "status_teller", "content64": content64}),
+        ("create-config", {"id": "status_teller.x", "content64": config(1)}),
+        ("create-yuno", {"realm_id": "w.prod.test", "yuno_role": "status_teller", "yuno_name": "x"}),
+    ):
+        r = await ask(ws, cmd, kw, secs=30)
+        check("%s: %s" % (cmd, r.get("comment")), r.get("result") == 0)
+    r = await ask(ws, "list-yunos", {"yuno_role": "status_teller"})
+    YID = r["data"][0]["id"]
+    running = await sandbox.run_and_wait(ws, YID)
+    check("the yuno runs", running is not None)
+    if running is None:
+        return
+    pid = running["yuno_pid"]
+
+    #   1. nothing said
+    row, data = await row_when(ws, "1. nothing said", lambda r: r["verdict"] == "ok")
+    check("1. not busy, health ok", row.get("busy") is False and row.get("health") == "ok"
+        and row.get("busy_since") == 0 and row.get("health_since") == 0)
+    check("1. no yuno degraded", data.get("counts", {}).get("degraded") == 0)
+
+    #   2. busy
+    r = await ask(ws, "shoot-snap", {"name": "s1"})
+    check("2. shoot-snap: %s" % r.get("comment"), r.get("result") == 0)
+    await tell(ws, "tell-busy is_busy=1 why=job detail='building the package'")
+    row, data = await row_when(ws, "2. busy", lambda r: r["busy"] is True)
+    check("2. busy: its code, its text, its time, and the verdict stays ok",
+        row.get("busy_why") == "job" and row.get("busy_detail") == "building the package"
+        and abs(row.get("busy_since", 0) - time.time()) < 10 and row.get("verdict") == "ok")
+    await refused(ws, "2. kill-yuno", "kill-yuno", {"id": YID})
+    await refused(ws, "2. kill-yuno force=1", "kill-yuno", {"id": YID, "force": True})
+    await refused(ws, "2. deactivate-snap all=1", "deactivate-snap", {"all": True})
+    await refused(ws, "2. activate-snap", "activate-snap", {"name": "s1"})
+    r = await ask(ws, "snaps", {})
+    snaps = [(x.get("name"), x.get("active")) for x in r.get("data") or []]
+    check("2. the snap is not active: %s" % snaps, snaps == [("s1", False)])
+    check("2. it goes on with the same pid", alive(pid))
+
+    #   3. a restart that keeps it
+    r = await ask(ws, "deactivate-snap", {})
+    check("3. a deactivate-snap that keeps the busy yuno: accepted: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(1)
+    row, data = await row_when(ws, "3. kept, and still busy", lambda r: r["busy"] is True)
+    check("3. the same pid", row.get("pid") == pid)
+    r = await ask(ws, "update-config", {"id": "status_teller.x", "content64": config(2)})
+    check("3. update-config: %s" % r.get("comment"), r.get("result") == 0)
+    await refused(ws, "3. deactivate-snap with its configuration changed", "deactivate-snap", {})
+    check("3. it goes on with the same pid", alive(pid))
+
+    #   4. ignore_busy
+    r = await ask(ws, "deactivate-snap", {"ignore_busy": True})
+    check("4. deactivate-snap ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
+    again = await running_again(ws, pid)
+    check("4. launched again", again is not None)
+    if again is None:
+        return
+    pid = again["yuno_pid"]
+    row, data = await row_when(ws, "4. the new one is not busy", lambda r: r["busy"] is False)
+
+    #   5. health
+    await tell(ws, "tell-health is_health=degraded why=db_down detail='no answer of the database'")
+    row, data = await row_when(ws, "5. degraded", lambda r: r["verdict"] == "degraded")
+    check("5. degraded: its code, its text, its time",
+        row.get("health") == "degraded" and row.get("health_why") == "db_down"
+        and row.get("health_detail") == "no answer of the database"
+        and abs(row.get("health_since", 0) - time.time()) < 10)
+    check("5. counted, not all ok: %s" % data.get("counts"),
+        data.get("counts", {}).get("degraded") == 1 and data.get("all_ok") is False)
+    await tell(ws, "tell-health is_health=ok")
+    row, data = await row_when(ws, "5. ok again", lambda r: r["verdict"] == "ok")
+    check("5. nothing left of the fault", row.get("health_why") == "" and row.get("health_since") == 0)
+
+    #   6. two gobjs
+    await tell(ws, "tell-busy is_busy=1 why=first")
+    await tell(ws, "tell-busy is_busy=1 why=second by_child=1")
+    await row_when(ws, "6. the first said is shown", lambda r: r["busy_why"] == "first")
+    await tell(ws, "tell-busy is_busy=0")
+    await row_when(ws, "6. then the other", lambda r: r["busy_why"] == "second")
+    await tell(ws, "end-child")
+    await row_when(ws, "6. destroyed with its work said: not busy", lambda r: r["busy"] is False)
+
+    #   7. kill-yuno
+    await tell(ws, "tell-busy is_busy=1 why=job")
+    await row_when(ws, "7. busy", lambda r: r["busy"] is True)
+    r = await ask(ws, "kill-yuno", {"id": YID, "ignore_busy": True}, secs=30)
+    check("7. kill-yuno ignore_busy=1: %s" % r.get("comment"), r.get("result") == 0)
+    row, data = await row_when(ws, "7. it does not run, and is not busy", lambda r: r["verdict"] == "not running")
+    check("7. no health of a yuno that does not run", row.get("busy") is False and row.get("health") == "")
+
+    #   For the second start of the agent
+    for i in range(100):
+        if not sandbox.processes_named("status_teller"):
+            break
+        await asyncio.sleep(0.1)
+    running = await sandbox.run_and_wait(ws, YID)
+    check("it runs again", running is not None)
+    await tell(ws, "tell-busy is_busy=1 why=job detail='a long one'")
+    await row_when(ws, "busy when the agent stops", lambda r: r["busy"] is True)
+    await ws.close()
+
+
+async def after_restart():
+    global YID
+    ws, ack = await sandbox.session()
+    check("after the restart of the agent: a session", ack.get("result") == 0)
+    r = await ask(ws, "list-yunos", {"yuno_role": "status_teller"})
+    YID = r["data"][0]["id"]
+    row, data = await row_when(ws, "after the restart of the agent it says that it is busy",
+        lambda r: r["busy"] is True and r["busy_detail"] == "a long one", secs=20)
+    await ws.close()
+
+
+asyncio.run(after_restart() if sandbox.AFTER_RESTART else main())
+if sandbox.failures:
+    print("%d check(s) failed" % len(sandbox.failures))
+    sys.exit(1)
+sys.exit(0)

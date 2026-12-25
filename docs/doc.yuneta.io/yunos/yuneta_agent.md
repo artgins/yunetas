@@ -2186,6 +2186,7 @@ The first rule that applies gives the verdict:
 | `wrong release` | runs another release than its primary row: a promotion that did not take, with an old process that still runs. |
 | `not playing` | must play (`must_play`), and it does not play. |
 | `restarted` | was launched again by its watcher in the window (a new pid of the same launch: it crashed). |
+| `degraded` | says that it does not do all its work (`health`, 7.38.0+). |
 | `ok` | none of the above. |
 
 The answer gives a summary and a row for each yuno:
@@ -2195,7 +2196,7 @@ The answer gives a summary and a row for each yuno:
     "all_ok": false,
     "restarting": false,
     "checked": 2,
-    "counts": {"ok": 1, "not running": 0, "wrong release": 0, "not playing": 0, "restarted": 1},
+    "counts": {"ok": 1, "not running": 0, "wrong release": 0, "not playing": 0, "restarted": 1, "degraded": 0},
     "yunos": [
         {
             "id": "2",
@@ -2213,6 +2214,14 @@ The answer gives a summary and a row for each yuno:
             "started_at": 1797684150,
             "opens": 2,
             "restarts": 1,
+            "busy": false,
+            "busy_why": "",
+            "busy_detail": "",
+            "busy_since": 0,
+            "health": "ok",
+            "health_why": "",
+            "health_detail": "",
+            "health_since": 0,
             "verdict": "restarted"
         }
     ]
@@ -2235,8 +2244,57 @@ again (the same pid). Only the restarts make the verdict `restarted`. The
 agent keeps the last 16 opens of each yuno. After a restart of the agent, it
 counts again from that restart, because the notes are in memory.
 
+The fields `busy*` and `health*` (7.38.0+) are what the yuno says of itself
+([how a yuno says it](#c_yuno_status)). A yuno that says nothing, or that was
+built with an older SDK, is not busy and its health is `ok`. The health of a
+yuno that does not run is empty. The two times are epoch, in seconds.
+
 The wait and the logs are not facts of the agent. The caller waits as long as
 its deploy needs, and asks the logcenter for the errors of that time.
+
+(yuneta-agent-busy)=
+## A busy yuno is not stopped (`ignore_busy`)
+
+A yuno can say that a stop now loses its work (7.38.0+). Three
+commands then refuse at once, and do nothing: `kill-yuno` (with `force=1` too),
+`activate-snap` and `deactivate-snap`. They do not wait. The answer has the
+result `-1` and one row for each busy yuno:
+
+```bash
+ycommand -c 'kill-yuno id=7601'
+#   ERROR -1: yuneta_agent^<node>: kill-yuno refused, nothing done: 1 yuno(s) busy,
+#             the first 7601 builder^one (job): wait, or ignore_busy=1
+```
+
+```json
+[
+    {
+        "id": "7601",
+        "yuno_role": "builder",
+        "yuno_name": "one",
+        "busy_why": "job",
+        "busy_detail": "building the package",
+        "busy_since": 1798189513
+    }
+]
+```
+
+Wait until `check-yunos` says `"busy": false`, or go on and lose the work:
+
+```bash
+ycommand -c 'kill-yuno id=7601 ignore_busy=1'
+ycommand -c 'deactivate-snap ignore_busy=1'
+```
+
+- `kill-yuno` refuses when one of the yunos that it matches is busy. It then
+  stops none of them.
+- `deactivate-snap` refuses when it has to restart a busy yuno. A busy yuno
+  that it keeps running does not stop it.
+- `deactivate-snap all=1` refuses when any yuno is busy, and so does
+  `activate-snap`, because the agent knows what a snap launches only after it
+  loads the snap. `deactivate-snap` does the same while a snap is active.
+- `disable-yuno` does not look at it.
+- A busy yuno that is not connected to the agent cannot say it.
 
 (yuneta-agent-crash-yuno)=
 ## Crashing a yuno on purpose (`crash-yuno`)

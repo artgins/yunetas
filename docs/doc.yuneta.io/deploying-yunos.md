@@ -341,13 +341,18 @@ the deploy started (epoch, in seconds):
 ycommand -c 'check-yunos since=1797684145'
 ```
 
-Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
-or `restarted` (its watcher launched it again: it crashed). See
+Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`,
+`restarted` (its watcher launched it again: it crashed) or `degraded` (it says
+that it does not do all its work, 7.38.0+). See
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
 check, and exits with 1 when a yuno is not ok. From CLI 1.7.9 it counts its
 30 seconds from the end of the restart, which an agent of 7.38.0 says. From CLI 1.7.8 it exits with 1
 also when it cannot make the check.
+
+If `deactivate-snap` answers that a yuno is busy (7.38.0+), it restarted
+nothing. Wait, or add `ignore_busy=1`. See
+[A busy yuno is not stopped](#yuneta-agent-busy).
 
 The preview has one line for each yuno that has a newer binary or
 configuration. A line is the `create-yuno` command that registers the yuno at

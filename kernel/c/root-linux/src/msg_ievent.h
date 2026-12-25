@@ -115,6 +115,19 @@ GOBJ_DECLARE_EVENT(EV_MT_STATS_ANSWER);
 GOBJ_DECLARE_EVENT(EV_MT_COMMAND);
 GOBJ_DECLARE_EVENT(EV_MT_COMMAND_ANSWER);
 GOBJ_DECLARE_EVENT(EV_SEND_COMMAND_ANSWER);
+/*
+ *  What a gobj tells its yuno (C_YUNO), local events, never from a peer:
+ *      EV_YUNO_BUSY    {"busy": true, "why": "job", "detail": "building the package"}
+ *                      {"busy": false}
+ *      EV_YUNO_HEALTH  {"health": "degraded", "why": "db_down", "detail": "..."}
+ *                      {"health": "ok"}
+ *  and what the yuno then tells its agent (public in C_AGENT), when it changes:
+ *      EV_YUNO_STATUS  {"busy", "busy_why", "busy_detail", "busy_since",
+ *                       "health", "health_why", "health_detail", "health_since"}
+ */
+GOBJ_DECLARE_EVENT(EV_YUNO_BUSY);
+GOBJ_DECLARE_EVENT(EV_YUNO_HEALTH);
+GOBJ_DECLARE_EVENT(EV_YUNO_STATUS);
 
 /***************************************************
  *              Prototypes

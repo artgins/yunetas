@@ -129,6 +129,7 @@ typedef struct _PRIVATE_DATA {
     hgobj gobj_timer;
     BOOL verify_operator;
     BOOL inform_on_close;
+    BOOL tells_yuno_status; // subscribed to EV_YUNO_STATUS of the yuno, in this session
     BOOL inside_on_open;    // TODO review,not used
                             // avoid duplicates, no subscriptions while in on_open,
                             // they will send in resend_subscriptions
@@ -1210,6 +1211,10 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->closing_logged = FALSE;
     priv->play_pause_refusal_logged = FALSE;
     priv->server_request_refusal_logged = FALSE;
+    if(priv->tells_yuno_status) {
+        priv->tells_yuno_status = FALSE;
+        gobj_unsubscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
+    }
 
     /*
      *  Route (channel) close.
@@ -1373,6 +1378,31 @@ PRIVATE int ac_identity_card_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgo
          *  Resend subscriptions
          */
         resend_subscriptions(gobj);
+
+        /*
+         *  The agent takes the status of its yunos: each change from now on,
+         *  and the one of now if it is not the one of a yuno that starts
+         */
+        if(is_link_to_my_agent(gobj) &&
+                kw_get_bool(gobj, kw, "takes_yuno_status", 0, 0) &&
+                gobj_current_state(gobj) == ST_SESSION) {
+            gobj_subscribe_event(gobj_yuno(), EV_YUNO_STATUS, 0, gobj);
+            priv->tells_yuno_status = TRUE;
+            json_t *kw_status = json_object();
+            const char *attrs[] = {
+                "busy", "busy_why", "busy_detail", "busy_since",
+                "health", "health_why", "health_detail", "health_since", 0
+            };
+            for(int i = 0; attrs[i]; i++) {
+                json_object_set(kw_status, attrs[i], gobj_read_attr(gobj_yuno(), attrs[i], gobj));
+            }
+            if(kw_get_bool(gobj, kw_status, "busy", 0, 0) ||
+                    strcmp(kw_get_str(gobj, kw_status, "health", "", 0), "ok")!=0) {
+                gobj_send_event(gobj, EV_YUNO_STATUS, kw_status, gobj);
+            } else {
+                KW_DECREF(kw_status)
+            }
+        }
     }
 
     KW_DECREF(kw)
@@ -2047,6 +2077,14 @@ PRIVATE int ac_pause_yuno(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  The status of this yuno (busy, health) changed: told to its agent
+ ***************************************************************************/
+PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    return mt_inject_event(gobj, event, kw, gobj);
+}
+
+/***************************************************************************
  *  For asynchronous responses
  ***************************************************************************/
 PRIVATE int ac_send_command_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -2176,6 +2214,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_SEND_IEV,           ac_send_iev,            0},
         {EV_PLAY_YUNO,          ac_play_yuno,           0},
         {EV_PAUSE_YUNO,         ac_pause_yuno,          0},
+        {EV_YUNO_STATUS,        ac_yuno_status,         0},
         {EV_ON_CLOSE,           ac_on_close,            ST_DISCONNECTED},
         {EV_DROP,               ac_drop,                0},
         {0,0,0}
@@ -2197,6 +2236,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_IDENTITY_CARD_ACK,      EVF_PUBLIC_EVENT},
         {EV_PLAY_YUNO,              EVF_PUBLIC_EVENT},  // Extra events to let agent
         {EV_PAUSE_YUNO,             EVF_PUBLIC_EVENT},  // request clients
+        {EV_YUNO_STATUS,            0},     // of my yuno, for the agent: never from the wire
 
         {EV_ON_OPEN,                EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_ON_CLOSE,               EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},

@@ -60,6 +60,7 @@
 #define AUDIT_TTY_BURST_SECONDS 60  // console writes: one record per burst, see audit_tty_command()
 #define MAX_FAILED_YUNOS_NAMED  50  // the answer of kill-yuno names these, and counts the rest
 #define ANSWER_DROP_LOG_INTERVAL_MS (10*1000)   // one WARNING of each kind of answer dropped per interval
+#define YUNO_STATUS_TEXT_MAX    512 // a text of the status of a yuno (busy_detail, ...), kept capped
 #define ANSWER_NAME_SHOWN       129 // a requester's name of an answer, as a log shows it: masked, capped
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
 #define CERT_SYNC_BUSY_WARN_TICKS 3 // ticks in a row with the lock taken before ONE WARNING (45 min at 900 s)
@@ -181,6 +182,11 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet);
 PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno);
 PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid);
 PRIVATE void send_stop_before_kill(json_t *jn_pids);
+PRIVATE const char *highest_release(hgobj gobj, json_t *instances, const char *primary_release);
+PRIVATE BOOL yuno_is_busy(hgobj gobj, const char *yuno_id);
+PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno);
+PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
+PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
 PRIVATE void orderly_stop_deadline(hgobj gobj);
@@ -841,6 +847,7 @@ SDATAPM (DTP_STRING,    "yuno_release", 0,              0,          "Yuno Releas
 SDATAPM (DTP_STRING,    "yuno_tag",     0,              0,          "Yuno Tag"),
 SDATAPM (DTP_BOOLEAN,   "app",          0,              0,          "Kill app yunos (id>=1000)"),
 SDATAPM (DTP_BOOLEAN,   "force",        0,              0,          "kill with SIGKILL instead of SIGQUIT"),
+SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Kill also a yuno that says it is busy (busy of check-yunos). Without it nothing is killed when one of the yunos matched is busy"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_list_yunos[] = {
@@ -1238,11 +1245,13 @@ PRIVATE sdata_desc_t pm_activate_snap[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "name",         0,              0,          "Snap name"),
 SDATAPM (DTP_BOOLEAN,   "all",          0,              "0",        "Restart every yuno, not only the ones whose launch changes"),
+SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Go on also when a yuno of the node says it is busy (busy of check-yunos). Without it nothing changes then"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_deactivate_snap[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_BOOLEAN,   "all",          0,              "0",        "Restart every yuno, not only the ones whose launch changes"),
+SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Restart also a yuno that says it is busy (busy of check-yunos). Without it nothing changes when a yuno to restart is busy"),
 SDATA_END()
 };
 
@@ -1595,6 +1604,14 @@ typedef struct _PRIVATE_DATA {
     json_t *yuno_opens;
 
     /*
+     *  What each running yuno says of itself (EV_YUNO_STATUS): {yuno_id:
+     *  {busy, busy_why, busy_detail, busy_since, health, health_why,
+     *  health_detail, health_since}}. In memory; a yuno that said nothing is
+     *  not here: neither busy nor degraded
+     */
+    json_t *yunos_status;
+
+    /*
      *  The job of check-binaries, one at a time: the binaries to hash, the
      *  file being hashed (its fd and its sha256 context, CHECK_BINARIES_CHUNK
      *  bytes per turn of the loop) and the results. The last job stays for
@@ -1876,6 +1893,7 @@ PRIVATE void mt_create(hgobj gobj)
      *-----------------------------*/
     priv->launching_yunos = json_object();
     priv->yuno_opens = json_object();
+    priv->yunos_status = json_object();
     priv->check_binaries_fd = -1;
 
     /*
@@ -1937,6 +1955,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->no_play_launches);
     JSON_DECREF(priv->launching_yunos);
     JSON_DECREF(priv->yuno_opens);
+    JSON_DECREF(priv->yunos_status);
     if(priv->check_binaries_fd >= 0) {
         close(priv->check_binaries_fd);
         priv->check_binaries_fd = -1;
@@ -6329,12 +6348,13 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         gobj
     );
 
-    json_t *jn_counts = json_pack("{s:i, s:i, s:i, s:i, s:i}",
+    json_t *jn_counts = json_pack("{s:i, s:i, s:i, s:i, s:i, s:i}",
         "ok", 0,
         "not running", 0,
         "wrong release", 0,
         "not playing", 0,
-        "restarted", 0
+        "restarted", 0,
+        "degraded", 0
     );
     json_t *jn_yunos = json_array();
     int idx; json_t *yuno;
@@ -6386,6 +6406,11 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             started_at = 0;
         }
 
+        json_t *jn_status = running? json_object_get(priv->yunos_status, yuno_id) : NULL;
+        BOOL busy = json_is_true(json_object_get(jn_status, "busy"));
+        BOOL degraded = jn_status &&
+            strcmp(kw_get_str(gobj, jn_status, "health", "", 0), "degraded")==0;
+
         const char *verdict;
         if(!running) {
             verdict = "not running";
@@ -6395,6 +6420,8 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             verdict = "not playing";
         } else if(restarts > 0) {
             verdict = "restarted";
+        } else if(degraded) {
+            verdict = "degraded";
         } else {
             verdict = "ok";
         }
@@ -6404,8 +6431,9 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             json_integer(json_integer_value(json_object_get(jn_counts, verdict)) + 1)
         );
 
-        json_array_append_new(jn_yunos, json_pack(
-            "{s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:b, s:b, s:b, s:I, s:s, s:I, s:I, s:I, s:s}",
+        json_t *jn_row = json_pack(
+            "{s:s, s:s, s:s, s:s, s:s, s:s, s:b, s:b, s:b, s:b, s:I, s:s, s:I, s:I, s:I, "
+            "s:b, s:s, s:s, s:I, s:s, s:s, s:s, s:I, s:s}",
             "id", yuno_id,
             "realm_id", kw_get_str(gobj, yuno, "realm_id`0", "", 0),
             "yuno_role", kw_get_str(gobj, yuno, "yuno_role", "", 0),
@@ -6421,8 +6449,20 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             "started_at", (json_int_t)started_at,
             "opens", opens,
             "restarts", restarts,
+            "busy", busy,
+            "busy_why", "",
+            "busy_detail", "",
+            "busy_since", (json_int_t)0,
+            "health", running? "ok" : "",
+            "health_why", "",
+            "health_detail", "",
+            "health_since", (json_int_t)0,
             "verdict", verdict
-        ));
+        );
+        if(jn_status) {
+            json_object_update(jn_row, jn_status);
+        }
+        json_array_append_new(jn_yunos, jn_row);
     }
     JSON_DECREF(iter)
 
@@ -7464,6 +7504,8 @@ PRIVATE json_t *cmd_kill_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src
 
     BOOL app = kw_get_bool(gobj, kw, "app", 0, 0);
     BOOL force = kw_get_bool(gobj, kw, "force", 0, KW_WILD_NUMBER);
+    BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
+    json_object_del(kw, "ignore_busy");     // kw is the filter of the yunos
 
     /*------------------------------------------------*
      *      Get the yunos
@@ -7481,6 +7523,26 @@ PRIVATE json_t *cmd_kill_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src
         json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
         src
     );
+
+    /*
+     *  One busy, and none is killed: refused at once, nothing touched
+     */
+    if(!ignore_busy) {
+        json_t *jn_busy = json_array();
+        int i; json_t *yuno_;
+        json_array_foreach(iter, i, yuno_) {
+            const char *id = SDATA_GET_ID(yuno_);
+            if(!(app && atoi(id) < 1000) && yuno_is_busy(gobj, id)) {
+                add_busy_yuno(gobj, jn_busy, yuno_);
+            }
+        }
+        if(json_array_size(jn_busy) > 0) {
+            JSON_DECREF(iter)
+            JSON_DECREF(kw_unconnected)
+            return busy_yunos_response(gobj, cmd, jn_busy, kw);
+        }
+        JSON_DECREF(jn_busy)
+    }
 
     /*
      *  And the ones alive that the agent does not know running (they lost
@@ -10161,6 +10223,12 @@ PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj
 
     BOOL all = kw_get_bool(gobj, kw, "all", 0, 0);
     json_object_del(kw, "all");     // the agent's, not the treedb's
+    BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
+    json_object_del(kw, "ignore_busy");
+    json_t *jn_busy = ignore_busy? NULL : busy_yunos_to_restart(gobj, all, TRUE);
+    if(jn_busy) {
+        return busy_yunos_response(gobj, cmd, jn_busy, kw);
+    }
     json_t *jn_resp = gobj_command(priv->resource, cmd, kw, src);
     int ret = kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED);
     if(ret>=0) {
@@ -10178,6 +10246,12 @@ PRIVATE json_t *cmd_deactivate_snap(hgobj gobj, const char *cmd, json_t *kw, hgo
 
     BOOL all = kw_get_bool(gobj, kw, "all", 0, 0);
     json_object_del(kw, "all");     // the agent's, not the treedb's
+    BOOL ignore_busy = kw_get_bool(gobj, kw, "ignore_busy", 0, 0);
+    json_object_del(kw, "ignore_busy");
+    json_t *jn_busy = ignore_busy? NULL : busy_yunos_to_restart(gobj, all, FALSE);
+    if(jn_busy) {
+        return busy_yunos_response(gobj, cmd, jn_busy, kw);
+    }
     json_t *jn_resp = gobj_command(priv->resource, cmd, kw, src);
     int ret = kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED);
     if(ret>=0) {
@@ -18039,6 +18113,141 @@ PRIVATE void send_stop_before_kill(json_t *jn_pids)
 }
 
 /***************************************************************************
+ *  The yuno says that a stop now would lose a work of it (EV_YUNO_STATUS)
+ ***************************************************************************/
+PRIVATE BOOL yuno_is_busy(hgobj gobj, const char *yuno_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    return json_is_true(json_object_get(json_object_get(priv->yunos_status, yuno_id), "busy"));
+}
+
+/***************************************************************************
+ *  A row of the refusal of a command: `yuno` (its record) is busy
+ ***************************************************************************/
+PRIVATE void add_busy_yuno(hgobj gobj, json_t *jn_busy, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_status = json_object_get(priv->yunos_status, SDATA_GET_ID(yuno));
+    json_array_append_new(jn_busy, json_pack("{s:s, s:s, s:s, s:s, s:s, s:I}",
+        "id", SDATA_GET_ID(yuno),
+        "yuno_role", kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED),
+        "yuno_name", kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED),
+        "busy_why", kw_get_str(gobj, jn_status, "busy_why", "", 0),
+        "busy_detail", kw_get_str(gobj, jn_status, "busy_detail", "", 0),
+        "busy_since", (json_int_t)kw_get_int(gobj, jn_status, "busy_since", 0, 0)
+    ));
+}
+
+/***************************************************************************
+ *  A deactivate-snap will keep this running yuno: what restart_nodes()
+ *  decides after the reload, told before it. The reload leaves the highest
+ *  release of the yuno as its primary, so the launch of that one is compared
+ *  with the launch that runs. With a snap active the treedb in memory has
+ *  only the records of the snap: not known, FALSE.
+ ***************************************************************************/
+PRIVATE BOOL deactivate_snap_keeps_yuno(hgobj gobj, json_t *yuno)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *tranger = gobj_read_pointer_attr(priv->resource, "tranger");
+    if(!tranger || current_snap_tag(tranger, priv->treedb_agentdb_name) != 0) {
+        return FALSE;
+    }
+
+    char bin_path[PATH_MAX];
+    char role_plus_name[NAME_MAX];
+    if(build_role_plus_name(gobj, role_plus_name, sizeof(role_plus_name), yuno) != 0 ||
+            !build_yuno_bin_path(gobj, yuno, bin_path, sizeof(bin_path), FALSE)) {
+        return FALSE;   // Error already logged
+    }
+    json_t *jn_launched = yuno_launched_signature(gobj, bin_path, role_plus_name);
+
+    json_t *instances = gobj_list_instances(
+        priv->resource,
+        "yunos",
+        "",
+        json_pack("{s:s}", "id", SDATA_GET_ID(yuno)),
+        json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+        gobj
+    );
+    const char *primary_release = kw_get_str(gobj, yuno, "yuno_release", "", 0);
+    const char *best_release = highest_release(gobj, instances, primary_release);
+    json_t *yuno_after = yuno;
+    int idx; json_t *inst;
+    json_array_foreach(instances, idx, inst) {
+        if(strcmp(best_release, primary_release)!=0 &&
+                strcmp(kw_get_str(gobj, inst, "yuno_release", "", 0), best_release)==0) {
+            yuno_after = inst;
+        }
+    }
+    json_t *jn_after = yuno_launch_signature(gobj, priv->resource, yuno_after);
+    BOOL keeps = strcmp(restart_decision(jn_launched, jn_after), "keep")==0;
+    JSON_DECREF(jn_after)
+    JSON_DECREF(jn_launched)
+    JSON_DECREF(instances)
+    return keeps;
+}
+
+/***************************************************************************
+ *  The busy yunos that a restart of the node would stop: [{id, yuno_role,
+ *  yuno_name, busy_why, busy_detail, busy_since}], NULL if none. Of an
+ *  activate-snap (`to_snap`) it is every busy yuno: what the snap launches is
+ *  known only when it is loaded.
+ ***************************************************************************/
+PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_busy = json_array();
+    const char *yuno_id; json_t *jn_status;
+    json_object_foreach(priv->yunos_status, yuno_id, jn_status) {
+        if(!json_is_true(json_object_get(jn_status, "busy"))) {
+            continue;
+        }
+        json_t *yuno = gobj_get_node(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s}", "id", yuno_id),
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            gobj
+        );
+        if(yuno && (all || to_snap || !deactivate_snap_keeps_yuno(gobj, yuno))) {
+            add_busy_yuno(gobj, jn_busy, yuno);
+        }
+        JSON_DECREF(yuno)
+    }
+    if(json_array_size(jn_busy) == 0) {
+        JSON_DECREF(jn_busy)
+        return NULL;
+    }
+    return jn_busy;
+}
+
+/***************************************************************************
+ *  The refusal of a command that would stop a busy yuno: nothing was done
+ ***************************************************************************/
+PRIVATE json_t *busy_yunos_response(
+    hgobj gobj,
+    const char *cmd,
+    json_t *jn_busy,    // owned
+    json_t *kw          // owned
+)
+{
+    json_t *jn_first = json_array_get(jn_busy, 0);
+    json_t *jn_comment = json_sprintf(
+        "%s: %s refused, nothing done: %d yuno(s) busy, the first %s %s^%s (%s): wait, or ignore_busy=1",
+        gobj_yuno_role_plus_name(), cmd, (int)json_array_size(jn_busy),
+        kw_get_str(gobj, jn_first, "id", "", 0),
+        kw_get_str(gobj, jn_first, "yuno_role", "", 0),
+        kw_get_str(gobj, jn_first, "yuno_name", "", 0),
+        kw_get_str(gobj, jn_first, "busy_why", "", 0)
+    );
+    return msg_iev_build_response(gobj, -1, jn_comment, 0, jn_busy, kw);
+}
+
+/***************************************************************************
  *  The time that a yuno has to end after its SIGQUIT, in ms: 0, none
  ***************************************************************************/
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj)
@@ -19157,6 +19366,33 @@ PRIVATE int authzs_to_yuno(
 }
 
 /***************************************************************************
+ *  The highest release of the enabled `instances` of a yuno, from the one of
+ *  its primary up
+ ***************************************************************************/
+PRIVATE const char *highest_release(
+    hgobj gobj,
+    json_t *instances,          // not owned
+    const char *primary_release
+)
+{
+    const char *best_release = primary_release;
+    int idx; json_t *inst;
+    json_array_foreach(instances, idx, inst) {
+        if(kw_get_bool(gobj, inst, "yuno_disabled", 0, 0)) {
+            continue;
+        }
+        const char *rel = kw_get_str(gobj, inst, "yuno_release", "", 0);
+        if(empty_string(rel)) {
+            continue;
+        }
+        if(version_cmp(rel, best_release) > 0) {
+            best_release = rel;
+        }
+    }
+    return best_release;
+}
+
+/***************************************************************************
  *  Promote the highest yuno_release per id so the reload makes it primary.
  *
  *  The treedb primary for a yuno-id is the highest-ROWID record, not the
@@ -19203,20 +19439,7 @@ PRIVATE int promote_highest_release_yunos(hgobj gobj)
             gobj
         );
 
-        const char *best_release = primary_release;
-        int jx; json_t *inst;
-        json_array_foreach(instances, jx, inst) {
-            if(kw_get_bool(gobj, inst, "yuno_disabled", 0, 0)) {
-                continue;
-            }
-            const char *rel = kw_get_str(gobj, inst, "yuno_release", "", 0);
-            if(empty_string(rel)) {
-                continue;
-            }
-            if(version_cmp(rel, best_release) > 0) {
-                best_release = rel;
-            }
-        }
+        const char *best_release = highest_release(gobj, instances, primary_release);
 
         /*
          *  best_release starts AT primary_release and only ever moves up,
@@ -19807,6 +20030,8 @@ PRIVATE void note_killed(hgobj gobj, json_t *jn_killed, const char *yuno_id, jso
  ***************************************************************************/
 PRIVATE void kill_running_yuno(hgobj gobj, json_t *yuno, json_t *jn_killed)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
     json_t *jn_pids = json_array();
     pid_t pids[2] = {
         (pid_t)kw_get_int(gobj, yuno, "yuno_pid", 0, KW_REQUIRED),
@@ -19825,6 +20050,7 @@ PRIVATE void kill_running_yuno(hgobj gobj, json_t *yuno, json_t *jn_killed)
             json_string("")
         );
     }
+    json_object_del(priv->yunos_status, SDATA_GET_ID(yuno));
     kill_yuno(gobj, yuno);
     note_killed(gobj, jn_killed, SDATA_GET_ID(yuno), jn_pids);
     JSON_DECREF(jn_pids)
@@ -22193,6 +22419,63 @@ PRIVATE int ac_read_running_bin(hgobj gobj, gobj_event_t event, json_t *kw, hgob
 }
 
 /***************************************************************************
+ *  A text of the status of a yuno, "" when it is no text. Of the peer: capped
+ ***************************************************************************/
+PRIVATE json_t *status_text(json_t *kw, const char *key)
+{
+    const char *text = json_string_value(json_object_get(kw, key));
+    if(!text) {
+        text = "";
+    }
+    size_t len = strnlen(text, YUNO_STATUS_TEXT_MAX);
+    while(len > 0 && text[len] != 0 && ((unsigned char)text[len] & 0xC0) == 0x80) {
+        len--;      // not in the middle of a UTF-8 character
+    }
+    return json_stringn(text, len);
+}
+
+/***************************************************************************
+ *  A yuno says its status, when it changed: busy, degraded
+ ***************************************************************************/
+PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, 0);
+    json_t *jn_yuno_id = channel_gobj? gobj_read_user_data(channel_gobj, "__yuno__") : NULL;
+    if(json_is_string(jn_yuno_id) && empty_string(json_string_value(jn_yuno_id))) {
+        // The yuno of this channel was stopped by the agent (kill_running_yuno()) and is ending
+        KW_DECREF(kw)
+        return 0;
+    }
+    const char *yuno_id = ack_yuno_id(gobj, event, kw, src);
+    if(!yuno_id) {
+        KW_DECREF(kw)
+        return 0;   // Error already logged
+    }
+
+    BOOL degraded = strcmp(
+        json_string_value(json_object_get(kw, "health"))?
+            json_string_value(json_object_get(kw, "health")) : "",
+        "degraded"
+    )==0;
+    json_object_set_new(priv->yunos_status, yuno_id, json_pack(
+        "{s:b, s:o, s:o, s:I, s:s, s:o, s:o, s:I}",
+        "busy", json_is_true(json_object_get(kw, "busy"))? 1:0,
+        "busy_why", status_text(kw, "busy_why"),
+        "busy_detail", status_text(kw, "busy_detail"),
+        "busy_since", json_integer_value(json_object_get(kw, "busy_since")),
+        "health", degraded? "degraded" : "ok",
+        "health_why", status_text(kw, "health_why"),
+        "health_detail", status_text(kw, "health_detail"),
+        "health_since", json_integer_value(json_object_get(kw, "health_since"))
+    ));
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  Este mensaje llega directamente del channel superior (ievent_srv)
  ***************************************************************************/
 PRIVATE int ac_play_yuno_ack(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -22642,6 +22925,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     /*
      *  It's open: yuno_running below is now the authoritative mark.
      */
+    json_object_del(priv->yunos_status, yuno_id);   // it says its own after this open
     BOOL launched_by_agent = json_object_get(priv->launching_yunos, yuno_id)? TRUE : FALSE;
     json_object_del(priv->launching_yunos, yuno_id);
 
@@ -22859,6 +23143,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         NULL
     );
 
+    json_object_del(priv->yunos_status, SDATA_GET_ID(yuno));
     json_object_set_new(yuno, "yuno_running", json_false());
     json_object_set_new(yuno, "yuno_playing", json_false());
     json_object_set_new(yuno, "yuno_pid", json_integer(0));
@@ -23676,6 +23961,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
 
         {EV_PLAY_YUNO_ACK,        ac_play_yuno_ack,       0},
         {EV_PAUSE_YUNO_ACK,       ac_pause_yuno_ack,      0},
+        {EV_YUNO_STATUS,          ac_yuno_status,         0},
         {EV_MT_STATS_ANSWER,      ac_stats_yuno_answer,   0},
         {EV_MT_COMMAND_ANSWER,    ac_command_yuno_answer, 0},
         {EV_ON_COMMAND,           ac_command_yuno_answer, 0},
@@ -23745,6 +24031,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         /* Publications (outputs) */
         {EV_PLAY_YUNO_ACK,        EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
         {EV_PAUSE_YUNO_ACK,       EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT|EVF_NO_WARN_SUBS},
+        {EV_YUNO_STATUS,          EVF_PUBLIC_EVENT},
         {EV_MT_STATS_ANSWER,      EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT},
         {EV_MT_COMMAND_ANSWER,    EVF_PUBLIC_EVENT|EVF_OUTPUT_EVENT},
 
