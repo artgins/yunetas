@@ -27,6 +27,7 @@ pushes as its `cpu` kind, read once a second (`timeout_stats`):
 | Stat | Meaning |
 |------|---------|
 | `cpu` | Percent of one core the process used. |
+| `loop_longest_delay_ms` | The most that a tick of the yuno came late. While something keeps the event loop, no tick comes. So a value of 800 says that something kept the loop for 800 ms or more. To see what it is, build with `CONFIG_DEBUG_PRINT_YEV_LOOP_TIMES`. `stats=__reset__` puts it back to 0. Since 7.38.0. |
 | `publications` | How many `publish-stats` the yuno is sending (see [below](#c_yuno_publish_stats)). Since 7.28.11. |
 | `uptime`, `start_date` | Seconds since the yuno started, and when. |
 | `mem_rss_kb` | Resident memory of the process, KB (`VmRSS`). |

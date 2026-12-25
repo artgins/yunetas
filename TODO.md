@@ -776,10 +776,10 @@ out of this file with the release that has it.
       for a store. The agent does not know today which stores a yuno opens.
 - **A warning when something fails.** A yuno says its health since 7.38.0
   (`EV_YUNO_HEALTH`), and its watcher says when its loop is blocked. Two parts:
-    - **How long the loop is blocked.** The only message today is *"getaddrinfo()
-      BLOCKED the event loop"*. Proposed: a statistic with the longest turn, and
-      the gclass and the event that caused it. It reads the clock in each turn,
-      so measure the price first.
+    - **The longest turn of the loop, with its gclass.** Measured on 2026-12-25,
+      and not done because of its price: the clock in each turn costs from 1 to
+      1.6% of the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO`
+      says how late a tick came, and it has no price.
     - **The warning.** Today `logcenter` sends a periodic summary and
       `C_QIOGATE` sends an email about its own queue. Nothing says at once that
       a yuno or a node fell. Proposed: the agent adds what it knows (the disk,

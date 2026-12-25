@@ -33,6 +33,8 @@
   ```json
   {"yuno": {"timeout_loop_blocked": 120000, "restart_loop_blocked": true}}
   ```
+- **`loop_longest_delay_ms` of `C_YUNO`**: the most that a tick of the yuno came
+  late. Something kept its event loop for that time, or longer.
 - **`C_TCP_S`, `C_UDP_S` and `C_QIOGATE` say their faults.** A server that does
   not listen, that has no certificate or that does not accept makes its yuno
   `degraded`, and so does a queue that is not open or that refuses messages.

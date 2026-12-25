@@ -538,6 +538,7 @@ SDATA (DTP_STRING,  "start_date",       SDF_RD|SDF_STATS,"",            "Yuno st
 SDATA (DTP_INTEGER, "start_time",       SDF_RD,         "0",            "Yuno starting time"),
 SDATA (DTP_INTEGER, "uptime",           SDF_RD|SDF_STATS,"0",           "Seconds since the yuno started (monotonic clock)"),
 SDATA (DTP_INTEGER, "cpu",              SDF_RD|SDF_STATS,"0",           "Cpu percent usage"),
+SDATA (DTP_INTEGER, "loop_longest_delay_ms", SDF_RD|SDF_RSTATS,"0",     "The most that a tick of the yuno (timeout_periodic) came late, in milliseconds: something kept the event loop so long, or longer"),
 SDATA (DTP_INTEGER, "publications",     SDF_RD|SDF_STATS,"0",           "publish-stats this yuno is sending (see the command)"),
 SDATA (DTP_INTEGER, "disk_size_in_gigas",SDF_RD|SDF_STATS,"0",          "Disk size of /yuneta"),
 SDATA (DTP_INTEGER, "disk_free_percent",SDF_RD|SDF_STATS, "0",          "Disk free of /yuneta"),
@@ -6967,6 +6968,12 @@ PRIVATE void mark_turn_of_the_loop(hgobj gobj)
     json_int_t limit_ms = priv->timeout_loop_blocked > 0?
         priv->timeout_loop_blocked + priv->timeout_periodic : 0;
     uint64_t now = time_in_milliseconds_monotonic();
+    if(priv->t_last_turn > 0) {
+        json_int_t delay_ms = (json_int_t)(now - priv->t_last_turn) - priv->timeout_periodic;
+        if(delay_ms > gobj_read_integer_attr(gobj, "loop_longest_delay_ms")) {
+            gobj_write_integer_attr(gobj, "loop_longest_delay_ms", delay_ms);
+        }
+    }
     if(limit_ms > 0 && priv->t_last_turn > 0 && now - priv->t_last_turn > (uint64_t)limit_ms) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,

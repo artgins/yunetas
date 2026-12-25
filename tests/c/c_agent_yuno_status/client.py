@@ -226,6 +226,10 @@ async def main():
     await asyncio.sleep(9)
     row, data = await row_when(ws, "9. blocked for 7 s, it goes on", lambda r: r["verdict"] == "ok")
     check("9. with the same pid", row.get("pid") == pid)
+    r = await ask(ws, "command-yuno id=%s service=__yuno__ command=view-attrs gobj_name=x "
+        "attribute=loop_longest_delay_ms" % YID, {})
+    delay = (r.get("data") or {}).get("C_YUNO^x")
+    check("9. loop_longest_delay_ms: %s" % delay, isinstance(delay, int) and 5900 < delay < 9000)
     r = await ask(ws, "command-yuno id=%s service=__yuno__ command=write-attr gobj_name=x "
         "attribute=restart_loop_blocked value=1" % YID, {})
     check("9. restart_loop_blocked: %s" % r.get("comment"), r.get("result") == 0)
