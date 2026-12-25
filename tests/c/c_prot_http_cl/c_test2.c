@@ -56,12 +56,16 @@
  *             connection open: `connected` is FALSE from the stop on, the
  *             second connection opens when the first one has closed, and
  *             its request is answered. Nothing is logged.
+ *         15. As 14, with half a response read, one that ends with the
+ *             connection (no Content-Length): the close of the stop does
+ *             not make it whole. The client publishes the response of its
+ *             second request, and only that one.
  *
  *          A step that ends on the close of its client starts the next one
  *          only when the server has seen that close too. With ONE channel
  *          in the server, on a loaded machine (ctest -j8 on riscv64) the
  *          next client came first and was refused ("no free child tree").
- *          The second channel is for step 14, which does not wait.
+ *          The second channel is for steps 14 and 15, which do not wait.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -107,6 +111,7 @@ enum {
     STEP_SLOW,
     STEP_REFUSED_IN_FLIGHT,
     STEP_RESTART,
+    STEP_HALF_ANSWER,
     STEP_END
 };
 
@@ -861,7 +866,7 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 }
             }
 
-        } else if(priv->step == STEP_RESTART) {
+        } else if(priv->step == STEP_RESTART || priv->step == STEP_HALF_ANSWER) {
             send_post(gobj, "/restart", "");
 
         } else if(priv->step == STEP_DROP || priv->step == STEP_REFUSED_IN_FLIGHT) {
@@ -938,6 +943,12 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 priv->step_done = TRUE;
                 gobj_post_event(gobj, EV_NEXT_STEP, json_object(), gobj);
             }
+        } else if(priv->step == STEP_HALF_ANSWER) {
+            bad = (status != 200) || kw_get_int(gobj, kw, "body_size", 0, 0) != 2;
+            if(!bad && !priv->step_done) {
+                priv->step_done = TRUE;
+                gobj_post_event(gobj, EV_NEXT_STEP, json_object(), gobj);
+            }
         } else if(priv->step == STEP_GOOD_THEN_GARBAGE) {
             bad = (status != 200) || kw_has_key(kw, "protocol_error");
         } else if(priv->step == STEP_GARBAGE || priv->step == STEP_RAW_REFUSED) {
@@ -991,6 +1002,21 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
         } else if(priv->step == STEP_READS || priv->step == STEP_RESTART) {
             answer_requests(gobj, channel);
+        } else if(priv->step == STEP_HALF_ANSWER) {
+            if(priv->requests == 0 && strstr(gbuffer_cur_rd_pointer(priv->received), "\r\n\r\n")) {
+                priv->requests++;
+                gbuffer_reset_wr(priv->received);
+                gbuffer_reset_rd(priv->received);
+                gobj_send_event(channel, EV_SEND_MESSAGE,
+                    json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)str2gbuf(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nhalf"
+                    )),
+                    gobj
+                );
+                gobj_post_event(gobj, EV_RESTART_CLIENT, json_object(), gobj);
+            } else {
+                answer_requests(gobj, channel);
+            }
         } else if(strstr(gbuffer_cur_rd_pointer(priv->received), "\r\n\r\n")) {
             priv->requests++;
             gbuffer_reset_wr(priv->received);
@@ -1036,12 +1062,19 @@ PRIVATE int ac_send_after_refusal(hgobj gobj, gobj_event_t event, json_t *kw, hg
 }
 
 /***************************************************************************
- *  Step 14: the client stopped and started twice in one turn. The start
- *  waits for the close of the connection, and the second stop takes it back
+ *  Steps 14 and 15: the client stopped and started twice in one turn. The
+ *  start waits for the close of the connection, and the second stop takes it
+ *  back. In step 15, when the client has read the half of the response.
  ***************************************************************************/
 PRIVATE int ac_restart_client(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->step == STEP_HALF_ANSWER &&
+            gobj_read_integer_attr(gobj_bottom_gobj(priv->gobj_client), "rxBytes") == 0) {
+        gobj_post_event(gobj, EV_RESTART_CLIENT, kw, gobj);     // not read yet: looks in the next turn
+        return 0;
+    }
 
     BOOL connected_before = gobj_read_bool_attr(priv->gobj_client, "connected");
     gobj_stop(priv->gobj_client);
@@ -1098,7 +1131,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
 
     } else if(src == priv->gobj_client && priv->step != STEP_FORMS && priv->step != STEP_SLOW &&
-            priv->step != STEP_RESTART &&
+            priv->step != STEP_RESTART && priv->step != STEP_HALF_ANSWER &&
             priv->step < STEP_END && !priv->step_done) {
         priv->step_done = TRUE;
         int expected = 1;

@@ -74,6 +74,12 @@
 
   The client has now its own attribute `connected`. It is false from the stop to the next
   open, and while the TLS handshake goes on.
+- **Security: a stopped `C_PROT_HTTP_CL` does not give the half of an answer to the next
+  request.** An answer with no `Content-Length` ends when its connection closes. If the
+  client was stopped in the middle of one and started again at once, the close of the stop
+  made that half whole. The request that came next took it as its own answer. In
+  `C_AUTH_BFF`, that is the answer of the IdP to the login of another user. No case of it
+  was seen: it needs an IdP that answers with no `Content-Length` and stops in the middle.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

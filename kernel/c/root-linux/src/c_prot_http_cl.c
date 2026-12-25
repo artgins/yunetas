@@ -271,6 +271,13 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_write_bool_attr(gobj, "connected", FALSE);
+    /*
+     *  What is half read is of nobody from here on. Its close ends a
+     *  response with no Content-Length (ac_disconnected), and who started
+     *  the client again meanwhile would take it as the answer of its own
+     *  request.
+     */
+    ghttp_parser_stop(priv->parsing_response);
     if(priv->start_after_close) {
         priv->start_after_close = FALSE;    // the transport is stopped already
     } else {

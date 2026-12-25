@@ -52,7 +52,9 @@ as the answer, and each later answer went to the request after its own.
 to close the connection. If the start comes before the end of that close, the
 client waits for it and then opens the new connection. The request goes at the
 next `EV_ON_OPEN`, as after any start. A `C_TASK` does that by itself: it looks
-at `connected` when it starts.
+at `connected` when it starts. A response half read when the client stops is not
+published: up to 7.39.0 one with no `Content-Length` was, at the close, and the
+next request took it as its answer.
 
 ```C
 /*  a client that closes its connection when it has nothing to send  */
