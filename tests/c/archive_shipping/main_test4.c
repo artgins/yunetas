@@ -50,6 +50,7 @@ PRIVATE char variable_config[]= "\
     },                                                              \n\
     'yuno': {                                                       \n\
         'autoplay': true,                                           \n\
+        'timeout_loop_blocked': 0,                                  \n\
         'required_services': [],                                    \n\
         'public_services': [],                                      \n\
         'service_descriptor': {                                     \n\
@@ -132,32 +133,45 @@ static int register_yuno_and_more(void)
     /*------------------------------*
      *  Start test
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+    json_t *errors_list = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
         "msg", "A directory of copies is not there: its copies are NOT sent until it is",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of the configuration is not good: it is NOT sent",
+        "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",     // files
         "msg", "The name of a store is not good for the keeper: its copies are NOT sent",
-        "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",
+        "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",     // db
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped db
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped one.db
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped two.db
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped db
         "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper does not answer
-        "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper refused it
+        "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper refused it: a long text
+        "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper refused it: no
         "msg", "Alert: somebody has to look at it",     // copy_not_shipped other
+        "msg", "Alert: somebody has to look at it",     // copy_not_shipped other
+        "msg", "Alert: somebody has to look at it",     // copy_not_shipped files
+        "msg", "Alert: somebody has to look at it",     // copy_not_shipped other
+        "msg", "A copy cannot go to the keeper: it is tried again later",     // the keeper does not answer
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of copies of the configuration is not good: its copies are NOT sent",
         "msg", "A directory of the configuration is not good: it is NOT sent",
+        "msg", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",     // files
         "msg", "The name of a store is not good for the keeper: its copies are NOT sent",
         "msg", "backup_directory and copies_directory must be two directories: NOTHING received",
         "msg", "copies_directory must be an absolute path: NO copy is kept",
         "msg", "Copy refused",     // the keeper is not playing
         "msg", "Copy refused",     // its name is not <name>/<copy_id>
         "msg", "Copy refused",     // a part of a copy that nobody began
-        "msg", "Copy refused",     // its node has copies of 1 stores and dire
+        "msg", "Copy refused",     // its node has too many sources
         "msg", "Alert: somebody has to look at it",     // copies_disk_low n/a
-        "msg", "Copy refused"     // no room in the disk of the copies
+        "msg", "Copy refused",     // no room in the disk of the copies
+        "msg", "Alert: somebody has to look at it",     // copies_disk_low n/a
+        "msg", "Copy refused",     // its directory cannot be made
+        "msg", "Alert: somebody has to look at it",     // copy_damaged n/b/1600
+        "msg", "A file of a kept copy is damaged",
+        "msg", "A file of a kept copy is damaged",
+        "msg", "Alert: somebody has to look at it"     // copy_damaged n/b/1500
     );
 
     set_expected_results( // Check that no logs happen

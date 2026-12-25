@@ -313,7 +313,7 @@ again has the same name, so an answer that comes late is as one of now.
 - **A file that grew sends only its tail.** A content file of a store only grows, or is replaced. So
   when the keeper has the same path with a smaller size, it asks with `have` and `have_sha256`, the hash
   that it keeps with the file. The sender reads its first `have` bytes, in slices, and compares. The
-  same: the keeper copies what it has (`FICLONE`, or `copy_file_range()` when the filesystem has no
+  same: the keeper copies what it has (`FICLONE`, or a plain copy when the filesystem has no
   clones), adds the tail and checks the hash of the whole file. Another one, as in a `.md2` with
   flags that changed: the file is sent whole. **Why:** a history with a file for each year had
   1.1 GB in it, and 0.1 MB more each day. The disk of the keeper has a whole file for each
@@ -325,7 +325,7 @@ again has the same name, so an answer that comes late is as one of now.
 
 The list and the manifest are bytes of a peer. The keeper takes only: a node of its certificate, a
 database that is one plain name, a `copy_id` of digits, and paths inside the tree
-(`path_is_inside()`), each one after its directory. It makes only directories and plain files. Two stores of a
+(`path_is_inside()`). It makes only directories and plain files. Two stores of a
 node with a database of the same name: the second one is refused (`store.json`), as in §3. A path with more
 than 30 directories is refused too: the removal of a copy walks 32, so nobody can remove that one. The
 list of a copy that is refused for what the list says does not stay in the disk. A node can have
@@ -334,11 +334,14 @@ list of a copy that is refused for what the list says does not stay in the disk.
 **A node must not empty its own history.** Who controls a node can send bad copies, and `copies_kept` of
 them are enough to remove the good ones. So a copy that arrived in the last `min_kept_days` (2 by default), by
 the clock of the keeper, stays and does not count for `copies_kept`. The good ones are there for those days, and
-the operator has them to see that something is wrong. And a `copy_id` that is more than one hour after that clock is
+the operator has them to see that something is wrong. Those days have a limit too, or a node fills the disk with
+copies that stay: at most 50 copies of a source in one day, and the next one is refused. And a `copy_id` that is more than one hour after that clock is
 refused. If the keeper takes it, it is the newest one, and never `late`, until that time comes.
 
 A copy that leaves less than `min_free_percent` of the disk of the keeper, or of its inodes, is refused, and the
-keeper has the alert `copies_disk_low`. Before that, the copies that did not end go. The alert is over with a whole
+keeper has the alert `copies_disk_low`. **Until the list is linked, the limit is half of that percent.** The list is
+small, and the links take no disk. So a copy that did not end gives the files that it has to the next one, in a disk
+that is a little low, and only then it goes. Before a refusal, the copies that did not end go. The alert is over with a whole
 copy of that source, or 3 hours after the last refusal: a node that has no more copies does not leave it on for ever. It looks at the room before it asks for the list, when it ends the list (it knows
 the bytes to ask for, before the first file), and with each part that arrives, because others write in that
 disk meanwhile.
@@ -406,8 +409,8 @@ side has its alert:
 
 - **The sender**: `copy_not_shipped`, when the newest copy of a source waits more than
   `copy_alert_after` seconds, with the cause. It is over when the keeper says `copy-stored`. After a start the
-  sender does not know what the keeper has, so it waits: 10 minutes with the link closed, and
-  `copy_alert_after` with the link open.
+  sender does not know what the keeper has, so it waits: 10 minutes with the link closed, from the start or from
+  the moment that the link closed, and `copy_alert_after` with the link open.
 - **The keeper**: `copy_late`, when the newest copy that it has of a source is older than its hours.
   If the machine of the origin dies, only the keeper is there to say it. The configuration names the
   sources, so one that never arrived has its alert too:
@@ -434,7 +437,7 @@ A copy that nobody can list is a copy that nobody trusts. Three commands answer 
 questions, and each one gives rows with the same fields always. A text field with no value is `""`, and a
 time with no value is 0. The times are numbers, seconds of UTC. **The directory of the store at its node
 joins the three lists**: `path` in the first one, `origin` in the other two, with `node_uuid`. The lists have no
-pages: the configuration bounds their rows.
+pages: the limits of §7.5 and `copies_kept` bound their rows.
 
 **Which stores does this node have, and which one has no copy?** `list-stores` of the agent
 (role `agent-read`), one row for each store that a yuno of the node opened to write:

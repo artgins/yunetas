@@ -2001,7 +2001,7 @@ it by hand, run the script.
 
 13. [**`tr2_outgoing_why`**](timeranger2/tr2_ship.md#tr2_outgoing_why) — `PUBLIC const char *tr2_outgoing_why(tr2_outgoing_t *out)`
 
-14. [**`tr2_open_arriving`**](timeranger2/tr2_ship.md#tr2_open_arriving) — `PUBLIC tr2_arriving_t *tr2_open_arriving( hgobj gobj, const char *node_directory, json_t *jn_begin, const tr2_arriving_cfg_t *cfg, char *why, BOOL *own_fault )`
+14. [**`tr2_open_arriving`**](timeranger2/tr2_ship.md#tr2_open_arriving) — `PUBLIC tr2_arriving_t *tr2_open_arriving( hgobj gobj, const char *node_directory, json_t *jn_begin, const tr2_arriving_cfg_t *cfg, char *why, BOOL *own_fault, BOOL *no_space )`
 
 15. [**`tr2_close_arriving`**](timeranger2/tr2_ship.md#tr2_close_arriving) — `PUBLIC void tr2_close_arriving(tr2_arriving_t *arriving)`
 

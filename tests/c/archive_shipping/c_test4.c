@@ -11,15 +11,19 @@
  *
  *          1. A bad configuration, directories of copies with a prefix, two
  *             stores with one name, and a name that is not UTF-8.
- *          2. The alert copy_not_shipped after a start, with the link closed.
+ *          2. The alert copy_not_shipped after a start with the link closed,
+ *             and when a link that was open closes. The alerts end when nobody
+ *             wants them.
  *          3. A keeper that does not answer, and answers late: what it says of
  *             a try that is over is not of the next one.
  *          4. The link closes inside the send of a frame.
  *          5. A keeper that refuses with a long text that is not ASCII.
  *          6. The other store of a name goes when the first one is not there. A
  *             directory of copies that appears later. The newest copy of a
- *             store is deleted in the node.
- *          7. The list of a directory with a time that has not come.
+ *             store is deleted in the node. The cause of a refused copy that
+ *             is not here now.
+ *          7. Stopped with the link open, and started again. The list of a
+ *             directory with a time that has not come.
  *
  *          The keeper:
  *
@@ -27,7 +31,9 @@
  *          9. Names that no copy has, more sources than the limit, and the
  *             times of a clock that was wrong.
  *         10. The alert copies_disk_low is over some hours after the last copy
- *             that was refused.
+ *             that was refused. A disk that is full at the begin.
+ *         11. A damaged copy that is read again is damaged until the check
+ *             ends. The check of an older copy does not delay the next one.
  *
  *          The steps are watched with a timer: a test driver, not a yuno.
  *
@@ -36,6 +42,7 @@
  ***********************************************************************/
 #include <string.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include "c_test4.h"
@@ -52,13 +59,28 @@
 #define ANSWER_S        1800
 #define DISK_LOW_S      (3*60*60) // of the keeper
 #define SHORT_MS        200
+#define LIST_OF_ONE     "[\"f\",1,5]\n"        // a file of one byte
+#define SHA_OF_LIST     "528a7b04beba4af144534af101a0439da68e77acb97a0b9b64887bdf4003ed0f"
 #define SHA_OF_NOTHING  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 /***************************************************************************
- *  The clocks of the two gclasses (--wrap)
+ *  The clocks of the two gclasses, and a full disk (--wrap)
  ***************************************************************************/
 PRIVATE uint64_t ms_ahead = 0;          // of the monotonic clock
 PRIVATE BOOL short_answer = FALSE;      // the next wait for an answer is SHORT_MS
+PRIVATE BOOL disk_is_full = FALSE;      // no directory can be made
+
+int __real_mkdir(const char *path, mode_t mode);
+int __wrap_mkdir(const char *path, mode_t mode);
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+    if(disk_is_full) {
+        errno = ENOSPC;
+        return -1;
+    }
+    return __real_mkdir(path, mode);
+}
+
 uint64_t __real_time_in_milliseconds_monotonic(void);
 uint64_t __wrap_time_in_milliseconds_monotonic(void);
 uint64_t __wrap_time_in_milliseconds_monotonic(void)
@@ -126,6 +148,7 @@ typedef struct {
     json_t *jn_frames;              // the headers that came
     BOOL says_stored;               // to each copy-begin
     const char *close_at;           // the link closes in the send of this cmd
+    BOOL closes_later;              // its stop does not say that the link closes
 } GATE_DATA;
 
 
@@ -219,6 +242,13 @@ PRIVATE int gate_mt_start(hgobj gobj)
 PRIVATE void close_gate(hgobj gobj);
 PRIVATE int gate_mt_stop(hgobj gobj)
 {
+    GATE_DATA *gate = gobj_priv_data(gobj);
+
+    if(gate->closes_later) {
+        gate->closes_later = FALSE;
+        gate->is_open = FALSE;
+        return 0;
+    }
     close_gate(gobj);
     return 0;
 }
@@ -286,15 +316,53 @@ PRIVATE void make_copy(hgobj gobj, const char *directory, const char *copy_id)
 }
 
 /***************************************************************************
- *  A command of the sender: its data, yours
+ *  A command that goes well: its data, yours
  ***************************************************************************/
-PRIVATE json_t *command(hgobj service, const char *cmd)
+PRIVATE json_t *command_with(hgobj service, const char *cmd, json_t *kw)    // kw owned
 {
-    json_t *jn_resp = gobj_command(service, cmd, json_object(), service);
+    json_t *jn_resp = gobj_command(service, cmd, kw, service);
     check(kw_get_int(0, jn_resp, "result", -99, KW_REQUIRED) == 0, cmd);
     json_t *jn_data = json_incref(json_object_get(jn_resp, "data"));
     JSON_DECREF(jn_resp)
     return jn_data;
+}
+
+PRIVATE json_t *command(hgobj service, const char *cmd)
+{
+    return command_with(service, cmd, json_object());
+}
+
+/***************************************************************************
+ *  A command of the keeper about a copy of n/b
+ ***************************************************************************/
+PRIVATE void about_copy(hgobj gobj, const char *cmd, const char *copy_id)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_data = command_with(priv->keeper, cmd,
+        json_pack("{s:s, s:s, s:s}", "copy_node", "n", "copy_name", "b", "copy_id", copy_id));
+    JSON_DECREF(jn_data)
+}
+
+/***************************************************************************
+ *  What the check of a copy of n/b says
+ ***************************************************************************/
+PRIVATE BOOL is_check(hgobj gobj, const char *copy_id, const char *state)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL found = FALSE;
+    json_t *jn_rows = command(priv->keeper, "list-copies");
+    size_t idx; json_t *jn_row;
+    json_array_foreach(jn_rows, idx, jn_row) {
+        if(strcmp(kw_get_str(0, jn_row, "name", "", KW_REQUIRED), "b") == 0 &&
+                strcmp(kw_get_str(0, jn_row, "copy_id", "", KW_REQUIRED), copy_id) == 0 &&
+                strcmp(kw_get_str(0, jn_row, "check", "", KW_REQUIRED), state) == 0) {
+            found = TRUE;
+        }
+    }
+    JSON_DECREF(jn_rows)
+    return found;
 }
 
 PRIVATE void rescan(hgobj gobj)
@@ -470,6 +538,7 @@ PRIVATE void create_sender(hgobj gobj)
     char four[PATH_MAX];
     char later[PATH_MAX];
     char files[PATH_MAX];
+    char files_b[PATH_MAX];
     char lists[PATH_MAX];
     build_path(one, sizeof(one), priv->base, "copies1", NULL);
     build_path(two, sizeof(two), priv->base, "copies2", NULL);
@@ -477,9 +546,10 @@ PRIVATE void create_sender(hgobj gobj)
     build_path(four, sizeof(four), priv->base, "copies4", NULL);
     build_path(later, sizeof(later), priv->base, "later", NULL);
     build_path(files, sizeof(files), priv->base, "files", NULL);
+    build_path(files_b, sizeof(files_b), priv->base, "files_b", NULL);
     build_path(lists, sizeof(lists), priv->base, "lists", NULL);
     priv->sender = gobj_create_service("copy_sender", C_COPY_SENDER, json_pack(
-        "{s:[s, s, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}, s, s], s:[{s:s, s:s, s:s}, {s:s, s:s, s:s}], "
+        "{s:[s, s, {s:s, s:s}, {s:s, s:s}, {s:s, s:s}, s, s], s:[{s:s, s:s, s:s}, {s:s, s:s, s:s}, {s:s, s:s, s:s}], "
         "s:s, s:s, s:i, s:i, s:i, s:i}",
         "copy_directories",
             later,
@@ -492,6 +562,7 @@ PRIVATE void create_sender(hgobj gobj)
         "directories",
             "name", "files", "path", files, "after", "one.db",
             "name", "files2", "path", files, "after", "files",
+            "name", "files", "path", files_b, "after", "one.db",
         "lists_directory", lists,
         "node_name", "test_node",
         "window", 0,
@@ -533,7 +604,7 @@ PRIVATE json_t *begin_of(const char *copy, int try_number)
         "list_sha256", SHA_OF_NOTHING,
         "manifest",
             "database", "copy_by_hand",
-            "copy_id", "1500",
+            "copy_id", strrchr(copy, '/')? strrchr(copy, '/') + 1: "1500",
             "directory", "/stores/db",
             "files", 0,
             "bytes", 0
@@ -552,7 +623,9 @@ PRIVATE void prepare(hgobj gobj)
         rmrdir(priv->base);
     }
     mkrdir(priv->base, 02770);
-    in_base(gobj, "mkdir -p copies1/lost+found files kept && mkdir \"copies1/$(printf 'x\\377')\" && echo one >files/one");
+    in_base(gobj, "mkdir -p copies1/lost+found files files_b kept && mkdir \"copies1/$(printf 'x\\377')\" && "
+        "echo '{}' >\"copies1/$(printf 'x\\377')/store.json\" && echo one >files/one");
+    make_copy(gobj, "copies1/of_others/db", "1500");
     make_copy(gobj, "copies1/db", "1500");
     make_copy(gobj, "copies2/db", "1550");
     make_copy(gobj, "copies2/db", "1600");
@@ -671,7 +744,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             check(has_alert("copy_not_shipped", "db (/"), "1. the alert of the second one has its directory");
             {
                 json_t *jn_rows = command(priv->sender, "list-sources");
-                check(json_array_size(jn_rows) == 5, "1. a source of something that is no store");
+                check(json_array_size(jn_rows) == 6, "1. a source of something that is no store");
                 JSON_DECREF(jn_rows)
             }
             check(!has_alert("copy_not_shipped", "one.db"), "2. an alert before the link could open");
@@ -682,6 +755,8 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             rescan(gobj);
             check(has_alert("copy_not_shipped", "one.db"), "2. the link did not open in some minutes");
             check(!has_alert("copy_not_shipped", "files"), "2. a directory with no list yet");
+            check(is_source(gobj, "files", "waiting", "", "") &&
+                is_source(gobj, "files", "failed", "", "another source has that name"), "1. two directories with one name");
 
             short_answer = TRUE;
             open_gate(priv->out);
@@ -775,6 +850,39 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             check(in_base(gobj, "test $(ls lists/files | wc -l) = 1"), "5. the list of the directory");
             check(is_source(gobj, "db", "failed", "", "another source has that name"), "6. the second one of the name");
+
+            /*
+             *  The link closes a long time after the play
+             */
+            out->says_stored = FALSE;
+            make_copy(gobj, "later/other", "1890");
+            rescan(gobj);
+            close_gate(priv->out);
+            check(is_source(gobj, "other", "waiting", "", "the link with the keeper is closed"), "2. a new one, with no link");
+            check(!has_alert("copy_not_shipped", "other"), "2. an alert when the link closes");
+            {
+                json_t *jn_filter = json_pack("{s:s}", "__gclass_name__", C_TIMER);
+                hgobj timer = gobj_find_child(priv->sender, jn_filter);
+                check(gobj_read_integer_attr(timer, "msec") > 500*1000, "2. the time of the alert, with no link");
+            }
+            open_gate(priv->out);
+            next_step(gobj);
+            break;
+
+        case 9:
+            /*
+             *  A copy that the keeper refused is not here now
+             */
+            if(!is_last(priv->out, "copy-begin", "copy", "other/1890")) {
+                break;
+            }
+            keeper_says(priv->out, "copy-refused", 0, json_pack("{s:s}", "msg", "no"));
+            check(is_source(gobj, "other", "failed", "", "the keeper refused it: no"), "5. the refused one");
+            in_base(gobj, "rm -rf later/other/1890");
+            rescan(gobj);
+            check(is_source(gobj, "other", "no-copy", "", "") && !is_source(gobj, "other", "no-copy", "", "refused"),
+                "5. the cause of a copy that is not here");
+            out->says_stored = TRUE;
             forget_frames(priv->out);
             in_base(gobj, "rm -rf copies3/db copies2/db/1600");
             make_copy(gobj, "later/other", "1900");
@@ -782,7 +890,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 9:
+        case 10:
             if(!is_source(gobj, "db", "stored", "1800", "") || !is_source(gobj, "other", "stored", "1900", "")) {
                 break;
             }
@@ -794,15 +902,72 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 10:
+        case 11:
             if(!is_source(gobj, "other", "stored", "1950", "")) {
                 break;      // nobody said rescan: the watch is on
+            }
+            check(!has_alert("copy_not_shipped", "files ("), "2. an alert before its time");
+            gobj_write_integer_attr(priv->sender, "copy_alert_after", 1);
+            next_step(gobj);
+            break;
+
+        case 12:
+            if(!has_alert("copy_not_shipped", "files (")) {
+                break;
+            }
+            gobj_write_integer_attr(priv->sender, "copy_alert_after", 0);
+            check(!has_alert("copy_not_shipped", ""), "2. an alert that nobody wants");
+            gobj_write_integer_attr(priv->sender, "copy_alert_after", ALERT_AFTER_S);
+
+            /*
+             *  A keeper that does not answer, and a new time for it
+             */
+            out->says_stored = FALSE;
+            make_copy(gobj, "later/other", "1960");
+            rescan(gobj);
+            next_step(gobj);
+            break;
+
+        case 13:
+            if(!is_last(priv->out, "copy-begin", "copy", "other/1960")) {
+                break;
+            }
+            keeper_says(priv->out, "copy-want", 0, json_pack("{s:[]}", "lines"));
+            gobj_write_integer_attr(priv->sender, "answer_timeout", 1);
+            next_step(gobj);
+            break;
+
+        case 14:
+            if(!is_source(gobj, "other", "failed", "1950", "the keeper does not answer")) {
+                break;
+            }
+
+            /*
+             *  Stopped with the link open, and started again
+             */
+            gobj_write_integer_attr(priv->sender, "answer_timeout", ANSWER_S);
+            out->closes_later = TRUE;
+            end_sender(gobj);
+            check(!out->is_open, "7. its gate was stopped");
+            make_copy(gobj, "later/third", "1970");
+            gobj_start(priv->sender);
+            check(gobj_play(priv->sender) == 0, "7. it plays again");
+            check(is_source(gobj, "third", "waiting", "", "the link with the keeper is closed"), "7. the link of before");
+            out->says_stored = TRUE;
+            open_gate(priv->out);
+            rescan(gobj);       // the one that failed too
+            next_step(gobj);
+            break;
+
+        case 15:
+            if(!is_source(gobj, "other", "stored", "1960", "") || !is_source(gobj, "third", "stored", "1970", "")) {
+                break;
             }
             end_sender(gobj);
             next_step(gobj);
             break;
 
-        case 11:
+        case 16:
             if(priv->polls < 20) {
                 break;
             }
@@ -815,7 +980,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 12:
+        case 17:
             if(!is_source(gobj, "files", "stored", NULL, "")) {
                 break;
             }
@@ -826,7 +991,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 13:
+        case 18:
             if(priv->polls < 20) {
                 break;
             }
@@ -878,7 +1043,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 14:
+        case 19:
             if(!is_last(priv->in, "copy-want", "copy", "a/1500")) {
                 break;
             }
@@ -894,12 +1059,24 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             gobj_start(priv->keeper);
             gobj_play(priv->keeper);
-            comes(priv->in, "c1", begin_of("a/1500", 10), NULL);
+            {
+                json_t *jn_begin = begin_of("a/1500", 10);
+                json_t *jn_manifest = json_object_get(jn_begin, "manifest");
+                json_object_set_new(jn_begin, "list_sha256", json_string(SHA_OF_LIST));
+                json_object_set_new(jn_manifest, "files", json_integer(1));
+                json_object_set_new(jn_manifest, "bytes", json_integer(1));
+                comes(priv->in, "c1", jn_begin, NULL);
+            }
             next_step(gobj);
             break;
 
-        case 15:
+        case 20:
             if(!is_last(priv->in, "copy-refused", "msg", "no room in the disk")) {
+                if(last_frame(priv->in, "copy-want")) {     // there is room for the list
+                    forget_frames(priv->in);
+                    comes(priv->in, "c1", json_pack("{s:s, s:s, s:i, s:i, s:i, s:s}",
+                        "cmd", "copy-data", "copy", "a/1500", "try", 10, "line", 0, "offset", 0, "sha256", SHA_OF_LIST), LIST_OF_ONE);
+                }
                 break;
             }
             check(has_alert("copies_disk_low", "n/a"), "10. a disk with no room");
@@ -909,19 +1086,60 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 16:
+        case 21:
             if(priv->polls < 2*SHORT_MS/POLL_MS) {
                 break;
             }
             gobj_pause(priv->keeper);
             gobj_play(priv->keeper);
             check(!has_alert("copies_disk_low", "n/a"), "10. it is never over");
+            disk_is_full = TRUE;
+            forget_frames(priv->in);
+            comes(priv->in, "c1", begin_of("a/1501", 11), NULL);
+            disk_is_full = FALSE;
+            check(is_last(priv->in, "copy-refused", "msg", "its directory cannot be made"), "10. a disk that is full");
+            check(has_alert("copies_disk_low", "n/a"), "10. a disk that is full, at the begin");
+
+            /*
+             *  A damaged copy that is read again, and an older one
+             */
+            make_copy(gobj, "kept/n/b", "1500");
+            make_copy(gobj, "kept/n/b", "1550");
+            make_copy(gobj, "kept/n/b", "1600");
+            in_base(gobj, "echo '{\"directory\": \"/stores/b\"}' >kept/n/b/store.json && echo '{\"check\": \"damaged\", \"checked_t\": 1700, \"damaged_files\": 1}' >kept/n/b/1600/check.json");
+            gobj_pause(priv->keeper);
+            gobj_play(priv->keeper);
+            check(has_alert("copy_damaged", "n/b/1600"), "11. a damaged copy");
+            about_copy(gobj, "check-copy", "1600");
+            about_copy(gobj, "delete-copy", "1550");
+            check(is_check(gobj, "1600", "checking"), "11. it is read again");
+            check(has_alert("copy_damaged", "n/b/1600"), "11. it is damaged until the check ends");
+            next_step(gobj);
+            break;
+
+        case 22:
+            if(!is_check(gobj, "1600", "damaged") || priv->polls < 1100/POLL_MS) {
+                break;      // the next check has another second
+            }
+            check(in_base(gobj, "! ls -d kept/n/b/.old* 2>/dev/null"), "11. the deleted one goes first");
+            check(in_base(gobj, "tr -d ' \\n' <kept/.sources.json | grep -q '\"n/b\":{[^}]*\"checked_t\":[1-9]'"),
+                "11. when the newest one was read");
+            in_base(gobj, "cp kept/.sources.json sources_before");
+            about_copy(gobj, "check-copy", "1500");
+            next_step(gobj);
+            break;
+
+        case 23:
+            if(!is_check(gobj, "1500", "damaged")) {
+                break;
+            }
+            check(in_base(gobj, "cmp kept/.sources.json sources_before"), "11. an older one is not the newest one");
             gobj_pause(priv->keeper);
             gobj_stop(priv->keeper);
             next_step(gobj);
             break;
 
-        case 17:
+        case 24:
             if(priv->polls >= 20) {
                 clear_timeout0(priv->timer);
                 set_yuno_must_die();

@@ -136,17 +136,22 @@ what it gives.
 `C_COPY_SENDER`, with a keeper that fails:
 
 - A bad configuration: a path that is not absolute, a prefix that is not one plain name, and a directory after
-  another directory. A name that is not UTF-8, and `lost+found`.
+  another directory. A name that is not UTF-8, and directories that have no copies of a store.
+- Two plain directories with the same name: the second one has a row and an alert.
 - Two stores with the same name: the second one has an alert with its directory, and it goes when the first one
   is not there any more. A directory of copies with a prefix.
 - A directory of copies that appears later, and its marks.
 - The alert `copy_not_shipped` does not start at the start, and starts 10 minutes later if the link did not
-  open (`--wrap=time_in_milliseconds_monotonic`).
+  open (`--wrap=time_in_milliseconds_monotonic`). It does not start when a link that was open for a long time
+  closes. It ends when somebody writes 0 in `copy_alert_after`.
 - A keeper that does not answer (`answer_timeout`), and answers when the next copy goes. That answer counts for
   nothing.
 - A link that closes inside the send of a `copy-begin` and of a `copy-data`.
 - A keeper that refuses with a text that is longer than the limit, with the limit in the middle of a letter.
-- The newest copy of a store is deleted in the node.
+- The newest copy of a store is deleted in the node. A copy that the keeper refused is not there now, and its cause
+  goes with it.
+- A sender that stops with its link open, and starts again with the link closed.
+- A new `answer_timeout` while a copy goes.
 - The list of a directory with a time that has not come: it does not go, and there is another list.
 
 `archive_keeper`, with a node that fails:
@@ -156,7 +161,10 @@ what it gives.
 - One source more than `max_sources_per_node`.
 - The number `try` of the node, in what the keeper asks for and in what it refuses.
 - `.sources.json` with times that have not come.
-- The alert `copies_disk_low` is over after some hours with no refusal (`--wrap=start_msectimer`).
+- The alert `copies_disk_low` is over after some hours with no refusal (`--wrap=start_msectimer`). A disk that is
+  full when the copy begins (`--wrap=mkdir`) starts it too.
+- A damaged copy that is read again is damaged until the check ends. The check of an older copy is not the one of the
+  newest.
 
 ## Run
 

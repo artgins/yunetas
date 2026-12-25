@@ -125,8 +125,10 @@ async def running_again(ws, old_pid, secs=15):
 
 
 async def run_when_gone(ws):
+    """The process ends before the agent sees that its link closed: run-yuno needs both"""
     for i in range(100):
-        if not sandbox.processes_named("status_teller"):
+        r = await ask(ws, "list-yunos", {"id": YID})
+        if not sandbox.processes_named("status_teller") and not (r.get("data") or [{}])[0].get("yuno_running"):
             break
         await asyncio.sleep(0.1)
     return await sandbox.run_and_wait(ws, YID)

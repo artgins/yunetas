@@ -114,7 +114,7 @@ PRIVATE void end_all_work(hgobj gobj);
 PRIVATE void save_sources(hgobj gobj);
 PRIVATE void copy_failed(hgobj gobj, receiving_t *receiving);
 PRIVATE void queue_removals(hgobj gobj);
-PRIVATE void queue_check(hgobj gobj, json_t *jn_row);
+PRIVATE void queue_check(hgobj gobj, json_t *jn_row, BOOL newest);
 PRIVATE void queue_removal(hgobj gobj, const char *node, const char *name);
 PRIVATE receiving_t *receiving_of_copy(hgobj gobj, const char *node, const char *name, const char *copy_id);
 PRIVATE void refuse_copy(
@@ -452,6 +452,17 @@ PRIVATE json_int_t number_of(json_t *jn_row, const char *field)
 }
 
 /***************************************************************************
+ *  A damaged copy that is read again is damaged until the check says that it
+ *  is not
+ ***************************************************************************/
+PRIVATE BOOL is_damaged(json_t *jn_row)
+{
+    const char *check = text_of(jn_row, "check");
+    return (strcmp(check, "damaged") == 0 ||
+        (strcmp(check, "checking") == 0 && number_of(jn_row, "damaged_files") > 0))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -465,7 +476,7 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     char source[2*NAME_MAX + 2];
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
-        damaged += strcmp(text_of(jn_row, "check"), "damaged") == 0? 1: 0;
+        damaged += is_damaged(jn_row)? 1: 0;
         snprintf(source, sizeof(source), "%s/%s", text_of(jn_row, "node"), text_of(jn_row, "name"));
         if(strcmp(source, last_source) != 0) {
             snprintf(last_source, sizeof(last_source), "%s", source);
@@ -524,7 +535,9 @@ PRIVATE json_t *cmd_check_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         jn_comment = json_sprintf("%s: there is no such copy, or it is not whole, see list-copies",
             gobj_yuno_role_plus_name());
     } else {
-        queue_check(gobj, jn_row);
+        json_t *jn_newest = find_row(gobj, node, name, "");
+        queue_check(gobj, jn_row, strcmp(text_of(jn_newest, "copy_id"), text_of(jn_row, "copy_id")) == 0);
+        JSON_DECREF(jn_newest)
         jn_comment = json_sprintf("%s: the copy %s of '%s/%s' will be read, see the result in list-copies",
             gobj_yuno_role_plus_name(), text_of(jn_row, "copy_id"), node, name);
     }
@@ -925,7 +938,7 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
         snprintf(source, sizeof(source), "%s/%s", node, name);
 
         json_t *jn_source = known_source(gobj, source, now, &changed);
-        if(whole && strcmp(text_of(jn_row, "check"), "damaged") == 0) {
+        if(whole && is_damaged(jn_row)) {
             snprintf(id, sizeof(id), "copy_damaged %s/%s", source, text_of(jn_row, "copy_id"));
             json_object_set_new(jn_on, id, json_true());
             say_alert(gobj, TRUE, "copy_damaged", id + strlen("copy_damaged "),
@@ -946,7 +959,7 @@ PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name
             json_int_t left = since_t + priv->check_days*DAY_S - now;
             if(priv->check_days > 0 && left <= 0) {
                 if(test_msectimer(priv->t_check_again) || priv->t_check_again == 0) {
-                    queue_check(gobj, jn_row);
+                    queue_check(gobj, jn_row, TRUE);
                 }
             } else if(priv->check_days > 0) {
                 next = MIN(next, left);
@@ -1258,6 +1271,7 @@ PRIVATE void on_begin(
     }
     char why[TR2_SHIP_WHY_SIZE];
     BOOL own_fault = FALSE;
+    BOOL no_space = FALSE;
     tr2_arriving_cfg_t cfg = {
         .yev_loop = yuno_event_loop(),
         .copies_kept = (int)priv->copies_kept,
@@ -1268,10 +1282,13 @@ PRIVATE void on_begin(
         .wake = wake_receiving,
         .user_data = receiving
     };
-    receiving->arriving = tr2_open_arriving(gobj, node_directory, jn_frame, &cfg, why, &own_fault);
+    receiving->arriving = tr2_open_arriving(gobj, node_directory, jn_frame, &cfg, why, &own_fault, &no_space);
     if(!receiving->arriving) {
         GBMEM_FREE(receiving)
-        refuse_copy(gobj, channel_gobj, channel, copy, try_number, why, own_fault);
+        if(no_space) {
+            say_disk_low(gobj, source);
+        }
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, why, own_fault && !no_space);
         return;
     }
     receiving->gobj = gobj;
@@ -1477,11 +1494,12 @@ PRIVATE void queue_removals(hgobj gobj)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE void queue_check(hgobj gobj, json_t *jn_row)
+PRIVATE void queue_check(hgobj gobj, json_t *jn_row, BOOL newest)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     if(!is_checking(gobj, text_of(jn_row, "path"))) {
+        json_object_set_new(jn_row, "newest", json_boolean(newest));
         json_array_append(priv->jn_checks, jn_row);
         set_timeout0(priv->timer0, REST_MS);
     }
@@ -1507,8 +1525,10 @@ PRIVATE BOOL work_check(hgobj gobj)
         snprintf(source, sizeof(source), "%s/%s", text_of(priv->jn_checking, "node"), text_of(priv->jn_checking, "name"));
         json_t *jn_source = json_object_get(priv->jn_sources, source);
         json_t *jn_report = tr2_check_report(priv->check);
-        json_object_set(jn_source, "checked_t", json_object_get(jn_report, "checked_t"));
-        save_sources(gobj);
+        if(json_is_true(json_object_get(priv->jn_checking, "newest"))) {    // an older one does not delay the next check
+            json_object_set(jn_source, "checked_t", json_object_get(jn_report, "checked_t"));
+            save_sources(gobj);
+        }
         if(gobj_trace_level(gobj) & TRACE_COPIES) {
             gobj_trace_msg(gobj, "copy %s of '%s' checked: %s",
                 text_of(priv->jn_checking, "copy_id"), source, text_of(jn_report, "check"));
@@ -1566,15 +1586,15 @@ PRIVATE void work_in_background(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(priv->check) {
-        work_check(gobj);
-    } else if(priv->removal) {
+    if(priv->removal) {     // before a check, that can be long: somebody can need that room
         if(tr2_removal_step(priv->removal, SLICE_MS) != TR2_SHIP_BUSY) {
             tr2_close_removal(priv->removal);       // Error already logged
             priv->removal = NULL;
         }
+    } else if(priv->check) {
+        work_check(gobj);
     }
-    if(priv->check || next_job(gobj)) {
+    if(next_job(gobj)) {
         set_timeout0(priv->timer0, REST_MS);
     }
 }

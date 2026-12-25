@@ -82,6 +82,7 @@
 #define TAIL_MIN            (64*1024)   // a file shorter than this comes whole again
 #define DAMAGED_SAID        20
 #define MAX_PARTS           3           // copies of a source that did not end, over the one that arrives
+#define MAX_COPIES_A_DAY    50          // of a source: the recent ones stay, and each new one reads them
 #define KEPT_MODE_DIR       02770
 #define KEPT_MODE_FILE      0660
 
@@ -216,6 +217,7 @@ struct tr2_arriving_s {
     json_int_t bytes_here;
     json_int_t bytes_new;       // came by the network
 
+    BOOL linked;                // the list was read: the files of other copies are in this one
     BOOL own_fault;
     BOOL no_space;
     char why[TR2_SHIP_WHY_SIZE];
@@ -305,6 +307,14 @@ PRIVATE void sha256_so_far(const sha256_ctx_t *ctx, char hex[SHA256_HEX_LEN + 1]
 {
     sha256_ctx_t copy = *ctx;
     sha256_final_hex(&copy, hex, SHA256_HEX_LEN + 1);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL is_no_space(int err)
+{
+    return (err == ENOSPC || err == EDQUOT)? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -812,7 +822,7 @@ PRIVATE tr2_ship_t arriving_failed(tr2_arriving_t *arriving, const char *msg, co
     }
     arriving->state = ARRIVE_FAILED;
     arriving->own_fault = own_fault;
-    arriving->no_space = (err == ENOSPC || err == EDQUOT)? TRUE: FALSE;
+    arriving->no_space = is_no_space(err);
     say_why(arriving->why, "%s: '%s'%s%s", msg, path, err? ": ": "", err? strerror(err): "");
     return TR2_SHIP_FAILED;
 }
@@ -935,11 +945,12 @@ PRIVATE BOOL is_whole(const char *path, const struct stat *st, json_int_t size, 
  *  Of which store are the copies of this directory. Return 0, or -1 with
  *  `why`
  ***************************************************************************/
-PRIVATE int own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault)
+PRIVATE int own_kept_directory(const char *base, const char *directory, char *why, BOOL *own_fault, BOOL *no_space)
 {
     char path[PATH_MAX];
     *own_fault = TRUE;
     if(!is_directory(base) && mkrdir(base, KEPT_MODE_DIR) < 0) {
+        *no_space = is_no_space(errno);
         say_why(why, "the directory of its copies cannot be made: '%s'", base);
         return -1;
     }
@@ -972,6 +983,7 @@ PRIVATE int own_kept_directory(const char *base, const char *directory, char *wh
     jn_owner = json_pack("{s:s}", "directory", directory);
     unlink(path);   // damaged, or not there
     if(tr2_write_json_file(path, jn_owner, KEPT_MODE_FILE, TRUE) < 0) {
+        *no_space = is_no_space(errno);
         say_why(why, "the directory of its copies cannot be written: %s", strerror(errno));
         ret = -1;
     }
@@ -1040,6 +1052,35 @@ PRIVATE int count_sources(const char *node_directory)
 }
 
 /***************************************************************************
+ *  A copy that arrived in the last days. The time is the one of this machine:
+ *  the one of its name is the word of a node. One that has not come is of a
+ *  clock that was wrong
+ ***************************************************************************/
+PRIVATE BOOL arrived_lately(const char *base, const char *copy_id, int days)
+{
+    char path[PATH_MAX];
+    if(days <= 0 || snprintf(path, sizeof(path), "%s/%s/" ARRIVAL_FILE, base, copy_id) >= (int)sizeof(path)) {
+        return FALSE;
+    }
+    json_t *jn_arrival = tr2_read_json_file(path);
+    json_int_t arrived_t = json_integer_value(json_object_get(jn_arrival, "arrived_t"));
+    json_int_t now = (json_int_t)time_in_seconds();
+    JSON_DECREF(jn_arrival)
+    return (arrived_t + (json_int_t)days*24*60*60 > now && arrived_t <= now + TR2_CLOCKS_APART_S)? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A node that sends small copies one behind another. They arrive in the order
+ *  of their names: one of them says it, and the others are not read
+ ***************************************************************************/
+PRIVATE BOOL arrived_too_many(const char *base, json_t *jn_names)
+{
+    size_t size = json_array_size(jn_names);
+    return (size >= MAX_COPIES_A_DAY && arrived_lately(base,
+        json_string_value(json_array_get(jn_names, size - MAX_COPIES_A_DAY)), 1))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The names of the other copies of the source that did not end: yours
  ***************************************************************************/
 PRIVATE json_t *other_parts(tr2_arriving_t *arriving)
@@ -1066,7 +1107,7 @@ PRIVATE int retire_parts(tr2_arriving_t *arriving, size_t keep)
 {
     char part[PATH_MAX];
     char old[PATH_MAX];
-    char old_name[NAME_MAX + 16];
+    char old_name[NAME_MAX + 16];       // not longer than its name: a path of it can have no room for more
     int retired = 0;
     json_t *jn_names = other_parts(arriving);
     while(json_array_size(jn_names) > keep) {
@@ -1081,7 +1122,7 @@ PRIVATE int retire_parts(tr2_arriving_t *arriving, size_t keep)
             }
         }
         const char *name = json_string_value(json_array_get(jn_names, oldest));
-        snprintf(old_name, sizeof(old_name), OLD_PREFIX "%s", name + 1);
+        snprintf(old_name, sizeof(old_name), OLD_PREFIX "%s", name + strlen(PART_PREFIX));
         if(tr2_join_path(part, sizeof(part), arriving->base, name) < 0 ||
                 tr2_join_path(old, sizeof(old), arriving->base, old_name) < 0 || rename(part, old) < 0) {
             gobj_log_error(arriving->gobj, 0,
@@ -1177,11 +1218,13 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     json_t *jn_begin,
     const tr2_arriving_cfg_t *cfg,
     char *why,
-    BOOL *own_fault
+    BOOL *own_fault,
+    BOOL *no_space
 )
 {
     why[0] = 0;
     *own_fault = FALSE;
+    *no_space = FALSE;
 
     /*
      *  The words of a peer
@@ -1260,7 +1303,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
         *own_fault = FALSE;
         say_why(why, "its node has copies of %d stores and directories here, and no more are taken", cfg->max_sources);
     } else if(own_kept_directory(arriving->base,
-            json_string_value(json_object_get(jn_manifest, "directory")), why, own_fault) == 0) {
+            json_string_value(json_object_get(jn_manifest, "directory")), why, own_fault, no_space) == 0) {
         if(tr2_is_copy(arriving->base, copy_id)) {
             arriving->state = ARRIVE_DONE;
             return arriving;
@@ -1272,8 +1315,13 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
             *own_fault = FALSE;
             say_why(why, "there is a newer copy of it here, %s", newest);
         }
+        BOOL many = arrived_too_many(arriving->base, jn_names);
+        if(!older && many) {
+            *own_fault = FALSE;
+            say_why(why, "%d copies of it arrived in the last day, and no more are taken", MAX_COPIES_A_DAY);
+        }
         JSON_DECREF(jn_names)
-        if(!older) {
+        if(!older && !many) {
             if((mkdir(arriving->part, KEPT_MODE_DIR) == 0 || errno == EEXIST) &&
                     (mkdir(arriving->tree, KEPT_MODE_DIR) == 0 || errno == EEXIST)) {
                 json_object_set_new(arriving->dirs, arriving->part, json_true());
@@ -1288,6 +1336,7 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
                     return arriving;
                 }
             }
+            *no_space = is_no_space(errno);
             say_why(why, "its directory cannot be made: '%s': %s", arriving->part, strerror(errno));
         }
     }
@@ -1518,10 +1567,12 @@ PRIVATE tr2_ship_t sync_files(tr2_arriving_t *arriving)
 }
 
 /***************************************************************************
- *  Is there room for `bytes` that are to come, and for the part of the disk
- *  that stays free? Return 1, 0, or -1 with the shipping failed
+ *  Is there room for `bytes` that are to come, in `files`, and for the part of
+ *  the disk that stays free? Return 1, 0, or -1 with the shipping failed.
+ *  Until the list was read the half of that part is enough: the files that
+ *  other copies brought are not lost for a disk that is a little low
  ***************************************************************************/
-PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes)
+PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes, json_int_t files)
 {
     struct statvfs vfs;
     if(bytes <= 0) {
@@ -1531,14 +1582,18 @@ PRIVATE int look_at_room(tr2_arriving_t *arriving, json_int_t bytes)
         arriving_failed(arriving, "the room of the disk cannot be read", arriving->part, errno);
         return -1;
     }
+    double percent = (double)arriving->cfg.min_free_percent;
+    if(!arriving->linked) {
+        percent /= 2;
+    }
     double total = (double)vfs.f_blocks*(double)vfs.f_frsize;
     double left = (double)vfs.f_bavail*(double)vfs.f_frsize - (double)bytes;
-    if(left < 0 || left*100 < total*(double)arriving->cfg.min_free_percent) {
+    if(left < 0 || left*100 < total*percent) {
         return 0;
     }
     // some filesystems have no number of inodes, and say 0
-    return (vfs.f_files > 0 &&
-        (double)vfs.f_favail*100 < (double)vfs.f_files*(double)arriving->cfg.min_free_percent)? 0: 1;
+    double inodes = (double)vfs.f_favail - (double)files;
+    return (vfs.f_files > 0 && (inodes < 0 || inodes*100 < (double)vfs.f_files*percent))? 0: 1;
 }
 
 PRIVATE void no_room(tr2_arriving_t *arriving, json_int_t bytes)
@@ -1563,17 +1618,18 @@ PRIVATE void begin_link(tr2_arriving_t *arriving)
     arriving->files_here = 0;
     arriving->bytes_here = 0;
     arriving->bytes_new = 0;
+    arriving->linked = FALSE;
     arriving->state = ARRIVE_LINK;
 }
 
 /***************************************************************************
  *  With no room, the copies that did not end go, and it is looked at again: the
- *  good files that they had are in this one already. Return 1 (there is room),
- *  0 (they go now), or -1 with the shipping failed
+ *  good files that they had are in this one already, if it read the list. Return 1
+ *  (there is room), 0 (they go now), or -1 with the shipping failed
  ***************************************************************************/
-PRIVATE int need_room(tr2_arriving_t *arriving, json_int_t bytes)
+PRIVATE int need_room(tr2_arriving_t *arriving, json_int_t bytes, json_int_t files)
 {
-    int room = look_at_room(arriving, bytes);
+    int room = look_at_room(arriving, bytes, files);
     if(room != 0) {
         return room;
     }
@@ -1607,7 +1663,7 @@ PRIVATE tr2_ship_t look_at_list(tr2_arriving_t *arriving)
             sha256_init(&arriving->list_hash);
         }
         if(!arriving->list) {
-            int room = need_room(arriving, arriving->list_size);
+            int room = need_room(arriving, arriving->list_size + 1, 1);     // a copy with no files has an empty list
             if(room <= 0) {
                 return room < 0? TR2_SHIP_FAILED: TR2_SHIP_BUSY;
             }
@@ -1638,6 +1694,9 @@ PRIVATE tr2_ship_t look_at_list(tr2_arriving_t *arriving)
     }
     if(tr2_join_path(path, sizeof(path), arriving->part, COPY_LIST) == 0) {
         json_object_set_new(arriving->dirs, path, json_true());     // the link that brought it could end before its sync
+        if(setxattr(path, SHA_ATTR, hex, SHA256_HEX_LEN, 0) < 0) {  // or before its mark, and the check asks for it
+            return arriving_failed(arriving, "the list cannot have its sha256, an extended attribute", COPY_LIST, errno);
+        }
     }
     begin_link(arriving);
     return TR2_SHIP_BUSY;
@@ -1689,7 +1748,7 @@ PRIVATE tr2_ship_t link_file(tr2_arriving_t *arriving, const char *rel, json_int
     }
 
     if(size == 0) {
-        int room = need_room(arriving, 1);
+        int room = need_room(arriving, 1, 1);
         if(room <= 0) {
             return room < 0? TR2_SHIP_FAILED: TR2_SHIP_BUSY;
         }
@@ -1743,7 +1802,8 @@ PRIVATE tr2_ship_t end_link(tr2_arriving_t *arriving)
             arriving->list_bytes != json_integer_value(json_object_get(arriving->jn_manifest, "bytes"))) {
         return arriving_failed(arriving, "its list is not the one of its manifest", COPY_LIST, 0);
     }
-    int room = need_room(arriving, arriving->bytes_to_come);
+    arriving->linked = TRUE;
+    int room = need_room(arriving, arriving->bytes_to_come, arriving->list_files - arriving->files_here);
     if(room <= 0) {
         return room < 0? TR2_SHIP_FAILED: TR2_SHIP_BUSY;
     }
@@ -1833,7 +1893,7 @@ PRIVATE tr2_ship_t link_line(tr2_arriving_t *arriving)
         return ret < 0? TR2_SHIP_FAILED: end_link(arriving);
     }
     if(is_dir) {
-        int room = need_room(arriving, 1);
+        int room = need_room(arriving, 1, 1);
         if(room <= 0) {
             return room < 0? TR2_SHIP_FAILED: TR2_SHIP_BUSY;
         }
@@ -2039,6 +2099,7 @@ PRIVATE tr2_ship_t end_files(tr2_arriving_t *arriving)
     }
     json_object_set_new(arriving->dirs, manifest_path, json_true());
     json_object_set_new(arriving->dirs, arrival_path, json_true());
+    json_object_set_new(arriving->dirs, arriving->part, json_true());
     start_sync(arriving, arriving->dirs);
     arriving->state = ARRIVE_SYNC_WAIT;
     return TR2_SHIP_BUSY;
@@ -2054,26 +2115,16 @@ PRIVATE tr2_ship_t name_kept_copy(tr2_arriving_t *arriving)
         return arriving_failed(arriving, "it is whole, and it cannot be named", arriving->part, errno);
     }
     json_t *jn_base = json_pack("{s:b}", arriving->base, 1);
+    char *slash;
+    snprintf(path, sizeof(path), "%s", arriving->base);
+    for(int up = 0; up < 2 && (slash = strrchr(path, '/')) != NULL && slash != path; up++) {
+        *slash = 0;     // the first copy made the directory of its source, and the one of its node
+        json_object_set_new(jn_base, path, json_true());
+    }
     start_sync(arriving, jn_base);
     JSON_DECREF(jn_base)
     arriving->state = ARRIVE_NAME_WAIT;
     return TR2_SHIP_BUSY;
-}
-
-/***************************************************************************
- *  A copy that arrived in the last days. The time is the one of this machine:
- *  the one of its name is the word of a node
- ***************************************************************************/
-PRIVATE BOOL arrived_lately(const char *base, const char *copy_id, int days)
-{
-    char path[PATH_MAX];
-    if(days <= 0 || snprintf(path, sizeof(path), "%s/%s/" ARRIVAL_FILE, base, copy_id) >= (int)sizeof(path)) {
-        return FALSE;
-    }
-    json_t *jn_arrival = tr2_read_json_file(path);
-    json_int_t arrived_t = json_integer_value(json_object_get(jn_arrival, "arrived_t"));
-    JSON_DECREF(jn_arrival)
-    return arrived_t + (json_int_t)days*24*60*60 > (json_int_t)time_in_seconds()? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -2219,7 +2270,7 @@ PUBLIC int tr2_arriving_data(tr2_arriving_t *arriving, json_t *kw, const char *d
             return -1;
         }
     }
-    int room = look_at_room(arriving, (json_int_t)size);    // others write in that disk meanwhile
+    int room = look_at_room(arriving, (json_int_t)size, 0);     // others write in that disk meanwhile
     if(room <= 0) {
         if(room == 0) {
             no_room(arriving, (json_int_t)size);

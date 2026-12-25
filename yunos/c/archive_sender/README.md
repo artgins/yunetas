@@ -348,8 +348,10 @@ then sends only the copies.
 ### What it sends
 
 - **Each store that has copies in `copy_directories`.** The sender finds them. You
-  do not write their names in the configuration. Thus a directory of the machine that has
-  nothing to do with the node must not be there. `lost+found` is not a store.
+  do not write their names in the configuration. A directory in there is one of a store if it has
+  `store.json`, the file that `C_TRANGER` leaves with the first copy, or if it has a copy that is whole.
+  The sender ignores the other ones, and it does not look inside them. If a directory of
+  copies has another one inside, write the two of them in `copy_directories`.
 - **Each directory of `directories`.** A directory that is not a store, for
   example the binaries that a node keeps. The keeper has versions of it.
 - Only the newest copy goes, one source at a time. The keeper asks for the files
@@ -363,7 +365,8 @@ offers the newest copy of each source, and a keeper that has it says so.
 
 The keeper has one directory for each name of a node. If two directories of copies have a store
 with the same name, for example `events`, only the first one goes. The second one has an ERROR
-and the alert `copy_not_shipped`, whose id is the name and the directory.
+and the alert `copy_not_shipped`, whose id is the name and the directory, for example
+`events (/yuneta/store/other_copies/events)`. Two `directories` with the same `name` are the same case.
 
 Give a `prefix` to a directory of copies, and the names of its stores in the keeper begin with it:
 
@@ -429,7 +432,11 @@ newest copy. `list-alerts` of the agent shows it, and the agent sends an email i
 has `alert_to`.
 
 After a start, the yuno does not know what the keeper has. With the link closed for 10 minutes, the
-sources with an old copy have the alert. With the link open, they wait for their turn.
+sources with an old copy have the alert. With the link open, they wait for their turn. If the link closes
+later, the 10 minutes start at that moment.
+
+You can change `copy_alert_after` and `answer_timeout` while the yuno runs, and they apply at once. With
+`copy_alert_after` 0, the alerts that there are end.
 
 **A keeper that does not answer.** If the keeper says nothing for `answer_timeout` seconds (30 minutes by
 default) while a copy goes, the sender leaves that copy, with the cause *"the keeper does not

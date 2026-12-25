@@ -36,8 +36,9 @@
  *     15. An entry that cannot be removed: the others are.
  *     16. The list of a plain directory: what goes in it, what does not, and
  *         the versions that the keeper has.
- *     17. The limits of a node: its sources, its copies that do not end, and
- *         the inodes. A disk that is full of copies that did not end.
+ *     17. The limits of a node: its sources, its copies that do not end, the
+ *         inodes, and the copies of a day. A disk that is full of copies that did
+ *         not end, and one that is a little low. A path with no byte to spare.
  *     18. What a link that ends leaves: the list and the directories go to the
  *         disk with the next one, a file whose mark is not there does not come
  *         again, and a short start does not win over a kept file.
@@ -366,7 +367,7 @@ PRIVATE tr2_ship_t ship_of(
     json_t *jn_begin = tr2_outgoing_begin(out);
     json_object_set_new(jn_begin, "node_uuid", json_string("uuid-of-the-node"));
     jn_begin = through_text(jn_begin);
-    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, cfg, link->why, &link->own_fault);
+    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, cfg, link->why, &link->own_fault, &link->no_space);
     JSON_DECREF(jn_begin)
     if(!arriving) {
         tr2_close_outgoing(out);
@@ -774,8 +775,9 @@ PRIVATE int refused(const char *what, json_t *jn_begin, const char *cause)  // j
 {
     char why[TR2_SHIP_WHY_SIZE];
     BOOL own_fault = FALSE;
+    BOOL no_space = FALSE;
     tr2_arriving_cfg_t cfg = default_cfg();
-    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault);
+    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault, &no_space);
     JSON_DECREF(jn_begin)
     if(arriving) {
         tr2_close_arriving(arriving);
@@ -847,14 +849,14 @@ PRIVATE int test_refused(void)
     put_bytes("origin/file", 0, 100000);
     make_copy("2001");
     tr2_arriving_cfg_t cfg = default_cfg();
-    cfg.min_free_percent = 100;
+    cfg.min_free_percent = 10;
+    room_said = 50000;  // the list needs the half of them, and it has some bytes
     link.no_space = FALSE;
     result += expect_int("5. no room", ship_of("db", "2001", NULL, &cfg, &link), TR2_SHIP_FAILED);
     result += expect_text("5. no room, why", link.why, "no room in the disk of the copies: ");
     result += expect_int("5. no room, it is said", link.no_space, TRUE);
     result += expect_int("5. no list was asked for", in_root("test -e kept/db/.part-2001/files.jsonl"), 1);
 
-    cfg.min_free_percent = 10;
     room_said = 150000;
     link.no_space = FALSE;
     result += expect_int("5. room for the list", ship_of("db", "2001", NULL, &cfg, &link), TR2_SHIP_FAILED);
@@ -961,7 +963,7 @@ PRIVATE int test_liar(void)
         BOOL no_space;
         tr2_arriving_cfg_t cfg = default_cfg();
         json_t *jn_begin = begin_with(NULL, NULL);
-        tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault);
+        tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault, &no_space);
         JSON_DECREF(jn_begin)
         while(tr2_arriving_step(arriving, 5) == TR2_SHIP_BUSY) {
         }
@@ -1221,7 +1223,8 @@ PRIVATE int test_lists(void)
     result += expect_int("10. one behind another", ship_of("db", "1006", NULL, &cfg, &link), TR2_SHIP_DONE);
     result += expect_int("10. the ones of these days stay",
         in_root("test \"$(ls -A kept/db | sort | tr '\\n' ' ')\" = '1001 1003 1004 1006 77777 store.json '"), 0);
-    in_root("sed -i 's/\"arrived_t\": *[0-9]*/\"arrived_t\": 1700000000/' kept/db/100[134]/arrival.json");
+    in_root("sed -i 's/\"arrived_t\": *[0-9]*/\"arrived_t\": 1700000000/' kept/db/100[14]/arrival.json");
+    in_root("sed -i 's/\"arrived_t\": *[0-9]*/\"arrived_t\": 4000000000/' kept/db/1003/arrival.json");   // of a wrong clock
     make_copy("1007");
     result += expect_int("10. later", ship_of("db", "1007", NULL, &cfg, &link), TR2_SHIP_DONE);
     result += expect_int("10. of the ones of before those days, one stays",
@@ -1601,10 +1604,11 @@ PRIVATE int test_limits(void)
     result += expect_text("17. the name of the copy", kw_get_str(0, jn_begin, "copy", "", KW_REQUIRED), "cc-com.db1/1002");
     char why[TR2_SHIP_WHY_SIZE];
     BOOL own_fault;
+    BOOL no_space;
     cfg.max_sources = 0;
     json_object_set_new(jn_begin, "list_sha256", json_string(
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
-    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault);
+    tr2_arriving_t *arriving = tr2_open_arriving(0, path_kept, jn_begin, &cfg, why, &own_fault, &no_space);
     result += expect_int("17. it is taken", arriving? TRUE: FALSE, TRUE);
     result += expect_int("17. its database is the one of the store",
         in_root("grep -q '\"database\": \"db1\"' kept/cc-com.db1/.part-1002/arriving.json"), 0);
@@ -1642,34 +1646,106 @@ PRIVATE int test_limits(void)
     full_with = NULL;
 
     in_root("mkdir origin/d; touch origin/empty");
+    put_bytes("origin/new", 0, 1000);
     make_copy("1008");
-    inodes_said = 99;
+    inodes_said = 49;
     cfg.min_free_percent = 10;
     link.no_space = FALSE;
     result += expect_int("17. no inodes", ship_of("db", "1008", NULL, &cfg, &link), TR2_SHIP_FAILED);
     result += expect_int("17. no inodes, it is said", link.no_space, TRUE);
+    result += expect_int("17. no inodes, not for the list", link.sent, 0);
     inodes_said = 100;
+    result += expect_int("17. one file is to come", ship_of("db", "1008", NULL, &cfg, &link), TR2_SHIP_FAILED);
+    result += expect_int("17. it was not asked for", link.files, 0);
+    inodes_said = 101;
     result += expect_int("17. enough inodes", ship_of("db", "1008", NULL, &cfg, &link), TR2_SHIP_DONE);
     inodes_said = -1;
+
+    /*
+     *  A disk that is a little low: the files that a copy that did not end
+     *  brought are in the next one
+     */
+    put_bytes("origin/a_long_one", 0, 200000);
+    put_bytes("origin/b_long_one", 0, 200000);
+    make_copy("1020");
+    link.cut_after = size_of("copies/db/1020/files.jsonl") + 200001;
+    result += expect_int("17. it has one of the two", ship("1020", &link), TR2_SHIP_IDLE);
+    link.cut_after = 0;
+    make_copy("1021");
+    room_said = 99999;
+    result += expect_int("17. a disk a little low", ship_of("db", "1021", NULL, &cfg, &link), TR2_SHIP_FAILED);
+    result += expect_text("17. a disk a little low, why", link.why, "200000 bytes are to come");
+    result += expect_int("17. the other one gave its room", in_root("test -e kept/db/.part-1020"), 1);
+    room_said = -1;
+    result += expect_int("17. there is room again", ship_of("db", "1021", NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("17. what came the first time does not come again", link.sent, 200000);
+
+    /*
+     *  A path with no byte to spare, in a copy that did not end
+     */
+    {
+        char rel[PATH_MAX] = "a";
+        size_t room = PATH_MAX - 1 - strlen(path_kept) - strlen("/db/.part-1030/store/");
+        while(strlen(rel) < room) {
+            size_t len = strlen(rel);
+            snprintf(rel + len, sizeof(rel) - len, "/%0*d", (int)MIN(room - len, (size_t)201) - 1, 0);
+        }
+        in_root("mkdir -p \"origin/$(dirname %s)\" && echo long >origin/%s", rel, rel);
+        put_bytes("origin/z", 0, 20000);
+        make_copy("1030");
+        link.cut_after = size_of("copies/db/1030/files.jsonl") + 10000;
+        result += expect_int("17. a long path does not end", ship("1030", &link), TR2_SHIP_IDLE);
+        result += expect_int("17. the long path is there", in_root("test -e kept/db/.part-1030/store/%s", rel), 0);
+        in_root("rm -rf origin/a");
+    }
+    link.cut_after = 10000;
+    for(int i = 1; i <= 4; i++) {
+        char copy_id[32];
+        snprintf(copy_id, sizeof(copy_id), "%d", 1030 + i);
+        put_bytes("origin/file", 0, 100000);
+        make_copy(copy_id);
+        result += expect_int("17. nor the next ones", ship(copy_id, &link), TR2_SHIP_IDLE);
+    }
+    link.cut_after = 0;
+    result += expect_int("17. its files are not there",
+        in_root("test \"$(ls -A kept/db | grep '^[.]' | sort | tr '\n' ' ')\" = '.part-1031 .part-1032 .part-1033 .part-1034 '"), 0);
+
+    /*
+     *  Many copies in a day
+     */
+    in_root("rm -rf kept/db/.part*; for i in $(seq 1100 1148); do cp -a kept/db/1021 kept/db/$i; "
+        "sed -i \"s/\\\"1021\\\"/\\\"$i\\\"/\" kept/db/$i/manifest.json; done");
+    make_copy("1200");
+    result += expect_int("17. too many in a day, with the one of before", ship("1200", &link), TR2_SHIP_FAILED);
+    result += expect_text("17. too many in a day, why", link.why, "50 copies of it arrived in the last day");
+    result += expect_int("17. too many in a day, by the peer", link.own_fault, FALSE);
+    in_root("sed -i 's/\"arrived_t\": *[0-9]*/\"arrived_t\": 1700000000/' kept/db/1021/arrival.json");
+    result += expect_int("17. a day later", ship("1200", &link), TR2_SHIP_DONE);
 
     /*
      *  A directory needs room too
      */
     in_root("mkdir origin/d2");
-    make_copy("1009");
+    make_copy("1209");
     room_said = 0;
-    room_after = 1;     // the list
-    result += expect_int("17. no room for a directory", ship("1009", &link), TR2_SHIP_FAILED);
-    result += expect_int("17. it was not made", in_root("test -e kept/db/.part-1009/store/d"), 1);
-    room_said = -1;
+    room_after = 2;     // the list
+    result += expect_int("17. no room for a directory", ship("1209", &link), TR2_SHIP_FAILED);
+    result += expect_text("17. no room for a directory, why", link.why, ": 1 bytes are to come");
+    result += expect_int("17. it was not made", in_root("test -e kept/db/.part-1209/store/d"), 1);
     room_after = 0;
+    in_root("mv origin origin_full; mkdir origin");
+    make_copy("1210");
+    result += expect_int("17. no room for a copy with nothing", ship("1210", &link), TR2_SHIP_FAILED);
+    room_said = -1;
+    result += expect_int("17. a copy with nothing", ship("1210", &link), TR2_SHIP_DONE);
+    in_root("rm -rf origin; mv origin_full origin");
 
     /*
      *  Of which store are the copies, in a file that cannot be read now
      */
     if(geteuid() != 0) {
         in_root("chmod 000 kept/db/store.json");
-        result += expect_int("17. it cannot be read", ship("1009", &link), TR2_SHIP_FAILED);
+        result += expect_int("17. it cannot be read", ship("1210", &link), TR2_SHIP_FAILED);
         result += expect_int("17. it cannot be read, by this machine", link.own_fault, TRUE);
         result += expect_int("17. it is there", in_root("chmod 660 kept/db/store.json && grep -q " DIRECTORY " kept/db/store.json"), 0);
     }
@@ -1713,6 +1789,9 @@ PRIVATE int test_link_ends(void)
     if(yev_loop_create(0, 2024, 10, 0, &yev_loop) < 0) {
         return fail("18. the loop", "not created");
     }
+    char list_path[PATH_MAX];
+    build_path(list_path, sizeof(list_path), path_kept, "db", ".part-1001", "files.jsonl", NULL);
+    result += expect_int("18. the link ends before the mark of the list", removexattr(list_path, "user.sha256"), 0);
     jn_touched = json_object();
     link.cut_after = 0;
     result += expect_int("18. it ends", ship("1001", &link), TR2_SHIP_DONE);
@@ -1720,12 +1799,16 @@ PRIVATE int test_link_ends(void)
     result += expect_int("18. one byte of the first file came again", link.sent, 300001);
     result += expect_int("18. the list goes to the disk", was_touched(".part-1001/files.jsonl"), TRUE);
     result += expect_int("18. the tree", was_touched(".part-1001/store"), TRUE);
+    result += expect_int("18. its directory", was_touched(".part-1001"), TRUE);
+    result += expect_int("18. the directory of the node", json_object_get(jn_touched, path_kept)? TRUE: FALSE, TRUE);
+    result += expect_int("18. and the one of the nodes", json_object_get(jn_touched, path_test)? TRUE: FALSE, TRUE);
     result += expect_int("18. a directory of the last link", was_touched(".part-1001/store/a"), TRUE);
     result += expect_int("18. the one of a file that was whole", was_touched(".part-1001/store/c"), TRUE);
     JSON_DECREF(jn_touched)
     yev_loop_run_once(yev_loop);
     yev_loop_destroy(yev_loop);
     yev_loop = 0;
+    result += expect_check("18. its list is not damaged", "1001", "ok", 0);
 
     /*
      *  The link ended while the start of the old file was copied

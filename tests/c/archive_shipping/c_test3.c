@@ -874,7 +874,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             jn_row = row_of(command(priv->sender_full, "list-sources", json_object(), NULL), "name", "db", "state", "failed");
             check(strstr(kw_get_str(0, jn_row, "cause", "", 0), "the keeper refused it")? TRUE: FALSE, "6. the cause");
             JSON_DECREF(jn_row)
-            check(in_base(gobj, "test -z \"$(find kept_full -name files.jsonl)\""), "6. nothing of it is in the disk");
+            check(in_base(gobj, "test -z \"$(find kept_full -path '*/store/*' -type f)\""), "6. no file of it is in the disk");
             gobj_pause(priv->sender_full);
             gobj_pause(priv->keeper_full);
 

@@ -153,7 +153,8 @@ PUBLIC tr2_arriving_t *tr2_open_arriving(
     json_t *jn_begin,           // not owned
     const tr2_arriving_cfg_t *cfg,
     char *why,                  // TR2_SHIP_WHY_SIZE
-    BOOL *own_fault             // the cause is of this machine, not of the peer
+    BOOL *own_fault,            // the cause is of this machine, not of the peer
+    BOOL *no_space              // and it is that its disk is full
 );
 
 /*

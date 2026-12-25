@@ -275,6 +275,10 @@ two directories must not be the same one.
 - The reason of `min_kept_days`: if somebody else controls a node, the node can send many bad
   copies in an hour. The good ones stay for those days. If you want more days to see that a node is
   bad, make the number larger.
+- In one day the keeper takes 50 copies of a source at most, and it refuses the next one. If somebody else
+  controls a node, that is the limit of the copies that stay for `min_kept_days`.
+- Until the keeper knows what a copy has to bring, it needs only half of `min_free_percent`. Thus, in a
+  disk that is a little low, the files that arrived for a copy that did not end are used by the next one.
 - The keeper refuses a copy with a time that is more than one hour after its own clock.
 - A node can have `max_sources_per_node` names here. The keeper refuses the first copy of one more. If
   somebody else controls a node, that is the limit of the directories that the node can make.
@@ -320,7 +324,10 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
   copy. The result is in `list-copies`.
 - The keeper does this check alone each `check_days` for the newest copy of each source.
   The reason is that the copies share their files: a file that the disk damaged is damaged
-  in all of them.
+  in all of them. Your `check-copy` of an older copy does not delay the next check of the newest one.
+- The keeper removes the files of the deleted copies before it goes on with a check, because a check of a large
+  copy takes hours.
+- A damaged copy that is read again stays damaged, with its alert, until the check ends.
 - The next copy brings a damaged file again.
 - If the list of the copy (`files.jsonl`) is damaged or is not there, `damaged` has only `files.jsonl`. The
   check reads nothing more, because the list says what the files must be.
@@ -338,7 +345,7 @@ With `enable_command_authz` in the yuno, the three commands need the permission 
 |---|---|---|
 | `copy_late` | `<node>/<name>` | The newest copy is older than the hours of `expected_copies`, or none came. If the machine of the node dies, only the keeper can say it |
 | `copy_damaged` | `<node>/<name>/<copy_id>` | A check found damaged files. It is over when the copy goes away |
-| `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk, or of its inodes, free. It is over when a copy of that source is whole, or when the keeper refused none for that in 3 hours |
+| `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk, or of its inodes, free, or because the disk is full. It is over when a copy of that source is whole, or when the keeper refused none for that in 3 hours |
 
 ### How to restore
 

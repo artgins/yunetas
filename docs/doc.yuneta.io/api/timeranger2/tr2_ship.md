@@ -651,7 +651,8 @@ tr2_arriving_t *tr2_open_arriving(
     json_t *jn_begin,           // not owned
     const tr2_arriving_cfg_t *cfg,
     char *why,                  // TR2_SHIP_WHY_SIZE
-    BOOL *own_fault
+    BOOL *own_fault,
+    BOOL *no_space
 );
 ```
 
@@ -665,6 +666,7 @@ tr2_arriving_t *tr2_open_arriving(
 | `cfg` | `const tr2_arriving_cfg_t *` | The limits, and the loop. Copied. |
 | `why` | `char *` | The cause when it returns `NULL`, a buffer of `TR2_SHIP_WHY_SIZE`. |
 | `own_fault` | `BOOL *` | `TRUE`: the cause is of this machine and not of the peer. |
+| `no_space` | `BOOL *` | `TRUE`: the cause is that the disk is full (`ENOSPC`, `EDQUOT`). Then `own_fault` is `TRUE` too. |
 
 **Returns**
 
@@ -679,11 +681,16 @@ that is more than one hour (`TR2_CLOCKS_APART_S`) after the clock of this machin
 What arrived of a copy that did not end stays, and the next one uses its files. When there are more than 3 of
 them, the function removes the oldest ones. If the disk has no room, it removes the other ones too.
 
+The function refuses a copy when 50 copies of the same name arrived in the last 24 hours. Until the list is there and
+its files are linked, the disk must have half of `min_free_percent` free. After that, it must have all of it
+after the files that are to come.
+
 **Example**
 
 ```C
 char why[TR2_SHIP_WHY_SIZE];
 BOOL own_fault;
+BOOL no_space;
 tr2_arriving_cfg_t cfg = {
     .yev_loop = yuno_event_loop(),
     .copies_kept = 3,
@@ -694,8 +701,11 @@ tr2_arriving_cfg_t cfg = {
     .wake = wake_arriving,
     .user_data = gobj
 };
-tr2_arriving_t *arriving = tr2_open_arriving(gobj, "/backups/copies/node-b", jn_begin, &cfg, why, &own_fault);
+tr2_arriving_t *arriving = tr2_open_arriving(gobj, "/backups/copies/node-b", jn_begin, &cfg, why, &own_fault, &no_space);
 if(!arriving) {
+    if(no_space) {
+        say_disk_low(gobj);
+    }
     refuse(gobj, why);
 }
 ```

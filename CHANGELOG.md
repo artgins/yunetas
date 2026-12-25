@@ -41,6 +41,8 @@
     - The keeper reads the newest copies again each 30 days (`check_days`), and `check-copy` does it
       now. A damaged file comes again with the next copy.
     - A directory of copies can have a `prefix`, for a node with two stores of the same name.
+    - The keeper has limits for what a node can bring: 200 stores and directories
+      (`max_sources_per_node`), and 50 copies of each one in a day.
     - The new alerts are `copy_not_shipped`, `copy_late`, `copy_damaged` and `copies_disk_low`.
     - `tr2restore` restores from the directory of a copy in the keeper.
     - An `archive_sender` with no `archive_directory` and an `archive_keeper` with no
