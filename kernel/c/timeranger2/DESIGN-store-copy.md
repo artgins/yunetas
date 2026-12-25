@@ -221,7 +221,8 @@ the same as in the last copy.
 
 ### 7.2 How the sender knows that a copy is new
 
-The last step of a copy makes the file `<copy_directory>/.ready/<database>` again. The sender
+The last step of a copy makes the file `<copy_directory>/.ready/<database>` again (it removes the old
+one, so it is another file each time). The sender
 watches that one directory (`C_FS`), as it does with the archive. A mark says only "look": the
 sender then reads the names of `<copy_directory>/<database>/` and takes the newest copy. It also
 looks when it plays, and when its link opens.
@@ -336,7 +337,17 @@ in its manifest.
   files of the directory, the directory is listed only when the keeper has the copy of the store. So each
   file that the copy names is in the keeper, or somebody removed it later. Several directories can go
   after the same store.
-- A symbolic link is not sent. The report has how many there are.
+- A symbolic link is not sent, nor a pipe, a socket or a device, nor a file whose name is not UTF-8. The
+  sender says how many there are, with a WARNING, when it makes the list.
+- `name` is a name of its own in the node: the keeper has one directory for each name, and a store with that
+  database is another one.
+- **With no `after`, it has `"at": "HH:MM"`**, the local time of a version each day, as `copy_at` of a store.
+- The lists are in `<lists_directory>/<name>/<copy_id>/`, the last one of each directory. So the sender
+  that starts again looks there, and does not make another version of what the keeper has: with an `after`,
+  the manifest says the copy of the store that the list went after. Without it, the time of the
+  list says if one of `at` is missing.
+- A directory whose files change all the time never ends. After 3 lists one behind another, the sender
+  waits for `retry_period`, and says it.
 
 ### 7.7 The order between two stores
 

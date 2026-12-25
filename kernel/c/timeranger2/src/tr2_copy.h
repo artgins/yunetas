@@ -41,6 +41,7 @@ extern "C"{
 #define COPY_LIST           "files.jsonl"
 #define COPY_MANIFEST       "manifest.json"
 #define COPY_OWNER          "store.json"        // of which store are the copies of a directory
+#define COPY_READY          ".ready"            // in a copy_directory: a mark for each database, made again with each copy
 #define NEW_PREFIX          ".new-"
 #define OLD_PREFIX          ".old-"
 
@@ -130,7 +131,8 @@ PUBLIC BOOL tr2_path_is_deep(const char *rel);              // it has more than 
  */
 PUBLIC int tr2_open_inside(int dir, const char *rel, struct stat *st);
 
-PUBLIC int tr2_walk_enter(tree_walk_t *walk);               // 0, or -1 with errno
+PUBLIC int tr2_walk_enter(tree_walk_t *walk);               // the root, or the entry in hand: 0, or -1 with errno
+PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st);   // of the entry in hand: 0, or -1 with errno
 PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk);      // WALK_ERROR: with errno
 PUBLIC void tr2_walk_close(tree_walk_t *walk);
 

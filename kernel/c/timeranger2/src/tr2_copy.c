@@ -193,19 +193,46 @@ PUBLIC json_int_t tr2_mtime_of(const struct stat *st)
 }
 
 /***************************************************************************
+ *  The entry in hand, and the directory where it is
+ ***************************************************************************/
+PRIVATE const char *walk_entry(tree_walk_t *walk, int *dir)
+{
+    size_t len = walk->lens[walk->depth - 1];
+    *dir = dirfd(walk->dirs[walk->depth - 1]);
+    return walk->rel + len + (len > 0? 1: 0);
+}
+
+/***************************************************************************
+ *  See tr2_copy.h
+ ***************************************************************************/
+PUBLIC int tr2_walk_stat(tree_walk_t *walk, struct stat *st)
+{
+    int dir;
+    const char *name = walk_entry(walk, &dir);
+    return fstatat(dir, name, st, AT_SYMLINK_NOFOLLOW);
+}
+
+/***************************************************************************
  *  Enter in the directory `<root>/<rel>`: 0, or -1 with errno
  ***************************************************************************/
 PUBLIC int tr2_walk_enter(tree_walk_t *walk)
 {
     char path[PATH_MAX];
+    int fd;
     if(walk->depth >= COPY_WALK_DEPTH) {
         errno = ELOOP;
         return -1;
     }
-    if(tr2_join_path(path, sizeof(path), walk->root, walk->rel) < 0) {
-        return -1;
+    if(walk->depth > 0) {
+        int dir;
+        const char *name = walk_entry(walk, &dir);
+        fd = openat(dir, name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    } else {
+        if(tr2_join_path(path, sizeof(path), walk->root, walk->rel) < 0) {
+            return -1;
+        }
+        fd = open(path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     }
-    int fd = open(path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(fd < 0) {
         return -1;
     }
@@ -1175,6 +1202,42 @@ PRIVATE void copy_synced(json_t *tranger, uint64_t gen, int result, void *user_d
 }
 
 /***************************************************************************
+ *  A new mark <copy_directory>/.ready/<database> tells that there is a new
+ *  copy, to who sends the copies to another machine: it watches that directory
+ ***************************************************************************/
+PRIVATE void say_copy_ready(tranger2_copy_t *job)
+{
+    char path[PATH_MAX];
+    char mark[PATH_MAX];
+    snprintf(path, sizeof(path), "%s", job->base);
+    char *slash = strrchr(path, '/');
+    const char *database = strrchr(job->base, '/') + 1;
+    int fd = -1;
+    *slash = 0;
+    if(tr2_join_path(mark, sizeof(mark), path, COPY_READY) == 0 &&
+            (mkdir(mark, 02770) == 0 || errno == EEXIST) &&
+            (size_t)snprintf(path, sizeof(path), "%s", mark) < sizeof(path) &&
+            tr2_join_path(mark, sizeof(mark), path, database) == 0) {
+        unlink(mark);
+        fd = open(mark, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0660);
+    }
+    if(fd < 0) {
+        gobj_log_error(job->gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "The copy of the store is whole, but its mark cannot be written: who sends it to another machine sees it later",
+            "path",         "%s", mark,
+            "copy_id",      "%s", job->copy_id,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+        return;
+    }
+    close(fd);
+}
+
+/***************************************************************************
  *  Everything of to_sync is in the disk, or it cannot be
  ***************************************************************************/
 PRIVATE void end_sync(tranger2_copy_t *job, int result)
@@ -1182,6 +1245,9 @@ PRIVATE void end_sync(tranger2_copy_t *job, int result)
     tr2_sync_free(job->sync);
     job->sync = NULL;
     json_object_clear(job->to_sync);
+    if(job->after_sync == COPY_RETIRE) {
+        say_copy_ready(job);    // Error already logged
+    }
     if(result == 0) {
         job->state = job->after_sync;
         return;
@@ -1290,9 +1356,7 @@ PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, cons
                 failed = "Cannot remove";
             }
         } else if(lstat(path, &st) < 0) {
-            if(errno != ENOENT) {   // a name that comes twice is removed already
-                failed = "Cannot read";
-            }
+            failed = "Cannot read";
         } else if(S_ISDIR(st.st_mode)) {
             if(tr2_walk_enter(walk) < 0) {
                 failed = "Cannot open";
@@ -1303,6 +1367,9 @@ PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, cons
     }
     if(!failed) {
         return 1;
+    }
+    if(errno == ENOENT) {
+        return 1;   // somebody else removes the same
     }
     gobj_log_error(gobj, 0,
         "function",     "%s", __FUNCTION__,

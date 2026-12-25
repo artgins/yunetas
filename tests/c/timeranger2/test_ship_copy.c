@@ -34,6 +34,8 @@
  *     14. A name of the tree that is a symbolic link now, or a directory above
  *         it: the sender does not follow it.
  *     15. An entry that cannot be removed: the others are.
+ *     16. The list of a plain directory: what goes in it, what does not, and
+ *         the versions that the keeper has.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -1386,6 +1388,121 @@ PRIVATE int test_removal(void)
 }
 
 /***************************************************************************
+ *  Case 16
+ ***************************************************************************/
+PRIVATE tr2_ship_t make_listing(const char *directory, char *copy_id, size_t size, char *text)
+{
+    char base[PATH_MAX];
+    build_path(base, sizeof(base), path_test, "copies", "dir", NULL);
+    json_t *jn_exclude = json_pack("[s, s]", "*.part", "tmp");
+    tr2_listing_cfg_t cfg = {
+        .directory = directory,
+        .base = base,
+        .name = "dir",
+        .jn_exclude = jn_exclude,
+        .after = "1500",
+        .yev_loop = yev_loop
+    };
+    tr2_listing_t *listing = tr2_open_listing(0, &cfg);
+    JSON_DECREF(jn_exclude)
+    if(!listing) {
+        return TR2_SHIP_FAILED;
+    }
+    tr2_ship_t ret;
+    while((ret = tr2_listing_step(listing, 5)) == TR2_SHIP_BUSY || ret == TR2_SHIP_IDLE) {
+        if(ret == TR2_SHIP_IDLE) {
+            usleep(100);
+            yev_loop_run_once(yev_loop);
+        }
+    }
+    json_t *jn_report = tr2_listing_report(listing);
+    snprintf(copy_id, size, "%s", kw_get_str(0, jn_report, "copy_id", "", KW_REQUIRED));
+    snprintf(text, 200, "%lld files, %lld bytes, %lld links, %lld others",
+        (long long)kw_get_int(0, jn_report, "files", 0, KW_REQUIRED),
+        (long long)kw_get_int(0, jn_report, "bytes", 0, KW_REQUIRED),
+        (long long)kw_get_int(0, jn_report, "links", 0, KW_REQUIRED),
+        (long long)kw_get_int(0, jn_report, "others", 0, KW_REQUIRED)
+    );
+    if(ret == TR2_SHIP_FAILED) {
+        snprintf(text, 200, "%s", tr2_listing_why(listing));
+    }
+    JSON_DECREF(jn_report)
+    tr2_close_listing(listing);
+    return ret;
+}
+
+PRIVATE int test_listing(BOOL with_loop)
+{
+    int result = 0;
+    char tree[PATH_MAX];
+    char base[PATH_MAX];
+    char text[200];
+    char ids[3][32];
+    set_expected_results(with_loop? "16. a plain directory, with a loop": "16. a plain directory", NULL, NULL, NULL, 1);
+    if(with_loop) {
+        yev_loop_create(0, 128, 10, 0, &yev_loop);
+    }
+    clean_all();
+    tr2_arriving_cfg_t cfg = default_cfg();
+    cfg.yev_loop = yev_loop;
+    ship_t link = {0};
+
+    /*
+     *  The path of the configuration is a link to it
+     */
+    in_root("rm -rf linked; ln -s origin linked; mkdir -p origin/a/b origin/empty origin/tmp");
+    build_path(tree, sizeof(tree), path_test, "linked", NULL);
+    build_path(base, sizeof(base), path_test, "copies", "dir", NULL);
+    put_bytes("origin/a/b/one", 0, 100000);
+    put_bytes("origin/two", 0, 5000);
+    in_root("touch origin/zero origin/x.part origin/a/y.part origin/tmp/no 'origin/a\"b' \"origin/$(printf 'latin\\361')\"; "
+        "mkfifo origin/fifo; ln -s two origin/soft; ln -s /etc origin/a/etc; "
+        "mkdir copies/dir copies/dir/.new-5; touch copies/dir/.new-5/files.jsonl");
+    result += expect_int("16. the list", make_listing(tree, ids[0], sizeof(ids[0]), text), TR2_SHIP_DONE);
+    result += expect_text("16. what is in it", text, "4 files, 105000 bytes, 2 links, 2 others");
+    json_t *jn_newest = tr2_newest_copy(base);
+    result += expect_text("16. the newest one", kw_get_str(0, jn_newest, "copy_id", "", KW_REQUIRED), ids[0]);
+    result += expect_text("16. its kind", kw_get_str(0, jn_newest, "kind", "", KW_REQUIRED), "directory");
+    result += expect_text("16. it goes after", kw_get_str(0, jn_newest, "after", "", KW_REQUIRED), "1500");
+    result += expect_text("16. where it is", kw_get_str(0, jn_newest, "directory", "", KW_REQUIRED), tree);
+    JSON_DECREF(jn_newest)
+    result += expect_int("16. it arrives", ship_of("dir", ids[0], tree, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("16. it is the directory", in_root(
+        "test \"$(cd kept/dir/%s/store && find . | LC_ALL=C sort | tr '\\n' ' ')\" = '. ./a ./a\"b ./a/b ./a/b/one ./empty ./two ./zero ' && "
+        "cmp origin/a/b/one kept/dir/%s/store/a/b/one && test -z \"$(ls -A copies/dir | grep -v ^%s$)\"",
+        ids[0], ids[0], ids[0]), 0);
+
+    /*
+     *  Another version, with only what is new
+     */
+    in_root("rm origin/a/b/one");
+    put_bytes("origin/three", 0, 7000);
+    result += expect_int("16. another list", make_listing(tree, ids[1], sizeof(ids[1]), text), TR2_SHIP_DONE);
+    result += expect_int("16. its id is higher", atoll(ids[1]) > atoll(ids[0]), TRUE);
+    result += expect_int("16. another version", ship_of("dir", ids[1], tree, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("16. only what is new", reported(&link, "bytes_new"), 7000);
+    result += expect_int("16. the old version has the file that was removed", in_root(
+        "test -f kept/dir/%s/store/a/b/one && test ! -e kept/dir/%s/store/a/b/one && "
+        "test \"$(ls copies/dir)\" = %s", ids[0], ids[1], ids[1]), 0);
+
+    in_root("mkdir -p origin/" DEEP_30 "a");
+    result += expect_int("16. too deep", make_listing(tree, ids[2], sizeof(ids[2]), text), TR2_SHIP_FAILED);
+    result += expect_text("16. too deep, why", text, "too many directories");
+    build_path(tree, sizeof(tree), path_test, "nothing", NULL);
+    result += expect_int("16. no directory", make_listing(tree, ids[2], sizeof(ids[2]), text), TR2_SHIP_FAILED);
+    result += expect_text("16. no directory, why", text, "the directory cannot be opened");
+    result += expect_int("16. the list of before is there", in_root("test -f copies/dir/%s/manifest.json", ids[1]), 0);
+    in_root("rm -rf linked");
+    end_ship(&link);
+    if(with_loop) {
+        yev_loop_destroy(yev_loop);
+        yev_loop = 0;
+    }
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -1431,6 +1548,8 @@ int main(int argc, char *argv[])
     result += test_bad_keeper();
     result += test_links();
     result += test_removal();
+    result += test_listing(FALSE);
+    result += test_listing(TRUE);
     if(result == 0) {
         rmrdir(path_test);
     }

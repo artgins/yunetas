@@ -663,6 +663,8 @@ PRIVATE int test_copies(void)
         JSON_DECREF(jn_report)
         json_t *jn_copies = tranger2_list_copies(0, path_copies, "store");
         result += expect_int("4. the copies", (long)json_array_size(jn_copies), i < 3? i + 1: 2);
+        result += expect_int("4. a new mark", in_root("test -f copies/.ready/store && "
+            "! test copies/.ready/store -ef old_mark && ln -f copies/.ready/store old_mark"), 0);
         if(i == 3) {
             result += expect_int("4. the last but one", strcmp(ids[2],
                 kw_get_str(0, json_array_get(jn_copies, 0), "copy_id", "", 0)), 0);

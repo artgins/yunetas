@@ -339,6 +339,26 @@ PRIVATE tr2_ship_t outgoing_failed(tr2_outgoing_t *out, const char *msg, const c
 /***************************************************************************
  *  See the header
  ***************************************************************************/
+PUBLIC json_t *tr2_newest_copy(const char *base)
+{
+    char dir[PATH_MAX];
+    char path[PATH_MAX];
+    json_t *jn_manifest = NULL;
+    json_t *jn_names = tr2_list_copy_names(base);
+    for(size_t i = json_array_size(jn_names); !jn_manifest && i > 0; i--) {
+        const char *name = json_string_value(json_array_get(jn_names, i - 1));
+        if(tr2_is_copy(base, name) && tr2_join_path(dir, sizeof(dir), base, name) == 0 &&
+                tr2_join_path(path, sizeof(path), dir, COPY_MANIFEST) == 0) {
+            jn_manifest = tr2_read_json_file(path);
+        }
+    }
+    JSON_DECREF(jn_names)
+    return jn_manifest;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
 PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree)
 {
     tr2_outgoing_t *out = GBMEM_MALLOC(sizeof(tr2_outgoing_t));
@@ -593,7 +613,7 @@ PRIVATE tr2_ship_t open_wanted_file(tr2_outgoing_t *out)
         out->fd = tr2_open_inside(out->tree, out->rel, &st);
     }
     if(out->fd < 0) {
-        if(out->can_change && line > 0) {
+        if(out->can_change && line > 0 && (errno == ENOENT || errno == ENOTDIR || errno == ELOOP)) {
             return TR2_SHIP_CHANGED;
         }
         return outgoing_failed(out, "a file of the copy cannot be opened", out->rel, errno);

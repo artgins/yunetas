@@ -44,6 +44,38 @@ typedef enum {
  *              The node of the store
  ***************************************************************/
 typedef struct tr2_outgoing_s tr2_outgoing_t;
+typedef void (*tr2_ship_wake_t)(void *user_data);
+
+/*
+ *  The manifest of the newest copy of `base` (<copy_directory>/<database>, or
+ *  the directory of the lists of a plain one). Return is yours, NULL: none.
+ */
+PUBLIC json_t *tr2_newest_copy(const char *base);
+
+/*
+ *  The list of a plain directory is a copy with no files in it:
+ *  <base>/<copy_id>, with files.jsonl and manifest.json. The files stay in
+ *  `directory`, the `tree` of tr2_open_outgoing(). The new list takes the place
+ *  of the one of before.
+ */
+typedef struct tr2_listing_s tr2_listing_t;
+
+typedef struct {
+    const char *directory;      // absolute
+    const char *base;           // of its lists, it is made
+    const char *name;           // of its copies, one plain name
+    json_t *jn_exclude;         // patterns of names, fnmatch(). NULL: none
+    const char *after;          // stays in the manifest, for the caller. NULL: nothing
+    yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (fsync())
+    tr2_ship_wake_t wake;       // the disk has something: call tr2_listing_step()
+    void *user_data;
+} tr2_listing_cfg_t;
+
+PUBLIC tr2_listing_t *tr2_open_listing(hgobj gobj, const tr2_listing_cfg_t *cfg);   // NULL: logged
+PUBLIC tr2_ship_t tr2_listing_step(tr2_listing_t *listing, int max_ms);     // BUSY, IDLE, DONE or FAILED
+PUBLIC const char *tr2_listing_why(tr2_listing_t *listing);
+PUBLIC json_t *tr2_listing_report(tr2_listing_t *listing);  // yours: {"copy_id", "files", "bytes", "links", "others"}
+PUBLIC void tr2_close_listing(tr2_listing_t *listing);
 
 typedef struct {
     json_int_t line;
@@ -95,7 +127,6 @@ PUBLIC const char *tr2_outgoing_why(tr2_outgoing_t *out);
  *              The keeper of the copies
  ***************************************************************/
 typedef struct tr2_arriving_s tr2_arriving_t;
-typedef void (*tr2_ship_wake_t)(void *user_data);
 
 typedef struct {
     yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (syncfs())

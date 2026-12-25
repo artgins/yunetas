@@ -47,6 +47,7 @@ set (SRCS
     src/tr2_secret.c
     src/tr2_secret.h
     src/tr2_ship.c
+    src/tr2_listing.c
     src/tr2_stats.c
     src/tr2_sync.c
     src/tr2_sync.h
