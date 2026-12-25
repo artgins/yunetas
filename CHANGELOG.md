@@ -1,6 +1,28 @@
 # **Changelog**
 
-## Unreleased
+## v7.40.0 (2026-12-25)
+
+A connection that closes does not lose its last bytes any more, and a peer that does not
+read does not take the memory of a yuno or hold a connection. A store can delete its old
+files by configuration, and the agent can keep the history of the statistics of its node.
+
+### Before you use it
+
+- **Who has to act.** Three cases:
+    - Who logs users in with `C_AUTH_BFF`, or has a yuno with a `C_PROT_HTTP_CL`. Install
+      this release and restart those yunos: it has a security fix (see *Fixed*).
+    - Who has a copy of the store of a treedb in mind. `copy_at` works there from this
+      release. If you set it with 7.39.0, look at `list-copies` after the upgrade and delete
+      the copies that you do not want with `delete-copy`.
+    - Who wrote a gclass that reads the answer of `EV_TX_DATA` or `EV_SEND_MESSAGE`. The
+      answer is -1 when the message is not taken, and it was 0 in some cases.
+- **What is new is off by default**: `keep_days`, `max_tx_bytes`, `timeout_link_lost` and
+  the history of the statistics (`stats_history_period`). Each entry below has its example.
+- **`keep_days` deletes data.** Set the clock of the machine with NTP first. With a clock
+  that is ahead for more than those days, it deletes files that are not old.
+- **The history of the statistics, and the alert `link_lost` of an agent, need that agent in
+  7.40.0.** The fixes of the connections are inside each yuno. Build your yunos with this
+  release and update them in the node.
 
 ### Added
 
@@ -40,7 +62,7 @@
   waits, ends its side (with TLS, after the `close_notify`) and closes when the peer does,
   or `timeout_linger` (2 s) after the peer took the last byte. `timeout_stop_tx` (10 s) is the
   end for a peer that takes nothing, and `timeout_after_tx` (60 s) for one that reads too
-  slowly, both with a warning. A plain `EV_DROP` does not change:
+  slowly, both with a warning. A plain `EV_DROP` still throws away what waits:
 
   ```C
   gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
@@ -133,6 +155,13 @@
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of
   OpenSSL. There, the next operation of another connection took it as its own.
+
+### Performance
+
+Against 7.39.0, 31 of the 32 figures measured did not change. An HTTP round trip is 2.6 %
+slower. Most of that is the place of the code in the executable, and the new work is 0.5 % of
+the instructions. See
+[the study](https://doc.yuneta.io/performance#id-7-40-0-against-7-39-0).
 
 ## v7.39.0 (2026-12-25)
 

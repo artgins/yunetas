@@ -686,7 +686,8 @@ application's gate (one application).
   broker's input config fixes it. Not done, by decision.
 - **`C_PROT_HTTP_SR` reads `cur_tx_queue` of the transport by name** at each request and
   answer, about 0.35 µs of a round trip. A way to read it with no walk over the attributes
-  would recover part of the price of 7.30.0.
+  would recover part of the price of 7.30.0. In 7.40.0 `max_tx_bytes` and
+  `tls_verified_name` come before it in the table of `C_TCP`, so each read walks two more.
 
 ### What the SDK does not give yet (proposals of 2026-12-25)
 
@@ -734,6 +735,16 @@ out of this file with the release that has it.
     - **`archive_sender` ships the copies**, and `archive_keeper` keeps them. Only
       the files that changed since the last copy travel. The contract is
       `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
+    - **What copies there are, and which store has none** (user, 2026-12-25: it must be
+      documented and watched). Yuneta Deploy makes the view and its alert. It needs these
+      commands, that only read. In the agent, `list-stores`: the stores of the yunos of the
+      node, also of a stopped one, with its copies or with none, and encrypted or not. Each
+      yuno says them to the agent when it connects, as it says the oldest SDK of its stores.
+      A store that is opened with `tranger2_startup()` and no `C_TRANGER` must be there too.
+      In the keeper, `list-copies`: the source, the directory, and of each copy its time,
+      files, bytes and whether it is whole, and the copies that it expects and that never
+      came. In the sender, each source (also a plain directory) with its last copy in the keeper and
+      the one on its way. And a check of a copy in the keeper, with its date and its result.
     - **A replica that is live.** A yuno reads the records after the last
       `g_rowid` that it has, and then follows the master. The master gives both
       things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.

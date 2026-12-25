@@ -47,4 +47,4 @@ is missing, it is not the one of the store, or the record is of a group and
 ## See also
 
 - [TreeDB graph model](../../../yunos/c/yuno_agent/YUNO_TREEDB.md).
-- [`utils/c/treedb_list/README.md`](https://github.com/artgins/yunetas/blob/7.39.0/utils/c/treedb_list/README.md).
+- [`utils/c/treedb_list/README.md`](https://github.com/artgins/yunetas/blob/7.40.0/utils/c/treedb_list/README.md).
