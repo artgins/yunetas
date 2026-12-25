@@ -7,7 +7,10 @@
  *      1. With no keep_days (the default) there is no timer, and nothing is
  *         deleted.
  *      2. With it, a pass deletes the files older than the days, in slices.
- *         The last file of a key stays, however old it is. No g_rowid
+ *         The last file of a key stays, however old it is, and so does the
+ *         one before the first that stays, when more than the days are
+ *         between them (a clock that was ahead, a file of it or several):
+ *         the key goes on writing there. No g_rowid
  *         changes. A key with many old files goes in several purges. The
  *         topic of milliseconds is as the one of seconds.
  *      3. What keeps its files: 0 days, days that are not a number (said), a
@@ -16,7 +19,7 @@
  *      4. With an archive_directory, the files go to its batches.
  *      5. An archive that cannot be: the work ends after some keys that
  *         fail, the next pass begins at the key that follows, and the alert
- *         is on until a pass is good.
+ *         is on until a pass is good, or the store stops.
  *      6. A topic closed in the middle ends the work, and it is not opened
  *         again. A stop in the middle, and the next start does the rest.
  *      7. A replica has no timer.
@@ -292,6 +295,10 @@ PRIVATE void do_test(hgobj yuno)
     add_records(tranger, "tracks", "one", 50, 50, 1);
     add_records(tranger, "tracks", "new", 0, 0, 1);
     add_records(tranger, "tracks", "many", 1250, 51, 1);
+    add_records(tranger, "tracks", "ahead", 60, 50, 1);
+    add_records(tranger, "tracks", "ahead", 0, 0, 1);
+    add_records(tranger, "tracks", "ahead2", 60, 50, 1);
+    add_records(tranger, "tracks", "ahead2", 1, 0, 1);
     add_records(tranger, "tracks_ms", "live", 10, 0, 3);
     const char *others[] = {"all", "bad", "queue", "nodes", NULL};
     for(int i = 0; others[i]; i++) {
@@ -331,17 +338,23 @@ PRIVATE void do_test(hgobj yuno)
     check_int("2. the only file of a key", files_of("tracks", "one"), 1);
     check_int("2. a new key", files_of("tracks", "new"), 1);
     check_int("2. of a key with many files", files_of("tracks", "many"), 1);
-    // live 1 and the look that finds no more, tracks_ms the same, silent 1, many 3
-    check_int("2. in purges of 500 files", purges >= 6 && purges <= 9, TRUE);
-    check_int("2. the report, keys", last_int(store, "tracks", "keys"), 5);
-    check_int("2. the report, purged keys", last_int(store, "tracks", "keys_purged"), 3);
-    check_int("2. the report, rows", last_int(store, "tracks", "rows"), 15 + 2 + 1199);
+    check_int("2. of a clock that was ahead, the one before too", files_of("tracks", "ahead"), 2);
+    check_int("2. the same with two files ahead", files_of("tracks", "ahead2"), 3);
+    // live 1 and the look that finds no more, tracks_ms the same, silent 1, many 3, ahead 1, ahead2 1
+    check_int("2. in purges of 500 files", purges >= 8 && purges <= 11, TRUE);
+    check_int("2. the report, keys", last_int(store, "tracks", "keys"), 7);
+    check_int("2. the report, purged keys", last_int(store, "tracks", "keys_purged"), 5);
+    check_int("2. the report, rows", last_int(store, "tracks", "rows"), 15 + 2 + 1199 + 10 + 10);
     check_int("2. the report, days", last_int(store, "tracks", "days"), KEEP);
     check_stopped("2. the report, not stopped", store, "tracks", "");
     purges = 0;
     run_pass(store);
     check_int("2. the next pass deletes nothing", last_int(store, "tracks", "rows"), 0);
     check_int("2. the files are the same", files_of("tracks", "live"), KEEP + 1);
+    add_records(tranger, "tracks", "ahead", 50, 50, 1);
+    check_int("2. the clock is well again: it is written", range_int(tranger, "tracks", "ahead", "rows"), 3);
+    add_records(tranger, "tracks", "ahead2", 50, 50, 1);
+    check_int("2. there too", range_int(tranger, "tracks", "ahead2", "rows"), 4);
     add_records(tranger, "tracks", "live", 0, 0, 1);
     check_int("2. the numbering goes on", range_int(tranger, "tracks", "live", "purged") +
         range_int(tranger, "tracks", "live", "rows"), 34);
@@ -406,7 +419,11 @@ PRIVATE void do_test(hgobj yuno)
     check_int("5. all the keys", last_int(store, "keys", "keys_purged"), 7);
     check_int("5. the first one too", files_of("keys", "k1"), KEEP + 1);
     check_int("5. the alert is over", alerts(yuno), 0);
+    rmrdir(path_archive);
+    run_pass(store);
+    check_int("5. the alert again", alerts(yuno), 1);
     remove_store(store);
+    check_int("5. it ends with the store", alerts(yuno), 0);
 
     /*----------------------------------*/
     store = create_store("store4", TRUE, json_pack("{s:i}", "bad", KEEP), "", yuno);
@@ -473,11 +490,19 @@ PRIVATE int run(void)
     }
 
     set_expected_results(APP,
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s},"
+            " {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "keep_days: the days of a topic are a number, 0 or more: its old files stay",
             "msg", "keep_days names a topic whose old files cannot be taken: they stay",
             "msg", "keep_days names a topic whose old files cannot be taken: they stay",
             "msg", "keep_days names a topic that is not open: its old files stay",
+            "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",
+            "msg", "The retention of a topic failed: keys with old files that stay",
+            "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",
+            "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",
+            "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",
+            "msg", "The retention of a topic failed: keys with old files that stay",
+            "msg", "Alert: somebody has to look at it",
             "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",
             "msg", "The retention of a topic failed: keys with old files that stay",
             "msg", "Cannot archive the old files of a key, archive_directory cannot be resolved: it must exist",

@@ -89,8 +89,18 @@ PUBLIC wstats_t *wstats_open(
     with one WARNING.
 
     Return 0, or -1 when a unit that ended could not be written: it is lost.
-    The first loss is an ERROR, nothing is tried again for a minute, and when
-    it works again an INFO says how many were lost.
+    The first loss of a group is an ERROR, that group is not tried again for
+    a minute, and when it works again an INFO says how many were lost. The
+    other groups are written. When three groups begin to fail one after
+    another it is the store (a full disk): another ERROR, and no group is
+    tried for a minute. With many groups that fail, each one waits more, up
+    to ten minutes: the log has the errors of one try each minute, more or
+    less, and not the ones of every group. The first write that works ends
+    the wait of all of them.
+
+    A time in a period that was purged is not a failure of the store: a
+    clock that is behind. The group has ONE WARNING, and an INFO with how
+    many were lost when its time is out of that period.
 
     Example:
         wstats_add_values(stats, "node", time(NULL),
@@ -172,6 +182,17 @@ PUBLIC json_t *rstats_list_variables(
                     gives a point for each day, UTC. Less than the unit of
                     the metric, or absent: a point for each unit.
         max_points  0 or absent: no limit.
+        max_values  no more values than these in all the points, but one
+                    point at least: 0 or absent, no limit. It is the bound of
+                    the memory: a point has a value for each variable.
+        max_ms      milliseconds of reading, 0 or absent: no limit. The call
+                    reads and reduces every record between from_t and to_t
+                    before it returns, whatever the step: with many
+                    variables, a month of minutes is seconds of work. A yuno
+                    gives it, for its loop does not turn meanwhile. It is
+                    looked at between two files (a day of seconds or of
+                    minutes, a month of hours, a year of days), so the call
+                    can last one file more.
 
     Return is yours, NULL (logged) when `compute` is none of those or the
     history cannot be opened. The points are in the order of the time:
@@ -183,7 +204,13 @@ PUBLIC json_t *rstats_list_variables(
                 {"t": 1798204800, "t2": "2026-12-25T13:20:00.0+0000",
                  "values": {"cpu_percent": 3.2}}
             ],
-            "truncated": false,     true: max_points cut it, the first ones are here
+            "truncated": false,     true: max_points, max_values or max_ms cut it. The
+                                    first ones in time are here, each one whole, also
+                                    when the clock went back while they were written
+            "next_t": 0,            truncated: from_t of the query that goes on. With no
+                                    points and a next_t after from_t, there are none
+                                    until then; not after it, max_ms was not enough for
+                                    one point of that step
             "load_failed": false    true: a file could not be read, points are missing
         }
 

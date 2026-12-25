@@ -45,11 +45,11 @@ Group '7601', metric 'hours' (HOUR), max
 | `--compute average\|min\|max\|sum\|last` | What is shown of each point. The default is `average` |
 | `--step` | Seconds of each point. The default is the unit of the metric |
 | `--from-t` / `--to-t` | Time range, in seconds, read as [`tranger2_time_of_text()`](<#tranger2_time_of_text>) reads a time: the text of a JSON integer (`1790812800`), or a date (`2026-10-01`, `-1d`, `"2 hours ago"`). A number of another shape (`007`, `" 5"`, `1,5`) or a text that is no date is refused with its reason: `stats_list ... --from-t=007` answers *"TIME of --from-t refused, a number that is not the text of a JSON integer: '007'"* |
-| `--raw` | Json: what [`rstats_get_data()`](#rstats_get_data) returns for each group and metric |
+| `--raw` | Json: what [`rstats_get_data()`](#rstats_get_data) returns for each group and metric. The names and `--limits` are always text |
 | `--keys-file` | Keys of an encrypted store |
 | `--verbose` / `-l` | The time in seconds too, and how long the tool took |
 
-The tool ends with 1 when there is no store, no such group, or a file that cannot be read.
+The tool ends with 1 when there is no store, no such group or metric, or a file that cannot be read.
 
 ## See also
 

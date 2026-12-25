@@ -459,6 +459,7 @@ PRIVATE void end_copy(hgobj gobj, BOOL timer_too);
 PRIVATE void stop_compress(hgobj gobj);
 PRIVATE void start_retention_timer(hgobj gobj, int ms);
 PRIVATE void stop_retention(hgobj gobj);
+PRIVATE void end_store_alerts(hgobj gobj);
 PRIVATE void work_retention(hgobj gobj);
 PRIVATE json_t *retention_report(hgobj gobj);
 PRIVATE int ignore_record_callback(
@@ -860,7 +861,7 @@ SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
-SDATA (DTP_DICT,        "keep_days",        SDF_RD,             "{}",           "Retention: delete the old files of a topic, in the background: {\"<topic>\": <days>}. The records of the last <days> days stay, and at most one file more of each key. A minute after the start and then each hour, a few milliseconds at a time, the files that are older are deleted, or archived when archive_directory is set, with every g_rowid kept. The last file of a key stays always, however old it is. A record that comes later with a time of a period that is gone is refused. 0: keep everything. Only a master does it, only on a topic that is open, only when the ids of its files sort as time (not a queue), and never on a topic of a treedb or a msg2db. Empty, the default: nothing is deleted. A pass that fails raises the alert store_retention_failed. See retention-info"),
+SDATA (DTP_DICT,        "keep_days",        SDF_RD,             "{}",           "Retention: delete the old files of a topic, in the background: {\"<topic>\": <days>}. The records of the last <days> days stay, and one or two files more of each key. A minute after the start and then each hour, a few milliseconds at a time, the files that are older are deleted, or archived when archive_directory is set, with every g_rowid kept. The last file of a key stays always, however old it is, and so does the one before the first that stays when more than <days> days are between them (a clock that was ahead). A record that comes later with a time of a period that is gone is refused. 0: keep everything. Only a master does it, only on a topic that is open, only when the ids of its files sort as time (not a queue), and never on a topic of a treedb or a msg2db. Empty, the default: nothing is deleted. A pass that fails raises the alert store_retention_failed. See retention-info"),
 SDATA (DTP_DICT,        "compress_after_days",SDF_RD,           "{}",           "Compress the content of the old files of a topic, in the background: {\"<topic>\": <days>}. The files of today and of the <days> days before it stay as they are (0: only the ones of today), the older ones are compressed: at the start and then each hour, a few milliseconds at a time. Its records are read, and appended, as always. Only a master does it, only on a topic that is open, and only when the ids of its files sort as time (not a queue). Empty, the default: nothing is compressed. Every program that reads the store must be of an SDK that knows the compressed files. See compress-key-files, expand-key-files and compress-info"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
@@ -946,6 +947,7 @@ typedef struct {
     BOOL key_counted;       // the key that is on is in keys_purged
     json_int_t days;
     json_int_t before;      // in the unit of t of the topic
+    json_int_t period;      // days, in the same unit
     json_int_t rows;
     json_int_t keys_purged;
     json_int_t keys_failed;
@@ -2852,6 +2854,7 @@ PRIVATE int mt_stop(hgobj gobj)
     stop_compress(gobj);
     stop_retention(gobj);
     end_copy(gobj, TRUE);
+    end_store_alerts(gobj);
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
     }
@@ -3073,6 +3076,27 @@ PRIVATE void say_copy_alert(hgobj gobj, BOOL on, const char *detail)
 
     say_store_alert(gobj, &priv->copy_alert, on,
         "store_copy_failed", "the store has no new copy", detail);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE void say_retention_alert(hgobj gobj, BOOL on)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    say_store_alert(gobj, &priv->retention_alert, on,
+        "store_retention_failed", "old files of the store stay", "see retention-info");
+}
+
+/***************************************************************************
+ *  The alerts of a store end with it: nobody else can say that they are
+ *  over. The next start says them again if they go on.
+ ***************************************************************************/
+PRIVATE void end_store_alerts(hgobj gobj)
+{
+    say_copy_alert(gobj, FALSE, "");
+    say_retention_alert(gobj, FALSE);
 }
 
 /***************************************************************************
@@ -3389,9 +3413,11 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
     work->days = json_integer_value(
         json_object_get(gobj_read_json_attr(gobj, "keep_days"), topic_name)
     );
-    work->before = MAX((json_int_t)time_in_seconds() - work->days*24*60*60, 0);
+    work->period = work->days*24*60*60;
+    work->before = MAX((json_int_t)time_in_seconds() - work->period, 0);
     if((system_flag2_t)json_integer_value(json_object_get(topic, "system_flag")) & sf_t_ms) {
         work->before *= 1000;
+        work->period *= 1000;
     }
     work->jn_keys = tranger2_list_keys(priv->tranger, topic_name);
     size_t keys = json_array_size(work->jn_keys);
@@ -3405,10 +3431,14 @@ PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
 
 /***************************************************************************
  *  Where to cut a key: the files with older records than this time go. Never
- *  its last file, and RETENTION_FILES at most.
+ *  its last file, and RETENTION_FILES at most. When the first file that stays
+ *  begins more than the days of the retention after the one before, that one
+ *  stays too: the files that stay can be of a clock that was ahead, and the
+ *  one before is where the key writes when the clock is well again (a purged
+ *  period is refused).
  *  Return 0 when no file of it goes: no read of the disk to know it.
  ***************************************************************************/
-PRIVATE uint64_t retention_cut(json_t *topic, const char *key, json_int_t before)
+PRIVATE uint64_t retention_cut(json_t *topic, const char *key, json_int_t before, json_int_t period)
 {
     json_t *key_cache = json_object_get(json_object_get(topic, "cache"), key);
     json_t *files = json_object_get(key_cache, "files");
@@ -3420,6 +3450,27 @@ PRIVATE uint64_t retention_cut(json_t *topic, const char *key, json_int_t before
         json_object_get(json_object_get(key_cache, "total"), "to_t")
     );
     json_int_t cut = MIN(before, last_t);
+    size_t first = 0;       // the first file that stays, by halves: they are in order of time
+    size_t end = n-1;
+    while(first < end) {
+        size_t middle = (first + end)/2;
+        if(json_integer_value(json_object_get(json_array_get(files, middle), "to_t")) < cut) {
+            first = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    if(first > 0) {
+        json_int_t first_t = json_integer_value(
+            json_object_get(json_array_get(files, first), "fr_t")
+        );
+        json_int_t previous_t = json_integer_value(
+            json_object_get(json_array_get(files, first-1), "to_t")
+        );
+        if(previous_t > 0 && first_t - previous_t > period) {
+            cut = previous_t;
+        }
+    }
     if(json_integer_value(json_object_get(json_array_get(files, 0), "fr_t")) >= cut) {
         return 0;
     }
@@ -3458,7 +3509,7 @@ PRIVATE BOOL purge_retention_slice(hgobj gobj)
         size_t idx = (work->first_key + work->keys_seen) % keys;
         const char *key = json_string_value(json_array_get(work->jn_keys, idx));
         json_int_t rows = 0;
-        uint64_t cut = retention_cut(topic, key, work->before);
+        uint64_t cut = retention_cut(topic, key, work->before, work->period);
         if(cut > 0) {
             rows = empty_string(archive_directory)?
                 tranger2_delete_key_files(priv->tranger, work->topic_name, key, cut) :
@@ -3595,8 +3646,7 @@ PRIVATE void work_retention(hgobj gobj)
         start_retention_timer(gobj, RETENTION_REST_MS);
         return;
     }
-    say_store_alert(gobj, &priv->retention_alert, priv->retention_failed,
-        "store_retention_failed", "old files of the store stay", "see retention-info");
+    say_retention_alert(gobj, priv->retention_failed);
     start_retention_timer(gobj, priv->retention_look_soon? RETENTION_NOT_OPEN_MS: RETENTION_PASS_MS);
 }
 

@@ -16,7 +16,8 @@
   ```
 
     - It is empty by default: nothing is deleted.
-    - The last file of a key always stays, and no `g_rowid` changes.
+    - The last file of a key always stays, and no `g_rowid` changes. A clock that was ahead
+      does not take the file where the key writes when the clock is correct again.
     - A record that comes later with a time of a period that is gone is refused.
     - A queue and a topic of a treedb or a msg2db are refused.
     - `retention-info` shows the work and the last report of each topic. A pass that
@@ -36,13 +37,24 @@
     - Set it well over the largest burst: the bound does not measure the peer.
 - **A drop after what is held is sent: `EV_DROP` with `after_tx`.** `C_TCP` writes what
   waits, ends its side (with TLS, after the `close_notify`) and closes when the peer does,
-  or after `timeout_linger` (2 s) with no byte taken. `timeout_after_tx` (60 s) is the end
-  for a peer that reads too slowly. A plain `EV_DROP` does not change:
+  or `timeout_linger` (2 s) after the peer took the last byte. `timeout_stop_tx` (10 s) is the
+  end for a peer that takes nothing, and `timeout_after_tx` (60 s) for one that reads too
+  slowly, both with a warning. A plain `EV_DROP` does not change:
 
   ```C
   gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
   ```
 
+- **An alert when a link is lost: `timeout_link_lost` of `C_IEVENT_CLI`.** The yuno says
+  the alert `link_lost` when the link has no session with the other yuno for that time.
+  Its first use is the agent of another node, to know that the control center is lost:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj_name=controlcenter attribute=timeout_link_lost value=600000'
+  ```
+
+    - It is 0 by default: no alert.
+    - `list-alerts` has it, and the email of `alert_to` when there is an `emailsender`.
 - **The history of the statistics.** The agent keeps what its node and its yunos had in
   each minute and in each hour: CPU, memory, disks, the state of each yuno and its own
   statistics. It is off by default. With a reading each 10 seconds:
@@ -56,6 +68,10 @@
     - `list-stats-history` says who has a history, and the variables and the times of one.
       Both commands are in the role `agent-read`.
     - The minutes stay 15 days and the hours 400 (`stats_history_keep_days`).
+    - `stats-history` reads for about one second at most. If there is more, `truncated` is true
+      and `next_t` is the `from` of the next request.
+    - If its store does not open, the agent goes on, says the alert
+      `stats_history_not_open` and tries again.
     - `stats_list` works again: it reads such a store in the node, also with the agent
       stopped. It was the tool of V6, and it did not read a value in V7.
     - `tr2_stats.h` of timeranger2 is the library, for a yuno that wants its own history:
@@ -100,8 +116,10 @@
 - **The alert `node_lost` of the control center does not give a wrong time.** For a node
   that was not connected when the control center started, it said that the agent was not
   connected since that start. Now it says when the node was last seen.
-- **`last_seen` of a node is when it was last connected.** The control center wrote it when an
+- **`last_seen` of a node is when it was last connected**, to the hour. The control center wrote it when an
   agent connected, and not when it left. For a node connected during 20 days, it said 20 days ago.
+- **`C_WEBSOCKET` answers -1 to a message that the transport refuses.** It answered 0, and
+  `C_IOGATE` counted the message as sent.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

@@ -454,11 +454,17 @@ grows until somebody purges it.
 }
 ```
 
-- **What stays**: the records of the last `<days>` days, and at most one file
+- **What stays**: the records of the last `<days>` days, and one or two files
   more of each key. `0` keeps everything.
 - **The last file of a key always stays**, however old it is. A device that is
   silent for longer than the period keeps its last records, so it does not look like
   one that never spoke.
+- **The file before the first one that stays** stays too, when more than `<days>` days are
+  between the two. The next point says why.
+- **The days are of the clock of the machine.** If the clock goes ahead by more than
+  `<days>`, a pass deletes files that are not old. But the last file that the key wrote with
+  the correct clock stays, also when the key wrote several files with the wrong one. When
+  the clock is correct again, the key goes on writing there.
 - **No `g_rowid` changes.** The purge is the one of
   [`tranger2_delete_key_files()`](#tranger2_delete_key_files).
 - **A record that comes late is refused**, if its time is in a period that is

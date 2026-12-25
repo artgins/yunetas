@@ -14,9 +14,12 @@
 #      `orders` with the values that it had. stats_list reads the same.
 #   3. What is asked wrong is refused, with nothing in the log.
 #   4. A yuno disabled leaves the history; the machine goes on.
-#   5. Off again: refused, and the store stays.
-#   6. A store that another process holds: the agent goes on, says it in the
-#      log and in the answer, and with the store free it works again.
+#   5. An operator who watches the yuno each second does not make more
+#      readings in the history, that has one each 5 seconds.
+#   6. Off again: refused, and the store stays.
+#   7. A store that another process holds: the agent goes on, says it in the
+#      log, in the answer and in list-alerts. With the store free, the agent
+#      opens it by itself, and the alert is over.
 #   Then the agent is started again (--after-restart): the period was saved,
 #   and the history of before is read.
 #
@@ -146,7 +149,25 @@ async def main():
     await refused(ws, "3. max_points", "stats-history", {"max_points": 10001}, "from 1 to 10000")
     await refused(ws, "3. step", "stats-history", {"step": -1}, "not negative")
     await refused(ws, "3. from", "stats-history", {"from": "some day"}, "is no time")
+    await refused(ws, "3. from", "stats-history", {"from": "-3600"}, "before 1970")
+    first = await points(ws, yid, "app.orders", **{"from": "0"})
+    check("3. from=0: the first record: %s" % first, len(first) >= 1)
     check("3. a yuno that is not there: no points", await points(ws, "nobody`x", "") == [])
+
+    #   5. watched each second, before it is disabled (4)
+    async def readings():       # of the yuno, in all its history: it runs in every one
+        return sum(p["values"]["state.yuno_running"]
+            for p in await points(ws, yid, "state.yuno_running", metric="hours", compute="sum"))
+    await set_period(ws, 5000)
+    before = await readings()
+    r = await ask(ws, "watch-yuno-stats", {"ids": yid, "period": 1000, "__relays__": ["EV_YUNO_STATS"]})
+    check("5. watched each second: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(11)
+    r = await ask(ws, "watch-yuno-stats", {"ids": yid, "stop": True})
+    check("5. no more: %s" % r.get("comment"), r.get("result") == 0)
+    await set_period(ws, 1500)
+    n = await readings() - before
+    check("5. %s readings in 11 seconds, one each 5" % n, 2 <= n <= 4)
 
     #   4. disabled
     r = await ask(ws, "disable-yuno", {"id": yid}, secs=30)
@@ -161,21 +182,33 @@ async def main():
     r = (await ask(ws, "list-stats-history", {"id": "__node__"}))["data"]["metrics"][0]["rows"]
     check("4. the machine goes on: %s, %s" % (rows_node, r), r > rows_node)
 
-    #   5. off
+    #   6. off
     await set_period(ws, 0)
-    await refused(ws, "5. off", "stats-history", {}, "stats_history_period is 0")
-    check("5. the store stays", store() != "")
+    await refused(ws, "6. off", "stats-history", {}, "stats_history_period is 0")
+    check("6. the store stays", store() != "")
 
-    #   6. a store that does not open
+    #   7. a store that does not open
+    async def alerts():
+        r = await ask(ws, "list-alerts", {})
+        return [a.get("why") for a in r.get("data") or [] if "stats_history" in (a.get("why") or "")]
     with open(os.path.join(store(), "__timeranger2__.json")) as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        await set_period(ws, 1000)
-        await refused(ws, "6. held by another", "stats-history", {}, "did not open")
+        await set_period(ws, 1100)
+        await refused(ws, "7. held by another", "stats-history", {}, "did not open")
         r = await ask(ws, "list-yunos", {})
-        check("6. the agent goes on", r.get("result") == 0)
-    await set_period(ws, 1100)
-    r = await ask(ws, "list-stats-history", {"id": yid})
-    check("6. free: it works again: %s" % r.get("comment"), r.get("result") == 0)
+        check("7. the agent goes on", r.get("result") == 0)
+        await asyncio.sleep(1.5)    # an alert is said in the next tick
+        said = await alerts()
+        check("7. the alert: %s" % said, said == ["stats_history_not_open"])
+    for i in range(30):
+        r = await ask(ws, "list-stats-history", {"id": yid})
+        if r.get("result") == 0:
+            break
+        await asyncio.sleep(0.5)
+    check("7. free: the agent opens it by itself: %s" % r.get("comment"), r.get("result") == 0)
+    await asyncio.sleep(1.5)
+    said = await alerts()
+    check("7. the alert is over: %s" % said, said == [])
 
 
 async def after_restart():

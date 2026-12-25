@@ -75,6 +75,11 @@
 #define STATS_HISTORY_MIN_PERIOD    1000            // ms
 #define STATS_HISTORY_MAX_PERIOD    20000           // ms: three readings or more in each minute
 #define STATS_HISTORY_MAX_POINTS    10000           // of one answer of stats-history
+#define STATS_HISTORY_MAX_VALUES    100000          // of one answer: its memory
+#define STATS_HISTORY_MAX_MS        1000            // of reading for one answer: the agent does nothing else meanwhile
+#define STATS_HISTORY_RETRY_FIRST   5000            // ms: a store that does not open is tried again,
+#define STATS_HISTORY_RETRY_MAX     600000          // the wait doubles up to this
+#define STATS_HISTORY_SLACK         1000            // ms that a reading can come before its period: the C_TIMERs tick each second
 
 /*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
@@ -394,6 +399,8 @@ PRIVATE int watch_rearm_timer(hgobj gobj);
 PRIVATE int watch_tick(hgobj gobj, const char *only_route);
 PRIVATE void start_stats_history(hgobj gobj);
 PRIVATE void stop_stats_history(hgobj gobj);
+PRIVATE void open_stats_history(hgobj gobj);
+PRIVATE void close_stats_history(hgobj gobj);
 PRIVATE void stats_history_take(hgobj gobj, json_t *jn_data);
 PRIVATE void watch_node_readings(hgobj gobj, const char *only_route, json_t *jn_pids);
 PRIVATE int publications_arm(hgobj gobj, json_t *yuno, const char *yuno_id, json_t *jn_services);
@@ -1016,11 +1023,11 @@ PRIVATE sdata_desc_t pm_stats_history[] = {
 SDATAPM (DTP_STRING,    "id",           0,              "",         "Id of the yuno. Empty: the machine (__node__)"),
 SDATAPM (DTP_STRING,    "variables",    0,              "",         "Names, comma separated. One that ends in * is every name that begins so: proc.*. Empty: all"),
 SDATAPM (DTP_STRING,    "metric",       0,              "minutes",  "minutes or hours"),
-SDATAPM (DTP_STRING,    "from",         0,              "",         "First time: a date (2026-12-25T10:00, -6h, yesterday) or seconds. Empty: 1440 units before `to`, a day of minutes or 60 days of hours"),
+SDATAPM (DTP_STRING,    "from",         0,              "",         "First time: a date (2026-12-25T10:00, -6h, yesterday) or seconds. A date with no hour is that day at the present hour. 0: the first record. Empty: 1440 units before `to`, a day of minutes or 60 days of hours"),
 SDATAPM (DTP_STRING,    "to",           0,              "",         "Last time, as `from`. Empty: now"),
 SDATAPM (DTP_STRING,    "compute",      0,              "average",  "What is shown of the readings of each point: average, min, max, sum or last"),
 SDATAPM (DTP_INTEGER,   "step",         0,              "0",        "Seconds of each point, reduced from the metric: 3600 with minutes gives a point for each hour. 0: a point for each unit"),
-SDATAPM (DTP_INTEGER,   "max_points",   0,              "1500",     "Most points of the answer, up to 10000. With more, the first ones come and `truncated` says it"),
+SDATAPM (DTP_INTEGER,   "max_points",   0,              "1500",     "Most points of the answer, up to 10000. With more, with more than 100000 values, or with more than a second of reading, the first ones come, `truncated` says it and `next_t` is the from of the next request"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_crash_yuno[] = {
@@ -1634,6 +1641,9 @@ typedef struct _PRIVATE_DATA {
     wstats_t *stats_history;    // the history of the statistics, NULL: off
     hgobj gobj_stats_tranger;   // its store
     json_int_t history_period;  // its period, 0: off
+    json_t *history_taken;      // {"<group>`<kind>": msectimer}: no reading of it is taken before
+    hgobj stats_history_timer;  // the next try to open it
+    json_int_t history_retry_ms;    // the wait of that try, 0: open, or off
 
     hgobj restart_wait_timer;   // restart_nodes(): the yunos killed must be gone before the relaunch
     json_t *restart_wait;       // restart_nodes(): {yuno_id: [[pid, start_time] killed, not seen gone yet]}
@@ -1791,6 +1801,8 @@ PRIVATE void mt_create(hgobj gobj)
     priv->watch_timer = gobj_create_pure_child("watch_stats", C_TIMER, 0, gobj);
     priv->watches = json_object();
     priv->node_sample = json_object();
+    priv->history_taken = json_object();
+    priv->stats_history_timer = gobj_create_pure_child("stats_history", C_TIMER, 0, gobj);
     priv->publishing = json_object();
 
     /*---------------------------------------*
@@ -2036,6 +2048,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->webserver_pending);
     JSON_DECREF(priv->watches);
     JSON_DECREF(priv->node_sample);
+    JSON_DECREF(priv->history_taken);
     JSON_DECREF(priv->publishing);
     JSON_DECREF(priv->restart_wait);
     JSON_DECREF(priv->restart_held);
@@ -9175,7 +9188,8 @@ PRIVATE json_t *stats_history_off(hgobj gobj)
         return NULL;
     }
     if(gobj_read_integer_attr(gobj, "stats_history_period") > 0) {
-        return json_sprintf("%s: the store of the history of the statistics did not open, see the log",
+        return json_sprintf("%s: the store of the history of the statistics did not open, see the log. "
+            "The agent tries again",
             gobj_yuno_role_plus_name());
     }
     return json_sprintf("%s: there is no history of the statistics, stats_history_period is 0",
@@ -9274,6 +9288,10 @@ PRIVATE json_t *time_of_parameter(hgobj gobj, json_t *kw, const char *name, json
     if(tranger2_time_of_text(text, FALSE, FALSE, t, &why) < 0) {
         return json_sprintf("%s: %s='%s' is no time: %s", gobj_yuno_role_plus_name(), name, text, why);
     }
+    if(*t < 0) {
+        return json_sprintf("%s: %s='%s' is no time: it is before 1970, an hour ago is -1h",
+            gobj_yuno_role_plus_name(), name, text);
+    }
     return NULL;
 }
 
@@ -9321,7 +9339,7 @@ PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj
     if(to_t <= 0) {
         to_t = (json_int_t)time(NULL);
     }
-    if(from_t <= 0) {
+    if(empty_string(kw_get_str(gobj, kw, "from", "", 0))) {
         from_t = to_t - 1440*units;
     }
 
@@ -9338,13 +9356,15 @@ PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj
         gobj_read_pointer_attr(priv->gobj_stats_tranger, "tranger"),
         metric,
         id,
-        json_pack("{s:o, s:I, s:I, s:s, s:I, s:I}",
+        json_pack("{s:o, s:I, s:I, s:s, s:I, s:I, s:i, s:i}",
             "variables", jn_variables,  // owned
             "from_t", from_t,
             "to_t", to_t,
             "compute", compute,
             "step", step,
-            "max_points", max_points
+            "max_points", max_points,
+            "max_values", STATS_HISTORY_MAX_VALUES,
+            "max_ms", STATS_HISTORY_MAX_MS
         )
     );
     if(!jn_data) {
@@ -9358,6 +9378,16 @@ PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj
         );
     }
     BOOL load_failed = json_is_true(json_object_get(jn_data, "load_failed"));
+    const char *cut = "";
+    if(json_is_true(json_object_get(jn_data, "truncated"))) {
+        if(json_array_size(json_object_get(jn_data, "points"))) {
+            cut = ": there are more, ask again with from=<next_t>";
+        } else if(json_integer_value(json_object_get(jn_data, "next_t")) > from_t) {
+            cut = ": none before next_t, ask again with from=<next_t>";
+        } else {
+            cut = ": too many records for one point of that step, ask for a smaller step or for metric=hours";
+        }
+    }
     return msg_iev_build_response(
         gobj,
         load_failed? -1 : 0,
@@ -9367,8 +9397,7 @@ PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj
             id,
             metric,
             compute,
-            json_is_true(json_object_get(jn_data, "truncated"))?
-                ": there are more, max_points cut them" : "",
+            cut,
             load_failed? ": a file of the history cannot be read, points are missing, see the log" : ""
         ),
         0,
@@ -16136,12 +16165,67 @@ PRIVATE int watch_rearm_timer(hgobj gobj)
  ***************************************************************************/
 PRIVATE void start_stats_history(hgobj gobj)
 {
+    if(gobj_read_integer_attr(gobj, "stats_history_period") > 0) {
+        open_stats_history(gobj);
+    }
+}
+
+/***************************************************************************
+ *  The store does not open (Error already logged with its cause): it is
+ *  said once, in the log and as an alert, and it is tried again
+ ***************************************************************************/
+PRIVATE void stats_history_not_open(hgobj gobj, const char *path)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    close_stats_history(gobj);
+
+    if(priv->history_retry_ms == 0) {
+        priv->history_retry_ms = STATS_HISTORY_RETRY_FIRST;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The store of the history of the statistics does not open: there is no history, trying again",
+            "path",         "%s", path,
+            "database",     "%s", STATS_HISTORY,
+            NULL
+        );
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s}",
+            "alert", 1,
+            "why", "stats_history_not_open",
+            "detail", "the store of the history of the statistics does not open, see the log"
+        ), gobj);
+    } else {
+        priv->history_retry_ms = MIN(priv->history_retry_ms * 2, STATS_HISTORY_RETRY_MAX);
+    }
+    set_timeout(priv->stats_history_timer, priv->history_retry_ms);
+}
+
+/***************************************************************************
+ *  No more tries, and the alert of them is over
+ ***************************************************************************/
+PRIVATE void end_stats_history_tries(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    clear_timeout(priv->stats_history_timer);
+    if(priv->history_retry_ms > 0) {
+        priv->history_retry_ms = 0;
+        gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s}",
+            "alert", 0,
+            "why", "stats_history_not_open"
+        ), gobj);
+    }
+}
+
+/***************************************************************************
+ *  Open its store, at the start or in a new try
+ ***************************************************************************/
+PRIVATE void open_stats_history(hgobj gobj)
+{
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     json_int_t period = gobj_read_integer_attr(gobj, "stats_history_period");
-    if(period <= 0) {
-        return;
-    }
     /*
      *  A yuno publishes its stats for watch_ttl, renewed at half of it by
      *  this same timer
@@ -16164,12 +16248,7 @@ PRIVATE void start_stats_history(hgobj gobj)
         "",
         TRUE
     )) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_SYSTEM,
-            "msg",          "%s", "No directory for the history of the statistics: there is no history",
-            NULL
-        );
+        stats_history_not_open(gobj, "");   // Error already logged
         return;
     }
     priv->gobj_stats_tranger = gobj_create_service(
@@ -16200,17 +16279,10 @@ PRIVATE void start_stats_history(hgobj gobj)
         ));
     }
     if(!priv->stats_history) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The store of the history of the statistics does not open: there is no history",
-            "path",         "%s", path,
-            "database",     "%s", STATS_HISTORY,
-            NULL
-        );
-        stop_stats_history(gobj);
+        stats_history_not_open(gobj, path);     // Error already logged
         return;
     }
+    end_stats_history_tries(gobj);
     priv->history_period = period;
     watch_rearm_timer(gobj);
 
@@ -16228,10 +16300,11 @@ PRIVATE void start_stats_history(hgobj gobj)
 /***************************************************************************
  *  What is reduced of the minute and the hour that go on is written
  ***************************************************************************/
-PRIVATE void stop_stats_history(hgobj gobj)
+PRIVATE void close_stats_history(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_object_clear(priv->history_taken);
     if(priv->stats_history) {
         wstats_close(priv->stats_history);
         priv->stats_history = NULL;
@@ -16246,6 +16319,38 @@ PRIVATE void stop_stats_history(hgobj gobj)
         priv->history_period = 0;
         watch_rearm_timer(gobj);
     }
+}
+
+/***************************************************************************
+ *  Off, or the agent is paused
+ ***************************************************************************/
+PRIVATE void stop_stats_history(hgobj gobj)
+{
+    end_stats_history_tries(gobj);
+    close_stats_history(gobj);
+}
+
+/***************************************************************************
+ *  TRUE when a reading of the group is due. The timer of the watches runs at
+ *  the shortest period of all: with an operator who watches, the readings
+ *  come more often, and those minutes would weigh more in the average.
+ ***************************************************************************/
+PRIVATE BOOL stats_history_due(hgobj gobj, const char *group, const char *kind)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_key = json_sprintf("%s`%s", group, kind);
+    const char *key = json_string_value(jn_key);
+    uint64_t t_next = (uint64_t)json_integer_value(json_object_get(priv->history_taken, key));
+    BOOL due = t_next == 0 || test_msectimer(t_next);
+    if(due) {
+        json_int_t slack = MIN(priv->history_period/2, STATS_HISTORY_SLACK);
+        json_object_set_new(priv->history_taken, key,
+            json_integer((json_int_t)start_msectimer((uint64_t)(priv->history_period - slack)))
+        );
+    }
+    JSON_DECREF(jn_key)
+    return due;
 }
 
 /***************************************************************************
@@ -16286,6 +16391,10 @@ PRIVATE void stats_history_take(hgobj gobj, json_t *jn_data)
         jn_values = json_pack("{s:O}", kind, jn_reading);
     } else {
         return;     // another service, or the cpu of __yuno__ (proc has it)
+    }
+    if(!stats_history_due(gobj, group, kind)) {
+        JSON_DECREF(jn_values)
+        return;
     }
     wstats_add_values(priv->stats_history, group, time(NULL), jn_values);
 }
@@ -24947,6 +25056,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->orderly_stop_timer) {
         orderly_stop_deadline(gobj);
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->stats_history_timer) {
+        open_stats_history(gobj);
         KW_DECREF(kw);
         return 0;
     }

@@ -697,7 +697,8 @@ that nobody purged. `C_TRANGER` now has that loop, with the rules of the applica
 
 1. **The last file of a key is never taken.** The cut of a key is the earlier of
    two times: `now - days`, and the time of its last record. Purged whole, a key
-   keeps only its base, and nothing says when it last wrote.
+   keeps only its base, and nothing says when it last wrote. When more than `days` are
+   between the first file that stays and the one before, the one before stays too (rule 4).
 2. **One purge takes at most 500 files of a key.** Most of the time of a purge is its
    `fsync()`: on the development machine, 21 ms for 200 files, 26 ms for 500 and 32 ms for
    1000 (an archive: 52, 64 and 76 ms). So the first pass over a long history makes no
@@ -707,7 +708,13 @@ that nobody purged. `C_TRANGER` now has that loop, with the rules of the applica
    pass starts at the key that follows, so three keys that always fail do not hold the
    others. A pass that fails raises the alert `store_retention_failed`.
 4. **The days are of the clock of the machine.** A clock that is years ahead makes all the
-   files old, and only the last file of each key stays. The purge of a command has the
-   same limit.
+   files old, and only the last file of each key stays. If the key wrote with that clock,
+   its last file is of a time that did not come yet. With only that one, the file of today
+   is a purged period, and the key cannot write until the next file: up to a year with a
+   mask of years. The file before the ones of the wrong clock is the one of today, and
+   rule 1 keeps it, whether the key wrote one file with that clock or several. Only the
+   gap where the cut falls is looked at: a clock that went ahead two times, each one by
+   more than `days`, can leave the file of today out. The purge of a command has no such
+   rule.
 5. **There is no command that starts a pass.** `delete-key-files` and `archive-key-files`
    do it by hand, with a date. `retention-info` shows the work and its last reports.

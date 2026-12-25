@@ -145,9 +145,10 @@ foreach(test ${SRCS})
         target_link_options(${binary} PRIVATE "-Wl,--wrap=pread")
     endif()
     if(test STREQUAL "test_stats_history")
-        # The test ends the wait after a write that failed, in its own
-        # __wrap_test_msectimer()
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer")
+        # The test has the time of the waits, and counts the writes that are
+        # tried
+        target_link_options(${binary} PRIVATE
+            "-Wl,--wrap=test_msectimer,--wrap=start_msectimer,--wrap=tranger2_append_record")
     endif()
     if(test STREQUAL "test_md2_short_write")
         # The test writes a md2 row short and fails its cut back, in its own

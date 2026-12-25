@@ -428,6 +428,7 @@ PRIVATE void do_test(hgobj yuno)
     json_t *jn_alert = json_array_get(gobj_read_json_attr(yuno, "alerts"), 0);
     check_int("8. it names the store", strcmp(kw_get_str(0, jn_alert, "id", "", 0), STORE_NAME), 0);
     gobj_stop(store);
+    check_int("8. it ends with the store", alerts(yuno, ""), 0);
     gobj_destroy(store);
     if(global_result == 0) {
         rmrdir(path_test);

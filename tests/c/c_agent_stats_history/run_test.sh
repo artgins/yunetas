@@ -6,7 +6,7 @@
 #   The agent is stopped in order and started again, and the client runs with
 #   --after-restart. Both ends are with 0 and with no "system memory not
 #   free". Its only ERRORs are the ones of a store that another process holds
-#   (case 6) and of a sandbox with no certificate for its 1993.
+#   (case 7) and of a sandbox with no certificate for its 1993.
 #
 #   Usage: run_test.sh <yuneta_agent binary> <status_teller binary> <stats_list binary>
 #   Exit 77 (skipped) when this machine cannot run it, saying why.
@@ -97,9 +97,11 @@ for run in first second; do
 done
 cat "$WORK/agent2.log" >> "$WORK/agent.log"
 grep -aq "system memory not free" "$WORK/agent.log" && fail "memory not free at the end of the agent"
-n=$(grep -ac '"msg": "The store of the history of the statistics does not open: there is no history"' "$WORK/agent.log")
+n=$(grep -ac '"msg": "The store of the history of the statistics does not open: there is no history, trying again"' "$WORK/agent.log")
 [ "$n" = "1" ] || fail "$n ERRORs of a store of the history that does not open, expected 1"
-n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port\|stats_history')
+HELD='"msg": "Cannot open an exclusive json file".*/stats_history/__timeranger2__.json'     # one for each try
+NOT_OPEN='"msg": "The store of the history of the statistics does not open'
+n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc "agent_secure_port\|$HELD\|$NOT_OPEN")
 [ "$n" = "0" ] || fail "$n ERRORs in the log of the agent"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"

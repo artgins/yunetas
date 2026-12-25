@@ -37,6 +37,8 @@
  ***************************************************************/
 #define UNITS_VAR           "stats_units"   /* in topic_var.json: the topic is a metric */
 #define RETRY_MS            (60*1000)       /* after a write that failed, the next one */
+#define RETRY_TURNS         10              /* the longest wait of a group that fails, in RETRY_MS */
+#define FAILED_STOP         3               /* groups that begin to fail with no good write between: it is the store */
 #define LAST_RECORDS        60              /* where the names of the variables are read */
 
 enum {
@@ -74,16 +76,30 @@ struct wstats_s {
      */
     json_t *metrics;
     json_t *too_many;               // groups whose WARNING is said
-    uint64_t t_retry;               // msectimer: nothing is written before
-    json_int_t lost;                // records not written since the ERROR
+    /*
+     *  {<metric>: {<group>: {t_retry, lost}}}: the groups that cannot be
+     *  written. t_retry (msectimer): that group is not tried before
+     */
+    json_t *failing;
+    int n_failing;                  // groups in it, of all the metrics
+    int failed_in_a_row;            // groups that began to fail since the last good write
+    uint64_t t_retry;               // msectimer: the store is stopped, no group is tried before
+    json_int_t lost;                // records not tried by it
+    json_t *in_purged;              // {<metric>: {<group>: lost}}: records of a purged period
 };
 
 typedef struct {
     hgobj gobj;
     json_t *variables;              // not owned
+    const units_t *units;           // of the metric
     json_t *points;                 // [{t, values: {<name>: [n,min,max,sum,last]}}]
+    json_int_t file_t;              // where the time of the file that is read begins, -1: none yet
     json_int_t step;
     json_int_t max_points;
+    json_int_t max_values;
+    json_int_t n_values;            // in `points`
+    uint64_t t_end;                 // msectimer of max_ms, 0: no limit
+    json_int_t next_t;              // truncated: the time of the first point that is not here
     BOOL truncated;
 } query_t;
 
@@ -380,7 +396,172 @@ PUBLIC wstats_t *wstats_open(
     stats->tranger = tranger;
     stats->metrics = metrics;
     stats->too_many = json_object();
+    stats->failing = json_object();
+    stats->in_purged = json_object();
     return stats;
+}
+
+/***************************************************************************
+ *  The dict of a metric in `jn_metrics`, made if it is not there
+ ***************************************************************************/
+PRIVATE json_t *groups_of_metric(json_t *jn_metrics, const char *metric_id)
+{
+    json_t *jn_groups = json_object_get(jn_metrics, metric_id);
+    if(!jn_groups) {
+        jn_groups = json_object();
+        json_object_set_new(jn_metrics, metric_id, jn_groups);
+    }
+    return jn_groups;
+}
+
+/***************************************************************************
+ *  A record of the group is lost. With `failed`, it was tried
+ ***************************************************************************/
+PRIVATE void record_lost(wstats_t *stats, const char *metric_id, const char *group, BOOL failed)
+{
+    hgobj gobj = stats->gobj;
+
+    json_t *jn_groups = groups_of_metric(stats->failing, metric_id);
+    json_t *jn_failing = json_object_get(jn_groups, group);
+    BOOL first = jn_failing? FALSE : TRUE;
+    if(first) {
+        jn_failing = json_object();
+        json_object_set_new(jn_groups, group, jn_failing);
+        stats->n_failing++;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "A group of the statistics cannot be written: its next records are lost, until it can",
+            "metric",       "%s", metric_id,
+            "group",        "%s", group,
+            NULL
+        );
+    }
+    json_object_set_new(jn_failing, "lost",
+        json_integer(json_integer_value(json_object_get(jn_failing, "lost")) + 1)
+    );
+    if(!failed) {
+        return;
+    }
+
+    /*
+     *  Each try is an ERROR in the log: the groups that fail take turns, about
+     *  one in each RETRY_MS, however many they are. With the store stopped, the
+     *  next try is so of another group, that can be a good one
+     */
+    json_object_set_new(jn_failing, "t_retry", json_integer((json_int_t)start_msectimer(
+        (uint64_t)MIN(stats->n_failing + 1, RETRY_TURNS) * RETRY_MS
+    )));
+
+    /*
+     *  A group that fails again says nothing of the others: with damaged
+     *  files in some groups, the rest are written
+     */
+    if(first) {
+        stats->failed_in_a_row++;
+    }
+    if(stats->t_retry) {
+        stats->t_retry = start_msectimer(RETRY_MS);     // stopped, and this was the look at it
+    } else if(first && stats->failed_in_a_row >= FAILED_STOP) {
+        stats->t_retry = start_msectimer(RETRY_MS);
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The history of statistics cannot be written: the next records are lost, until it can",
+            "retry_ms",     "%d", (int)RETRY_MS,
+            NULL
+        );
+    }
+}
+
+/***************************************************************************
+ *  The time of a record is in a period that the retention purged: the clock
+ *  is, or was, not well. It says nothing of the store
+ ***************************************************************************/
+PRIVATE void record_in_purged(wstats_t *stats, const char *metric_id, const char *group, json_int_t t)
+{
+    hgobj gobj = stats->gobj;
+
+    json_t *jn_groups = groups_of_metric(stats->in_purged, metric_id);
+    json_int_t lost = json_integer_value(json_object_get(jn_groups, group));
+    if(lost == 0) {
+        char t2[90];
+        t2timestamp(t2, sizeof(t2), (time_t)t, FALSE);
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The time of the statistics is in a period that was purged: the records are lost until a later one, look at the clock",
+            "metric",       "%s", metric_id,
+            "group",        "%s", group,
+            "t",            "%s", t2,
+            NULL
+        );
+    }
+    json_object_set_new(jn_groups, group, json_integer(lost + 1));
+}
+
+/***************************************************************************
+ *  A record of the group is written
+ ***************************************************************************/
+PRIVATE void record_written(wstats_t *stats, const char *metric_id, const char *group)
+{
+    hgobj gobj = stats->gobj;
+
+    stats->failed_in_a_row = 0;
+
+    json_t *jn_groups = json_object_get(stats->failing, metric_id);
+    json_t *jn_failing = json_object_get(jn_groups, group);
+    if(jn_failing) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "A group of the statistics is written again",
+            "metric",       "%s", metric_id,
+            "group",        "%s", group,
+            "lost",         "%lld", (long long)json_integer_value(json_object_get(jn_failing, "lost")),
+            NULL
+        );
+        json_object_del(jn_groups, group);
+        stats->n_failing--;
+    }
+
+    if(stats->t_retry) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The history of statistics is written again",
+            "lost",         "%lld", (long long)stats->lost,
+            NULL
+        );
+        stats->t_retry = 0;
+        stats->lost = 0;
+
+        /*
+         *  The groups that failed meanwhile are tried now, not in their turn
+         */
+        const char *id;
+        json_object_foreach(stats->failing, id, jn_groups) {
+            const char *name;
+            json_object_foreach(jn_groups, name, jn_failing) {
+                json_object_set_new(jn_failing, "t_retry", json_integer(0));
+            }
+        }
+    }
+
+    jn_groups = json_object_get(stats->in_purged, metric_id);
+    json_int_t lost = json_integer_value(json_object_get(jn_groups, group));
+    if(lost > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The time of the statistics is out of the purged period",
+            "metric",       "%s", metric_id,
+            "group",        "%s", group,
+            "lost",         "%lld", (long long)lost,
+            NULL
+        );
+        json_object_del(jn_groups, group);
+    }
 }
 
 /***************************************************************************
@@ -388,14 +569,18 @@ PUBLIC wstats_t *wstats_open(
  ***************************************************************************/
 PRIVATE int write_unit(wstats_t *stats, const char *metric_id, const char *group, json_t *jn_unit)
 {
-    hgobj gobj = stats->gobj;
-
     json_t *jn_values = json_object_get(jn_unit, "values");
     if(json_object_size(jn_values) == 0) {
         return 0;
     }
     if(stats->t_retry && !test_msectimer(stats->t_retry)) {
         stats->lost++;
+        return -1;  // Error already logged, by the writes that failed
+    }
+    json_t *jn_failing = json_object_get(json_object_get(stats->failing, metric_id), group);
+    uint64_t t_retry = (uint64_t)json_integer_value(json_object_get(jn_failing, "t_retry"));
+    if(t_retry && !test_msectimer(t_retry)) {
+        record_lost(stats, metric_id, group, FALSE);
         return -1;  // Error already logged, by the write that failed
     }
 
@@ -409,6 +594,12 @@ PRIVATE int write_unit(wstats_t *stats, const char *metric_id, const char *group
     }
 
     json_int_t t = json_integer_value(json_object_get(jn_unit, "t"));
+    json_t *jn_record = json_pack("{s:s, s:I, s:o}", "id", group, "t", t, "values", jn_compact);
+    if(tranger2_record_in_purged_period(stats->tranger, metric_id, (uint64_t)t, jn_record)) {
+        record_in_purged(stats, metric_id, group, t);
+        JSON_DECREF(jn_record)
+        return -1;  // Warning already logged
+    }
     md2_record_ex_t md_record;
     int ret = tranger2_append_record(
         stats->tranger,
@@ -416,33 +607,14 @@ PRIVATE int write_unit(wstats_t *stats, const char *metric_id, const char *group
         (uint64_t)t,
         0,
         &md_record,
-        json_pack("{s:s, s:I, s:o}", "id", group, "t", t, "values", jn_compact)
+        jn_record   // owned
     );
     if(ret < 0) {
-        stats->lost++;
-        stats->t_retry = start_msectimer(RETRY_MS);
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The history of statistics cannot be written: the next records are lost, until it can",
-            "metric",       "%s", metric_id,
-            "group",        "%s", group,
-            "retry_ms",     "%d", (int)RETRY_MS,
-            NULL
-        );
+        // Error already logged
+        record_lost(stats, metric_id, group, TRUE);
         return -1;
     }
-    stats->t_retry = 0;
-    if(stats->lost > 0) {
-        gobj_log_info(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_TRANGER,
-            "msg",          "%s", "The history of statistics is written again",
-            "lost",         "%lld", (long long)stats->lost,
-            NULL
-        );
-        stats->lost = 0;
-    }
+    record_written(stats, metric_id, group);
     return 0;
 }
 
@@ -591,17 +763,33 @@ PUBLIC void wstats_close(wstats_t *stats)
         return;
     }
     write_units(stats, 0, TRUE);
-    if(stats->lost > 0) {
+    json_int_t lost = stats->lost;
+    const char *metric_id; json_t *jn_groups;
+    json_object_foreach(stats->failing, metric_id, jn_groups) {
+        const char *group; json_t *jn_failing;
+        json_object_foreach(jn_groups, group, jn_failing) {
+            lost += json_integer_value(json_object_get(jn_failing, "lost"));
+        }
+    }
+    json_object_foreach(stats->in_purged, metric_id, jn_groups) {
+        const char *group; json_t *jn_lost;
+        json_object_foreach(jn_groups, group, jn_lost) {
+            lost += json_integer_value(jn_lost);
+        }
+    }
+    if(lost > 0) {
         gobj_log_warning(stats->gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_TRANGER,
             "msg",          "%s", "The history of statistics is closed with records lost",
-            "lost",         "%lld", (long long)stats->lost,
+            "lost",         "%lld", (long long)lost,
             NULL
         );
     }
     JSON_DECREF(stats->metrics)
     JSON_DECREF(stats->too_many)
+    JSON_DECREF(stats->failing)
+    JSON_DECREF(stats->in_purged)
     GBMEM_FREE(stats)
 }
 
@@ -779,12 +967,36 @@ PRIVATE BOOL variable_asked(json_t *jn_variables, const char *name)
 }
 
 /***************************************************************************
+ *  Where the time of the file of `t` begins (units_table, filename_mask)
+ ***************************************************************************/
+PRIVATE json_int_t begin_of_file(const units_t *units, json_int_t t)
+{
+    if(units->seconds < 3600) {
+        return t - t % 86400;
+    }
+    time_t secs = (time_t)t;
+    struct tm tm;
+    if(!gmtime_r(&secs, &tm)) {
+        return t;   // out of any calendar: a file of its own
+    }
+    tm.tm_sec = tm.tm_min = tm.tm_hour = 0;
+    tm.tm_mday = 1;
+    if(units->seconds >= 86400) {
+        tm.tm_mon = 0;
+    }
+    return (json_int_t)timegm(&tm);
+}
+
+/***************************************************************************
  *  The point of the time `t`, made in its place. The records come almost
  *  always in the order of the time: it is looked for from the end.
- *  NULL: it would be over max_points
+ *  NULL: it is after the cut
  ***************************************************************************/
 PRIVATE json_t *point_of_time(query_t *query, json_int_t t)
 {
+    if(query->truncated && t >= query->next_t) {
+        return NULL;
+    }
     size_t i = json_array_size(query->points);
     while(i > 0) {
         json_t *jn_point = json_array_get(query->points, i-1);
@@ -797,17 +1009,52 @@ PRIVATE json_t *point_of_time(query_t *query, json_int_t t)
         }
         i--;
     }
-    if(query->max_points > 0 && (json_int_t)json_array_size(query->points) >= query->max_points) {
-        query->truncated = TRUE;
-        return NULL;
-    }
     json_t *jn_point = json_pack("{s:I, s:{}}", "t", t, "values");
     json_array_insert_new(query->points, i, jn_point);
     return jn_point;
 }
 
 /***************************************************************************
+ *  The points from `t` are not of the answer: the query goes on there
+ ***************************************************************************/
+PRIVATE void cut_points(query_t *query, json_int_t t)
+{
+    query->truncated = TRUE;
+    query->next_t = t;
+    size_t last;
+    while((last = json_array_size(query->points)) > 0) {
+        json_t *jn_point = json_array_get(query->points, last - 1);
+        if(json_integer_value(json_object_get(jn_point, "t")) < t) {
+            break;
+        }
+        query->n_values -= (json_int_t)json_object_size(json_object_get(jn_point, "values"));
+        json_array_remove(query->points, last - 1);
+    }
+}
+
+/***************************************************************************
+ *  Over max_points or max_values: the last points go, never the only one
+ ***************************************************************************/
+PRIVATE void keep_first_points(query_t *query)
+{
+    size_t n;
+    while((n = json_array_size(query->points)) > 1 && (
+        (query->max_points > 0 && (json_int_t)n > query->max_points) ||
+        (query->max_values > 0 && query->n_values > query->max_values)
+    )) {
+        cut_points(query, json_integer_value(
+            json_object_get(json_array_get(query->points, n - 1), "t")
+        ));
+    }
+}
+
+/***************************************************************************
+ *  A record of a group, reduced in its point.
  *
+ *  The files of a key are in the order of the time, but not the records of a
+ *  file: a clock that went back writes 12:00 and then 10:05. So the load ends
+ *  only between two files, when no earlier time can come, and the points
+ *  that go are the last ones, not the ones that came last.
  ***************************************************************************/
 PRIVATE int load_record_cb(
     json_t *tranger,
@@ -822,6 +1069,19 @@ PRIVATE int load_record_cb(
     query_t *query = (query_t *)(uintptr_t)json_integer_value(json_object_get(list, "stats_query"));
 
     json_int_t t = json_integer_value(json_object_get(jn_record, "t"));
+
+    json_int_t file_t = begin_of_file(query->units, t);
+    if(file_t != query->file_t) {
+        if(query->file_t >= 0 && !query->truncated && query->t_end && test_msectimer(query->t_end)) {
+            cut_points(query, query->step > 0? file_t - file_t % query->step : file_t);
+        }
+        if(query->truncated) {
+            JSON_DECREF(jn_record)
+            return -1;  // break the load: enough
+        }
+        query->file_t = file_t;
+    }
+
     json_t *jn_point = NULL;
     const char *name; json_t *jn_value;
     json_object_foreach(json_object_get(jn_record, "values"), name, jn_value) {
@@ -831,12 +1091,15 @@ PRIVATE int load_record_cb(
         if(!jn_point) {
             jn_point = point_of_time(query, query->step > 0? t - t % query->step : t);
             if(!jn_point) {
-                JSON_DECREF(jn_record)
-                return -1;  // break the load: enough points
+                break;
             }
         }
-        merge_in(json_object_get(jn_point, "values"), name, jn_value);
+        json_t *jn_values = json_object_get(jn_point, "values");
+        size_t before = json_object_size(jn_values);
+        merge_in(jn_values, name, jn_value);
+        query->n_values += (json_int_t)(json_object_size(jn_values) - before);
     }
+    keep_first_points(query);
     JSON_DECREF(jn_record)
     return 0;
 }
@@ -853,6 +1116,14 @@ PRIVATE int load_points(
     json_t *match_cond  // owned
 )
 {
+    json_t *topic = topic_of_metric(query->gobj, tranger, metric);
+    if(!topic) {
+        JSON_DECREF(match_cond)
+        return -1;  // Error already logged
+    }
+    query->units = units_of_topic(topic);
+    query->file_t = -1;
+
     char iterator_id[NAME_MAX];
     snprintf(iterator_id, sizeof(iterator_id), "stats-%p", (void *)query);
     json_t *iterator = tranger2_open_iterator(
@@ -992,8 +1263,13 @@ PUBLIC json_t *rstats_get_data(
         .variables = json_object_get(jn_query, "variables"),
         .points = json_array(),
         .step = step,
-        .max_points = kw_get_int(gobj, jn_query, "max_points", 0, 0)
+        .max_points = kw_get_int(gobj, jn_query, "max_points", 0, 0),
+        .max_values = kw_get_int(gobj, jn_query, "max_values", 0, 0)
     };
+    json_int_t max_ms = kw_get_int(gobj, jn_query, "max_ms", 0, 0);
+    if(max_ms > 0) {
+        query.t_end = start_msectimer(max_ms);
+    }
     json_t *match_cond = json_pack("{s:I}",
         "to_t", to_t > 0? to_t : (json_int_t)TRANGER2_MAX_TIME
     );
@@ -1028,7 +1304,7 @@ PUBLIC json_t *rstats_get_data(
         json_object_set_new(jn_point, "values", jn_values);
     }
 
-    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:I, s:o, s:b, s:b}",
+    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:I, s:o, s:b, s:I, s:b}",
         "metric", metric,
         "units", units->units,
         "group", group,
@@ -1036,6 +1312,7 @@ PUBLIC json_t *rstats_get_data(
         "step", step,
         "points", query.points,     // owned
         "truncated", query.truncated,
+        "next_t", query.next_t,
         "load_failed", ret > 0
     );
     JSON_DECREF(jn_query)

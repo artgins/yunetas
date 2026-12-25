@@ -148,6 +148,8 @@ These are the alerts of the SDK:
 | `C_YUNO` | `certificate_expires` | The listener | A certificate expires in `cert_warn_days` days or less (default 7). It is over when `reload-certs` loads the renewed one. |
 | `C_TRANGER` | `store_copy_failed` | The database | [A copy of the store](#c-tranger-copy-directory) failed (7.39.0+). It is over when a copy is good. |
 | `C_TRANGER` | `store_retention_failed` | The database | [The retention](#c-tranger-keep-days) did not take the old files of some keys (7.40.0+). It is over when a pass is good. |
+| `C_IEVENT_CLI` | `link_lost` | The service of the link | [The link](#ievent-link-lost) has no session with the other yuno for `timeout_link_lost` (7.40.0+, off by default). It is over when the session opens. |
+| `C_AGENT` | `stats_history_not_open` | | The store of [the history of the statistics](#yuneta-agent-stats-history) does not open (7.40.0+). It is over when it opens. The agent tries again by itself. |
 | `C_CONTROLCENTER` | `node_lost` | The uuid of the node | The agent of an accepted node is not connected for `timeout_node_lost` seconds (default 600). |
 
 ```bash

@@ -1284,8 +1284,8 @@ ycommand -c 'list-stats-history id=7601'
 ycommand -c 'stats-history variables=cpu_percent,mem_available_mb'
 # a yuno: the highest memory of each day of the last month
 ycommand -c 'stats-history id=7601 variables=proc.rss_kb metric=hours from=-30d step=86400 compute=max'
-# was it running yesterday? 1 is all the time, 0.5 is half of it
-ycommand -c 'stats-history id=7601 variables=state.yuno_running metric=hours from=yesterday step=86400'
+# was it running in the last 24 hours? For each hour, 1 is all the time and 0.5 is half of it
+ycommand -c 'stats-history id=7601 variables=state.yuno_running metric=hours from=-24h'
 ```
 
 The answer has a point for each unit of time that has values:
@@ -1297,6 +1297,7 @@ The answer has a point for each unit of time that has values:
         {"t": 1798156800, "t2": "2026-12-25T00:00:00.0+0000", "values": {"proc.rss_kb": 48120}}
     ],
     "truncated": false,
+    "next_t": 0,
     "load_failed": false
 }
 ```
@@ -1308,10 +1309,15 @@ The parameters of `stats-history`:
 | `id` | the machine | The id of a yuno, or `__node__`. |
 | `variables` | all | Names, comma separated. One that ends in `*` is every name that begins so: `proc.*`. |
 | `metric` | `minutes` | `minutes` or `hours`. |
-| `from`, `to` | the last 1440 units | A date (`2026-12-25T10:00`, `-6h`, `yesterday`) or seconds. |
+| `from`, `to` | the last 1440 units | A date (`2026-12-25T10:00`, `-6h`, `yesterday`) or seconds. A date with no hour is that day at the present hour, and `yesterday` is 24 hours ago. `from=0` is the first record. |
 | `compute` | `average` | `average`, `min`, `max`, `sum` or `last`. |
-| `step` | the unit | Seconds of each point. |
+| `step` | the unit | Seconds of each point. The days of `step=86400` are in UTC. |
 | `max_points` | 1500 | Most points of the answer, up to 10000. With more, the first ones come and `truncated` is true. |
+
+The agent does nothing else while it reads the history. So it reads for about one second at
+most: it looks at the time after each day of minutes and after each month of hours. An answer has 100000 values at most (points × variables). If the time, the values or
+`max_points` cut the answer, `truncated` is true and `next_t` has the `from` of the next
+request. An answer with no points can have a `next_t` too: there are none before it. For a long time, `metric=hours` reads 60 times less than `minutes`.
 
 ### What is kept
 
@@ -1348,12 +1354,17 @@ These values of the days are the defaults. A file older than a day is compressed
 
 The readings are the ones of a `watch-yuno-stats` with `node=1` of all the enabled yunos.
 One watch and the history share them: each yuno is read once, at the shortest period of all.
+The history takes one reading for each period of its own. So the minutes that somebody
+watches do not weigh more in an average.
 Each yuno sends its own statistics, and the agent asks for nothing. A period under 1000 ms
 becomes 1000. A period over 20000 ms, or over a third of `watch_ttl`, becomes that value.
 
 The store is `stats_history`, in the directory of the store of the agent. When it does not
-open, the agent logs an ERROR and works with no history. `stats-history` then answers
-*"the store of the history of the statistics did not open, see the log"*. To read the store
+open, the agent works with no history, and tries again after 5 seconds. The wait doubles up to
+10 minutes. Each try that fails writes its cause in the log. When the store opens, an INFO says
+it. In the meantime,
+`list-alerts` has the alert `stats_history_not_open`, and `stats-history` answers *"the store
+of the history of the statistics did not open, see the log. The agent tries again"*. To read the store
 in the node, also with the agent stopped, use [`stats_list`](#util-stats_list). A program
 reads and writes such a store with [`tr2_stats`](../api/timeranger2/tr2_stats.md).
 
@@ -2417,7 +2428,7 @@ An alert has one of three kinds:
 |---|---|---|
 | `down` | The link of a yuno with the agent closes, and the agent did not stop the yuno. The yuno ended, or it lost its link. | The yuno connects again, for example because its watcher launched it. |
 | `degraded` | The yuno says that it is [degraded](#c_yuno_status). | It says `ok`. |
-| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `node_lost`. | It says that the alert is over. |
+| `alert` | The yuno says an [alert](#c_yuno_alerts): `disk_low`, `certificate_expires`, `store_copy_failed`, `store_retention_failed`, `link_lost`, `node_lost`, `stats_history_not_open`. | It says that the alert is over. |
 
 The three are over too when the agent stops the yuno (`kill-yuno`,
 `deactivate-snap`), and when somebody disables or deletes it. The agent says its own
@@ -2460,9 +2471,34 @@ What to know:
 - The table is in memory. After a restart of the agent, the alerts that last
   are said again, with a new email.
 - A node that is off sends no email. The control center says it, with the alert
-  [`node_lost`](#controlcenter-node-lost) in the node of the control center.
+  [`node_lost`](#controlcenter-node-lost) in the node of the control center. When the
+  node of the control center is the one that is off, [another node says it](#yuneta-agent-link-lost).
 - A yuno that never connected has no alert. `check-yunos` says it, with the
   verdict `not running`.
+
+(yuneta-agent-link-lost)=
+### The control center itself is lost (`link_lost`)
+
+The control center says which node is lost. Nobody says it when the control center
+is lost, or its whole node, because the email goes out from that node. For that, one or two
+other nodes, each with its own `emailsender`, watch their link with the control
+center (7.40.0+). In each of them:
+
+```bash
+# an email when there is no session with the control center for 10 minutes
+ycommand -S __yuno__ -c 'write-attr gobj_name=controlcenter attribute=timeout_link_lost value=600000'
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=alert_to value=ops@example.com'
+```
+
+```text
+Alert (link_lost): no session with 'controlcenter' since 2026-12-25T18:20:11.0+0100
+```
+
+It is `0` by default, and there is no alert. Do not set it in every node: when
+the control center is lost, each node sends its own email. The alert also comes
+when the fault is in the network of the node that watches, and then the email
+goes when the network works again. The attribute is [of any link](#ievent-link-lost)
+between two yunos.
 
 (yuneta-agent-busy)=
 ## A busy yuno is not stopped (`ignore_busy`)

@@ -58,8 +58,12 @@ json_t *rstats_get_data(
 **Returns**
 
 The data, yours to decref. The points are in the order of the time, and a point has only
-the variables that had a value in it. `truncated` is true when `max_points` cut the
-answer: the first points are here. `load_failed` is true when a file of the store cannot
+the variables that had a value in it. `truncated` is true when `max_points`,
+`max_values` or `max_ms` cut the answer. Then the first points in time are here, each one
+whole, and `next_t` is the `from_t` of the query that goes on. No point is lost or repeated
+between the two, also when the clock went back while they were written. With no points and a `next_t` after
+`from_t`, there are none until then. If `next_t` is not after `from_t`, `max_ms` was not
+enough for one point of that step. `load_failed` is true when a file of the store cannot
 be read: points are missing. A group that is not there gives no points.
 
 `NULL` (logged) when `compute` is not one of its values, or when there is no such metric.
@@ -72,6 +76,7 @@ be read: points are missing. A group that is not there gives no points.
         {"t": 1798214400, "t2": "2026-12-25T16:00:00.0+0000", "values": {"cpu_percent": 41.5}}
     ],
     "truncated": false,
+    "next_t": 0,
     "load_failed": false
 }
 ```
@@ -85,6 +90,13 @@ be read: points are missing. A group that is not there gives no points.
 | `compute` | `average` | `average`, `min`, `max`, `sum` or `last`. |
 | `step` | the unit | Seconds of each point. With 86400 there is a point for each day, in UTC. |
 | `max_points` | 0 | Most points of the answer. 0: no limit. |
+| `max_values` | 0 | Most values in all the points of the answer. There is always one point at least. 0: no limit. It is the bound of the memory: a point has a value for each variable. |
+| `max_ms` | 0 | Milliseconds of reading. 0: no limit. The call looks at the time between two files of the store: a day of seconds or minutes, a month of hours, or a year of days. So it can last one file more. |
+
+The call reads and reduces each record between `from_t` and `to_t` before it returns, also
+with a long step. On the development machine, 21,600 records (15 days of minutes) with 30
+variables are 0.9 seconds, and with 300 variables 9 seconds. The event loop of the yuno does not
+turn in that time. So a yuno gives `max_ms`, or asks the metric of the hours.
 
 **Example**
 
@@ -282,8 +294,18 @@ int wstats_add_values(
   one before, also when the clock went back.
 - A group with more than `STATS_MAX_VARIABLES` (1000) variables keeps the first ones, with
   one WARNING.
-- When a write fails there is one ERROR. Nothing is tried again for a minute, and the units that
-  end in that time are lost. When it works again, an INFO says how many were lost.
+- When the write of a group fails there is one ERROR. That group is not tried again for a
+  minute, and its units that end in that time are lost. When it works again, an INFO says how
+  many were lost. The other groups are written.
+- When three groups begin to fail one after another, it is the store, for example a full
+  disk. There is one more ERROR, and no group is tried for a minute.
+- When many groups fail, each one waits more, up to 10 minutes. So the log has the errors
+  of about one try each minute, and not the errors of all the groups. The first write that
+  works ends the wait of all the groups.
+- A time in a period that was purged is not a failure of the store. The clock is behind. The
+  group has one WARNING, *"The time of the statistics is in a period that was purged: the
+  records are lost until a later one, look at the clock"*. When its time is out of that
+  period, an INFO says how many records were lost.
 
 **Example**
 

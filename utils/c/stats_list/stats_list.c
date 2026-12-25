@@ -67,6 +67,7 @@ typedef struct {
     json_int_t to_t;
     json_int_t step;
     int stores;         // with statistics
+    int metrics;        // of the ones asked
     int groups;         // listed
     int failures;
 } list_params_t;
@@ -107,7 +108,7 @@ static struct argp_option options[] = {
 {"keys-file",           24,     "FILE",             0,      "Keys of an encrypted store.",2},
 
 {0,                     0,      0,                  0,      "Presentation",     3},
-{"raw",                 10,     0,                  0,      "Json: what rstats_get_data() returns, one for each group and metric.",3},
+{"raw",                 10,     0,                  0,      "The values in json: what rstats_get_data() returns, one for each group and metric. The names and --limits are always text.",3},
 {"verbose",             'l',    0,                  0,      "Verbose: the time in seconds too, and how long it took.",3},
 
 {0,                     0,      0,                  0,      "Search conditions", 4},
@@ -232,7 +233,7 @@ PRIVATE void print_points(json_t *jn_data, BOOL verbose)
             if(json_is_integer(jn_value)) {
                 printf("%"JSON_INTEGER_FORMAT"\n", json_integer_value(jn_value));
             } else {
-                printf("%.10g\n", json_real_value(jn_value));
+                printf("%.15g\n", json_real_value(jn_value));
             }
             total_counter++;
         }
@@ -351,6 +352,7 @@ PRIVATE void list_store(list_params_t *list_params, const char *path)
                 (args->units && strcasecmp(args->units, units) != 0)) {
             continue;
         }
+        list_params->metrics++;
         if(args->group) {
             list_group(list_params, tranger, jn_metric, args->group);
             continue;
@@ -404,8 +406,9 @@ PRIVATE int list_stats(list_params_t *list_params)
         return -1;
     }
     char path[PATH_MAX];
-    if(!build_path(path, sizeof(path), args->path, NULL)) {
-        return -1;  // Error already logged
+    if(!realpath(args->path, path)) {   // "db" is ./db: a store has its directory and its name
+        fprintf(stderr, "Path not found: '%s', %s\n\n", args->path, strerror(errno));
+        return -1;
     }
     if(file_exists(path, "__timeranger2__.json")) {
         list_store(list_params, path);
@@ -421,6 +424,10 @@ PRIVATE int list_stats(list_params_t *list_params)
     }
     if(list_params->stores == 0) {
         fprintf(stderr, "No store of statistics in '%s'\n\n", path);
+        return -1;
+    }
+    if(list_params->metrics == 0 && (args->metric || args->units)) {
+        fprintf(stderr, "Metric not found: '%s'\n\n", args->metric? args->metric : args->units);
         return -1;
     }
     if(list_params->groups == 0 && args->group) {
