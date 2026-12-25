@@ -348,7 +348,8 @@ then sends only the copies.
 ### What it sends
 
 - **Each store that has copies in `copy_directories`.** The sender finds them. You
-  do not write their names in the configuration.
+  do not write their names in the configuration. Thus a directory of the machine that has
+  nothing to do with the node must not be there. `lost+found` is not a store.
 - **Each directory of `directories`.** A directory that is not a store, for
   example the binaries that a node keeps. The keeper has versions of it.
 - Only the newest copy goes, one source at a time. The keeper asks for the files
@@ -357,6 +358,26 @@ then sends only the copies.
 
 The yuno remembers nothing on the disk of what the keeper has. When it starts, it
 offers the newest copy of each source, and a keeper that has it says so.
+
+### Two stores with the same name
+
+The keeper has one directory for each name of a node. If two directories of copies have a store
+with the same name, for example `events`, only the first one goes. The second one has an ERROR
+and the alert `copy_not_shipped`, whose id is the name and the directory.
+
+Give a `prefix` to a directory of copies, and the names of its stores in the keeper begin with it:
+
+```json
+"copy_directories": [
+    "/yuneta/store/copies",
+    {"path": "/disk2/copies", "prefix": "disk2"}
+]
+```
+
+The store `events` of the second directory is `disk2.events` in the keeper. Use that name in `stores`,
+in the `after` of `directories`, and in the `expected_copies` of the keeper. If you change the prefix of a
+directory that sent copies, the keeper has a new source with no copies, and the sender sends all
+the files again. The copies with the old name stay until you delete them.
 
 ### When a copy goes
 
@@ -372,6 +393,9 @@ longer after each failure, up to one hour. The other sources go on.
 A link that closes is not a failure. What arrived stays in the keeper, and the rest
 goes when the link opens. After a cut, the sender repeats at most some megabytes
 (`window`).
+
+If the newest copy of the node is older than the one that the keeper has, nothing goes. It occurs
+when somebody deletes the last copy of the node with `delete-copy`.
 
 ### The order between two sources
 
@@ -404,6 +428,17 @@ The alert `copy_not_shipped` starts when a source has a copy that waits for more
 newest copy. `list-alerts` of the agent shows it, and the agent sends an email if it
 has `alert_to`.
 
+After a start, the yuno does not know what the keeper has. With the link closed for 10 minutes, the
+sources with an old copy have the alert. With the link open, they wait for their turn.
+
+**A keeper that does not answer.** If the keeper says nothing for `answer_timeout` seconds (30 minutes by
+default) while a copy goes, the sender leaves that copy, with the cause *"the keeper does not
+answer"*. The other sources go, and the sender tries that one again later. Each try has a number, `try`, and
+the sender ignores the answers of a try that is over.
+
+A directory of `copy_directories` that is not there has an ERROR at the start. The sender takes it
+when it appears.
+
 ### `list-sources`
 
 ```bash
@@ -427,18 +462,22 @@ It gives one row for each source:
 The times are seconds of UTC, and 0 is no value. `rescan` looks for new copies, and
 sends now the ones that failed.
 
+With `enable_command_authz` in the yuno, the two commands need the permission
+`__execute_command__`.
+
 ### The attributes of `C_COPY_SENDER`
 
 | Attribute | Default | Meaning |
 |---|---|---|
-| `copy_directories` | `[]` | The `copy_directory` of the `C_TRANGER` of the node. Absolute, and they must exist |
+| `copy_directories` | `[]` | The `copy_directory` of the `C_TRANGER` of the node, absolute. Each one is a path, or `{"path", "prefix"}` |
 | `stores` | `[]` | Only for a store that another store names: `[{"name", "after"}]` |
-| `directories` | `[]` | `[{"name", "path", "after" or "at", "exclude"}]` |
+| `directories` | `[]` | `[{"name", "path", "after" or "at", "exclude"}]`. `after` is the name of a store, and not of another directory |
 | `lists_directory` | `copy_lists` of the realm | Where the lists of `directories` are |
 | `node_name` | the host name | As in `C_ARCHIVE_SENDER`: a name of the client certificate |
 | `output_service` | `__copy_side__` | The `C_IOGATE` to the keeper. Not the one of the batches |
 | `chunk_size` | 262144 | Bytes of a file in one frame |
-| `window` | 8388608 | Bytes sent and not yet acknowledged |
+| `window` | 8388608 | Bytes sent and not yet acknowledged. 0 is the default |
+| `answer_timeout` | 1800 | Seconds that the keeper can be silent while a copy goes. 0: no limit. Writable |
 | `retry_period` | 60 | Seconds before the first new try. Writable |
 | `copy_alert_after` | 86400 | Seconds that a copy waits before the alert. 0: no alert. Writable |
 
@@ -473,3 +512,10 @@ directory that goes after it:
 - A file damaged in the keeper comes again with the next copy.
 - The alerts of the two sides.
 - Frames written by hand, that a real sender never sends.
+
+`test4` runs each of the two gclasses against the other side written by hand, with no link:
+
+- A keeper that says nothing, that answers late, and that refuses a copy with a long text.
+- A bad configuration, a prefix, and two stores with the same name.
+- The alerts after a start, and a list with a time that has not come.
+- A keeper with more sources than its limit, with a clock that was wrong, and with no room.

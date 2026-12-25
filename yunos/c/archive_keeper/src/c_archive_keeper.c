@@ -157,8 +157,8 @@ PRIVATE sdata_desc_t command_table[] = {
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
 SDATACM2 (DTP_SCHEMA,   "list-sessions",    0,                  0,              0,              cmd_list_sessions,"The batches being received, one per channel"),
-SDATACM2 (DTP_SCHEMA,   "list-copies",      0,                  0,              pm_list_copies, cmd_copies,     "The copies of the stores and directories of each node, whole or arriving, and the expected ones that never came"),
-SDATACM2 (DTP_SCHEMA,   "check-copy",       0,                  0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
+SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,        0,              pm_list_copies, cmd_copies,     "The copies of the stores and directories of each node, whole or arriving, and the expected ones that never came"),
+SDATACM2 (DTP_SCHEMA,   "check-copy",       SDF_AUTHZ_X,        0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
 SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,        0,              pm_delete_copy, cmd_copies,     "Delete a copy, also one that is arriving. The other copies keep their files"),
 SDATA_END()
 };
@@ -171,8 +171,9 @@ PRIVATE sdata_desc_t attrs_table[] = {
 SDATA (DTP_STRING,  "backup_directory", SDF_RD,             "",         "Absolute directory where the batches are kept: <backup_directory>/<node>/<database>/<topic>/<key>/<batch>/. Empty, with a copies_directory: no batch is taken"),
 SDATA (DTP_STRING,  "copies_directory", SDF_RD,             "",         "Absolute directory where the copies of the stores and directories are kept: <copies_directory>/<node>/<name>/<copy_id>/, another one than backup_directory. Empty: no copy is taken"),
 SDATA (DTP_INTEGER, "copies_kept",      SDF_RD,             "3",        "Copies kept of each store or directory: a new one that is whole removes the oldest ones. The files that did not change are the same file in all of them. Two at least when a store names records of another one. 0: all of them"),
-SDATA (DTP_INTEGER, "min_kept_days",    SDF_RD,             "2",        "Days, since it arrived, that copies_kept does not remove a copy: a node that sends one behind another does not empty its own history. 0: none"),
+SDATA (DTP_INTEGER, "min_kept_days",    SDF_RD,             "2",        "Days, since it arrived, that a copy stays and does not count for copies_kept: a node that sends bad copies one behind another does not remove the good ones in those days. 0: every copy counts"),
 SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk of copies_directory that must be free after a copy. One that leaves less is refused, with the alert copies_disk_low"),
+SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Stores and directories that a node can have in copies_directory: the first copy of one more is refused. 0: no limit"),
 SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "The copies that must come, {\"<node>\": {\"<name>\": <hours>}}: when the newest copy is older than those hours, or there is none, the alert copy_late"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of each store or directory is read again and compared with what arrived. A damaged file raises the alert copy_damaged. 0: never"),
 SDATA (DTP_LIST,    "allowed_nodes",    SDF_RD,             "[]",       "The node names whose batches are taken, [\"*\"] any. Required: empty, nothing is received"),
@@ -292,11 +293,12 @@ PRIVATE void mt_create(hgobj gobj)
         priv->gobj_copy_keeper = gobj_create_pure_child(
             gobj_name(gobj),
             C_COPY_KEEPER,
-            json_pack("{s:s, s:I, s:I, s:I, s:O, s:I, s:I}",
+            json_pack("{s:s, s:I, s:I, s:I, s:I, s:O, s:I, s:I}",
                 "copies_directory", copies_directory,
                 "copies_kept", gobj_read_integer_attr(gobj, "copies_kept"),
                 "min_kept_days", gobj_read_integer_attr(gobj, "min_kept_days"),
                 "min_free_percent", gobj_read_integer_attr(gobj, "min_free_percent"),
+                "max_sources_per_node", gobj_read_integer_attr(gobj, "max_sources_per_node"),
                 "expected_copies", gobj_read_json_attr(gobj, "expected_copies"),
                 "check_days", gobj_read_integer_attr(gobj, "check_days"),
                 "stale_session_timeout", priv->stale_session_timeout
@@ -337,16 +339,10 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *backup_directory = gobj_read_str_attr(gobj, "backup_directory");
+    const char *copies_directory = gobj_read_str_attr(gobj, "copies_directory");
     if(!empty_string(backup_directory) &&
-            strcmp(backup_directory, gobj_read_str_attr(gobj, "copies_directory")) == 0) {
-        gobj_log_error(gobj, 0,
-            "function",     "%s", __FUNCTION__,
-            "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "backup_directory and copies_directory must be two directories: NOTHING received",
-            "backup_directory", "%s", backup_directory,
-            NULL
-        );
-        return -1;
+            !build_path(priv->backup_directory, sizeof(priv->backup_directory), backup_directory, NULL)) {
+        return -1;  // Error already logged
     }
     if(empty_string(backup_directory)? !priv->gobj_copy_keeper: backup_directory[0] != '/') {
         gobj_log_error(gobj, 0,
@@ -359,13 +355,26 @@ PRIVATE int mt_start(hgobj gobj)
         return -1;
     }
     if(!empty_string(backup_directory)) {
-        if(!build_path(priv->backup_directory, sizeof(priv->backup_directory), backup_directory, NULL)) {
-            return -1;  // Error already logged
-        }
         if(!is_directory(priv->backup_directory)) {
             if(mkrdir(priv->backup_directory, 02770) < 0) {
                 return -1;  // Error already logged
             }
+        }
+        // the same directory can have two paths, and it exists by now
+        struct stat st_backup;
+        struct stat st_copies;
+        if(!empty_string(copies_directory) &&
+                stat(priv->backup_directory, &st_backup) == 0 && stat(copies_directory, &st_copies) == 0 &&
+                st_backup.st_dev == st_copies.st_dev && st_backup.st_ino == st_copies.st_ino) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "backup_directory and copies_directory must be two directories: NOTHING received",
+                "backup_directory", "%s", backup_directory,
+                "copies_directory", "%s", copies_directory,
+                NULL
+            );
+            return -1;
         }
     }
 
@@ -422,6 +431,9 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(!priv->gobj_input_side) {
+        return -1;  // Error already logged, in mt_start
+    }
     if(priv->gobj_copy_keeper) {
         gobj_play(priv->gobj_copy_keeper);
     }
@@ -1559,9 +1571,10 @@ PRIVATE int on_copy_frame(
                 NULL
             );
         }
-        return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:s}",
+        return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:s}",
             "cmd", "copy-refused",
             "copy", copy? copy : "",
+            "try", json_integer_value(json_object_get(jn_msg, "try")),
             "msg", "this keeper takes no copies, it has no copies_directory"
         ));
     }
@@ -1593,6 +1606,11 @@ PRIVATE int on_copy_frame(
 PRIVATE int ac_copy_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     json_t *jn_frame = kw_get_dict(gobj, kw, "frame", 0, KW_REQUIRED);
+    hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
+    if(!jn_frame || !channel_gobj) {
+        KW_DECREF(kw);
+        return -1;  // Error already logged
+    }
     const char *cmd = kw_get_str(gobj, jn_frame, "cmd", "", 0);
     if(strcmp(cmd, "copy-stored") == 0) {
         gobj_write_integer_attr(gobj, "copies_stored", gobj_read_integer_attr(gobj, "copies_stored") + 1);
@@ -1601,7 +1619,7 @@ PRIVATE int ac_copy_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
     }
     int ret = send_answer(
         gobj,
-        (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED),
+        channel_gobj,
         json_incref(jn_frame)
     );
 

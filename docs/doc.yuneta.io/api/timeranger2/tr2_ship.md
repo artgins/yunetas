@@ -29,7 +29,8 @@ Each work goes in slices of some milliseconds, and returns one of these values:
 | `TR2_SHIP_DONE` | The work ended |
 | `TR2_SHIP_FAILED` | It failed: the `*_why()` function has the cause |
 
-A copy is named `<database>/<copy_id>`. The design is
+A copy is named `<name>/<copy_id>`. The name is the database of the store or the name of the
+directory, and [`tr2_open_outgoing()`](#tr2_open_outgoing) can give another one. The design is
 `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
 
 The functions are in `tr2_ship.h` of `kernel/c/timeranger2/src/`.
@@ -89,7 +90,7 @@ json_t *tr2_arriving_report(tr2_arriving_t *arriving);
 
 **Returns**
 
-`{"copy", "state", "files", "bytes", "files_here", "bytes_here", "bytes_new"}` and other fields of its manifest, yours to decref. `bytes_new` came by the network, the rest of `bytes_here` are links.
+`{"copy", "state", "files", "bytes", "files_here", "bytes_here", "bytes_new"}`, yours to decref. `state` is `arriving` or `whole`, and `files` and `bytes` are of the manifest. `bytes_new` came by the network, the rest of `bytes_here` are links.
 
 **Example**
 
@@ -218,7 +219,7 @@ json_t *tr2_check_report(tr2_check_t *check);
 
 **Returns**
 
-`{"checked_t", "check", "damaged_files", "damaged"}`, yours to decref. `check` is `ok` or `damaged`, and `damaged` has the paths of the first 20.
+`{"checked_t", "check", "damaged_files", "damaged"}`, yours to decref. `check` is `ok`, `damaged`, or `checking` until the check ends. `damaged` has the paths of the first 20.
 
 **Example**
 
@@ -329,7 +330,7 @@ check = NULL;
 (tr2_close_listing)=
 ## `tr2_close_listing()`
 
-`tr2_close_listing()` ends the work of a list. A list that is not done leaves nothing.
+`tr2_close_listing()` ends the work of a list.
 
 ```C
 void tr2_close_listing(tr2_listing_t *listing);
@@ -347,7 +348,8 @@ Nothing.
 
 **Notes**
 
-`NULL` is good.
+`NULL` is good. A list that is not done leaves a directory `.new-<copy_id>` in `base`, and the next list
+removes it.
 
 **Example**
 
@@ -469,7 +471,7 @@ if(tr2_delete_kept_copy(gobj, "/backups/copies/node-b", "treedb_myapp", "1798201
 `tr2_list_kept_copies()` lists the copies that the keeper has of a node.
 
 ```C
-json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory);
+json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name);
 ```
 
 **Parameters**
@@ -478,6 +480,7 @@ json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory);
 |---|---|---|
 | `gobj` | `hgobj` | The gobj that the logs name. |
 | `node_directory` | `const char *` | The directory of the copies of a node: `<copies_directory>/<node>`. |
+| `name` | `const char *` | Only the copies with this name. `NULL` or `""`: all of them. |
 
 **Returns**
 
@@ -486,7 +489,7 @@ A list, yours to decref, with one row for each copy, whole or arriving. The fiel
 **Example**
 
 ```C
-json_t *jn_copies = tr2_list_kept_copies(gobj, "/backups/copies/node-b");
+json_t *jn_copies = tr2_list_kept_copies(gobj, "/backups/copies/node-b", "treedb_myapp");
 size_t idx; json_t *jn_copy;
 json_array_foreach(jn_copies, idx, jn_copy) {
     printf("%s %s %s\n",
@@ -634,8 +637,9 @@ JSON_DECREF(jn_newest)
 typedef struct {
     yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (syncfs())
     int copies_kept;            // 0: all of them
-    int min_kept_days;          // since it arrived: until then copies_kept does not remove it
-    int min_free_percent;       // of the disk, after the copy
+    int min_kept_days;          // since it arrived: until then a copy does not count for copies_kept
+    int min_free_percent;       // of the disk, and of its inodes, after the copy
+    int max_sources;            // different names that one node can bring. 0: no limit
     json_int_t window;          // bytes asked for and not received
     tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()
     void *user_data;
@@ -670,7 +674,10 @@ The copy, or `NULL` when it is refused. It is not logged: the caller knows the p
 
 Each value of `jn_begin` is of a peer, and the function looks at all of them. The caller must
 know that `node_directory` is of that peer. Only one arriving copy of a source can be open at a time. It refuses a copy with a time
-that is more than one hour after the clock of this machine.
+that is more than one hour (`TR2_CLOCKS_APART_S`) after the clock of this machine.
+
+What arrived of a copy that did not end stays, and the next one uses its files. When there are more than 3 of
+them, the function removes the oldest ones. If the disk has no room, it removes the other ones too.
 
 **Example**
 
@@ -682,6 +689,7 @@ tr2_arriving_cfg_t cfg = {
     .copies_kept = 3,
     .min_kept_days = 2,
     .min_free_percent = 10,
+    .max_sources = 200,
     .window = 8*1024*1024,
     .wake = wake_arriving,
     .user_data = gobj
@@ -712,11 +720,12 @@ tr2_check_t *tr2_open_check(hgobj gobj, const char *copy_path);
 
 **Returns**
 
-The check, or `NULL` (logged) when it is not a copy.
+The check, or `NULL` (logged) when the directory is not one of a copy, or there is no memory.
 
 **Notes**
 
-A damaged file loses its sha256, so no other copy links it and the next one brings it again. The result stays in `check.json` of the copy.
+The check reads the list first, `files.jsonl`, against the sha256 that it had when it arrived. A list that is damaged or
+that is not there is a damage of the copy, and nothing more is read. A damaged file loses its sha256, so no other copy links it and the next one brings it again. The result stays in `check.json` of the copy.
 
 **Example**
 
@@ -757,11 +766,11 @@ tr2_listing_t *tr2_open_listing(hgobj gobj, const tr2_listing_cfg_t *cfg);
 | Key | Type | Description |
 |---|---|---|
 | `gobj` | `hgobj` | The gobj that the logs name. |
-| `cfg` | `const tr2_listing_cfg_t *` | What to list. The function copies the texts and the list of patterns. |
+| `cfg` | `const tr2_listing_cfg_t *` | What to list. The function copies the texts, and it keeps a reference of `jn_exclude`: do not change that json until the end. |
 
 **Returns**
 
-The list, or `NULL` (logged) when a value of `cfg` is not good or a directory cannot be opened.
+The list, or `NULL` (logged) when a path is too long, or `base` cannot be made. A `directory` that cannot be opened is a failure of the first [`tr2_listing_step()`](#tr2_listing_step).
 
 **Notes**
 
@@ -795,7 +804,7 @@ JSON_DECREF(jn_exclude)
 `tr2_open_outgoing()` opens a copy to send it.
 
 ```C
-tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree);
+tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *name, const char *tree);
 ```
 
 **Parameters**
@@ -804,6 +813,7 @@ tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char 
 |---|---|---|
 | `gobj` | `hgobj` | The gobj that the logs name. |
 | `copy_path` | `const char *` | The directory of the copy: `<copy_directory>/<database>/<copy_id>`. |
+| `name` | `const char *` | The name of the copy in the keeper, one plain name. `NULL`: the database of its manifest. |
 | `tree` | `const char *` | Where its files are, when they are not in the copy: the `directory` of [`tr2_open_listing()`](#tr2_open_listing). `NULL`: they are in the copy. |
 
 **Returns**
@@ -812,13 +822,13 @@ The copy, or `NULL` (logged) when it cannot be read.
 
 **Notes**
 
-The copy has no lock. When somebody removes it, the next call returns `TR2_SHIP_GONE`. With a
+The copy has no lock. When somebody removes it, [`tr2_outgoing_read()`](#tr2_outgoing_read) returns `TR2_SHIP_GONE`. With a
 `tree`, a file that is not the one of the list any more gives `TR2_SHIP_CHANGED`.
 
 **Example**
 
 ```C
-tr2_outgoing_t *out = tr2_open_outgoing(gobj, "/yuneta/store/copies/treedb_myapp/1798201046", NULL);
+tr2_outgoing_t *out = tr2_open_outgoing(gobj, "/yuneta/store/copies/treedb_myapp/1798201046", NULL, NULL);
 if(!out) {
     return -1;  // Error already logged
 }
@@ -963,7 +973,7 @@ tr2_ship_t tr2_outgoing_step(tr2_outgoing_t *out, int max_ms);
 
 **Returns**
 
-`TR2_SHIP_BUSY`, `TR2_SHIP_IDLE` (it is known), `TR2_SHIP_GONE` or `TR2_SHIP_FAILED`.
+`TR2_SHIP_BUSY`, `TR2_SHIP_IDLE` (it is known) or `TR2_SHIP_FAILED`. The list is open since [`tr2_open_outgoing()`](#tr2_open_outgoing), so this function does not see that somebody removed the copy.
 
 **Example**
 

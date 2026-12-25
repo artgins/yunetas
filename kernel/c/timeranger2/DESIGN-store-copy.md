@@ -205,7 +205,9 @@ the same as in the last copy.
   `backup_directory` in the keeper, leave only the copies.
 - **One `archive_sender` for a node.** Its `C_COPY_SENDER` has a list of sources: the directories of
   copies, each one with one store or more, and the plain directories (§7.6). They go one after
-  another by the same link. `stores` is only for a store that names another one (§7.7):
+  another by the same link. A directory of copies can have a `prefix`: then its stores are
+  `<prefix>.<database>` in the keeper, and two stores of a node with the same database can go. `stores` is
+  only for a store that names another one (§7.7):
 
 ```json
 {"name": "copy_sender", "gclass": "C_COPY_SENDER", "kw": {
@@ -247,9 +249,13 @@ sender that died, no copy goes out and the disk of the store fills.
 
 A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `data` does.
 
+Each try of the sender has a number, `try`, in its `copy-begin` and in each `copy-data`. The keeper puts it in all
+its answers, and the sender ignores an answer with the number of another try. **Why:** a copy that is offered
+again has the same name, so an answer that comes late is as one of now.
+
 | Frame | From | Fields | Answer |
 |---|---|---|---|
-| `copy-begin` | sender | `node`, `node_uuid`, `copy` (`<database>/<copy_id>`), `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
+| `copy-begin` | sender | `node`, `node_uuid`, `copy` (`<name>/<copy_id>`), `try`, `manifest`, `list_size`, `list_sha256` | `copy-stored`, `copy-want`, or `copy-refused` |
 | `copy-want` | keeper | `copy`, `lines`: ranges of lines of `files.jsonl`, `[[from, to], ...]`, ascending. Line 0 is `files.jsonl` itself | the `copy-data` of each line, in that order |
 | `copy-want` | keeper | `copy`, `line`, `have`, `have_sha256`: one file that grew (§7.4), the bytes of it that the keeper has, and their hash | the `copy-data` of that line, from `offset` `have` if the hash is the same, or from 0 |
 | `copy-data` | sender | `copy`, `line`, `offset`, then NUL and the bytes. The last frame of a file has its `sha256` | `copy-ack`, or `copy-refused` |
@@ -272,6 +278,8 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
 - While the keeper only links, no frame goes to it. It sends a `copy-ack` each second, so the sender can say
   what is left.
 - **Several `copy-want` can be waiting**, so the sender always has work.
+- **A keeper that is silent** for `answer_timeout` seconds (30 minutes) loses its turn: the sender leaves the copy,
+  and the next source goes. The link stays. A `fsync()` of a slow disk can take minutes, so the time is long.
 
 ### 7.4 What the keeper does
 
@@ -293,13 +301,14 @@ A frame is a compact json, and `copy-data` adds a NUL byte and the bytes, as `da
    is the mark of a file that is whole and in the disk.** So a link that closes, or a power cut, loses the
    files that were on their way and no other one.
 4. No line is left: `fsync()` of the directories, the manifest, `rename()` to `<copy_id>`,
-   `fsync()` of its directory. Then the copies over `copies_kept` go (not the ones of the last days, §7.5),
-   and `copy-stored`.
+   `fsync()` of its directory. Then the copies over `copies_kept` go (the ones of the last days do not
+   count, §7.5), and `copy-stored`.
 
 - `fsync()` goes through the event loop (`yev_create_fsync_event()`), some at a time, so a disk that is
   slow does not stop the other channels.
 - **A `.part-` stays when its channel closes**, not as the one of a batch. The next copy
-  of the store that is whole removes it. `delete-copy` of the keeper reaches it too: a wipe of sensitive
+  of the store that is whole removes it. There are 3 of them at most, besides the one that arrives: a node
+  that begins copies and does not end them must not fill the disk. `delete-copy` of the keeper reaches it too: a wipe of sensitive
   data at the origin (§2) ends only when no copy has them, and one that did not finish is a copy.
 - **A file that grew sends only its tail.** A content file of a store only grows, or is replaced. So
   when the keeper has the same path with a smaller size, it asks with `have` and `have_sha256`, the hash
@@ -318,16 +327,19 @@ The list and the manifest are bytes of a peer. The keeper takes only: a node of 
 database that is one plain name, a `copy_id` of digits, and paths inside the tree
 (`path_is_inside()`), each one after its directory. It makes only directories and plain files. Two stores of a
 node with a database of the same name: the second one is refused (`store.json`), as in §3. A path with more
-than 30 directories is refused too: the removal of a copy walks 32, and nobody could remove that one. The
-list of a copy that is refused for what the list says does not stay in the disk.
+than 30 directories is refused too: the removal of a copy walks 32, so nobody can remove that one. The
+list of a copy that is refused for what the list says does not stay in the disk. A node can have
+`max_sources_per_node` names (200): each one is a directory that the keeper makes, and that each look at the copies reads.
 
 **A node must not empty its own history.** Who controls a node can send bad copies, and `copies_kept` of
-them are enough to remove the good ones. So a copy stays `min_kept_days` (2 by default) since it arrived, by
-the clock of the keeper, also over `copies_kept`. And a `copy_id` that is more than one hour after that clock is
+them are enough to remove the good ones. So a copy that arrived in the last `min_kept_days` (2 by default), by
+the clock of the keeper, stays and does not count for `copies_kept`. The good ones are there for those days, and
+the operator has them to see that something is wrong. And a `copy_id` that is more than one hour after that clock is
 refused. If the keeper takes it, it is the newest one, and never `late`, until that time comes.
 
-A copy that leaves less than `min_free_percent` of the disk of the keeper is refused, and the keeper has
-the alert `copies_disk_low`. It looks at the room before it asks for the list, when it ends the list (it knows
+A copy that leaves less than `min_free_percent` of the disk of the keeper, or of its inodes, is refused, and the
+keeper has the alert `copies_disk_low`. Before that, the copies that did not end go. The alert is over with a whole
+copy of that source, or 3 hours after the last refusal: a node that has no more copies does not leave it on for ever. It looks at the room before it asks for the list, when it ends the list (it knows
 the bytes to ask for, before the first file), and with each part that arrives, because others write in that
 disk meanwhile.
 
@@ -349,10 +361,10 @@ in its manifest.
 - Its files are not linked at the origin. The sender looks at each file after it read it. If its size or its
   `mtime` are not the ones of the list, the sender makes a new list and offers a new copy. The files
   that arrived are linked in it.
-- **It goes after a store**: `"after": "<database>"`. When the records of a store name
+- **It goes after a store**: `"after": "<name of the store>"`. When the records of a store name
   files of the directory, the directory is listed only when the keeper has the copy of the store. So each
   file that the copy names is in the keeper, or somebody removed it later. Several directories can go
-  after the same store.
+  after the same store. One directory cannot go after another one.
 - A symbolic link is not sent, nor a pipe, a socket or a device, nor a file whose name is not UTF-8. The
   sender says how many there are, with a WARNING, when it makes the list.
 - `name` is a name of its own in the node: the keeper has one directory for each name, and a store with that
@@ -362,6 +374,7 @@ in its manifest.
   that starts again looks there, and does not make another version of what the keeper has: with an `after`,
   the manifest says the copy of the store that the list went after. Without it, the time of the
   list says if one of `at` is missing.
+- A list with a time that has not come (a clock that was wrong) does not go: the sender makes another one.
 - A directory whose files change all the time never ends. After 3 lists one behind another, the sender
   waits for `retry_period`, and says it.
 
@@ -392,7 +405,9 @@ A copy that does not arrive is the failure that nobody sees until the day of the
 side has its alert:
 
 - **The sender**: `copy_not_shipped`, when the newest copy of a source waits more than
-  `copy_alert_after` seconds, with the cause. It is over when the keeper says `copy-stored`.
+  `copy_alert_after` seconds, with the cause. It is over when the keeper says `copy-stored`. After a start the
+  sender does not know what the keeper has, so it waits: 10 minutes with the link closed, and
+  `copy_alert_after` with the link open.
 - **The keeper**: `copy_late`, when the newest copy that it has of a source is older than its hours.
   If the machine of the origin dies, only the keeper is there to say it. The configuration names the
   sources, so one that never arrived has its alert too:
@@ -489,6 +504,8 @@ ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper comman
   older than those days (30 by default, 0 never). The time is of the source and not of the copy, because a copy
   with its check does not stay as long as those days. **Why:** with hard links, a file that the disk damaged is
   damaged in all the copies, and nobody sees it until the restore.
+- The list has its `user.sha256` too, and the check reads it first. With a damaged list nobody knows what the files
+  must be, so the check ends there and says that `files.jsonl` is damaged.
 - A damaged file raises the alert `copy_damaged`, and loses its `user.sha256`. So the next copy does
   not link it: it asks for the file again. The result stays in `check.json`, next to the manifest.
 - **`delete-copy copy_node=<node> copy_name=<name> copy_id=<id>`** takes a copy out, also one that is

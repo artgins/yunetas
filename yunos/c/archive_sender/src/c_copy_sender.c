@@ -16,6 +16,9 @@
  *            `copy_directories`, not configured. The end of a copy makes
  *            <copy_directory>/.ready/<database> again, and this gclass
  *            watches that ONE directory (C_FS). A mark says only "look".
+ *            The name of the source is the one of its directory, after the
+ *            `prefix` of its copy_directory and a dot when it has one: two
+ *            stores of a node can have the same name.
  *          - A plain directory of `directories`. Its list is made here, in
  *            <lists_directory>/<name>/, and from there it is as a copy whose
  *            files are in another place. It goes after the copy of a store
@@ -40,6 +43,11 @@
  *              copy-stored     <-  it is whole there
  *              copy-refused    <-  it is not taken: tried again later
  *
+ *          Each try of a copy has a number, `try`, in its begin and in all
+ *          the answers: the one of a try that this side left is not of the
+ *          next one. A keeper that says nothing for `answer_timeout` is a
+ *          failure.
+ *
  *          A source that fails waits for `retry_period`, twice as much each
  *          time, an hour at most, and the others go on. A link that closes is
  *          not a failure: what arrived is there, and the rest goes when it
@@ -47,7 +55,9 @@
  *          the newest one goes.
  *
  *          The alert `copy_not_shipped`: a source with a copy that waits more
- *          than `copy_alert_after`, counted from the first one that waits.
+ *          than `copy_alert_after`, counted from the first one that waits. At
+ *          its start this yuno does not know what the keeper has, so a source
+ *          with no failure gives it time to say so.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -76,6 +86,8 @@
 #define LOOK_MS             (60*60*1000)    // the times are of the wall clock, and that clock can be set
 #define SAME_ROUND_S        (12*60*60)      // two copies this near are of the same day
 #define MAX_FRAMES          1000            // sent and not acknowledged: most of the files are small
+#define DEFAULT_WINDOW      8388608
+#define START_S             (10*60)         // for the link to open after the start, before an alert
 
 /***************************************************************************
  *              Structures
@@ -97,8 +109,9 @@ PRIVATE void end_shipping(hgobj gobj);
 PRIVATE void say_not_shipped(hgobj gobj, json_t *jn_source, BOOL on);
 PRIVATE const char *cause_of(hgobj gobj, json_t *jn_source);
 PRIVATE json_t *source_row(hgobj gobj, const char *base, json_t *jn_source);
+PRIVATE json_t *source_of_name(hgobj gobj, const char *name);
 PRIVATE BOOL needs_list(hgobj gobj, json_t *jn_source);
-PRIVATE void watch_copy_directory(hgobj gobj, const char *copy_directory);
+PRIVATE void add_copy_directory(hgobj gobj, json_t *jn_directory);
 PRIVATE void turn_watchers(hgobj gobj, BOOL on);
 PRIVATE int find_lists_directory(hgobj gobj);
 PRIVATE void add_directory(hgobj gobj, json_t *jn_directory);
@@ -130,8 +143,8 @@ PRIVATE sdata_desc_t command_table[] = {
 /*-CMD---type-----------name----------------alias---------------items-----------json_fn---------description---------- */
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
-SDATACM2 (DTP_SCHEMA,   "list-sources",     0,                  0,              0,              cmd_list_sources,"The stores and the directories of this node that go to the keeper of the copies, and what is still to go of each one"),
-SDATACM2 (DTP_SCHEMA,   "rescan",           0,                  0,              0,              cmd_rescan,     "Look for new copies, and send now the ones that failed and wait"),
+SDATACM2 (DTP_SCHEMA,   "list-sources",     SDF_AUTHZ_X,        0,              0,              cmd_list_sources,"The stores and the directories of this node that go to the keeper of the copies, and what is still to go of each one"),
+SDATACM2 (DTP_SCHEMA,   "rescan",           SDF_AUTHZ_X,        0,              0,              cmd_rescan,     "Look for new copies, and send now the ones that failed and wait"),
 SDATA_END()
 };
 
@@ -140,15 +153,16 @@ SDATA_END()
  *---------------------------------------------*/
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
-SDATA (DTP_LIST,    "copy_directories", SDF_RD,             "[]",       "Absolute directories with the copies of the stores: the copy_directory of each C_TRANGER of the node. The stores are found there"),
-SDATA (DTP_LIST,    "stores",           SDF_RD,             "[]",       "Only for a store that another one names: [{\"name\": \"tr_readings\", \"after\": \"treedb_myapp\"}]. The records of `after` name records of `name`, so the copy of `name` must be the later one: a WARNING says when it is not"),
-SDATA (DTP_LIST,    "directories",      SDF_RD,             "[]",       "Directories that are no store: [{\"name\": \"binaries\", \"path\": \"/yuneta/store/myapp/binaries\", \"after\": \"treedb_myapp\", \"exclude\": [\"*.part\"]}]. A new version goes when the keeper has a new copy of the store `after`, or without it each day at the local time \"at\": \"HH:MM\". `exclude`: patterns of names"),
+SDATA (DTP_LIST,    "copy_directories", SDF_RD,             "[]",       "Directories with the copies of the stores: the copy_directory of each C_TRANGER of the node. The stores are found there. Each one is an absolute path, or {\"path\": \"/yuneta/store/backups/cc-com\", \"prefix\": \"cc-com\"}: its stores are then cc-com.<store> in the keeper. A prefix is needed when two of them have a store of the same name"),
+SDATA (DTP_LIST,    "stores",           SDF_RD,             "[]",       "Only for a store that another one names: [{\"name\": \"tr_readings\", \"after\": \"treedb_myapp\"}], with their prefixes. The records of `after` name records of `name`, so the copy of `name` must be the later one: a WARNING says when it is not"),
+SDATA (DTP_LIST,    "directories",      SDF_RD,             "[]",       "Directories that are no store: [{\"name\": \"binaries\", \"path\": \"/yuneta/store/myapp/binaries\", \"after\": \"treedb_myapp\", \"exclude\": [\"*.part\"]}]. A new version goes when the keeper has a new copy of the store `after` (with its prefix), or without it each day at the local time \"at\": \"HH:MM\". `exclude`: patterns of names"),
 SDATA (DTP_STRING,  "lists_directory",  SDF_RD,             "",         "Absolute directory for the lists of `directories`, out of them. Empty: copy_lists of the realm directory of the yuno"),
 SDATA (DTP_STRING,  "node_name",        SDF_RD,             "",         "Name of this node in the keeper: the cn or a DNS name of its client certificate. Empty: the host name"),
 SDATA (DTP_STRING,  "output_service",   SDF_RD,             "__copy_side__", "The C_IOGATE service whose channel goes to the archive_keeper. Of the copies alone, not the one of archive_sender"),
 SDATA (DTP_INTEGER, "chunk_size",       SDF_RD,             "262144",   "Bytes of a file sent in one frame"),
 SDATA (DTP_INTEGER, "window",           SDF_RD,             "8388608",  "Bytes sent and not yet acknowledged by the keeper"),
 SDATA (DTP_INTEGER, "retry_period",     SDF_WR,             "60",       "Seconds that a source waits after it failed, twice as many each time, an hour at most"),
+SDATA (DTP_INTEGER, "answer_timeout",   SDF_WR,             "1800",     "Seconds that the keeper can be with no answer about the copy that goes to it. After them the copy failed, and it is tried again. 0: no limit"),
 SDATA (DTP_INTEGER, "copy_alert_after", SDF_WR,             "86400",    "Seconds that the copies of a source wait before the alert copy_not_shipped. 0: no alert"),
 
 SDATA (DTP_INTEGER, "sources",          SDF_RD|SDF_STATS,   "0",        "Sources found or configured"),
@@ -197,10 +211,13 @@ typedef struct _PRIVATE_DATA {
     json_int_t window;
     json_int_t retry_period;
     json_int_t copy_alert_after;
+    json_int_t answer_timeout;
+    uint64_t played_ms;             // monotonic
 
     /*
      *  Directory of its copies -> {
      *      name, kind, origin, after,
+     *      alert_id                            its name, and its directory if it is misconfigured
      *      at (minutes, -1), exclude,          of a plain directory
      *      misconfigured                       it does not go, `cause` says why
      *      newest_copy_id, newest_after        "" none
@@ -214,6 +231,7 @@ typedef struct _PRIVATE_DATA {
      *  }
      */
     json_t *jn_sources;
+    json_t *jn_not_taken;           // directories of copies with a bad name, said already
     char last_base[PATH_MAX];       // the source that had the last turn
 
     /*
@@ -224,6 +242,8 @@ typedef struct _PRIVATE_DATA {
     char base[PATH_MAX];
     char copy[NAME_MAX + 32];       // <name>/<copy_id>
     char copy_id[32];
+    json_int_t try_number;          // its answers have it
+    uint64_t answer_timer;          // msectimer: the keeper has to say something before
     time_t sending_since_t;
     tr2_listing_t *listing;
     tr2_outgoing_t *out;
@@ -259,6 +279,7 @@ PRIVATE void mt_create(hgobj gobj)
 
     priv->timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
     priv->jn_sources = json_object();
+    priv->jn_not_taken = json_object();
 
     /*
      *  SERVICE subscription model
@@ -279,6 +300,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(window,                gobj_read_integer_attr)
     SET_PRIV(retry_period,          gobj_read_integer_attr)
     SET_PRIV(copy_alert_after,      gobj_read_integer_attr)
+    SET_PRIV(answer_timeout,        gobj_read_integer_attr)
 
     priv->node_name = gobj_read_str_attr(gobj, "node_name");
     if(empty_string(priv->node_name)) {
@@ -287,11 +309,14 @@ PRIVATE void mt_create(hgobj gobj)
     if(priv->chunk_size <= 0) {
         priv->chunk_size = 262144;
     }
+    if(priv->window <= 0) {
+        priv->window = DEFAULT_WINDOW;
+    }
 
     json_t *jn_directories = gobj_read_json_attr(gobj, "copy_directories");
     size_t idx; json_t *jn_directory;
     json_array_foreach(jn_directories, idx, jn_directory) {
-        watch_copy_directory(gobj, json_string_value(jn_directory));    // Error already logged
+        add_copy_directory(gobj, jn_directory);     // Error already logged
     }
     jn_directories = gobj_read_json_attr(gobj, "directories");
     if(json_array_size(jn_directories) > 0 && find_lists_directory(gobj) == 0) {    // Error already logged
@@ -309,6 +334,7 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     IF_EQ_SET_PRIV(retry_period,        gobj_read_integer_attr)
+    ELIF_EQ_SET_PRIV(answer_timeout,    gobj_read_integer_attr)
     ELIF_EQ_SET_PRIV(copy_alert_after,  gobj_read_integer_attr)
         if(gobj_is_playing(gobj)) {
             set_next_look(gobj);
@@ -325,6 +351,7 @@ PRIVATE void mt_destroy(hgobj gobj)
 
     close_shipping(gobj);
     JSON_DECREF(priv->jn_sources)
+    JSON_DECREF(priv->jn_not_taken)
 }
 
 /***************************************************************************
@@ -377,6 +404,7 @@ PRIVATE int mt_play(hgobj gobj)
     if(!priv->gobj_output_side) {
         return -1;  // Error already logged, in mt_start
     }
+    priv->played_ms = time_in_milliseconds_monotonic();
     turn_watchers(gobj, TRUE);
     look_and_send(gobj);
     gobj_start_tree(priv->gobj_output_side);
@@ -554,27 +582,81 @@ PRIVATE BOOL is_directory_source(json_t *jn_source)
     return strcmp(text_of(jn_source, "kind"), "directory") == 0? TRUE: FALSE;
 }
 
+PRIVATE BOOL is_misconfigured(json_t *jn_source)
+{
+    return json_is_true(json_object_get(jn_source, "misconfigured"))? TRUE: FALSE;
+}
+
 /***************************************************************************
- *  A child for the marks of the directory of copies
+ *  An entry of `copy_directories`: a path, or {path, prefix}
  ***************************************************************************/
-PRIVATE void watch_copy_directory(hgobj gobj, const char *copy_directory)
+PRIVATE const char *path_of_copies(json_t *jn_directory)
+{
+    return json_is_string(jn_directory)? json_string_value(jn_directory): text_of(jn_directory, "path");
+}
+
+PRIVATE const char *prefix_of_copies(json_t *jn_directory)
+{
+    return text_of(jn_directory, "prefix");     // "" of a path
+}
+
+PRIVATE const char *bad_copy_directory(json_t *jn_directory)    // its cause, NULL if it is good
+{
+    if(path_of_copies(jn_directory)[0] != '/') {
+        return "its path is not absolute";
+    }
+    json_t *jn_prefix = json_object_get(jn_directory, "prefix");
+    if(jn_prefix && !is_plain_name(json_string_value(jn_prefix))) {
+        return "its prefix is not one plain name";
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *  A child for the marks of a directory of copies, that is there
+ ***************************************************************************/
+PRIVATE hgobj watch_copy_directory(hgobj gobj, const char *copy_directory)
 {
     char path[PATH_MAX];
-    if(empty_string(copy_directory) || copy_directory[0] != '/' || !is_directory(copy_directory)) {
+    if(!build_path(path, sizeof(path), copy_directory, READY_DIRECTORY, NULL) ||
+            (!is_directory(path) && mkrdir(path, 02770) < 0)) {
+        return NULL;    // Error already logged
+    }
+    return gobj_create_pure_child(copy_directory, C_FS,
+        json_pack("{s:s, s:b}", "path", path, "recursive", 0), gobj);
+}
+
+/***************************************************************************
+ *  A directory of copies of the configuration
+ ***************************************************************************/
+PRIVATE void add_copy_directory(hgobj gobj, json_t *jn_directory)
+{
+    const char *copy_directory = path_of_copies(jn_directory);
+    const char *cause = bad_copy_directory(jn_directory);
+    if(cause) {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
-            "msg",          "%s", "A directory of copies must be an absolute path that exists: its copies are NOT sent",
-            "copy_directory", "%s", copy_directory? copy_directory: "",
+            "msg",          "%s", "A directory of copies of the configuration is not good: its copies are NOT sent",
+            "copy_directory", "%s", copy_directory,
+            "cause",        "%s", cause,
             NULL
         );
         return;
     }
-    if(!build_path(path, sizeof(path), copy_directory, READY_DIRECTORY, NULL) ||
-            (!is_directory(path) && mkrdir(path, 02770) < 0)) {
-        return;     // Error already logged
+    if(!is_directory(copy_directory)) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "A directory of copies is not there: its copies are NOT sent until it is",
+            "copy_directory", "%s", copy_directory,
+            NULL
+        );
+        return;
     }
-    gobj_create_pure_child(copy_directory, C_FS, json_pack("{s:s, s:b}", "path", path, "recursive", 0), gobj);
+    if(!gobj_child_by_name(gobj, copy_directory)) {
+        watch_copy_directory(gobj, copy_directory);     // Error already logged
+    }
 }
 
 /***************************************************************************
@@ -659,19 +741,23 @@ PRIVATE json_t *add_source(hgobj gobj, const char *base, const char *name, const
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *cause = "";
+    char alert_id[NAME_MAX + PATH_MAX + 8];
+    snprintf(alert_id, sizeof(alert_id), "%s", name);
     const char *other_base; json_t *jn_other;
     json_object_foreach(priv->jn_sources, other_base, jn_other) {
         if(strcmp(text_of(jn_other, "name"), name) == 0) {
             cause = "another source has that name: the keeper has one directory for each name";
+            snprintf(alert_id, sizeof(alert_id), "%s (%s)", name, base);
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_PARAMETER,
-                "msg",          "%s", "Two sources of copies with the same name: the second one is NOT sent",
+                "msg",          "%s", "Two sources of copies with the same name: the second one is NOT sent. A prefix in copy_directories makes them different",
                 "name",         "%s", name,
                 "first",        "%s", other_base,
                 "second",       "%s", base,
                 NULL
             );
+            break;
         }
     }
     const char *after = "";
@@ -682,8 +768,9 @@ PRIVATE json_t *add_source(hgobj gobj, const char *base, const char *name, const
         }
     }
     json_t *jn_source = json_pack(
-        "{s:s, s:s, s:s, s:s, s:i, s:b, s:s, s:s, s:b, s:i, s:i, s:s, s:i, s:i, s:i, s:i, s:s, s:b}",
+        "{s:s, s:s, s:s, s:s, s:s, s:i, s:b, s:s, s:s, s:b, s:i, s:i, s:s, s:i, s:i, s:i, s:i, s:s, s:b}",
         "name", name,
+        "alert_id", alert_id,
         "kind", kind,
         "origin", "",
         "after", after,
@@ -704,6 +791,20 @@ PRIVATE json_t *add_source(hgobj gobj, const char *base, const char *name, const
     );
     json_object_set_new(priv->jn_sources, base, jn_source);
     return jn_source;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL is_name_of_directory(hgobj gobj, const char *name)
+{
+    size_t idx; json_t *jn_directory;
+    json_array_foreach(gobj_read_json_attr(gobj, "directories"), idx, jn_directory) {
+        if(name[0] && strcmp(text_of(jn_directory, "name"), name) == 0) {
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /***************************************************************************
@@ -728,6 +829,8 @@ PRIVATE void add_directory(hgobj gobj, json_t *jn_directory)
         cause = "it needs one of the two: \"after\", a store, or \"at\", \"HH:MM\"";
     } else if(jn_exclude && !json_is_array(jn_exclude)) {
         cause = "\"exclude\" is not a list of patterns";
+    } else if(is_name_of_directory(gobj, after)) {
+        cause = "\"after\" is one of the directories: it must be a store";
     }
     if(cause || !build_path(base, sizeof(base), priv->lists_directory, name, NULL)) {
         gobj_log_error(gobj, 0,
@@ -749,6 +852,22 @@ PRIVATE void add_directory(hgobj gobj, json_t *jn_directory)
 }
 
 /***************************************************************************
+ *  Does the keeper have the newest copy, or a later one? The newest one of this
+ *  node can be deleted here, and the keeper takes no copy that is older than the
+ *  ones that it has
+ ***************************************************************************/
+PRIVATE BOOL is_stored(json_t *jn_source)
+{
+    const char *newest = text_of(jn_source, "newest_copy_id");
+    const char *stored = text_of(jn_source, "stored_copy_id");
+    if(!newest[0] || !stored[0]) {
+        return FALSE;
+    }
+    return (strcmp(newest, stored) == 0 || (atoll(newest) < atoll(stored) &&
+        atoll(stored) <= (long long)time_in_seconds() + TR2_CLOCKS_APART_S))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  The newest copy of a source, in the disk. A source that is up to date and
  *  has a new one begins to wait: the time counts from the first one that waits
  ***************************************************************************/
@@ -759,8 +878,10 @@ PRIVATE void look_at_source(hgobj gobj, const char *base, json_t *jn_source)
     if(strcmp(copy_id, text_of(jn_source, "newest_copy_id")) != 0) {
         json_object_set_new(jn_source, "newest_copy_id", json_string(copy_id));
         json_object_set_new(jn_source, "newest_after", json_string(jn_newest? text_of(jn_newest, "after"): ""));
-        json_object_set_new(jn_source, "failures", json_integer(0));
-        json_object_set_new(jn_source, "retry", json_integer(0));
+        if(!is_directory_source(jn_source)) {   // each try of a directory can make a list
+            json_object_set_new(jn_source, "failures", json_integer(0));
+            json_object_set_new(jn_source, "retry", json_integer(0));
+        }
     }
     if(!is_directory_source(jn_source)) {
         char path[PATH_MAX];
@@ -773,42 +894,93 @@ PRIVATE void look_at_source(hgobj gobj, const char *base, json_t *jn_source)
     }
 
     BOOL list = needs_list(gobj, jn_source) || (copy_id[0] == 0 && is_directory_source(jn_source));
-    if(!list && (copy_id[0] == 0 || strcmp(copy_id, text_of(jn_source, "stored_copy_id")) == 0)) {
+    json_int_t now = (json_int_t)time_in_seconds();
+    json_int_t since_t = number_of(jn_source, "since_t");
+    if(!list && (copy_id[0] == 0 || is_stored(jn_source))) {
         json_object_set_new(jn_source, "since_t", json_integer(0));
         say_not_shipped(gobj, jn_source, FALSE);
-    } else if(number_of(jn_source, "since_t") == 0 && !json_is_true(json_object_get(jn_source, "misconfigured"))) {
-        json_int_t now = (json_int_t)time_in_seconds();
-        json_object_set_new(jn_source, "since_t",
-            json_integer(list? now: MIN((json_int_t)atoll(copy_id), now)));     // a clock that was set back
+    } else if(since_t == 0 || since_t > now) {  // a clock that was set back
+        json_object_set_new(jn_source, "since_t", json_integer(list? now: MIN((json_int_t)atoll(copy_id), now)));
     }
     JSON_DECREF(jn_newest)
 }
 
 /***************************************************************************
- *  Every directory of `copy_directories` is a store: a new one can be there
+ *  A directory of copies whose name cannot go to the keeper. Said once
  ***************************************************************************/
-PRIVATE void look_at_sources(hgobj gobj)
+PRIVATE void say_not_taken(hgobj gobj, const char *copy_directory, const char *entry, const char *cause)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char name[NAME_MAX + 1];
+    size_t len = 0;
+    for(; entry[len] && len < sizeof(name) - 1; len++) {
+        name[len] = (entry[len] < 0x20 || entry[len] > 0x7e)? '?': entry[len];  // for the log and the json
+    }
+    name[len] = 0;
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), copy_directory, name, NULL) || json_object_get(priv->jn_not_taken, path)) {
+        return;     // Error already logged
+    }
+    json_object_set_new(priv->jn_not_taken, path, json_true());
+    gobj_log_error(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_PARAMETER,
+        "msg",          "%s", "The name of a store is not good for the keeper: its copies are NOT sent",
+        "directory",    "%s", path,
+        "cause",        "%s", cause,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  The stores of a directory of copies: a new one can be there
+ ***************************************************************************/
+PRIVATE void look_at_copy_directory(hgobj gobj, json_t *jn_directory)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     char base[PATH_MAX];
-    size_t idx; json_t *jn_directory;
-    json_array_foreach(gobj_read_json_attr(gobj, "copy_directories"), idx, jn_directory) {
-        const char *copy_directory = json_string_value(jn_directory);
-        DIR *dir = empty_string(copy_directory)? NULL: opendir(copy_directory);
-        if(!dir) {
-            continue;   // Error already logged, at the start
-        }
-        struct dirent *entry;
-        while((entry = readdir(dir)) != NULL) {
-            if(is_plain_name(entry->d_name) &&
-                    build_path(base, sizeof(base), copy_directory, entry->d_name, NULL) &&
-                    is_directory(base) && !json_object_get(priv->jn_sources, base)) {
-                add_source(gobj, base, entry->d_name, "store");     // Error already logged
-            }
-        }
-        closedir(dir);
+    char name[2*NAME_MAX + 2];
+    const char *copy_directory = path_of_copies(jn_directory);
+    const char *prefix = prefix_of_copies(jn_directory);
+    DIR *dir = bad_copy_directory(jn_directory)? NULL: opendir(copy_directory);
+    if(!dir) {
+        return;     // Error already logged, at the start
     }
+    if(!gobj_child_by_name(gobj, copy_directory)) {     // it was not there at the start
+        hgobj watcher = watch_copy_directory(gobj, copy_directory);
+        if(watcher) {
+            gobj_start(watcher);    // Error already logged
+        }
+    }
+    struct dirent *entry;
+    while((entry = readdir(dir)) != NULL) {
+        if(!is_plain_name(entry->d_name) || strcmp(entry->d_name, "lost+found") == 0 ||
+                !build_path(base, sizeof(base), copy_directory, entry->d_name, NULL) ||
+                !is_directory(base)) {
+            continue;
+        }
+        json_t *jn_name = json_string(entry->d_name);
+        snprintf(name, sizeof(name), "%s%s%s", prefix, prefix[0]? ".": "", entry->d_name);
+        if(!jn_name) {
+            say_not_taken(gobj, copy_directory, entry->d_name, "it is not UTF-8");
+        } else if(strlen(name) > NAME_MAX) {
+            say_not_taken(gobj, copy_directory, entry->d_name, "it is too long with its prefix");
+        } else if(!json_object_get(priv->jn_sources, base)) {
+            add_source(gobj, base, name, "store");  // Error already logged
+        }
+        JSON_DECREF(jn_name)
+    }
+    closedir(dir);
+}
+
+/***************************************************************************
+ *  What there is to send, in the disk
+ ***************************************************************************/
+PRIVATE void look_at_sources(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     int waiting = 0;
     const char *source_base; json_t *jn_source; void *tmp;
@@ -817,6 +989,18 @@ PRIVATE void look_at_sources(hgobj gobj)
             say_not_shipped(gobj, jn_source, FALSE);
             json_object_del(priv->jn_sources, source_base);     // somebody removed its copies
         }
+    }
+    json_object_foreach(priv->jn_sources, source_base, jn_source) {
+        if(is_misconfigured(jn_source) && !source_of_name(gobj, text_of(jn_source, "name"))) {
+            say_not_shipped(gobj, jn_source, FALSE);    // the other one of its name is not there now
+            json_object_set_new(jn_source, "misconfigured", json_false());
+            json_object_set_new(jn_source, "cause", json_string(""));
+            json_object_set_new(jn_source, "alert_id", json_string(text_of(jn_source, "name")));
+        }
+    }
+    size_t idx; json_t *jn_directory;
+    json_array_foreach(gobj_read_json_attr(gobj, "copy_directories"), idx, jn_directory) {
+        look_at_copy_directory(gobj, jn_directory);
     }
     for(int plain = 0; plain <= 1; plain++) {   // a plain directory looks at its store
         json_object_foreach(priv->jn_sources, source_base, jn_source) {
@@ -831,7 +1015,7 @@ PRIVATE void look_at_sources(hgobj gobj)
 }
 
 /***************************************************************************
- *  A source by its name, NULL if it is not there
+ *  The source that has the name in the keeper, NULL if it is not there
  ***************************************************************************/
 PRIVATE json_t *source_of_name(hgobj gobj, const char *name)
 {
@@ -839,7 +1023,7 @@ PRIVATE json_t *source_of_name(hgobj gobj, const char *name)
 
     const char *base; json_t *jn_source;
     json_object_foreach(priv->jn_sources, base, jn_source) {
-        if(strcmp(text_of(jn_source, "name"), name) == 0) {
+        if(strcmp(text_of(jn_source, "name"), name) == 0 && !is_misconfigured(jn_source)) {
             return jn_source;
         }
     }
@@ -847,9 +1031,19 @@ PRIVATE json_t *source_of_name(hgobj gobj, const char *name)
 }
 
 /***************************************************************************
+ *  A list that does not go: a file of it changed, or its time has not come (a
+ *  clock was wrong) and the keeper does not take it
+ ***************************************************************************/
+PRIVATE BOOL is_bad_list(json_t *jn_source)
+{
+    return (is_directory_source(jn_source) && (json_is_true(json_object_get(jn_source, "relist")) ||
+        atoll(text_of(jn_source, "newest_copy_id")) > (long long)time_in_seconds() + TR2_CLOCKS_APART_S))? TRUE: FALSE;
+}
+
+/***************************************************************************
  *  Does a plain directory need a new list? After a store: when the keeper has
  *  a copy of it that the list is not of. With a time: when the last one
- *  passed after the list
+ *  passed after the list. And when the one that it has does not go
  ***************************************************************************/
 PRIVATE BOOL needs_list(hgobj gobj, json_t *jn_source)
 {
@@ -858,7 +1052,7 @@ PRIVATE BOOL needs_list(hgobj gobj, json_t *jn_source)
     }
     const char *newest = text_of(jn_source, "newest_copy_id");
     const char *after = text_of(jn_source, "after");
-    BOOL relist = json_is_true(json_object_get(jn_source, "relist"));
+    BOOL relist = is_bad_list(jn_source);
     if(after[0]) {
         const char *stored = text_of(source_of_name(gobj, after), "stored_copy_id");
         return (stored[0] && (relist || !newest[0] ||
@@ -880,14 +1074,13 @@ PRIVATE BOOL is_due(hgobj gobj, json_t *jn_source)
 {
     const char *newest = text_of(jn_source, "newest_copy_id");
     uint64_t retry = (uint64_t)number_of(jn_source, "retry");
-    if(json_is_true(json_object_get(jn_source, "misconfigured")) || (retry && !test_msectimer(retry))) {
+    if(is_misconfigured(jn_source) || (retry && !test_msectimer(retry))) {
         return FALSE;
     }
     if(needs_list(gobj, jn_source)) {
         return TRUE;
     }
-    return (newest[0] && !json_is_true(json_object_get(jn_source, "relist")) &&
-        strcmp(newest, text_of(jn_source, "stored_copy_id")) != 0)? TRUE: FALSE;
+    return (newest[0] && !is_bad_list(jn_source) && !is_stored(jn_source))? TRUE: FALSE;
 }
 
 /***************************************************************************
@@ -903,7 +1096,7 @@ PRIVATE void say_not_shipped(hgobj gobj, json_t *jn_source, BOOL on)
     gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
         "alert", on,
         "why", "copy_not_shipped",
-        "id", text_of(jn_source, "name"),
+        "id", text_of(jn_source, "alert_id"),
         "detail", json_sprintf("the newest copy of '%s' is not in the keeper: %s",
             text_of(jn_source, "name"), cause_of(gobj, jn_source))
     ), gobj);
@@ -923,15 +1116,32 @@ PRIVATE const char *cause_of(hgobj gobj, json_t *jn_source)
     if(!priv->link_open) {
         return "the link with the keeper is closed";
     }
-    if(text_of(jn_source, "newest_copy_id")[0] == 0 && !needs_list(gobj, jn_source)) {
+    if((text_of(jn_source, "newest_copy_id")[0] == 0 || is_bad_list(jn_source)) && !needs_list(gobj, jn_source)) {
         return "it goes after a store, and the keeper has no copy of that store";
     }
     return jn_source == priv->jn_source? "it is on its way": "it waits for its turn";
 }
 
 /***************************************************************************
+ *  Seconds that the alert of a source has to wait yet. After a start nobody
+ *  knows if the keeper has its copy, until its turn comes with the link open
+ ***************************************************************************/
+PRIVATE json_int_t seconds_to_alert(hgobj gobj, json_t *jn_source)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t left = number_of(jn_source, "since_t") + priv->copy_alert_after - (json_int_t)time_in_seconds();
+    if(text_of(jn_source, "cause")[0] || text_of(jn_source, "stored_copy_id")[0]) {
+        return left;
+    }
+    json_int_t played = (json_int_t)(time_in_milliseconds_monotonic() - priv->played_ms)/1000;
+    json_int_t wait = priv->link_open? priv->copy_alert_after: MIN(priv->copy_alert_after, START_S);
+    return MAX(left, wait - played);
+}
+
+/***************************************************************************
  *  The time of the next thing to do with no event that says it: a source that
- *  failed, an alert, the time of a directory
+ *  failed, an alert, the time of a directory, a keeper that does not answer
  ***************************************************************************/
 PRIVATE void set_next_look(hgobj gobj)
 {
@@ -946,9 +1156,9 @@ PRIVATE void set_next_look(hgobj gobj)
         if(retry > now_ms) {
             ms = MIN(ms, retry - now_ms);
         }
-        json_int_t since_t = number_of(jn_source, "since_t");
-        if(since_t > 0 && priv->copy_alert_after > 0 && !json_is_true(json_object_get(jn_source, "alert"))) {
-            json_int_t left = since_t + priv->copy_alert_after - (json_int_t)now;
+        if(number_of(jn_source, "since_t") > 0 && priv->copy_alert_after > 0 &&
+                !json_is_true(json_object_get(jn_source, "alert"))) {
+            json_int_t left = seconds_to_alert(gobj, jn_source);
             if(left > 0) {
                 ms = MIN(ms, left*1000);
             } else {
@@ -963,6 +1173,9 @@ PRIVATE void set_next_look(hgobj gobj)
             }
             ms = MIN(ms, ((json_int_t)(next - now) + 1)*1000);
         }
+    }
+    if(priv->phase == SEND_FILES && priv->answer_timer) {
+        ms = MIN(ms, (json_int_t)priv->answer_timer - now_ms);
     }
     set_timeout(priv->timer, MAX(ms, 100));
 }
@@ -1022,6 +1235,16 @@ PRIVATE void post_step(hgobj gobj)
 PRIVATE void wake_listing(void *user_data)
 {
     post_step((hgobj)user_data);
+}
+
+/***************************************************************************
+ *  The keeper said something, or it was asked now
+ ***************************************************************************/
+PRIVATE void wait_answer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->answer_timer = priv->answer_timeout > 0? start_msectimer((uint64_t)priv->answer_timeout*1000): 0;
 }
 
 /***************************************************************************
@@ -1166,6 +1389,7 @@ PRIVATE void take_source(hgobj gobj, const char *base, json_t *jn_source)
     snprintf(priv->last_base, sizeof(priv->last_base), "%s", base);
     snprintf(priv->copy, sizeof(priv->copy), "%s", text_of(jn_source, "name"));
     priv->copy_id[0] = 0;
+    priv->try_number++;
     priv->sending_since_t = time_in_seconds();
     priv->files = 0;
     priv->bytes = 0;
@@ -1220,7 +1444,7 @@ PRIVATE int begin_copy(hgobj gobj, const char *base, json_t *jn_source)
     if(!build_path(copy_path, sizeof(copy_path), base, priv->copy_id, NULL)) {
         return -1;  // Error already logged
     }
-    priv->out = tr2_open_outgoing(gobj, copy_path,
+    priv->out = tr2_open_outgoing(gobj, copy_path, text_of(jn_source, "name"),
         is_directory_source(jn_source)? text_of(jn_source, "origin"): NULL);
     if(!priv->out) {
         return -1;  // Error already logged
@@ -1287,6 +1511,11 @@ PRIVATE void look_and_send(hgobj gobj)
         return;     // an event that was on its way at the pause
     }
     look_at_sources(gobj);
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    if(priv->phase == SEND_FILES && priv->answer_timer && test_msectimer(priv->answer_timer)) {
+        shipping_failed(gobj, "the keeper does not answer");    // it looks again
+        return;
+    }
     send_next(gobj);
     set_next_look(gobj);
 }
@@ -1398,10 +1627,18 @@ PRIVATE void work_hashing(hgobj gobj)
     json_object_set_new(jn_begin, "cmd", json_string("copy-begin"));
     json_object_set_new(jn_begin, "node", json_string(priv->node_name));
     json_object_set_new(jn_begin, "node_uuid", json_string(node_uuid()));
+    json_object_set_new(jn_begin, "try", json_integer(priv->try_number));
     priv->phase = SEND_FILES;
-    if(send_frame(gobj, jn_begin, NULL, 0) < 0) {
-        shipping_failed(gobj, "the link does not take a frame");
+    wait_answer(gobj);
+    int sent = send_frame(gobj, jn_begin, NULL, 0);
+    if(priv->phase != SEND_FILES) {
+        return;     // the link closed in the send
     }
+    if(sent < 0) {
+        shipping_failed(gobj, "the link does not take a frame");
+        return;
+    }
+    set_next_look(gobj);
 }
 
 /***************************************************************************
@@ -1419,16 +1656,21 @@ PRIVATE void work_files(hgobj gobj)
         tr2_chunk_t chunk;
         ret = tr2_outgoing_read(priv->out, priv->bf, (size_t)priv->chunk_size, SLICE_MS, &chunk);
         if(ret == TR2_SHIP_CHUNK) {
-            json_t *jn_header = json_pack("{s:s, s:s, s:I, s:I}",
+            json_t *jn_header = json_pack("{s:s, s:s, s:I, s:I, s:I}",
                 "cmd", "copy-data",
                 "copy", priv->copy,
+                "try", priv->try_number,
                 "line", chunk.line,
                 "offset", chunk.offset
             );
             if(chunk.last) {
                 json_object_set_new(jn_header, "sha256", json_string(chunk.sha256));
             }
-            if(send_frame(gobj, jn_header, priv->bf, chunk.size) < 0) {
+            int sent = send_frame(gobj, jn_header, priv->bf, chunk.size);
+            if(priv->phase != SEND_FILES) {
+                return;     // the link closed in the send
+            }
+            if(sent < 0) {
                 link_failed = TRUE;
                 break;
             }
@@ -1463,6 +1705,7 @@ PRIVATE void on_keeper_answer(hgobj gobj, json_t *jn_msg)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *cmd = text_of(jn_msg, "cmd");
+    wait_answer(gobj);
     if(strcmp(cmd, "copy-want") == 0) {
         if(tr2_outgoing_want(priv->out, jn_msg) < 0) {
             shipping_failed(gobj, "the keeper asked for something that is not in the copy");
@@ -1488,7 +1731,8 @@ PRIVATE void on_keeper_answer(hgobj gobj, json_t *jn_msg)
 
     } else if(strcmp(cmd, "copy-refused") == 0) {
         char why[TR2_SHIP_WHY_SIZE + 80];
-        snprintf(why, sizeof(why), "the keeper refused it: %s", text_of(jn_msg, "msg"));
+        const char *msg = text_of(jn_msg, "msg");
+        snprintf(why, sizeof(why), "the keeper refused it: %.*s", (int)utf8_prefix_len(msg, TR2_SHIP_WHY_SIZE), msg);
         shipping_failed(gobj, why);
 
     } else {
@@ -1515,7 +1759,7 @@ PRIVATE json_t *source_row(hgobj gobj, const char *base, json_t *jn_source)
     const char *state = "waiting";
     if(sending) {
         state = "sending";
-    } else if(json_is_true(json_object_get(jn_source, "misconfigured")) || number_of(jn_source, "failures") > 0) {
+    } else if(is_misconfigured(jn_source) || number_of(jn_source, "failures") > 0) {
         state = "failed";
     } else if(number_of(jn_source, "since_t") == 0) {
         state = newest[0]? "stored": "no-copy";
@@ -1624,11 +1868,12 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_trace_json(gobj, jn_msg, "frame from the archive_keeper");
     }
 
-    if(priv->phase == SEND_FILES && strcmp(text_of(jn_msg, "copy"), priv->copy) == 0) {
+    if(priv->phase == SEND_FILES && strcmp(text_of(jn_msg, "copy"), priv->copy) == 0 &&
+            number_of(jn_msg, "try") == priv->try_number) {
         on_keeper_answer(gobj, jn_msg);     // Error already logged
     } else if(gobj_trace_level(gobj) & TRACE_COPIES) {
         // the answers that were on their way when this side left a copy
-        gobj_trace_msg(gobj, "answer about a copy that is not in hand: %s", text_of(jn_msg, "copy"));
+        gobj_trace_msg(gobj, "answer about a copy, or a try of it, that is not in hand: %s", text_of(jn_msg, "copy"));
     }
 
     JSON_DECREF(jn_msg)

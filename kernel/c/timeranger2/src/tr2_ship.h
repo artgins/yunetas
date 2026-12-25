@@ -29,6 +29,7 @@ extern "C"{
  *              Constants
  ***************************************************************/
 #define TR2_SHIP_WHY_SIZE   (PATH_MAX + 256)
+#define TR2_CLOCKS_APART_S  (60*60)     // between two machines, or a clock before and after it was set
 
 typedef enum {
     TR2_SHIP_FAILED = -1,   // `why` says the cause
@@ -86,11 +87,13 @@ typedef struct {
 } tr2_chunk_t;
 
 /*
- *  The copy of the directory `copy_path`. `tree`: where its files are, when
- *  they are not in the copy (a plain directory: its files can change). NULL:
- *  they are in the copy. Return NULL (logged) if it cannot be read.
+ *  The copy of the directory `copy_path`. `name`: the one that the keeper gives
+ *  to its copies. NULL: the database of its manifest. `tree`: where its files
+ *  are, when they are not in the copy (a plain directory: its files can
+ *  change). NULL: they are in the copy. Return NULL (logged) if it cannot be
+ *  read.
  */
-PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree);
+PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *name, const char *tree);
 PUBLIC void tr2_close_outgoing(tr2_outgoing_t *out);
 
 /*
@@ -131,8 +134,9 @@ typedef struct tr2_arriving_s tr2_arriving_t;
 typedef struct {
     yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (syncfs())
     int copies_kept;            // 0: all of them
-    int min_kept_days;          // since it arrived: until then copies_kept does not remove it
-    int min_free_percent;       // of the disk, after the copy
+    int min_kept_days;          // since it arrived: until then a copy does not count for copies_kept
+    int min_free_percent;       // of the disk, and of its inodes, after the copy
+    int max_sources;            // different names that one node can bring. 0: no limit
     json_int_t window;          // bytes asked for and not received
     tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()
     void *user_data;
@@ -184,9 +188,10 @@ PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving);
 
 /*
  *  The copies of a node: a list (yours) with a row for each copy, whole or
- *  arriving, with the fields of its manifest that a list needs
+ *  arriving, with the fields of its manifest that a list needs. `name`: only
+ *  the ones with that name. NULL: all
  */
-PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory);
+PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name);
 
 /*
  *  Take a copy out, also one that is arriving and nobody receives now. Its
@@ -214,9 +219,10 @@ PUBLIC void tr2_close_removal(tr2_removal_t *removal);
 typedef struct tr2_check_s tr2_check_t;
 
 /*
- *  Read each file again and compare it with the sha256 that it had when it
- *  arrived. A damaged one loses it, so no copy links that file again. The
- *  result stays in check.json of the copy.
+ *  Read the list and each file again and compare them with the sha256 that they
+ *  had when they arrived. A damaged one loses it, so no copy links that file
+ *  again. With a damaged list nothing more is read. The result stays in
+ *  check.json of the copy.
  */
 PUBLIC tr2_check_t *tr2_open_check(hgobj gobj, const char *copy_path);  // NULL: logged
 PUBLIC tr2_ship_t tr2_check_step(tr2_check_t *check, int max_ms);       // BUSY, DONE, or FAILED (logged)

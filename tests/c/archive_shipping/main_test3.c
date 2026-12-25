@@ -326,10 +326,10 @@ static int register_yuno_and_more(void)
         "msg", "Alert: somebody has to look at it",     // copy_late
         "msg", "A file of a kept copy is damaged",
         "msg", "Alert: somebody has to look at it",     // copy_damaged
-        "msg", "Alert: somebody has to look at it",     // copy_not_shipped
         "msg", "Alert: somebody has to look at it",     // copies_disk_low
         "msg", "Copy refused",
         "msg", "A copy cannot go to the keeper: it is tried again later",
+        "msg", "Alert: somebody has to look at it",     // copy_not_shipped
         "msg", "Copy refused",     // written by hand
         "msg", "Copy refused",     // written by hand
         "msg", "Copy refused",     // written by hand

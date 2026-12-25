@@ -224,12 +224,13 @@ PRIVATE tr2_ship_t begin_walk(tr2_listing_t *listing)
     char work_name[NAME_MAX + 1];
 
     /*
-     *  The ids go up, also with a clock set back
+     *  The ids go up, also with a clock set back. Not after one that is far in
+     *  the future: that clock was wrong, and the keeper refuses its time
      */
     json_int_t new_id = (json_int_t)time_in_seconds();
     json_t *jn_newest = tr2_newest_copy(listing->base);
     const char *newest = json_string_value(json_object_get(jn_newest, "copy_id"));
-    if(newest && atoll(newest) >= new_id) {
+    if(newest && atoll(newest) >= new_id && atoll(newest) <= new_id + TR2_CLOCKS_APART_S) {
         new_id = atoll(newest) + 1;
     }
     JSON_DECREF(jn_newest)

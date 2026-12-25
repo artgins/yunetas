@@ -211,9 +211,10 @@ foreach(test ${SRCS})
         target_link_options(${binary} PRIVATE "-Wl,--wrap=yev_start_event")
     endif()
     if(test STREQUAL "test_ship_copy")
-        # The test has slices of one unit in its own __wrap_test_msectimer(),
-        # and a disk that fails in __wrap_syncfs() or is full in __wrap_statvfs()
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs,--wrap=statvfs")
+        # The test has slices of one unit in its own __wrap_test_msectimer(), a
+        # disk that fails in __wrap_syncfs() or is full in __wrap_statvfs(), and
+        # it looks at what goes to the disk in __wrap_tr2_sync_touch()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs,--wrap=statvfs,--wrap=tr2_sync_touch")
     endif()
     if(test STREQUAL "test_store_copy")
         # Each step of the copy does one unit of work with the test's own

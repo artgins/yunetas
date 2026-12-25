@@ -19,8 +19,10 @@
  *          4. A file damaged in the keeper: check-copy says it, the next copy
  *             brings it again, and the alert is over when the damaged copy is
  *             deleted.
- *          5. A keeper with no room: the alerts of the two sides.
- *          6. Two links with frames written by hand: what a peer can send and
+ *          5. A directory with a time of the day: the clock of the test is a
+ *             little before it, and a new version goes with no command.
+ *          6. A keeper with no room: the alerts of the two sides.
+ *          7. Two links with frames written by hand: what a peer can send and
  *             a real sender never does, a source that two links bring, the
  *             one that says nothing dropped, and a copy that arrives deleted.
  *
@@ -50,6 +52,18 @@
 #define STALE_MS        1000
 #define RAW_COPY        "db9/1798000000"
 #define RAW_LINKS       2
+#define DAILY_S         4         // from the start of the sender to the time of its directory
+
+/***************************************************************************
+ *  The clock of the yuno (--wrap): it goes forward once, never back
+ ***************************************************************************/
+PRIVATE time_t clock_ahead = 0;
+time_t __real_time_in_seconds(void);
+time_t __wrap_time_in_seconds(void);
+time_t __wrap_time_in_seconds(void)
+{
+    return __real_time_in_seconds() + clock_ahead;
+}
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -100,6 +114,7 @@ typedef struct _PRIVATE_DATA {
     int cuts;
     int records;
     char base[PATH_MAX];
+    time_t daily_t;                 // the time of the directory with one
     char db_before[32];             // the copy that the keeper had at the last step
     char files_before[32];
     json_int_t bytes_before;
@@ -367,6 +382,40 @@ PRIVATE hgobj create_sender(hgobj gobj, const char *name, const char *node, cons
     ), gobj_yuno());
 }
 
+/***************************************************************************
+ *  A sender with a directory that goes at a time of the day: in DAILY_S, with
+ *  the clock moved to there
+ ***************************************************************************/
+PRIVATE hgobj create_daily_sender(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    time_t now = time_in_seconds();
+    priv->daily_t = (now/60 + 1)*60;
+    clock_ahead = MAX(priv->daily_t - DAILY_S - now, 0);
+    if(clock_ahead == 0) {
+        priv->daily_t += 60;
+        clock_ahead = priv->daily_t - DAILY_S - now;
+    }
+    char at[16];
+    struct tm tm;
+    localtime_r(&priv->daily_t, &tm);
+    strftime(at, sizeof(at), "%H:%M", &tm);
+
+    char files[PATH_MAX];
+    char lists[PATH_MAX];
+    build_path(files, sizeof(files), priv->base, "files", NULL);
+    build_path(lists, sizeof(lists), priv->base, "lists", NULL);
+    return gobj_create_service("copy_sender", C_COPY_SENDER, json_pack("{s:[{s:s, s:s, s:s}], s:s, s:s}",
+        "directories",
+            "name", "daily",
+            "path", files,
+            "at", at,
+        "lists_directory", lists,
+        "node_name", "test_node"
+    ), gobj_yuno());
+}
+
 PRIVATE hgobj create_keeper(hgobj gobj, const char *name, const char *node, const char *input_service, const char *directory, int free_percent)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -483,7 +532,7 @@ PRIVATE json_t *raw_begin(hgobj gobj)
 
     char path[PATH_MAX];
     build_path(path, sizeof(path), priv->base, "copies", "db", priv->db_before, NULL);
-    tr2_outgoing_t *out = tr2_open_outgoing(gobj, path, NULL);
+    tr2_outgoing_t *out = tr2_open_outgoing(gobj, path, NULL, NULL);
     while(tr2_outgoing_step(out, 100) == TR2_SHIP_BUSY) {
     }
     json_t *jn_begin = tr2_outgoing_begin(out);
@@ -780,6 +829,34 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             }
             check(in_base(gobj, "test $(ls -d kept/test_node/files/*/ | wc -l) = 1"), "4. the other version stays");
             compare(gobj);
+            gobj_pause(priv->sender);
+            next_step(gobj);
+            break;
+
+        case 8:
+            if(priv->polls < 20) {
+                break;
+            }
+            gobj_stop(priv->sender);
+            gobj_destroy(priv->sender);
+            priv->sender = create_daily_sender(gobj);
+            gobj_start(priv->sender);
+            gobj_play(priv->sender);
+            next_step(gobj);
+            break;
+
+        case 9:
+            {
+                char daily[32];
+                snprintf(daily, sizeof(daily), "%ld", (long)priv->daily_t - 1);
+                if(!is_stored(priv->sender, "daily", daily, daily, sizeof(daily))) {
+                    break;
+                }
+                check(atoll(daily) < (long long)priv->daily_t + STEP_TIMEOUT_MS/1000, "5. the time of the version");
+                check(in_base(gobj, "test $(ls -d kept/test_node/daily/*/ | wc -l) = 2"),
+                    "5. the version of the start, and the one of its time");
+                check(in_base(gobj, "diff -r files kept/test_node/daily/%s/store", daily), "5. the version is another one");
+            }
 
             priv->keeper_full = create_keeper(gobj, "archive_keeper_full", "other_node", "__input_full__", "kept_full", 100);
             gobj_start(priv->keeper_full);
@@ -790,14 +867,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 8:
+        case 10:
             if(!has_alert("copies_disk_low", "other_node/db") || !has_alert("copy_not_shipped", "db")) {
                 break;
             }
             jn_row = row_of(command(priv->sender_full, "list-sources", json_object(), NULL), "name", "db", "state", "failed");
-            check(strstr(kw_get_str(0, jn_row, "cause", "", 0), "the keeper refused it")? TRUE: FALSE, "5. the cause");
+            check(strstr(kw_get_str(0, jn_row, "cause", "", 0), "the keeper refused it")? TRUE: FALSE, "6. the cause");
             JSON_DECREF(jn_row)
-            check(in_base(gobj, "test -z \"$(find kept_full -name files.jsonl)\""), "5. nothing of it is in the disk");
+            check(in_base(gobj, "test -z \"$(find kept_full -name files.jsonl)\""), "6. nothing of it is in the disk");
             gobj_pause(priv->sender_full);
             gobj_pause(priv->keeper_full);
 
@@ -810,7 +887,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 9:
+        case 11:
             if(!priv->raw_open[0] || !priv->raw_open[1]) {
                 break;
             }
@@ -827,14 +904,14 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 10:
+        case 12:
             {
                 const char *expected[] = {
                     "1 copy-refused the node is not a plain name",
                     "1 copy-refused the node is not in allowed_nodes",
                     "1 copy-refused the node is not a plain name",
                     "1 copy-refused a part of a copy that nobody began",
-                    "1 copy-refused its name is not <database>/<copy_id>",
+                    "1 copy-refused its name is not <name>/<copy_id>",
                     "1 copy-refused its list has no size, or no sha256",
                     "1 copy-refused its cmd is not one of the copies",
                     "1 refused this keeper takes no batches, it has no backup_directory",
@@ -844,12 +921,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
             }
-            check(in_base(gobj, "test ! -e x && test ! -e kept/x && test ! -e kept/other_node"), "6. a directory of a refused copy");
+            check(in_base(gobj, "test ! -e x && test ! -e kept/x && test ! -e kept/other_node"), "7. a directory of a refused copy");
             send_raw(gobj, 1, raw_begin(gobj), NULL);
             next_step(gobj);
             break;
 
-        case 11:
+        case 13:
             {
                 const char *expected[] = {
                     "2 copy-refused another channel brings a copy of the same source",
@@ -858,12 +935,12 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
             }
-            check(priv->raw_closes == 0, "6. a link was dropped");
+            check(priv->raw_closes == 0, "7. a link was dropped");
             send_raw(gobj, 1, raw_begin(gobj), NULL);
             next_step(gobj);
             break;
 
-        case 12:
+        case 14:
             {
                 const char *expected[] = {
                     "2 copy-want",
@@ -872,16 +949,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                     break;
                 }
             }
-            check(priv->raw_closes == 1, "6. the other link was dropped");
+            check(priv->raw_closes == 1, "7. the other link was dropped");
             jn_row = row_of(command(priv->keeper, "list-copies", json_object(), NULL), "name", "db9", "state", "arriving");
-            check(jn_row? TRUE: FALSE, "6. the row of the copy that arrives");
+            check(jn_row? TRUE: FALSE, "7. the row of the copy that arrives");
             JSON_DECREF(jn_row)
             command_ok(priv->keeper, "delete-copy", json_pack("{s:s, s:s, s:s}",
                 "copy_node", "test_node", "copy_name", "db9", "copy_id", "1798000000"));
             next_step(gobj);
             break;
 
-        case 13:
+        case 15:
             {
                 const char *expected[] = {
                     "2 copy-refused somebody deleted it in the keeper while it arrived",
@@ -891,7 +968,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 }
             }
             jn_row = row_of(command(priv->keeper, "list-copies", json_object(), NULL), "name", "db9", "state", "arriving");
-            check(jn_row? FALSE: TRUE, "6. the row of a copy that was deleted");
+            check(jn_row? FALSE: TRUE, "7. the row of a copy that was deleted");
             JSON_DECREF(jn_row)
             for(int i = 0; i < RAW_LINKS; i++) {
                 gobj_stop_tree(priv->raw[i]);
@@ -902,7 +979,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             next_step(gobj);
             break;
 
-        case 14:
+        case 16:
             if(priv->polls == 20) {
                 gobj_stop(priv->sender_archive);
                 gobj_stop(priv->sender_full);

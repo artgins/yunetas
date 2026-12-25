@@ -118,6 +118,8 @@ the one of the node.
   copy brings the file again.
 - A source that is expected and never came has the alert `copy_late`.
 - `delete-copy`, also of a copy that arrives.
+- A directory with a time of the day (`at`). The test moves the clock of the yuno to 4 seconds
+  before that time (`--wrap=time_in_seconds`), and a new version goes with no command.
 - A keeper with no room: it refuses the copy, nothing of it stays, and the two sides have
   their alert.
 - An `archive_sender` with no `archive_directory` runs, and sends only copies.
@@ -125,10 +127,41 @@ the one of the node.
   allowed, names that are not good, data that nobody asked for, a second channel with the same source,
   and a silent channel that loses it.
 
+## test4: each side, with the other one written by hand
+
+`main_test4.c` + `c_test4.c`: there is no link. The gclass `C_HAND_GATE` takes the place of the
+`C_IOGATE` of each side. The driver (`C_TEST4`) opens it and closes it, reads what goes to it, and writes
+what it gives.
+
+`C_COPY_SENDER`, with a keeper that fails:
+
+- A bad configuration: a path that is not absolute, a prefix that is not one plain name, and a directory after
+  another directory. A name that is not UTF-8, and `lost+found`.
+- Two stores with the same name: the second one has an alert with its directory, and it goes when the first one
+  is not there any more. A directory of copies with a prefix.
+- A directory of copies that appears later, and its marks.
+- The alert `copy_not_shipped` does not start at the start, and starts 10 minutes later if the link did not
+  open (`--wrap=time_in_milliseconds_monotonic`).
+- A keeper that does not answer (`answer_timeout`), and answers when the next copy goes. That answer counts for
+  nothing.
+- A link that closes inside the send of a `copy-begin` and of a `copy-data`.
+- A keeper that refuses with a text that is longer than the limit, with the limit in the middle of a letter.
+- The newest copy of a store is deleted in the node.
+- The list of a directory with a time that has not come: it does not go, and there is another list.
+
+`archive_keeper`, with a node that fails:
+
+- Its two directories are the same one, written in two ways. A directory that is not absolute.
+- A name that is too long, and a part of a copy with no name.
+- One source more than `max_sources_per_node`.
+- The number `try` of the node, in what the keeper asks for and in what it refuses.
+- `.sources.json` with times that have not come.
+- The alert `copies_disk_low` is over after some hours with no refusal (`--wrap=start_msectimer`).
+
 ## Run
 
 ```bash
-ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the three tests
+ctest -R '^archive_shipping/' --output-on-failure --test-dir build   # the four tests
 ```
 
 The rsync part needs `/usr/bin/rsync` 3.2.3 or later (for `--mkpath`), and the

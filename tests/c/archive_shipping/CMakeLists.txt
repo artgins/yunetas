@@ -156,4 +156,43 @@ target_link_libraries(${binary3}
     ${MBEDTLS_LIBS}
     ${DEBUG_LIBS}
 )
+# the test moves the clock to a little before the time of a directory
+target_link_options(${binary3} PRIVATE "-Wl,--wrap=time_in_seconds")
 add_test("${current_directory_name}/test3" ${binary3})
+
+##############################################
+#   Binary 4: each side of the copies, against one written by hand
+##############################################
+set(binary4 "test_archive_shipping4")
+add_yuno_executable(${binary4}
+    main_test4.c
+    c_test4.c
+    c_test4.h
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+)
+target_include_directories(${binary4} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src
+)
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary4} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+target_link_libraries(${binary4}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+# the clocks and the long waits of the two gclasses are the ones of the test
+target_link_options(${binary4} PRIVATE "-Wl,--wrap=time_in_milliseconds_monotonic,--wrap=start_msectimer")
+add_test("${current_directory_name}/test4" ${binary4})

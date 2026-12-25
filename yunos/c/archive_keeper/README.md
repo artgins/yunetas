@@ -270,10 +270,18 @@ two directories must not be the same one.
   arrived with their sha256, and are on the disk.
 - A copy that did not end stays, and the next copy uses the files that it has.
 - After a new copy is whole, the keeper removes the oldest ones over `copies_kept`. A copy that
-  arrived in the last `min_kept_days` stays. Thus a node that somebody else controls cannot
-  remove its good copies with many new ones in an hour. If you want more days to see that a node is
+  arrived in the last `min_kept_days` stays, and it does not count. So with one copy each day, 3
+  `copies_kept` and 2 `min_kept_days`, there are 5 copies.
+- The reason of `min_kept_days`: if somebody else controls a node, the node can send many bad
+  copies in an hour. The good ones stay for those days. If you want more days to see that a node is
   bad, make the number larger.
 - The keeper refuses a copy with a time that is more than one hour after its own clock.
+- A node can have `max_sources_per_node` names here. The keeper refuses the first copy of one more. If
+  somebody else controls a node, that is the limit of the directories that the node can make.
+
+If the clock of a node was wrong and its stores have copies of a time that has not come, delete those
+copies in the node: `delete-copy` of its `C_TRANGER`. Until then the keeper refuses them. The sender
+makes the lists of the plain directories again by itself.
 
 ### `list-copies`
 
@@ -288,7 +296,7 @@ never came:
 | Field | |
 |---|---|
 | `node`, `node_uuid` | The node, and its uuid |
-| `name`, `kind`, `origin` | The database or the name of the directory, `store` or `directory`, and its path in the node |
+| `name`, `kind`, `origin` | The database (with its prefix, if the sender has one) or the name of the directory, `store` or `directory`, and its path in the node |
 | `copy_id`, `t` | The copy, and its time in the node |
 | `state` | `whole`, `arriving`, or `missing`: it is expected and it never came |
 | `files`, `bytes` | The size of the copy |
@@ -314,9 +322,15 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
   The reason is that the copies share their files: a file that the disk damaged is damaged
   in all of them.
 - The next copy brings a damaged file again.
+- If the list of the copy (`files.jsonl`) is damaged or is not there, `damaged` has only `files.jsonl`. The
+  check reads nothing more, because the list says what the files must be.
+- A check that this machine cannot do, for example with too many open files, has an ERROR and
+  no result. The keeper tries it again.
 - `delete-copy` removes one copy, also one that arrives. The other copies keep their
   files. If the node still has that copy as its newest one, it sends the copy again when
   its yuno starts.
+
+With `enable_command_authz` in the yuno, the three commands need the permission `__execute_command__`.
 
 ### The alerts
 
@@ -324,7 +338,7 @@ ycommand -c 'command-yuno id=<id> service=archive_keeper command=delete-copy cop
 |---|---|---|
 | `copy_late` | `<node>/<name>` | The newest copy is older than the hours of `expected_copies`, or none came. If the machine of the node dies, only the keeper can say it |
 | `copy_damaged` | `<node>/<name>/<copy_id>` | A check found damaged files. It is over when the copy goes away |
-| `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk free. It is over when a copy of that source is whole |
+| `copies_disk_low` | `<node>/<name>` | The keeper refused a copy, because it leaves less than `min_free_percent` of the disk, or of its inodes, free. It is over when a copy of that source is whole, or when the keeper refused none for that in 3 hours |
 
 ### How to restore
 
@@ -344,9 +358,10 @@ run `tr2restore` there. For a plain directory, copy the files of `<copy_id>/stor
 | Attribute | Default | Meaning |
 |---|---|---|
 | `copies_directory` | — | Absolute. Created if it is not there. Empty: the keeper takes no copy |
-| `copies_kept` | 3 | The copies that it keeps of each source. 0: all of them. Use 2 or more when a store names records of another one |
-| `min_kept_days` | 2 | The days, since a copy arrived, that `copies_kept` does not remove it. 0: none |
-| `min_free_percent` | 10 | The percent of the disk that must be free after a copy |
+| `copies_kept` | 3 | The copies that it keeps of each source, and the ones of `min_kept_days`. 0: all of them. Use 2 or more when a store names records of another one |
+| `min_kept_days` | 2 | The days, since a copy arrived, that it stays and does not count for `copies_kept`. 0: each copy counts |
+| `min_free_percent` | 10 | The percent of the disk, and of its inodes, that must be free after a copy |
+| `max_sources_per_node` | 200 | The stores and directories that a node can have here. 0: no limit |
 | `expected_copies` | `{}` | `{"<node>": {"<name>": <hours>}}`. The alert `copy_late` needs it |
 | `check_days` | 30 | The days between two checks of the newest copy of each source. 0: never |
 
@@ -371,7 +386,7 @@ gclass `C_COPY_KEEPER`.
 
 ## Tests
 
-`tests/c/archive_shipping/` has three tests:
+`tests/c/archive_shipping/` has four tests:
 
 - `test1` runs the two yunos end to end (see the README of archive_sender).
 - `test2` runs the keeper against a fake sender that writes the frames by
@@ -385,3 +400,5 @@ gclass `C_COPY_KEEPER`.
   batch.
 - `test3` runs the keeper with a `C_COPY_SENDER` (see the README of archive_sender),
   and with frames of copies that it writes by hand.
+- `test4` runs the keeper with no link, for its limits and its alerts, and the `C_COPY_SENDER`
+  with a keeper that fails.

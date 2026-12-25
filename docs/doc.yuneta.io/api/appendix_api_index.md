@@ -1987,7 +1987,7 @@ it by hand, run the script.
 
 6. [**`tr2_close_listing`**](timeranger2/tr2_ship.md#tr2_close_listing) — `PUBLIC void tr2_close_listing(tr2_listing_t *listing)`
 
-7. [**`tr2_open_outgoing`**](timeranger2/tr2_ship.md#tr2_open_outgoing) — `PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree)`
+7. [**`tr2_open_outgoing`**](timeranger2/tr2_ship.md#tr2_open_outgoing) — `PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *name, const char *tree)`
 
 8. [**`tr2_close_outgoing`**](timeranger2/tr2_ship.md#tr2_close_outgoing) — `PUBLIC void tr2_close_outgoing(tr2_outgoing_t *out)`
 
@@ -2015,7 +2015,7 @@ it by hand, run the script.
 
 20. [**`tr2_arriving_report`**](timeranger2/tr2_ship.md#tr2_arriving_report) — `PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving)`
 
-21. [**`tr2_list_kept_copies`**](timeranger2/tr2_ship.md#tr2_list_kept_copies) — `PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory)`
+21. [**`tr2_list_kept_copies`**](timeranger2/tr2_ship.md#tr2_list_kept_copies) — `PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory, const char *name)`
 
 22. [**`tr2_delete_kept_copy`**](timeranger2/tr2_ship.md#tr2_delete_kept_copy) — `PUBLIC int tr2_delete_kept_copy( hgobj gobj, const char *node_directory, const char *name, const char *copy_id )`
 

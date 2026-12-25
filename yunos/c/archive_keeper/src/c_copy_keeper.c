@@ -16,7 +16,8 @@
  *          - EV_COPY_FRAME: {"node", "frame", "refused"}, with the bytes of a
  *            "copy-data" in "gbuffer". `refused`: why its node is not taken.
  *          - EV_COPY_CHANNEL_CLOSED: {"channel"}
- *          - EV_COPY_ANSWER, published: {"frame"}, for that channel.
+ *          - EV_COPY_ANSWER, published: {"frame"}, for that channel, with the
+ *            `try` of its sender, that numbers its tries of a copy.
  *
  *          The channel goes in "__temp__", as C_IOGATE gives it.
  *
@@ -31,6 +32,10 @@
  *          first said nothing for `stale_session_timeout`. Then it is of a
  *          sender that went with no close, and it is dropped.
  *
+ *          The list of all the copies is read at play, at its times and each
+ *          hour. After a thing that changes one source, only that one: a
+ *          keeper of many nodes has something new each few seconds.
+ *
  *          `.sources.json`, in copies_directory, remembers for each source
  *          when it was known here (`first_t`) and when its newest copy was
  *          read again (`checked_t`). A copy with its check does not stay as
@@ -40,7 +45,7 @@
  *          copies, each time that something changes and at the first time that
  *          a source is late. `copies_disk_low` comes from a copy refused for
  *          the room of the disk, and is over when a copy of its source is
- *          whole.
+ *          whole, or when none was refused for that in DISK_LOW_S.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -66,6 +71,8 @@
 #define REST_MS             5               // of the check and the removal
 #define ACK_MS              1000            // a copy that is linked has no frames, and its sender counts it
 #define LOOK_S              (60*60)         // the times are of the wall clock, and that clock can be set
+#define MIN_LOOK_S          10
+#define DISK_LOW_S          (3*60*60)       // a sender tries again each hour, or before
 #define DAY_S               (24*60*60)
 #define ASK_WINDOW          (8*1024*1024)   // bytes asked for and not received
 
@@ -84,7 +91,9 @@ typedef struct {
     char node[NAME_MAX + 1];
     char source[2*NAME_MAX + 2];    // <node>/<name>
     char copy[NAME_MAX + 32];       // <name>/<copy_id>, as in the frames
+    json_int_t try_number;          // of its sender, in all the answers
     tr2_arriving_t *arriving;
+    BOOL was_here;                  // whole already at its begin
     BOOL ready;                     // it has work for a turn
     uint64_t t_stale;               // msectimer
     uint64_t t_ack;                 // msectimer
@@ -97,8 +106,8 @@ typedef struct {
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
-PRIVATE void look_at_copies(hgobj gobj);
-PRIVATE json_t *list_rows(hgobj gobj);
+PRIVATE void look_at_copies(hgobj gobj, const char *node, const char *name);
+PRIVATE json_t *list_rows(hgobj gobj, const char *node, const char *name);
 PRIVATE void end_receiving(hgobj gobj, receiving_t *receiving);
 PRIVATE void end_background(hgobj gobj);
 PRIVATE void end_all_work(hgobj gobj);
@@ -113,6 +122,7 @@ PRIVATE void refuse_copy(
     hgobj channel_gobj,
     const char *channel,
     const char *copy,
+    json_int_t try_number,
     const char *why,
     BOOL own_fault
 );
@@ -170,8 +180,9 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_STRING,  "copies_directory", SDF_RD,             "",         "Absolute directory of the copies: <copies_directory>/<node>/<name>/<copy_id>/"),
 SDATA (DTP_INTEGER, "copies_kept",      SDF_RD,             "3",        "Copies kept of each source"),
-SDATA (DTP_INTEGER, "min_kept_days",    SDF_RD,             "2",        "Days, since it arrived, that a copy stays over copies_kept"),
+SDATA (DTP_INTEGER, "min_kept_days",    SDF_RD,             "2",        "Days, since it arrived, that a copy stays and does not count for copies_kept"),
 SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk that a copy must leave free"),
+SDATA (DTP_INTEGER, "max_sources_per_node", SDF_RD,         "200",      "Stores and directories that a node can have here"),
 SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "{\"<node>\": {\"<name>\": <hours>}}: the newest copy of a source must not be older"),
 SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of a source is read again"),
 SDATA (DTP_INTEGER, "stale_session_timeout", SDF_RD,        "60000",    "Milliseconds with no frame after which another channel can bring the same source"),
@@ -207,9 +218,12 @@ typedef struct _PRIVATE_DATA {
     hgobj timer;                    // the next look
     hgobj timer0;                   // the rest of the background work
     const char *copies_directory;
+    BOOL started;                   // the directory of the copies is good
+    uint64_t t_look;                // msectimer: the next look at all the copies
     json_int_t copies_kept;
     json_int_t min_kept_days;
     json_int_t min_free_percent;
+    json_int_t max_sources_per_node;
     json_int_t check_days;
     json_int_t stale_session_timeout;
 
@@ -218,7 +232,7 @@ typedef struct _PRIVATE_DATA {
 
     json_t *jn_refused;             // channel -> the copy refused last: its frames on their way say nothing
     json_t *jn_sources;             // "<node>/<name>" -> {"first_t", "checked_t"}, SOURCES_FILE
-    json_t *jn_alerts;              // "<why> <id>" -> {"why", "id"}, the ones that were said
+    json_t *jn_alerts;              // "<why> <id>" -> {"why", "id", "until" (msectimer, 0)}, the ones that were said
 
     json_t *jn_checks;              // rows of list-copies, that wait
     json_t *jn_checking;            // the one that is on
@@ -272,6 +286,7 @@ PRIVATE void mt_create(hgobj gobj)
     SET_PRIV(copies_kept,           gobj_read_integer_attr)
     SET_PRIV(min_kept_days,         gobj_read_integer_attr)
     SET_PRIV(min_free_percent,      gobj_read_integer_attr)
+    SET_PRIV(max_sources_per_node,  gobj_read_integer_attr)
     SET_PRIV(check_days,            gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
 }
@@ -352,6 +367,7 @@ PRIVATE int mt_start(hgobj gobj)
         JSON_DECREF(jn_sources)
     }
     gobj_start(priv->timer0);
+    priv->started = TRUE;
     return 0;
 }
 
@@ -363,7 +379,10 @@ PRIVATE int mt_stop(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     end_all_work(gobj);
-    gobj_stop(priv->timer0);
+    if(priv->started) {
+        gobj_stop(priv->timer0);
+        priv->started = FALSE;
+    }
     return 0;
 }
 
@@ -372,8 +391,13 @@ PRIVATE int mt_stop(hgobj gobj)
  ***************************************************************************/
 PRIVATE int mt_play(hgobj gobj)
 {
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->started) {
+        return -1;  // Error already logged, in mt_start
+    }
     queue_removals(gobj);   // the ones that the last stop left
-    look_at_copies(gobj);
+    look_at_copies(gobj, "", "");
     return 0;
 }
 
@@ -434,19 +458,13 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
 {
     const char *node = kw_get_str(gobj, kw, "copy_node", "", 0);
     const char *name = kw_get_str(gobj, kw, "copy_name", "", 0);
-    json_t *jn_all = list_rows(gobj);
-    json_t *jn_rows = json_array();
+    json_t *jn_rows = list_rows(gobj, node, name);
     int late = 0;
     int damaged = 0;
     char last_source[2*NAME_MAX + 2] = "";
     char source[2*NAME_MAX + 2];
     size_t idx; json_t *jn_row;
-    json_array_foreach(jn_all, idx, jn_row) {
-        if((node[0] && strcmp(node, text_of(jn_row, "node")) != 0) ||
-                (name[0] && strcmp(name, text_of(jn_row, "name")) != 0)) {
-            continue;
-        }
-        json_array_append(jn_rows, jn_row);
+    json_array_foreach(jn_rows, idx, jn_row) {
         damaged += strcmp(text_of(jn_row, "check"), "damaged") == 0? 1: 0;
         snprintf(source, sizeof(source), "%s/%s", text_of(jn_row, "node"), text_of(jn_row, "name"));
         if(strcmp(source, last_source) != 0) {
@@ -454,7 +472,6 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             late += json_is_true(json_object_get(jn_row, "late"))? 1: 0;
         }
     }
-    JSON_DECREF(jn_all)
 
     return msg_iev_build_response(
         gobj,
@@ -472,13 +489,13 @@ PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj s
  ***************************************************************************/
 PRIVATE json_t *find_row(hgobj gobj, const char *node, const char *name, const char *copy_id)
 {
-    json_t *jn_rows = list_rows(gobj);
+    if(!node[0] || !name[0]) {
+        return NULL;    // it would be the one of any source
+    }
+    json_t *jn_rows = list_rows(gobj, node, name);
     json_t *jn_found = NULL;
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
-        if(strcmp(node, text_of(jn_row, "node")) != 0 || strcmp(name, text_of(jn_row, "name")) != 0) {
-            continue;
-        }
         const char *state = text_of(jn_row, "state");
         if(copy_id[0]? strcmp(copy_id, text_of(jn_row, "copy_id")) == 0: strcmp(state, "whole") == 0) {
             jn_found = json_incref(jn_row);     // the newest is the first
@@ -543,14 +560,14 @@ PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     } else {
         receiving_t *receiving = receiving_of_copy(gobj, node, name, copy_id);
         if(receiving) {
-            refuse_copy(gobj, receiving->channel_gobj, receiving->channel, receiving->copy,
+            refuse_copy(gobj, receiving->channel_gobj, receiving->channel, receiving->copy, receiving->try_number,
                 "somebody deleted it in the keeper while it arrived", FALSE);
         }
         if(build_path(node_directory, sizeof(node_directory), priv->copies_directory, node, NULL) &&
                 tr2_delete_kept_copy(gobj, node_directory, name, copy_id) == 0) {
             result = 0;
             queue_removal(gobj, node, name);
-            look_at_copies(gobj);
+            look_at_copies(gobj, node, name);
         }
         jn_comment = result == 0?
             json_sprintf("%s: the copy %s of '%s/%s' is deleted, its files go in the background",
@@ -609,7 +626,7 @@ PRIVATE json_t *subdirectories(hgobj gobj, const char *directory)
     }
     struct dirent *entry;
     while((entry = readdir(dir)) != NULL) {
-        if(is_plain_name(entry->d_name) &&
+        if(is_plain_name(entry->d_name) && strcmp(entry->d_name, "lost+found") != 0 &&
                 build_path(path, sizeof(path), directory, entry->d_name, NULL) && is_directory(path)) {
             json_array_append_new(jn_names, json_string(entry->d_name));
         }
@@ -717,9 +734,9 @@ PRIVATE BOOL is_checking(hgobj gobj, const char *path)
 }
 
 /***************************************************************************
- *  The rows of list-copies, yours
+ *  The rows of list-copies, yours. Of a node and of a name, "" all of them
  ***************************************************************************/
-PRIVATE json_t *list_rows(hgobj gobj)
+PRIVATE json_t *list_rows(hgobj gobj, const char *of_node, const char *of_name)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
@@ -729,14 +746,17 @@ PRIVATE json_t *list_rows(hgobj gobj)
     json_t *jn_rows = json_array();
     json_t *jn_newest = json_object();      // source -> the time of its newest copy that is whole
     json_t *jn_there = json_object();       // the sources with something
-    json_t *jn_nodes = subdirectories(gobj, priv->copies_directory);
+    json_t *jn_nodes = of_node[0]? json_array(): subdirectories(gobj, priv->copies_directory);
+    if(is_plain_name(of_node)) {
+        json_array_append_new(jn_nodes, json_string(of_node));
+    }
     size_t idx; json_t *jn_node;
     json_array_foreach(jn_nodes, idx, jn_node) {
         const char *node = json_string_value(jn_node);
         if(!build_path(node_directory, sizeof(node_directory), priv->copies_directory, node, NULL)) {
             continue;   // Error already logged
         }
-        json_t *jn_kept = tr2_list_kept_copies(gobj, node_directory);
+        json_t *jn_kept = tr2_list_kept_copies(gobj, node_directory, of_name);
         size_t idx2; json_t *jn_row;
         json_array_foreach(jn_kept, idx2, jn_row) {
             const char *name = text_of(jn_row, "name");
@@ -744,10 +764,10 @@ PRIVATE json_t *list_rows(hgobj gobj)
             receiving_t *receiving = receiving_of_copy(gobj, node, name, copy_id);
             json_t *jn_report = receiving? tr2_arriving_report(receiving->arriving): NULL;
             json_object_set(jn_row, "node", jn_node);
-            json_object_set_new(jn_row, "files_here", json_integer(number_of(jn_report, "files_here")));
-            json_object_set_new(jn_row, "bytes_here", json_integer(number_of(jn_report, "bytes_here")));
-            if(strcmp(text_of(jn_row, "state"), "arriving") == 0) {
-                json_object_set_new(jn_row, "bytes_new", json_integer(number_of(jn_report, "bytes_new")));
+            if(jn_report && strcmp(text_of(jn_row, "state"), "arriving") == 0) {
+                json_object_set(jn_row, "files_here", json_object_get(jn_report, "files_here"));
+                json_object_set(jn_row, "bytes_here", json_object_get(jn_report, "bytes_here"));
+                json_object_set(jn_row, "bytes_new", json_object_get(jn_report, "bytes_new"));
             }
             JSON_DECREF(jn_report)
             if(is_checking(gobj, text_of(jn_row, "path"))) {
@@ -770,6 +790,9 @@ PRIVATE json_t *list_rows(hgobj gobj)
         const char *name; json_t *jn_hours;
         json_object_foreach(jn_names, name, jn_hours) {
             snprintf(source, sizeof(source), "%s/%s", node, name);
+            if((of_node[0] && strcmp(of_node, node) != 0) || (of_name[0] && strcmp(of_name, name) != 0)) {
+                continue;
+            }
             if(json_integer_value(jn_hours) > 0 && !json_object_get(jn_there, source)) {
                 json_array_append_new(jn_rows, missing_row(node, name));
             }
@@ -807,7 +830,7 @@ PRIVATE void say_alert(hgobj gobj, BOOL on, const char *why, const char *id, con
         return;     // said already, or a yuno that is no C_YUNO
     }
     if(on) {
-        json_object_set_new(priv->jn_alerts, key, json_pack("{s:s, s:s}", "why", why, "id", id));
+        json_object_set_new(priv->jn_alerts, key, json_pack("{s:s, s:s, s:i}", "why", why, "id", id, "until", 0));
     }
     gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:s}",
         "alert", on,
@@ -821,13 +844,68 @@ PRIVATE void say_alert(hgobj gobj, BOOL on, const char *why, const char *id, con
 }
 
 /***************************************************************************
- *  Look at all the copies: the alerts, the checks that are due, and the time
- *  of the next look. At play, and after each thing that changes them
+ *  The disk had no room for a copy. Nobody says that there is room again: the
+ *  alert is over some time after the last copy that was refused
  ***************************************************************************/
-PRIVATE void look_at_copies(hgobj gobj)
+PRIVATE void say_disk_low(hgobj gobj, const char *source)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    char key[PATH_MAX];
+    say_alert(gobj, TRUE, "copies_disk_low", source, "a copy was refused, the disk of the copies has no room for it");
+    snprintf(key, sizeof(key), "copies_disk_low %s", source);
+    json_t *jn_alert = json_object_get(priv->jn_alerts, key);
+    if(jn_alert) {
+        json_object_set_new(jn_alert, "until", json_integer((json_int_t)start_msectimer(DISK_LOW_S*1000)));
+    }
+}
+
+/***************************************************************************
+ *  What is known of a source, not yours. A time that has not come is of a clock
+ *  that was wrong: with it the checks would stop until that time
+ ***************************************************************************/
+PRIVATE json_t *known_source(hgobj gobj, const char *source, json_int_t now, BOOL *changed)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_source = json_object_get(priv->jn_sources, source);
+    if(!jn_source) {
+        jn_source = json_pack("{s:I, s:I}", "first_t", now, "checked_t", (json_int_t)0);
+        json_object_set_new(priv->jn_sources, source, jn_source);
+        *changed = TRUE;
+    }
+    if(number_of(jn_source, "first_t") > now + TR2_CLOCKS_APART_S) {
+        json_object_set_new(jn_source, "first_t", json_integer(now));
+        *changed = TRUE;
+    }
+    if(number_of(jn_source, "checked_t") > now + TR2_CLOCKS_APART_S) {
+        json_object_set_new(jn_source, "checked_t", json_integer(0));
+        *changed = TRUE;
+    }
+    return jn_source;
+}
+
+/***************************************************************************
+ *  Is "<node>/<name>", or a copy of it, what was looked at?
+ ***************************************************************************/
+PRIVATE BOOL is_of_source(const char *id, const char *source)
+{
+    size_t len = strlen(source);
+    return (len == 0 || (strncmp(id, source, len) == 0 && (id[len] == 0 || id[len] == '/')))? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  Look at the copies: the alerts, the checks that are due, and the time of the
+ *  next look. All of them ("", ""), or the ones of a source that changed
+ ***************************************************************************/
+PRIVATE void look_at_copies(hgobj gobj, const char *of_node, const char *of_name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    char looked[2*NAME_MAX + 2] = "";
+    if(of_node[0]) {
+        snprintf(looked, sizeof(looked), "%s/%s", of_node, of_name);
+    }
     char source[2*NAME_MAX + 2];
     char last_source[2*NAME_MAX + 2] = "";
     char id[3*NAME_MAX];
@@ -838,7 +916,7 @@ PRIVATE void look_at_copies(hgobj gobj)
     json_t *jn_on = json_object();          // the alerts of now
     BOOL changed = FALSE;
 
-    json_t *jn_rows = list_rows(gobj);
+    json_t *jn_rows = list_rows(gobj, of_node, of_name);
     size_t idx; json_t *jn_row;
     json_array_foreach(jn_rows, idx, jn_row) {
         const char *node = text_of(jn_row, "node");
@@ -846,12 +924,7 @@ PRIVATE void look_at_copies(hgobj gobj)
         BOOL whole = strcmp(text_of(jn_row, "state"), "whole") == 0? TRUE: FALSE;
         snprintf(source, sizeof(source), "%s/%s", node, name);
 
-        json_t *jn_source = json_object_get(priv->jn_sources, source);
-        if(!jn_source) {
-            jn_source = json_pack("{s:I, s:I}", "first_t", now, "checked_t", (json_int_t)0);
-            json_object_set_new(priv->jn_sources, source, jn_source);
-            changed = TRUE;
-        }
+        json_t *jn_source = known_source(gobj, source, now, &changed);
         if(whole && strcmp(text_of(jn_row, "check"), "damaged") == 0) {
             snprintf(id, sizeof(id), "copy_damaged %s/%s", source, text_of(jn_row, "copy_id"));
             json_object_set_new(jn_on, id, json_true());
@@ -898,15 +971,22 @@ PRIVATE void look_at_copies(hgobj gobj)
 
     const char *key; json_t *jn_value; void *tmp;
     json_object_foreach_safe(priv->jn_sources, tmp, key, jn_value) {
-        if(!json_object_get(jn_known, key)) {
+        if(is_of_source(key, looked) && !json_object_get(jn_known, key)) {
             json_object_del(priv->jn_sources, key);     // nothing of it, and nobody expects it
             changed = TRUE;
         }
     }
     json_object_foreach_safe(priv->jn_alerts, tmp, key, jn_value) {
         const char *why = text_of(jn_value, "why");
-        if(!json_object_get(jn_on, key) && strcmp(why, "copies_disk_low") != 0) {
-            snprintf(id, sizeof(id), "%s", text_of(jn_value, "id"));
+        uint64_t until = (uint64_t)number_of(jn_value, "until");
+        if(!is_of_source(text_of(jn_value, "id"), looked) || json_object_get(jn_on, key) ||
+                (until && !test_msectimer(until))) {
+            continue;
+        }
+        snprintf(id, sizeof(id), "%s", text_of(jn_value, "id"));    // say_alert() deletes them
+        if(until) {
+            say_alert(gobj, FALSE, "copies_disk_low", id, "no copy was refused for that in the last hours");
+        } else {
             say_alert(gobj, FALSE, strcmp(why, "copy_late") == 0? "copy_late": "copy_damaged", id, "it is good again");
         }
     }
@@ -915,27 +995,50 @@ PRIVATE void look_at_copies(hgobj gobj)
     if(changed) {
         save_sources(gobj);     // Error already logged
     }
-    set_timeout(priv->timer, next*1000);
+    uint64_t t_look = start_msectimer((uint64_t)MAX(next, MIN_LOOK_S)*1000);
+    if(!looked[0] || t_look < priv->t_look) {
+        priv->t_look = t_look;
+        set_timeout(priv->timer, MAX(next, MIN_LOOK_S)*1000);
+    }
 }
 
 /***************************************************************************
- *
+ *  With a full disk, the one of before stays
  ***************************************************************************/
 PRIVATE void save_sources(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    save_json_to_file(
+    char path[PATH_MAX];
+    char new_path[PATH_MAX];
+    if(!build_path(path, sizeof(path), priv->copies_directory, SOURCES_FILE, NULL) ||
+            !build_path(new_path, sizeof(new_path), priv->copies_directory, SOURCES_FILE ".new", NULL)) {
+        return;     // Error already logged
+    }
+    if(save_json_to_file(
         gobj,
         priv->copies_directory,
-        SOURCES_FILE,
+        SOURCES_FILE ".new",
         02770,
         0660,
         0,
         TRUE,   // create
         FALSE,  // only_read
         json_deep_copy(priv->jn_sources)
-    );
+    ) < 0) {
+        return;     // Error already logged
+    }
+    if(rename(new_path, path) < 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "Cannot write what is known of the sources of copies",
+            "path",         "%s", path,
+            "errno",        "%d", errno,
+            "serrno",       "%s", strerror(errno),
+            NULL
+        );
+    }
 }
 
 /***************************************************************************
@@ -943,6 +1046,16 @@ PRIVATE void save_sources(hgobj gobj)
  ***************************************************************************/
 PRIVATE void answer(hgobj gobj, hgobj channel_gobj, json_t *jn_frame)   // jn_frame owned
 {
+    if(!jn_frame || !channel_gobj) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INTERNAL,
+            "msg",          "%s", "An answer for a sender without its frame or its channel, NOT sent",
+            NULL
+        );
+        JSON_DECREF(jn_frame)
+        return;
+    }
     gobj_publish_event(gobj, EV_COPY_ANSWER, json_pack("{s:o, s:{s:I}}",
         "frame", jn_frame,
         "__temp__",
@@ -1004,6 +1117,7 @@ PRIVATE void refuse_copy(
     hgobj channel_gobj,
     const char *channel,
     const char *copy,
+    json_int_t try_number,
     const char *why,
     BOOL own_fault
 )
@@ -1040,9 +1154,10 @@ PRIVATE void refuse_copy(
         end_receiving(gobj, receiving);
     }
     json_object_set_new(priv->jn_refused, channel_, json_string(copy_));
-    answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:s}",
+    answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:I, s:s}",
         "cmd", "copy-refused",
         "copy", copy_,
+        "try", try_number,
         "msg", why
     ));
 }
@@ -1097,6 +1212,7 @@ PRIVATE void on_begin(
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *copy = text_of(jn_frame, "copy");
+    json_int_t try_number = number_of(jn_frame, "try");
     json_object_del(priv->jn_refused, channel);
     receiving_t *receiving = receiving_of_channel(gobj, channel);
     if(receiving) {
@@ -1107,14 +1223,14 @@ PRIVATE void on_begin(
     char node_directory[PATH_MAX];
     const char *slash = strrchr(copy, '/');
     if(!slash || slash - copy > NAME_MAX || strlen(copy) >= sizeof(receiving->copy) || strlen(channel) > NAME_MAX) {
-        refuse_copy(gobj, channel_gobj, channel, copy, "its name is not <name>/<copy_id>", FALSE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "its name is not <name>/<copy_id>", FALSE);
         return;
     }
     snprintf(source, sizeof(source), "%s/%.*s", node, (int)(slash - copy), copy);
     receiving_t *other = receiving_of_source(gobj, source);
     if(other) {
         if(!test_msectimer(other->t_stale)) {
-            refuse_copy(gobj, channel_gobj, channel, copy, "another channel brings a copy of the same source", FALSE);
+            refuse_copy(gobj, channel_gobj, channel, copy, try_number, "another channel brings a copy of the same source", FALSE);
             return;
         }
         gobj_log_warning(gobj, 0,
@@ -1131,13 +1247,13 @@ PRIVATE void on_begin(
         gobj_send_event(other_channel_gobj, EV_DROP, 0, gobj);
     }
     if(!build_path(node_directory, sizeof(node_directory), priv->copies_directory, node, NULL)) {
-        refuse_copy(gobj, channel_gobj, channel, copy, "the path of its copies is too long", TRUE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "the path of its copies is too long", TRUE);
         return;
     }
 
     receiving = GBMEM_MALLOC(sizeof(receiving_t));
     if(!receiving) {
-        refuse_copy(gobj, channel_gobj, channel, copy, "no memory", TRUE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "no memory", TRUE);
         return;
     }
     char why[TR2_SHIP_WHY_SIZE];
@@ -1147,6 +1263,7 @@ PRIVATE void on_begin(
         .copies_kept = (int)priv->copies_kept,
         .min_kept_days = (int)priv->min_kept_days,
         .min_free_percent = (int)priv->min_free_percent,
+        .max_sources = (int)priv->max_sources_per_node,
         .window = ASK_WINDOW,
         .wake = wake_receiving,
         .user_data = receiving
@@ -1154,7 +1271,7 @@ PRIVATE void on_begin(
     receiving->arriving = tr2_open_arriving(gobj, node_directory, jn_frame, &cfg, why, &own_fault);
     if(!receiving->arriving) {
         GBMEM_FREE(receiving)
-        refuse_copy(gobj, channel_gobj, channel, copy, why, own_fault);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, why, own_fault);
         return;
     }
     receiving->gobj = gobj;
@@ -1163,6 +1280,10 @@ PRIVATE void on_begin(
     snprintf(receiving->node, sizeof(receiving->node), "%s", node);
     snprintf(receiving->source, sizeof(receiving->source), "%s", source);
     snprintf(receiving->copy, sizeof(receiving->copy), "%s", copy);
+    receiving->try_number = try_number;
+    json_t *jn_report = tr2_arriving_report(receiving->arriving);
+    receiving->was_here = strcmp(text_of(jn_report, "state"), "whole") == 0? TRUE: FALSE;
+    JSON_DECREF(jn_report)
     receiving->begin_t = time_in_seconds();
     receiving->t_stale = stale_timer(gobj);
     receiving->t_ack = start_msectimer(ACK_MS);
@@ -1187,15 +1308,16 @@ PRIVATE void on_data(
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *copy = text_of(jn_frame, "copy");
+    json_int_t try_number = number_of(jn_frame, "try");
     receiving_t *receiving = receiving_of_channel(gobj, channel);
     if(!receiving || strcmp(receiving->copy, copy) != 0) {
-        if(strcmp(text_of(priv->jn_refused, channel), copy) != 0) {
-            refuse_copy(gobj, channel_gobj, channel, copy, "a part of a copy that nobody began", FALSE);
+        if(!json_object_get(priv->jn_refused, channel) || strcmp(text_of(priv->jn_refused, channel), copy) != 0) {
+            refuse_copy(gobj, channel_gobj, channel, copy, try_number, "a part of a copy that nobody began", FALSE);
         }
         return;
     }
     if(!gbuf) {
-        refuse_copy(gobj, channel_gobj, channel, copy, "a part of a file with no bytes", FALSE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "a part of a file with no bytes", FALSE);
         return;
     }
     size_t size = gbuffer_leftbytes(gbuf);
@@ -1219,10 +1341,10 @@ PRIVATE void copy_failed(hgobj gobj, receiving_t *receiving)
     BOOL no_space = FALSE;
     snprintf(why, sizeof(why), "%s", tr2_arriving_why(receiving->arriving, &own_fault, &no_space));
     if(no_space) {
-        say_alert(gobj, TRUE, "copies_disk_low", receiving->source,
-            "a copy was refused, the disk of the copies has no room for it");
+        say_disk_low(gobj, receiving->source);
     }
-    refuse_copy(gobj, receiving->channel_gobj, receiving->channel, receiving->copy, why, own_fault && !no_space);
+    refuse_copy(gobj, receiving->channel_gobj, receiving->channel, receiving->copy, receiving->try_number,
+        why, own_fault && !no_space);
 }
 
 /***************************************************************************
@@ -1232,9 +1354,10 @@ PRIVATE void send_ack(hgobj gobj, receiving_t *receiving, json_t *jn_report)
 {
     receiving->frames_acked = receiving->frames;
     receiving->t_ack = start_msectimer(ACK_MS);
-    answer(gobj, receiving->channel_gobj, json_pack("{s:s, s:s, s:I, s:I, s:I, s:I}",
+    answer(gobj, receiving->channel_gobj, json_pack("{s:s, s:s, s:I, s:I, s:I, s:I, s:I}",
         "cmd", "copy-ack",
         "copy", receiving->copy,
+        "try", receiving->try_number,
         "bytes", receiving->bytes,
         "frames", receiving->frames,
         "files_here", number_of(jn_report, "files_here"),
@@ -1248,7 +1371,10 @@ PRIVATE void send_ack(hgobj gobj, receiving_t *receiving, json_t *jn_report)
 PRIVATE void copy_stored(hgobj gobj, receiving_t *receiving, json_t *jn_report)
 {
     char source[2*NAME_MAX + 2];
+    char node[NAME_MAX + 1];
+    BOOL was_here = receiving->was_here;
     snprintf(source, sizeof(source), "%s", receiving->source);
+    snprintf(node, sizeof(node), "%s", receiving->node);
     if(receiving->frames > 0) {
         gobj_log_info(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -1265,11 +1391,17 @@ PRIVATE void copy_stored(hgobj gobj, receiving_t *receiving, json_t *jn_report)
     } else if(gobj_trace_level(gobj) & TRACE_COPIES) {
         gobj_trace_msg(gobj, "copy %s of '%s' was here", receiving->copy, receiving->node);
     }
-    json_t *jn_stored = json_pack("{s:s, s:s}", "cmd", "copy-stored", "copy", receiving->copy);
+    json_t *jn_stored = json_pack("{s:s, s:s, s:I}",
+        "cmd", "copy-stored",
+        "copy", receiving->copy,
+        "try", receiving->try_number
+    );
     hgobj channel_gobj = receiving->channel_gobj;
     end_receiving(gobj, receiving);
     say_alert(gobj, FALSE, "copies_disk_low", source, "a copy of it is whole");
-    look_at_copies(gobj);
+    if(!was_here) {
+        look_at_copies(gobj, node, source + strlen(node) + 1);
+    }
     answer(gobj, channel_gobj, jn_stored);
 }
 
@@ -1286,6 +1418,7 @@ PRIVATE void work_receiving(hgobj gobj, receiving_t *receiving)
     json_t *jn_want;
     while((jn_want = tr2_arriving_want(receiving->arriving))) {
         json_object_set_new(jn_want, "cmd", json_string("copy-want"));
+        json_object_set_new(jn_want, "try", json_integer(receiving->try_number));
         answer(gobj, receiving->channel_gobj, jn_want);
         if(receiving_of_channel(gobj, channel) != receiving) {
             return;     // the link closed under the answer
@@ -1386,8 +1519,10 @@ PRIVATE BOOL work_check(hgobj gobj)
     }
     tr2_close_check(priv->check);
     priv->check = NULL;
-    JSON_DECREF(priv->jn_checking)
-    look_at_copies(gobj);
+    json_t *jn_checked = priv->jn_checking;
+    priv->jn_checking = NULL;       // the list does not say "checking" any more
+    look_at_copies(gobj, text_of(jn_checked, "node"), text_of(jn_checked, "name"));
+    JSON_DECREF(jn_checked)
     return FALSE;
 }
 
@@ -1499,18 +1634,22 @@ PRIVATE int ac_copy_frame(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     json_t *jn_frame = kw_get_dict(gobj, kw, "frame", 0, KW_REQUIRED);
     gbuffer_t *gbuf = (gbuffer_t *)(size_t)kw_get_int(gobj, kw, "gbuffer", 0, 0);
     const char *cmd = text_of(jn_frame, "cmd");
+    json_int_t try_number = number_of(jn_frame, "try");
+    if(strlen(text_of(jn_frame, "copy")) >= sizeof(((receiving_t *)0)->copy)) {
+        json_object_set_new(jn_frame, "copy", json_string(""));     // no copy has that name
+    }
     const char *copy = text_of(jn_frame, "copy");
 
     if(!gobj_is_playing(gobj)) {
-        refuse_copy(gobj, channel_gobj, channel, copy, "the keeper is not playing", FALSE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "the keeper is not playing", FALSE);
     } else if(refused[0]) {
-        refuse_copy(gobj, channel_gobj, channel, copy, refused, FALSE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, refused, FALSE);
     } else if(strcmp(cmd, "copy-begin") == 0) {
         on_begin(gobj, channel_gobj, channel, node, jn_frame);
     } else if(strcmp(cmd, "copy-data") == 0) {
         on_data(gobj, channel_gobj, channel, jn_frame, gbuf);
     } else {
-        refuse_copy(gobj, channel_gobj, channel, copy, "its cmd is not one of the copies", FALSE);
+        refuse_copy(gobj, channel_gobj, channel, copy, try_number, "its cmd is not one of the copies", FALSE);
     }
 
     KW_DECREF(kw);
@@ -1583,7 +1722,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(src == priv->timer0) {
             work_in_background(gobj);
         } else {
-            look_at_copies(gobj);
+            look_at_copies(gobj, "", "");
         }
     }
 
