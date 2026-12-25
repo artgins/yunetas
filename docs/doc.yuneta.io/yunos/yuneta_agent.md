@@ -1264,6 +1264,99 @@ WARNING). A watch without
 `node=1` gets none of these readings, so a client that does not know the
 kinds `node` and `proc` sees no change.
 
+(yuneta-agent-stats-history)=
+## The history of the statistics (`stats_history_period`, `stats-history`)
+
+The agent can keep the history of the statistics of its node (7.40.0+): the machine, and
+each enabled yuno. It is off by default. To set it on, with a reading each 10 seconds:
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=stats_history_period value=10000'
+```
+
+Then read it:
+
+```bash
+# who has a history, and the variables and the times of one
+ycommand -c 'list-stats-history'
+ycommand -c 'list-stats-history id=7601'
+# the machine, the last day, a point for each minute
+ycommand -c 'stats-history variables=cpu_percent,mem_available_mb'
+# a yuno: the highest memory of each day of the last month
+ycommand -c 'stats-history id=7601 variables=proc.rss_kb metric=hours from=-30d step=86400 compute=max'
+# was it running yesterday? 1 is all the time, 0.5 is half of it
+ycommand -c 'stats-history id=7601 variables=state.yuno_running metric=hours from=yesterday step=86400'
+```
+
+The answer has a point for each unit of time that has values:
+
+```json
+{
+    "metric": "hours", "units": "HOUR", "group": "7601", "compute": "max", "step": 86400,
+    "points": [
+        {"t": 1798156800, "t2": "2026-12-25T00:00:00.0+0000", "values": {"proc.rss_kb": 48120}}
+    ],
+    "truncated": false,
+    "load_failed": false
+}
+```
+
+The parameters of `stats-history`:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `id` | the machine | The id of a yuno, or `__node__`. |
+| `variables` | all | Names, comma separated. One that ends in `*` is every name that begins so: `proc.*`. |
+| `metric` | `minutes` | `minutes` or `hours`. |
+| `from`, `to` | the last 1440 units | A date (`2026-12-25T10:00`, `-6h`, `yesterday`) or seconds. |
+| `compute` | `average` | `average`, `min`, `max`, `sum` or `last`. |
+| `step` | the unit | Seconds of each point. |
+| `max_points` | 1500 | Most points of the answer, up to 10000. With more, the first ones come and `truncated` is true. |
+
+### What is kept
+
+The variables have the names of the readings of `watch-yuno-stats`:
+
+| Name | What it is |
+|---|---|
+| `state.yuno_running`, `state.yuno_playing` | 1 or 0. The average is the part of the time that the yuno was so. |
+| `proc.*` | The process of the yuno: CPU, memory, threads, disk. |
+| `app.*` | The statistics of the service of the yuno that has the name of its role, as `stats-yuno id=<id>` gives them. |
+| `cpu_percent`, `mem_available_mb`, `disks.sda.busy_percent`, `store.free_percent`, ... | The machine (`__node__`). |
+
+A statistic that only grows, such as `app.txMsgs`, is read with `compute=max`. Two points
+that follow give what it grew.
+
+A minute, and an hour, is one record for each yuno. For each variable the record keeps the
+count, the minimum, the maximum, the sum and the last value of its readings. The agent
+writes the record when the minute ends. A crash of the agent loses only the minute and
+the hour that go on.
+
+The attribute `stats_history_keep_days` is the time that they stay. Only the configuration
+file of the agent changes it, and the agent reads it at its start:
+
+```json
+"global": {
+    "agent.stats_history_period": 10000,
+    "agent.stats_history_keep_days": {"minutes": 15, "hours": 400}
+}
+```
+
+These values of the days are the defaults. A file older than a day is compressed.
+
+### What it costs
+
+The readings are the ones of a `watch-yuno-stats` with `node=1` of all the enabled yunos.
+One watch and the history share them: each yuno is read once, at the shortest period of all.
+Each yuno sends its own statistics, and the agent asks for nothing. A period under 1000 ms
+becomes 1000. A period over 20000 ms, or over a third of `watch_ttl`, becomes that value.
+
+The store is `stats_history`, in the directory of the store of the agent. When it does not
+open, the agent logs an ERROR and works with no history. `stats-history` then answers
+*"the store of the history of the statistics did not open, see the log"*. To read the store
+in the node, also with the agent stopped, use [`stats_list`](#util-stats_list). A program
+reads and writes such a store with [`tr2_stats`](../api/timeranger2/tr2_stats.md).
+
 (yuneta-agent-closed-leaf)=
 ## A closed leaf: the gate of the commands (`enable_command_authz`)
 
@@ -1304,7 +1397,7 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
 What these four roles grant follows the binary (7.34.46+). The seeds of

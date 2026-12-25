@@ -109,6 +109,7 @@ PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_INTEGER, "timeout",          SDF_RD,             "1000",     "Timeout"),
+SDATA (DTP_INTEGER, "orders",           SDF_RD|SDF_STATS,   "0",        "Orders of tell-busy taken"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
 SDATA (DTP_POINTER, "user_data2",       0,                  0,          "more user data"),
 SDATA_END()
@@ -301,6 +302,8 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    gobj_write_integer_attr(gobj, "orders", gobj_read_integer_attr(gobj, "orders") + 1);
 
     hgobj teller = kw_get_bool(gobj, kw, "by_child", 0, 0)? priv->child : gobj;
     int ret = -1;

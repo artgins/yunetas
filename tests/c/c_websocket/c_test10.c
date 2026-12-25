@@ -38,7 +38,7 @@
 /***************************************************************************
  *              Constants
  ***************************************************************************/
-#define SERVER_PORT     7887
+#define SERVER_PORT     7905
 #define WATCHDOG_MS     5000                                // of each peer
 #define READ_EVERY_MS   20
 #define BIG_MESSAGE     (2*1024*1024)

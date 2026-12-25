@@ -46,6 +46,7 @@ set (SRCS
     src/tr2_copy.h
     src/tr2_secret.c
     src/tr2_secret.h
+    src/tr2_stats.c
     src/tr2_sync.c
     src/tr2_sync.h
     src/tr2_zip.c
@@ -60,6 +61,7 @@ set (SRCS
 set (HDRS
     src/fs_watcher.h
     src/timeranger2.h
+    src/tr2_stats.h
     src/tr_msg.h
     src/tr_msg2db.h
     src/tr_queue.h

@@ -68,6 +68,15 @@
 #define CERT_SYNC_BUSY_WARN_TICKS 3 // ticks in a row with the lock taken before ONE WARNING (45 min at 900 s)
 
 /*
+ *  The history of the statistics (stats_history_period)
+ */
+#define STATS_HISTORY               "stats_history" // its service, and the database of its store
+#define STATS_HISTORY_NODE          "__node__"      // the machine, where a yuno has its id
+#define STATS_HISTORY_MIN_PERIOD    1000            // ms
+#define STATS_HISTORY_MAX_PERIOD    20000           // ms: three readings or more in each minute
+#define STATS_HISTORY_MAX_POINTS    10000           // of one answer of stats-history
+
+/*
  *  restart-agent22: agent22's binary, its unit, the pid file its worker
  *  writes (in or out of the unit), and the lock a build-package job holds
  *  while it runs (that job replaces both agents on disk)
@@ -383,6 +392,9 @@ PRIVATE void log_answer_dropped(
 );
 PRIVATE int watch_rearm_timer(hgobj gobj);
 PRIVATE int watch_tick(hgobj gobj, const char *only_route);
+PRIVATE void start_stats_history(hgobj gobj);
+PRIVATE void stop_stats_history(hgobj gobj);
+PRIVATE void stats_history_take(hgobj gobj, json_t *jn_data);
 PRIVATE void watch_node_readings(hgobj gobj, const char *only_route, json_t *jn_pids);
 PRIVATE int publications_arm(hgobj gobj, json_t *yuno, const char *yuno_id, json_t *jn_services);
 PRIVATE BOOL publication_is_on(hgobj gobj, const char *yuno_id, const char *service);
@@ -518,6 +530,8 @@ PRIVATE json_t *cmd_set_multiple(hgobj gobj, const char *cmd, json_t *kw, hgobj 
 PRIVATE json_t *cmd_command_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_stats_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_crash_yuno(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_check_store_status(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -992,6 +1006,23 @@ SDATAPM (DTP_BOOLEAN,   "stop",         0,              "0",        "Stop the wa
 SDATAPM (DTP_BOOLEAN,   "node",         0,              "0",        "Also a reading of the machine (kind node) and one of the process of each watched yuno that runs (kind proc), each period"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_list_stats_history[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              "",         "Id of the yuno, or __node__ (the machine): its variables, and the times that it has. Empty: who has a history"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_stats_history[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "id",           0,              "",         "Id of the yuno. Empty: the machine (__node__)"),
+SDATAPM (DTP_STRING,    "variables",    0,              "",         "Names, comma separated. One that ends in * is every name that begins so: proc.*. Empty: all"),
+SDATAPM (DTP_STRING,    "metric",       0,              "minutes",  "minutes or hours"),
+SDATAPM (DTP_STRING,    "from",         0,              "",         "First time: a date (2026-12-25T10:00, -6h, yesterday) or seconds. Empty: 1440 units before `to`, a day of minutes or 60 days of hours"),
+SDATAPM (DTP_STRING,    "to",           0,              "",         "Last time, as `from`. Empty: now"),
+SDATAPM (DTP_STRING,    "compute",      0,              "average",  "What is shown of the readings of each point: average, min, max, sum or last"),
+SDATAPM (DTP_INTEGER,   "step",         0,              "0",        "Seconds of each point, reduced from the metric: 3600 with minutes gives a point for each hour. 0: a point for each unit"),
+SDATAPM (DTP_INTEGER,   "max_points",   0,              "1500",     "Most points of the answer, up to 10000. With more, the first ones come and `truncated` says it"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_crash_yuno[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "id",           0,              "",         "Id of the yuno"),
@@ -1448,6 +1479,8 @@ SDATACM2 (DTP_SCHEMA,   "running-bin",      SDF_AUTHZ_X,        a_read_running_b
 SDATACM2 (DTP_SCHEMA,   "command-yuno",     SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_command_yuno,cmd_command_yuno,"Command to yuno. WARNING: parameter's keys are not checked"),
 SDATACM2 (DTP_SCHEMA,   "stats-yuno",       SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_stats_yuno,  cmd_stats_yuno, "Get statistics of yuno"),
 SDATACM2 (DTP_SCHEMA,   "watch-yuno-stats", SDF_AUTHZ_X,        0,                  pm_watch_yuno_stats, cmd_watch_yuno_stats, "Send the stats of yunos to the requester every period (EV_YUNO_STATS), until stop=1 or its channel closes"),
+SDATACM2 (DTP_SCHEMA,   "list-stats-history",SDF_AUTHZ_X,       0,                  pm_list_stats_history, cmd_list_stats_history, "The history of the statistics (stats_history_period): the machine and the yunos that have one, and with id the variables and the times of one"),
+SDATACM2 (DTP_SCHEMA,   "stats-history",    SDF_AUTHZ_X,        0,                  pm_stats_history, cmd_stats_history, "The values that the statistics of a yuno, or of the machine, had: a point for each minute or hour"),
 SDATACM2 (DTP_SCHEMA,   "authzs-yuno",      SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_authzs_yuno,  cmd_authzs_yuno, "Get permissions of yuno"),
 SDATACM2 (DTP_SCHEMA,   "trace-on-yuno",    SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_trace_on_yuno,cmd_trace_on_yuno,"Set global trace levels in the yuno"),
 SDATACM2 (DTP_SCHEMA,   "trace-off-yuno",   SDF_WILD_CMD|SDF_AUTHZ_X,       0,                  pm_trace_off_yuno,cmd_trace_off_yuno,"Reset every global trace level of the yuno"),
@@ -1503,6 +1536,8 @@ SDATA (DTP_INTEGER,     "max_watches",      SDF_WR,             "30",           
 SDATA (DTP_INTEGER,     "max_watch_ids",    SDF_WR,             "256",          "Maximum yuno ids (id or id:service) in one watch-yuno-stats"),
 SDATA (DTP_INTEGER,     "watch_min_period", SDF_WR,             "1000",         "Minimum milliseconds between two readings of a watch-yuno-stats"),
 SDATA (DTP_INTEGER,     "watch_ttl",        SDF_WR,             "60000",        "Milliseconds a watch-yuno-stats lives unless asked again (a requester behind a control center is never seen leaving). 0 = until stop or its channel closes"),
+SDATA (DTP_INTEGER,     "stats_history_period",SDF_WR|SDF_PERSIST,"0",          "Milliseconds between two readings of the history of the statistics: the machine, and the state, the process and the stats of each enabled yuno, reduced to a record for each minute and one for each hour (stats-history). From 1000 to 20000. 0: no history"),
+SDATA (DTP_DICT,        "stats_history_keep_days",SDF_RD,       "{\"minutes\": 15, \"hours\": 400}", "Days that the history of the statistics keeps of each metric: the minutes and the hours. 0, or a metric left out: all of them. Config only"),
 SDATA (DTP_INTEGER,     "timeout_expiration",SDF_WR,            "30000",        "Expiration timeout for commands"),
 SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          "Milliseconds that a yuno has to end by itself when the agent stops it: its watcher and it get a SIGQUIT, and a SIGKILL when they live this long after it. For the yunos that activate-snap, deactivate-snap and disable-yuno stop, and for kill-yuno. 0: the first three send the SIGKILL at once, and kill-yuno never sends it (with no force=1)"),
 SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             "Destination of the emails with the alerts of the node (list-alerts), sent through the yuno emailsender of this node. Empty: no emails"),
@@ -1596,6 +1631,9 @@ typedef struct _PRIVATE_DATA {
     hgobj watch_timer;
     json_int_t watch_period; // period the watch timer runs at, 0 = stopped
     json_t *node_sample;    // the last node and proc readings of the watches with node=1 (node_sample.h)
+    wstats_t *stats_history;    // the history of the statistics, NULL: off
+    hgobj gobj_stats_tranger;   // its store
+    json_int_t history_period;  // its period, 0: off
 
     hgobj restart_wait_timer;   // restart_nodes(): the yunos killed must be gone before the relaunch
     json_t *restart_wait;       // restart_nodes(): {yuno_id: [[pid, start_time] killed, not seen gone yet]}
@@ -1970,6 +2008,10 @@ PRIVATE void mt_writing(hgobj gobj, const char *path)
      if(strcmp(path, "alert_to")==0 && gobj_is_running(gobj)) {
         arm_alerts_email(gobj);     // the alerts that last already
      }
+     if(strcmp(path, "stats_history_period")==0 && priv->resource) {
+        stop_stats_history(gobj);
+        start_stats_history(gobj);
+     }
      IF_EQ_SET_PRIV(timeout_expiration,         gobj_read_integer_attr)
      ELIF_EQ_SET_PRIV(cert_sync_enabled,        gobj_read_bool_attr)
         if(gobj_is_running(gobj)) {
@@ -2266,6 +2308,8 @@ PRIVATE int mt_play(hgobj gobj)
 
     set_timeout(priv->timer, 3000); // for util_yunos_running
 
+    start_stats_history(gobj);
+
     return 0;
 }
 
@@ -2286,6 +2330,7 @@ PRIVATE int mt_pause(hgobj gobj)
      *  after the close: an ERROR "hgobj NULL or DESTROYED" with a stack,
      *  and the yunos were told nothing.
      */
+    stop_stats_history(gobj);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
 
@@ -9120,6 +9165,219 @@ PRIVATE json_t *cmd_watch_yuno_stats(hgobj gobj, const char *cmd, json_t *kw, hg
 }
 
 /***************************************************************************
+ *  The refusal of a command of the history that is not on, NULL: it is on
+ ***************************************************************************/
+PRIVATE json_t *stats_history_off(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->stats_history) {
+        return NULL;
+    }
+    if(gobj_read_integer_attr(gobj, "stats_history_period") > 0) {
+        return json_sprintf("%s: the store of the history of the statistics did not open, see the log",
+            gobj_yuno_role_plus_name());
+    }
+    return json_sprintf("%s: there is no history of the statistics, stats_history_period is 0",
+        gobj_yuno_role_plus_name());
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_off = stats_history_off(gobj);
+    if(jn_off) {
+        return msg_iev_build_response(gobj, -1, jn_off, 0, 0, kw);
+    }
+    json_t *tranger = gobj_read_pointer_attr(priv->gobj_stats_tranger, "tranger");
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    json_t *jn_metrics = rstats_list_metrics(gobj, tranger);
+
+    if(empty_string(id)) {
+        /*
+         *  The hours stay longer: who is in one metric only is in the list
+         */
+        json_t *jn_ids = rstats_list_groups(gobj, tranger, "hours");
+        json_t *jn_minutes = rstats_list_groups(gobj, tranger, "minutes");
+        size_t idx; json_t *jn_id;
+        json_array_foreach(jn_minutes, idx, jn_id) {
+            if(!json_str_in_list(gobj, jn_ids, json_string_value(jn_id), FALSE)) {
+                json_array_append(jn_ids, jn_id);
+            }
+        }
+        JSON_DECREF(jn_minutes)
+        json_t *jn_data = json_pack("{s:I, s:O, s:o, s:o}",
+            "period", priv->history_period,
+            "keep_days", gobj_read_json_attr(gobj, "stats_history_keep_days"),
+            "metrics", jn_metrics,  // owned
+            "ids", jn_ids           // owned
+        );
+        return msg_iev_build_response(
+            gobj,
+            0,
+            json_sprintf("%s: a reading each %d ms, %d with a history",
+                gobj_yuno_role_plus_name(), (int)priv->history_period, (int)json_array_size(jn_ids)),
+            0,
+            jn_data,
+            kw  // owned
+        );
+    }
+
+    json_int_t rows = 0;
+    const char *metric_with_rows = NULL;
+    size_t idx; json_t *jn_metric;
+    json_array_foreach(jn_metrics, idx, jn_metric) {
+        const char *metric = json_string_value(json_object_get(jn_metric, "id"));
+        json_t *jn_limits = rstats_list_limits(gobj, tranger, metric, id);
+        if(jn_limits) {
+            rows += json_integer_value(json_object_get(jn_limits, "rows"));
+            if(!metric_with_rows) {
+                metric_with_rows = metric;
+            }
+            json_object_update_new(jn_metric, jn_limits);
+        }
+    }
+    json_t *jn_variables = metric_with_rows?
+        rstats_list_variables(gobj, tranger, metric_with_rows, id) : json_array();
+    json_t *jn_comment = rows > 0?
+        json_sprintf("%s: %d variables of %s",
+            gobj_yuno_role_plus_name(), (int)json_array_size(jn_variables), id) :
+        json_sprintf("%s: %s has no history yet", gobj_yuno_role_plus_name(), id);
+    return msg_iev_build_response(
+        gobj,
+        rows > 0? 0 : -1,
+        jn_comment,
+        0,
+        json_pack("{s:s, s:o, s:o}",
+            "id", id,
+            "metrics", jn_metrics,      // owned
+            "variables", jn_variables   // owned
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A time of a command, in seconds. NULL, or the refusal
+ ***************************************************************************/
+PRIVATE json_t *time_of_parameter(hgobj gobj, json_t *kw, const char *name, json_int_t *t)
+{
+    const char *text = kw_get_str(gobj, kw, name, "", 0);
+    if(empty_string(text)) {
+        return NULL;
+    }
+    const char *why = "";
+    if(tranger2_time_of_text(text, FALSE, FALSE, t, &why) < 0) {
+        return json_sprintf("%s: %s='%s' is no time: %s", gobj_yuno_role_plus_name(), name, text, why);
+    }
+    return NULL;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_stats_history(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_refusal = stats_history_off(gobj);
+    if(jn_refusal) {
+        return msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw);
+    }
+
+    const char *id = kw_get_str(gobj, kw, "id", "", 0);
+    if(empty_string(id)) {
+        id = STATS_HISTORY_NODE;
+    }
+    const char *metric = kw_get_str(gobj, kw, "metric", "minutes", 0);
+    json_int_t units = strcmp(metric, "minutes")==0? 60 : (strcmp(metric, "hours")==0? 3600 : 0);
+    const char *compute = kw_get_str(gobj, kw, "compute", "average", 0);
+    json_int_t step = kw_get_int(gobj, kw, "step", 0, 0);
+    json_int_t max_points = kw_get_int(gobj, kw, "max_points", 1500, 0);
+    json_int_t from_t = 0;
+    json_int_t to_t = 0;
+    if(!units) {
+        jn_refusal = json_sprintf("%s: metric '%s' is none of minutes, hours",
+            gobj_yuno_role_plus_name(), metric);
+    } else if(!str_in_list((const char *[]){"average", "min", "max", "sum", "last", 0}, compute, FALSE)) {
+        jn_refusal = json_sprintf("%s: compute '%s' is none of average, min, max, sum, last",
+            gobj_yuno_role_plus_name(), compute);
+    } else if(max_points < 1 || max_points > STATS_HISTORY_MAX_POINTS || step < 0) {
+        jn_refusal = json_sprintf("%s: max_points goes from 1 to %d, and step is not negative",
+            gobj_yuno_role_plus_name(), STATS_HISTORY_MAX_POINTS);
+    } else {
+        jn_refusal = time_of_parameter(gobj, kw, "to", &to_t);
+        if(!jn_refusal) {
+            jn_refusal = time_of_parameter(gobj, kw, "from", &from_t);
+        }
+    }
+    if(jn_refusal) {
+        return msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw);
+    }
+    if(to_t <= 0) {
+        to_t = (json_int_t)time(NULL);
+    }
+    if(from_t <= 0) {
+        from_t = to_t - 1440*units;
+    }
+
+    int size = 0;
+    const char **names = split2(kw_get_str(gobj, kw, "variables", "", 0), ", ", &size);
+    json_t *jn_variables = json_array();
+    for(int i=0; i<size; i++) {
+        json_array_append_new(jn_variables, json_string(names[i]));
+    }
+    split_free2(names);
+
+    json_t *jn_data = rstats_get_data(
+        gobj,
+        gobj_read_pointer_attr(priv->gobj_stats_tranger, "tranger"),
+        metric,
+        id,
+        json_pack("{s:o, s:I, s:I, s:s, s:I, s:I}",
+            "variables", jn_variables,  // owned
+            "from_t", from_t,
+            "to_t", to_t,
+            "compute", compute,
+            "step", step,
+            "max_points", max_points
+        )
+    );
+    if(!jn_data) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: the history of %s cannot be read, see the log", gobj_yuno_role_plus_name(), id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    BOOL load_failed = json_is_true(json_object_get(jn_data, "load_failed"));
+    return msg_iev_build_response(
+        gobj,
+        load_failed? -1 : 0,
+        json_sprintf("%s: %d points of %s, %s, %s%s%s",
+            gobj_yuno_role_plus_name(),
+            (int)json_array_size(json_object_get(jn_data, "points")),
+            id,
+            metric,
+            compute,
+            json_is_true(json_object_get(jn_data, "truncated"))?
+                ": there are more, max_points cut them" : "",
+            load_failed? ": a file of the history cannot be read, points are missing, see the log" : ""
+        ),
+        0,
+        jn_data,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
  *  A refusal of a command of the stores or of crash-yuno: its comment
  *  (owned), and its reason in the data, for a program to read
  ***************************************************************************/
@@ -15837,13 +16095,14 @@ PRIVATE int delete_consoles_on_disconnection(hgobj gobj, hgobj gobj_channel)
 }
 
 /***************************************************************************
- *  Run the watch timer at the shortest period of the watches, or stop it.
+ *  Run the watch timer at the shortest period of the watches and of the
+ *  history of the statistics, or stop it.
  ***************************************************************************/
 PRIVATE int watch_rearm_timer(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_int_t period = 0;
+    json_int_t period = priv->history_period;
     const char *route_name; json_t *jn_watch;
     json_object_foreach(priv->watches, route_name, jn_watch) {
         json_int_t p = kw_get_int(gobj, jn_watch, "period", 0, KW_REQUIRED);
@@ -15871,11 +16130,173 @@ PRIVATE int watch_rearm_timer(hgobj gobj)
 }
 
 /***************************************************************************
+ *  The history of the statistics: the readings of a watch of every enabled
+ *  yuno, kept by the agent itself. A service on top of its role: with a
+ *  store that does not open there is no history, and the agent goes on.
+ ***************************************************************************/
+PRIVATE void start_stats_history(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t period = gobj_read_integer_attr(gobj, "stats_history_period");
+    if(period <= 0) {
+        return;
+    }
+    /*
+     *  A yuno publishes its stats for watch_ttl, renewed at half of it by
+     *  this same timer
+     */
+    json_int_t max_period = STATS_HISTORY_MAX_PERIOD;
+    json_int_t ttl = gobj_read_integer_attr(gobj, "watch_ttl");
+    if(ttl > 0) {
+        max_period = MIN(max_period, ttl/3);
+    }
+    period = MAX(MIN(period, max_period), STATS_HISTORY_MIN_PERIOD);
+
+    char path[PATH_MAX];
+    if(!yuneta_realm_store_dir(
+        path,
+        sizeof(path),
+        "agent",
+        gobj_yuno_realm_owner(),
+        gobj_yuno_realm_id(),
+        "",
+        "",
+        TRUE
+    )) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_SYSTEM,
+            "msg",          "%s", "No directory for the history of the statistics: there is no history",
+            NULL
+        );
+        return;
+    }
+    priv->gobj_stats_tranger = gobj_create_service(
+        STATS_HISTORY,
+        C_TRANGER,
+        json_pack("{s:s, s:s, s:b, s:b, s:i, s:i, s:i, s:O, s:{s:i, s:i}}",
+            "path", path,
+            "database", STATS_HISTORY,
+            "master", 1,
+            "watch_rt_disks", 0,    // nobody follows it
+            "xpermission", 02770,
+            "rpermission", 0660,
+            "on_critical_error", 0, // the agent does not end because of it
+            "keep_days", gobj_read_json_attr(gobj, "stats_history_keep_days"),
+            "compress_after_days",
+                "minutes", 1,
+                "hours", 1
+        ),
+        gobj
+    );
+    json_t *tranger = priv->gobj_stats_tranger?
+        gobj_read_pointer_attr(priv->gobj_stats_tranger, "tranger") : NULL;
+    if(tranger && gobj_read_bool_attr(priv->gobj_stats_tranger, "master")) {
+        gobj_start(priv->gobj_stats_tranger);
+        priv->stats_history = wstats_open(gobj, tranger, json_pack("[{s:s, s:s}, {s:s, s:s}]",
+            "id", "minutes", "units", "MIN",
+            "id", "hours", "units", "HOUR"
+        ));
+    }
+    if(!priv->stats_history) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The store of the history of the statistics does not open: there is no history",
+            "path",         "%s", path,
+            "database",     "%s", STATS_HISTORY,
+            NULL
+        );
+        stop_stats_history(gobj);
+        return;
+    }
+    priv->history_period = period;
+    watch_rearm_timer(gobj);
+
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "The history of the statistics is on",
+        "period",       "%lld", (long long)period,
+        "path",         "%s", path,
+        "database",     "%s", STATS_HISTORY,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  What is reduced of the minute and the hour that go on is written
+ ***************************************************************************/
+PRIVATE void stop_stats_history(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->stats_history) {
+        wstats_close(priv->stats_history);
+        priv->stats_history = NULL;
+    }
+    if(priv->gobj_stats_tranger) {
+        if(gobj_is_running(priv->gobj_stats_tranger)) {
+            gobj_stop(priv->gobj_stats_tranger);
+        }
+        EXEC_AND_RESET(gobj_destroy, priv->gobj_stats_tranger)
+    }
+    if(priv->history_period) {
+        priv->history_period = 0;
+        watch_rearm_timer(gobj);
+    }
+}
+
+/***************************************************************************
+ *  A reading of a watch: `jn_data` is the data of its EV_YUNO_STATS, not
+ *  owned. The variables have the names of the reading after its kind:
+ *  state.yuno_running, proc.cpu_percent, app.<stat>. The ones of the machine
+ *  have no kind.
+ ***************************************************************************/
+PRIVATE void stats_history_take(hgobj gobj, json_t *jn_data)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->stats_history) {
+        return;
+    }
+    const char *kind = kw_get_str(gobj, jn_data, "kind", "", KW_REQUIRED);
+    const char *yuno_id = kw_get_str(gobj, jn_data, "yuno_id", "", KW_REQUIRED);
+    json_t *jn_reading = json_object_get(jn_data, "data");
+
+    json_t *jn_values = NULL;
+    const char *group = yuno_id;
+    if(strcmp(kind, "state")==0) {
+        if(json_is_true(json_object_get(jn_data, "missing"))) {
+            return;     // it is not a yuno of this agent
+        }
+        jn_values = json_pack("{s:{s:O, s:O}}",
+            "state",
+                "yuno_running", json_object_get(jn_data, "yuno_running"),
+                "yuno_playing", json_object_get(jn_data, "yuno_playing")
+        );
+    } else if(kw_get_int(gobj, jn_data, "result", 0, 0) < 0 || !json_is_object(jn_reading)) {
+        return;     // the yuno refused its stats: no value
+    } else if(strcmp(kind, "node")==0) {
+        group = STATS_HISTORY_NODE;
+        jn_values = json_incref(jn_reading);
+    } else if(strcmp(kind, "proc")==0 ||
+            (strcmp(kind, "app")==0 && empty_string(kw_get_str(gobj, jn_data, "service", "", 0)))) {
+        jn_values = json_pack("{s:O}", kind, jn_reading);
+    } else {
+        return;     // another service, or the cpu of __yuno__ (proc has it)
+    }
+    wstats_add_values(priv->stats_history, group, time(NULL), jn_values);
+}
+
+/***************************************************************************
  *  Send one EV_YUNO_STATS to every requester watching `yuno_id` (and
  *  `service`, when given), or to the one of `only_route`. `node_only`: to
  *  the requesters that asked for node readings (node=1) only, and with no
  *  `yuno_id` (the reading of the machine) to every one of them. A
- *  requester that is gone takes its watch with it.
+ *  requester that is gone takes its watch with it. The history of the
+ *  statistics takes every reading that is not of one requester.
  ***************************************************************************/
 PRIVATE int watch_send(
     hgobj gobj,
@@ -15887,6 +16308,10 @@ PRIVATE int watch_send(
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!only_route) {
+        stats_history_take(gobj, jn_data);
+    }
 
     /*
      *  Walk a copy: a send can close the requester's channel on the spot,
@@ -16020,6 +16445,28 @@ PRIVATE int watch_tick(hgobj gobj, const char *only_route)
             }
         }
     }
+    if(priv->stats_history && !only_route) {
+        /*
+         *  The history watches every enabled yuno
+         */
+        json_t *iter = gobj_list_nodes(
+            priv->resource,
+            "yunos",
+            json_pack("{s:b}", "yuno_disabled", 0),
+            json_pack("{s:b}", "only_id", 1),
+            gobj
+        );
+        size_t idx; json_t *yuno;
+        json_array_foreach(iter, idx, yuno) {
+            const char *enabled_id = SDATA_GET_ID(yuno);
+            if(!json_object_get(jn_asked, enabled_id)) {
+                json_object_set_new(jn_asked, enabled_id, json_object());
+            }
+            json_object_set_new(json_object_get(jn_asked, enabled_id), "", json_true());
+        }
+        JSON_DECREF(iter)
+        wstats_save_ended(priv->stats_history, time(NULL));
+    }
 
     json_t *jn_pids = json_object();    // of the yunos that run, for watch_node_readings()
     const char *yuno_id; json_t *jn_services;
@@ -16141,6 +16588,13 @@ PRIVATE void watch_node_readings(hgobj gobj, const char *only_route, json_t *jn_
         const char *yuno_id; json_t *jn_;
         json_object_foreach(jn_yunos, yuno_id, jn_) {
             json_object_set_new(jn_node_yunos, yuno_id, json_true());
+        }
+    }
+    if(priv->stats_history && !only_route) {
+        any = TRUE;
+        const char *running_id; json_t *jn_pid;
+        json_object_foreach(jn_pids, running_id, jn_pid) {
+            json_object_set_new(jn_node_yunos, running_id, json_true());
         }
     }
     if(!any) {

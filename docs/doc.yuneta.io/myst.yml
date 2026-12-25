@@ -210,6 +210,8 @@ project:
               file: api/timeranger2/tr_msg2db.md
             - title: tr_queue
               file: api/timeranger2/tr_queue.md
+            - title: tr2_stats
+              file: api/timeranger2/tr2_stats.md
             - title: tr_treedb
               file: api/timeranger2/treedb.md
             - title: fs_watcher

@@ -52,6 +52,7 @@ extern "C"{
 
 #include <fs_watcher.h>
 #include <timeranger2.h>
+#include <tr2_stats.h>
 #include <tr_msg.h>
 #include <tr_msg2db.h>
 #include <tr_queue.h>

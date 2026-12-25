@@ -1,7 +1,9 @@
 /****************************************************************************
  *          STATS_LIST.C
  *
- *          List stats
+ *          List the history of the statistics: the stores that wstats_*()
+ *          writes (tr2_stats.h), as the one of the agent. It opens them as a
+ *          replica: the yuno that writes goes on.
  *
  *          Copyright (c) 2018 Niyamaka.
  *          Copyright (c) 2024-2026, ArtGins.
@@ -9,15 +11,12 @@
  ****************************************************************************/
 #include <stdio.h>
 #include <time.h>
-#include <signal.h>
 #include <errno.h>
-#include <regex.h>
 #include <locale.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
-#include <time.h>
 #include <sys/resource.h>
 
 #include <yunetas.h>
@@ -26,7 +25,7 @@
  *              Constants
  ***************************************************************************/
 #define NAME        "stats_list"
-#define DOC         "List statistics."
+#define DOC         "List the history of the statistics of a store."
 
 #define VERSION     YUNETA_VERSION
 #define SUPPORT     "<support at artgins.com>"
@@ -57,33 +56,40 @@ struct arguments
     char *variable;
     char *metric;
     char *units;
+    char *compute;
+    char *step;
+    char *keys_file;
 };
 
 typedef struct {
-    char path_simple_stats[PATH_MAX];
     struct arguments *arguments;
-    json_t *match_cond;
+    json_int_t from_t;
+    json_int_t to_t;
+    json_int_t step;
+    int stores;         // with statistics
+    int groups;         // listed
+    int failures;
 } list_params_t;
 
 /***************************************************************************
  *              Prototypes
  ***************************************************************************/
 static error_t parse_opt (int key, char *arg, struct argp_state *state);
-PRIVATE void yuno_catch_signals(void);
 
 /***************************************************************************
  *      Data
  ***************************************************************************/
 struct arguments arguments;
 int total_counter = 0;
-int partial_counter = 0;
 const char *argp_program_version = NAME " " VERSION;
 const char *argp_program_bug_address = SUPPORT;
-yev_loop_h yev_loop;
-int time2exit = 10;
 
 /* Program documentation. */
-static char doc[] = DOC;
+static char doc[] = DOC "\v"
+    "With no GROUP, the metrics and the groups that the store has. If PATH is not a store, "
+    "the stores of statistics below it.\n\n"
+    "    stats_list -a /yuneta/store/agent/yuneta_agent.trdb/stats_history\n"
+    "    stats_list -a <store> -b __node__ --metric=hours --variable='cpu*' --compute=max --from-t=-7d\n";
 
 /* A description of the arguments we accept. */
 static char args_doc[] = "";
@@ -95,23 +101,26 @@ static char args_doc[] = "";
 static struct argp_option options[] = {
 /*-name-----------------key-----arg-----------------flags---doc-----------------group */
 {0,                     0,      0,                  0,      "Database",         2},
-{"path",                'a',    "PATH",             0,      "Path.",            2},
-{"group",               'b',    "GROUP",            0,      "Group.",           2},
-{"recursive",           'r',    0,                  0,      "List recursively.",2},
-{"raw",                 10,     0,                  0,      "List rawly.",      2},
+{"path",                'a',    "PATH",             0,      "Directory of the store, or of the stores.",2},
+{"group",               'b',    "GROUP",            0,      "Group: in the store of the agent, the id of a yuno or __node__ (the machine).",2},
+{"recursive",           'r',    0,                  0,      "The values of all the groups, of all the stores below PATH.",2},
+{"keys-file",           24,     "FILE",             0,      "Keys of an encrypted store.",2},
 
 {0,                     0,      0,                  0,      "Presentation",     3},
-{"verbose",             'l',    0,                  0,      "Verbose",          3},
+{"raw",                 10,     0,                  0,      "Json: what rstats_get_data() returns, one for each group and metric.",3},
+{"verbose",             'l',    0,                  0,      "Verbose: the time in seconds too, and how long it took.",3},
 
 {0,                     0,      0,                  0,      "Search conditions", 4},
 {"from-t",              1,      "TIME",             0,      "From time.",       4},
 {"to-t",                2,      "TIME",             0,      "To time.",         4},
+{"limits",              3,      0,                  0,      "Show the first and the last time of each group, no values.",4},
+{"variable",            21,     "VARIABLE",         0,      "Variables, comma separated. One that ends in * is every name that begins so.",4},
+{"metric",              22,     "METRIC",           0,      "Metric, by its name: minutes.",4},
+{"units",               23,     "UNITS",            0,      "Metric, by its units: SEC, MIN, HOUR or MDAY.",4},
 
-{"limits",              3,      0,                  0,      "Show limits",      5},
-
-{"variable",            21,     "VARIABLE",         0,      "Variable.",        9},
-{"metric",              22,     "METRIC",           0,      "Metric.",          10},
-{"units",               23,     "UNITS",            0,      "Units (SEC, MIN, HOUR, MDAY, MON, YEAR, WDAY, YDAY, CENT).",          11},
+{0,                     0,      0,                  0,      "Computation",      5},
+{"compute",             25,     "COMPUTE",          0,      "What is shown of each point: average (default), min, max, sum or last.",5},
+{"step",                26,     "SECONDS",          0,      "Seconds of each point: 86400 is a point for each day. Default: a point for each unit.",5},
 
 {0}
 };
@@ -141,7 +150,6 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
     switch (key) {
     case 'a':
         arguments->path= arg;
-        break;
         break;
     case 'b':
         arguments->group= arg;
@@ -176,6 +184,15 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
     case 23:
         arguments->units = arg;
         break;
+    case 24:
+        arguments->keys_file = arg;
+        break;
+    case 25:
+        arguments->compute = arg;
+        break;
+    case 26:
+        arguments->step = arg;
+        break;
 
     case ARGP_KEY_ARG:
         if (state->arg_num >= MAX_ARGS) {
@@ -198,140 +215,169 @@ static error_t parse_opt (int key, char *arg, struct argp_state *state)
     return 0;
 }
 
-// TODO review what this functions do
-// /***************************************************************************
-//  *
-//  ***************************************************************************/
-// PRIVATE void print_summary(json_t *metrics)
-// {
-//     const char *var;
-//     json_t *jn_var;
-//     json_object_foreach(metrics, var, jn_var) {
-//         printf("Variable: %s\n", var);
-//
-//         const char *metric;
-//         json_t *jn_metric;
-//         json_object_foreach(jn_var, metric, jn_metric) {
-//             printf("    Metric-Id: %s\n", metric);
-//             printf("    Period: %s\n", kw_get_str(0, jn_metric, "period", "", KW_REQUIRED));
-//             printf("    Units: %s\n", kw_get_str(0, jn_metric, "units", "", KW_REQUIRED));
-//             printf("    Compute: %s\n", kw_get_str(0, jn_metric, "compute", "", KW_REQUIRED));
-//             json_t *jn_data = kw_get_list(0, jn_metric, "data", 0, KW_REQUIRED);
-//             if(json_array_size(jn_data)) {
-//                 int items = json_array_size(jn_data);
-//                 json_t *jn_first = json_array_get(jn_data, 0);
-//                 json_t *jn_last = json_array_get(jn_data, items-1);
-//                 printf("        From %s\n",
-//                     kw_get_str(0, jn_first, "fr_d", "", KW_REQUIRED)
-//                 );
-//                 printf("        To   %s\n",
-//                     kw_get_str(0, jn_last, "to_d", "", KW_REQUIRED)
-//                 );
-//             }
-//         }
-//     }
-// }
-//
-// /***************************************************************************
-//  *
-//  ***************************************************************************/
-// PRIVATE void print_keys(json_t *metrics)
-// {
-//     const char *key;
-//     json_t *jn_value;
-//     json_object_foreach(metrics, key, jn_value) {
-//         printf("        %s\n", key);
-//     }
-// }
-//
-// /***************************************************************************
-//  *
-//  ***************************************************************************/
-// PRIVATE void print_units(json_t *variable)
-// {
-//     const char *key;
-//     json_t *jn_value;
-//     json_object_foreach(variable, key, jn_value) {
-//         printf("        %s\n", json_string_value(json_object_get(jn_value, "units")));
-//     }
-//
-// }
-//
-// /***************************************************************************
-//  *
-//  ***************************************************************************/
-// PRIVATE void print_limits(json_t *jn_metric)
-// {
-//     json_t *jn_data = kw_get_list(0, jn_metric, "data", 0, KW_REQUIRED);
-//     if(json_array_size(jn_data)) {
-//         int items = json_array_size(jn_data);
-//         json_t *jn_first = json_array_get(jn_data, 0);
-//         json_t *jn_last = json_array_get(jn_data, items-1);
-//         printf("        From %s\n",
-//             kw_get_str(0, jn_first, "fr_d", "", KW_REQUIRED)
-//         );
-//         printf("        To   %s\n",
-//             kw_get_str(0, jn_last, "to_d", "", KW_REQUIRED)
-//         );
-//     }
-// }
-
 /***************************************************************************
- *
+ *  A line for each value: "<time>  <variable>  <value>"
  ***************************************************************************/
-PRIVATE int _list_stats(
-    char *path,
-    char *group_name,
-    char *metric_name_,
-    json_t *match_cond,
-    int verbose
-)
+PRIVATE void print_points(json_t *jn_data, BOOL verbose)
 {
-    // TODO: rstats API not yet ported to Yunetas V7
-    fprintf(stderr, "rstats API not yet available in V7\n");
-    return -1;
-}
-
-/***************************************************************************
- *
- ***************************************************************************/
-PRIVATE BOOL list_metric_cb(
-    hgobj gobj,
-    void *user_data,
-    wd_found_type type,     // type found
-    char *fullpath,         // directory+filename found
-    const char *directory,  // directory of found filename
-    char *name,             // dname[255]
-    int level,              // level of tree where file found
-    wd_option opt           // option parameter
-)
-{
-    pop_last_segment(fullpath); // remove __simple_stats__.json
-    char *metric = pop_last_segment(fullpath);
-    if(level>2) {
-        char *group = pop_last_segment(fullpath);
-        printf("  Group  ==> '%s'\n", group);
+    size_t idx; json_t *jn_point;
+    json_array_foreach(json_object_get(jn_data, "points"), idx, jn_point) {
+        json_int_t t = json_integer_value(json_object_get(jn_point, "t"));
+        const char *name; json_t *jn_value;
+        json_object_foreach(json_object_get(jn_point, "values"), name, jn_value) {
+            if(verbose) {
+                printf("%"JSON_INTEGER_FORMAT"  ", t);
+            }
+            printf("%s  %s  ", json_string_value(json_object_get(jn_point, "t2")), name);
+            if(json_is_integer(jn_value)) {
+                printf("%"JSON_INTEGER_FORMAT"\n", json_integer_value(jn_value));
+            } else {
+                printf("%.10g\n", json_real_value(jn_value));
+            }
+            total_counter++;
+        }
     }
-    printf("  Metric ==> '%s'\n", metric);
-
-    return TRUE; // to continue
 }
 
-PRIVATE int list_metrics(const char *path)
+/***************************************************************************
+ *  The values of a group in a metric, or its limits
+ ***************************************************************************/
+PRIVATE void list_group(
+    list_params_t *list_params,
+    json_t *tranger,
+    json_t *jn_metric,  // NOT owned
+    const char *group
+)
 {
-    walk_dir_tree(
-        0,
-        path,
-        "__metric__\\.json",
-        WD_RECURSIVE|WD_MATCH_REGULAR_FILE,
-        list_metric_cb,
-        0
-    );
-    printf("\n");
-    return 0;
+    struct arguments *args = list_params->arguments;
+    const char *metric = json_string_value(json_object_get(jn_metric, "id"));
+
+    json_t *jn_limits = rstats_list_limits(0, tranger, metric, group);
+    if(!jn_limits) {
+        return;     // not in this metric
+    }
+    list_params->groups++;
+
+    if(args->limits) {
+        char from[90];
+        char to[90];
+        t2timestamp(from, sizeof(from), (time_t)json_integer_value(json_object_get(jn_limits, "from_t")), FALSE);
+        t2timestamp(to, sizeof(to), (time_t)json_integer_value(json_object_get(jn_limits, "to_t")), FALSE);
+        printf("Group '%s', metric '%s': from %s to %s, %"JSON_INTEGER_FORMAT" records\n",
+            group, metric, from, to, json_integer_value(json_object_get(jn_limits, "rows"))
+        );
+        JSON_DECREF(jn_limits)
+        return;
+    }
+    JSON_DECREF(jn_limits)
+
+    json_t *jn_variables = json_array();
+    int size = 0;
+    const char **names = split2(args->variable? args->variable : "", ", ", &size);
+    for(int i=0; i<size; i++) {
+        json_array_append_new(jn_variables, json_string(names[i]));
+    }
+    split_free2(names);
+    json_t *jn_data = rstats_get_data(0, tranger, metric, group, json_pack("{s:o, s:I, s:I, s:s, s:I}",
+        "variables", jn_variables,  // owned
+        "from_t", list_params->from_t,
+        "to_t", list_params->to_t,
+        "compute", args->compute? args->compute : "average",
+        "step", list_params->step
+    ));
+    if(!jn_data) {
+        list_params->failures++;    // Error already logged
+        return;
+    }
+    if(json_is_true(json_object_get(jn_data, "load_failed"))) {
+        fprintf(stderr, "Points are missing in the group '%s', metric '%s': a file cannot be read\n", group, metric);
+        list_params->failures++;
+    }
+    if(args->raw) {
+        char *text = json_dumps(jn_data, JSON_INDENT(4));
+        printf("%s\n", text? text : "");
+        GBMEM_FREE(text)
+        total_counter += (int)json_array_size(json_object_get(jn_data, "points"));
+    } else {
+        printf("Group '%s', metric '%s' (%s), %s\n",
+            group,
+            metric,
+            json_string_value(json_object_get(jn_metric, "units")),
+            json_string_value(json_object_get(jn_data, "compute"))
+        );
+        print_points(jn_data, args->verbose);
+        printf("\n");
+    }
+    JSON_DECREF(jn_data)
 }
 
-PRIVATE BOOL list_db_cb(
+/***************************************************************************
+ *  A store of timeranger2. Not one of statistics: nothing is said.
+ ***************************************************************************/
+PRIVATE void list_store(list_params_t *list_params, const char *path)
+{
+    struct arguments *args = list_params->arguments;
+
+    char directory[PATH_MAX];
+    snprintf(directory, sizeof(directory), "%s", path);
+    char *database = pop_last_segment(directory);
+    json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i}",
+        "path", directory,
+        "database", database? database : "",
+        "master", 0,
+        "on_critical_error", 0
+    ), 0);
+    if(!tranger) {
+        list_params->failures++;    // Error already logged
+        return;
+    }
+    if(args->keys_file && tranger2_set_keys_from_file(tranger, args->keys_file) < 0) {
+        list_params->failures++;    // Error already logged
+    }
+
+    json_t *jn_metrics = rstats_list_metrics(0, tranger);
+    if(json_array_size(jn_metrics) > 0) {
+        list_params->stores++;
+        if(!args->raw) {
+            printf("Stats store '%s'\n", path);
+        }
+    }
+    BOOL only_names = !args->group && !args->recursive && !args->limits;
+    size_t idx; json_t *jn_metric;
+    json_array_foreach(jn_metrics, idx, jn_metric) {
+        const char *metric = json_string_value(json_object_get(jn_metric, "id"));
+        const char *units = json_string_value(json_object_get(jn_metric, "units"));
+        if((args->metric && strcmp(args->metric, metric) != 0) ||
+                (args->units && strcasecmp(args->units, units) != 0)) {
+            continue;
+        }
+        if(args->group) {
+            list_group(list_params, tranger, jn_metric, args->group);
+            continue;
+        }
+        if(only_names) {
+            printf("  Metric '%s' (%s)\n", metric, units);
+        }
+        json_t *jn_groups = rstats_list_groups(0, tranger, metric);
+        size_t idx_group; json_t *jn_group;
+        json_array_foreach(jn_groups, idx_group, jn_group) {
+            if(only_names) {
+                printf("    Group '%s'\n", json_string_value(jn_group));
+                list_params->groups++;
+            } else {
+                list_group(list_params, tranger, jn_metric, json_string_value(jn_group));
+            }
+        }
+        JSON_DECREF(jn_groups)
+    }
+    JSON_DECREF(jn_metrics)
+    tranger2_shutdown(tranger);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE BOOL list_store_cb(
     hgobj gobj,
     void *user_data,
     wd_found_type type,     // type found
@@ -342,152 +388,46 @@ PRIVATE BOOL list_db_cb(
     wd_option opt           // option parameter
 )
 {
-    pop_last_segment(fullpath); // remove __simple_stats__.json
-    printf("Stats database ==> '%s'\n", fullpath);
-    list_metrics(fullpath);
-
+    list_store(user_data, directory);
     return TRUE; // to continue
 }
 
-PRIVATE int list_databases(const char *path)
-{
-    walk_dir_tree(
-        0,
-        path,
-        "__simple_stats__\\.json",
-        WD_RECURSIVE|WD_MATCH_REGULAR_FILE,
-        list_db_cb,
-        0
-    );
-    printf("\n");
-    return 0;
-}
-
 /***************************************************************************
- *
+ *  Return 0, or -1 when there is nothing to list or something failed
  ***************************************************************************/
 PRIVATE int list_stats(list_params_t *list_params)
 {
-    if(!file_exists(list_params->arguments->path, "__simple_stats__.json")) {
-        if(!is_directory(list_params->arguments->path)) {
-            fprintf(stderr, "Path not found: '%s'\n\n", list_params->arguments->path);
-            exit(-1);
-        }
-        fprintf(stderr, "What Stats Database?\n\n");
-        list_databases(list_params->arguments->path);
-        exit(-1);
+    struct arguments *args = list_params->arguments;
+
+    if(!is_directory(args->path)) {
+        fprintf(stderr, "Path not found: '%s'\n\n", args->path);
+        return -1;
     }
-
-    snprintf(list_params->path_simple_stats, sizeof(list_params->path_simple_stats),
-        "%s", list_params->arguments->path
-    );
-    pop_last_segment(list_params->path_simple_stats); // remove __simple_stats__.json
-
-    char temp[PATH_MAX];
-    build_path(temp, sizeof(temp), list_params->path_simple_stats, "", NULL);
-
-    if(!empty_string(list_params->arguments->group)) {
-        if(!subdir_exists(list_params->path_simple_stats, list_params->arguments->group)) {
-            fprintf(stderr, "Group not found: '%s'\n\n", list_params->arguments->group);
-            exit(-1);
-        }
-        build_path(temp, sizeof(temp), list_params->path_simple_stats, list_params->arguments->group, NULL);
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), args->path, NULL)) {
+        return -1;  // Error already logged
     }
-
-    return _list_stats(
-        list_params->path_simple_stats,
-        list_params->arguments->group,
-        list_params->arguments->metric,
-        list_params->match_cond,
-        list_params->arguments->verbose
-    );
-}
-
-/***************************************************************************
- *
- ***************************************************************************/
-PRIVATE BOOL list_recursive_groups_cb(
-    hgobj gobj,
-    void *user_data,
-    wd_found_type type,     // type found
-    char *fullpath,         // directory+filename found
-    const char *directory,  // directory of found filename
-    char *name,             // name of type found
-    int level,              // level of tree where file found
-    wd_option opt           // option parameter
-)
-{
-    list_params_t *list_params = user_data;
-
-    pop_last_segment(fullpath); // remove __metric__.json
-    char *metric_name = pop_last_segment(fullpath);
-    if(empty_string(list_params->arguments->group)) {
-        if(level > 2) {
-            list_params->arguments->group = pop_last_segment(fullpath);
-        }
+    if(file_exists(path, "__timeranger2__.json")) {
+        list_store(list_params, path);
+    } else {
+        walk_dir_tree(
+            0,
+            path,
+            "^__timeranger2__\\.json$",
+            WD_RECURSIVE|WD_MATCH_REGULAR_FILE,
+            list_store_cb,
+            list_params
+        );
     }
-
-    _list_stats(
-        list_params->path_simple_stats,
-        list_params->arguments->group,
-        metric_name,
-        list_params->match_cond,
-        list_params->arguments->verbose
-    );
-
-    return TRUE; // to continue
-}
-
-PRIVATE int list_recursive_groups(list_params_t *list_params)
-{
-    walk_dir_tree(
-        0,
-        list_params->arguments->path,
-        ".*\\__metric__\\.json",
-        WD_RECURSIVE|WD_MATCH_REGULAR_FILE,
-        list_recursive_groups_cb,
-        list_params
-    );
-
-    return 0;
-}
-
-/***************************************************************************
- *
- ***************************************************************************/
-PRIVATE BOOL list_recursive_cb(
-    hgobj gobj,
-    void *user_data,
-    wd_found_type type,     // type found
-    char *fullpath,         // directory+filename found
-    const char *directory,  // directory of found filename
-    char *name,             // name of type found
-    int level,              // level of tree where file found
-    wd_option opt           // option parameter
-)
-{
-    list_params_t *list_params = user_data;
-
-    pop_last_segment(fullpath); // remove __simple_stats__.json
-    list_params->arguments->path = fullpath;
-    snprintf(list_params->path_simple_stats, sizeof(list_params->path_simple_stats), "%s", fullpath);
-    list_recursive_groups(list_params);
-
-    return TRUE; // to continue
-}
-
-PRIVATE int list_recursive(list_params_t *list_params)
-{
-    walk_dir_tree(
-        0,
-        list_params->arguments->path,
-        ".*\\__simple_stats__\\.json",
-        WD_RECURSIVE|WD_MATCH_REGULAR_FILE,
-        list_recursive_cb,
-        list_params
-    );
-
-    return 0;
+    if(list_params->stores == 0) {
+        fprintf(stderr, "No store of statistics in '%s'\n\n", path);
+        return -1;
+    }
+    if(list_params->groups == 0 && args->group) {
+        fprintf(stderr, "Group not found: '%s'\n\n", args->group);
+        return -1;
+    }
+    return list_params->failures? -1 : 0;
 }
 
 /***************************************************************************
@@ -568,45 +508,43 @@ int main(int argc, char *argv[])
         NULL  // global_authentication_parser
     );
 
-    yuno_catch_signals();
-
     /*--------------------------------*
      *      Log handlers
      *--------------------------------*/
     gobj_log_add_handler("stdout", "stdout", LOG_OPT_UP_WARNING, 0);
 
     /*----------------------------------*
-     *  Match conditions
+     *  What is asked
      *----------------------------------*/
-    json_t *match_cond = json_object();
+    list_params_t list_params;
+    memset(&list_params, 0, sizeof(list_params));
+    list_params.arguments = &arguments;
 
     if(arguments.from_t) {
-        json_object_set_new(match_cond, "from_t", json_integer(time_of_arg("from-t", arguments.from_t)));
+        list_params.from_t = time_of_arg("from-t", arguments.from_t);
     }
     if(arguments.to_t) {
-        json_object_set_new(match_cond, "to_t", json_integer(time_of_arg("to-t", arguments.to_t)));
+        list_params.to_t = time_of_arg("to-t", arguments.to_t);
     }
-
-    if(arguments.variable) {
-        json_object_set_new(
-            match_cond,
-            "variable",
-            json_string(arguments.variable)
-        );
+    if(arguments.step) {
+        char *end = NULL;
+        errno = 0;
+        long long step = strtoll(arguments.step, &end, 10);
+        if(errno != 0 || end == arguments.step || *end || step < 0) {
+            fprintf(stderr, "SECONDS of --step refused, not a number of seconds: '%s'\n\n", arguments.step);
+            exit(-1);
+        }
+        list_params.step = (json_int_t)step;
     }
-    if(arguments.units) {
-        json_object_set_new(
-            match_cond,
-            "units",
-            json_string(arguments.units)
-        );
+    static const char *computes[] = {"average", "min", "max", "sum", "last", 0};
+    if(arguments.compute && !str_in_list(computes, arguments.compute, FALSE)) {
+        fprintf(stderr, "COMPUTE is none of average, min, max, sum, last: '%s'\n\n", arguments.compute);
+        exit(-1);
     }
-    if(arguments.limits) {
-        json_object_set_new(
-            match_cond,
-            "show_limits",
-            json_true()
-        );
+    static const char *units[] = {"SEC", "MIN", "HOUR", "MDAY", 0};
+    if(arguments.units && !str_in_list(units, arguments.units, TRUE)) {
+        fprintf(stderr, "UNITS is none of SEC, MIN, HOUR, MDAY: '%s'\n\n", arguments.units);
+        exit(-1);
     }
 
     /*------------------------*
@@ -630,81 +568,17 @@ int main(int argc, char *argv[])
         }
     }
 
-    /*--------------------------------*
-     *  Create the event loop
-     *--------------------------------*/
-    yev_loop_create(
-        NULL,
-        2024,
-        10,
-        NULL,
-        &yev_loop
-    );
-
-    list_params_t list_params;
-    memset(&list_params, 0, sizeof(list_params));
-    list_params.arguments = &arguments;
-    list_params.match_cond = match_cond;
-
-    if(arguments.raw) {
-        _list_stats(
-            arguments.path,
-            arguments.group,
-            arguments.metric,
-            match_cond,
-            arguments.verbose
-        );
-    } else if(arguments.recursive) {
-        list_recursive(&list_params);
-    } else {
-        list_stats(&list_params);
-    }
-
-    JSON_DECREF(match_cond);
-
-    yev_loop_stop(yev_loop);
-    yev_loop_destroy(yev_loop);
+    int ret = list_stats(&list_params);
 
     /*-------------------------------------*
      *  Print times
      *-------------------------------------*/
-    MT_INCREMENT_COUNT(time_measure, total_counter)
-    MT_PRINT_TIME(time_measure, "list stats")
+    if(arguments.verbose) {
+        MT_INCREMENT_COUNT(time_measure, total_counter)
+        MT_PRINT_TIME(time_measure, "list stats")
+    }
 
     gobj_end();
 
-    return gobj_get_exit_code();
-}
-
-/***************************************************************************
- *      Signal handlers
- ***************************************************************************/
-PRIVATE void quit_sighandler(int sig)
-{
-    static int times = 0;
-    times++;
-    yev_loop_reset_running(yev_loop);
-    if(times > 1) {
-        exit(-1);
-    }
-}
-
-PUBLIC void yuno_catch_signals(void)
-{
-    struct sigaction sigIntHandler;
-
-    signal(SIGPIPE, SIG_IGN);
-
-    memset(&sigIntHandler, 0, sizeof(sigIntHandler));
-    sigIntHandler.sa_handler = quit_sighandler;
-    sigemptyset(&sigIntHandler.sa_mask);
-    sigIntHandler.sa_flags = SA_NODEFER|SA_RESTART;
-    sigaction(SIGALRM, &sigIntHandler, NULL);   // to debug in kdevelop
-    sigaction(SIGQUIT, &sigIntHandler, NULL);
-    sigaction(SIGINT, &sigIntHandler, NULL);    // ctrl+c
-    // A foreground tool must honour SIGTERM: it is what kill(1) and
-    // timeout(1) send, and timeout never escalates to SIGKILL on its own.
-    sigaction(SIGTERM, &sigIntHandler, NULL);
-
-    alarm(time2exit);
+    return ret < 0? 1 : 0;
 }

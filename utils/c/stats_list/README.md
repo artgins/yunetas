@@ -1,13 +1,16 @@
 # stats_list
 
-`stats_list` does not list statistics in V7. It is the tool of V6 for a stats store, and the library that reads that store (`rstats`) is not ported. It finds the stats stores below a directory and names their groups and metrics. For the values, it prints *"rstats API not yet available in V7"*. No yuno of V7 writes a stats store.
+`stats_list` lists the history of the statistics of a store: the one that the agent writes when its `stats_history_period` is set, or the one of any yuno that uses `tr2_stats.h` of timeranger2. It opens the store as a replica, so the yuno that writes it goes on.
 
-To see the statistics of a yuno that runs, use `ystats`.
+To see the statistics that a yuno has now, use `ystats`.
 
 ## Usage
 
 ```bash
-stats_list [--path <dir>] [--group <g>] [--variable <v>] [--from <t>] [--to <t>] [options]
+# the metrics and the groups of a store
+stats_list -a /yuneta/store/agent/yuneta_agent.trdb/stats_history
+# the values of a group, one in each line: time, variable, value
+stats_list -a <store> -b __node__ --metric=hours --variable='cpu*' --compute=max --from-t=-7d
 ```
 
-Run `stats_list --help` to see all the options.
+Run `stats_list --help` to see all the options. The page of the tool is in <https://doc.yuneta.io/stats-list>.

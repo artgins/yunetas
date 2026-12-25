@@ -63,9 +63,9 @@ PRIVATE char variable_config[]= "\
     },                                                              \n\
     'global': {                                                     \n\
         '__input_side__.__json_config_variables__': {               \n\
-            '__input_url__': 'tcp://0.0.0.0:7887',                 \n\
+            '__input_url__': 'tcp://0.0.0.0:7905',                 \n\
             '__input_host__': '0.0.0.0',                            \n\
-            '__input_port__': '7887'                                \n\
+            '__input_port__': '7905'                                \n\
         }                                                           \n\
     },                                                              \n\
     'services': [                                                   \n\

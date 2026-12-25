@@ -1931,6 +1931,28 @@ it by hand, run the script.
 
 7. **`tr2_secret_wipe_cipher_stack`** — `PUBLIC void tr2_secret_wipe_cipher_stack(void)`
 
+### `tr2_stats.h` — 9 functions
+
+**Source:** `kernel/c/timeranger2/src/tr2_stats.h`
+
+1. [**`wstats_open`**](timeranger2/tr2_stats.md#wstats_open) — `PUBLIC wstats_t *wstats_open( hgobj gobj, json_t *tranger, json_t *jn_metrics )`
+
+2. [**`wstats_add_values`**](timeranger2/tr2_stats.md#wstats_add_values) — `PUBLIC int wstats_add_values( wstats_t *stats, const char *group, time_t t, json_t *jn_values )`
+
+3. [**`wstats_save_ended`**](timeranger2/tr2_stats.md#wstats_save_ended) — `PUBLIC int wstats_save_ended(wstats_t *stats, time_t t)`
+
+4. [**`wstats_close`**](timeranger2/tr2_stats.md#wstats_close) — `PUBLIC void wstats_close(wstats_t *stats)`
+
+5. [**`rstats_list_metrics`**](timeranger2/tr2_stats.md#rstats_list_metrics) — `PUBLIC json_t *rstats_list_metrics(hgobj gobj, json_t *tranger)`
+
+6. [**`rstats_list_groups`**](timeranger2/tr2_stats.md#rstats_list_groups) — `PUBLIC json_t *rstats_list_groups(hgobj gobj, json_t *tranger, const char *metric)`
+
+7. [**`rstats_list_limits`**](timeranger2/tr2_stats.md#rstats_list_limits) — `PUBLIC json_t *rstats_list_limits( hgobj gobj, json_t *tranger, const char *metric, const char *group )`
+
+8. [**`rstats_list_variables`**](timeranger2/tr2_stats.md#rstats_list_variables) — `PUBLIC json_t *rstats_list_variables( hgobj gobj, json_t *tranger, const char *metric, const char *group )`
+
+9. [**`rstats_get_data`**](timeranger2/tr2_stats.md#rstats_get_data) — `PUBLIC json_t *rstats_get_data( hgobj gobj, json_t *tranger, const char *metric, const char *group, json_t *jn_query )`
+
 ### `tr2_sync.h` — 12 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_sync.h`
@@ -2205,7 +2227,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 250 functions**
+**Total: 259 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2646,7 +2668,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1157 functions** sorted alphabetically with their source header.
+All **1166 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3409,6 +3431,11 @@ All **1157 functions** sorted alphabetically with their source header.
 | [**`rotatory_subscribe2newfile`**](logging/rotatory.md#rotatory_subscribe2newfile) | `rotatory.h` | gobj-c (Core Framework) |
 | [**`rotatory_truncate`**](logging/rotatory.md#rotatory_truncate) | `rotatory.h` | gobj-c (Core Framework) |
 | [**`rotatory_write`**](logging/rotatory.md#rotatory_write) | `rotatory.h` | gobj-c (Core Framework) |
+| [**`rstats_get_data`**](timeranger2/tr2_stats.md#rstats_get_data) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`rstats_list_groups`**](timeranger2/tr2_stats.md#rstats_list_groups) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`rstats_list_limits`**](timeranger2/tr2_stats.md#rstats_list_limits) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`rstats_list_metrics`**](timeranger2/tr2_stats.md#rstats_list_metrics) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`rstats_list_variables`**](timeranger2/tr2_stats.md#rstats_list_variables) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
 | [**`run_command`**](runtime/run_command.md#run_command) | `run_command.h` | root-linux (Runtime GClasses) |
 | [**`run_command_timeout`**](runtime/run_command.md#run_command_timeout) | `run_command.h` | root-linux (Runtime GClasses) |
 | [**`run_process2`**](runtime/run_command.md#run_process2) | `run_command.h` | root-linux (Runtime GClasses) |
@@ -3732,6 +3759,10 @@ All **1157 functions** sorted alphabetically with their source header.
 | [**`version_cmp`**](helpers/string_helper.md#version_cmp) | `helpers.h` | gobj-c (Core Framework) |
 | [**`walk_dir_array`**](helpers/directory_walk.md#walk_dir_array) | `helpers.h` | gobj-c (Core Framework) |
 | [**`walk_dir_tree`**](helpers/directory_walk.md#walk_dir_tree) | `helpers.h` | gobj-c (Core Framework) |
+| [**`wstats_add_values`**](timeranger2/tr2_stats.md#wstats_add_values) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`wstats_close`**](timeranger2/tr2_stats.md#wstats_close) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`wstats_open`**](timeranger2/tr2_stats.md#wstats_open) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
+| [**`wstats_save_ended`**](timeranger2/tr2_stats.md#wstats_save_ended) | `tr2_stats.h` | timeranger2 (Time-Series DB) |
 | [**`yev_create_accept_event`**](yev_loop/yev_loop.md#yev_create_accept_event) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_create_connect_event`**](yev_loop/yev_loop.md#yev_create_connect_event) | `yev_loop.h` | yev_loop (Event Loop) |
 | [**`yev_create_fsync_event`**](yev_loop/yev_loop.md#yev_create_fsync_event) | `yev_loop.h` | yev_loop (Event Loop) |

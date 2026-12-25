@@ -43,6 +43,23 @@
   gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
   ```
 
+- **The history of the statistics.** The agent keeps what its node and its yunos had in
+  each minute and in each hour: CPU, memory, disks, the state of each yuno and its own
+  statistics. It is off by default. With a reading each 10 seconds:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj_name=agent attribute=stats_history_period value=10000'
+  ycommand -c 'stats-history variables=cpu_percent from=-6h'
+  ycommand -c 'stats-history id=<yuno> variables=proc.rss_kb metric=hours from=-30d step=86400 compute=max'
+  ```
+
+    - `list-stats-history` says who has a history, and the variables and the times of one.
+      Both commands are in the role `agent-read`.
+    - The minutes stay 15 days and the hours 400 (`stats_history_keep_days`).
+    - `stats_list` works again: it reads such a store in the node, also with the agent
+      stopped. It was the tool of V6, and it did not read a value in V7.
+    - `tr2_stats.h` of timeranger2 is the library, for a yuno that wants its own history:
+      `wstats_open()`, `wstats_add_values()`, `rstats_get_data()`.
 - **`tls_verified_name` of `C_TCP`**: the name that a client verifies its server against.
 
 ### Fixed

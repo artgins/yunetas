@@ -35,7 +35,7 @@ The tables below put the tools in groups.
 | `treedb_list` | List nodes of a TreeDB graph database |
 | `msg2db_list` | List messages in a msg2db topic |
 | `list_queue_msgs2` | List messages in a msg2db queue |
-| `stats_list` | Statistics of a V6 stats store. Not ported to V7: it does not read the values |
+| `stats_list` | The history of the statistics of a store: the one of the agent, for example |
 
 ## Scaffolding / helpers
 

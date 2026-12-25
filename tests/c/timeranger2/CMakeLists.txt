@@ -112,6 +112,7 @@ set(SRCS
     test_sync
     test_start_sync
     test_store_copy
+    test_stats_history
     test_cipher_groups
     test_cipher_core_dump
 )
@@ -142,6 +143,11 @@ foreach(test ${SRCS})
     if(test STREQUAL "test_md2_read_error")
         # The test fails the read of one md2 file in its own __wrap_pread()
         target_link_options(${binary} PRIVATE "-Wl,--wrap=pread")
+    endif()
+    if(test STREQUAL "test_stats_history")
+        # The test ends the wait after a write that failed, in its own
+        # __wrap_test_msectimer()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer")
     endif()
     if(test STREQUAL "test_md2_short_write")
         # The test writes a md2 row short and fails its cut back, in its own

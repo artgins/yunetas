@@ -203,7 +203,7 @@ Utility scripts and CLI tools for Yuneta.
     - [`mqtt_tui`](#util-mqtt_tui): Interactive MQTT client (text-based UI).
     - [`msg2db_list`](#util-msg2db_list): Lists msg2db records.
     - `pkey_to_jwks`: Converts public keys to JWKS format.
-    - [`stats_list`](#util-stats_list): Lists statistics.
+    - [`stats_list`](#util-stats_list): Lists the history of the statistics.
     - `test-static`: Tests for static builds.
     - [`time2date`](#util-time2date): Converts timestamps to dates.
     - [`time2range`](#util-time2range): Converts timestamps to time ranges.

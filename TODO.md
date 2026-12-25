@@ -724,11 +724,6 @@ out of this file with the release that has it.
       things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.
       A store with several masters is not a target of Yuneta
       (`philosophy/typed_graph_model.md`).
-- **The history of the statistics.** V6 kept it (`rstats`) and V7 does not:
-  `stats_list` prints *"rstats API not yet available in V7"*. A statistic shows
-  its value of now, and nobody can see the one of yesterday. The deploy center
-  keeps only the figures of its test runs. Restore, do not redesign: start from
-  the code of V6. The store is timeranger2, with retention and compression.
 
 ### timeranger2 and C_TRANGER
 
