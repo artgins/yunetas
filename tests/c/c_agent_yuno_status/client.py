@@ -23,8 +23,13 @@
 #   9. Its loop blocked for some seconds: the watcher says it, and the yuno
 #      says the end of it. With restart_loop_blocked the watcher ends it, and
 #      launches it again: verdict restarted. run_test.sh looks at the logs.
+#   10. The oldest SDK of its stores. One that the binary of the snap meets:
+#      activate-snap goes on. A later one: refused at once, nothing done, with
+#      the yuno, its SDK and the one it needs; and also with a new process
+#      that does not say it. A text that is no version is ignored.
 #   Then the agent is started again (--after-restart): the yuno, alive and
-#   busy, says it on its new link.
+#   busy, says it on its new link. The snap is still refused, and
+#   ignore_min_sdk=1 activates it.
 #
 #   Copyright (c) 2026, ArtGins.
 #   All Rights Reserved.
@@ -78,6 +83,29 @@ async def refused(ws, what, cmd, kw):
     check("%s: the busy yuno is named: %s" % (what, data),
         len(data) == 1 and data[0].get("id") == YID and data[0].get("yuno_role") == "status_teller"
         and data[0].get("yuno_name") == "x" and data[0].get("busy_why") == "job")
+
+
+async def snap_refused(ws, what):
+    start = time.monotonic()
+    r = await ask(ws, "activate-snap", {"name": "s1", "ignore_busy": True})
+    data = r.get("data") or []
+    check("%s: activate-snap refused at once: %s" % (what, r.get("comment")),
+        r.get("result") == -1 and "ignore_min_sdk=1" in (r.get("comment") or "") and time.monotonic() - start < 1)
+    check("%s: the yuno, its SDK and the one it needs: %s" % (what, data),
+        len(data) == 1 and data[0].get("id") == YID and data[0].get("yuno_role") == "status_teller"
+        and data[0].get("yuno_name") == "x" and data[0].get("min_sdk_version") == "99.0.0"
+        and data[0].get("yuneta_version", "").count(".") == 2 and data[0].get("role_version"))
+
+
+async def activated(ws, what, cmd, kw):
+    """Restart by a snap: the new pid, and whether s1 is the active one"""
+    r = await ask(ws, "list-yunos", {"id": YID})
+    old_pid = r["data"][0]["yuno_pid"]
+    r = await ask(ws, cmd, dict(kw, all=True))
+    check("%s: %s" % (what, r.get("comment")), r.get("result") == 0)
+    check("%s: the yuno is launched again" % what, await running_again(ws, old_pid) is not None)
+    r = await ask(ws, "snaps", {})
+    return [x.get("active") for x in r.get("data") or []]
 
 
 async def running_again(ws, old_pid, secs=15):
@@ -250,12 +278,35 @@ async def main():
     check("9. blocked for more: launched again", again is not None)
     row, data = await sandbox.check_yunos(ws, YID, {"since": started})
     check("9. the verdict: %s" % status_of(row), row.get("verdict") == "restarted" and row.get("restarts") == 1)
+
+    #   10. the oldest SDK of its stores
+    check("10. nothing said: %r" % row.get("min_sdk_version"), row.get("min_sdk_version") == "")
+    await tell(ws, "tell-min-sdk sdk=7.36.0")
+    row, data = await row_when(ws, "10. said", lambda r: r["min_sdk_version"] == "7.36.0")
+    active = await activated(ws, "10. activate-snap", "activate-snap", {"name": "s1"})
+    check("10. s1 is active: %s" % active, active == [True])
+    active = await activated(ws, "10. deactivate-snap", "deactivate-snap", {})
+    check("10. s1 is not active: %s" % active, active == [False])
+    await tell(ws, "tell-min-sdk sdk=99.0.0")
+    await tell(ws, "tell-min-sdk sdk=7.36.0")
+    row, data = await row_when(ws, "10. it only goes up", lambda r: r["min_sdk_version"] == "99.0.0")
+    await snap_refused(ws, "10. an SDK that the binary has not")
+    r = await ask(ws, "snaps", {})
+    active = [x.get("active") for x in r.get("data") or []]
+    check("10. s1 is not active after it: %s" % active, active == [False])
+    row, data = await sandbox.check_yunos(ws, YID, {})
+    check("10. the same pid", alive(row.get("pid")))
     r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
-    check("9. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    check("10. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
 
     #   For the second start of the agent
     running = await run_when_gone(ws)
     check("it runs again", running is not None)
+    await tell(ws, "tell-min-sdk sdk='999999 (a text)'")
+    row, data = await sandbox.check_yunos(ws, YID, {})
+    check("10. the new process says no version, and the text is ignored: %s" % row.get("min_sdk_version"),
+        row.get("min_sdk_version") == "99.0.0")
+    await snap_refused(ws, "10. a new process that does not say it")
     await tell(ws, "tell-busy is_busy=1 why=job detail='a long one'")
     await row_when(ws, "busy when the agent stops", lambda r: r["busy"] is True)
     await ws.close()
@@ -269,6 +320,10 @@ async def after_restart():
     YID = r["data"][0]["id"]
     row, data = await row_when(ws, "after the restart of the agent it says that it is busy",
         lambda r: r["busy"] is True and r["busy_detail"] == "a long one", secs=20)
+    await snap_refused(ws, "after the restart of the agent")
+    active = await activated(ws, "ignore_min_sdk=1", "activate-snap",
+        {"name": "s1", "ignore_busy": True, "ignore_min_sdk": True})
+    check("s1 is active: %s" % active, active == [True])
     await ws.close()
 
 

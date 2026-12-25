@@ -560,6 +560,7 @@ SDATA (DTP_STRING,  "health_why",       SDF_RD|SDF_STATS,"",            "Short c
 SDATA (DTP_STRING,  "health_detail",    SDF_RD|SDF_STATS,"",            "Text of the fault of a degraded yuno"),
 SDATA (DTP_INTEGER, "health_since",     SDF_RD|SDF_STATS,"0",           "Time (epoch, seconds) of the start of that fault, 0 when ok"),
 SDATA (DTP_LIST,    "alerts",           SDF_RD,         "[]",           "What somebody has to look at in a yuno that works: [{gobj, why, id, detail, since}], said by its gobjs (EV_YUNO_ALERT)"),
+SDATA (DTP_STRING,  "min_sdk_version",  SDF_RD,         "",             "The oldest SDK whose binary of this yuno can open its stores, the highest one said by its gobjs (EV_YUNO_MIN_SDK). Empty: any"),
 SDATA (DTP_INTEGER, "disk_alert_percent",SDF_WR|SDF_PERSIST,"10",       "An alert disk_low while disk_min_free_percent is below it, until 2 points above it. 0: no alert"),
 
 SDATA (DTP_LIST,    "tags",             SDF_RD,         "[]",           "tags"),
@@ -6949,6 +6950,7 @@ PRIVATE void update_yuno_status(hgobj gobj, BOOL tell)
         ));
     }
     json_object_set_new(kw_status, "alerts", jn_alerts);
+    json_object_set(kw_status, "min_sdk_version", gobj_read_attr(gobj, "min_sdk_version", gobj));
 
     BOOL changed = FALSE;
     const char *attr; json_t *jn_value;
@@ -6985,7 +6987,8 @@ PRIVATE void tell_yuno_status(hgobj gobj)
     priv->status_to_tell = FALSE;
     const char *attrs[] = {
         "busy", "busy_why", "busy_detail", "busy_since",
-        "health", "health_why", "health_detail", "health_since", "alerts", 0
+        "health", "health_why", "health_detail", "health_since", "alerts",
+        "min_sdk_version", 0
     };
     json_t *kw_status = json_object();
     for(int i = 0; attrs[i]; i++) {
@@ -7293,6 +7296,21 @@ PRIVATE int ac_yuno_alert(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A gobj says which SDK its binary needs from now on. It only goes up.
+ ***************************************************************************/
+PRIVATE int ac_yuno_min_sdk(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    const char *min_sdk_version = kw_get_str(gobj, kw, "min_sdk_version", "", KW_REQUIRED);
+    if(version_cmp(min_sdk_version, gobj_read_str_attr(gobj, "min_sdk_version")) > 0) {
+        gobj_write_str_attr(gobj, "min_sdk_version", min_sdk_version);
+        tell_yuno_status(gobj);
+    }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  This event comes from timer0
  ***************************************************************************/
 PRIVATE int ac_stopped(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -7363,6 +7381,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_BUSY,              ac_yuno_busy,           0},
         {EV_YUNO_HEALTH,            ac_yuno_health,         0},
         {EV_YUNO_ALERT,             ac_yuno_alert,          0},
+        {EV_YUNO_MIN_SDK,           ac_yuno_min_sdk,        0},
         {EV_STOPPED,                ac_stopped,             0},
         {0,0,0}
     };
@@ -7377,6 +7396,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_YUNO_BUSY,              0},     // of a gobj of this yuno, never of a peer
         {EV_YUNO_HEALTH,            0},     // the same
         {EV_YUNO_ALERT,             0},     // the same
+        {EV_YUNO_MIN_SDK,           0},     // the same
         {EV_STOPPED,                0},
         {0, 0}
     };

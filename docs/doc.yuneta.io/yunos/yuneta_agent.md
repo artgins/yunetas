@@ -2247,6 +2247,7 @@ The answer gives a summary and a row for each yuno:
             "started_at": 1797684150,
             "opens": 2,
             "restarts": 1,
+            "min_sdk_version": "",
             "busy": false,
             "busy_why": "",
             "busy_detail": "",
@@ -2409,6 +2410,49 @@ ycommand -c 'deactivate-snap ignore_busy=1'
 - `pause-yuno` does not refuse. It pauses the services of the yuno, and the
   process stays alive.
 - A busy yuno that is not connected to the agent cannot say it.
+
+(yuneta-agent-min-sdk)=
+## A snap too old for a store is refused (`ignore_min_sdk`)
+
+A store can hold what an older SDK does not know: encrypted records and
+compressed files need an SDK of 7.36.0 or later. A yuno of 7.38.0 or later
+tells the agent the oldest SDK that can open its stores
+([`min_sdk_version`](#c_yuno_min_sdk)). `activate-snap` looks at the binary that
+the snap has for that yuno. If its SDK is older, the command refuses at once and
+does nothing:
+
+```bash
+ycommand -c 'activate-snap name=pre-upgrade-20261230'
+#   ERROR -1: yuneta_agent^<node>: activate-snap refused, nothing done: the snap has 1 yuno(s)
+#             with a binary too old for their stores, the first 7601 db_history^one
+#             (SDK 7.35.0, it needs 7.36.0): ignore_min_sdk=1 to go on
+```
+
+```json
+[
+    {
+        "id": "7601",
+        "yuno_role": "db_history",
+        "yuno_name": "one",
+        "role_version": "2.4.0",
+        "yuneta_version": "7.35.0",
+        "min_sdk_version": "7.36.0"
+    }
+]
+```
+
+Install a corrected release instead of the snap. `ignore_min_sdk=1` goes on, and
+then the old binary writes plain records in an encrypted store.
+
+- The agent keeps the version of each yuno on its disk (`yunos_min_sdk`), and
+  the version only goes up. `check-yunos` says it, with the yuno running or not.
+  If the yuno has a new store, or its store was expanded, use
+  `ignore_min_sdk=1`.
+- A yuno that did not run one time with an SDK of 7.38.0 said nothing, and the
+  agent does not refuse for it.
+- A binary that does not say its SDK counts as an old one. Then `yuneta_version`
+  is empty.
+- Only `activate-snap` looks at it. `update-binary` and `install-binary` do not.
 
 (yuneta-agent-crash-yuno)=
 ## Crashing a yuno on purpose (`crash-yuno`)

@@ -95,6 +95,7 @@
 #define MSG_LOAD_STOPS "Cannot load the whole history of a key of the list: the records read before the failure were handed, the list goes on with the next key"
 #define MSG_NOT_CUT "md2 file of the key ends in a part of a row, and its last whole rows cannot be checked with the keys of this process: not cut, give the store its keys and open it again"
 #define MSG_UNREADABLE_CACHE "md2 file of the key unreadable when its cache was built: every load of the key says load_failed"
+#define MSG_MIN_SDK "An SDK older than this cannot open the store from now on"
 #define CAUSE_NO_KEY_ROW "its content is the frame of an encrypted record, and this process has not its key (tranger2_set_keys): it cannot be checked"
 #define CAUSE_BAD_TAG "the content of the row is the frame of an encrypted record, and its tag does not verify: the keys given are of another store, or the content is damaged"
 #define MSG_OTHER_KEYS "These are not the keys of this store: a version of them is another key than the one it was written with. Refused"
@@ -351,8 +352,9 @@ PRIVATE json_t *not_read(void)
 
 PRIVATE json_t *store_created(void)
 {
-    return json_pack("[{s:s}, {s:s}]",
+    return json_pack("[{s:s}, {s:s}, {s:s}]",
         "msg", "Creating __timeranger2__.json",
+        "msg", MSG_MIN_SDK,
         "msg", "Creating topic"
     );
 }
@@ -634,7 +636,8 @@ PRIVATE int test_mixed_and_rotation(void)
     tranger2_shutdown(tranger);
     discard_expected_results();
 
-    set_expected_results("5. a plain store gets keys", NULL, NULL, NULL, 1);
+    set_expected_results("5. a plain store gets keys",
+        json_pack("[{s:s}]", "msg", MSG_MIN_SDK), NULL, NULL, 1);
     tranger = reopen(keys(KEY_1, NULL, 0, 1));
     result += (append(tranger, 3) < 0)? -1: 0;
     result += (append(tranger, 4) < 0)? -1: 0;
@@ -896,7 +899,8 @@ PRIVATE int test_refused_keys(void)
     }
     result += test_json(NULL);
 
-    set_expected_results("9. a key file of its owner alone is taken", NULL, NULL, NULL, 1);
+    set_expected_results("9. a key file of its owner alone is taken",
+        json_pack("[{s:s}]", "msg", MSG_MIN_SDK), NULL, NULL, 1);
     chmod(path, 0600);
     if(tranger2_set_keys_from_file(tranger, path) < 0) {
         printf("%sERROR%s --> 9: the key file was refused\n", On_Red BWhite, Color_Off);
@@ -1016,7 +1020,7 @@ PRIVATE int test_keys_files(void)
     result += test_json(NULL);
 
     set_expected_results("11. the store writes with the key, and with the next one after a rotation",
-        NULL, NULL, NULL, 1);
+        json_pack("[{s:s}]", "msg", MSG_MIN_SDK), NULL, NULL, 1);
     result += (tranger2_set_keys_from_file(tranger, path) < 0)? -1: 0;
     result += (append(tranger, 1) < 0)? -1: 0;
 

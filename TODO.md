@@ -755,25 +755,6 @@ approved the work on the same day, for the points on which the two sessions
 agree. What changes the behavior of today is off by default. Each entry goes
 out of this file with the release that has it.
 
-- **A store does not say which SDK can open it.** 7.36.0 has two formats that an
-  older SDK does not know. An SDK of 7.35 or before writes plain records in an
-  encrypted store and says nothing, and it cannot read a compressed file. To go
-  back to an old snap puts exactly that SDK on the store. Proposed: the store
-  keeps the lowest version that can read it and the lowest version that can
-  write it, and an open below them is refused with an ERROR. Example:
-
-  ```json
-  {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
-  ```
-
-    - It protects only from the releases that know these fields. So each release
-      without them is one more that opens the store and does damage. This is the
-      reason to do it first, and before a node encrypts or compresses a store.
-    - To decide: the file. The master writes `__timeranger2__.json` one time.
-      The encryption has a marker file of its own
-      (`__timeranger2__.encrypted`), and that is the other way.
-    - To decide: how the agent refuses `activate-snap` when a binary is too old
-      for a store. The agent does not know today which stores a yuno opens.
 - **The longest turn of the loop, with its gclass.** Measured on 2026-12-25, and
   not done because of its price: the clock in each turn costs from 1 to 1.6% of
   the raw loop (`perf_yev_ping_pong`). `loop_longest_delay_ms` of `C_YUNO` says

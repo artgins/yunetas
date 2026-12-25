@@ -17,6 +17,12 @@
  *          For now, a single master process opens it with exclusive write permission.
  *          Non-masters processes open the database in read-only mode.
  *
+ *      __timeranger2__.min_sdk  The oldest SDK that can open the store, and
+ *          that can write it. The master writes it before the first record or
+ *          file of a format that an older SDK does not know. No file: any SDK.
+ *
+ *              {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
+ *
  *
  *      /{topic}            Topic directory
  *
@@ -610,6 +616,20 @@ PUBLIC json_t *tranger2_keys_info(json_t *tranger);
    Nothing is written to the store. Always returns 0.
 */
 PUBLIC int tranger2_require_keys(json_t *tranger);
+
+/*
+   The oldest SDK that can open this store (7.38.0): to write it with
+   `to_write`, as a master does, else to read it. "" when any SDK can. NOT
+   yours: it is of the tranger.
+
+   A store with encrypted records or with compressed files needs "7.36.0".
+   The master writes it in the store, in `__timeranger2__.min_sdk`, before
+   it writes the first one. tranger2_startup() of an SDK older than that is
+   a CRITICAL with `on_critical_error`, and returns NULL. The versions only
+   go up: to open a store again with an older SDK, take away first what
+   it does not know (tranger2_expand_key_files()) and then remove the file.
+*/
+PUBLIC const char *tranger2_min_sdk_version(json_t *tranger, BOOL to_write);
 
 /*
    Durability against a power cut. An append does not wait for the disk

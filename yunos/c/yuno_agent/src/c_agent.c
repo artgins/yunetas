@@ -61,6 +61,7 @@
 #define AUDIT_TTY_BURST_SECONDS 60  // console writes: one record per burst, see audit_tty_command()
 #define MAX_FAILED_YUNOS_NAMED  50  // the answer of kill-yuno names these, and counts the rest
 #define ANSWER_DROP_LOG_INTERVAL_MS (10*1000)   // one WARNING of each kind of answer dropped per interval
+#define SDK_VERSION_MAX         32  // the text of a version of the SDK
 #define YUNO_STATUS_TEXT_MAX    512 // a text of the status of a yuno (busy_detail, ...), kept capped
 #define ANSWER_NAME_SHOWN       129 // a requester's name of an answer, as a log shows it: masked, capped
 #define CERT_SYNC_EXIT_BUSY     75  // copy-certs.sh: another run holds its lock, nothing copied (EX_TEMPFAIL)
@@ -198,6 +199,8 @@ PRIVATE void send_alerts_email(hgobj gobj);
 PRIVATE json_t *busy_yunos_of(hgobj gobj, json_t *iter, BOOL app);
 PRIVATE json_t *busy_yunos_to_restart(hgobj gobj, BOOL all, BOOL to_snap);
 PRIVATE json_t *busy_yunos_response(hgobj gobj, const char *cmd, json_t *jn_busy, json_t *kw);
+PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_version);
+PRIVATE json_t *refuse_snap_of_older_sdk(hgobj gobj, const char *cmd, json_t *kw);
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
 PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
 PRIVATE void orderly_stop_deadline(hgobj gobj);
@@ -1259,6 +1262,7 @@ PRIVATE sdata_desc_t pm_activate_snap[] = {
 SDATAPM (DTP_STRING,    "name",         0,              0,          "Snap name"),
 SDATAPM (DTP_BOOLEAN,   "all",          0,              "0",        "Restart every yuno, not only the ones whose launch changes"),
 SDATAPM (DTP_BOOLEAN,   "ignore_busy",  0,              "0",        "Go on also when a yuno of the node says it is busy (busy of check-yunos). Without it nothing changes then"),
+SDATAPM (DTP_BOOLEAN,   "ignore_min_sdk",0,             "0",        "Go on also when the snap would start a yuno with a binary of an SDK that cannot open its stores (min_sdk_version of check-yunos). Without it nothing changes then"),
 SDATA_END()
 };
 PRIVATE sdata_desc_t pm_deactivate_snap[] = {
@@ -1503,6 +1507,7 @@ SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          
 SDATA (DTP_STRING,      "alert_to",         SDF_WR|SDF_PERSIST, "",             "Destination of the emails with the alerts of the node (list-alerts), sent through the yuno emailsender of this node. Empty: no emails"),
 SDATA (DTP_INTEGER,     "alert_delay",      SDF_WR|SDF_PERSIST, "30000",        "Milliseconds from an alert to its email: what starts or ends meanwhile goes in the same one"),
 SDATA (DTP_INTEGER,     "alert_min_period", SDF_WR|SDF_PERSIST, "600000",       "Minimum milliseconds between two emails of alerts"),
+SDATA (DTP_DICT,        "yunos_min_sdk",    SDF_RD|SDF_PERSIST, "{}",           "The oldest SDK whose binary can open the stores of each yuno that said one: {yuno_id: version}. It only goes up. activate-snap refuses an older binary"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
@@ -6516,6 +6521,9 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
             "verdict", verdict
         );
         json_object_set_new(jn_row, "alerts", json_array());
+        const char *min_sdk = json_string_value(
+            json_object_get(gobj_read_json_attr(gobj, "yunos_min_sdk"), yuno_id));
+        json_object_set_new(jn_row, "min_sdk_version", json_string(min_sdk? min_sdk : ""));
         if(jn_status) {
             json_object_update(jn_row, jn_status);
         }
@@ -10317,6 +10325,12 @@ PRIVATE json_t *cmd_activate_snap(hgobj gobj, const char *cmd, json_t *kw, hgobj
     json_t *jn_busy = ignore_busy? NULL : busy_yunos_to_restart(gobj, all, TRUE);
     if(jn_busy) {
         return busy_yunos_response(gobj, cmd, jn_busy, kw);
+    }
+    BOOL ignore_min_sdk = kw_get_bool(gobj, kw, "ignore_min_sdk", 0, 0);
+    json_object_del(kw, "ignore_min_sdk");
+    json_t *jn_refused = ignore_min_sdk? NULL : refuse_snap_of_older_sdk(gobj, cmd, kw);
+    if(jn_refused) {
+        return jn_refused;
     }
     json_t *jn_resp = gobj_command(priv->resource, cmd, kw, src);
     int ret = kw_get_int(gobj, jn_resp, "result", -1, KW_REQUIRED);
@@ -18626,6 +18640,166 @@ PRIVATE json_t *busy_yunos_response(
 }
 
 /***************************************************************************
+ *  A yuno said which SDK its binary needs (EV_YUNO_STATUS). It stays on disk
+ *  and only goes up: the yuno that activate-snap would bring back may not
+ *  run, or be one that says nothing. Of the peer: a version, or nothing.
+ ***************************************************************************/
+PRIVATE void keep_min_sdk(hgobj gobj, const char *yuno_id, const char *min_sdk_version)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(empty_string(min_sdk_version)) {
+        return;     // any SDK, or a yuno older than 7.38.0
+    }
+    if(strlen(min_sdk_version) >= SDK_VERSION_MAX ||
+            strspn(min_sdk_version, "0123456789.") != strlen(min_sdk_version)) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PROTOCOL,
+            "msg",          "%s", "min_sdk_version of a yuno is not a version: ignored",
+            "yuno_id",      "%s", yuno_id,
+            "min_sdk_version", "%.*s", SDK_VERSION_MAX, min_sdk_version,
+            NULL
+        );
+        return;
+    }
+    json_t *jn_before = gobj_read_json_attr(gobj, "yunos_min_sdk");     // not owned
+    const char *before = json_string_value(json_object_get(jn_before, yuno_id));
+    if(before && version_cmp(min_sdk_version, before) <= 0) {
+        return;
+    }
+
+    json_t *jn_min_sdk = json_object();
+    const char *id; json_t *jn_version;
+    json_object_foreach(jn_before, id, jn_version) {
+        json_t *yuno = gobj_get_node(
+            priv->resource,
+            "yunos",
+            json_pack("{s:s}", "id", id),
+            json_pack("{s:b, s:b}", "only_id", 1, "with_metadata", 1),
+            gobj
+        );
+        if(yuno) {      // the ones deleted leave here
+            json_object_set(jn_min_sdk, id, jn_version);
+        }
+        JSON_DECREF(yuno)
+    }
+    json_object_set_new(jn_min_sdk, yuno_id, json_string(min_sdk_version));
+    gobj_write_new_json_attr(gobj, "yunos_min_sdk", jn_min_sdk);
+    gobj_save_persistent_attrs(gobj, json_string("yunos_min_sdk"));
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "A yuno has stores that an older SDK cannot open",
+        "yuno_id",      "%s", yuno_id,
+        "min_sdk_version", "%s", min_sdk_version,
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  The SDK that built a binary, "" when it does not say it. Asked once for
+ *  each path. Return is of `jn_versions`.
+ ***************************************************************************/
+PRIVATE const char *sdk_of_binary(hgobj gobj, const char *path, json_t *jn_versions)
+{
+    const char *version = json_string_value(json_object_get(jn_versions, path));
+    if(!version) {
+        json_t *jn_info = yuno_basic_information(gobj, path);   // NULL: Error already logged
+        const char *said = json_string_value(json_object_get(jn_info, "yuneta_version"));
+        json_object_set_new(jn_versions, path, json_string(said? said : ""));
+        JSON_DECREF(jn_info)
+        version = json_string_value(json_object_get(jn_versions, path));
+    }
+    return version? version : "";
+}
+
+/***************************************************************************
+ *  Refuse a snap that would start a yuno with a binary of an SDK that cannot
+ *  open its stores: an SDK of before 7.38.0 does not look at that, and would
+ *  write there what the later ones do not expect. The data of the answer:
+ *      [{id, yuno_role, yuno_name, role_version, yuneta_version, min_sdk_version}]
+ *  A binary that does not say its SDK counts as an old one.
+ *  Return NULL when the snap can be activated.
+ ***************************************************************************/
+PRIVATE json_t *refuse_snap_of_older_sdk(
+    hgobj gobj,
+    const char *cmd,
+    json_t *kw      // owned only when refused
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_min_sdk = gobj_read_json_attr(gobj, "yunos_min_sdk");    // not owned
+    const char *name = kw_get_str(gobj, kw, "name", "", 0);
+    if(json_object_size(jn_min_sdk) == 0 || empty_string(name) || strcmp(name, "__clear__") == 0) {
+        return NULL;
+    }
+
+    json_t *jn_content = gobj_command(priv->resource, "snap-content",
+        json_pack("{s:s, s:s}", "name", name, "topic_name", "yunos"), gobj);
+    if(kw_get_int(gobj, jn_content, "result", -1, KW_REQUIRED) < 0) {
+        json_t *jn_comment = json_sprintf("%s: %s refused, nothing done: %s",
+            gobj_yuno_role_plus_name(), cmd, kw_get_str(gobj, jn_content, "comment", "", 0));
+        JSON_DECREF(jn_content)
+        return msg_iev_build_response(gobj, -1, jn_comment, 0, 0, kw);
+    }
+
+    json_t *jn_old = json_array();
+    json_t *jn_seen = json_object();
+    json_t *jn_versions = json_object();
+    json_t *jn_yunos = kw_get_list(gobj, jn_content, "data", 0, KW_REQUIRED);
+    size_t idx; json_t *yuno;
+    json_array_foreach(jn_yunos, idx, yuno) {   // newest first: the first of each yuno is its row
+        const char *yuno_id = SDATA_GET_ID(yuno);
+        const char *min_sdk_version = json_string_value(json_object_get(jn_min_sdk, yuno_id));
+        if(!min_sdk_version || json_object_get(jn_seen, yuno_id)) {
+            continue;
+        }
+        json_object_set_new(jn_seen, yuno_id, json_true());
+        const char *yuno_role = kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED);
+        const char *role_version = kw_get_str(gobj, yuno, "role_version", "", KW_REQUIRED);
+        json_t *binary = find_binary_version(gobj, priv->resource, yuno_role, role_version);
+        if(!binary) {
+            continue;   // deleted: the yuno does not start with it
+        }
+        const char *yuneta_version = sdk_of_binary(gobj,
+            kw_get_str(gobj, binary, "binary", "", KW_REQUIRED), jn_versions);
+        if(version_cmp(yuneta_version, min_sdk_version) < 0) {
+            json_array_append_new(jn_old, json_pack("{s:s, s:s, s:s, s:s, s:s, s:s}",
+                "id", yuno_id,
+                "yuno_role", yuno_role,
+                "yuno_name", kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED),
+                "role_version", role_version,
+                "yuneta_version", yuneta_version,
+                "min_sdk_version", min_sdk_version
+            ));
+        }
+        JSON_DECREF(binary)
+    }
+    JSON_DECREF(jn_versions)
+    JSON_DECREF(jn_seen)
+    JSON_DECREF(jn_content)
+    if(json_array_size(jn_old) == 0) {
+        JSON_DECREF(jn_old)
+        return NULL;
+    }
+
+    json_t *jn_first = json_array_get(jn_old, 0);
+    json_t *jn_comment = json_sprintf(
+        "%s: %s refused, nothing done: the snap has %d yuno(s) with a binary too old for their stores, "
+        "the first %s %s^%s (SDK %s, it needs %s): ignore_min_sdk=1 to go on",
+        gobj_yuno_role_plus_name(), cmd, (int)json_array_size(jn_old),
+        kw_get_str(gobj, jn_first, "id", "", 0),
+        kw_get_str(gobj, jn_first, "yuno_role", "", 0),
+        kw_get_str(gobj, jn_first, "yuno_name", "", 0),
+        kw_get_str(gobj, jn_first, "yuneta_version", "", 0),
+        kw_get_str(gobj, jn_first, "min_sdk_version", "", 0)
+    );
+    return msg_iev_build_response(gobj, -1, jn_comment, 0, jn_old, kw);
+}
+
+/***************************************************************************
  *  The time that a yuno has to end after its SIGQUIT, in ms: 0, none
  ***************************************************************************/
 PRIVATE json_int_t orderly_stop_timeout(hgobj gobj)
@@ -22864,6 +23038,7 @@ PRIVATE int ac_yuno_status(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src
         "alerts", status_alerts(kw)
     );
     json_object_set_new(priv->yunos_status, yuno_id, jn_status);
+    keep_min_sdk(gobj, yuno_id, json_string_value(json_object_get(kw, "min_sdk_version")));
 
     json_t *yuno = gobj_get_node(
         priv->resource,

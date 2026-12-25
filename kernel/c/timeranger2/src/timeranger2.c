@@ -1083,6 +1083,19 @@ PRIVATE int scan_content_in_parts(
 );
 static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t content_size);
 PRIVATE tr2_keyring_t *tranger_keyring(json_t *tranger);
+PRIVATE int check_min_sdk(
+    hgobj gobj,
+    json_t *tranger,
+    const char *directory,
+    BOOL master,
+    log_opt_t on_critical_error
+);
+PRIVATE int store_needs_sdk(
+    hgobj gobj,
+    json_t *tranger,
+    const char *min_read,
+    const char *min_write
+);
 PRIVATE tr2_keyring_t *keyring_of_append(
     hgobj gobj,
     json_t *tranger,
@@ -1204,6 +1217,9 @@ PRIVATE uint64_t feed_close_gen = 0; // raised by every close of a feed: see fee
  */
 #define KEYRING_TRANGERS    4       // the slots it starts with, and grows by
 #define CIPHER_MARKER       "__timeranger2__.encrypted"
+#define MIN_SDK_MARKER      "__timeranger2__.min_sdk"
+#define SDK_OF_ENCRYPTION   "7.36.0"    // the first SDK that reads an encrypted record
+#define SDK_OF_COMPRESSION  "7.36.0"    // and a compressed file
 #define KNOWN_GROUPS_DIR    ".timeranger2.groups"   // hidden: a directory of a store with another name is a topic
 typedef struct {
     char *directory;        // gbmem
@@ -1463,6 +1479,18 @@ PUBLIC json_t *tranger2_startup(
             "path",         "%s", directory,
             NULL
         );
+    }
+
+    /*
+     *  With the lock taken, and nothing of the store read or written yet
+     */
+    if(check_min_sdk(gobj, tranger, directory, master, on_critical_error) < 0) {
+        // Error already logged
+        if(fd >= 0) {
+            close(fd);
+        }
+        json_decref(tranger);
+        return 0;
     }
 
     /*
@@ -2497,7 +2525,7 @@ PRIVATE json_t *load_marker(hgobj gobj, const char *directory, const char *filen
 }
 
 /***************************************************************************
- *  Write the marker, whole or not at all: a file beside it, synced, then
+ *  Write a marker, whole or not at all: a file beside it, synced, then
  *  renamed, and the directory synced. Return 0, or -1 (logged).
  ***************************************************************************/
 PRIVATE int save_marker(
@@ -2506,7 +2534,7 @@ PRIVATE int save_marker(
     const char *directory,
     const char *filename,
     const char *what_fails,     // the message of the log
-    json_t *jn_fingerprints     // NOT owned
+    json_t *jn_marker           // owned
 )
 {
     char path[PATH_MAX];
@@ -2515,10 +2543,10 @@ PRIVATE int save_marker(
     snprintf(tmp_name, sizeof(tmp_name), "%s.tmp", filename);
     if(!build_path(path, sizeof(path), directory, filename, NULL) ||
             !build_path(tmp_path, sizeof(tmp_path), directory, tmp_name, NULL)) {
+        JSON_DECREF(jn_marker)
         return -1;  // Error already logged
     }
 
-    json_t *jn_marker = json_pack("{s:O}", "fingerprints", jn_fingerprints);
     const char *failed = NULL;
     unlink(tmp_path);   // of a master that died here
     int fd = open(
@@ -2579,6 +2607,147 @@ PRIVATE int save_marker(
 }
 
 /***************************************************************************
+ *  The oldest SDK that can open the store, the file MIN_SDK_MARKER:
+ *      {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
+ *  A store with no file is of any SDK. It is a file of its own and not a
+ *  field of __timeranger2__.json: that one is the lock of the master, and a
+ *  new one in its place is another lock.
+ *  Return 0, or -1 (logged): this SDK is older than what the store needs
+ *  (to write it, when it is the master).
+ ***************************************************************************/
+PRIVATE int check_min_sdk(
+    hgobj gobj,
+    json_t *tranger,
+    const char *directory,
+    BOOL master,
+    log_opt_t on_critical_error
+)
+{
+    char path[PATH_MAX];
+    if(!build_path(path, sizeof(path), directory, MIN_SDK_MARKER, NULL)) {
+        return -1;  // Error already logged
+    }
+    int fd = open(path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0 && errno == ENOENT) {
+        return 0;
+    }
+    int err = errno;
+    json_t *jn_marker = NULL;
+    if(fd >= 0) {
+        json_error_t error;
+        jn_marker = json_loadfd(fd, 0, &error);
+        err = 0;
+        close(fd);
+    }
+    const char *min_read = json_string_value(json_object_get(jn_marker, "min_read_version"));
+    const char *min_write = json_string_value(json_object_get(jn_marker, "min_write_version"));
+    if(empty_string(min_read) || empty_string(min_write)) {
+        /*
+         *  A disk that lost the file must not close the store to the SDK
+         *  that wrote it. The next use of a new format writes it again.
+         */
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot read which SDK can open this store: opened with this one",
+            "path",         "%s", path,
+            "sdk",          "%s", YUNETA_VERSION,
+            "errno",        "%d", err,
+            "serrno",       "%s", err? strerror(err): "",
+            NULL
+        );
+        JSON_DECREF(jn_marker)
+        return 0;
+    }
+
+    const char *needed = (master && version_cmp(min_write, min_read) > 0)? min_write: min_read;
+    if(version_cmp(YUNETA_VERSION, needed) < 0) {
+        gobj_log_critical(gobj, on_critical_error,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "This SDK is too old for this store: not opened",
+            "directory",    "%s", directory,
+            "sdk",          "%s", YUNETA_VERSION,
+            "min_read_version", "%s", min_read,
+            "min_write_version", "%s", min_write,
+            "master",       "%d", (int)master,
+            NULL
+        );
+        JSON_DECREF(jn_marker)
+        return -1;
+    }
+    json_object_set_new(tranger, "min_read_version", json_string(min_read));
+    json_object_set_new(tranger, "min_write_version", json_string(min_write));
+    JSON_DECREF(jn_marker)
+    return 0;
+}
+
+/***************************************************************************
+ *  MASTER: the store is going to have something that an older SDK does not
+ *  know. Called BEFORE it is written, by who writes it: a new format calls
+ *  here with the version of the SDK that has it. The versions of the store
+ *  only go up.
+ *  Return 0 (not the master too: it writes nothing), or -1 (logged).
+ ***************************************************************************/
+PRIVATE int store_needs_sdk(
+    hgobj gobj,
+    json_t *tranger,
+    const char *min_read,
+    const char *min_write
+)
+{
+    if(!json_is_true(json_object_get(tranger, "master"))) {
+        return 0;
+    }
+    const char *read_now = json_string_value(json_object_get(tranger, "min_read_version"));
+    const char *write_now = json_string_value(json_object_get(tranger, "min_write_version"));
+    BOOL read_up = !read_now || version_cmp(read_now, min_read) < 0;
+    BOOL write_up = !write_now || version_cmp(write_now, min_write) < 0;
+    if(!read_up && !write_up) {
+        return 0;
+    }
+
+    const char *directory = kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED);
+    json_t *jn_marker = json_pack("{s:s, s:s}",
+        "min_read_version", read_up? min_read: read_now,
+        "min_write_version", write_up? min_write: write_now
+    );
+    if(save_marker(gobj, tranger, directory, MIN_SDK_MARKER,
+            "Cannot write which SDK can open this store: an older one would open it and damage it",
+            json_incref(jn_marker)) < 0) {
+        JSON_DECREF(jn_marker)
+        json_object_set_new(tranger, "min_sdk_not_written", json_true());
+        return -1;  // Error already logged
+    }
+    json_object_del(tranger, "min_sdk_not_written");
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_TRANGER,
+        "msg",          "%s", "An SDK older than this cannot open the store from now on",
+        "directory",    "%s", directory,
+        "min_read_version", "%s", json_string_value(json_object_get(jn_marker, "min_read_version")),
+        "min_write_version", "%s", json_string_value(json_object_get(jn_marker, "min_write_version")),
+        NULL
+    );
+    json_object_update(tranger, jn_marker);
+    JSON_DECREF(jn_marker)
+    return 0;
+}
+
+/***************************************************************************
+ *  See the header
+ ***************************************************************************/
+PUBLIC const char *tranger2_min_sdk_version(json_t *tranger, BOOL to_write)
+{
+    const char *min_read = json_string_value(json_object_get(tranger, "min_read_version"));
+    const char *min_write = json_string_value(json_object_get(tranger, "min_write_version"));
+    if(!min_read || !min_write) {
+        return "";
+    }
+    return (to_write && version_cmp(min_write, min_read) > 0)? min_write: min_read;
+}
+
+/***************************************************************************
  *  What the store knows of the keys of a group, with the format of its
  *  marker: <store>/.timeranger2.groups/<id of the group>.json. A file for
  *  each group, written when a master uses its keys the first time, and
@@ -2621,7 +2790,7 @@ PRIVATE int save_known_group(hgobj gobj, json_t *tranger, const char *id_text, j
     }
     return save_marker(gobj, tranger, directory, filename,
         "Cannot write what the store knows of the keys of a group: if their file is lost, other keys can be made in its place",
-        jn_fingerprints
+        json_pack("{s:O}", "fingerprints", jn_fingerprints)
     );
 }
 
@@ -2842,7 +3011,7 @@ int tranger2_install_keyring(
                 if(access(marker_path, F_OK) != 0 || !json_equal(jn_given, jn_known)) {
                     save_marker(gobj, tranger, directory, CIPHER_MARKER,
                         "Cannot write the marker of a store that encrypts: opened again with no keys, this store would write plain records",
-                        jn_given
+                        json_pack("{s:O}", "fingerprints", jn_given)
                     );  // Error already logged
                 }
                 json_object_set_new(tranger, "cipher_required", json_true());
@@ -2862,6 +3031,13 @@ int tranger2_install_keyring(
                 }
             }
         }   // else Error already logged
+        if(keyring) {
+            /*
+             *  Also with keys that only read ("encrypt": false): the
+             *  records of before are encrypted
+             */
+            store_needs_sdk(gobj, tranger, SDK_OF_ENCRYPTION, SDK_OF_ENCRYPTION);   // Error already logged
+        }
     }
     JSON_DECREF(jn_given)
     JSON_DECREF(jn_known)
@@ -24459,6 +24635,12 @@ PRIVATE tr2_zfile_t *open_compressed_content(
         );
         errno = err;
     }
+    if(zfile && !json_object_get(tranger, "min_sdk_not_written")) {     // said once, not at each file
+        /*
+         *  Compressed by an SDK of before the marker (7.36, 7.37)
+         */
+        store_needs_sdk(gobj, tranger, SDK_OF_COMPRESSION, SDK_OF_COMPRESSION);     // Error already logged
+    }
     return zfile;
 }
 
@@ -25688,6 +25870,12 @@ PRIVATE zip_unit_t zip_job_finish_file(hgobj gobj, tranger2_compress_t *job, jso
             unlink(job->new_path);
         }
         return zip_job_file_later(job, "it was written while the job was on");
+    }
+    if(written && !expand &&
+            store_needs_sdk(gobj, job->tranger, SDK_OF_COMPRESSION, SDK_OF_COMPRESSION) < 0) {
+        // Error already logged
+        unlink(job->new_path);
+        return zip_job_stop(gobj, job, "the store cannot say that an older SDK does not read it");
     }
     if(written && rename(job->new_path, expand? job->json_path: job->zjson_path) < 0) {
         zip_unit_t ret = zip_job_stop(gobj, job, "rename() FAILED");

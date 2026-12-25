@@ -152,6 +152,28 @@ These are the alerts of the SDK:
 ycommand -c 'command-yuno id=7601 service=__yuno__ command=write-attr gobj_name=one attribute=disk_alert_percent value=5'
 ```
 
+(c_yuno_min_sdk)=
+### The oldest SDK that can open its stores (`min_sdk_version`)
+
+A store with encrypted records or with compressed files needs an SDK of 7.36.0
+or later. Each `C_TRANGER` tells the yuno (7.38.0+) when it opens its store,
+when it reads its keys again, and when it compressed files. The attribute
+`min_sdk_version` of the yuno has the highest one, and it is empty when any SDK
+can open the stores. The yuno tells its agent, and the agent then
+[refuses a snap](#yuneta-agent-min-sdk) with an older binary.
+
+```bash
+ycommand -c 'command-yuno id=7601 service=__yuno__ command=view-attrs gobj_name=one attribute=min_sdk_version'
+```
+
+A gclass that writes files of its own in a new format says it in the same way:
+
+```c
+gobj_send_event(gobj_yuno(), EV_YUNO_MIN_SDK, json_pack("{s:s}",
+    "min_sdk_version", "7.38.0"
+), gobj);
+```
+
 (c_yuno_publish_stats)=
 ### Publishing its stats (`publish-stats`)
 

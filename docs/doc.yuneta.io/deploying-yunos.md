@@ -746,6 +746,9 @@ CAUTION: do not activate a snap that takes a yuno with an encrypted store
 (`keys_file`, `groups_keys_dir`) back to an SDK of 7.35.0 or before. That SDK
 does not know the keys. It writes each new record in clear, says nothing about
 it, and cannot read the encrypted ones. Install a corrected release instead.
+Since 7.38.0 the agent
+[refuses such a snap](#yuneta-agent-min-sdk) when the yuno ran one time with an
+SDK of 7.38.0 or later.
 
 If the new release is not correct, run these commands:
 

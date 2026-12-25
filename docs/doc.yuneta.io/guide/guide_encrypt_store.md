@@ -24,7 +24,8 @@ CAUTION: a lost key is lost data. Copy the file of keys to a safe place before
 the yuno writes its first encrypted record (step 3).
 
 CAUTION: do not run an encrypted store with SDK 7.35.0 or before. That SDK
-writes each new record in clear and says nothing.
+writes each new record in clear and says nothing. Since 7.38.0 the agent
+[refuses a snap](#yuneta-agent-min-sdk) that has such a binary for the yuno.
 
 Run the commands on the node of the yuno.
 
@@ -291,7 +292,10 @@ ycommand -c 'command-yuno id=<id> service=tranger command=compress-info'
 ```
 
 The work is done when `files_left` is 0. If it is not 0, wait 10 seconds and run
-the first command again.
+the first command again. Then an older SDK can read the store, but
+`activate-snap` still refuses it, because the store keeps
+[the oldest SDK that it needed](#tranger2_min_sdk_version). Use
+`ignore_min_sdk=1` for that snap.
 
 ## What it costs
 

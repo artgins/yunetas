@@ -44,7 +44,9 @@ tranger2_close_compress(job);
 
 - **Update first every program that reads the store.** An SDK of 7.35 or
   before does not know the compressed files. It reads the rows of the md2 and
-  does not find their content.
+  does not find their content. Since 7.38.0
+  [the store says which SDK can open it](DESIGN-encryption-at-rest.md#a-store-says-which-sdk-can-open-it),
+  and the agent refuses a snap with an older one.
 - **Before you go back to such an SDK, expand the store** with
   `expand-key-files`. Take the topic out of `compress_after_days` first. If you
   do not, the next pass compresses it again.
@@ -168,7 +170,9 @@ cases. The report names the first 20 with the cause:
 - Another job has it in hand.
 
 After an `expand-key-files`, read `files_left` before you go back to an SDK of
-7.35 or before. If it is not 0, wait 10 seconds and expand the topic again.
+7.35 or before. If it is not 0, wait 10 seconds and expand the topic again. Then
+stop the yuno and delete `__timeranger2__.min_sdk` of the store, or
+`activate-snap` needs `ignore_min_sdk=1`.
 
 Each block is decrypted, decompressed and compared with the content before it
 is written. The `fsync()` of the file says if the disk took it. Then the old

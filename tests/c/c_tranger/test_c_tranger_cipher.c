@@ -517,19 +517,24 @@ PRIVATE int do_test(void)
      *      A queue has one topic: a group said for another name.
      *      The yuno of this test is a C_TRANGER, which has not the
      *      EV_TIMEOUT_PERIODIC that the timer of the queue asks a C_YUNO
-     *      for: a WARNING at its subscription and one at its end.
+     *      for: a WARNING at its subscription and one at its end. Nor has
+     *      it the EV_YUNO_HEALTH of a gate that cannot open its queue.
      *-------------------------------------------------*/
     char path_database9[PATH_MAX];
     build_path(path_database9, sizeof(path_database9), path_root, DATABASE "9", NULL);
     for(int typo=0; typo<2; typo++) {
         rmrdir(path_database9);
         set_expected_results("cipher: the topic_groups of a queue",
-            typo? json_pack("[{s:s}, {s:s, s:s}, {s:s}, {s:s}]",
+            typo? json_pack("[{s:s}, {s:s, s:s}, {s:s}, {s:s, s:s}, {s:s}, {s:s, s:s}]",
                 "msg", "event NOT in output event list",
                 "msg", "topic_groups names a topic that is not the topic_name of the queue: the queue is not opened",
                 "topic", "gate_mesages",
                 "msg", "Queue cannot be opened, its config is bad: the gate refuses messages",
-                "msg", "event NOT in output event list"
+                "msg", "Event NOT DEFINED in state",
+                "event", "EV_YUNO_HEALTH",
+                "msg", "event NOT in output event list",
+                "msg", "Event NOT DEFINED in state",
+                "event", "EV_YUNO_HEALTH"
             ): json_pack("[{s:s}, {s:s}]",
                 "msg", "event NOT in output event list",
                 "msg", "event NOT in output event list"

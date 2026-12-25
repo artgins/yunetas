@@ -651,6 +651,42 @@ downgrade of its store. Go forward to a corrected release instead.
 If it happened, the new SDK reads both kinds of record. The plain ones stay plain
 until retention takes them.
 
+### A store says which SDK can open it
+
+Since 7.38.0 the master writes two versions in the store, in the file
+`__timeranger2__.min_sdk`:
+
+```json
+{"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
+```
+
+`min_read_version` is the oldest SDK that can read the store.
+`min_write_version` is the oldest SDK that can write it. A store with no such
+file is of any SDK. The master writes the file when it gets keys, also keys
+that only read (`"encrypt": false`), and before the first
+compressed file takes its place. A store that 7.36 or 7.37 encrypted gets the
+file at its next start with keys. A store that they compressed gets it when the
+master reads a compressed file.
+
+`tranger2_startup()` compares them with its own SDK, and it refuses a store
+that needs a later one, with a CRITICAL at `on_critical_error`: *"This SDK is
+too old for this store: not opened"*. A master needs the two versions. A replica needs
+only `min_read_version`.
+
+- **An SDK older than 7.38.0 does not look at the file.** It opens the store
+  and does the damage above. So the agent looks before:
+  [`activate-snap` refuses](https://doc.yuneta.io/yuneta-agent#yuneta-agent-min-sdk)
+  a snap with such a binary.
+- The versions only go up. `expand-key-files` does not lower them. If you
+  expanded the whole store and it never had keys, stop its yunos and delete the
+  file by hand.
+- A file that cannot be read is an ERROR, and the store opens. The next use of
+  the format writes it again.
+- A replica looks at the file when it opens. It does not see a version that the
+  master writes later.
+- **A later format uses the same file.** The code that writes the format calls
+  `store_needs_sdk()` first, with the version of the SDK that has it.
+
 ### What it does not do
 
 - The md2 rows, the names of the keys and the topic files stay in clear (§4).

@@ -108,6 +108,7 @@ set(SRCS
     test_rt_disk_id_in_use
     test_fd_cache_limit
     test_cipher_records
+    test_min_sdk
     test_sync
     test_start_sync
     test_cipher_groups

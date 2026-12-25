@@ -34,6 +34,7 @@ PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_busy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_health(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_end_child(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_block_loop(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
@@ -73,6 +74,11 @@ SDATAPM (DTP_STRING,    "about",        0,              "",         "Id of the a
 SDATAPM (DTP_STRING,    "detail",       0,              "",         "Text"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_tell_min_sdk[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "sdk",          0,              "",         "Version of the SDK"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_block_loop[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_INTEGER,   "seconds",      0,              "0",        "Seconds"),
@@ -88,6 +94,7 @@ SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              
 SDATACM (DTP_SCHEMA,    "tell-busy",        0,                  pm_tell_busy,   cmd_tell_busy,  "Tell the yuno that it is busy, or that it is over"),
 SDATACM (DTP_SCHEMA,    "tell-health",      0,                  pm_tell_health, cmd_tell_health,"Tell the yuno its health"),
 SDATACM (DTP_SCHEMA,    "tell-alert",       0,                  pm_tell_alert,  cmd_tell_alert, "Tell the yuno an alert, or that it is over"),
+SDATACM (DTP_SCHEMA,    "tell-min-sdk",     0,                  pm_tell_min_sdk,cmd_tell_min_sdk,"Tell the yuno the oldest SDK that can open its stores"),
 SDATACM (DTP_SCHEMA,    "end-child",        0,                  0,              cmd_end_child,  "Destroy the child, whatever it said"),
 SDATACM (DTP_SCHEMA,    "block-loop",       0,                  pm_block_loop,  cmd_block_loop, "Block the event loop, after the answer"),
 SDATA_END()
@@ -320,6 +327,17 @@ PRIVATE json_t *cmd_tell_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "why", kw_get_str(gobj, kw, "why", "", 0),
         "id", kw_get_str(gobj, kw, "about", "", 0),
         "detail", kw_get_str(gobj, kw, "detail", "", 0)
+    ), gobj);
+    return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_tell_min_sdk(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    int ret = gobj_send_event(gobj_yuno(), EV_YUNO_MIN_SDK, json_pack("{s:s}",
+        "min_sdk_version", kw_get_str(gobj, kw, "sdk", "", 0)
     ), gobj);
     return msg_iev_build_response(gobj, ret, 0, 0, 0, kw);
 }

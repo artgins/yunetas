@@ -5170,6 +5170,47 @@ if(tranger2_set_keys_from_file(tranger, keys_file) < 0) {
 
 ---
 
+(tranger2_min_sdk_version)=
+## [`tranger2_min_sdk_version()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/timeranger2/src/timeranger2.c#L1)
+
+The oldest SDK that can open this store. A store with encrypted records or with
+compressed files needs `7.36.0`. The master writes it in the store, in
+`__timeranger2__.min_sdk`, before it writes the first one. A
+`tranger2_startup()` of an older SDK (7.38.0 or later) logs a CRITICAL with
+`on_critical_error` and returns `NULL`.
+
+```C
+const char *tranger2_min_sdk_version(
+    json_t *tranger,
+    BOOL    to_write
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The tranger. |
+| `to_write` | `BOOL` | `TRUE`: the oldest SDK that can write the store, as a master does. `FALSE`: the oldest one that can read it. |
+
+**Returns**
+
+A version, as `"7.36.0"`, or `""` when any SDK can open the store. It is not
+yours: it belongs to the tranger.
+
+**Notes**
+
+The versions only go up. Example:
+
+```C
+const char *min_sdk = tranger2_min_sdk_version(tranger, TRUE);
+if(!empty_string(min_sdk)) {
+    printf("Only an SDK of %s or later can write this store\n", min_sdk);
+}
+```
+
+---
+
 (tranger2_sync)=
 ## [`tranger2_sync()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/timeranger2/src/timeranger2.c#L3002)
 

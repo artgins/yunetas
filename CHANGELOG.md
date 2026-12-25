@@ -73,6 +73,22 @@
   ```bash
   ycommand -c 'command-yuno id=<cc> service=controlcenter command=set-lost-alert node_id=<uuid> alert=0'
   ```
+- **A store says which SDK can open it.** The master writes
+  `__timeranger2__.min_sdk` in the store when it gets keys, and before the first
+  compressed file. An SDK of 7.38.0 or later that is older than what the store
+  needs does not open it, with a CRITICAL. The new function
+  `tranger2_min_sdk_version()` says it, and the attribute `min_sdk_version` of
+  `C_YUNO` has the highest one of its stores:
+
+  ```json
+  {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
+  ```
+
+### Changed behavior of the agents
+
+Install this release first in a staging node, and use there the commands of your
+deploys.
+
 - **The agent does not stop a busy yuno.** `kill-yuno`, `disable-yuno`,
   `activate-snap` and `deactivate-snap` refuse at once and name the busy yunos.
   `ignore_busy=1` goes on. A yuno that says nothing is not busy, so nothing changes for the yunos of
@@ -80,6 +96,16 @@
 
   ```bash
   ycommand -c 'deactivate-snap ignore_busy=1'
+  ```
+- **`activate-snap` refuses a snap too old for a store.** An SDK of 7.35 or before
+  writes plain records in an encrypted store and does not read a compressed
+  file. When the binary that the snap has for a yuno is of an SDK older than its
+  `min_sdk_version`, the command refuses at once and names the yunos.
+  `ignore_min_sdk=1` goes on. A yuno with no encrypted and no compressed store
+  is not looked at:
+
+  ```bash
+  ycommand -c 'activate-snap name=pre-upgrade-20261230 ignore_min_sdk=1'
   ```
 
 ### Fixed

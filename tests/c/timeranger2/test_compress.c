@@ -118,6 +118,13 @@ PRIVATE int expect_int(const char *what, json_int_t got, json_int_t expected)
 /***************************************************************************
  *  A command on the directory of the keys. Return its exit code
  ***************************************************************************/
+PRIVATE json_t *min_sdk(void)       // the log of the first compressed file of a store
+{
+    return json_pack("[{s:s}]",
+        "msg", "An SDK older than this cannot open the store from now on"
+    );
+}
+
 PRIVATE int in_keys(const char *command)
 {
     char cmd[PATH_MAX + 1024];
@@ -422,7 +429,7 @@ PRIVATE int test_follower(void)
     set_expected_results("setup", NULL, NULL, NULL, 0);
     json_t *tranger = new_store();
     discard_expected_results();
-    set_expected_results("6. a follower", NULL, NULL, NULL, 1);
+    set_expected_results("6. a follower", min_sdk(), NULL, NULL, 1);
     json_t *follower = open_store(FALSE);
     tranger2_open_topic(follower, TOPIC_NAME, FALSE);
     json_t *before = picture(follower);     // its files are open now
@@ -462,7 +469,7 @@ PRIVATE int test_purge(void)
     set_expected_results("setup", NULL, NULL, NULL, 0);
     json_t *tranger = new_store();
     discard_expected_results();
-    set_expected_results("7. the purge", NULL, NULL, NULL, 1);
+    set_expected_results("7. the purge", min_sdk(), NULL, NULL, 1);
     result += run("7. compress", tranger, FALSE, 3, 0);
     result += expect_int("7. archived",
         tranger2_archive_key_files(tranger, TOPIC_NAME, "A", DAY1 + DAY, archive), 400);
@@ -521,7 +528,7 @@ PRIVATE int test_slices(void)
     set_expected_results("setup", NULL, NULL, NULL, 0);
     json_t *tranger = new_store();
     discard_expected_results();
-    set_expected_results("9. slices", NULL, NULL, NULL, 1);
+    set_expected_results("9. slices", min_sdk(), NULL, NULL, 1);
     tranger2_compress_t *job = tranger2_open_compress(
         tranger, TOPIC_NAME, "A", time_in_seconds(), TRANGER2_COMPRESS_NEW);
     int slices = 0;
@@ -818,7 +825,7 @@ PRIVATE int test_follower_of_tail(void)
     set_expected_results("setup", NULL, NULL, NULL, 0);
     json_t *tranger = new_store();
     discard_expected_results();
-    set_expected_results("16. a follower of the late records", NULL, NULL, NULL, 1);
+    set_expected_results("16. a follower of the late records", min_sdk(), NULL, NULL, 1);
     result += run("16. compress", tranger, FALSE, 3, 0);
     result += add(tranger, "A", DAY1 + 500, 5000, "late");
     age_files();
