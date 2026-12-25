@@ -7,7 +7,7 @@ refuses.
 `C_PROT_HTTP_SR` over `C_TCP` (`max_body_size` 1024, `max_tx_queue` 4,
 `timeout_tx_stall` 500, `max_rx_held` 65536, `timeout_linger` 500), a second
 one for step 15 and a third one for step 16. The test gobj is the application
-behind them. Twenty-two steps, each on a connection of its own:
+behind them. Twenty-three steps, each on a connection of its own:
 
 | Step | The peer | Expected |
 |---|---|---|
@@ -20,7 +20,7 @@ behind them. Twenty-two steps, each on a connection of its own:
 | 7 | as step 1, but the application answers the first two, so the disconnection comes after the write in flight | the application gets 3 requests, and nothing is logged |
 | 8 | sends three requests and a head over the limit in one write, and the application answers them later, all in one turn | it reads the three `200` and then the `431`, and the connection is dropped after `timeout_linger`. ONE warning |
 | 9 | sends one request at a time, each when the one before reached the application, and never reads, with answers of 1 MB | the transport never holds more than `max_tx_queue` answers. The connection is dropped. ONE warning |
-| 10 | does not read and sends 128 KB of requests | past `max_rx_held` bytes held the connection is dropped. ONE warning |
+| 10 | does not read and sends 128 KB of requests | past `max_rx_held` bytes held nothing more of it is read, and it is dropped after `timeout_tx_stall`. ONE warning |
 | 11 | sends 30 requests whose answers have 1 MB, and reads 6 MB/s | it reads them all in more than `timeout_tx_stall`, nothing logged |
 | 12 | fills the queue with 10 requests, reads the answers and goes silent, with `timeout_inactivity` 3 | it is dropped: the timer that watched the queue is back on the inactivity |
 | 13 | never reads, and the application goes on answering after the drop, which waits for the write in flight | ONE warning for the peer, ONE for those answers |
@@ -33,6 +33,7 @@ behind them. Twenty-two steps, each on a connection of its own:
 | 20 | sends a request every second, six, with `timeout_inactivity` 3 s (set when the channel opens) | it gets the six answers, nothing logged |
 | 21 | sends two requests, and the application answers the first with a body that is not UTF-8, and the second as usual | it reads a `500` and then the `200` of the second request. ONE error |
 | 22 | as 21, but the first answer has headers that fill the max block (a gbuffer cannot hold it) | the same. The errors of the memory (`SIZE GREATER THAN MAX_BLOCK`, `no memory`) and ONE of the answer |
+| 23 | reads, and sends 3000 requests (130 KB) in one write. The application answers 3 of them every 5 ms, and goes silent twice, 3 s each. `timeout_request` is 500 ms and `timeout_inactivity` 5 s | the server reads up to `max_rx_held`, stops for more than 7 s, and reads again. The peer gets 3000 answers, in order. What is held never passes `max_rx_held` by more than two reads. Nothing logged |
 
 Up to 7.29.3 the requests of step 1 after the drop went to the gobj already
 disconnected (red: an ERROR with a stack, *"Event NOT DEFINED in state"*, for
@@ -64,6 +65,11 @@ sent nothing, and step 21 is red (*"An answer that cannot be built did not
 leave a 500 in its place"*: the peer took the second answer as the first),
 and step 22 crashed the yuno (`gbuffer_printf()` on the NULL of a failed
 `gbuffer_create()`).
+
+Up to 7.39.0 the server dropped a peer at `max_rx_held`, so step 23 is red
+there (*"HTTP requests held behind the answers owed passed max_rx_held,
+connection dropped"*). Without the reading resumed, the peer does not get all
+its answers.
 
 The peer of a step the test ends itself is forgotten before it is stopped: its
 disconnection comes in the next step, and a silent peer's step took it for its

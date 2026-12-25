@@ -281,7 +281,7 @@ static int register_yuno_and_more(void)
         "msg", "HTTP headers larger than their limit, message refused",    // step 8, ONE
         "msg", "HTTP peer does not read its answers, connection dropped",  // step 9, ONE
         "msg", "The peer did not take the data in flight in timeout_stop_tx, connection aborted", // the write in flight of the drop above
-        "msg", "HTTP requests held behind the answers owed passed max_rx_held, connection dropped", // step 10, ONE
+        "msg", "HTTP peer does not read its answers, connection dropped",  // step 10, ONE
         "msg", "The peer did not take the data in flight in timeout_stop_tx, connection aborted", // the write in flight of the drop above
         "msg", "HTTP peer does not read its answers, connection dropped",  // step 13, ONE
         "msg", "The peer did not take the data in flight in timeout_stop_tx, connection aborted", // the write in flight of the drop above
@@ -358,9 +358,10 @@ int main(int argc, char *argv[])
 
     /*
      *  A request that never arrives must fail the test, not hang it. The
-     *  test runs 46-48 s: 50 killed it under ASan or a loaded machine
+     *  test runs about 54 s: a short alarm kills it under ASan or a loaded
+     *  machine
      */
-    set_auto_kill_time(120);
+    set_auto_kill_time(150);
 
     /*------------------------------------------------*
      *          Start yuneta

@@ -45,17 +45,6 @@ Severity in parentheses where one was assigned.
       `logrotate` skips it if not. When: the next external library that goes up.
       A change of this script bumps its `VERSION`, and then every node that
       builds from source builds the libraries again.
-- **`C_IDP_KEYCLOAK` starts its `C_TCP` while the last connection closes.**
-  Each request opens a connection and closes it after the answer. When the
-  next request comes at once (a SPA reloads the list after an action), the
-  start reaches the `C_TCP` in `ST_WAIT_STOPPED`. It logs the error *"Initial
-  wrong tcp state"* and the warning *"tcp data sent while the connection
-  closes, dropped"*. About 0.5 s later a new connection carries the request,
-  so nothing is lost, but every such pair is an error in the logcenter. Seen
-  2026-11-23 in the accounts view of an application, against both artgins
-  IdPs. The same class of defect was fixed for `emailsender` in 7.25.21: the
-  connect is posted to the gobj itself (`gobj_post_event`) and runs after the
-  close ends.
 - **`send-idp-user-actions` answers `kc_unavailable` when the email fails.**
   Keycloak answers 500 to `execute-actions-email` when its SMTP server
   refuses the message, and every 5xx maps to `kc_unavailable` ("Keycloak is
@@ -690,9 +679,6 @@ application's gate (one application).
   publishes the ordinal of the request each answer belongs to, and `C_TASK`
   drops what is not its own. It changes the `C_TASK` contract for every user
   of `C_PROT_HTTP_CL` (`C_AUTH_BFF`, `c_task_authenticate`).
-- **`C_PROT_HTTP_SR` does not pause the reading of a peer.** It holds what the peer
-  pipelines, up to `max_rx_held`, and drops a peer that passes it even if it reads. With
-  `rx_paused` of `C_TCP` (since 7.30.18), TCP can slow the peer and the drop is not needed.
 - **`mqtt_broker` sets no `max_packet_size`, and the `0` of `C_PROT_MQTT2` is no limit:**
   a client with a session makes the broker hold a packet of up to 256 MB per connection
   before `message_size_limit` is checked. Same family as the bytes held to be sent

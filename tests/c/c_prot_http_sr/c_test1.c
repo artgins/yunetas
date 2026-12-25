@@ -41,8 +41,9 @@
  *          9. A peer that sends one request at a time and never reads: the
  *             application never sees more than max_tx_queue answers in the
  *             transport. One warning.
- *          10. A peer that does not read and keeps sending: past max_rx_held
- *             bytes held the connection is dropped. One warning.
+ *          10. A peer that does not read and keeps sending, 128 KB: past
+ *             max_rx_held bytes held nothing more of it is read, and it is
+ *             dropped as one that does not read. One warning.
  *          11. A peer that reads slowly: its 30 answers of 1 MB take longer
  *             than timeout_tx_stall, and it is not dropped, because writes
  *             keep ending. Nothing is logged.
@@ -94,6 +95,16 @@
  *          22. The same with an answer too big for a gbuffer (its headers
  *             fill the max block): a 500 in its place, then the next answer.
  *             The error of the memory and one of the answer.
+ *          23. A peer that READS and sends 3000 requests (130 KB) in one
+ *             write, to an application that answers 3 of them every 5 ms,
+ *             and that goes silent twice, 3 s each: past max_rx_held
+ *             the server stops reading, for over 7 s, and reads again.
+ *             Nothing is dropped: the peer gets every answer in order. What
+ *             is held never passes max_rx_held by more than two reads. A
+ *             request cut at the end of a read, whose rest is held, is not
+ *             late (timeout_request 500 ms), and each piece parsed is
+ *             activity (timeout_inactivity 5 s). Nothing is logged. Up to
+ *             7.39.0 the peer was dropped at max_rx_held.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -156,6 +167,14 @@
 #define ACTIVE_INACTIVITY   3           // step 20: seconds
 #define ACTIVE_REQUESTS     6           // step 20: one each ACTIVE_EVERY, longer than the inactivity
 #define ACTIVE_EVERY        1000        // step 20: milliseconds
+#define PAUSED_REQUESTS     3000        // step 23: over twice max_rx_held, in one write
+#define PAUSED_TICK         5           // step 23: milliseconds
+#define PAUSED_ANSWERS      3           // step 23: in each tick, under max_tx_queue: the transport is never full
+#define PAUSED_SILENCE      3000        // step 23: milliseconds, twice: over timeout_request and its two seconds more
+#define PAUSED_SILENT_AT    100         // step 23: requests, and twice that: both silences are in the first pause
+#define PAUSED_REQUEST_TIME 500         // step 23: timeout_request, milliseconds
+#define PAUSED_INACTIVITY   5           // step 23: timeout_inactivity, seconds: over a silence, under the first pause
+#define PAUSED_READ         4096        // rx_buffer_size of the C_TCP
 #define FILLING_END         "cccccccccccccccc\"}"   // the end of the body of an answer of 16 bytes
 
 enum {
@@ -181,6 +200,7 @@ enum {
     STEP_ACTIVE,
     STEP_BAD_BODY,
     STEP_ANSWER_NO_MEMORY,
+    STEP_PAUSED,
     STEP_END
 };
 
@@ -257,6 +277,11 @@ typedef struct _PRIVATE_DATA {
     uint64_t last_write_moved;  // step 15: when it changed
     json_int_t cut_after;       // step 15: milliseconds from then to the drop, -1: no drop yet
     uint64_t pending_timer;     // step 19: the application answers the last two after this
+    json_int_t rx_before;       // step 23: rxBytes of the server's transport at the open
+    json_int_t rx_parsed;       // step 23: the bytes of the requests the application got
+    json_int_t max_held_seen;   // step 23: the most bytes read and not parsed
+    int silences;               // step 23: of the application
+    uint64_t silent_until;      // step 23: the application answers nothing before this
 } PRIVATE_DATA;
 
 
@@ -465,6 +490,11 @@ PRIVATE void start_step(hgobj gobj)
     priv->last_write_moved = 0;
     priv->cut_after = -1;
     priv->pending_timer = 0;
+    priv->rx_before = 0;
+    priv->rx_parsed = 0;
+    priv->max_held_seen = 0;
+    priv->silences = 0;
+    priv->silent_until = 0;
     gbuffer_reset_wr(priv->answer);
     gbuffer_reset_rd(priv->answer);
 
@@ -705,6 +735,22 @@ PRIVATE void do_tick(hgobj gobj)
     } else if(priv->step == STEP_ASYNC_MUTE) {
         do_async_mute_tick(gobj);
 
+    } else if(priv->step == STEP_PAUSED) {
+        if(priv->held_channel && !priv->step_done) {
+            json_int_t received = gobj_read_integer_attr(gobj_last_bottom_gobj(priv->held_channel), "rxBytes");
+            json_int_t held = received - priv->rx_before - priv->rx_parsed;
+            if(held > priv->max_held_seen) {
+                priv->max_held_seen = held;
+            }
+            if(priv->silences < 2 && priv->requests >= (priv->silences + 1) * PAUSED_SILENT_AT) {
+                priv->silences++;
+                priv->silent_until = start_msectimer(PAUSED_SILENCE);
+            }
+            if(!priv->silent_until || test_msectimer(priv->silent_until)) {
+                answer_late_requests(gobj, 16, PAUSED_ANSWERS);
+            }
+        }
+
     } else if(priv->step == STEP_ORDER) {
         clear_timeout0(priv->timer_tick);
         for(int i = 0; i < ORDER_REQUESTS; i++) {
@@ -815,6 +861,8 @@ PRIVATE int answers_of_step(int step)
             return ASYNC_TOTAL;
         case STEP_WINDOW:
             return WINDOW_REQUESTS;
+        case STEP_PAUSED:
+            return PAUSED_REQUESTS;
         default:
             return READS_BIG;
     }
@@ -996,7 +1044,7 @@ PRIVATE int ac_next_step(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     } else if(priv->step == STEP_BODY) {
         check_answer(gobj, "HTTP/1.1 413 Content Too Large\r\n");
     } else if(priv->step == STEP_READS || priv->step == STEP_READS_BIG || priv->step == STEP_ASYNC ||
-            priv->step == STEP_WINDOW) {
+            priv->step == STEP_WINDOW || priv->step == STEP_PAUSED) {
         int expected = answers_of_step(priv->step);
         if(priv->answers != expected || priv->requests != expected) {
             gobj_log_error(gobj, 0,
@@ -1007,6 +1055,17 @@ PRIVATE int ac_next_step(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 "requests",     "%d", priv->requests,
                 "answers",      "%d", priv->answers,
                 "expected",     "%d", expected,
+                NULL
+            );
+        }
+        if(priv->step == STEP_PAUSED && (priv->max_held_seen < MAX_RX_HELD ||
+                priv->max_held_seen > MAX_RX_HELD + 2*PAUSED_READ)) {   // a request cut at a read is not parsed either
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_INTERNAL,
+                "msg",          "%s", "The reading of the peer was not paused at max_rx_held",
+                "max_held_seen", "%ld", (long)priv->max_held_seen,
+                "max_rx_held",  "%d", MAX_RX_HELD,
                 NULL
             );
         }
@@ -1160,7 +1219,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         send_pipelined_requests(gobj, PIPELINED);
 
     } else if(priv->step == STEP_READS || priv->step == STEP_READS_BIG || priv->step == STEP_IDLE ||
-            priv->step == STEP_ASYNC || priv->step == STEP_WINDOW) {
+            priv->step == STEP_ASYNC || priv->step == STEP_WINDOW || priv->step == STEP_PAUSED) {
         if(priv->peer_parser) {
             ghttp_parser_destroy(priv->peer_parser);
         }
@@ -1172,6 +1231,9 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             set_timeout_periodic0(priv->timer_tick, 5);
         } else if(priv->step == STEP_WINDOW) {
             send_pipelined_requests(gobj, WINDOW_REQUESTS);
+        } else if(priv->step == STEP_PAUSED) {
+            send_pipelined_requests(gobj, PAUSED_REQUESTS);
+            set_timeout_periodic0(priv->timer_tick, PAUSED_TICK);
         } else {
             send_pipelined_requests(gobj, (priv->step == STEP_READS)? READS_FIRST : READS_BIG);
         }
@@ -1230,7 +1292,8 @@ PRIVATE int ac_rx_data(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     gbuffer_t *gbuf = (gbuffer_t *)(uintptr_t)kw_get_int(gobj, kw, "gbuffer", 0, KW_REQUIRED);
     if(gbuf && priv->peer_parser && (priv->step == STEP_READS || priv->step == STEP_READS_BIG ||
-            priv->step == STEP_IDLE || priv->step == STEP_ASYNC || priv->step == STEP_WINDOW)) {
+            priv->step == STEP_IDLE || priv->step == STEP_ASYNC || priv->step == STEP_WINDOW ||
+            priv->step == STEP_PAUSED)) {
         ghttp_parser_received(priv->peer_parser, gbuffer_cur_rd_pointer(gbuf), gbuffer_leftbytes(gbuf));
 
     } else if(gbuf) {
@@ -1366,6 +1429,12 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     } else if(priv->step == STEP_ASYNC || priv->step == STEP_ASYNC_MUTE) {
         priv->held_channel = channel;
 
+    } else if(priv->step == STEP_PAUSED) {
+        priv->held_channel = channel;
+        char digits[16];
+        priv->rx_parsed += (json_int_t)strlen("GET /pipelined/ HTTP/1.1\r\nHost: x\r\n\r\n") +
+            snprintf(digits, sizeof(digits), "%d", n);
+
     } else if(priv->step == STEP_ORDER) {
         priv->held_channel = channel;
         if(priv->requests == ORDER_REQUESTS) {
@@ -1482,6 +1551,10 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     if(channel && priv->step == STEP_ACTIVE) {
         // Before the connection arms its timer: the inactivity of the step from the start
         gobj_write_integer_attr(gobj_bottom_gobj(channel), "timeout_inactivity", ACTIVE_INACTIVITY);
+    } else if(channel && priv->step == STEP_PAUSED) {
+        gobj_write_integer_attr(gobj_bottom_gobj(channel), "timeout_inactivity", PAUSED_INACTIVITY);
+        gobj_write_integer_attr(gobj_bottom_gobj(channel), "timeout_request", PAUSED_REQUEST_TIME);
+        priv->rx_before = gobj_read_integer_attr(gobj_last_bottom_gobj(channel), "rxBytes");
     }
 
     JSON_DECREF(kw)

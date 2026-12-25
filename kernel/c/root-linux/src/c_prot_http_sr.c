@@ -24,7 +24,10 @@
  *            (EV_TX_READY, which every answer sent ends in), so a pipeline of
  *            any length is served in pieces and the answers never pile up by
  *            more than one read, however late the application answers;
- *          - a peer that passes `max_rx_held` bytes held is dropped;
+ *          - past `max_rx_held` bytes held nothing more of the peer is read
+ *            (`rx_paused` of the C_TCP) until all of it is parsed: TCP slows
+ *            the peer, and nobody is dropped for it. Up to 7.39.0 the
+ *            connection was dropped, also with a peer that reads;
  *          - with `max_tx_queue` answers in the transport, a peer with no
  *            write ended in `timeout_tx_stall` milliseconds is dropped. A
  *            write ends when the kernel takes the last of it, and it wakes a
@@ -99,6 +102,7 @@ PRIVATE BOOL tx_queue_is_full(hgobj gobj);
 PRIVATE BOOL answers_owed_are_full(hgobj gobj);
 PRIVATE BOOL peer_does_not_read(hgobj gobj);
 PRIVATE int hold_received_bytes(hgobj gobj, gbuffer_t *gbuf);
+PRIVATE void pause_reading(hgobj gobj, BOOL pause);
 PRIVATE void parse_held_requests(hgobj gobj);
 PRIVATE void parse_requests(hgobj gobj, gbuffer_t *gbuf);
 
@@ -117,7 +121,7 @@ SDATA (DTP_INTEGER,     "max_body_size",    SDF_WR,         "0",            "Lar
 SDATA (DTP_INTEGER,     "timeout_request",  SDF_WR,         "0",            "Milliseconds a request has to arrive whole (head and body): the first one of a connection from its open, the next ones from their first byte. A request that began and is late is answered 408 and the connection dropped, with ONE warning; with no byte of a request the connection is dropped in silence. timeout_inactivity is not looked at meanwhile. A minimum, up to two seconds more (the C_TIMER tick, twice). 0: no deadline, only timeout_inactivity, which every read puts back"),
 SDATA (DTP_INTEGER,     "max_tx_queue",     SDF_RD,         TEXT_OF(DEFAULT_MAX_TX_QUEUE),         "Answers owed (not sent yet by the application, or waiting in the transport) from which what the peer sends is held, not parsed, until they leave. An application that never answers holds the connection at this many requests. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_tx_stall", SDF_RD,         TEXT_OF(DEFAULT_TIMEOUT_TX_STALL),     "Milliseconds with max_tx_queue answers waiting in the transport and no write seen to end: the peer does not read, the connection is dropped, with ONE warning. So a peer slower than about send buffer / (2 x this) counts as not reading. A minimum, up to two seconds more (the C_TIMER tick, twice). 0: never"),
-SDATA (DTP_INTEGER,     "max_rx_held",      SDF_RD,         TEXT_OF(DEFAULT_MAX_RX_HELD),          "Most bytes held behind max_tx_queue answers; one more drops the connection, with ONE warning. 0: no limit"),
+SDATA (DTP_INTEGER,     "max_rx_held",      SDF_RD,         TEXT_OF(DEFAULT_MAX_RX_HELD),          "Bytes held behind max_tx_queue answers from which nothing more of the peer is read, until they are parsed (rx_paused of the C_TCP): what is held passes it by one read at most. With a transport that cannot pause, the connection is dropped, with ONE warning. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_linger",   SDF_RD,         TEXT_OF(DEFAULT_TIMEOUT_LINGER),         "Milliseconds a refused request (431, 413) has to go after its answer, before the connection is dropped"),
 SDATA (DTP_POINTER,     "user_data",        0,              0,              "user data"),
 SDATA (DTP_POINTER,     "user_data2",       0,              0,              "more user data"),
@@ -159,6 +163,7 @@ typedef struct _PRIVATE_DATA {
     json_int_t tx_stall_written;        // the bytes written when it started
     dl_list_t dl_held;                  // what the peer sent behind max_tx_queue answers, not parsed
     size_t rx_held;                     // its bytes
+    BOOL rx_paused;                     // max_rx_held reached: the transport reads nothing more
 
     uint64_t request_timer;             // timeout_request: the request waited for, or arriving, is late after this
     size_t request_watched;             // the requests published when it started: which request it times
@@ -610,16 +615,19 @@ PRIVATE BOOL peer_does_not_read(hgobj gobj)
 
 /***************************************************************************
  *  What the peer sent behind a full queue waits, in the pieces it came:
- *  those pieces are what limits the answers that each turn adds.
- *  -1: it passed `max_rx_held`, ONE warning, the caller drops the connection.
+ *  those pieces are what limits the answers that each turn adds. With
+ *  `max_rx_held` bytes nothing more is read, until all of it is parsed.
+ *  -1: the caller drops the connection. It passed `max_rx_held` on a
+ *  transport that cannot pause, ONE warning, or there is no memory.
  ***************************************************************************/
 PRIVATE int hold_received_bytes(hgobj gobj, gbuffer_t *gbuf)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    hgobj bottom = gobj_bottom_gobj(gobj);
     size_t len = gbuffer_leftbytes(gbuf);
-    if(priv->max_rx_held > 0 && priv->rx_held + len > (size_t)priv->max_rx_held) {
-        hgobj bottom = gobj_bottom_gobj(gobj);
+    if(priv->max_rx_held > 0 && priv->rx_held + len > (size_t)priv->max_rx_held &&
+            !gobj_has_attr(bottom, "rx_paused")) {
         const char *peername = gobj_read_str_attr(bottom, "peername");
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
@@ -645,6 +653,10 @@ PRIVATE int hold_received_bytes(hgobj gobj, gbuffer_t *gbuf)
     }
     dl_add(&priv->dl_held, gbuf_held);
     priv->rx_held += len;
+    if(priv->max_rx_held > 0 && priv->rx_held >= (size_t)priv->max_rx_held &&
+            gobj_has_attr(bottom, "rx_paused")) {
+        pause_reading(gobj, TRUE);
+    }
     return 0;
 }
 
@@ -689,13 +701,31 @@ PRIVATE void parse_requests(hgobj gobj, gbuffer_t *gbuf)
 }
 
 /***************************************************************************
+ *  The transport reads nothing more of the peer, or reads again. To read
+ *  again is the last thing of a turn: the C_TCP can end the connection in it.
+ ***************************************************************************/
+PRIVATE void pause_reading(hgobj gobj, BOOL pause)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->rx_paused != pause) {
+        priv->rx_paused = pause;
+        gobj_write_bool_attr(gobj_bottom_gobj(gobj), "rx_paused", pause);
+    }
+}
+
+/***************************************************************************
  *  Parse what was held, while there is room. A drop inside the parse
  *  flushes the list, so each piece is out of it first.
+ *  What is still held is not late by the peer: it has no deadline, and
+ *  since nothing may be read meanwhile, the connection is as active as
+ *  what is parsed.
  ***************************************************************************/
 PRIVATE void parse_held_requests(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    BOOL parsed = FALSE;
     gbuffer_t *gbuf;
     while(!answers_owed_are_full(gobj) && (gbuf = dl_first(&priv->dl_held))) {
         dl_delete(&priv->dl_held, gbuf, 0);
@@ -703,6 +733,24 @@ PRIVATE void parse_held_requests(hgobj gobj)
         parse_requests(gobj, gbuf);
         GBUFFER_DECREF(gbuf)
         watch_request(gobj);
+        parsed = TRUE;
+    }
+    if(priv->lingering) {
+        pause_reading(gobj, FALSE);     // refused: what the peer still sends is thrown away
+        return;
+    }
+    if(!parsed || !gobj_in_this_state(gobj, ST_CONNECTED) || priv->parsing_request->stopped) {
+        return;
+    }
+
+    if(dl_size(&priv->dl_held) > 0) {
+        priv->request_timer = 0;
+    }
+    if(!priv->tx_stall_timer && !priv->request_timer) {
+        set_timeout(priv->timer, priv->timeout_inactivity*1000);
+    }
+    if(dl_size(&priv->dl_held) == 0) {
+        pause_reading(gobj, FALSE);
     }
 }
 
@@ -741,6 +789,7 @@ PRIVATE int ac_connected(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->request_watched = 0;
     dl_flush(&priv->dl_held, (fnfree)gbuffer_decref);
     priv->rx_held = 0;
+    pause_reading(gobj, FALSE);     // of the last connection
 
     gobj_publish_event(gobj, EV_ON_OPEN, 0);
 

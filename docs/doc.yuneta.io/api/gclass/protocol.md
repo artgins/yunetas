@@ -27,6 +27,7 @@ message.
 | Attribute | Type | Description |
 |-----------|------|-------------|
 | `url` | `string` | HTTP endpoint URL. |
+| `connected` | `bool` | Read only. `TRUE` from the `EV_ON_OPEN` to the close or the stop, whichever comes first. `FALSE` while the TLS handshake goes on. |
 | `timeout_inactivity` | `integer` | Inactivity timeout in milliseconds (`60000`). |
 | `cert_pem` | `string` | TLS certificate (PEM). |
 | `crypto` | `json` | TLS config forwarded to the bottom C_TCP for `https://` URLs. Default `{"ssl_use_system_ca": true, "ssl_verify_mode": "required"}` — verifies the server cert against the system CA. Override with `ssl_trusted_certificate` for a private CA, or `ssl_allow_insecure_client: true` to skip verification (MITM risk). |
@@ -46,6 +47,24 @@ log, and the parser counts all of them (`interim_dropped`). A `101 Switching Pro
 it is the answer to an upgrade. The connection is keep-alive, and nothing
 pairs an answer with its request, so up to 7.31.29 a published `1xx` was taken
 as the answer, and each later answer went to the request after its own.
+
+**A client stopped and started again.** A stop takes a turn of the loop or more
+to close the connection. If the start comes before the end of that close, the
+client waits for it and then opens the new connection. The request goes at the
+next `EV_ON_OPEN`, as after any start. A `C_TASK` does that by itself: it looks
+at `connected` when it starts.
+
+```C
+/*  a client that closes its connection when it has nothing to send  */
+gobj_stop(gobj_http);
+/* ... a request comes, in this turn or later ... */
+gobj_start(gobj_task);      // a C_TASK whose gobj_results is gobj_http
+gobj_start(gobj_http);
+```
+
+Up to 7.39.0 the `C_TCP` was started at once: an ERROR with a stack (*"Initial
+wrong tcp state"*), the request dropped with a WARNING, and sent again half a
+second later.
 
 ### Sending a request: `EV_SEND_MESSAGE`
 
@@ -211,7 +230,7 @@ structured events for the application.
 | `timeout_request` | `integer` | Milliseconds a request has to arrive whole, head and body (default `0`: no deadline). See *A request that does not arrive* below. Writable. |
 | `max_tx_queue` | `integer` | Answers owed (not sent yet by the application, or waiting in the transport) from which what the peer sends is held, not parsed (default `64`, `0`: no limit). See *A peer that does not read* below. |
 | `timeout_tx_stall` | `integer` | Milliseconds with `max_tx_queue` answers waiting in the transport and no write seen to end (default `30000`, `0`: never). See *A peer that does not read* below. |
-| `max_rx_held` | `integer` | Most bytes held behind `max_tx_queue` answers owed (default `1048576`, `0`: no limit). |
+| `max_rx_held` | `integer` | Bytes held behind `max_tx_queue` answers owed from which the server reads nothing more of the peer, until they are parsed (default `1048576`, `0`: no limit). See *A peer that sends faster than it is answered* below. |
 | `timeout_linger` | `integer` | Milliseconds a refused request has to go after its answer (default `2000`, `0`: dropped at once). |
 | `subscriber` | `pointer` | Gobj receiving output events. |
 
@@ -282,21 +301,21 @@ what the peer sends is **held**, not parsed, and it is parsed read by read
 when there is room again. So a pipeline of any length is served, in its order,
 in pieces, and the answers owed never pass `max_tx_queue` by more than what
 one read holds, however late the application answers. A peer is dropped, with
-ONE warning, in two cases:
+ONE warning, when no write ended in `timeout_tx_stall` milliseconds with
+`max_tx_queue` answers in the transport (*"HTTP peer does not read its answers,
+connection dropped"*). Any write that ends starts the wait again. The timer
+watches it, so a peer that went silent is dropped too. An application that takes
+its time says nothing of the peer: answers it has not sent do not count here.
 
-- No write ended in `timeout_tx_stall` milliseconds with `max_tx_queue` answers
-  in the transport (*"HTTP peer does not read its answers, connection
-  dropped"*). Any write that ends starts the wait again. The timer watches it,
-  so a peer that went silent is dropped too. An application that takes its
-  time says nothing of the peer: answers it has not sent do not count here.
-- What is held passes `max_rx_held` bytes (*"HTTP requests held behind the
-  answers owed passed max_rx_held, connection dropped"*). This one looks at the
-  bytes, not at the peer, and the warning does not say who is slow: a peer that
-  pipelines more than `max_rx_held` bytes ahead of its answers is dropped even
-  if it reads them, and so is one whose application takes its time, because
-  the bytes have to be somewhere. The warning carries `cur_tx_queue`, the
-  answers waiting in the transport: `0` means that the application is the slow
-  one. Raise it for a client that does that.
+**A peer that sends faster than it is answered.** With `max_rx_held` bytes held,
+the server reads nothing more of the peer (`rx_paused` of [`C_TCP`](#gclass-c-tcp))
+until it has parsed all of them. TCP then slows the peer, and the connection is
+not dropped. What is held passes `max_rx_held` by one read at most. While
+something is held, `timeout_request` does not count, and each piece that is
+parsed starts `timeout_inactivity` again. Up to 7.39.0 the connection was dropped at `max_rx_held`,
+also with a peer that reads its answers. A transport that cannot pause still
+drops it (*"HTTP requests held behind the answers owed passed max_rx_held,
+connection dropped"*).
 
 **A peer that reads slowly can count as one that does not read.** A write ends
 when the kernel has taken the last of it, and the kernel wakes a blocked write
@@ -310,19 +329,17 @@ minimum speed is about:
 |---|---|
 | `30000` (default) | 4 MB / (2 x 30 s) = 68 KB/s, about 550 kbit/s |
 | `120000` | 17 KB/s |
-| `0` | no minimum: only `timeout_inactivity` and `max_rx_held` end the connection |
+| `0` | no minimum: only `timeout_inactivity` ends the connection |
 
 An application that answers later gets at most `max_tx_queue` requests ahead
 of its answers, plus what one read holds: the next requests wait until it has
 answered. So it must answer every request it gets, with `EV_SEND_MESSAGE`: one
 that leaves `max_tx_queue` requests of a connection without an answer holds that
-connection until `timeout_inactivity`. Up to 7.29.3 nothing was held. And if
-the requests held pass `max_rx_held` while it takes its time, the peer is
-dropped: size `max_rx_held` for that as well. The answer it sends to a peer
-that stopped reading looks at the same wait.
+connection until `timeout_inactivity`. Up to 7.29.3 nothing was held. The
+answer it sends to a peer that stopped reading looks at the same wait.
 
 ```C
-/*  a server for peers that may pipeline up to 8 MB of requests, and an
+/*  a server that holds up to 256 KB of requests of each peer, and an
     application that answers at most 64 of them at a time  */
 {
     "name": "http-1",
@@ -330,7 +347,7 @@ that stopped reading looks at the same wait.
     "kw": {
         "max_tx_queue": 64,
         "timeout_tx_stall": 10000,
-        "max_rx_held": 8388608
+        "max_rx_held": 262144
     },
     "children": [{"name": "http-1", "gclass": "C_TCP"}]
 }

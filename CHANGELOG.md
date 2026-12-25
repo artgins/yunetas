@@ -62,6 +62,18 @@
       and its DISCONNECT. Then the broker published its will.
     - `C_IOGATE`, `C_CHANNEL`, `C_WEBSOCKET`, `C_PROT_TCP4H` and `C_PROT_RAW` pass the
       `after_tx` of an `EV_DROP` down, so a yuno can ask it at the gate.
+- **`C_PROT_HTTP_SR` does not drop a peer that sends faster than it is answered.** With
+  `max_rx_held` bytes held it stops reading the peer, and reads again when it has parsed
+  them. Before, it dropped the connection, also with a peer that reads its answers. A peer
+  that does not read is dropped by `timeout_tx_stall`, as before.
+- **A `C_PROT_HTTP_CL` that starts while its last connection closes waits for that close.**
+  Before, there was an ERROR with a stack (*"Initial wrong tcp state"*), the request was
+  dropped with a WARNING, and it went half a second later. It was seen in two gclasses:
+    - `C_IDP_KEYCLOAK`: a web page that reloads the list of accounts after an action.
+    - `C_AUTH_BFF`: a login that waits behind one that the IdP did not answer.
+
+  The client has now its own attribute `connected`. It is false from the stop to the next
+  open, and while the TLS handshake goes on.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

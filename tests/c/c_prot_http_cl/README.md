@@ -44,7 +44,7 @@ gobj_send_event(gobj_http_cl, EV_SEND_MESSAGE, kw, gobj);   // GET /path?a=1&b=x
 ```
 
 `test2` (`main_test2.c` + `c_test2.c`) is about forms and the responses the
-client refuses. The raw server answers with bytes the test writes. Thirteen
+client refuses. The raw server answers with bytes the test writes. Fourteen
 steps, a client each:
 
 | Step | The client | Expected |
@@ -64,6 +64,7 @@ steps, a client each:
 | 11 | sends a POST of 8 MB, gets three responses in one read, and drops at the first with the write in flight | the other two are not published |
 | 12 | sends four POSTs of 4 MB to a server that reads 6 MB/s, `max_tx_queue` 1, `timeout_tx_stall` 500, and one more each second | none refused, all read, nothing logged |
 | 13 | sends a POST of 8 MB and gets a response whose head is 70 KB while the body is still in flight, and sends one more request before the connection closes | `EV_ON_MESSAGE` with `headers_too_large`, ONE warning. The request is refused (`-1`), ONE warning of its own |
+| 14 | gets a response, and is stopped and started twice in one turn | `connected` is false from the stop on. The second connection opens when the first one has closed, and its request is answered. Nothing logged |
 
 Up to 7.29.3 an empty value was left out with an ERROR (the client was unable
 to send an empty password), a NUL cut its value, a value of 6 MB was refused (the form
@@ -75,7 +76,7 @@ With a limit of the queue that counted the requests of the turn, step 5 is red
 Up to 7.30.14 a refused response did not stop the parser, so step 13 is red
 (*"A request sent after a refused response was not refused"*: it went to the
 transport, which threw it away, *"tcp data sent while the connection closes,
-dropped"*).
+dropped"*). Up to 7.39.0 step 14 is red (*"Initial wrong tcp state"*).
 
 ```c
 json_t *kw = json_pack("{s:s, s:s, s:{s:s}, s:{s:s, s:i}}",

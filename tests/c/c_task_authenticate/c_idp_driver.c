@@ -43,7 +43,11 @@
  *               is kept until its answer, and the gbuffer with it. It used
  *               to be freed when the command returned, and given back once
  *               more by the answer (the kw was kept with json_incref() and
- *               given back with KW_DECREF).
+ *               given back with KW_DECREF);
+ *          18. a request that comes while the client of the last one closes
+ *               (its C_TCP in ST_WAIT_STOPPED): it waits for that close and
+ *               goes, 0, with no log. The C_TCP used to be started at once: an
+ *               ERROR ("Initial wrong tcp state") and a WARNING.
  *
  *          The answer of a request that must be dropped is never awaited:
  *          C_IDP_KEYCLOAK serves one request at a time, so the answer of
@@ -89,6 +93,7 @@ typedef struct {
     BOOL        forget_token;       /* set-kc-config before the command */
     int         gone;               /* GONE_*: the answer of the command must be dropped */
     BOOL        with_gbuffer;       /* the kw of the command carries a gbuffer */
+    BOOL        closing;            /* the command comes while the client of the last request closes */
 } step_t;
 
 /***************************************************************************
@@ -97,36 +102,38 @@ typedef struct {
 #define SHORT_TOKEN "{\"access_token\": \"AT\", \"expires_in\": 1}"
 PRIVATE const step_t steps[] = {
     /* 1 */
-    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 8192, 0, 0, -1, "kc_unavailable", 1, 0, "{}", FALSE, GONE_NONE, FALSE, FALSE},
     /* 2 */
-    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 1, 0, 0, NULL, 2, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 3 */
-    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 9, 0, -1, "kc_unavailable", 3, 0, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 4 */
-    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 1, 0, NULL, 1, 2, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 5 */
-    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 9, -1, "kc_unavailable", 1, 3, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 6 */
-    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE, FALSE},
+    {"delete-idp-user", 0, 0, 1, -1, "kc_unavailable", 1, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 7 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": \"1\"}", FALSE, GONE_NONE, FALSE, FALSE},
     /* 8 */
-    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
+    {"list-idp-users", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 9-10 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": -5}", TRUE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 11-12 */
     {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1,
-        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
+        "{\"access_token\": \"AT\", \"expires_in\": 9223372036854775807}", TRUE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 13-14 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 1, 1, "{\"access_token\": \"AT\", \"expires_in\": 0}", TRUE, GONE_NONE, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, FALSE},
     /* 15-16: two GETs each, the one dropped and the "sync" one  */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED, FALSE},
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_CLOSED, FALSE, FALSE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 2, NULL, FALSE, GONE_TAKEN, FALSE, FALSE},
     /* 17 */
-    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, TRUE},
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, TRUE, FALSE},
+    /* 18 */
+    {"get-idp-user", 0, 0, 0, 0, NULL, 0, 1, NULL, FALSE, GONE_NONE, FALSE, TRUE},
 };
 #define NSTEPS ((int)(sizeof(steps)/sizeof(steps[0])))
 
@@ -166,6 +173,7 @@ typedef struct _PRIVATE_DATA {
 GOBJ_DEFINE_GCLASS(C_IDP_CHANNEL);
 GOBJ_DEFINE_GCLASS(C_IDP_DRIVER);
 GOBJ_DEFINE_EVENT(EV_IDP_ANSWER);
+GOBJ_DEFINE_EVENT(EV_CLIENT_CLOSING);   // posted to itself: the turn after the end of a request
 
 
 
@@ -231,6 +239,15 @@ PRIVATE int mt_pause(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     clear_timeout0(priv->timer);
+    if(priv->step < NSTEPS) {
+        gobj_log_error(gobj, 0,
+            "function", "%s", __FUNCTION__,
+            "msgset",   "%s", MSGSET_APP,
+            "msg",      "%s", TEST_NAME ": the yuno ended before the last step",
+            "step",     "%d", priv->step + 1,
+            NULL
+        );
+    }
     return 0;
 }
 
@@ -409,6 +426,29 @@ PRIVATE void post_step(hgobj gobj)
 }
 
 /***************************************************************************
+ *  Step 18 says nothing if the client is not closing
+ ***************************************************************************/
+PRIVATE void check_client_is_closing(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *dl = gobj_match_children_tree(priv->gobj_idp, json_pack("{s:s}", "__gclass_name__", C_TCP));
+    hgobj gobj_tcp = (hgobj)(size_t)json_integer_value(json_array_get(dl, 0));
+    const char *state = gobj_tcp? gobj_current_state(gobj_tcp) : "no client";
+    if(strcmp(state, ST_WAIT_STOPPED) != 0) {
+        gobj_log_error(gobj, 0,
+            "function", "%s", __FUNCTION__,
+            "msgset",   "%s", MSGSET_APP,
+            "msg",      "%s", TEST_NAME ": the client is not closing when the command comes",
+            "step",     "%d", priv->step + 1,
+            "state",    "%s", state,
+            NULL
+        );
+    }
+    gobj_free_iter(dl);
+}
+
+/***************************************************************************
  *  What the current step must leave
  ***************************************************************************/
 PRIVATE void check_step(hgobj gobj, json_t *kw)
@@ -520,13 +560,27 @@ PRIVATE int ac_idp_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     check_step(gobj, kw);
 
     priv->step++;
-    if(priv->step < NSTEPS) {
+    if(priv->step < NSTEPS && steps[priv->step].closing) {
+        gobj_post_event(gobj, EV_CLIENT_CLOSING, json_object(), gobj);
+    } else if(priv->step < NSTEPS) {
         post_step(gobj);
     } else {
         gobj_stop_tree(gobj_find_service("__idp_side__", TRUE));
         priv->dying = TRUE;
         set_timeout0(priv->timer, 300);
     }
+
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
+ *  The last request ended in the turn before, and its client was stopped
+ ***************************************************************************/
+PRIVATE int ac_client_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    check_client_is_closing(gobj);
+    post_step(gobj);
 
     KW_DECREF(kw)
     return 0;
@@ -606,6 +660,7 @@ PUBLIC int register_c_idp_driver(void)
 
     ev_action_t st_idle[] = {
         {EV_IDP_ANSWER,     ac_idp_answer,  0},
+        {EV_CLIENT_CLOSING, ac_client_closing, 0},
         {EV_TIMEOUT,        ac_timer,       0},
         {EV_STOPPED,        ac_stopped,     0},
         {0, 0, 0}
@@ -616,6 +671,7 @@ PUBLIC int register_c_idp_driver(void)
     };
     event_type_t event_types[] = {
         {EV_IDP_ANSWER,     0},
+        {EV_CLIENT_CLOSING, 0},
         {EV_TIMEOUT,        0},
         {EV_STOPPED,        0},
         {0, 0}

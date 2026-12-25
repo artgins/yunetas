@@ -52,11 +52,16 @@
  *             of 8 MB it answers is still being written: the connection
  *             is dropped and closes later, when the write ends. A request
  *             sent in between is refused (-1), with ONE warning of its own.
+ *         14. A client stopped and started twice in one turn, with its
+ *             connection open: `connected` is FALSE from the stop on, the
+ *             second connection opens when the first one has closed, and
+ *             its request is answered. Nothing is logged.
  *
- *          The server has ONE channel, so a step that ends on the close of
- *          its client starts the next one only when the server has seen
- *          that close too. On a loaded machine (ctest -j8 on riscv64) the
+ *          A step that ends on the close of its client starts the next one
+ *          only when the server has seen that close too. With ONE channel
+ *          in the server, on a loaded machine (ctest -j8 on riscv64) the
  *          next client came first and was refused ("no free child tree").
+ *          The second channel is for step 14, which does not wait.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -101,6 +106,7 @@ enum {
     STEP_DROP,
     STEP_SLOW,
     STEP_REFUSED_IN_FLIGHT,
+    STEP_RESTART,
     STEP_END
 };
 
@@ -118,6 +124,7 @@ PRIVATE void start_step(hgobj gobj);
  ***************************************************************************/
 GOBJ_DEFINE_EVENT(EV_NEXT_STEP);
 GOBJ_DEFINE_EVENT(EV_SEND_AFTER_REFUSAL);
+GOBJ_DEFINE_EVENT(EV_RESTART_CLIENT);
 
 /*---------------------------------------------*
  *      Attributes
@@ -854,6 +861,9 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 }
             }
 
+        } else if(priv->step == STEP_RESTART) {
+            send_post(gobj, "/restart", "");
+
         } else if(priv->step == STEP_DROP || priv->step == STEP_REFUSED_IN_FLIGHT) {
             send_big_post(gobj, STALLED_BODY);
 
@@ -920,6 +930,14 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 priv->step_done = TRUE;
                 gobj_post_event(gobj, EV_NEXT_STEP, json_object(), gobj);
             }
+        } else if(priv->step == STEP_RESTART) {
+            bad = (status != 200);
+            if(priv->responses == 1) {
+                gobj_post_event(gobj, EV_RESTART_CLIENT, json_object(), gobj);
+            } else if(!priv->step_done) {
+                priv->step_done = TRUE;
+                gobj_post_event(gobj, EV_NEXT_STEP, json_object(), gobj);
+            }
         } else if(priv->step == STEP_GOOD_THEN_GARBAGE) {
             bad = (status != 200) || kw_has_key(kw, "protocol_error");
         } else if(priv->step == STEP_GARBAGE || priv->step == STEP_RAW_REFUSED) {
@@ -971,7 +989,7 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             if(priv->requests == 0 && check_forms(gobj, channel)) {
                 priv->requests++;
             }
-        } else if(priv->step == STEP_READS) {
+        } else if(priv->step == STEP_READS || priv->step == STEP_RESTART) {
             answer_requests(gobj, channel);
         } else if(strstr(gbuffer_cur_rd_pointer(priv->received), "\r\n\r\n")) {
             priv->requests++;
@@ -1018,6 +1036,38 @@ PRIVATE int ac_send_after_refusal(hgobj gobj, gobj_event_t event, json_t *kw, hg
 }
 
 /***************************************************************************
+ *  Step 14: the client stopped and started twice in one turn. The start
+ *  waits for the close of the connection, and the second stop takes it back
+ ***************************************************************************/
+PRIVATE int ac_restart_client(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    BOOL connected_before = gobj_read_bool_attr(priv->gobj_client, "connected");
+    gobj_stop(priv->gobj_client);
+    gobj_state_t transport = gobj_current_state(gobj_bottom_gobj(priv->gobj_client));
+    gobj_start(priv->gobj_client);
+    BOOL connected_after = gobj_read_bool_attr(priv->gobj_client, "connected");
+    gobj_stop(priv->gobj_client);
+    gobj_start(priv->gobj_client);
+
+    if(!connected_before || connected_after || strcmp(transport, ST_WAIT_STOPPED) != 0) {
+        gobj_log_error(gobj, 0,
+            "function",         "%s", __FUNCTION__,
+            "msgset",           "%s", MSGSET_INTERNAL,
+            "msg",              "%s", "The connection of a stopped client is not said to be closing",
+            "connected_before", "%d", connected_before,
+            "connected_after",  "%d", connected_after,
+            "transport",        "%s", transport,
+            NULL
+        );
+    }
+
+    JSON_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  raw_body_data: the head of a response, with the headers of its own
  ***************************************************************************/
 PRIVATE int ac_on_header(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -1048,6 +1098,7 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
 
     } else if(src == priv->gobj_client && priv->step != STEP_FORMS && priv->step != STEP_SLOW &&
+            priv->step != STEP_RESTART &&
             priv->step < STEP_END && !priv->step_done) {
         priv->step_done = TRUE;
         int expected = 1;
@@ -1156,6 +1207,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,               ac_on_close,                0},
         {EV_NEXT_STEP,              ac_next_step,               0},
         {EV_SEND_AFTER_REFUSAL,     ac_send_after_refusal,      0},
+        {EV_RESTART_CLIENT,         ac_restart_client,          0},
         {EV_TIMEOUT_PERIODIC,       ac_timeout,                 0},
         {EV_TIMEOUT,                ac_timeout,                 0},
         {EV_STOPPED,                ac_stopped,                 0},
@@ -1174,6 +1226,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,               0},
         {EV_NEXT_STEP,              0},
         {EV_SEND_AFTER_REFUSAL,     0},
+        {EV_RESTART_CLIENT,         0},
         {EV_TIMEOUT_PERIODIC,       0},
         {EV_TIMEOUT,                0},
         {EV_STOPPED,                0},
