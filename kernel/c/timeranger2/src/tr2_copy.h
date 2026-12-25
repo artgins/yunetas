@@ -16,6 +16,11 @@
  ****************************************************************************/
 #pragma once
 
+#include <stdio.h>
+#include <dirent.h>
+#include <limits.h>
+#include <sys/stat.h>
+
 #include <gtypes.h>
 
 #include "timeranger2.h"
@@ -23,6 +28,41 @@
 #ifdef __cplusplus
 extern "C"{
 #endif
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+#define COPY_WALK_DEPTH     32      // directories one in another
+#define COPY_IO_SIZE        (256*1024)
+#define COPY_LINE_SIZE      (PATH_MAX*6 + 128)  // a path with every byte written \uXXXX
+
+#define COPY_TREE           "store"
+#define COPY_LIST           "files.jsonl"
+#define COPY_MANIFEST       "manifest.json"
+#define COPY_OWNER          "store.json"        // of which store are the copies of a directory
+#define NEW_PREFIX          ".new-"
+#define OLD_PREFIX          ".old-"
+
+/***************************************************************
+ *              Structures
+ ***************************************************************/
+/*
+ *  A walk of a tree that can stop between two entries
+ */
+typedef struct {
+    char root[PATH_MAX];
+    char rel[PATH_MAX];             // the entry in hand, from the root. "": the root
+    DIR *dirs[COPY_WALK_DEPTH];     // the directories open, one in another
+    size_t lens[COPY_WALK_DEPTH];   // the length of each one in `rel`
+    int depth;
+} tree_walk_t;
+
+typedef enum {
+    WALK_ERROR = -1,
+    WALK_END = 0,
+    WALK_ENTRY,         // rel: an entry of a directory
+    WALK_LEFT           // rel: a directory whose entries are over
+} walk_result_t;
 
 /***************************************************************
  *              Prototypes
@@ -70,6 +110,50 @@ PUBLIC int tr2_md2_can_be_cut(const char *md2_path, off_t size);
  *  not the master any more. Nothing, if it is not stopped.
  */
 PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger);
+
+/***************************************************************
+ *              Tools of a copy, for tr2_ship.c too
+ ***************************************************************/
+/*
+ *  `<root>/<rel>`: 0, or -1 with errno
+ */
+PUBLIC int tr2_join_path(char *bf, size_t bfsize, const char *root, const char *rel);
+PUBLIC json_int_t tr2_mtime_of(const struct stat *st);     // nanoseconds
+PUBLIC BOOL tr2_path_is_inside(const char *rel);            // a path of a list stays inside its tree
+
+PUBLIC int tr2_walk_enter(tree_walk_t *walk);               // 0, or -1 with errno
+PUBLIC walk_result_t tr2_walk_next(tree_walk_t *walk);      // WALK_ERROR: with errno
+PUBLIC void tr2_walk_close(tree_walk_t *walk);
+
+/*
+ *  A line of a list, [path, size, mtime]. The read: 1, 0 at the end, -1 when it
+ *  is damaged. `line` has COPY_LINE_SIZE, `pjn_line` is yours, `ppath` is of it.
+ */
+PUBLIC int tr2_write_list_line(FILE *file, const char *path, json_int_t size, json_int_t mtime);
+PUBLIC int tr2_read_list_line(
+    FILE *file,
+    char *line,
+    json_t **pjn_line,
+    const char **ppath,
+    json_int_t *psize,
+    json_int_t *pmtime
+);
+
+PUBLIC int tr2_write_json_file(const char *path, json_t *jn, mode_t mode, BOOL sync);  // jn not owned
+PUBLIC json_t *tr2_read_json_file(const char *path);
+
+PUBLIC BOOL tr2_is_copy_id(const char *name);
+PUBLIC BOOL tr2_is_copy(const char *base, const char *name);
+PUBLIC json_t *tr2_list_copy_names(const char *base);       // the oldest first, with names that are no copy
+PUBLIC BOOL tr2_find_entry(const char *base, const char *prefix, char *name, size_t name_size);
+PUBLIC int tr2_retire_copy(hgobj gobj, const char *base, const char *copy_id);
+
+/*
+ *  A unit of the removal of every entry of `base` that begins with one of
+ *  `prefixes` (it ends with NULL). `walk` has depth 0 the first time.
+ *  Return 1: there is more, 0: nothing is left, -1: it cannot be (logged)
+ */
+PUBLIC int tr2_remove_unit(hgobj gobj, tree_walk_t *walk, const char *base, const char **prefixes);
 
 #ifdef __cplusplus
 }

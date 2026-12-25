@@ -112,6 +112,7 @@ set(SRCS
     test_sync
     test_start_sync
     test_store_copy
+    test_ship_copy
     test_stats_history
     test_cipher_groups
     test_cipher_core_dump
@@ -208,6 +209,11 @@ foreach(test ${SRCS})
         # The test sees each fsync that the store asks, and fails one, in its
         # own __wrap_yev_start_event()
         target_link_options(${binary} PRIVATE "-Wl,--wrap=yev_start_event")
+    endif()
+    if(test STREQUAL "test_ship_copy")
+        # The test has slices of one unit in its own __wrap_test_msectimer(),
+        # and a disk that fails in __wrap_syncfs()
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=syncfs")
     endif()
     if(test STREQUAL "test_store_copy")
         # Each step of the copy does one unit of work with the test's own

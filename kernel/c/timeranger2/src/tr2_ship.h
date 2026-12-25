@@ -1,0 +1,196 @@
+/****************************************************************************
+ *          tr2_ship.h
+ *
+ *          The shipping of a copy of a store (tranger2_open_copy()) to
+ *          another machine: what the node of the store does with the files of
+ *          the copy, and what the keeper of the copies does with its own ones.
+ *          See DESIGN-store-copy.md, section 7.
+ *
+ *          No frame, no link and no timer is here: C_COPY_SENDER and
+ *          C_COPY_RECEIVER have them. Each job works in slices of `max_ms`.
+ *
+ *          A copy is named "<database>/<copy_id>". The lines of its list
+ *          (files.jsonl) are counted from 1, and line 0 is the list itself.
+ *
+ *          Copyright (c) 2026, ArtGins.
+ *          All Rights Reserved.
+ ****************************************************************************/
+#pragma once
+
+#include <gtypes.h>
+#include <helpers.h>
+#include <yev_loop.h>
+
+#ifdef __cplusplus
+extern "C"{
+#endif
+
+/***************************************************************
+ *              Constants
+ ***************************************************************/
+#define TR2_SHIP_WHY_SIZE   (PATH_MAX + 256)
+
+typedef enum {
+    TR2_SHIP_FAILED = -1,   // `why` says the cause
+    TR2_SHIP_IDLE = 0,      // nothing to do, until the other side or the disk says something
+    TR2_SHIP_BUSY,          // there is more to do: call again soon
+    TR2_SHIP_CHUNK,         // origin: a part of a file was read
+    TR2_SHIP_GONE,          // origin: the copy was removed (copies_kept, delete-copy)
+    TR2_SHIP_CHANGED,       // origin: a file of a plain directory is not the one of its list
+    TR2_SHIP_DONE           // the copy is whole in the keeper, or the check of a copy ended
+} tr2_ship_t;
+
+/***************************************************************
+ *              The node of the store
+ ***************************************************************/
+typedef struct tr2_outgoing_s tr2_outgoing_t;
+
+typedef struct {
+    json_int_t line;
+    json_int_t offset;
+    size_t size;                        // the bytes in the buffer
+    BOOL last;                          // the file ends here, with `sha256`
+    char sha256[SHA256_HEX_LEN + 1];    // of the whole file
+} tr2_chunk_t;
+
+/*
+ *  The copy of the directory `copy_path`. `tree`: where its files are, when
+ *  they are not in the copy (a plain directory: its files can change). NULL:
+ *  they are in the copy. Return NULL (logged) if it cannot be read.
+ */
+PUBLIC tr2_outgoing_t *tr2_open_outgoing(hgobj gobj, const char *copy_path, const char *tree);
+PUBLIC void tr2_close_outgoing(tr2_outgoing_t *out);
+
+/*
+ *  Read its list, to know its sha256. BUSY, IDLE (it is known), GONE or FAILED
+ */
+PUBLIC tr2_ship_t tr2_outgoing_step(tr2_outgoing_t *out, int max_ms);
+
+/*
+ *  What the keeper needs to know of the copy, once it is IDLE: {"copy",
+ *  "manifest", "list_size", "list_sha256"}. Return is yours.
+ */
+PUBLIC json_t *tr2_outgoing_begin(tr2_outgoing_t *out);
+
+/*
+ *  What the keeper asks for, a json of a peer: "lines", or "line" with
+ *  "have" and "have_sha256". Return 0, or -1 when it is not good (not logged).
+ */
+PUBLIC int tr2_outgoing_want(tr2_outgoing_t *out, json_t *kw);  // kw not owned
+
+/*
+ *  Read the next part of what was asked for. CHUNK, IDLE (nothing is
+ *  asked for), BUSY, GONE, CHANGED or FAILED.
+ */
+PUBLIC tr2_ship_t tr2_outgoing_read(
+    tr2_outgoing_t *out,
+    char *bf,
+    size_t bfsize,
+    int max_ms,
+    tr2_chunk_t *chunk
+);
+PUBLIC const char *tr2_outgoing_why(tr2_outgoing_t *out);
+
+/***************************************************************
+ *              The keeper of the copies
+ ***************************************************************/
+typedef struct tr2_arriving_s tr2_arriving_t;
+typedef void (*tr2_ship_wake_t)(void *user_data);
+
+typedef struct {
+    yev_loop_h yev_loop;        // NULL: what goes to the disk blocks (syncfs())
+    int copies_kept;            // 0: all of them
+    int min_free_percent;       // of the disk, after the copy
+    json_int_t window;          // bytes asked for and not received
+    tr2_ship_wake_t wake;       // the disk has something: call tr2_arriving_step()
+    void *user_data;
+} tr2_arriving_cfg_t;
+
+/*
+ *  The copy that `jn_begin` says, with the bytes of a peer, arrives to
+ *  `node_directory` (<copies_directory>/<node>). Return NULL when it is
+ *  refused, and `why` has the cause (not logged).
+ */
+PUBLIC tr2_arriving_t *tr2_open_arriving(
+    hgobj gobj,
+    const char *node_directory,
+    json_t *jn_begin,           // not owned
+    const tr2_arriving_cfg_t *cfg,
+    char *why,                  // TR2_SHIP_WHY_SIZE
+    BOOL *own_fault             // the cause is of this machine, not of the peer
+);
+
+/*
+ *  What arrived stays in the disk, for the next time
+ */
+PUBLIC void tr2_close_arriving(tr2_arriving_t *arriving);
+
+/*
+ *  BUSY, IDLE, DONE or FAILED. After each call, tr2_arriving_want() has what
+ *  to ask the node for, until it returns NULL. Return of it is yours.
+ */
+PUBLIC tr2_ship_t tr2_arriving_step(tr2_arriving_t *arriving, int max_ms);
+PUBLIC json_t *tr2_arriving_want(tr2_arriving_t *arriving);
+
+/*
+ *  A part of a file: "line", "offset", and "sha256" in the last one. Return
+ *  0, or -1: tr2_arriving_why()
+ */
+PUBLIC int tr2_arriving_data(
+    tr2_arriving_t *arriving,
+    json_t *kw,                 // not owned
+    const char *data,
+    size_t size
+);
+PUBLIC const char *tr2_arriving_why(tr2_arriving_t *arriving, BOOL *own_fault, BOOL *no_space);
+
+/*
+ *  {"copy", "state", "files", "bytes", "files_here", "bytes_here",
+ *  "bytes_new"}. Return is yours.
+ */
+PUBLIC json_t *tr2_arriving_report(tr2_arriving_t *arriving);
+
+/*
+ *  The copies of a node: a list (yours) with a row for each copy, whole or
+ *  arriving, with the fields of its manifest that a list needs
+ */
+PUBLIC json_t *tr2_list_kept_copies(hgobj gobj, const char *node_directory);
+
+/*
+ *  Take a copy out, also one that is arriving and nobody receives now. Its
+ *  files go with tr2_open_removal(). Return 0, or -1 (logged).
+ */
+PUBLIC int tr2_delete_kept_copy(
+    hgobj gobj,
+    const char *node_directory,
+    const char *name,
+    const char *copy_id
+);
+
+/*
+ *  Remove the files of the deleted copies of `name`. BUSY, DONE, or FAILED
+ *  (logged: the next copy that arrives tries it again)
+ */
+typedef struct tr2_removal_s tr2_removal_t;
+PUBLIC tr2_removal_t *tr2_open_removal(hgobj gobj, const char *node_directory, const char *name); // NULL: logged
+PUBLIC tr2_ship_t tr2_removal_step(tr2_removal_t *removal, int max_ms);
+PUBLIC void tr2_close_removal(tr2_removal_t *removal);
+
+/***************************************************************
+ *              The check of a copy in the keeper
+ ***************************************************************/
+typedef struct tr2_check_s tr2_check_t;
+
+/*
+ *  Read each file again and compare it with the sha256 that it had when it
+ *  arrived. A damaged one loses it, so no copy links that file again. The
+ *  result stays in check.json of the copy.
+ */
+PUBLIC tr2_check_t *tr2_open_check(hgobj gobj, const char *copy_path);  // NULL: logged
+PUBLIC tr2_ship_t tr2_check_step(tr2_check_t *check, int max_ms);       // BUSY, DONE, or FAILED (logged)
+PUBLIC json_t *tr2_check_report(tr2_check_t *check);    // yours: {"checked_t", "check", "damaged_files", "damaged"}
+PUBLIC void tr2_close_check(tr2_check_t *check);
+
+#ifdef __cplusplus
+}
+#endif
