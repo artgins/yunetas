@@ -129,6 +129,8 @@ PRIVATE void close_session(hgobj channel);
 PRIVATE hgobj wire_of(hgobj channel);
 PRIVATE int test_accept_without_key(hgobj gobj, hgobj client);
 PRIVATE int check_lost_nodes(hgobj gobj, const char *expected, const char *what);
+PRIVATE void set_last_seen_old(hgobj gobj, const char *uuid);
+PRIVATE int check_last_seen(hgobj gobj, json_t *node, const char *what);
 
 /***************************************************************************
  *          Data: config, public data, private data
@@ -193,6 +195,7 @@ typedef struct _PRIVATE_DATA {
 
     hgobj node_back;        // case 61: the session of the node that comes back in time
     hgobj node_not_it;      // case 61: a session with the uuid of a node, and not its key
+    int nodes_seen;         // case 61: records of uuid-lost-10 written with the last_seen of now
     hgobj node_always;      // case 61: a node connected while timeout_node_lost goes from 0 to 1
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
@@ -5204,7 +5207,14 @@ PRIVATE int test_stop_outside_shutdown(hgobj gobj)
             gobj_read_integer_attr(priv->cc, "rxMsgsec") == 0) {
         ret += fail(gobj, "a tick measured the messages before the pause", "");
     }
+    hgobj treedb = gobj_find_service("treedb_controlcenter", TRUE);
+    set_last_seen_old(gobj, "uuid-lost-10");
+    gobj_subscribe_event(treedb, EV_TREEDB_NODE_UPDATED, 0, gobj);
     gobj_pause(priv->cc);
+    close_session(priv->node_always);
+    if(priv->nodes_seen != 1) {
+        ret += fail(gobj, "61: the pause writes the last_seen of the node connected", "");
+    }
     ret += check_lost_nodes(gobj, "", "61: the pause ends the alerts");
     if(gobj_read_integer_attr(priv->cc, "txMsgsec") != 0 ||
             gobj_read_integer_attr(priv->cc, "rxMsgsec") != 0) {
@@ -5723,6 +5733,9 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
  *      which nodes have it.
  *      With timeout_node_lost 0 one node leaves (uuid-lost-9) and one stays
  *      (uuid-lost-10): once it is 1 again, the first has its alert.
+ *      The alert says since when, or, of a node whose close was not noted
+ *      (uuid-lost-9), when it was last seen: a close writes its last_seen,
+ *      and the pause (phase 5) the one of the nodes connected.
  ***************************************************************************/
 #define LOST_NODES 8
 #define LOST_9     6    // it leaves with timeout_node_lost 0
@@ -5763,6 +5776,34 @@ PRIVATE int check_lost_nodes(hgobj gobj, const char *expected, const char *what)
         }
     }
     return strcmp(ids, expected)==0? 0 : fail(gobj, what, ids);
+}
+
+PRIVATE int check_lost_detail(hgobj gobj, const char *uuid, const char *expected)
+{
+    size_t idx; json_t *jn_alert;
+    json_array_foreach(gobj_read_json_attr(gobj_yuno(), "alerts"), idx, jn_alert) {
+        if(strcmp(kw_get_str(gobj, jn_alert, "id", "", 0), uuid)==0) {
+            const char *detail = kw_get_str(gobj, jn_alert, "detail", "", 0);
+            return strstr(detail, expected)? 0 : fail(gobj, "61: the time of the alert", detail);
+        }
+    }
+    return fail(gobj, "61: no alert to look at its time", uuid);
+}
+
+/*  As if its last open were of 2001  */
+PRIVATE void set_last_seen_old(hgobj gobj, const char *uuid)
+{
+    json_decref(gobj_update_node(gobj_find_service("treedb_controlcenter", TRUE), "nodes",
+        json_pack("{s:s, s:I}", "id", uuid, "last_seen", (json_int_t)1000000000), 0, gobj));
+}
+
+/*  0: it is of now  */
+PRIVATE int check_last_seen(hgobj gobj, json_t *node, const char *what)
+{
+    json_int_t last_seen = kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER);
+    char text[NAME_MAX];
+    snprintf(text, sizeof(text), "last_seen %lld", (long long)last_seen);
+    return (time(NULL) - last_seen < 60)? 0 : fail(gobj, what, text);
 }
 
 PRIVATE int refuse_node(hgobj gobj, const char *uuid)
@@ -5829,7 +5870,12 @@ PRIVATE int test_nodes_leave(hgobj gobj)
             0, "accepted", "61: accept-node");
     }
     hgobj channel9 = open_lost_node(gobj, LOST_9, lost_nodes[LOST_9].host);
+    set_last_seen_old(gobj, lost_nodes[LOST_9].uuid);
     agent_channel_closes(gobj, channel9);
+    json_t *jn_left = gobj_get_node(treedb, "nodes", json_pack("{s:s}", "id", lost_nodes[LOST_9].uuid), 0, gobj);
+    ret += check_last_seen(gobj, jn_left, "61: a close writes last_seen");
+    JSON_DECREF(jn_left)
+    set_last_seen_old(gobj, lost_nodes[LOST_9].uuid);
     close_session(channel9);
     priv->node_always = open_lost_node(gobj, LOST_10, lost_nodes[LOST_10].host);
     gobj_write_integer_attr(priv->cc, "timeout_node_lost", 1);
@@ -5855,6 +5901,8 @@ PRIVATE int test_nodes_lost(hgobj gobj)
 
     ret += check_lost_nodes(gobj, "uuid-lost-9 uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
         "61: the nodes that did not come back");
+    ret += check_lost_detail(gobj, "uuid-lost-1", "is not connected since 20");
+    ret += check_lost_detail(gobj, "uuid-lost-9", "is not connected, last seen 2001-09-09");
     ret += set_lost_alert(gobj, "uuid-lost-9", FALSE);
     hgobj channel = open_lost_node(gobj, 0, "lost-1-back");
     ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
@@ -5882,7 +5930,6 @@ PRIVATE int test_nodes_lost(hgobj gobj)
     close_session(channel2);
     close_session(priv->node_back);
     close_session(priv->node_not_it);
-    close_session(priv->node_always);
     return ret;
 }
 
@@ -6013,6 +6060,23 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 }
 
 /***************************************************************************
+ *  A record written while the control center pauses (case 61)
+ ***************************************************************************/
+PRIVATE int ac_node_updated(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *node = kw_get_dict(gobj, kw, "node", 0, KW_REQUIRED);
+    if(strcmp(kw_get_str(gobj, node, "id", "", 0), "uuid-lost-10")==0) {
+        if(check_last_seen(gobj, node, "61: the last_seen of a pause") == 0) {
+            priv->nodes_seen++;
+        }
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+
+/***************************************************************************
  *  EV_PERMISSIONS_CHANGED of the control center (case 15)
  ***************************************************************************/
 PRIVATE int ac_permissions_changed(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
@@ -6089,6 +6153,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,                ac_timeout,         0},
         {EV_STOPPED,                ac_stopped,         0},
         {EV_PERMISSIONS_CHANGED,    ac_permissions_changed, 0},
+        {EV_TREEDB_NODE_UPDATED,    ac_node_updated,    0},
         {0, 0, 0}
     };
 
@@ -6101,6 +6166,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TIMEOUT,                0},
         {EV_STOPPED,                0},
         {EV_PERMISSIONS_CHANGED,    0},
+        {EV_TREEDB_NODE_UPDATED,    0},
         {0, 0}
     };
 

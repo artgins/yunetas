@@ -80,6 +80,11 @@
   made that half whole. The request that came next took it as its own answer. In
   `C_AUTH_BFF`, that is the answer of the IdP to the login of another user. No case of it
   was seen: it needs an IdP that answers with no `Content-Length` and stops in the middle.
+- **The alert `node_lost` of the control center does not give a wrong time.** For a node
+  that was not connected when the control center started, it said that the agent was not
+  connected since that start. Now it says when the node was last seen.
+- **`last_seen` of a node is when it was last connected.** The control center wrote it when an
+  agent connected, and not when it left. For a node connected during 20 days, it said 20 days ago.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

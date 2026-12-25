@@ -260,9 +260,9 @@
 /*  The shortest window of those WARNINGs, in seconds  */
 #define MARK_SAID_WINDOW_MIN        60
 
-/*  An open with nothing else changed writes the last_seen of its node
- *  only when it is this old, in seconds: a link that comes and goes does
- *  not append a record at every open  */
+/*  An open with nothing else changed, and a close, write the last_seen of
+ *  their node only when it is this old, in seconds: a link that comes and
+ *  goes does not append a record at every open  */
 #define LAST_SEEN_STEP  3600
 
 /*  A store event that does not come from the store: one warning per this
@@ -510,7 +510,9 @@ PRIVATE void arm_drops_timer(hgobj gobj);
 PRIVATE BOOL node_has_lost_alert(hgobj gobj, json_t *node);
 PRIVATE json_t *presented_keys_by_uuid(hgobj gobj);
 PRIVATE BOOL node_is_connected(hgobj gobj, json_t *node, json_t *jn_presented);
-PRIVATE void note_lost_node(hgobj gobj, json_t *node);
+PRIVATE void note_lost_node(hgobj gobj, json_t *node, json_int_t since);
+PRIVATE void save_last_seen(hgobj gobj, json_t *node, json_int_t now);
+PRIVATE void save_last_seen_of_connected(hgobj gobj);
 PRIVATE void review_lost_node(hgobj gobj, json_t *node);
 PRIVATE void restart_time_of_lost_nodes(hgobj gobj);
 PRIVATE void note_nodes_not_connected(hgobj gobj);
@@ -1355,6 +1357,7 @@ PRIVATE int mt_pause(hgobj gobj)
         gobj_stop_tree(priv->gobj_top_side);
     }
     if(priv->gobj_input_side) {
+        save_last_seen_of_connected(gobj);
         if(gobj_is_playing(priv->gobj_input_side)) {
             gobj_pause(priv->gobj_input_side);
         }
@@ -6403,12 +6406,66 @@ PRIVATE BOOL node_is_connected(
 }
 
 /***************************************************************************
- *  A node without its agent, from now. Whether another agent of it is
- *  connected is looked at when its time ends (say_lost_nodes()).
+ *  The agent of the node was here until now: its last_seen is not only the
+ *  time of its last open, which a node connected for days has far behind
+ ***************************************************************************/
+PRIVATE void save_last_seen(
+    hgobj gobj,
+    json_t *node,   // NOT owned
+    json_int_t now
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(now - kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) < LAST_SEEN_STEP) {
+        return;
+    }
+    json_t *written = gobj_update_node(
+        priv->gobj_treedb_controlcenter,
+        "nodes",
+        json_pack("{s:s, s:I}",
+            "id", kw_get_str(gobj, node, "id", "", KW_REQUIRED),
+            "last_seen", now
+        ),
+        0,
+        gobj
+    );
+    JSON_DECREF(written)    // NULL: Error already logged
+}
+
+/***************************************************************************
+ *  A pause closes the sessions when the treedb is closed already
+ ***************************************************************************/
+PRIVATE void save_last_seen_of_connected(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_treedb_controlcenter) {
+        return;     // Error already logged
+    }
+    json_int_t now = (json_int_t)time(NULL);
+    json_t *jn_keys = presented_keys_by_uuid(gobj);
+    json_t *jn_nodes = gobj_list_nodes(priv->gobj_treedb_controlcenter, "nodes", 0, 0, gobj);
+    size_t idx; json_t *jn_node;
+    json_array_foreach(jn_nodes, idx, jn_node) {
+        const char *node_id = kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED);
+        if(json_object_get(jn_keys, node_id)) {
+            save_last_seen(gobj, jn_node, now);
+        }
+    }
+    JSON_DECREF(jn_nodes)
+    JSON_DECREF(jn_keys)
+}
+
+/***************************************************************************
+ *  A node without its agent. Whether another agent of it is connected is
+ *  looked at when its time ends (say_lost_nodes()). `since`: when its agent
+ *  left, 0 when this process did not see it.
  ***************************************************************************/
 PRIVATE void note_lost_node(
     hgobj gobj,
-    json_t *node    // NOT owned
+    json_t *node,   // NOT owned
+    json_int_t since
 )
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -6420,9 +6477,10 @@ PRIVATE void note_lost_node(
             kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) <= 0) {  // it never connected
         return;
     }
-    json_object_set_new(priv->lost_nodes, node_id, json_pack("{s:s, s:I, s:I, s:b}",
+    json_object_set_new(priv->lost_nodes, node_id, json_pack("{s:s, s:I, s:I, s:I, s:b}",
         "hostname", kw_get_str(gobj, node, "hostname", "", 0),
-        "since", (json_int_t)time(NULL),
+        "since", since,
+        "last_seen", kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER),
         "until", (json_int_t)start_msectimer(timeout * 1000),
         "said", 0
     ));
@@ -6446,7 +6504,7 @@ PRIVATE void review_lost_node(
             node_is_connected(gobj, node, json_object_get(jn_keys, node_id))) {
         forget_lost_node(gobj, node_id);
     } else {
-        note_lost_node(gobj, node);
+        note_lost_node(gobj, node, 0);
     }
     JSON_DECREF(jn_keys)
 }
@@ -6468,7 +6526,7 @@ PRIVATE void note_nodes_not_connected(hgobj gobj)
     json_array_foreach(jn_nodes, idx, jn_node) {
         const char *node_id = kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED);
         if(!node_is_connected(gobj, jn_node, json_object_get(jn_keys, node_id))) {
-            note_lost_node(gobj, jn_node);
+            note_lost_node(gobj, jn_node, 0);
         }
     }
     JSON_DECREF(jn_nodes)
@@ -6560,15 +6618,17 @@ PRIVATE void say_lost_nodes(hgobj gobj)
             json_object_del(priv->lost_nodes, node_id);     // not accepted, or another agent of it is connected
             continue;
         }
-        char since[90];
-        t2timestamp(since, sizeof(since), (time_t)kw_get_int(gobj, jn_lost, "since", 0, KW_REQUIRED), TRUE);
+        json_int_t since = kw_get_int(gobj, jn_lost, "since", 0, KW_REQUIRED);
+        char when[90];
+        t2timestamp(when, sizeof(when),
+            (time_t)(since? since : kw_get_int(gobj, jn_lost, "last_seen", 0, KW_REQUIRED)), TRUE);
         json_object_set_new(jn_lost, "said", json_true());
         gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
             "alert", 1,
             "why", "node_lost",
             "id", node_id,
-            "detail", json_sprintf("the agent of the node '%s' is not connected since %s",
-                kw_get_str(gobj, jn_lost, "hostname", "", 0), since)
+            "detail", json_sprintf("the agent of the node '%s' is not connected%s %s",
+                kw_get_str(gobj, jn_lost, "hostname", "", 0), since? " since" : ", last seen", when)
         ), gobj);
     }
     JSON_DECREF(jn_keys)
@@ -6745,7 +6805,9 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 gobj
             );
             if(jn_node) {
-                note_lost_node(gobj, jn_node);
+                json_int_t now = (json_int_t)time(NULL);
+                save_last_seen(gobj, jn_node, now);
+                note_lost_node(gobj, jn_node, now);
                 JSON_DECREF(jn_node)
             }
         }

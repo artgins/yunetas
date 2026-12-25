@@ -115,7 +115,10 @@ uuid. Each record holds:
   nothing, unless `last_seen` is an hour old: a link that comes and goes does
   not add a record each time. The port of the address is no change: it is
   new at every connection (in 7.30.15 every open from a new port wrote the
-  record).
+  record). A close writes `last_seen` too, when it is an hour old, and an
+  orderly stop of the control center writes the one of each node connected
+  (7.40.0+). Before, `last_seen` was the time of the last open: for a node
+  connected during 20 days, 20 days ago.
 - `lost_alert`: what `set-lost-alert` said, `on` or `off`
   ([A node that is lost](#controlcenter-node-lost)). Empty: nobody decided.
 
@@ -648,7 +651,14 @@ ycommand -c 'list-alerts'
 
 The alert is over when the agent of the node connects, and when somebody refuses the
 node. After a start of the control center, the time counts from that start for the
-nodes that connected some day.
+nodes that connected some day. For such a node the control center did not see when its agent
+left, and the alert says its `last_seen`, which can be an hour old:
+
+```
+# "detail": "the agent of the node 'web-01' is not connected, last seen 2026-12-20T18:40:11.0+0100"
+```
+
+In 7.38.0 and 7.39.0 the alert gave the time of the start as if the agent had left then.
 
 A node accepted by its key has the alert. A node accepted without key
 (`accept-node without_key=1`) does not have it. `set-lost-alert` (permission
