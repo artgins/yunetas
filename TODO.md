@@ -751,6 +751,114 @@ application's gate (one application).
   answer, about 0.35 µs of a round trip. A way to read it with no walk over the attributes
   would recover part of the price of 7.30.0.
 
+### What the SDK does not give yet (proposals of 2026-12-25)
+
+The user asked what is missing after 7.37.1. The sessions Yuneta Dev and Yuneta
+Deploy answered with these six proposals, in the order to do them. The user
+approved to write them here. No code is approved. What changes the behavior of
+today is off by default.
+
+- **A store does not say which SDK can open it.** 7.36.0 has two formats that an
+  older SDK does not know. An SDK of 7.35 or before writes plain records in an
+  encrypted store and says nothing, and it cannot read a compressed file. To go
+  back to an old snap puts exactly that SDK on the store. Proposed: the store
+  keeps the lowest version that can read it and the lowest version that can
+  write it, and an open below them is refused with an ERROR. Example:
+
+  ```json
+  {"min_read_version": "7.36.0", "min_write_version": "7.36.0"}
+  ```
+
+    - It protects only from the releases that know these fields. So each release
+      without them is one more that opens the store and does damage. This is the
+      reason to do it first, and before a node encrypts or compresses a store.
+    - To decide: the file. The master writes `__timeranger2__.json` one time.
+      The encryption has a marker file of its own
+      (`__timeranger2__.encrypted`), and that is the other way.
+    - To decide: how the agent refuses `activate-snap` when a binary is too old
+      for a store. The agent does not know today which stores a yuno opens.
+- **The health of a yuno, and a warning when something fails.** `playing` does
+  not say that a yuno does its work. `check-yunos` looks at the release, at
+  `running`, at `playing` and at the restarts. Seen 2026-12-16: a yuno that
+  started at the same time as the control center read 0 nodes, and stayed in
+  `playing` with every node shown as disconnected. Four parts:
+    - **Health.** `C_YUNO` publishes a health that each yuno sets: good, or
+      degraded with its cause. `check-yunos` has a verdict for it.
+    - **A yuno that hangs.** The watcher launches a yuno again only when its
+      process ends. The agent takes a yuno for running while its connection is
+      open, and the kernel answers the keepalive of TCP. So a yuno with its loop
+      blocked can be `ok`. Proposed: the loop leaves a mark of each turn where
+      the watcher reads it (`C_YUNO` has a tick each second, so an idle loop
+      turns too). The watcher logs an old mark. If the configuration says so, it
+      ends the process with a signal that leaves a core dump. The limit must be
+      longer than the calls that block on purpose (`timeout_shell_command` of
+      the agent is 20 s), and a debugger that stops the process must not start
+      it.
+    - **How long the loop is blocked.** The only message today is *"getaddrinfo()
+      BLOCKED the event loop"*. Proposed: a statistic with the longest turn, and
+      the gclass and the event that caused it. It reads the clock in each turn,
+      so measure the price first.
+    - **The warning.** Today `logcenter` sends a periodic summary and
+      `C_QIOGATE` sends an email about its own queue. Nothing says at once that
+      a yuno or a node fell. Proposed: the agent adds what it knows (the disk,
+      the certificates that expire, a yuno that its watcher launched again), and
+      the control center adds a node lost for more than N minutes. One email at
+      the start of a fault and one at its end, through `emailsender`.
+- **An orderly stop in a deploy.** `activate-snap` and `deactivate-snap` end each
+  yuno that changes with SIGKILL, also after `set-graceful-kill`
+  (`restart_nodes()` in `c_agent.c`). `disable-yuno` does the same. `kill-yuno`
+  sends `signal2kill` and never goes on to SIGKILL. Seen 2026-12-01: an install
+  ended a yuno in the middle of a long job, and the log of the job was lost.
+  Proposed: SIGQUIT, a time to end, and then SIGKILL. And a yuno can say that it
+  is busy, with a cause, and a deploy waits for it or goes on with `force`.
+    - It changes what commands of today do, and the agents change by adding. So
+      the time to end is an attribute, and its default, 0, is what they do today.
+    - `restart_nodes()` is one synchronous function. A wait inside it stops the
+      agent, so the restart must become steps with events.
+    - Three entries of this file have this cause: *A feed nobody reads any more
+      is fed for ever* (section 4), *The first start of the new `mqtt_broker`*
+      (section 6) and *`run-yuno` waits for the launcher of a yuno with no
+      timeout* (section 3).
+- **A copy of a live store, and then a replica on another node.** The live data
+  of a store has no copy out of its disk. `archive_sender` ships only the files
+  that retention purged. `export-db` gives the state of a treedb and not its
+  history. `replicate-node` and `upgrade-node` answer *"not implemented"*. A
+  follower reads hard links of its master and hears it with inotify, so the two
+  need the same filesystem. Two steps:
+    - **A copy that is coherent, and its restore.** A command of `C_TRANGER`
+      makes it with hard links, as the archive does (`DESIGN-retention.md` §12),
+      and `archive_sender` ships it. A hard link is not sufficient for the last
+      file of each key, because the master goes on writing in it. That file is
+      copied up to a row whose content is there. A later
+      `tranger2_write_user_flag()` or `tranger2_delete_instance()` changes the
+      linked files too: the design must say what the copy promises.
+    - **A replica that is live.** A yuno reads the records after the last
+      `g_rowid` that it has, and then follows the master. The master gives both
+      things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.
+      A store with several masters is not a target of Yuneta
+      (`philosophy/typed_graph_model.md`).
+- **The history of the statistics.** V6 kept it (`rstats`) and V7 does not:
+  `stats_list` prints *"rstats API not yet available in V7"*. A statistic shows
+  its value of now, and nobody can see the one of yesterday. The deploy center
+  keeps only the figures of its test runs. Restore, do not redesign: start from
+  the code of V6. The store is timeranger2, with retention and compression.
+- **Retention by configuration in `C_TRANGER`.** `DESIGN-retention.md` §7 and
+  §11 left it for the day when two owners write the same loop. One application
+  wrote it. Others keep a history that nothing purges, and it grows for ever.
+  Since 7.36.0 `C_TRANGER` has a background work in slices for
+  `compress_after_days`, and this is its twin. Example, 90 days of the topic
+  `tracks`:
+
+  ```json
+  {"keep_days": {"tracks": 90}}
+  ```
+
+    - The default is empty: keep everything. With an `archive_directory`, the
+      files are archived and not deleted.
+    - Keep the rule of the application that has it: the last file of a key is
+      never purged, so a silent device does not look like one that never spoke.
+    - To decide: whether to do it before a second owner writes the loop.
+
 ### timeranger2 and C_TRANGER
 
 - **Encryption at rest: what is not done**
@@ -872,13 +980,15 @@ application's gate (one application).
 
 ### archive_keeper and archive_sender
 
-- **Nothing ends a half-open channel on the keeper's side.** `C_TCP` has no
-  keepalive and its `timeout_inactivity` works for clients only, so a dead
-  sender keeps its channel slot until a `begin` of the same batch takes it
-  over (`stale_session_timeout`, 7.29.2); stale channels can use up the
-  `__range__`. Needs a server-side inactivity close or TCP keepalive in
-  `C_TCP`/`C_CHANNEL`, or a keeper timer that drops channels idle past
-  `stale_session_timeout`.
+- **A sender that hangs keeps its channel in the keeper.** A sender whose
+  machine or network died does not: each TCP socket has a keepalive
+  (`set_tcp_socket_options()`), and the kernel closes the connection some 70 s
+  after its last byte (`keep_alive` of `C_YUNO`, 60 s, and 10 probes of 1 s).
+  But the kernel of a sender that hangs goes on answering, and the
+  `timeout_inactivity` of `C_TCP` works for clients only. Its channel stays
+  until a `begin` of any channel drops it (`stale_session_timeout`). Such
+  channels can use up the `__range__`. Proposed: a timer of the keeper that
+  drops the channels silent for more than `stale_session_timeout`.
 - **`same_batch()` rehashes a whole batch in one event**, without yielding
   the loop. It runs only when a sender ships again a batch already stored
   (after a lost `stored`). Hash it in slices, posting an event to itself per

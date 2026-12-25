@@ -1,8 +1,17 @@
 (util-stats_list)=
 # `stats_list`
 
-List **persisted statistics** (timeranger2-backed) filtered by group, variable,
-metric, time-unit and time range.
+:::{warning}
+`stats_list` does not list statistics in V7. For the values, it prints
+*"rstats API not yet available in V7"*. To see the statistics of a yuno that
+runs, use [`ystats`](ystats.md).
+:::
+
+`stats_list` is the tool of V6 for a stats store, the directory where a yuno of
+V6 kept the history of its statistics. The library that reads that store
+(`rstats`) is not ported to V7, and no yuno of V7 writes one. What works today
+is the search: give it a directory, and it prints the stats stores below it,
+with their groups and their metrics.
 
 ## Usage
 

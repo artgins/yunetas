@@ -33,9 +33,11 @@ section "Configuration" below has a full example.
   its own. Then it was possible that the keeper answered `stored` to the first channel for files
   that it did not write. Its writes went to the removed files, and the `end`
   compared the sha256 that it computed in memory. The exception is a channel
-  that sent no frame for `stale_session_timeout`. Without it, a sender gone
-  without a close (a half-open connection, which nothing else ends) will hold
-  its batch for ever. The new `begin` takes over its batch, the keeper removes
+  that sent no frame for `stale_session_timeout`. Without it, a sender that
+  hangs with its connection open will hold its batch for ever. The TCP
+  keepalive closes the connection of a machine that died, some 70 seconds after
+  its last byte. It does not close the one of a process that hangs, because its
+  kernel answers. The new `begin` takes over its batch, the keeper removes
   its `.part-` and drops the channel (WARNING *"A batch in flight on a channel
   without frames for stale_session_timeout is taken over by another
   channel"*).

@@ -1,6 +1,8 @@
 # stats_list
 
-`stats_list` lists the persisted statistics of a Yuneta stats store. You can filter by group, variable name, metric, units, and time range. Options give a recursive traversal and raw output.
+`stats_list` does not list statistics in V7. It is the tool of V6 for a stats store, and the library that reads that store (`rstats`) is not ported. It finds the stats stores below a directory and names their groups and metrics. For the values, it prints *"rstats API not yet available in V7"*. No yuno of V7 writes a stats store.
+
+To see the statistics of a yuno that runs, use `ystats`.
 
 ## Usage
 
