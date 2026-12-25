@@ -13,7 +13,9 @@
  *             frame of that batch the sender had already sent (answered,
  *             not counted nor logged again), and a begin with an empty
  *             batch;
- *          5. a good batch: stored (the frames of the driver are right);
+ *          5. the begin of a copy of a store, to a keeper with no
+ *             copies_directory: refused; and a good batch: stored (the frames
+ *             of the driver are right);
  *          6. the same batch again: stored, already here;
  *          7. a batch of that name with the same files and sizes and other
  *             bytes, with their own right sha256: refused, the batch kept.
@@ -542,6 +544,19 @@ PRIVATE void send_scenario(hgobj gobj)
             break;
 
         case 5:
+            /*
+             *  Before it, a copy of a store: this keeper has no copies_directory
+             */
+            priv->jn_expected = json_pack("[{s:s, s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+                "cmd", "copy-refused", "msg", "this keeper takes no copies, it has no copies_directory",
+                "cmd", "begin-ack", "cmd", "data-ack", "cmd", "data-ack", "cmd", "stored"
+            );
+            send_frame(gobj, json_pack("{s:s, s:s, s:s}",
+                "cmd", "copy-begin", "node", NODE_NAME, "copy", "db/1798000000"
+            ), NULL);
+            send_batch(gobj, "key5", "hello", json_pack("[s, s]", sha_hello, sha_manifest));
+            break;
+
         case 6:
             priv->jn_expected = json_pack("[{s:s}, {s:s}, {s:s}, {s:s}]",
                 "cmd", "begin-ack", "cmd", "data-ack", "cmd", "data-ack", "cmd", "stored"

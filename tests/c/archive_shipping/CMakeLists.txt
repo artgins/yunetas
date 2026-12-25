@@ -47,7 +47,9 @@ SET (YUNO_SRCS
     main_test1.c
     c_test1.c
     ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
 )
 SET (YUNO_HDRS
     c_test1.h
@@ -98,6 +100,7 @@ add_yuno_executable(${binary2}
     c_test2.c
     c_test2.h
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
 )
 target_include_directories(${binary2} PRIVATE
     ${YUNETAS_BASE}/yunos/c/archive_keeper/src
@@ -119,3 +122,38 @@ target_link_libraries(${binary2}
     ${DEBUG_LIBS}
 )
 add_test("${current_directory_name}/test2" ${binary2})
+
+##############################################
+#   Binary 3: the copies, from copy_sender to copy_keeper
+##############################################
+set(binary3 "test_archive_shipping3")
+add_yuno_executable(${binary3}
+    main_test3.c
+    c_test3.c
+    c_test3.h
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_archive_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src/c_copy_sender.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_archive_keeper.c
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src/c_copy_keeper.c
+)
+target_include_directories(${binary3} PRIVATE
+    ${YUNETAS_BASE}/yunos/c/archive_sender/src
+    ${YUNETAS_BASE}/yunos/c/archive_keeper/src
+)
+if(CONFIG_FULLY_STATIC)
+    set_target_properties(${binary3} PROPERTIES
+        LINK_SEARCH_START_STATIC TRUE
+        LINK_SEARCH_END_STATIC TRUE
+    )
+endif()
+target_link_libraries(${binary3}
+    ${MODULE_TEST}
+    ${YUNETAS_KERNEL_LIBS}
+    ${YUNETAS_EXTERNAL_LIBS}
+    ${YUNETAS_PCRE_LIBS}
+    ${JWT_LIBS}
+    ${OPENSSL_LIBS}
+    ${MBEDTLS_LIBS}
+    ${DEBUG_LIBS}
+)
+add_test("${current_directory_name}/test3" ${binary3})

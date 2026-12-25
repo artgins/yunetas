@@ -71,6 +71,11 @@
  *          A channel without one is refused everything: a peer cannot
  *          write, nor make fail, the batches of a node it is not.
  *
+ *          The copies of the stores (`copies_directory`): the frames "copy-..."
+ *          come by the same channels, and the same rules say what node a
+ *          channel is. A child, C_COPY_KEEPER, does the rest. A keeper can
+ *          take only batches, only copies, or both.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -86,6 +91,7 @@
 #include <sys/statvfs.h>
 
 #include "c_archive_keeper.h"
+#include "c_copy_keeper.h"
 
 /***************************************************************************
  *              Constants
@@ -108,6 +114,7 @@ PRIVATE void discard_session(hgobj gobj, const char *channel, BOOL remove_aside)
 PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_authzs(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -122,6 +129,27 @@ SDATAPM (DTP_STRING,    "service",      0,              0,          "Service whe
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_list_copies[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "copy_node",    0,              "",         "Only the copies of this node"),
+SDATAPM (DTP_STRING,    "copy_name",    0,              "",         "Only the copies of the stores and directories with this name"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_check_copy[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "copy_node",    SDF_REQUIRED,   0,          "The node of the copy"),
+SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The database of the store, or the name of the directory"),
+SDATAPM (DTP_STRING,    "copy_id",      0,              "",         "The copy. Empty: the newest one"),
+SDATA_END()
+};
+PRIVATE sdata_desc_t pm_delete_copy[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "copy_node",    SDF_REQUIRED,   0,          "The node of the copy"),
+SDATAPM (DTP_STRING,    "copy_name",    SDF_REQUIRED,   0,          "The database of the store, or the name of the directory"),
+SDATAPM (DTP_STRING,    "copy_id",      SDF_REQUIRED,   0,          "The copy, also one that is arriving"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
@@ -129,6 +157,9 @@ PRIVATE sdata_desc_t command_table[] = {
 SDATACM (DTP_SCHEMA,    "help",             a_help,             pm_help,        cmd_help,       "Command's help"),
 SDATACM2 (DTP_SCHEMA,   "authzs",           0,                  0,              pm_authzs,      cmd_authzs,     "Authorization's help"),
 SDATACM2 (DTP_SCHEMA,   "list-sessions",    0,                  0,              0,              cmd_list_sessions,"The batches being received, one per channel"),
+SDATACM2 (DTP_SCHEMA,   "list-copies",      0,                  0,              pm_list_copies, cmd_copies,     "The copies of the stores and directories of each node, whole or arriving, and the expected ones that never came"),
+SDATACM2 (DTP_SCHEMA,   "check-copy",       0,                  0,              pm_check_copy,  cmd_copies,     "Read a copy again, in the background, and compare each file with what arrived. The result is in list-copies"),
+SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,        0,              pm_delete_copy, cmd_copies,     "Delete a copy, also one that is arriving. The other copies keep their files"),
 SDATA_END()
 };
 
@@ -137,7 +168,12 @@ SDATA_END()
  *---------------------------------------------*/
 PRIVATE sdata_desc_t attrs_table[] = {
 /*-ATTR-type--------name----------------flag----------------default-----description---------- */
-SDATA (DTP_STRING,  "backup_directory", SDF_RD,             "",         "Absolute directory where the batches are kept: <backup_directory>/<node>/<database>/<topic>/<key>/<batch>/"),
+SDATA (DTP_STRING,  "backup_directory", SDF_RD,             "",         "Absolute directory where the batches are kept: <backup_directory>/<node>/<database>/<topic>/<key>/<batch>/. Empty, with a copies_directory: no batch is taken"),
+SDATA (DTP_STRING,  "copies_directory", SDF_RD,             "",         "Absolute directory where the copies of the stores and directories are kept: <copies_directory>/<node>/<name>/<copy_id>/, another one than backup_directory. Empty: no copy is taken"),
+SDATA (DTP_INTEGER, "copies_kept",      SDF_RD,             "3",        "Copies kept of each store or directory: a new one that is whole removes the oldest ones. The files that did not change are the same file in all of them. Two at least when a store names records of another one. 0: all of them"),
+SDATA (DTP_INTEGER, "min_free_percent", SDF_RD,             "10",       "Percent of the disk of copies_directory that must be free after a copy. One that leaves less is refused, with the alert copies_disk_low"),
+SDATA (DTP_DICT,    "expected_copies",  SDF_RD,             "{}",       "The copies that must come, {\"<node>\": {\"<name>\": <hours>}}: when the newest copy is older than those hours, or there is none, the alert copy_late"),
+SDATA (DTP_INTEGER, "check_days",       SDF_RD,             "30",       "Days after which the newest copy of each store or directory is read again and compared with what arrived. A damaged file raises the alert copy_damaged. 0: never"),
 SDATA (DTP_LIST,    "allowed_nodes",    SDF_RD,             "[]",       "The node names whose batches are taken, [\"*\"] any. Required: empty, nothing is received"),
 SDATA (DTP_STRING,  "input_service",    SDF_RD,             "__input_side__", "The C_IOGATE service whose channels are the archive_senders"),
 SDATA (DTP_INTEGER, "max_files",        SDF_RD,             "100000",   "Most files a batch may declare (the first archive of an hourly topic holds two files per hour)"),
@@ -148,6 +184,9 @@ SDATA (DTP_INTEGER, "batches_stored",   SDF_RD|SDF_STATS,   "0",        "Batches
 SDATA (DTP_INTEGER, "bytes_stored",     SDF_RD|SDF_STATS,   "0",        "Bytes of the batches received whole"),
 SDATA (DTP_INTEGER, "batches_already",  SDF_RD|SDF_STATS,   "0",        "Batches offered that were already here (answered stored)"),
 SDATA (DTP_INTEGER, "batches_refused",  SDF_RD|SDF_STATS,   "0",        "Batches refused (logged)"),
+SDATA (DTP_INTEGER, "copies_stored",    SDF_RD|SDF_STATS,   "0",        "Copies that are whole here, also the ones offered that were here already"),
+SDATA (DTP_INTEGER, "copies_refused",   SDF_RD|SDF_STATS,   "0",        "Copies refused (logged)"),
+SDATA (DTP_INTEGER, "copies_bytes_received",SDF_RD|SDF_STATS,"0",       "Bytes of the files of copies received"),
 
 SDATA (DTP_POINTER, "subscriber",       0,                  0,          "Subscriber of output-events"),
 SDATA (DTP_POINTER, "user_data",        0,                  0,          "user data"),
@@ -181,6 +220,7 @@ SDATA_END()
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
     hgobj gobj_input_side;
+    hgobj gobj_copy_keeper;     // NULL: no copies_directory
     char backup_directory[PATH_MAX];
     json_int_t max_files;
     json_int_t stale_session_timeout;
@@ -245,6 +285,23 @@ PRIVATE void mt_create(hgobj gobj)
      */
     SET_PRIV(max_files,             gobj_read_integer_attr)
     SET_PRIV(stale_session_timeout, gobj_read_integer_attr)
+
+    const char *copies_directory = gobj_read_str_attr(gobj, "copies_directory");
+    if(!empty_string(copies_directory)) {
+        priv->gobj_copy_keeper = gobj_create_pure_child(
+            gobj_name(gobj),
+            C_COPY_KEEPER,
+            json_pack("{s:s, s:I, s:I, s:O, s:I, s:I}",
+                "copies_directory", copies_directory,
+                "copies_kept", gobj_read_integer_attr(gobj, "copies_kept"),
+                "min_free_percent", gobj_read_integer_attr(gobj, "min_free_percent"),
+                "expected_copies", gobj_read_json_attr(gobj, "expected_copies"),
+                "check_days", gobj_read_integer_attr(gobj, "check_days"),
+                "stale_session_timeout", priv->stale_session_timeout
+            ),
+            gobj
+        );
+    }
 }
 
 /***************************************************************************
@@ -278,7 +335,18 @@ PRIVATE int mt_start(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     const char *backup_directory = gobj_read_str_attr(gobj, "backup_directory");
-    if(empty_string(backup_directory) || backup_directory[0] != '/') {
+    if(!empty_string(backup_directory) &&
+            strcmp(backup_directory, gobj_read_str_attr(gobj, "copies_directory")) == 0) {
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", "backup_directory and copies_directory must be two directories: NOTHING received",
+            "backup_directory", "%s", backup_directory,
+            NULL
+        );
+        return -1;
+    }
+    if(empty_string(backup_directory)? !priv->gobj_copy_keeper: backup_directory[0] != '/') {
         gobj_log_error(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_PARAMETER,
@@ -288,12 +356,14 @@ PRIVATE int mt_start(hgobj gobj)
         );
         return -1;
     }
-    if(!build_path(priv->backup_directory, sizeof(priv->backup_directory), backup_directory, NULL)) {
-        return -1;  // Error already logged
-    }
-    if(!is_directory(priv->backup_directory)) {
-        if(mkrdir(priv->backup_directory, 02770) < 0) {
+    if(!empty_string(backup_directory)) {
+        if(!build_path(priv->backup_directory, sizeof(priv->backup_directory), backup_directory, NULL)) {
             return -1;  // Error already logged
+        }
+        if(!is_directory(priv->backup_directory)) {
+            if(mkrdir(priv->backup_directory, 02770) < 0) {
+                return -1;  // Error already logged
+            }
         }
     }
 
@@ -320,6 +390,9 @@ PRIVATE int mt_start(hgobj gobj)
         return -1;
     }
     gobj_subscribe_event(priv->gobj_input_side, 0, 0, gobj);
+    if(priv->gobj_copy_keeper) {
+        return gobj_start(priv->gobj_copy_keeper);
+    }
     return 0;
 }
 
@@ -334,6 +407,9 @@ PRIVATE int mt_stop(hgobj gobj)
         gobj_unsubscribe_event(priv->gobj_input_side, 0, 0, gobj);
         priv->gobj_input_side = 0;
     }
+    if(priv->gobj_copy_keeper && gobj_is_running(priv->gobj_copy_keeper)) {
+        gobj_stop(priv->gobj_copy_keeper);
+    }
     return 0;
 }
 
@@ -344,6 +420,9 @@ PRIVATE int mt_play(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    if(priv->gobj_copy_keeper) {
+        gobj_play(priv->gobj_copy_keeper);
+    }
     gobj_start_tree(priv->gobj_input_side);
     return 0;
 }
@@ -357,6 +436,9 @@ PRIVATE int mt_pause(hgobj gobj)
 
     if(priv->gobj_input_side) {
         gobj_stop_tree(priv->gobj_input_side);
+    }
+    if(priv->gobj_copy_keeper && gobj_is_playing(priv->gobj_copy_keeper)) {
+        gobj_pause(priv->gobj_copy_keeper);
     }
     const char *channel; json_t *jn_session; void *tmp;
     json_object_foreach_safe(priv->jn_sessions, tmp, channel, jn_session) {
@@ -444,6 +526,26 @@ PRIVATE json_t *cmd_list_sessions(hgobj gobj, const char *cmd, json_t *kw, hgobj
         list,
         kw  // owned
     );
+}
+
+/***************************************************************************
+ *  The commands of the copies are of C_COPY_KEEPER
+ ***************************************************************************/
+PRIVATE json_t *cmd_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_copy_keeper) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: this keeper takes no copies, it has no copies_directory", gobj_yuno_role_plus_name()),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    return gobj_command(priv->gobj_copy_keeper, cmd, kw, src);
 }
 
 
@@ -809,6 +911,60 @@ PRIVATE void discard_session(hgobj gobj, const char *channel, BOOL remove_aside)
 }
 
 /***************************************************************************
+ *  Can this channel bring things of that node? NULL: yes. Else, why not
+ ***************************************************************************/
+PRIVATE const char *refused_node(hgobj gobj, const char *channel, const char *node)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!is_plain_name(node)) {
+        return "the node is not a plain name";
+    }
+    json_t *allowed = gobj_read_json_attr(gobj, "allowed_nodes");
+    BOOL found = FALSE;
+    size_t i; json_t *jn_node;
+    json_array_foreach(allowed, i, jn_node) {
+        const char *allowed_node = json_string_value(jn_node);
+        if(allowed_node && (strcmp(allowed_node, "*") == 0 || strcmp(allowed_node, node) == 0)) {
+            found = TRUE;
+            break;
+        }
+    }
+    if(!found) {
+        return "the node is not in allowed_nodes";
+    }
+    if(!gobj_read_bool_attr(gobj, "require_client_certificate")) {
+        return NULL;
+    }
+    json_t *peer = json_object_get(priv->jn_peers, channel);
+    if(!peer || !json_is_true(json_object_get(peer, "verified"))) {
+        return "no verified client certificate on this channel: the node cannot be bound to it";
+    }
+    const char *cn = json_string_value(json_object_get(peer, "cn"));
+    BOOL bound = cn && strcmp(cn, node) == 0;
+    size_t d; json_t *jn_dns;
+    json_array_foreach(json_object_get(peer, "dns_names"), d, jn_dns) {
+        if(!bound && json_string_value(jn_dns) && strcmp(json_string_value(jn_dns), node) == 0) {
+            bound = TRUE;
+        }
+    }
+    if(!bound) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_AUTH,
+            "msg",          "%s", "A sender names a node that is not the name of its client certificate",
+            "channel",      "%s", channel,
+            "node",         "%s", node,
+            "cn",           "%s", cn? cn : "",
+            "subject",      "%s", kw_get_str(gobj, peer, "subject", "", 0),
+            NULL
+        );
+        return "the node is not the cn nor a DNS name of the client certificate";
+    }
+    return NULL;
+}
+
+/***************************************************************************
  *  "begin": a batch, aside, with its files created empty
  ***************************************************************************/
 PRIVATE int on_begin(
@@ -827,50 +983,12 @@ PRIVATE int on_begin(
     discard_session(gobj, channel, TRUE);   // a batch left by this channel goes
     json_object_del(priv->jn_refused, channel);
 
-    if(!is_plain_name(node)) {
-        return refuse(gobj, channel_gobj, channel, batch, "the node is not a plain name");
+    if(!priv->backup_directory[0]) {
+        return refuse(gobj, channel_gobj, channel, batch, "this keeper takes no batches, it has no backup_directory");
     }
-    json_t *allowed = gobj_read_json_attr(gobj, "allowed_nodes");
-    BOOL found = FALSE;
-    size_t i; json_t *jn_node;
-    json_array_foreach(allowed, i, jn_node) {
-        const char *allowed_node = json_string_value(jn_node);
-        if(allowed_node && (strcmp(allowed_node, "*") == 0 || strcmp(allowed_node, node) == 0)) {
-            found = TRUE;
-            break;
-        }
-    }
-    if(!found) {
-        return refuse(gobj, channel_gobj, channel, batch, "the node is not in allowed_nodes");
-    }
-    if(gobj_read_bool_attr(gobj, "require_client_certificate")) {
-        json_t *peer = json_object_get(priv->jn_peers, channel);
-        if(!peer || !json_is_true(json_object_get(peer, "verified"))) {
-            return refuse(gobj, channel_gobj, channel, batch,
-                "no verified client certificate on this channel: the node cannot be bound to it");
-        }
-        const char *cn = json_string_value(json_object_get(peer, "cn"));
-        BOOL bound = cn && strcmp(cn, node) == 0;
-        size_t d; json_t *jn_dns;
-        json_array_foreach(json_object_get(peer, "dns_names"), d, jn_dns) {
-            if(!bound && json_string_value(jn_dns) && strcmp(json_string_value(jn_dns), node) == 0) {
-                bound = TRUE;
-            }
-        }
-        if(!bound) {
-            gobj_log_warning(gobj, 0,
-                "function",     "%s", __FUNCTION__,
-                "msgset",       "%s", MSGSET_AUTH,
-                "msg",          "%s", "A sender names a node that is not the name of its client certificate",
-                "channel",      "%s", channel,
-                "node",         "%s", node,
-                "cn",           "%s", cn? cn : "",
-                "subject",      "%s", kw_get_str(gobj, peer, "subject", "", 0),
-                NULL
-            );
-            return refuse(gobj, channel_gobj, channel, batch,
-                "the node is not the cn nor a DNS name of the client certificate");
-        }
+    const char *refused = refused_node(gobj, channel, node);
+    if(refused) {
+        return refuse(gobj, channel_gobj, channel, batch, refused);
     }
     if(!is_batch_path(batch)) {
         return refuse(gobj, channel_gobj, channel, batch,
@@ -1402,9 +1520,91 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     discard_session(gobj, channel, TRUE);
     json_object_del(priv->jn_peers, channel);
     json_object_del(priv->jn_refused, channel);
+    if(priv->gobj_copy_keeper) {
+        gobj_send_event(priv->gobj_copy_keeper, EV_COPY_CHANNEL_CLOSED, json_pack("{s:s}", "channel", channel), gobj);
+    }
 
     KW_DECREF(kw);
     return 0;
+}
+
+/***************************************************************************
+ *  A frame about a copy, for C_COPY_KEEPER, with the bytes after its NUL
+ ***************************************************************************/
+PRIVATE int on_copy_frame(
+    hgobj gobj,
+    hgobj channel_gobj,
+    const char *channel,
+    json_t *jn_msg,
+    gbuffer_t *gbuf     // not owned, at its first byte
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *cmd = kw_get_str(gobj, jn_msg, "cmd", "", 0);
+    const char *node = json_string_value(json_object_get(jn_msg, "node"));
+    const char *refused = NULL;
+    if(!priv->gobj_copy_keeper) {
+        const char *copy = json_string_value(json_object_get(jn_msg, "copy"));
+        if(strcmp(cmd, "copy-begin") == 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PROTOCOL,
+                "msg",          "%s", "A node sends a copy, and this keeper has no copies_directory",
+                "channel",      "%s", channel,
+                "node",         "%s", node? node : "",
+                "copy",         "%s", copy? copy : "",
+                NULL
+            );
+        }
+        return send_answer(gobj, channel_gobj, json_pack("{s:s, s:s, s:s}",
+            "cmd", "copy-refused",
+            "copy", copy? copy : "",
+            "msg", "this keeper takes no copies, it has no copies_directory"
+        ));
+    }
+    if(strcmp(cmd, "copy-begin") == 0) {
+        refused = refused_node(gobj, channel, node);
+    }
+    json_t *kw_frame = json_pack("{s:s, s:s, s:O, s:{s:s, s:I}}",
+        "node", node? node : "",
+        "refused", refused? refused : "",
+        "frame", jn_msg,
+        "__temp__",
+            "channel", channel,
+            "channel_gobj", (json_int_t)(size_t)channel_gobj
+    );
+    const char *p = gbuffer_cur_rd_pointer(gbuf);
+    const char *nul = memchr(p, 0, gbuffer_leftbytes(gbuf));
+    if(nul) {
+        gbuffer_get(gbuf, (size_t)(nul - p) + 1);
+        gobj_write_integer_attr(gobj, "copies_bytes_received",
+            gobj_read_integer_attr(gobj, "copies_bytes_received") + (json_int_t)gbuffer_leftbytes(gbuf));
+        json_object_set_new(kw_frame, "gbuffer", json_integer((json_int_t)(size_t)gbuffer_incref(gbuf)));
+    }
+    return gobj_send_event(priv->gobj_copy_keeper, EV_COPY_FRAME, kw_frame, gobj);
+}
+
+/***************************************************************************
+ *  A frame of C_COPY_KEEPER for a node
+ ***************************************************************************/
+PRIVATE int ac_copy_answer(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    json_t *jn_frame = kw_get_dict(gobj, kw, "frame", 0, KW_REQUIRED);
+    const char *cmd = kw_get_str(gobj, jn_frame, "cmd", "", 0);
+    if(strcmp(cmd, "copy-stored") == 0) {
+        gobj_write_integer_attr(gobj, "copies_stored", gobj_read_integer_attr(gobj, "copies_stored") + 1);
+    } else if(strcmp(cmd, "copy-refused") == 0) {
+        gobj_write_integer_attr(gobj, "copies_refused", gobj_read_integer_attr(gobj, "copies_refused") + 1);
+    }
+    int ret = send_answer(
+        gobj,
+        (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED),
+        json_incref(jn_frame)
+    );
+
+    KW_DECREF(kw);
+    return ret;
 }
 
 /***************************************************************************
@@ -1455,7 +1655,9 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
 
     const char *cmd = kw_get_str(gobj, jn_msg, "cmd", "", 0);
-    if(strcmp(cmd, "begin") == 0) {
+    if(strncmp(cmd, "copy-", strlen("copy-")) == 0) {
+        on_copy_frame(gobj, channel_gobj, channel, jn_msg, gbuf);
+    } else if(strcmp(cmd, "begin") == 0) {
         on_begin(gobj, channel_gobj, channel, jn_msg);
     } else if(strcmp(cmd, "data") == 0) {
         if(!nul) {
@@ -1529,6 +1731,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                ac_on_open,             0},
         {EV_ON_CLOSE,               ac_on_close,            0},
         {EV_ON_MESSAGE,             ac_on_message,          0},
+        {EV_COPY_ANSWER,            ac_copy_answer,         0},
         {0,0,0}
     };
 
@@ -1544,6 +1747,7 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_OPEN,                0},
         {EV_ON_CLOSE,               0},
         {EV_ON_MESSAGE,             0},
+        {EV_COPY_ANSWER,            0},
         {NULL, 0}
     };
 

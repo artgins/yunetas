@@ -24,7 +24,9 @@
 #include "c_test1.h"
 #include "test_pki.h"
 #include "c_archive_sender.h"
+#include "c_copy_sender.h"
 #include "c_archive_keeper.h"
+#include "c_copy_keeper.h"
 
 /***************************************************************************
  *                      Names
@@ -301,7 +303,9 @@ static int register_yuno_and_more(void)
      *--------------------*/
     result += register_c_test1();
     result += register_c_archive_sender();
+    result += register_c_copy_sender();
     result += register_c_archive_keeper();
+    result += register_c_copy_keeper();
 
     /*------------------------------------------------*
      *          Traces

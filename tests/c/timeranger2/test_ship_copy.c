@@ -463,7 +463,7 @@ PRIVATE int test_store(void)
     clean_all();
     json_t *tranger = tranger2_startup(0, json_pack("{s:s, s:s, s:b, s:i, s:s}",
         "path", path_test,
-        "database", "store",
+        "database", "ship_store",
         "master", 1,
         "on_critical_error", 0,
         "filename_mask", "%Y-%m-%d"
@@ -489,24 +489,24 @@ PRIVATE int test_store(void)
     const char *copy_id = kw_get_str(0, jn_copy, "copy_id", "", 0);
     tr2_arriving_cfg_t cfg = default_cfg();
     ship_t link = {0};
-    result += expect_int("1. it arrives", ship_of("store", copy_id, NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("1. it arrives", ship_of("ship_store", copy_id, NULL, &cfg, &link), TR2_SHIP_DONE);
     result += expect_text("1. no error", link.why, "");
-    result += compare_copy("1. it is the copy", "store", copy_id);
+    result += compare_copy("1. it is the copy", "ship_store", copy_id);
     result += expect_int("1. the files", reported(&link, "files_here"), kw_get_int(0, jn_copy, "files", 0, 0));
     result += expect_int("1. the bytes", reported(&link, "bytes_here"), kw_get_int(0, jn_copy, "bytes", 0, 0));
     result += expect_int("1. all of them are new", reported(&link, "bytes_new"), kw_get_int(0, jn_copy, "bytes", 0, 0));
 
     char kept[PATH_MAX];
-    build_path(kept, sizeof(kept), path_kept, "store", copy_id, NULL);
+    build_path(kept, sizeof(kept), path_kept, "ship_store", copy_id, NULL);
     build_path(path, sizeof(path), path_test, "restored", NULL);
     json_t *jn_manifest = tranger2_restore_copy(0, kept, path);
     result += expect_int("1. the restore", jn_manifest != NULL, TRUE);
     JSON_DECREF(jn_manifest)
     result += expect_int("1. the restore is the store",
-        in_root("diff -r -x __timeranger2__.json -x disks -x '.deleted*' store restored"), 0);
+        in_root("diff -r -x __timeranger2__.json -x disks -x '.deleted*' ship_store restored"), 0);
 
     json_int_t sent = link.sent;
-    result += expect_int("1. again", ship_of("store", copy_id, NULL, &cfg, &link), TR2_SHIP_DONE);
+    result += expect_int("1. again", ship_of("ship_store", copy_id, NULL, &cfg, &link), TR2_SHIP_DONE);
     result += expect_int("1. it is here already", link.sent, 0);
     printf("    %lld bytes sent\n", (long long)sent);
     JSON_DECREF(jn_copy)
@@ -755,15 +755,17 @@ PRIVATE int refused(const char *what, json_t *jn_begin, const char *cause)  // j
     return expect_text(what, why, cause) + expect_int(what, own_fault, FALSE);
 }
 
+#define NAME_OF_BEGIN   "db"
+
 PRIVATE json_t *begin_with(const char *path, json_t *jn_value)
 {
     json_t *jn_begin = json_pack("{s:s, s:s, s:i, s:s, s:{s:s, s:s, s:s, s:i, s:i}}",
-        "copy", "db/1500",
+        "copy", NAME_OF_BEGIN "/1500",
         "node_uuid", "uuid",
         "list_size", 10,
         "list_sha256", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "manifest",
-            "database", "db",
+            "database", NAME_OF_BEGIN,
             "copy_id", "1500",
             "directory", DIRECTORY,
             "files", 0,

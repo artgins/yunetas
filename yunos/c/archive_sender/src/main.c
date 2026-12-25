@@ -9,6 +9,7 @@
  ****************************************************************************/
 #include <yunetas.h>
 #include "c_archive_sender.h"
+#include "c_copy_sender.h"
 
 /***************************************************************************
  *                      Names
@@ -88,6 +89,7 @@ static int register_yuno_and_more(void)
      *  Register gclass
      *--------------------*/
     result += register_c_archive_sender();
+    result += register_c_copy_sender();
 
     /*------------------------------------------------*
      *          Traces
@@ -99,6 +101,8 @@ static int register_yuno_and_more(void)
     // Samples of traces
     // gobj_set_gclass_trace(gclass_find_by_name(C_ARCHIVE_SENDER), "batches", TRUE);
     // gobj_set_gclass_trace(gclass_find_by_name(C_ARCHIVE_SENDER), "frames", TRUE);
+    // gobj_set_gclass_trace(gclass_find_by_name(C_COPY_SENDER), "copies", TRUE);
+    // gobj_set_gclass_trace(gclass_find_by_name(C_COPY_SENDER), "frames", TRUE);
     // gobj_set_gclass_trace(gclass_find_by_name(C_TCP), "traffic", TRUE);
 
     // Global traces

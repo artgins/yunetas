@@ -9,6 +9,7 @@
  ****************************************************************************/
 #include <yunetas.h>
 #include "c_archive_keeper.h"
+#include "c_copy_keeper.h"
 
 /***************************************************************************
  *                      Names
@@ -88,6 +89,7 @@ static int register_yuno_and_more(void)
      *  Register gclass
      *--------------------*/
     result += register_c_archive_keeper();
+    result += register_c_copy_keeper();
 
     /*------------------------------------------------*
      *          Traces
@@ -99,6 +101,7 @@ static int register_yuno_and_more(void)
     // Samples of traces
     // gobj_set_gclass_trace(gclass_find_by_name(C_ARCHIVE_KEEPER), "batches", TRUE);
     // gobj_set_gclass_trace(gclass_find_by_name(C_ARCHIVE_KEEPER), "frames", TRUE);
+    // gobj_set_gclass_trace(gclass_find_by_name(C_COPY_KEEPER), "copies", TRUE);
     // gobj_set_gclass_trace(gclass_find_by_name(C_TCP), "traffic", TRUE);
 
     // Global traces
