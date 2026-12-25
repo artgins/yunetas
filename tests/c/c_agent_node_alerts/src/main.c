@@ -108,7 +108,8 @@ PRIVATE void test_table(void)
     /*
      *  An email that did not go: "p" ended before it, "q" started, "r" was
      *  mailed before and ended, "s" was mailed before and lasts. After it "p"
-     *  starts again, "q" ends and "t" is new.
+     *  starts again, "q" ends and "t" is new. "u" lasted, and it left the table
+     *  because it ended with nobody to mail.
      */
     json_t *others = json_object();
     start(others, "r", "one");
@@ -117,6 +118,7 @@ PRIVATE void test_table(void)
     start(others, "p", "one");
     node_alert_off(others, "p");
     start(others, "q", "one");
+    start(others, "u", "one");
     node_alert_off(others, "r");
     json_t *in_email = json_deep_copy(others);
     node_alerts_mailed(others);
@@ -124,6 +126,7 @@ PRIVATE void test_table(void)
     start(others, "p", "one");
     node_alert_off(others, "q");
     start(others, "t", "one");
+    json_object_del(others, "u");
     node_alerts_not_mailed(others, in_email);
     ok_or_fail(field(others, "p", "mailed")==0 && field(others, "p", "times")==2 && field(others, "p", "until")==0,
         "not sent: an alert that started again has its 2 starts to mail");
@@ -135,6 +138,8 @@ PRIVATE void test_table(void)
         "not sent: one that lasts and an email said, as it was");
     ok_or_fail(field(others, "t", "mailed")==0 && field(others, "t", "times")==1,
         "not sent: one that started after it, as it was");
+    ok_or_fail(!json_object_get(others, "u"),
+        "not sent: one that lasted and left the table meanwhile does not come back");
     JSON_DECREF(in_email)
     JSON_DECREF(others)
 

@@ -228,8 +228,10 @@ PUBLIC void node_alerts_not_mailed(json_t *alerts, json_t *in_email)
     json_object_foreach(in_email, key, said) {
         json_t *row = json_object_get(alerts, key);
         if(!row) {
-            json_object_set_new(alerts, key, json_deep_copy(said));     // it ended: its end is not said
-            continue;
+            if(json_integer_value(json_object_get(said, "until")) > 0) {
+                json_object_set_new(alerts, key, json_deep_copy(said));     // its end is not said
+            }
+            continue;   // one that lasted then, and is not there: over, with nobody to mail
         }
         json_object_set(row, "mailed", json_object_get(said, "mailed"));
         json_object_set_new(row, "times", json_integer(

@@ -18186,6 +18186,8 @@ PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno)
  *  The alerts of a status (EV_YUNO_STATUS), with its texts cut as the others
  ***************************************************************************/
 #define YUNO_ALERTS_MAX 1000    // a control center has one for each node lost
+#define ALERTS_EMAIL_ANSWER_MS  (10*1000)   // to emailsender, to say whether it queued the email
+#define ALERTS_EMAIL_RETRY_MS   (5*1000)    // the least from an email not queued to the next one
 
 PRIVATE json_t *status_alerts(json_t *kw)
 {
@@ -18434,6 +18436,7 @@ PRIVATE void send_alerts_email(hgobj gobj)
                 "yuno_id", SDATA_GET_ID(yuno),
                 "alerts", json_deep_copy(priv->node_alerts)
             );
+            set_timeout(priv->alerts_timer, ALERTS_EMAIL_ANSWER_MS);
             break;
         }
     }
@@ -18460,8 +18463,9 @@ PRIVATE void send_alerts_email(hgobj gobj)
 /***************************************************************************
  *  What the emailsender `yuno_id` did with the email of the alerts. Not in
  *  its queue: its alerts are to be mailed again, `alert_min_period` later.
- *  An emailsender that ended with no answer did not queue it, as far as the
- *  agent knows: an email twice is better than none.
+ *  An emailsender that ends, or that is alive and does not answer in
+ *  ALERTS_EMAIL_ANSWER_MS, did not queue it as far as the agent knows: an
+ *  email twice is better than none.
  ***************************************************************************/
 PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, const char *comment)
 {
@@ -18471,12 +18475,16 @@ PRIVATE void alerts_email_answer(hgobj gobj, const char *yuno_id, BOOL queued, c
             strcmp(kw_get_str(gobj, priv->alerts_in_email, "yuno_id", "", KW_REQUIRED), yuno_id)!=0) {
         return;     // no email of it waits
     }
+    clear_timeout(priv->alerts_timer);
     if(queued) {
         priv->alerts_email_refused = FALSE;
     } else {
         node_alerts_not_mailed(
             priv->node_alerts,
             kw_get_dict(gobj, priv->alerts_in_email, "alerts", 0, KW_REQUIRED)
+        );
+        priv->t_alerts_email = start_msectimer(
+            MAX(gobj_read_integer_attr(gobj, "alert_min_period"), ALERTS_EMAIL_RETRY_MS)
         );
         if(!priv->alerts_email_refused) {
             priv->alerts_email_refused = TRUE;
@@ -24481,7 +24489,16 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         return 0;
     }
     if(src == priv->alerts_timer) {
-        send_alerts_email(gobj);
+        if(priv->alerts_in_email) {
+            alerts_email_answer(
+                gobj,
+                kw_get_str(gobj, priv->alerts_in_email, "yuno_id", "", KW_REQUIRED),
+                FALSE,
+                "no answer in time"
+            );
+        } else {
+            send_alerts_email(gobj);
+        }
         KW_DECREF(kw);
         return 0;
     }

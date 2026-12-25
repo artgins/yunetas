@@ -2359,9 +2359,10 @@ What to know:
 
 - When no `emailsender` plays in the node, the agent logs one ERROR and keeps
   the alerts. The email goes when an `emailsender` plays.
-- When the `emailsender` answers that the email is not in its queue, the agent
-  logs one ERROR. The alerts are not `mailed`, and the agent sends the email again
-  after `alert_min_period`.
+- When the `emailsender` answers that the email is not in its queue, or it does
+  not answer in 10 seconds, the agent logs one ERROR. The alerts are not `mailed`,
+  and the agent sends the email again after `alert_min_period` (5 seconds or more).
+  An `emailsender` that was only slow can then send the email two times.
 - The table is in memory. After a restart of the agent, the alerts that last
   are said again, with a new email.
 - A node that is off sends no email. The control center says it, with the alert

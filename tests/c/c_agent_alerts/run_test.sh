@@ -102,9 +102,9 @@ grep -aq "system memory not free" "$WORK/agent.log" "$WORK/yuno.log" && fail "me
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not sent")
 [ "$n" = "1" ] || fail "$n ERRORs of an email with no emailsender, expected 1"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -ac "The email of the alerts is not in the queue of emailsender")
-[ "$n" = "1" ] || fail "$n ERRORs of an email that emailsender refuses, expected 1"
+[ "$n" = "2" ] || fail "$n ERRORs of an email that emailsender does not queue, expected 2 (refused, no answer)"
 n=$(grep -aE "$ERROR_LINE" "$WORK/agent.log" | grep -avc 'agent_secure_port')
-[ "$n" = "2" ] || fail "$n ERRORs in the log of the agent, expected 2"
+[ "$n" = "3" ] || fail "$n ERRORs in the log of the agent, expected 3"
 grep -aq "a gobj ended without saying" "$WORK/agent.log" "$WORK/yuno.log" && fail "an alert or a fault forgotten: its gobj is there"
 if [ $failed -ne 0 ]; then
     echo "---- agent log (errors and warnings) ----"

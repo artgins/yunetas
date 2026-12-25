@@ -21,7 +21,9 @@
 #   7. The yuno's own alert, disk_low, with disk_alert_percent 101 and then 0.
 #   8. The agent gets a certificate that expires in 5 days: it is not degraded
 #      any more, and has the alert certificate_expires until its renewal.
-#   9. kill-yuno: an alert of the yuno is over, and nobody is told that it ended.
+#   9. An emailsender that is alive and does not answer (SIGSTOP): its alert is
+#      not mailed after 10 s, and the email goes when it answers.
+#   10. kill-yuno: an alert of the yuno is over, and nobody is told that it ended.
 #      The yuno is degraded too, and it says that it is ok while it stops, with
 #      its alert: that does not bring the alert back.
 #
@@ -166,8 +168,9 @@ async def main(teller, emailsender):
     await asyncio.sleep(4)      # alert_delay is 3 s
     rows = await alerts(ws)
     check("3. not mailed yet", len(rows) == 1 and rows[0].get("mailed") is False)
-    EID, _ = await install(ws, "emailsender", emailsender, {"__version__": "1", "__description__": "sandbox",
+    EID, row = await install(ws, "emailsender", emailsender, {"__version__": "1", "__description__": "sandbox",
         "global": {"emailsender.url": "smtps://127.0.0.1:1", "emailsender.from": "node@example.com"}})
+    epid = row["yuno_pid"]
     await asyncio.sleep(0.5)
     rows = await alerts(ws)
     check("3. an emailsender that does not play takes no email", len(rows) == 1 and rows[0].get("mailed") is False)
@@ -177,7 +180,7 @@ async def main(teller, emailsender):
     check("3. the queue of the emailsender: %s" % keys, len(keys) == 1)
     os.rename(keys[0], keys[0] + ".away")
     open(keys[0], "w").close()
-    await asyncio.sleep(7.5)        # two emails refused
+    await asyncio.sleep(9.5)        # two emails refused, 5 s between them
     rows = await alerts(ws)
     check("3. an email that is not queued: not mailed", len(rows) == 1 and rows[0].get("mailed") is False)
     os.unlink(keys[0])
@@ -249,23 +252,36 @@ async def main(teller, emailsender):
     own = await certificate(365, [])
     check("8. renewed: %s" % own, own == [])
 
-    #   9. Stopped by the agent
+    #   9. An emailsender that does not answer
+    n = len(await emails(ws))
+    os.kill(epid, signal.SIGSTOP)
+    await tell(ws, "tell-alert is_alert=1 why=nobody_answers")
+    await alerts_when(ws, "9. in an email", lambda rows: [r.get("mailed") for r in rows] == [True])
+    await alerts_when(ws, "9. no answer: not mailed", lambda rows: [r.get("mailed") for r in rows] == [False], secs=12)
+    os.kill(epid, signal.SIGCONT)
+    await email_with(ws, "9. it answers", n + 1, ["Started:", "alert (nobody_answers)"])
+    await alerts_when(ws, "9. mailed", lambda rows: [r.get("mailed") for r in rows] == [True], secs=10)
+    await tell(ws, "tell-alert is_alert=0 why=nobody_answers")
+    await email_with(ws, "9. over", n + 1, ["Over:", "alert (nobody_answers)"])
+
+    #   10. Stopped by the agent
+    n = len(await emails(ws))
     await tell(ws, "tell-alert is_alert=1 why=job_stuck")
     await tell(ws, "tell-health is_health=degraded why=db_down")
-    await email_with(ws, "9. an alert", 6, ["Started:", "alert (job_stuck)", "degraded (db_down)"])
+    await email_with(ws, "10. an alert", n + 1, ["Started:", "alert (job_stuck)", "degraded (db_down)"])
     n = len(await emails(ws))
     r = await ask(ws, "kill-yuno", {"id": YID}, secs=30)
-    check("9. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
+    check("10. kill-yuno: %s" % r.get("comment"), r.get("result") == 0)
     end = time.monotonic() + 10
     while sandbox.processes_named("status_teller") and time.monotonic() < end:
         await asyncio.sleep(0.1)
-    check("9. it ended", not sandbox.processes_named("status_teller"))
+    check("10. it ended", not sandbox.processes_named("status_teller"))
     await asyncio.sleep(0.5)
     rows = await alerts(ws)
-    check("9. what it said while it stopped starts no alert: %s" % rows, rows == [])
-    await email_with(ws, "9. over", n + 1, ["Over:", "alert (job_stuck)"])
+    check("10. what it said while it stopped starts no alert: %s" % rows, rows == [])
+    await email_with(ws, "10. over", n + 1, ["Over:", "alert (job_stuck)"])
     last = [email.get("body") or "" for email in (await emails(ws))[n:]]
-    check("9. nobody is told that it ended, nor a start: %s" % last,
+    check("10. nobody is told that it ended, nor a start: %s" % last,
         not any("down (" in body or "Started" in body for body in last))
 
     r = await ask(ws, "kill-yuno", {"id": EID}, secs=30)
@@ -274,9 +290,9 @@ async def main(teller, emailsender):
 
 
 try:
-    asyncio.run(asyncio.wait_for(main(*sys.argv[1:]), 90))
+    asyncio.run(asyncio.wait_for(main(*sys.argv[1:]), 110))
 except asyncio.TimeoutError:
-    check("the client ends in 90 s", False)
+    check("the client ends in 110 s", False)
 if sandbox.failures:
     print("%d check(s) failed" % len(sandbox.failures))
     sys.exit(1)
