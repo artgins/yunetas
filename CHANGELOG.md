@@ -65,6 +65,14 @@
   `certificate_expires` (`cert_warn_days`, 7). The control center says
   `node_lost` when the agent of an accepted node is not connected for 10
   minutes (`timeout_node_lost`).
+- **`set-lost-alert` of the control center**: a node can be off on purpose, and
+  then nobody wants its `node_lost`. With no decision, a node accepted by its
+  key has the alert, and a node accepted without key does not have it.
+  `list-nodes` has the field `lost_alert`:
+
+  ```bash
+  ycommand -c 'command-yuno id=<cc> service=controlcenter command=set-lost-alert node_id=<uuid> alert=0'
+  ```
 - **The agent does not stop a busy yuno.** `kill-yuno`, `disable-yuno`,
   `activate-snap` and `deactivate-snap` refuse at once and name the busy yunos.
   `ignore_busy=1` goes on. A yuno that says nothing is not busy, so nothing changes for the yunos of

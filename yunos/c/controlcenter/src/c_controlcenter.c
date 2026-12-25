@@ -345,6 +345,7 @@ PRIVATE json_t *presented_key_compared(
     size_t presented_size
 );
 PRIVATE json_t *cmd_refuse_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_set_lost_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_node(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_open_enrollment(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_close_enrollment(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -506,8 +507,11 @@ PRIVATE json_t *sent_to_node(hgobj gobj, const char *agent_id, hgobj agent_srv);
 PRIVATE BOOL is_from_agent_side(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE void say_pending_drops(hgobj gobj, const char *when, BOOL only_ended);
 PRIVATE void arm_drops_timer(hgobj gobj);
-PRIVATE BOOL node_is_accepted(hgobj gobj, json_t *node);
-PRIVATE void note_lost_node(hgobj gobj, const char *node_id, const char *hostname);
+PRIVATE BOOL node_has_lost_alert(hgobj gobj, json_t *node);
+PRIVATE json_t *presented_keys_by_uuid(hgobj gobj);
+PRIVATE BOOL node_is_connected(hgobj gobj, json_t *node, json_t *jn_presented);
+PRIVATE void note_lost_node(hgobj gobj, json_t *node);
+PRIVATE void review_lost_node(hgobj gobj, json_t *node);
 PRIVATE void restart_time_of_lost_nodes(hgobj gobj);
 PRIVATE void note_nodes_not_connected(hgobj gobj);
 PRIVATE void forget_lost_node(hgobj gobj, const char *node_id);
@@ -607,6 +611,12 @@ PRIVATE sdata_desc_t pm_refuse_node[] = {
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
 SDATA_END()
 };
+PRIVATE sdata_desc_t pm_set_lost_alert[] = {
+/*-PM----type-----------name------------flag------------default-----description---------- */
+SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
+SDATAPM (DTP_BOOLEAN,   "alert",        0,              0,          "1: say the alert node_lost of this node; 0: do not say it"),
+SDATA_END()
+};
 PRIVATE sdata_desc_t pm_delete_node[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
 SDATAPM (DTP_STRING,    "node_id",      0,              0,          "Node uuid"),
@@ -648,6 +658,7 @@ SDATACM2 (DTP_SCHEMA,   "list-nodes",       0,                  0,              
 SDATACM2 (DTP_SCHEMA,   "accept-node",      0,                  0,              pm_accept_node, cmd_accept_node,"Accept a node: pin its uuid to the key given (spki_sha256, read on the node), or to the one it presented that starts as compared (presented=<start>), or accept as it is a node whose agent presents no key (without_key=1)"),
 SDATACM2 (DTP_SCHEMA,   "refuse-node",      0,                  0,              pm_refuse_node, cmd_refuse_node,"Refuse a node: its agent is dropped, and refused while enforce_node_keys"),
 SDATACM2 (DTP_SCHEMA,   "delete-node",      0,                  0,              pm_delete_node, cmd_delete_node,"Delete the record of a node refused or pending, not connected: its agent, if it comes back, is a node never seen"),
+SDATACM2 (DTP_SCHEMA,   "set-lost-alert",   0,                  0,              pm_set_lost_alert,cmd_set_lost_alert,"Say or not the alert node_lost of a node (its agent not connected for timeout_node_lost seconds). With no decision, a node accepted by its key has it and one accepted without key has not"),
 SDATACM2 (DTP_SCHEMA,   "open-enrollment",  0,                  0,              pm_open_enrollment,cmd_open_enrollment,"For some minutes, accept by itself the key that the agent of a node with no key accepted presents (a migration, a batch of new boxes); in memory only"),
 SDATACM2 (DTP_SCHEMA,   "close-enrollment", 0,                  0,              0,              cmd_close_enrollment,"Close the open enrollment now"),
 
@@ -2088,6 +2099,8 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         BOOL accepted = strcmp(kw_get_str(gobj, jn_node, "state", "", 0), "accepted")==0;
         json_object_set_new(jn_node, "key", json_string(kw_get_str(gobj, jn_node,
             accepted? "spki_sha256" : "presented_spki", "", 0)));
+        json_object_set_new(jn_node, "lost_alert",
+            json_string(node_has_lost_alert(gobj, jn_node)? "on" : "off"));
         json_array_append(jn_data, jn_node);
     }
     JSON_DECREF(channels)
@@ -2132,6 +2145,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
             json_object_set_new(jn, "connected", json_false());
             json_object_set_new(jn, "version", json_string(""));
             json_object_set_new(jn, "os", json_string(""));
+            json_object_set_new(jn, "lost_alert", json_string("off"));
             json_array_append_new(jn_data, jn);
         }
     }
@@ -2174,7 +2188,7 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
     json_t *jn_schema = json_pack("[{s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
         " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
         " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i},"
-        " {s:s, s:s, s:s, s:i}]",
+        " {s:s, s:s, s:s, s:i}, {s:s, s:s, s:s, s:i}]",
         "id", "id",                 "header", "Node",               "type", "string",   "fillspace", 38,
         "id", "hostname",           "header", "Hostname",           "type", "string",   "fillspace", 24,
         "id", "state",              "header", "State",              "type", "string",   "fillspace", 10,
@@ -2183,7 +2197,8 @@ PRIVATE json_t *cmd_list_nodes(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "id", "os",                 "header", "OS",                 "type", "string",   "fillspace", 30,
         "id", "peername",           "header", "Address",            "type", "string",   "fillspace", 23,
         "id", "last_seen",          "header", "Last Seen",          "type", "time",     "fillspace", 24,
-        "id", "key",                "header", "Key",                "type", "string",   "fillspace", 18
+        "id", "key",                "header", "Key",                "type", "string",   "fillspace", 18,
+        "id", "lost_alert",         "header", "Lost Alert",         "type", "string",   "fillspace", 10
     );
 
     return msg_iev_build_response(
@@ -2380,6 +2395,7 @@ PRIVATE json_t *decide_node(
         NULL
     );
     drop_sessions_not_accepted(gobj, node_id, state, kw_get_str(gobj, written, "spki_sha256", "", 0));
+    review_lost_node(gobj, written);
     *comment = json_sprintf("%s: node '%s' %s", gobj_yuno_role_plus_name(), node_id,
         without_key? "accepted without key" : state);
     return written;
@@ -2630,15 +2646,102 @@ PRIVATE json_t *cmd_refuse_node(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
     json_t *comment = NULL;
     json_t *written = decide_node(gobj, node_id, "refused", "", NULL, NULL, kw, src, &comment);
-    if(written) {
-        forget_lost_node(gobj, node_id);
-    }
     return msg_iev_build_response(
         gobj,
         written? 0 : -1,
         comment,
         0,
         written? json_pack("[o]", written) : 0,
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  A node that is switched off on purpose stays accepted, and nobody wants
+ *  its alert node_lost
+ ***************************************************************************/
+PRIVATE json_t *cmd_set_lost_alert(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *permission = "manage-nodes";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("No permission to '%s' in service '%s'", permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    const char *node_id = kw_get_str(gobj, kw, "node_id", "", 0);
+    json_t *jn_alert = json_object_get(kw, "alert");
+    json_t *jn_refusal = NULL;
+    json_t *node = NULL;
+    if(!priv->gobj_treedb_controlcenter) {
+        jn_refusal = json_sprintf("%s: the treedb is not open", gobj_yuno_role_plus_name());
+    } else if(empty_string(node_id)) {
+        jn_refusal = json_sprintf("%s: what node_id?", gobj_yuno_role_plus_name());
+    } else if(!json_is_boolean(jn_alert)) {
+        jn_refusal = json_sprintf("%s: what alert? 1 or 0", gobj_yuno_role_plus_name());
+    } else {
+        node = gobj_get_node(
+            priv->gobj_treedb_controlcenter,
+            "nodes",
+            json_pack("{s:s}", "id", node_id),
+            0,
+            gobj
+        );
+        if(!node) {
+            jn_refusal = json_sprintf("%s: node not found: '%s'", gobj_yuno_role_plus_name(), node_id);
+        }
+    }
+    if(jn_refusal) {
+        return msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw);
+    }
+    JSON_DECREF(node)
+
+    BOOL alert = json_is_true(jn_alert);
+    node = gobj_update_node(
+        priv->gobj_treedb_controlcenter,
+        "nodes",
+        json_pack("{s:s, s:s}", "id", node_id, "lost_alert", alert? "on" : "off"),
+        0,
+        gobj
+    );
+    if(!node) {
+        return msg_iev_build_response(
+            gobj,
+            -1,
+            json_sprintf("%s: node '%s' cannot be written", gobj_yuno_role_plus_name(), node_id),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Alert node_lost of a node decided",
+        "node",         "%s", node_id,
+        "hostname",     "%s", kw_get_str(gobj, node, "hostname", "", 0),
+        "lost_alert",   "%s", alert? "on" : "off",
+        "decided_by",   "%s", username_of(gobj, kw, src),
+        NULL
+    );
+    review_lost_node(gobj, node);
+
+    json_t *jn_comment = json_sprintf("%s: alert node_lost of node '%s' ('%s'): %s",
+        gobj_yuno_role_plus_name(), node_id, kw_get_str(gobj, node, "hostname", "", 0),
+        alert? "on" : "off");
+    return msg_iev_build_response(
+        gobj,
+        0,
+        jn_comment,
+        0,
+        json_pack("[o]", node),
         kw  // owned
     );
 }
@@ -6229,32 +6332,123 @@ PRIVATE void arm_drops_timer(hgobj gobj)
 }
 
 /***************************************************************************
- *  By its key, or without key
+ *  Is the alert node_lost of this node on? What set-lost-alert said, else a
+ *  node accepted by its key has it and one accepted without key has not
+ *  (an agent of before, that nobody manages from here).
  ***************************************************************************/
-PRIVATE BOOL node_is_accepted(hgobj gobj, json_t *node)
+PRIVATE BOOL node_has_lost_alert(hgobj gobj, json_t *node)
 {
     const char *state = kw_get_str(gobj, node, "state", "", 0);
-    return strcmp(state, "accepted")==0 || strcmp(state, "accepted_without_key")==0;
+    BOOL accepted = strcmp(state, "accepted")==0;
+    if(!accepted && strcmp(state, "accepted_without_key")!=0) {
+        return FALSE;
+    }
+    const char *lost_alert = kw_get_str(gobj, node, "lost_alert", "", 0);
+    if(empty_string(lost_alert)) {
+        return accepted;
+    }
+    return strcmp(lost_alert, "on")==0;
 }
 
 /***************************************************************************
- *  A node without its agent. Whether it is accepted, and has no other agent
- *  connected, is looked at when its time ends (say_lost_nodes()).
+ *  node uuid -> {key presented ("": none): true}, of the agents in session
  ***************************************************************************/
-PRIVATE void note_lost_node(hgobj gobj, const char *node_id, const char *hostname)
+PRIVATE json_t *presented_keys_by_uuid(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
+    json_t *jn_keys = json_object();
+    json_t *dl_children = gobj_match_children_tree(priv->gobj_input_side, json_pack("{s:s, s:s}",
+        "__gclass_name__", C_IEVENT_SRV,
+        "__state__", ST_SESSION
+    ));
+    int idx; json_t *jn_child;
+    json_array_foreach(dl_children, idx, jn_child) {
+        hgobj child = (hgobj)(size_t)json_integer_value(jn_child);
+        if(agent_is_refused(child)) {
+            continue;
+        }
+        const char *uuid = card_str(gobj_read_json_attr(child, "identity_card"), "id");
+        json_t *peer_cert = gobj_read_json_attr(child, "peer_cert");
+        json_t *jn_presented = json_object_get(jn_keys, uuid);
+        if(!jn_presented) {
+            jn_presented = json_object();
+            json_object_set_new(jn_keys, uuid, jn_presented);
+        }
+        json_object_set_new(jn_presented, json_is_object(peer_cert)?
+            kw_get_str(gobj, peer_cert, "spki_sha256", "", 0) : "", json_true());
+    }
+    gobj_free_iter(dl_children);
+    return jn_keys;
+}
+
+/***************************************************************************
+ *  Is the agent of the node in session? The one of an accepted node presents
+ *  its key: without enforce_node_keys, a session with a token gives any uuid
+ *  in its card, and it would hide that the node is lost.
+ ***************************************************************************/
+PRIVATE BOOL node_is_connected(
+    hgobj gobj,
+    json_t *node,           // NOT owned
+    json_t *jn_presented    // NOT owned: {key: true}, NULL: no session gives its uuid
+)
+{
+    if(!jn_presented) {
+        return FALSE;
+    }
+    if(strcmp(kw_get_str(gobj, node, "state", "", 0), "accepted")!=0) {
+        return TRUE;
+    }
+    return json_object_get(jn_presented, kw_get_str(gobj, node, "spki_sha256", "", 0))? TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  A node without its agent, from now. Whether another agent of it is
+ *  connected is looked at when its time ends (say_lost_nodes()).
+ ***************************************************************************/
+PRIVATE void note_lost_node(
+    hgobj gobj,
+    json_t *node    // NOT owned
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    const char *node_id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
     json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_node_lost");
-    if(timeout <= 0 || empty_string(node_id) || json_object_get(priv->lost_nodes, node_id)) {
+    if(timeout <= 0 || json_object_get(priv->lost_nodes, node_id) ||
+            !node_has_lost_alert(gobj, node) ||
+            kw_get_int(gobj, node, "last_seen", 0, KW_WILD_NUMBER) <= 0) {  // it never connected
         return;
     }
     json_object_set_new(priv->lost_nodes, node_id, json_pack("{s:s, s:I, s:I, s:b}",
-        "hostname", hostname,
+        "hostname", kw_get_str(gobj, node, "hostname", "", 0),
         "since", (json_int_t)time(NULL),
         "until", (json_int_t)start_msectimer(timeout * 1000),
         "said", 0
     ));
+    if(!priv->lost_nodes_timer_armed) {
+        arm_lost_nodes_timer(gobj);     // armed: the time of this one ends after
+    }
+}
+
+/***************************************************************************
+ *  Somebody decided about the node (its state, its alert): lost or not, as
+ *  it is now
+ ***************************************************************************/
+PRIVATE void review_lost_node(
+    hgobj gobj,
+    json_t *node    // NOT owned
+)
+{
+    const char *node_id = kw_get_str(gobj, node, "id", "", KW_REQUIRED);
+    json_t *jn_keys = presented_keys_by_uuid(gobj);
+    if(!node_has_lost_alert(gobj, node) ||
+            node_is_connected(gobj, node, json_object_get(jn_keys, node_id))) {
+        forget_lost_node(gobj, node_id);
+    } else {
+        note_lost_node(gobj, node);
+    }
+    JSON_DECREF(jn_keys)
 }
 
 /***************************************************************************
@@ -6271,15 +6465,9 @@ PRIVATE void note_nodes_not_connected(hgobj gobj)
     json_t *jn_nodes = gobj_list_nodes(priv->gobj_treedb_controlcenter, "nodes", 0, 0, gobj);
     size_t idx; json_t *jn_node;
     json_array_foreach(jn_nodes, idx, jn_node) {
-        if(node_is_accepted(gobj, jn_node) && kw_get_int(gobj, jn_node, "last_seen", 0, KW_WILD_NUMBER) > 0) {
-            note_lost_node(gobj,
-                kw_get_str(gobj, jn_node, "id", "", KW_REQUIRED),
-                kw_get_str(gobj, jn_node, "hostname", "", 0)
-            );
-        }
+        note_lost_node(gobj, jn_node);
     }
     JSON_DECREF(jn_nodes)
-    arm_lost_nodes_timer(gobj);
 }
 
 /***************************************************************************
@@ -6345,7 +6533,7 @@ PRIVATE void say_lost_nodes(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    json_t *channels = agent_channels_by_uuid(gobj);
+    json_t *jn_keys = presented_keys_by_uuid(gobj);
     const char *node_id; json_t *jn_lost; void *n;
     json_object_foreach_safe(priv->lost_nodes, n, node_id, jn_lost) {
         if(json_is_true(json_object_get(jn_lost, "said")) ||
@@ -6359,10 +6547,11 @@ PRIVATE void say_lost_nodes(hgobj gobj)
             0,
             gobj
         );
-        BOOL lost = jn_node && node_is_accepted(gobj, jn_node) && !json_object_get(channels, node_id);
+        BOOL lost = jn_node && node_has_lost_alert(gobj, jn_node) &&
+            !node_is_connected(gobj, jn_node, json_object_get(jn_keys, node_id));
         JSON_DECREF(jn_node)
         if(!lost) {
-            json_object_del(priv->lost_nodes, node_id);     // not accepted, or a twin of its uuid is connected
+            json_object_del(priv->lost_nodes, node_id);     // not accepted, or another agent of it is connected
             continue;
         }
         char since[90];
@@ -6376,7 +6565,7 @@ PRIVATE void say_lost_nodes(hgobj gobj)
                 kw_get_str(gobj, jn_lost, "hostname", "", 0), since)
         ), gobj);
     }
-    JSON_DECREF(channels)
+    JSON_DECREF(jn_keys)
     arm_lost_nodes_timer(gobj);
 }
 
@@ -6450,13 +6639,22 @@ PRIVATE int ac_on_open(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         report_twin_agents(gobj, identity_card);
 
         const char *node_id = card_str(identity_card, "id");
-        forget_lost_node(gobj, node_id);
+        if(json_object_get(priv->lost_nodes, node_id)) {
+            json_t *jn_node = gobj_get_node(
+                priv->gobj_treedb_controlcenter,
+                "nodes",
+                json_pack("{s:s}", "id", node_id),
+                0,
+                gobj
+            );
+            if(jn_node) {
+                review_lost_node(gobj, jn_node);
+                JSON_DECREF(jn_node)
+            }
+        }
         hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, kw, "__temp__`channel_gobj", 0, KW_REQUIRED);
         if(channel_gobj) {
-            gobj_write_user_data(channel_gobj, "node", json_pack("{s:s, s:s}",
-                "id", node_id,
-                "hostname", card_host(identity_card)
-            ));
+            gobj_write_user_data(channel_gobj, "node_id", json_string(node_id));
         }
     }
 
@@ -6531,17 +6729,21 @@ PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_write_user_data(channel_gobj, "watch_requests", json_object());
         gobj_write_user_data(channel_gobj, "node_refused", json_false());
 
-        json_t *jn_node = gobj_read_user_data(channel_gobj, "node");
-        if(json_object_size(jn_node) > 0) {
-            note_lost_node(gobj,
-                kw_get_str(gobj, jn_node, "id", "", 0),
-                kw_get_str(gobj, jn_node, "hostname", "", 0)
+        const char *node_id = json_string_value(gobj_read_user_data(channel_gobj, "node_id"));
+        if(!empty_string(node_id) && priv->gobj_treedb_controlcenter) {
+            json_t *jn_node = gobj_get_node(
+                priv->gobj_treedb_controlcenter,
+                "nodes",
+                json_pack("{s:s}", "id", node_id),
+                0,
+                gobj
             );
-            if(!priv->lost_nodes_timer_armed) {
-                arm_lost_nodes_timer(gobj);     // armed: the time of this one ends after
+            if(jn_node) {
+                note_lost_node(gobj, jn_node);
+                JSON_DECREF(jn_node)
             }
-            gobj_write_user_data(channel_gobj, "node", json_object());
         }
+        gobj_write_user_data(channel_gobj, "node_id", json_string(""));
     }
 
     /*

@@ -510,19 +510,32 @@ PRIVATE const char *expected_msgs[] = {
     "answer for a web client that is gone, dropped: its channel holds another connection now|its window ended|3",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)||1",
     "yuno stats for a web client that is gone, dropped (the agent's watch expires)|its window ended|3",
-    "Node key decided",                                                             // 61: accept of the five nodes
+    "Node key decided",                                                             // 61: accept of the six nodes
+    "Node key decided",
     "Node key decided",
     "Node key decided",
     "Node key decided",
     "Node key decided",
     "Node key decided",                                                             // 61: refuse uuid-lost-5
-    "Alert: somebody has to look at it||||WARNING",                                 // 61: three nodes lost
+    "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 61: uuid-lost-6, not its key
+    "A node recorded pending: its agent presents no key (a session of a token)",    // 61: uuid-lost-7
+    "Node key decided",                                                             // 61: accepted without key
+    "A node recorded pending: its agent presents no key (a session of a token)",    // 61: uuid-lost-8
+    "Node key decided",                                                             // 61: accepted without key
+    "Alert node_lost of a node decided",                                            // 61: uuid-lost-8, on
+    "Alert: somebody has to look at it||||WARNING",                                 // 61: five nodes lost
+    "Alert: somebody has to look at it||||WARNING",
+    "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
     "Alert: somebody has to look at it||||WARNING",
     "Alert over",                                                                   // 61: uuid-lost-1 comes back
     "Node key decided",                                                             // 61: refuse uuid-lost-2
     "Alert over",
+    "Agent let in with a node key that is not the one accepted (enforce_node_keys is off)", // 61: uuid-lost-3, not its key
+    "Alert node_lost of a node decided",                                            // 61: uuid-lost-3, off
+    "Alert over",
     "Alert over",                                                                   // 61: the pause
+    "Alert over",
     "All controlcenter tests PASSED",
     "Exit to die",
     "Exit to die",

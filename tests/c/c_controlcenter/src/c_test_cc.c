@@ -192,6 +192,7 @@ typedef struct _PRIVATE_DATA {
     hgobj agent_wire;       // below its C_IEVENT_SRV: what is sent to the agent
 
     hgobj node_back;        // case 61: the session of the node that comes back in time
+    hgobj node_not_it;      // case 61: a session with the uuid of a node, and not its key
     int phase;              // the tests run in the loop: each phase a timeout
     uint64_t t_wait;        // msectimer: the deadline of what a phase waits for
     int result;
@@ -2777,7 +2778,7 @@ PRIVATE int test_node_keys(hgobj gobj, hgobj client)
         json_t *response = gobj_command(priv->cc, "list-nodes", client_kw(gobj_name(client)), client);
         json_t *schema = kw_get_list(gobj, response, "schema", 0, 0);
         json_t *col0 = json_array_get(schema, 0);
-        if(json_array_size(schema) != 9 ||
+        if(json_array_size(schema) != 10 ||
                 strcmp(kw_get_str(gobj, col0, "id", "", 0), "id")!=0 ||
                 kw_get_int(gobj, col0, "fillspace", 0, 0) < 38) {
             ret += fail(gobj, "list-nodes answers with the schema of its table view", "");
@@ -5713,8 +5714,14 @@ PRIVATE int test_drops_counted_again(hgobj gobj)
  *      time; three are said. Phase 4, past that time: the first comes back
  *      and the second is refused, and their alerts are over. The third is
  *      over with the pause (phase 5).
+ *      Without enforce_node_keys a session of a token that gives the uuid
+ *      of a lost node, and not its key, does not hide it (uuid-lost-6). Two
+ *      nodes accepted without key leave too: one has no alert, and the
+ *      other has it because set-lost-alert says so. In phase 4 the same
+ *      command takes the alert of uuid-lost-3 away, and list-nodes says
+ *      which nodes have it.
  ***************************************************************************/
-#define LOST_NODES 5
+#define LOST_NODES 6
 
 PRIVATE const struct {
     const char *uuid;
@@ -5725,7 +5732,8 @@ PRIVATE const struct {
     {"uuid-lost-2", "host-lost-2", "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a"},
     {"uuid-lost-3", "host-lost-3", "3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a"},
     {"uuid-lost-4", "host-lost-4", "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a"},
-    {"uuid-lost-5", "host-lost-5", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"}
+    {"uuid-lost-5", "host-lost-5", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"},
+    {"uuid-lost-6", "host-lost-6", "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a"}
 };
 
 PRIVATE hgobj open_lost_node(hgobj gobj, int n, const char *name)
@@ -5760,6 +5768,37 @@ PRIVATE int refuse_node(hgobj gobj, const char *uuid)
         0, "refused", "61: refuse-node");
 }
 
+PRIVATE int set_lost_alert(hgobj gobj, const char *uuid, BOOL alert)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *kw = client_kw(gobj_name(priv->client1));
+    json_object_set_new(kw, "node_id", json_string(uuid));
+    json_object_set_new(kw, "alert", json_boolean(alert));
+    return check_response(gobj, gobj_command(priv->cc, "set-lost-alert", kw, priv->client1),
+        0, alert? "): on" : "): off", "61: set-lost-alert");
+}
+
+/*  A node of an agent of before, accepted without key, that leaves  */
+PRIVATE int node_without_key_leaves(hgobj gobj, const char *uuid, const char *host, BOOL alert)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    int ret = 0;
+
+    hgobj channel = open_keyed_session(gobj, host, uuid, host, NULL);
+    json_t *kw = client_kw(gobj_name(priv->client1));
+    json_object_set_new(kw, "node_id", json_string(uuid));
+    json_object_set_new(kw, "without_key", json_true());
+    ret += check_response(gobj, gobj_command(priv->cc, "accept-node", kw, priv->client1),
+        0, "accepted without key", "61: accept-node without_key=1");
+    if(alert) {
+        ret += set_lost_alert(gobj, uuid, TRUE);
+    }
+    agent_channel_closes(gobj, channel);
+    close_session(channel);
+    return ret;
+}
+
 PRIVATE int test_nodes_leave(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -5776,6 +5815,9 @@ PRIVATE int test_nodes_leave(hgobj gobj)
     }
     priv->node_back = open_lost_node(gobj, 3, "lost-4-back");
     ret += refuse_node(gobj, "uuid-lost-5");
+    priv->node_not_it = open_keyed_session(gobj, "lost-6-not-it", "uuid-lost-6", "host-lost-6", NULL);
+    ret += node_without_key_leaves(gobj, "uuid-lost-7", "host-lost-7", FALSE);
+    ret += node_without_key_leaves(gobj, "uuid-lost-8", "host-lost-8", TRUE);
     ret += check_lost_nodes(gobj, "", "61: no alert before its time");
     return ret;
 }
@@ -5785,13 +5827,34 @@ PRIVATE int test_nodes_lost(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
     int ret = 0;
 
-    ret += check_lost_nodes(gobj, "uuid-lost-1 uuid-lost-2 uuid-lost-3", "61: the nodes that did not come back");
+    ret += check_lost_nodes(gobj, "uuid-lost-1 uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
+        "61: the nodes that did not come back");
     hgobj channel = open_lost_node(gobj, 0, "lost-1-back");
-    ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3", "61: a node that comes back");
+    ret += check_lost_nodes(gobj, "uuid-lost-2 uuid-lost-3 uuid-lost-6 uuid-lost-8",
+        "61: a node that comes back");
     ret += refuse_node(gobj, "uuid-lost-2");
-    ret += check_lost_nodes(gobj, "uuid-lost-3", "61: a node refused");
+    ret += check_lost_nodes(gobj, "uuid-lost-3 uuid-lost-6 uuid-lost-8", "61: a node refused");
+    hgobj channel2 = open_keyed_session(gobj, "lost-3-not-it", "uuid-lost-3", "host-lost-3", NULL);
+    ret += check_lost_nodes(gobj, "uuid-lost-3 uuid-lost-6 uuid-lost-8",
+        "61: a session of its uuid without its key");
+    ret += set_lost_alert(gobj, "uuid-lost-3", FALSE);
+    ret += check_lost_nodes(gobj, "uuid-lost-6 uuid-lost-8", "61: a node whose alert is off");
+    ret += check_node_field(gobj, priv->client1, "uuid-lost-3", "lost_alert", "off",
+        "61: list-nodes, set-lost-alert alert=0");
+    ret += check_node_field(gobj, priv->client1, "uuid-lost-6", "lost_alert", "on",
+        "61: list-nodes, accepted by its key");
+    ret += check_node_field(gobj, priv->client1, "uuid-lost-7", "lost_alert", "off",
+        "61: list-nodes, accepted without key");
+    ret += check_node_field(gobj, priv->client1, "uuid-lost-8", "lost_alert", "on",
+        "61: list-nodes, set-lost-alert alert=1");
+    json_t *kw = client_kw(gobj_name(priv->client1));
+    json_object_set_new(kw, "node_id", json_string("uuid-lost-3"));
+    ret += check_response(gobj, gobj_command(priv->cc, "set-lost-alert", kw, priv->client1),
+        -1, "what alert? 1 or 0", "61: set-lost-alert with no alert");
     close_session(channel);
+    close_session(channel2);
     close_session(priv->node_back);
+    close_session(priv->node_not_it);
     return ret;
 }
 

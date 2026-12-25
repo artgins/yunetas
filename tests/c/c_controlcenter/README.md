@@ -498,7 +498,10 @@ still reported and fails the test.
 61. The alert `node_lost` of the yuno. Five accepted nodes leave, with
     `timeout_node_lost` 1. One connects again in time and one is refused in
     time. The other three are said, each with its uuid and its hostname. Then
-    one connects, one is refused, and the third is over when the control center
+    one connects, one is refused, and `set-lost-alert alert=0` ends the third. A
+    session of a token with the uuid of a lost node, and not its key, does not
+    end its alert. A node accepted without key has the alert only after
+    `set-lost-alert alert=1`. What is left is over when the control center
     pauses.
 The filters of `list-agents` and `list-nodes` (PCRE2 patterns of `uuid`,
 `version`, `hostname`, `os`) are checked after case 34. A node must match
