@@ -441,6 +441,65 @@ the topic out of `compress_after_days`, restart the yuno and run
 seconds and run the command again. The cost and the limits are in
 `kernel/c/timeranger2/DESIGN-compression.md`.
 
+(c-tranger-keep-days)=
+**`keep_days`** (`dict`, `SDF_RD`, default `{}`) deletes the old files of the
+topics that it names: `{"<topic>": <days>}`. With no `keep_days`, a history
+grows until somebody purges it.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "master": true,
+    "keep_days": {"tracks": 90, "alarms": 365}
+}
+```
+
+- **What stays**: the records of the last `<days>` days, and at most one file
+  more of each key. `0` keeps everything.
+- **The last file of a key always stays**, however old it is. A device that is
+  silent for longer than the period keeps its last records, so it does not look like
+  one that never spoke.
+- **No `g_rowid` changes.** The purge is the one of
+  [`tranger2_delete_key_files()`](#tranger2_delete_key_files).
+- **A record that comes late is refused**, if its time is in a period that is
+  gone. Give more days than the longest delay of your devices.
+- **With an `archive_directory`** the files are archived and not deleted. An
+  `archive_sender` can then take the batches to another machine:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "master": true,
+    "keep_days": {"tracks": 90},
+    "archive_directory": "/yuneta/store/archive"
+}
+```
+
+A master makes a pass one minute after its start, and then one each hour. It
+works in slices, as `compress_after_days` does. A purge writes the base of the key to
+the disk, so it blocks the yuno some tens of milliseconds for each key that has old
+files. One purge takes at most 500 files of a key, and the next slice takes the rest.
+
+A topic that is not open is looked for again each minute, four times. If it is still not
+open, a WARNING says it one time, and each hourly pass looks for it. A queue is refused
+with an ERROR, because the ids of its files do not sort as time. So is a topic of a
+treedb or a msg2db, because its keys are its nodes. To see the work:
+
+```bash
+command-yuno id=<id> service=<tranger> command=retention-info
+# -> {"keep_days": {"tracks": 90}, "archive_directory": "", "not_open": {}, "refused": {},
+#     "working": null, "waiting": 0,
+#     "last": {"tracks": {"topic_name": "tracks", "days": 90, "before": 1790426800,
+#              "keys": 312, "keys_seen": 312, "keys_purged": 298, "rows": 214002,
+#              "keys_failed": 0, "stopped": "", "t": 1798202800}}}
+```
+
+If a key fails, its files stay, an ERROR gives the cause, and the work goes on with the
+next key. After three keys that fail with none purged in between, the work on that topic
+stops. An archive directory that does not exist makes every key fail, for example. The
+next pass starts at the key that follows. A pass that fails raises the
+[alert](#c_yuno_alerts) `store_retention_failed`, and a pass that does not fail ends it.
+
 (c-tranger-copy-directory)=
 **`copy_directory`** (`string`, `SDF_RD`, default `""`), **`copies_kept`**
 (`integer`, default `1`) and **`copy_at`** (`string`, default `""`) make a copy
@@ -577,6 +636,7 @@ ls -l /proc/<pid>/fd | grep -c inotify
 | `compress-key-files` | Compress the content of the old files of a key, or of every key without `key`. No record is lost, and the records are read as always. `before` is as in `delete-key-files`, and without it every file but the one of now is taken. The answer does not wait: the work goes on in the background. Permission `write`, master-only. See [`compress_after_days`](#c-tranger-compress-after-days). Example: `command-yuno id=<id> service=<tranger> command=compress-key-files topic_name=tracks before=2026-12-01` |
 | `expand-key-files` | The way back of `compress-key-files`, with the same parameters. Use it before a program of SDK 7.35 or before reads the store. Example: `command-yuno id=<id> service=<tranger> command=expand-key-files topic_name=tracks` |
 | `compress-info` | The compression of the store: `{compress_after_days, not_open, working, waiting, last}`. `not_open` has the topics of the configuration that are not open, with the number of passes that did not find them. `working` is the report of the work that is on, `null` with none. `waiting` counts the works that did not start. `last` has the last report of each topic. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=compress-info` |
+| `retention-info` | The retention of the store ([`keep_days`](#c-tranger-keep-days)): `{keep_days, archive_directory, not_open, refused, working, waiting, last}`. `refused` has the topics whose files cannot be taken, with the cause. `working` is the report of the work that is on, `null` with none. `last` has the last report of each topic. In it, `stopped` says why the work did not see all the keys, and it is empty when it did. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=retention-info` |
 | `copy-store` | Start a coherent copy of the whole store in the [`copy_directory`](#c-tranger-copy-directory) attribute. The answer does not wait: the work goes on in the background. A second one while a copy is on is refused, and so is one with no `copy_directory`. Permission `write`, master-only. Example: `command-yuno id=<id> service=<tranger> command=copy-store` |
 | `list-copies` | The copies of the store, the oldest first, and how they go: `{copies, working, last, copy_directory, copies_kept, copy_at, next_t}`. `working` is the report of the copy that is on, `null` with none. `last` is the report of the last one that this yuno made. `next_t` is the next time of `copy_at`, `0` with none. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=list-copies` |
 | `delete-copy` | Delete a copy, with its `copy_id`. It is out of the list at once, and its files are removed in the background. Permission `delete`, master-only. Example: `command-yuno id=<id> service=<tranger> command=delete-copy copy_id=1798201046` |

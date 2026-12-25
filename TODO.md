@@ -788,22 +788,6 @@ out of this file with the release that has it.
   its value of now, and nobody can see the one of yesterday. The deploy center
   keeps only the figures of its test runs. Restore, do not redesign: start from
   the code of V6. The store is timeranger2, with retention and compression.
-- **Retention by configuration in `C_TRANGER`.** `DESIGN-retention.md` §7 and
-  §11 left it for the day when two owners write the same loop. One application
-  wrote it. Others keep a history that nothing purges, and it grows for ever.
-  Since 7.36.0 `C_TRANGER` has a background work in slices for
-  `compress_after_days`, and this is its twin. Example, 90 days of the topic
-  `tracks`:
-
-  ```json
-  {"keep_days": {"tracks": 90}}
-  ```
-
-    - The default is empty: keep everything. With an `archive_directory`, the
-      files are archived and not deleted.
-    - Keep the rule of the application that has it: the last file of a key is
-      never purged, so a silent device does not look like one that never spoke.
-    - To decide: whether to do it before a second owner writes the loop.
 
 ### timeranger2 and C_TRANGER
 

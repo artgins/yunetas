@@ -1,5 +1,27 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **Retention by configuration: `keep_days` of `C_TRANGER`.** The old files of a topic are
+  deleted, or archived if there is an `archive_directory`, in the background and each hour:
+
+  ```json
+  "kw": {
+      "path": "/yuneta/store/myapp",
+      "master": true,
+      "keep_days": {"tracks": 90}
+  }
+  ```
+
+    - It is empty by default: nothing is deleted.
+    - The last file of a key always stays, and no `g_rowid` changes.
+    - A record that comes later with a time of a period that is gone is refused.
+    - A queue and a topic of a treedb or a msg2db are refused.
+    - `retention-info` shows the work and the last report of each topic. A pass that
+      fails raises the alert `store_retention_failed`.
+
 ## v7.39.0 (2026-12-25)
 
 The store of a yuno now has a copy: `C_TRANGER` makes it while the yuno works, each day

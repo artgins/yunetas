@@ -393,8 +393,8 @@ gates check `backup_queue_size` in theirs. Retention follows them:
   `tranger2_delete_key_files()` on a slice of keys, carrying the cursor of
   `tranger2_list_keys()` from tick to tick.
 
-A generic helper in `C_TRANGER` (an attribute per topic, a timer, the slices)
-is possible later, once two owners have written the same loop.
+`C_TRANGER` has a generic loop since 7.40.0: the attribute `keep_days`, with the
+days of each topic (§14). An owner with a rule of its own keeps its loop.
 
 ## 8. What changes, by layer
 
@@ -464,7 +464,7 @@ These were the open questions of the proposal.
 3. **An overflow does not read `.purged` of every cached key.** The lazy
    safety net (§4.5) is sufficient for correctness.
 4. **No generic retention helper in `C_TRANGER` yet** (§7). It comes after two
-   owners have written the same loop.
+   owners have written the same loop. (Done in 7.40.0, §14.)
 5. **Two guards were added** (§4.1): a cut in the future is refused, and so
    is a mask whose file ids do not sort as time
    (`tranger2_mask_sorts_as_time()`; first a mask with no absolute year).
@@ -685,3 +685,29 @@ short:
   both cases: nothing connects to it.
 - `max_archive_bytes` is the policy of §12.6.
 - Test: `tests/c/archive_shipping/`, both transports in one process.
+
+## 14. Retention by configuration: `keep_days` of `C_TRANGER` (7.40.0)
+
+One application wrote the loop of §7 and ran it in production. Other owners kept a history
+that nobody purged. `C_TRANGER` now has that loop, with the rules of the application:
+
+```json
+{"keep_days": {"tracks": 90}}
+```
+
+1. **The last file of a key is never taken.** The cut of a key is the earlier of
+   two times: `now - days`, and the time of its last record. Purged whole, a key
+   keeps only its base, and nothing says when it last wrote.
+2. **One purge takes at most 500 files of a key.** Most of the time of a purge is its
+   `fsync()`: on the development machine, 21 ms for 200 files, 26 ms for 500 and 32 ms for
+   1000 (an archive: 52, 64 and 76 ms). So the first pass over a long history makes no
+   batch without a limit, and it does not hold the yuno for a second.
+3. **A key that fails does not end the work, and three of them do.** A directory that
+   takes no batch fails every key: with no limit, one ERROR for each key and hour. The next
+   pass starts at the key that follows, so three keys that always fail do not hold the
+   others. A pass that fails raises the alert `store_retention_failed`.
+4. **The days are of the clock of the machine.** A clock that is years ahead makes all the
+   files old, and only the last file of each key stays. The purge of a command has the
+   same limit.
+5. **There is no command that starts a pass.** `delete-key-files` and `archive-key-files`
+   do it by hand, with a date. `retention-info` shows the work and its last reports.

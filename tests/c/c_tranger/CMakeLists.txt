@@ -60,6 +60,7 @@ set(SRCS
     test_c_tranger_sync
     test_c_tranger_compress
     test_c_tranger_copy
+    test_c_tranger_retention
 )
 
 ##############################################
@@ -96,6 +97,12 @@ foreach(test ${SRCS})
     if(test STREQUAL "test_c_tranger_compress")
         # The test counts the slices of the compression, and makes them short
         target_link_options(${binary} PRIVATE "-Wl,--wrap=tranger2_compress_step" "-Wl,--wrap=start_msectimer")
+    endif()
+    if(test STREQUAL "test_c_tranger_retention")
+        # The test makes each pass begin, counts the purges, and makes the slices short
+        target_link_options(${binary} PRIVATE
+            "-Wl,--wrap=set_timeout0" "-Wl,--wrap=tranger2_delete_key_files" "-Wl,--wrap=start_msectimer"
+        )
     endif()
     if(test STREQUAL "test_c_tranger_copy")
         # The test makes the long waits of the timer short, and the slices too

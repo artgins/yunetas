@@ -324,6 +324,17 @@ To run it by hand, use `archive-key-files` of `C_TRANGER`, with the parameters
 of `delete-key-files`. The directory is its `archive_directory` attribute,
 never a parameter. Tests: `tests/c/timeranger2/test_archive_key_files.c`.
 
+To do it always, with no code, give `C_TRANGER` the days to keep of each topic. It deletes
+the files that are older, or archives them if it has an `archive_directory`:
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "master": true,
+    "keep_days": {"tracks": 90}
+}
+```
+
 ### Path-traversal hardening (since 7.6.0)
 
 A string primary key or treedb node `id` becomes a filesystem path component

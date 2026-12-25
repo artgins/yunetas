@@ -265,3 +265,20 @@ copy is coherent has its own test, `tests/c/timeranger2/test_store_copy.c`:
   one ends it.
 - A replica and a stopped service refuse the commands. A stop in the middle
   leaves no copy, and the next one removes what was left.
+
+`test_c_tranger_retention` is a `C_TRANGER` with `keep_days`, and one without it. What a
+purge is has its own test, `tests/c/timeranger2/test_delete_key_files.c`:
+
+- With no `keep_days` there is no timer, and nothing is deleted.
+- With it, a pass deletes the files older than the days, one purge in each slice. The
+  last file of a key stays, and the numbers of the rows do not change. A key with
+  1200 old files goes in purges of 500.
+- `0` keeps everything. Days that are not a number, a queue, a topic of a treedb and a
+  topic that is not open keep their files, and each one is said one time.
+- With an `archive_directory`, the files go to a batch.
+- When that directory is gone, the work stops after three keys that fail. The next
+  pass starts at the key that follows. The alert `store_retention_failed` is on until a
+  pass is good.
+- A topic closed in the middle ends the work, and the work does not open it again. A stop
+  in the middle ends it too, and the next start does the rest.
+- A replica has no timer.

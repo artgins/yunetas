@@ -214,6 +214,20 @@ command-yuno id=1911 service=tranger command=compress-key-files topic_name=pp be
 command-yuno id=1911 service=tranger command=compress-info
 command-yuno id=1911 service=tranger command=expand-key-files topic_name=pp
 
+The old files of a topic can be deleted, or archived (DESIGN-retention.md of
+timeranger2): attribute keep_days, {"<topic>": <days>}, empty by default. It
+works as the compression, in slices of RETENTION_SLICE_MS on a C_TIMER0 of
+its own, a pass an hour. The LAST file of a key is never taken, however old
+it is: a device that is silent for longer than the period does not look like
+one that never spoke. With an archive_directory the files are archived and not
+deleted. A key that fails is logged and the next ones follow; after
+RETENTION_FAILED_STOP of them with none purged in between, the work on that
+topic ends (a directory that takes no batch fails them all), and the next pass
+begins at the key that follows. The alert "store_retention_failed" is on
+while a pass fails:
+
+command-yuno id=1911 service=tranger command=retention-info
+
 A coherent copy of the store, while it works (DESIGN-store-copy.md of
 timeranger2): attributes copy_directory (configuration, never a parameter),
 copies_kept, and copy_at, the local time "HH:MM" of a copy each day. It works
@@ -297,9 +311,21 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #define COMPRESS_FIRST_MS       (10*1000)       /* the first pass, after the start */
 #define COMPRESS_PASS_MS        (60*60*1000)    /* from the end of a pass to the next one */
 #define COMPRESS_NOT_OPEN_MS    (60*1000)       /* the same, when a topic was not open */
-#define COMPRESS_NOT_OPEN_TRIES 5               /* these many times, and it is said */
 #define COMPRESS_MAX_WAITING    1000            /* works asked by command */
-#define COMPRESS_MAX_DAYS       36500
+
+#define MAX_DAYS_OF_TOPIC       36500           /* of compress_after_days and keep_days */
+#define NOT_OPEN_TRIES          5               /* passes that do not find a topic open, and it is said */
+
+/*
+ *  The retention of the old files (keep_days)
+ */
+#define RETENTION_SLICE_MS      5               /* of work, and one purge at least */
+#define RETENTION_REST_MS       20              /* for the rest of the yuno, after each slice */
+#define RETENTION_FIRST_MS      (60*1000)       /* the first pass, after the start of the yuno and its load */
+#define RETENTION_PASS_MS       (60*60*1000)    /* from the end of a pass to the next one */
+#define RETENTION_NOT_OPEN_MS   (60*1000)       /* the same, when a topic was not open */
+#define RETENTION_FILES         500             /* of a key in one purge: it blocks the yuno some tens of ms, and it is one batch of the archive */
+#define RETENTION_FAILED_STOP   3               /* keys that fail with none purged in between */
 
 /*
  *  The copies of the store (copy_at, copy-store)
@@ -400,6 +426,7 @@ PRIVATE json_t *cmd_archive_key_files(hgobj gobj, const char *cmd, json_t *kw, h
 PRIVATE json_t *cmd_compress_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_expand_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_retention_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_copy_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -424,12 +451,16 @@ PRIVATE void keys_watch_creator(hgobj gobj, char *bf, size_t bfsize);
 PRIVATE json_t *find_keys_watch(hgobj gobj, json_t *entry);
 PRIVATE void drop_handles_of_topic(hgobj gobj, const char *topic_name);
 PRIVATE int start_store_sync(hgobj gobj);
-PRIVATE BOOL compress_days_ok(json_t *jn_days);
+PRIVATE BOOL days_of_topic_ok(json_t *jn_days);
 PRIVATE void start_compress_timer(hgobj gobj, int ms);
 PRIVATE void start_copy_timer(hgobj gobj, int ms);
 PRIVATE int parse_copy_at(const char *copy_at);
 PRIVATE void end_copy(hgobj gobj, BOOL timer_too);
 PRIVATE void stop_compress(hgobj gobj);
+PRIVATE void start_retention_timer(hgobj gobj, int ms);
+PRIVATE void stop_retention(hgobj gobj);
+PRIVATE void work_retention(hgobj gobj);
+PRIVATE json_t *retention_report(hgobj gobj);
 PRIVATE int ignore_record_callback(
     json_t *tranger,
     json_t *topic,
@@ -780,6 +811,7 @@ SDATACM2 (DTP_SCHEMA,   "archive-key-files",SDF_AUTHZ_X,    0,      pm_archive_k
 SDATACM2 (DTP_SCHEMA,   "compress-key-files",SDF_AUTHZ_X,   0,      pm_compress_key_files, cmd_compress_key_files, "Compress the content of the old files of a key (every key without key=). No record is lost, and they are read as always. It works in the background: see compress-info. Master-only; permission 'write'"),
 SDATACM2 (DTP_SCHEMA,   "expand-key-files", SDF_AUTHZ_X,    0,      pm_compress_key_files, cmd_expand_key_files, "Undo compress-key-files, in the background too: before a program that does not know the compressed files reads the store. Take the topic out of compress_after_days first. Master-only; permission 'write'"),
 SDATACM2 (DTP_SCHEMA,   "compress-info",    SDF_AUTHZ_X,    0,      0,                  cmd_compress_info,  "The compression of the old files: what is compressed by the configuration, the work that is on, how much is waiting, and the last report of each topic (permission 'read')"),
+SDATACM2 (DTP_SCHEMA,   "retention-info",   SDF_AUTHZ_X,    0,      0,                  cmd_retention_info, "The retention of the old files (keep_days): the days of each topic, the work that is on, and the last report of each topic (permission 'read')"),
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
 SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nCopies of the store\n-------------------"),
@@ -828,6 +860,7 @@ SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
 SDATA (DTP_DICT,        "topic_groups",     SDF_RD,             "{}",           "With groups_keys_dir: the group of the keys of each topic, {\"<topic>\": \"<group>\"}. The group \"{key}\" is the group named as the key itself: a keyring for each key (a device, a user). A topic that is not named is of the store. It needs groups_keys_dir: without it, or with a group that is not a name, it is a critical error and the store refuses its appends (a record of a group is never written with the key of the store)"),
+SDATA (DTP_DICT,        "keep_days",        SDF_RD,             "{}",           "Retention: delete the old files of a topic, in the background: {\"<topic>\": <days>}. The records of the last <days> days stay, and at most one file more of each key. A minute after the start and then each hour, a few milliseconds at a time, the files that are older are deleted, or archived when archive_directory is set, with every g_rowid kept. The last file of a key stays always, however old it is. A record that comes later with a time of a period that is gone is refused. 0: keep everything. Only a master does it, only on a topic that is open, only when the ids of its files sort as time (not a queue), and never on a topic of a treedb or a msg2db. Empty, the default: nothing is deleted. A pass that fails raises the alert store_retention_failed. See retention-info"),
 SDATA (DTP_DICT,        "compress_after_days",SDF_RD,           "{}",           "Compress the content of the old files of a topic, in the background: {\"<topic>\": <days>}. The files of today and of the <days> days before it stay as they are (0: only the ones of today), the older ones are compressed: at the start and then each hour, a few milliseconds at a time. Its records are read, and appended, as always. Only a master does it, only on a topic that is open, and only when the ids of its files sort as time (not a queue). Empty, the default: nothing is compressed. Every program that reads the store must be of an SDK that knows the compressed files. See compress-key-files, expand-key-files and compress-info"),
 SDATA (DTP_INTEGER,     "sync_ms",          SDF_RD,             "0",            "Durability against a power cut: every `sync_ms` milliseconds a master asks the kernel to write to the disk what the store wrote (tranger2_start_sync(): the files that changed, without blocking the yuno). Only the first one, at the start, is a syncfs() that blocks it. 0, the default: never, the kernel writes when it wants (some seconds). Who needs to know that a record is in the disk sends EV_TRANGER_SYNC, with any sync_ms. Its timer is checked at each periodic time of the yuno (timeout_periodic of C_YUNO, 1 second by default), so the store is not synced more often than that: with a sync_ms under it, a power cut can lose up to that time. It makes the store safer, not faster"),
 SDATA (DTP_BOOLEAN,     "master",           SDF_RD,             "0",            "the master is the only that can write. Read, it answers what the tranger IS: false after a lost lock"),
@@ -902,6 +935,24 @@ SDATA_END()
 };
 
 /*---------------------------------------------*
+ *      The retention of one topic, in a pass
+ *---------------------------------------------*/
+typedef struct {
+    char topic_name[NAME_MAX + 1];
+    json_t *jn_keys;        // the keys of the topic when it began. NULL: no work is on
+    size_t first_key;       // the index where it begins, the others follow in a ring
+    size_t keys_seen;
+    size_t failed_in_a_row; // with none purged in between
+    BOOL key_counted;       // the key that is on is in keys_purged
+    json_int_t days;
+    json_int_t before;      // in the unit of t of the topic
+    json_int_t rows;
+    json_int_t keys_purged;
+    json_int_t keys_failed;
+    const char *stopped;    // why it did not see every key, NULL if it did
+} retention_work_t;
+
+/*---------------------------------------------*
  *              Private data
  *---------------------------------------------*/
 typedef struct _PRIVATE_DATA {
@@ -925,6 +976,17 @@ typedef struct _PRIVATE_DATA {
     int compress_pass_ms;           // from the end of a pass to the next one
     BOOL compress_pass_on;          // the works of a pass are not all done
     uint64_t t_compress_pass;       // msectimer of the next pass, 0: none
+
+    hgobj gobj_retention_timer;     // made with keep_days
+    retention_work_t retention_work;    // the one that is on
+    json_t *retention_waiting;      // the topics of this pass that follow it
+    json_t *retention_reports;      // topic_name -> the last report
+    json_t *retention_not_open;     // topic_name -> passes that found it not open, one after another
+    json_t *retention_refused;      // topic_name -> why its files cannot be taken
+    json_t *retention_next_key;     // topic_name -> where the next work begins, after one that was stopped
+    BOOL retention_look_soon;       // a topic of this pass was not open
+    BOOL retention_failed;          // a key of this pass failed
+    BOOL retention_alert;           // a pass failed, and it was said
 
     hgobj gobj_copy_timer;          // made at the first copy of the store, or with copy_at
     tranger2_copy_t *copy_job;      // the one that is on
@@ -1083,6 +1145,11 @@ PRIVATE void mt_create(hgobj gobj)
     priv->compress_waiting = json_array();
     priv->compress_reports = json_object();
     priv->compress_not_open = json_object();
+    priv->retention_waiting = json_array();
+    priv->retention_reports = json_object();
+    priv->retention_not_open = json_object();
+    priv->retention_refused = json_object();
+    priv->retention_next_key = json_object();
 
     /*
      *  Do copy of heavy-used parameters, for quick access.
@@ -2657,6 +2724,12 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->compress_waiting)
     JSON_DECREF(priv->compress_reports)
     JSON_DECREF(priv->compress_not_open)
+    JSON_DECREF(priv->retention_work.jn_keys)
+    JSON_DECREF(priv->retention_waiting)
+    JSON_DECREF(priv->retention_reports)
+    JSON_DECREF(priv->retention_not_open)
+    JSON_DECREF(priv->retention_refused)
+    JSON_DECREF(priv->retention_next_key)
 
     if(priv->lists) {
         const char *list_id; json_t *jn_entry; void *tmp;
@@ -2710,7 +2783,7 @@ PRIVATE int mt_start(hgobj gobj)
         const char *topic_name;
         json_t *jn_days;
         json_object_foreach(gobj_read_json_attr(gobj, "compress_after_days"), topic_name, jn_days) {
-            if(!compress_days_ok(jn_days)) {
+            if(!days_of_topic_ok(jn_days)) {
                 gobj_log_error(gobj, 0,
                     "function",     "%s", __FUNCTION__,
                     "msgset",       "%s", MSGSET_PARAMETER,
@@ -2723,6 +2796,24 @@ PRIVATE int mt_start(hgobj gobj)
         }
         priv->t_compress_pass = start_msectimer(COMPRESS_FIRST_MS);
         start_compress_timer(gobj, COMPRESS_FIRST_MS);
+    }
+    if(json_object_size(gobj_read_json_attr(gobj, "keep_days")) > 0 &&
+            priv->tranger && gobj_read_bool_attr(gobj, "master")) {
+        const char *topic_name;
+        json_t *jn_days;
+        json_object_foreach(gobj_read_json_attr(gobj, "keep_days"), topic_name, jn_days) {
+            if(!days_of_topic_ok(jn_days)) {
+                gobj_log_error(gobj, 0,
+                    "function",     "%s", __FUNCTION__,
+                    "msgset",       "%s", MSGSET_PARAMETER,
+                    "msg",          "%s", "keep_days: the days of a topic are a number, 0 or more: its old files stay",
+                    "topic",        "%s", topic_name,
+                    "days",         "%j", jn_days,
+                    NULL
+                );
+            }
+        }
+        start_retention_timer(gobj, RETENTION_FIRST_MS);
     }
 
     const char *copy_at = gobj_read_str_attr(gobj, "copy_at");
@@ -2759,6 +2850,7 @@ PRIVATE int mt_stop(hgobj gobj)
      */
     drop_handles_of_topic(gobj, "");
     stop_compress(gobj);
+    stop_retention(gobj);
     end_copy(gobj, TRUE);
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
@@ -2819,6 +2911,50 @@ PRIVATE void stop_compress(hgobj gobj)
         gobj_stop(priv->gobj_compress_timer);
     }
     end_compress(gobj);
+}
+
+/***************************************************************************
+ *  The retention of the old files works on a timer too
+ ***************************************************************************/
+PRIVATE void start_retention_timer(hgobj gobj, int ms)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_retention_timer) {
+        priv->gobj_retention_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+    }
+    if(!gobj_is_running(priv->gobj_retention_timer)) {
+        gobj_start(priv->gobj_retention_timer);
+    }
+    set_timeout0(priv->gobj_retention_timer, ms);
+}
+
+/***************************************************************************
+ *  No more retention until the next start. What was purged is purged, and
+ *  the first pass of the next start does the rest
+ ***************************************************************************/
+PRIVATE void end_retention(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    JSON_DECREF(priv->retention_work.jn_keys)
+    json_array_clear(priv->retention_waiting);
+    json_object_clear(priv->retention_not_open);
+    json_object_clear(priv->retention_refused);
+    json_object_clear(priv->retention_next_key);
+    priv->retention_look_soon = FALSE;
+    priv->retention_failed = FALSE;
+}
+
+PRIVATE void stop_retention(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->gobj_retention_timer && gobj_is_running(priv->gobj_retention_timer)) {
+        clear_timeout0(priv->gobj_retention_timer);
+        gobj_stop(priv->gobj_retention_timer);
+    }
+    end_retention(gobj);
 }
 
 /***************************************************************************
@@ -2891,22 +3027,36 @@ PRIVATE time_t copy_time(hgobj gobj, time_t now, int days)
 }
 
 /***************************************************************************
- *  The alert of the copies: on at one that fails, over at one that is good
+ *  An alert of the store, of its copies or its retention: on at a work that
+ *  fails, over at one that is good. `said` is what was said last.
  ***************************************************************************/
+PRIVATE void say_store_alert(
+    hgobj gobj,
+    BOOL *said,
+    BOOL on,
+    const char *why,
+    const char *what,
+    const char *detail
+)
+{
+    if(on == *said || !gobj_has_event(gobj_yuno(), EV_YUNO_ALERT, 0)) {
+        return;     // said already, or a yuno that is no C_YUNO
+    }
+    *said = on;
+    gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
+        "alert", on,
+        "why", why,
+        "id", gobj_read_str_attr(gobj, "database"),
+        "detail", json_sprintf("%s: %s", what, detail)
+    ), gobj);
+}
+
 PRIVATE void say_copy_alert(hgobj gobj, BOOL on, const char *detail)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    if(on == priv->copy_alert || !gobj_has_event(gobj_yuno(), EV_YUNO_ALERT, 0)) {
-        return;     // said already, or a yuno that is no C_YUNO
-    }
-    priv->copy_alert = on;
-    gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
-        "alert", on,
-        "why", "store_copy_failed",
-        "id", gobj_read_str_attr(gobj, "database"),
-        "detail", json_sprintf("the store has no new copy: %s", detail)
-    ), gobj);
+    say_store_alert(gobj, &priv->copy_alert, on,
+        "store_copy_failed", "the store has no new copy", detail);
 }
 
 /***************************************************************************
@@ -3062,19 +3212,47 @@ PRIVATE void work_copy(hgobj gobj)
 }
 
 /***************************************************************************
- *  The days of a topic in compress_after_days: up to a hundred years
+ *  The days of a topic in compress_after_days or keep_days: up to a hundred
+ *  years
  ***************************************************************************/
-PRIVATE BOOL compress_days_ok(json_t *jn_days)
+PRIVATE BOOL days_of_topic_ok(json_t *jn_days)
 {
     json_int_t days = json_integer_value(jn_days);
-    return (json_is_integer(jn_days) && days >= 0 && days <= COMPRESS_MAX_DAYS)? TRUE: FALSE;
+    return (json_is_integer(jn_days) && days >= 0 && days <= MAX_DAYS_OF_TOPIC)? TRUE: FALSE;
 }
 
 /***************************************************************************
- *  A pass of compress_after_days: a work for each of its topics. One that is
- *  not open is looked for again in the next minutes, because the yuno can
- *  open it later. After COMPRESS_NOT_OPEN_TRIES it is said, once, and each
- *  pass goes on looking for it.
+ *  A pass found a topic of its configuration not open. It is looked for
+ *  again in the next minutes, because the yuno can open it later. After
+ *  NOT_OPEN_TRIES it is said, once, and each pass goes on looking for it.
+ *  Return TRUE if the next pass must come soon.
+ ***************************************************************************/
+PRIVATE BOOL topic_not_open(
+    hgobj gobj,
+    json_t *jn_not_open,    // not owned, topic_name -> passes
+    const char *topic_name,
+    const char *msg
+)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t tries = json_integer_value(json_object_get(jn_not_open, topic_name)) + 1;
+    json_object_set_new(jn_not_open, topic_name, json_integer(tries));
+    if(tries == NOT_OPEN_TRIES) {
+        gobj_log_warning(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_PARAMETER,
+            "msg",          "%s", msg,
+            "topic",        "%s", topic_name,
+            "directory",    "%s", kw_get_str(gobj, priv->tranger, "directory", "", 0),
+            NULL
+        );
+    }
+    return tries < NOT_OPEN_TRIES? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  A pass of compress_after_days: a work for each of its topics.
  *  Return the milliseconds until the next pass.
  ***************************************************************************/
 PRIVATE int add_compress_pass(hgobj gobj)
@@ -3088,26 +3266,14 @@ PRIVATE int add_compress_pass(hgobj gobj)
     json_object_foreach(gobj_read_json_attr(gobj, "compress_after_days"), topic_name, jn_days) {
         json_t *topic = json_object_get(jn_topics, topic_name);
         if(!topic) {
-            json_int_t tries = json_integer_value(
-                json_object_get(priv->compress_not_open, topic_name)
-            ) + 1;
-            json_object_set_new(priv->compress_not_open, topic_name, json_integer(tries));
-            if(tries < COMPRESS_NOT_OPEN_TRIES) {
+            if(topic_not_open(gobj, priv->compress_not_open, topic_name,
+                    "compress_after_days names a topic that is not open: its old files are not compressed")) {
                 pass_ms = COMPRESS_NOT_OPEN_MS;
-            } else if(tries == COMPRESS_NOT_OPEN_TRIES) {
-                gobj_log_warning(gobj, 0,
-                    "function",     "%s", __FUNCTION__,
-                    "msgset",       "%s", MSGSET_PARAMETER,
-                    "msg",          "%s", "compress_after_days names a topic that is not open: its old files are not compressed",
-                    "topic",        "%s", topic_name,
-                    "directory",    "%s", kw_get_str(gobj, priv->tranger, "directory", "", 0),
-                    NULL
-                );
             }
             continue;
         }
         json_object_del(priv->compress_not_open, topic_name);
-        if(!compress_days_ok(jn_days)) {
+        if(!days_of_topic_ok(jn_days)) {
             continue;   // Error already logged, at the start
         }
         json_int_t before = (json_int_t)time_in_seconds() - json_integer_value(jn_days) * 24*60*60;
@@ -3151,6 +3317,271 @@ PRIVATE void end_compress_job(hgobj gobj)
     }
     json_object_set_new(jn_report, "t", json_integer((json_int_t)time_in_seconds()));
     json_object_set_new(priv->compress_reports, topic_name, jn_report);
+}
+
+/***************************************************************************
+ *  The next topic of a pass of keep_days: its work, if its old files can be
+ *  taken. What cannot be is said once, and it is looked at again in each pass.
+ ***************************************************************************/
+PRIVATE void open_retention_work(hgobj gobj, const char *topic_name)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*
+     *  The topic as it is: who has it closed did not ask to open it
+     */
+    json_t *topic = json_object_get(json_object_get(priv->tranger, "topics"), topic_name);
+    if(!topic) {
+        if(topic_not_open(gobj, priv->retention_not_open, topic_name,
+                "keep_days names a topic that is not open: its old files stay")) {
+            priv->retention_look_soon = TRUE;
+        }
+        return;
+    }
+    json_object_del(priv->retention_not_open, topic_name);
+
+    const char *filename_mask = json_string_value(json_object_get(topic, "filename_mask"));
+    if(empty_string(filename_mask)) {
+        filename_mask = json_string_value(json_object_get(priv->tranger, "filename_mask"));
+    }
+    const char *why = NULL;
+    if(schema_owner_of_topic(priv->tranger, topic_name)) {
+        why = "it is a topic of a treedb or a msg2db: its keys are its nodes";
+    } else if(!tranger2_mask_sorts_as_time(filename_mask)) {
+        why = "the names of its files do not sort as time";
+    }
+    if(why) {
+        if(!json_object_get(priv->retention_refused, topic_name)) {
+            json_object_set_new(priv->retention_refused, topic_name, json_string(why));
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "keep_days names a topic whose old files cannot be taken: they stay",
+                "topic",        "%s", topic_name,
+                "cause",        "%s", why,
+                "filename_mask","%s", filename_mask? filename_mask: "",
+                NULL
+            );
+        }
+        return;
+    }
+    json_object_del(priv->retention_refused, topic_name);
+
+    retention_work_t *work = &priv->retention_work;
+    memset(work, 0, sizeof(*work));
+    snprintf(work->topic_name, sizeof(work->topic_name), "%s", topic_name);
+    work->days = json_integer_value(
+        json_object_get(gobj_read_json_attr(gobj, "keep_days"), topic_name)
+    );
+    work->before = MAX((json_int_t)time_in_seconds() - work->days*24*60*60, 0);
+    if((system_flag2_t)json_integer_value(json_object_get(topic, "system_flag")) & sf_t_ms) {
+        work->before *= 1000;
+    }
+    work->jn_keys = tranger2_list_keys(priv->tranger, topic_name);
+    size_t keys = json_array_size(work->jn_keys);
+    if(keys > 0) {
+        work->first_key = (size_t)json_integer_value(
+            json_object_get(priv->retention_next_key, topic_name)
+        ) % keys;
+    }
+    json_object_del(priv->retention_next_key, topic_name);
+}
+
+/***************************************************************************
+ *  Where to cut a key: the files with older records than this time go. Never
+ *  its last file, and RETENTION_FILES at most.
+ *  Return 0 when no file of it goes: no read of the disk to know it.
+ ***************************************************************************/
+PRIVATE uint64_t retention_cut(json_t *topic, const char *key, json_int_t before)
+{
+    json_t *key_cache = json_object_get(json_object_get(topic, "cache"), key);
+    json_t *files = json_object_get(key_cache, "files");
+    size_t n = json_array_size(files);
+    if(n < 2) {
+        return 0;
+    }
+    json_int_t last_t = json_integer_value(
+        json_object_get(json_object_get(key_cache, "total"), "to_t")
+    );
+    json_int_t cut = MIN(before, last_t);
+    if(json_integer_value(json_object_get(json_array_get(files, 0), "fr_t")) >= cut) {
+        return 0;
+    }
+    if(n > RETENTION_FILES) {
+        json_int_t t = json_integer_value(
+            json_object_get(json_array_get(files, RETENTION_FILES), "fr_t")
+        );
+        if(t > 0) {
+            cut = MIN(cut, t);
+        }
+    }
+    return cut > 0? (uint64_t)cut: 0;
+}
+
+/***************************************************************************
+ *  A slice of the work that is on.
+ *  Return TRUE if there is more
+ ***************************************************************************/
+PRIVATE BOOL purge_retention_slice(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    retention_work_t *work = &priv->retention_work;
+
+    const char *archive_directory = gobj_read_str_attr(gobj, "archive_directory");
+    size_t keys = json_array_size(work->jn_keys);
+    uint64_t t_slice = start_msectimer(RETENTION_SLICE_MS);
+
+    while(work->keys_seen < keys) {
+        json_t *topic = json_object_get(
+            json_object_get(priv->tranger, "topics"), work->topic_name
+        );
+        if(!topic) {
+            work->stopped = "the topic was closed";
+            return FALSE;
+        }
+        size_t idx = (work->first_key + work->keys_seen) % keys;
+        const char *key = json_string_value(json_array_get(work->jn_keys, idx));
+        json_int_t rows = 0;
+        uint64_t cut = retention_cut(topic, key, work->before);
+        if(cut > 0) {
+            rows = empty_string(archive_directory)?
+                tranger2_delete_key_files(priv->tranger, work->topic_name, key, cut) :
+                tranger2_archive_key_files(priv->tranger, work->topic_name, key, cut, archive_directory);
+        }
+        if(rows > 0) {
+            work->rows += rows;
+            work->failed_in_a_row = 0;
+            if(!work->key_counted) {
+                work->key_counted = TRUE;
+                work->keys_purged++;
+            }
+            // the same key again: it can have more than RETENTION_FILES
+        } else {
+            work->key_counted = FALSE;
+            work->keys_seen++;
+            if(rows < 0) {
+                work->keys_failed++;    // Error already logged
+                work->failed_in_a_row++;
+                if(work->failed_in_a_row >= RETENTION_FAILED_STOP && work->keys_seen < keys) {
+                    json_object_set_new(priv->retention_next_key, work->topic_name,
+                        json_integer((json_int_t)((idx + 1) % keys))
+                    );
+                    work->stopped = "its keys fail one after another";
+                    return FALSE;
+                }
+            }
+        }
+        if(test_msectimer(t_slice)) {
+            break;
+        }
+    }
+    return work->keys_seen < keys? TRUE: FALSE;
+}
+
+/***************************************************************************
+ *  What the work that is on did until now. Return is yours
+ ***************************************************************************/
+PRIVATE json_t *retention_report(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    retention_work_t *work = &priv->retention_work;
+
+    return json_pack("{s:s, s:I, s:I, s:I, s:I, s:I, s:I, s:I, s:s}",
+        "topic_name", work->topic_name,
+        "days", work->days,
+        "before", work->before,
+        "keys", (json_int_t)json_array_size(work->jn_keys),
+        "keys_seen", (json_int_t)work->keys_seen,
+        "keys_purged", work->keys_purged,
+        "rows", work->rows,
+        "keys_failed", work->keys_failed,
+        "stopped", work->stopped? work->stopped: ""
+    );
+}
+
+/***************************************************************************
+ *  A work is over: what it did
+ ***************************************************************************/
+PRIVATE void end_retention_work(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    retention_work_t *work = &priv->retention_work;
+
+    const char *archive_directory = gobj_read_str_attr(gobj, "archive_directory");
+    json_t *jn_report = retention_report(gobj);
+    json_object_set_new(jn_report, "t", json_integer((json_int_t)time_in_seconds()));
+
+    if(work->keys_failed > 0) {
+        priv->retention_failed = TRUE;
+        gobj_log_error(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "The retention of a topic failed: keys with old files that stay",
+            "topic",        "%s", work->topic_name,
+            "archive_directory", "%s", archive_directory,
+            "report",       "%j", jn_report,
+            NULL
+        );
+    } else if(work->rows > 0) {
+        gobj_log_info(gobj, 0,
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_INFO,
+            "msg",          "%s", empty_string(archive_directory)?
+                "Old files of a topic deleted": "Old files of a topic archived",
+            "topic",        "%s", work->topic_name,
+            "archive_directory", "%s", archive_directory,
+            "days",         "%ld", (long)work->days,
+            "keys",         "%ld", (long)work->keys_purged,
+            "rows",         "%ld", (long)work->rows,
+            NULL
+        );
+    }
+    json_object_set_new(priv->retention_reports, work->topic_name, jn_report);
+    JSON_DECREF(work->jn_keys)
+}
+
+/***************************************************************************
+ *  The timer of the retention: a slice of the work that is on, or what
+ *  follows
+ ***************************************************************************/
+PRIVATE void work_retention(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+    retention_work_t *work = &priv->retention_work;
+
+    if(!gobj_read_bool_attr(gobj, "master")) {
+        end_retention(gobj);    // it lost the lock of the store, and that was logged
+        return;
+    }
+
+    if(!work->jn_keys && json_array_size(priv->retention_waiting) == 0) {
+        priv->retention_look_soon = FALSE;
+        priv->retention_failed = FALSE;
+        const char *topic_name;
+        json_t *jn_days;
+        json_object_foreach(gobj_read_json_attr(gobj, "keep_days"), topic_name, jn_days) {
+            if(days_of_topic_ok(jn_days) && json_integer_value(jn_days) > 0) {
+                json_array_append_new(priv->retention_waiting, json_string(topic_name));
+            }   // else Error already logged, at the start; or 0: keep everything
+        }
+    }
+    if(!work->jn_keys && json_array_size(priv->retention_waiting) > 0) {
+        json_t *jn_topic_name = json_incref(json_array_get(priv->retention_waiting, 0));
+        json_array_remove(priv->retention_waiting, 0);
+        open_retention_work(gobj, json_string_value(jn_topic_name));
+        JSON_DECREF(jn_topic_name)
+    }
+    if(work->jn_keys && !purge_retention_slice(gobj)) {
+        end_retention_work(gobj);
+    }
+
+    if(work->jn_keys || json_array_size(priv->retention_waiting) > 0) {
+        start_retention_timer(gobj, RETENTION_REST_MS);
+        return;
+    }
+    say_store_alert(gobj, &priv->retention_alert, priv->retention_failed,
+        "store_retention_failed", "old files of the store stay", "see retention-info");
+    start_retention_timer(gobj, priv->retention_look_soon? RETENTION_NOT_OPEN_MS: RETENTION_PASS_MS);
 }
 
 /***************************************************************************
@@ -4252,6 +4683,47 @@ PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj
                 tranger2_compress_report(priv->compress_job): json_null(),
             "waiting", (json_int_t)json_array_size(priv->compress_waiting),
             "last", priv->compress_reports
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_retention_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    /*----------------------------------------*
+     *  Check AUTHZS
+     *----------------------------------------*/
+    const char *permission = "read";
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        json_pack("{s:O, s:s, s:O, s:O, s:o, s:I, s:O}",
+            "keep_days", gobj_read_json_attr(gobj, "keep_days"),
+            "archive_directory", gobj_read_str_attr(gobj, "archive_directory"),
+            "not_open", priv->retention_not_open,
+            "refused", priv->retention_refused,
+            "working", priv->retention_work.jn_keys? retention_report(gobj): json_null(),
+            "waiting", (json_int_t)json_array_size(priv->retention_waiting),
+            "last", priv->retention_reports
         ),
         kw  // owned
     );
@@ -7877,7 +8349,8 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
- *  A slice of the compression of the old files, or of a copy of the store
+ *  A slice of the compression or the retention of the old files, or of a copy
+ *  of the store
  ***************************************************************************/
 PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -7885,6 +8358,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 
     if(src == priv->gobj_copy_timer) {
         work_copy(gobj);
+        KW_DECREF(kw)
+        return 0;
+    }
+    if(src == priv->gobj_retention_timer) {
+        work_retention(gobj);
         KW_DECREF(kw)
         return 0;
     }
