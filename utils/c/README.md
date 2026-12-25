@@ -29,6 +29,7 @@ The tables below put the tools in groups.
 | `tr2list` | List records in a timeranger2 topic |
 | `tr2keys` | List keys in a timeranger2 topic |
 | `tr2check` | Examine a topic that a load test filled: duplicates, gaps, checksums, rate, latency |
+| `tr2restore` | Restore a copy of a store that `copy-store` or `copy_at` made |
 | `tr2search` | Search records by filter |
 | `tr2migrate` | Migrate from legacy timeranger (v1) to timeranger2 |
 | `treedb_list` | List nodes of a TreeDB graph database |

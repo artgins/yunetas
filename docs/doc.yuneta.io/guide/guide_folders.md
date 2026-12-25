@@ -211,6 +211,7 @@ Utility scripts and CLI tools for Yuneta.
     - [`tr2keys`](#util-tr2keys): Processes keys in Timeranger2.
     - [`tr2list`](#util-tr2list): Lists entries in Timeranger2.
     - [`tr2migrate`](#util-tr2migrate): Migrates data between Timeranger2 instances.
+    - [`tr2restore`](#util-tr2restore): Restores a copy of a Timeranger2 store.
     - [`tr2search`](#util-tr2search): Searches in Timeranger2.
     - [`treedb_list`](#util-treedb_list): Lists TreeDB entries.
     - [`ybatch`](#util-ybatch): Batch operations for yunos.

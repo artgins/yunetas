@@ -441,6 +441,79 @@ the topic out of `compress_after_days`, restart the yuno and run
 seconds and run the command again. The cost and the limits are in
 `kernel/c/timeranger2/DESIGN-compression.md`.
 
+(c-tranger-copy-directory)=
+**`copy_directory`** (`string`, `SDF_RD`, default `""`), **`copies_kept`**
+(`integer`, default `1`) and **`copy_at`** (`string`, default `""`) make a copy
+of the whole store while the yuno works. The copy has the records that the
+store had at one instant, in all its topics together, and none of later. Since
+7.39.0.
+
+```json
+"kw": {
+    "path": "/yuneta/store/myapp",
+    "database": "myapp",
+    "master": true,
+    "copy_directory": "/yuneta/copies/myapp",
+    "copies_kept": 2,
+    "copy_at": "03:30"
+}
+```
+
+`copy_directory` is an absolute path that exists. It must be on the filesystem of
+the store, because the files of a copy are hard links. It must not be inside
+the store, or hold it. Each copy goes in
+`<copy_directory>/<database>/<copy_id>/`. If two stores have a database of the
+same name, give each one a `copy_directory`: the second one is refused. When a
+new copy is whole, the oldest ones that are more than `copies_kept` are
+removed. With `0` none is removed.
+
+With `copy_at` the yuno makes a copy each day at that local time. If the yuno did
+not run then, it makes the copy 10 seconds after its start. A copy that fails
+raises the [alert](#c_yuno_alerts) `store_copy_failed` with the cause, and the
+yuno tries again each hour. The first good copy ends the alert. A `copy_at` that is
+not `HH:MM` is an ERROR, and there is no copy each day.
+
+```bash
+command-yuno id=<id> service=<tranger> command=copy-store
+# -> 0 <role^name>: copy of the store started: follow it with list-copies
+command-yuno id=<id> service=<tranger> command=list-copies
+# -> {"copies": [{"copy_id": "1798201046", "database": "myapp", "t": 1798201046,
+#                 "directory": "/yuneta/store/myapp/myapp", "files": 41233, "bytes": 18230112344,
+#                 "encrypted": false, "min_read_version": "", "sdk": "7.39.0",
+#                 "path": "/yuneta/copies/myapp/myapp/1798201046"}],
+#     "working": null,
+#     "last": {"copy_id": "1798201046", "step": "done", "finished": true, "failed": false,
+#              "comment": "", "files": 41233, "bytes": 18230112344, "rounds": 3,
+#              "last_round_us": 1840, "t": 1798201049, "ms": 11874},
+#     "copy_directory": "/yuneta/copies/myapp", "copies_kept": 2, "copy_at": "03:30",
+#     "next_t": 1798252200}
+```
+
+The copy works in slices of about 5 milliseconds with a rest of 5. Only the last
+round goes on to its end, and `last_round_us` says how long it was. A copy takes
+no disk when it is made. It keeps the files that the store purges, compresses
+or deletes later, until the copy is removed.
+
+**It is a copy on the same disk.** It protects from a mistake (a key that
+somebody deleted, a new release that wrote bad records), not from a disk that
+dies. For that, send the directory of the copy to another machine.
+
+**To restore a copy**, stop the yuno, move the store away, and use
+[`tr2restore`](#util-tr2restore):
+
+```bash
+ycommand -c 'kill-yuno id=<id>'
+mv /yuneta/store/myapp/myapp /yuneta/store/myapp/myapp.old
+tr2restore /yuneta/copies/myapp/myapp/1798201046 /yuneta/store/myapp/myapp
+ycommand -c 'run-yuno id=<id>'
+```
+
+The copy of a store with a [`keys_file`](#c-tranger-keys-file) is encrypted, and
+the keys are not in it. Keep them in another place: with no keys the copy
+is not read. Do not open the `store/` directory of a copy: its files are the ones of
+the live store. What a copy promises and what it does not is in
+`kernel/c/timeranger2/DESIGN-store-copy.md`.
+
 (c-tranger-watch-rt-disks)=
 **`watch_rt_disks`** (`boolean`, `SDF_RD`, default `true`) says whether a
 master watches the `disks/` directory of each topic it opens. The watch is
@@ -499,6 +572,9 @@ ls -l /proc/<pid>/fd | grep -c inotify
 | `compress-key-files` | Compress the content of the old files of a key, or of every key without `key`. No record is lost, and the records are read as always. `before` is as in `delete-key-files`, and without it every file but the one of now is taken. The answer does not wait: the work goes on in the background. Permission `write`, master-only. See [`compress_after_days`](#c-tranger-compress-after-days). Example: `command-yuno id=<id> service=<tranger> command=compress-key-files topic_name=tracks before=2026-12-01` |
 | `expand-key-files` | The way back of `compress-key-files`, with the same parameters. Use it before a program of SDK 7.35 or before reads the store. Example: `command-yuno id=<id> service=<tranger> command=expand-key-files topic_name=tracks` |
 | `compress-info` | The compression of the store: `{compress_after_days, not_open, working, waiting, last}`. `not_open` has the topics of the configuration that are not open, with the number of passes that did not find them. `working` is the report of the work that is on, `null` with none. `waiting` counts the works that did not start. `last` has the last report of each topic. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=compress-info` |
+| `copy-store` | Start a coherent copy of the whole store in the [`copy_directory`](#c-tranger-copy-directory) attribute. The answer does not wait: the work goes on in the background. A second one while a copy is on is refused, and so is one with no `copy_directory`. Permission `write`, master-only. Example: `command-yuno id=<id> service=<tranger> command=copy-store` |
+| `list-copies` | The copies of the store, the oldest first, and how they go: `{copies, working, last, copy_directory, copies_kept, copy_at, next_t}`. `working` is the report of the copy that is on, `null` with none. `last` is the report of the last one that this yuno made. `next_t` is the next time of `copy_at`, `0` with none. Permission `read`. Example: `command-yuno id=<id> service=<tranger> command=list-copies` |
+| `delete-copy` | Delete a copy, with its `copy_id`. It is out of the list at once, and its files are removed in the background. Permission `delete`, master-only. Example: `command-yuno id=<id> service=<tranger> command=delete-copy copy_id=1798201046` |
 | `open-list` / `close-list` | Open or close a record list (one-shot snapshot with `return_data=1`, else a live list collecting realtime appends). A live list opened by a remote session is that session's, like its iterators: it is closed when the session closes, and survives the session closing its last Live card. A **keyless** list accepts `rkey` (PCRE2 regex over the keys), and it governs both the disk load **and** the realtime feed. A list with no realtime feed (`to_rowid` set) is not its topic's, so it outlives it: `close-list` frees it after its topic closed, and a `delete-topic` frees the ones of that topic (after 7.25.3 they leaked, 10 KB each). The time bounds `from_t`, `to_t`, `from_tm` and `to_tm` are `DTP_JSON` (they were `DTP_STRING`, and an integer from a kw was refused): an integer in the topic's unit (negative: from the last record), or a string read by [`tranger2_time_of_text()`](<#tranger2_time_of_text>) -- the text of a JSON integer is that number, `""` no bound, a text written as another number (`"007"`, `"+5"`, `"1,5"`) refused, any other a date. A text that is json is a number before it gets there (the parser reads a `DTP_JSON`: `from_t=" 5"` is 5). `open-list list_id=l1 topic_name=pp return_data=1 from_t=2026-01-01T00:00:00` (a date) and `... from_t=1767225600` (a number) are both taken. Any other type answers `-1` *"\<role^name>: from_t must be an integer or a date string"*. A string that is no date, `from_t=garbage`, or a number refused, `from_t=007`, is refused by the tranger with the WARNING *"match_cond refused: a time bound is no date"*, and the list is not opened (up to 7.29.3 it was no bound. A text with a `T` that was no date was NOW, and a date with no `T`, `2026-01-01 00:00:00`, was the number 2026). The iterators of a one-shot list are opened under a creator of their own (`<service>^oneshot`): a `list_id` that is the name of the service no longer collides with an iterator open on that key (*"Iterator already exists"*, and the key was left out of the answer). |
 | `get-list-data` | Retrieve an open list's data. |
 | `list-keys` | List a topic's keys with their record counts **and their time span on both axes**: `[{key, records, fr_t, to_t, fr_tm, to_tm}]`, plus `purged` (the rows `delete-key-files` took, and the key's `g_rowid`s start after them) for a key that has it. Lets a client bound a time picker to what the key really holds without reading a record. Filters, sorts and pages **in the server**: `rkey` (PCRE2 regex), `order=key\|records` + `desc`, and `from`/`limit` (with `limit>0` the answer is a page `{total_rows, pages, data}`, and `limit=0` keeps the plain full list). **`key` asks for exact keys, with no regex**: one key, or a list of keys (at most 10000). The answer lists the keys of that list that the topic has, in the order asked, each key once, in the same shape and with the same paging: `list-keys topic_name=tracks key=dev1` and `list-keys topic_name=tracks key='["dev1","dev7","gone"]'` (the second answers `dev1` and `dev7` when `gone` is not a key). An empty text is no `key`. The text of `key` is read as json, on a command line and in a kw: a key that reads as an integer or as `true`/`false` is that text (`key=861234567890123` asks the key `861234567890123`). A key that reads as a number with decimals is written in quotes: `key='"1.5"'`, or `key='["1.5"]'`. `key=null` is refused. `key` and `rkey` together are refused, and so are more than 10000 keys, an item that is a null, a real, a dict or a list, and a key with a NUL. One key given as text (on the command line, or as a string in the kw) is read as JSON first: `-0` asks the key `0`, blanks around it are dropped, and the key `null` is asked as `key='["null"]'`. A GUI that restores what it showed asks with `key`. `rkey` is for an operator's patterns (`tr2keys`, `tr2list --rkey`). |
@@ -892,7 +968,8 @@ kw of an `add-record` of a peer, and its answer:
 ```
 
 **A replica answers READ-ONLY to the master-only commands**: `add-record`,
-`delete-key`, `delete-key-files`, `archive-key-files`, `compress-key-files`, `expand-key-files`, `delete-topic`, and the `create-topic` of a NEW topic (no
+`delete-key`, `delete-key-files`, `archive-key-files`, `compress-key-files`, `expand-key-files`,
+`copy-store`, `delete-copy`, `delete-topic`, and the `create-topic` of a NEW topic (no
 directory of that name). Each one asks at its own place, and the READ-ONLY
 answer logs nothing (*"\<role^name>: tranger 'tranger' is READ-ONLY, this yuno
 is not its master: delete-key runs on the master"*):
@@ -903,6 +980,7 @@ is not its master: delete-key runs on the master"*):
 | `delete-key`, `delete-topic` | the topic name (a topic that is not there answers `Topic not found`, with its WARNING, an ERROR from C code), a peer's write into a topic of a treedb or a msg2db (refused, logged), and the open of the topic |
 | `create-topic` | the shape of the topic (the table above, logged), then it asks the master only for a topic that is not there |
 | `delete-key-files`, `archive-key-files`, `compress-key-files`, `expand-key-files` | as `delete-key`, and the key (one directory component) before the topic is opened. The last two take a topic of a treedb too, because no record changes. `archive-key-files` asks for its `archive_directory` first, right after the permission |
+| `copy-store`, `delete-copy` | that the service runs. They ask for the `copy_directory` after the master |
 
 Up to 7.26.9 the tranger refused them with an ERROR (*"Only master can
 delete"*, *"Not found and no master"*).

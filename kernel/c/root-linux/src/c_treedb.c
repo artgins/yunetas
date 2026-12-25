@@ -4257,6 +4257,7 @@ PRIVATE int commit_schema_file(
         unlink(tmp_path);
         return -1;
     }
+    tranger2_file_replaced(path);
 
     int dir_fd = open(directory, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if(dir_fd < 0 || fsync(dir_fd) < 0) {
@@ -7923,6 +7924,7 @@ PRIVATE int write_record_whole(
         unlink(path_new);
         return -1;
     }
+    tranger2_file_replaced(path);
 
     int dir_fd = open(saved_dir, O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if(dir_fd < 0 || fsync(dir_fd) < 0) {

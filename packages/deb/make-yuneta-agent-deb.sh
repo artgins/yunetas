@@ -117,6 +117,7 @@ BINARIES=(
     tr2keys
     tr2list
     tr2migrate
+    tr2restore
     watchfs
     ybatch
     ycli

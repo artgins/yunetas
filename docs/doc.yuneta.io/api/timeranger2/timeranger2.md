@@ -2207,6 +2207,365 @@ JSON_DECREF(jn_report)
 
 ---
 
+(tranger2_open_copy)=
+## `tranger2_open_copy()`
+
+Opens the job that makes a coherent copy of the whole store while the store
+works. **Master-only.** The copy goes in
+`<copy_directory>/<database>/<copy_id>/`. It has the records that the store had
+at one instant, the end of its last round, and none appended later. Its files are
+hard links of the ones of the store. Added in 7.39.0.
+
+A yuno sets `copy_directory` and `copy_at` of
+[`C_TRANGER`](#c-tranger-copy-directory) and does not call these functions.
+
+```C
+typedef enum {
+    TRANGER2_COPY = 0,
+    TRANGER2_COPY_CLEAN
+} tranger2_copy_op_t;
+
+tranger2_copy_t *tranger2_open_copy(
+    json_t      *tranger,
+    const char  *copy_directory,
+    int         copies_kept,
+    tranger2_copy_op_t op
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `tranger` | `json_t *` | The TimeRanger database. It must be the master. |
+| `copy_directory` | `const char *` | An absolute path that exists, on the filesystem of the store. It must not be inside the store, or hold it. The directory of the database is of the first store that copies there. |
+| `copies_kept` | `int` | The copies that stay when the new one is whole. The oldest ones are removed. `0`: all of them stay. A copy that fails removes none. |
+| `op` | `tranger2_copy_op_t` | `TRANGER2_COPY`. `TRANGER2_COPY_CLEAN` makes no copy: it only removes the files of the copies that were deleted, and of a copy that did not finish. `TRANGER2_COPY` does it too. |
+
+**Returns**
+
+The job, or `NULL` (logged) when it is refused: not the master, a copy of this
+store that is on, or a `copy_directory` that is not good. Do the work with
+[`tranger2_copy_step()`](#tranger2_copy_step), read what it did with
+[`tranger2_copy_report()`](#tranger2_copy_report), and end it always with
+[`tranger2_close_copy()`](#tranger2_close_copy).
+
+**Notes**
+
+Between two slices you can use the store as always, with no exception. The flag of a
+record that somebody writes after the copy, and the delete of an instance, are seen in
+the copy too, because they write in a row that exists. How it works is in
+`kernel/c/timeranger2/DESIGN-store-copy.md`.
+
+**Example**
+
+```C
+/*
+ *  A program with no event loop. A yuno does a step of 5 ms in each turn of
+ *  its loop: see tranger2_copy_step()
+ */
+tranger2_copy_t *job = tranger2_open_copy(tranger, "/yuneta/copies", 1, TRANGER2_COPY);
+while(job && tranger2_copy_step(job, 0) > 0) {
+}
+json_t *jn_report = tranger2_copy_report(job);
+tranger2_close_copy(job);
+```
+
+---
+
+(tranger2_copy_step)=
+## `tranger2_copy_step()`
+
+Does one slice of the job that [`tranger2_open_copy()`](#tranger2_open_copy) opened.
+
+```C
+int tranger2_copy_step(
+    tranger2_copy_t *job,
+    int             max_ms
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_copy_t *` | The job. |
+| `max_ms` | `int` | The milliseconds of the slice. `0`: to the end. The slice of the last round does not look at the time: it has up to 200 files, or more if the store writes so many files that 10 rounds were not sufficient. |
+
+**Returns**
+
+`1` when there is more to do, and `0` when the job is finished, good or not.
+
+**Notes**
+
+The copy is written to the disk before it has its name, and the older copies are
+removed after that. The event loop given to [`tranger2_startup()`](#tranger2_startup)
+does it, and a step has nothing to do meanwhile. So do not call the function
+again and again without a turn of the loop. With no loop, or with `max_ms` `0`, a
+`syncfs()` does it, and it blocks.
+
+The walk and each round start with the close of the files that the store has open to
+write. That takes approximately 1 µs for each one, and does not look at the time.
+
+**Example**
+
+```C
+PRIVATE int ac_copy(hgobj gobj, const char *event, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(tranger2_copy_step(priv->job, 5) > 0) {
+        gobj_post_event(gobj, EV_COPY, json_object());  // the next slice, in the next turn
+    }
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+---
+
+(tranger2_copy_report)=
+## `tranger2_copy_report()`
+
+Says how a copy goes, or how it ended.
+
+```C
+json_t *tranger2_copy_report(
+    tranger2_copy_t *job
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_copy_t *` | The job. |
+
+**Returns**
+
+A dict, and it is yours. `copy_id` is empty while there is no copy. `step` is `clean`,
+`walk`, `rounds`, `list`, `sync`, `end` or `done`. `comment` says why a copy failed.
+`last_round_us` is the time of the last round in microseconds. The last round is one slice,
+with no limit of time.
+
+**Example**
+
+```C
+json_t *jn_report = tranger2_copy_report(job);
+/*
+    {"copy_id": "1798201046", "step": "done", "finished": true, "failed": false,
+     "comment": "", "files": 41233, "bytes": 18230112344, "rounds": 3, "last_round_us": 1840}
+*/
+if(kw_get_bool(gobj, jn_report, "failed", 0, KW_REQUIRED)) {
+    // Error already logged
+}
+JSON_DECREF(jn_report)
+```
+
+---
+
+(tranger2_close_copy)=
+## `tranger2_close_copy()`
+
+Ends a job, finished or not. Call it before
+[`tranger2_shutdown()`](#tranger2_shutdown). If the job is not finished, there is no
+copy, and the next job removes what it left.
+
+```C
+void tranger2_close_copy(
+    tranger2_copy_t *job
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `job` | `tranger2_copy_t *` | The job. |
+
+**Returns**
+
+Nothing.
+
+**Example**
+
+```C
+if(priv->job) {
+    tranger2_close_copy(priv->job);
+    priv->job = NULL;
+}
+tranger2_shutdown(priv->tranger);
+```
+
+---
+
+(tranger2_list_copies)=
+## `tranger2_list_copies()`
+
+Lists the copies of a store. It needs no tranger.
+
+```C
+json_t *tranger2_list_copies(
+    hgobj       gobj,
+    const char  *copy_directory,
+    const char  *database
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj of the logs, or `0`. |
+| `copy_directory` | `const char *` | The directory of the copies. |
+| `database` | `const char *` | The database of the store. |
+
+**Returns**
+
+A list, and it is yours: the manifest of each copy with its `path`, the oldest
+first. With no copies the list is empty. A copy whose manifest is not read is
+not in the list, and an ERROR says it.
+
+**Example**
+
+```C
+json_t *jn_copies = tranger2_list_copies(gobj, "/yuneta/copies", "tr_tracks");
+/*
+    [{"copy_id": "1798201046", "database": "tr_tracks", "t": 1798201046,
+      "directory": "/yuneta/store/tracks/tr_tracks", "files": 41233, "bytes": 18230112344,
+      "encrypted": false, "min_read_version": "", "sdk": "7.39.0",
+      "path": "/yuneta/copies/tr_tracks/1798201046"}]
+*/
+JSON_DECREF(jn_copies)
+```
+
+---
+
+(tranger2_delete_copy)=
+## `tranger2_delete_copy()`
+
+Takes a copy out of the list. The next job removes its files.
+
+```C
+int tranger2_delete_copy(
+    hgobj       gobj,
+    const char  *copy_directory,
+    const char  *database,
+    const char  *copy_id
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj of the logs, or `0`. |
+| `copy_directory` | `const char *` | The directory of the copies. |
+| `database` | `const char *` | The database of the store. |
+| `copy_id` | `const char *` | The id of the copy. |
+
+**Returns**
+
+`0`, or `-1` (logged) when the copy is not there or its id is not good.
+
+**Example**
+
+```C
+if(tranger2_delete_copy(gobj, "/yuneta/copies", "tr_tracks", "1798201046") == 0) {
+    tranger2_copy_t *job = tranger2_open_copy(tranger, "/yuneta/copies", 0, TRANGER2_COPY_CLEAN);
+    while(job && tranger2_copy_step(job, 5) > 0) {
+        // its files go, a slice at a time
+    }
+    if(job) {
+        tranger2_close_copy(job);
+    }
+}
+```
+
+---
+
+(tranger2_restore_copy)=
+## `tranger2_restore_copy()`
+
+Restores a copy in a new directory. It copies the bytes, so the new store shares
+no file with the copy. **It blocks**: it is for a program
+([`tr2restore`](#util-tr2restore)), not for a yuno that works.
+
+```C
+json_t *tranger2_restore_copy(
+    hgobj       gobj,
+    const char  *copy_path,
+    const char  *directory
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `gobj` | `hgobj` | The gobj of the logs, or `0`. |
+| `copy_path` | `const char *` | The copy: `<copy_directory>/<database>/<copy_id>`. |
+| `directory` | `const char *` | The new store. It must not exist. `NULL` or empty: nothing is written, and the function only makes sure that the copy is good. |
+
+**Returns**
+
+The manifest of the copy, and it is yours. `NULL` (logged) when the copy is not
+good or it cannot be restored, and then there is no new directory. A copy is good when
+every file of its list is there, and none is shorter than the list says.
+
+**Example**
+
+```C
+json_t *jn_manifest = tranger2_restore_copy(
+    0,
+    "/yuneta/copies/tr_tracks/1798201046",
+    "/yuneta/store/tracks/tr_tracks"
+);
+if(!jn_manifest) {
+    return -1;  // Error already logged
+}
+JSON_DECREF(jn_manifest)
+```
+
+---
+
+(tranger2_file_replaced)=
+## `tranger2_file_replaced()`
+
+Says to the copy that is on that a file of the store changed. It is for who writes
+a file of its own in the directory of a store, as [`C_TREEDB`](#gclass-c-treedb) does with
+its schemas. The functions of timeranger2 say it by themselves. With no
+copy on it does nothing.
+
+```C
+void tranger2_file_replaced(
+    const char  *path
+);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `path` | `const char *` | The file, after it is in place or removed. The path begins as the `directory` of the tranger. |
+
+**Returns**
+
+Nothing.
+
+**Example**
+
+```C
+/*  Whole, with another name and a rename(): the copy shares its files with the store  */
+if(rename(path_new, path) < 0) {
+    unlink(path_new);
+    return -1;
+}
+tranger2_file_replaced(path);
+```
+
+---
+
 (tranger2_mask_sorts_as_time)=
 ## [`tranger2_mask_sorts_as_time()`](https://github.com/artgins/yunetas/blob/7.38.1/kernel/c/timeranger2/src/timeranger2.c#L9786)
 

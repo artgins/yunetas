@@ -206,13 +206,25 @@ every release up to 7.33.0: a deployment sets it.
 The old files of a topic can be compressed (DESIGN-compression.md of
 timeranger2): attribute compress_after_days, {"<topic>": <days>}, empty by
 default. A child C_TIMER0 (made at the first work, so a store that compresses
-nothing has no timer) gives EV_TIMEOUT: ac_compress() works COMPRESS_SLICE_MS
+nothing has no timer) gives EV_TIMEOUT: ac_timeout() works COMPRESS_SLICE_MS
 and arms it again, after COMPRESS_REST_MS while there is work and at the next
 pass with none. One work is on at a time, the others wait in compress_waiting:
 
 command-yuno id=1911 service=tranger command=compress-key-files topic_name=pp before=2026-12-01
 command-yuno id=1911 service=tranger command=compress-info
 command-yuno id=1911 service=tranger command=expand-key-files topic_name=pp
+
+A coherent copy of the store, while it works (DESIGN-store-copy.md of
+timeranger2): attributes copy_directory (configuration, never a parameter),
+copies_kept, and copy_at, the local time "HH:MM" of a copy each day. It works
+as the compression, in slices of COPY_SLICE_MS on a C_TIMER0 of its own, made
+at the first copy. A copy of copy_at that the yuno missed, because it did not
+run, is made after its start. A copy that fails raises the alert
+"store_copy_failed" (EV_YUNO_ALERT), and it is tried again in an hour:
+
+command-yuno id=1911 service=tranger command=copy-store
+command-yuno id=1911 service=tranger command=list-copies
+command-yuno id=1911 service=tranger command=delete-copy copy_id=1798201046
 
 A master watches the `disks/` directory of EACH topic it opens, to feed the
 realtime readers of other processes (rt_by_disk followers: a replica yuno,
@@ -288,6 +300,15 @@ tranger that is not asked as master ignores it (its own feeds need the loop).
 #define COMPRESS_NOT_OPEN_TRIES 5               /* these many times, and it is said */
 #define COMPRESS_MAX_WAITING    1000            /* works asked by command */
 #define COMPRESS_MAX_DAYS       36500
+
+/*
+ *  The copies of the store (copy_at, copy-store)
+ */
+#define COPY_SLICE_MS           5               /* of work */
+#define COPY_REST_MS            5               /* for the rest of the yuno: a store written all the time has to be caught up */
+#define COPY_FIRST_MS           (10*1000)       /* the look at copy_at, after the start */
+#define COPY_LOOK_MS            (60*60*1000)    /* copy_at is a time of the wall clock, and that clock can be set */
+#define COPY_RETRY_MS           (59*60*1000)    /* after a copy that failed: over at the next look */
 
 /*
  *  The cost of a peer's rkey regex (match_topic_keys())
@@ -379,6 +400,9 @@ PRIVATE json_t *cmd_archive_key_files(hgobj gobj, const char *cmd, json_t *kw, h
 PRIVATE json_t *cmd_compress_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_expand_key_files(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_copy_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
+PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *purge_key_files_by_command(hgobj gobj, json_t *kw, hgobj src, BOOL archive);
 PRIVATE json_t *cmd_open_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
 PRIVATE json_t *cmd_close_list(hgobj gobj, const char *cmd, json_t *kw, hgobj src);
@@ -402,6 +426,9 @@ PRIVATE void drop_handles_of_topic(hgobj gobj, const char *topic_name);
 PRIVATE int start_store_sync(hgobj gobj);
 PRIVATE BOOL compress_days_ok(json_t *jn_days);
 PRIVATE void start_compress_timer(hgobj gobj, int ms);
+PRIVATE void start_copy_timer(hgobj gobj, int ms);
+PRIVATE int parse_copy_at(const char *copy_at);
+PRIVATE void end_copy(hgobj gobj, BOOL timer_too);
 PRIVATE void stop_compress(hgobj gobj);
 PRIVATE int ignore_record_callback(
     json_t *tranger,
@@ -516,7 +543,7 @@ PRIVATE const char *feed_id_of_command(
 );
 PRIVATE int ac_on_close(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 PRIVATE int ac_sync(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
-PRIVATE int ac_compress(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
+PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src);
 
 PRIVATE sdata_desc_t pm_help[] = {
 /*-PM----type-----------name------------flag------------default-----description---------- */
@@ -716,6 +743,12 @@ SDATAPM (DTP_STRING,    "rt_id",                0,          0,      "Id of the r
 SDATA_END()
 };
 
+PRIVATE sdata_desc_t pm_delete_copy[] = {
+/*-PM----type-----------name--------------------flag----default-description---------- */
+SDATAPM (DTP_STRING,    "copy_id",              0,          0,      "Id of the copy, see list-copies"),
+SDATA_END()
+};
+
 PRIVATE const char *a_help[] = {"h", "?", 0};
 
 PRIVATE sdata_desc_t command_table[] = {
@@ -724,15 +757,23 @@ SDATACM (DTP_SCHEMA,    "help",             a_help,     pm_help,    cmd_help,   
 SDATACM (DTP_SCHEMA,    "authzs",           0,          pm_authzs,  cmd_authzs,     "Authorization's help"),
 
 /*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nThe store\n---------"),
+SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
 SDATACM2 (DTP_SCHEMA,   "print-tranger",    SDF_AUTHZ_X,    0,      pm_print_tranger,   cmd_print_tranger,  "Print tranger"),
-SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing. It sets the groups of the config again too (groups_keys_dir, topic_groups): a store that started with no keys or with no groups gets them, and when they cannot be set it answers -1 and the appends stay refused (permission 'write')"),
 SDATACM2 (DTP_SCHEMA,   "check-json",       SDF_AUTHZ_X,    0,      pm_check_json,      cmd_check_json, "Check json refcounts of the tranger (permission 'read', as print-tranger)"),
 SDATACM2 (DTP_SCHEMA,   "cipher-info",      SDF_AUTHZ_X,    0,      0,                  cmd_cipher_info, "Encryption at rest of the store: whether it has keys, whether it encrypts its new records, and the key versions it holds. Never a key (permission 'read')"),
-SDATACM2 (DTP_SCHEMA,   "topics",           SDF_AUTHZ_X,    0,      pm_topics,          cmd_topics,         "List topics: names, or with expanded=1 a dict per topic (system_flag tells the time unit of t/tm)"),
+SDATACM2 (DTP_SCHEMA,   "reload-keys",      SDF_AUTHZ_X,    0,      0,                  cmd_reload_keys, "Encryption at rest: read the file of keys again (the keys_file attribute), and forget the keys of the groups (each one is read again at its next record), after a rotation or a delete of a key. Reload the replicas first, then the master: it writes with the new key from then on. A file that does not load changes nothing. It sets the groups of the config again too (groups_keys_dir, topic_groups): a store that started with no keys or with no groups gets them, and when they cannot be set it answers -1 and the appends stay refused (permission 'write')"),
+
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nTopics\n------"),
 SDATACM2 (DTP_SCHEMA,   "desc",             SDF_AUTHZ_X,    0,      pm_desc,            cmd_desc,           "Schema of topic or full"),
 SDATACM2 (DTP_SCHEMA,   "create-topic",     SDF_AUTHZ_X,    0,      pm_create_topic,    cmd_create_topic,   "Create topic"),
 SDATACM2 (DTP_SCHEMA,   "open-topic",       SDF_AUTHZ_X,    0,      pm_open_topic,    cmd_open_topic,   "Open topic"),
 SDATACM2 (DTP_SCHEMA,   "delete-topic",     SDF_AUTHZ_X,    0,      pm_delete_topic,    cmd_delete_topic,   "Delete topic"),
+
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nKeys and their old files\n------------------------"),
+SDATACM2 (DTP_SCHEMA,   "list-keys",        SDF_AUTHZ_X,    0,      pm_list_keys,       cmd_list_keys,      "List the keys of a topic with their record counts and their time span (fr_t/to_t, fr_tm/to_tm)"),
 SDATACM2 (DTP_SCHEMA,   "delete-key",       SDF_AUTHZ_X,    0,      pm_delete_key,      cmd_delete_key,     "Delete a whole key (primary key) and every record it holds. Irrecoverable, master-only; force=1 when the key is not empty"),
 SDATACM2 (DTP_SCHEMA,   "delete-key-files", SDF_AUTHZ_X,    0,      pm_delete_key_files, cmd_delete_key_files, "Delete the old files of a key (every key without key=): the records appended before `before`, with every g_rowid kept. Irrecoverable, master-only"),
 SDATACM2 (DTP_SCHEMA,   "archive-key-files",SDF_AUTHZ_X,    0,      pm_archive_key_files, cmd_archive_key_files, "As delete-key-files, and the files taken out of the topic are kept, in a batch of the archive_directory attribute, for another process. Master-only"),
@@ -740,16 +781,27 @@ SDATACM2 (DTP_SCHEMA,   "compress-key-files",SDF_AUTHZ_X,   0,      pm_compress_
 SDATACM2 (DTP_SCHEMA,   "expand-key-files", SDF_AUTHZ_X,    0,      pm_compress_key_files, cmd_expand_key_files, "Undo compress-key-files, in the background too: before a program that does not know the compressed files reads the store. Take the topic out of compress_after_days first. Master-only; permission 'write'"),
 SDATACM2 (DTP_SCHEMA,   "compress-info",    SDF_AUTHZ_X,    0,      0,                  cmd_compress_info,  "The compression of the old files: what is compressed by the configuration, the work that is on, how much is waiting, and the last report of each topic (permission 'read')"),
 
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nCopies of the store\n-------------------"),
+SDATACM2 (DTP_SCHEMA,   "list-copies",      SDF_AUTHZ_X,    0,      0,                  cmd_list_copies,    "The copies of the store, the one that is on, how the last one ended, and the time of the next one (permission 'read')"),
+SDATACM2 (DTP_SCHEMA,   "copy-store",       SDF_AUTHZ_X,    0,      0,                  cmd_copy_store,     "Make a coherent copy of the whole store in the copy_directory attribute, with hard links and in the background, while the yuno works: follow it with list-copies. To restore one: the program tr2restore. Master-only, permission 'write'"),
+SDATACM2 (DTP_SCHEMA,   "delete-copy",      SDF_AUTHZ_X,    0,      pm_delete_copy,     cmd_delete_copy,    "Delete a copy of the store (permission 'delete')"),
+
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nRecords\n-------"),
 SDATACM2 (DTP_SCHEMA,   "open-list",        SDF_AUTHZ_X,    0,      pm_open_list,       cmd_open_list,      "Open list. With return_data=1 loads and returns the matching records, auto-closing (one-shot read); else the list stays open collecting appends until close-list"),
 SDATACM2 (DTP_SCHEMA,   "close-list",       SDF_AUTHZ_X,    0,      pm_close_list,      cmd_close_list,     "Close list"),
-SDATACM2 (DTP_SCHEMA,   "add-record",       SDF_AUTHZ_X,    0,      pm_add_record,      cmd_add_record,     "Append a record to a topic (it carries the topic's pkey). Master-only; permission 'write'"),
 SDATACM2 (DTP_SCHEMA,   "get-list-data",    SDF_AUTHZ_X,    0,      pm_get_list_data,   cmd_get_list_data,  "Get list data"),
+SDATACM2 (DTP_SCHEMA,   "add-record",       SDF_AUTHZ_X,    0,      pm_add_record,      cmd_add_record,     "Append a record to a topic (it carries the topic's pkey). Master-only; permission 'write'"),
 
-SDATACM2 (DTP_SCHEMA,   "list-keys",        SDF_AUTHZ_X,    0,      pm_list_keys,       cmd_list_keys,      "List the keys of a topic with their record counts and their time span (fr_t/to_t, fr_tm/to_tm)"),
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nPages\n-----"),
 SDATACM2 (DTP_SCHEMA,   "open-iterator",    SDF_AUTHZ_X,    0,      pm_open_iterator,   cmd_open_iterator,  "Open a stateful iterator on one key (key=) or on several concatenated in key order (rkey=), index only, no upfront load, for cursor pagination; close with close-iterator"),
 SDATACM2 (DTP_SCHEMA,   "get-page",         SDF_AUTHZ_X,    0,      pm_get_page,        cmd_get_page,       "Get a page of records from an open iterator: data is {total_rows, pages, data}"),
 SDATACM2 (DTP_SCHEMA,   "close-iterator",   SDF_AUTHZ_X,    0,      pm_close_iterator,  cmd_close_iterator, "Close an iterator opened with open-iterator"),
 
+/*-CMD2---type----------name----------------flag------------alias---items---------------json_fn-------------description--*/
+SDATACM2 (DTP_SCHEMA,   "",                 0,              0,      0,                  0,                  "\nRealtime\n--------"),
 SDATACM2 (DTP_SCHEMA,   "open-rt",          SDF_AUTHZ_X,    0,      pm_open_rt,         cmd_open_rt,        "Open a realtime feed on a topic key (no history load); new appends are published as EV_TRANGER_RECORD_ADDED. Close with close-rt"),
 SDATACM2 (DTP_SCHEMA,   "close-rt",         SDF_AUTHZ_X,    0,      pm_close_rt,        cmd_close_rt,       "Close a realtime feed opened with open-rt"),
 SDATA_END()
@@ -769,6 +821,9 @@ SDATA (DTP_INTEGER,     "xpermission",      SDF_RD,             "1528",         
 SDATA (DTP_INTEGER,     "rpermission",      SDF_RD,             "432",          "Use in creation, default 432 (0660 in octal)"),
 SDATA (DTP_INTEGER,     "on_critical_error",SDF_RD,             "2",            "exit on error (Zero to avoid restart)"),
 SDATA (DTP_STRING,      "archive_directory",SDF_RD,             "",             "Where archive-key-files keeps the old files it takes out of a topic, a batch per key and purge (tranger2_archive_key_files()): an absolute path that exists, on the filesystem of the store. Empty: archive-key-files is refused"),
+SDATA (DTP_STRING,      "copy_directory",   SDF_RD,             "",             "Where the copies of the store go, <copy_directory>/<database>/<copy_id>: an absolute path that exists, on the filesystem of the store, neither inside it nor holding it. The directory of a database is of ONE store: two stores with a database of the same name need two of them. Empty (the default): copy-store is refused. Configuration, never a parameter of the command"),
+SDATA (DTP_INTEGER,     "copies_kept",      SDF_RD,             "1",            "The copies of the store left when a new one is whole, the oldest ones are removed. 0: all of them stay"),
+SDATA (DTP_STRING,      "copy_at",          SDF_RD,             "",             "Make a copy of the store each day at this local time, \"HH:MM\". One that was missed because the yuno did not run is made after its start. Empty (the default): only copy-store makes them. A copy that fails raises the alert store_copy_failed, and is tried again in an hour"),
 SDATA (DTP_STRING,      "keys_file",        SDF_RD,             "",             "Encryption at rest: the path of the file with the keys of the store, a json {\"keys\": {\"1\": \"<64 hex digits>\"}} that only its owner reads (0600), see tranger2_set_keys(). With it every new record of the store is written encrypted, and the store keeps a marker: opened later with no keys it refuses its appends. A file that does not load is a critical error (on_critical_error), and the store refuses its appends. Empty: a plain store. A path, never the keys: no key goes in a config"),
 SDATA (DTP_STRING,      "groups_keys_dir",  SDF_RD,             "",             "Encryption at rest, the key of a group: the directory of the files of keys of the groups of the store, <dir>/<group>.keys, of its owner alone (0700). A group is a set of keys of the store with a keyring of its own (see topic_groups); a group with no file is locked: its records are not read and its appends are refused. Needs keys_file; with keys that say \"encrypt\": false the groups only read. A directory that is refused is a critical error, and the store refuses its appends. Empty: no groups"),
 SDATA (DTP_BOOLEAN,     "groups_autocreate",SDF_RD,             "0",            "With groups_keys_dir: a master makes the file of keys of a group at its first record. False (the default): the keeper makes each one (create-store-key of the agent)"),
@@ -871,6 +926,17 @@ typedef struct _PRIVATE_DATA {
     BOOL compress_pass_on;          // the works of a pass are not all done
     uint64_t t_compress_pass;       // msectimer of the next pass, 0: none
 
+    hgobj gobj_copy_timer;          // made at the first copy of the store, or with copy_at
+    tranger2_copy_t *copy_job;      // the one that is on
+    BOOL copy_cleans;               // it makes no copy, it removes files
+    BOOL copy_asked;                // copy-store while a job removes files: it follows
+    BOOL clean_asked;               // delete-copy while a job is on: its files go after it
+    BOOL copy_alert;                // the last copy failed, and it was said
+    int copy_at;                    // minutes from midnight, -1: no copy each day
+    uint64_t t_copy_retry;          // msectimer: not before, after a copy that failed
+    uint64_t t_copy_start;          // monotonic ms
+    json_t *copy_report;            // how the last copy ended
+
 } PRIVATE_DATA;
 
 
@@ -890,6 +956,8 @@ typedef struct _PRIVATE_DATA {
 PRIVATE void mt_create(hgobj gobj)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->copy_at = -1;
 
     /*
      *  SERVICE subscription model
@@ -2580,6 +2648,8 @@ PRIVATE void mt_destroy(hgobj gobj)
      *  belong to. A handle whose topic is already closed was freed with it:
      *  live_handle() returns NULL and the entry is just dropped.
      */
+    end_copy(gobj, FALSE);
+    JSON_DECREF(priv->copy_report)
     if(priv->compress_job) {
         tranger2_close_compress(priv->compress_job);
         priv->compress_job = NULL;
@@ -2654,6 +2724,24 @@ PRIVATE int mt_start(hgobj gobj)
         priv->t_compress_pass = start_msectimer(COMPRESS_FIRST_MS);
         start_compress_timer(gobj, COMPRESS_FIRST_MS);
     }
+
+    const char *copy_at = gobj_read_str_attr(gobj, "copy_at");
+    priv->copy_at = -1;
+    priv->t_copy_retry = 0;
+    if(!empty_string(copy_at) && priv->tranger && gobj_read_bool_attr(gobj, "master")) {
+        priv->copy_at = parse_copy_at(copy_at);
+        if(priv->copy_at < 0) {
+            gobj_log_error(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_PARAMETER,
+                "msg",          "%s", "copy_at is a time of the day, \"HH:MM\": the store has no copy each day",
+                "copy_at",      "%s", copy_at,
+                NULL
+            );
+        } else {
+            start_copy_timer(gobj, COPY_FIRST_MS);
+        }
+    }
     return 0;
 }
 
@@ -2671,6 +2759,7 @@ PRIVATE int mt_stop(hgobj gobj)
      */
     drop_handles_of_topic(gobj, "");
     stop_compress(gobj);
+    end_copy(gobj, TRUE);
     if(priv->gobj_sync_timer) {
         clear_timeout(priv->gobj_sync_timer);
     }
@@ -2730,6 +2819,246 @@ PRIVATE void stop_compress(hgobj gobj)
         gobj_stop(priv->gobj_compress_timer);
     }
     end_compress(gobj);
+}
+
+/***************************************************************************
+ *  The copy of the store works on a timer too. With none on, the timer is
+ *  the one of copy_at.
+ ***************************************************************************/
+PRIVATE void start_copy_timer(hgobj gobj, int ms)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(!priv->gobj_copy_timer) {
+        priv->gobj_copy_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER0, 0, gobj);
+    }
+    if(!gobj_is_running(priv->gobj_copy_timer)) {
+        gobj_start(priv->gobj_copy_timer);
+    }
+    set_timeout0(priv->gobj_copy_timer, ms);
+}
+
+/***************************************************************************
+ *  No more copies until the next start. One that is not finished is not a
+ *  copy: the next one removes its files.
+ ***************************************************************************/
+PRIVATE void end_copy(hgobj gobj, BOOL timer_too)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(timer_too && priv->gobj_copy_timer && gobj_is_running(priv->gobj_copy_timer)) {
+        clear_timeout0(priv->gobj_copy_timer);
+        gobj_stop(priv->gobj_copy_timer);
+    }
+    if(priv->copy_job) {
+        tranger2_close_copy(priv->copy_job);
+        priv->copy_job = NULL;
+    }
+    priv->copy_asked = FALSE;
+    priv->clean_asked = FALSE;
+}
+
+/***************************************************************************
+ *  "HH:MM" in minutes from midnight, -1 when it is not one
+ ***************************************************************************/
+PRIVATE int parse_copy_at(const char *copy_at)
+{
+    int hours = 0;
+    int minutes = 0;
+    if(strlen(copy_at) != 5 || strspn(copy_at, "0123456789") != 2 || copy_at[2] != ':' ||
+            strspn(copy_at + 3, "0123456789") != 2 ||
+            sscanf(copy_at, "%d:%d", &hours, &minutes) != 2 || hours > 23 || minutes > 59) {
+        return -1;
+    }
+    return hours*60 + minutes;
+}
+
+/***************************************************************************
+ *  The time of copy_at `days` after the day of `now`, in local time
+ ***************************************************************************/
+PRIVATE time_t copy_time(hgobj gobj, time_t now, int days)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    struct tm tm;
+    localtime_r(&now, &tm);
+    tm.tm_mday += days;
+    tm.tm_hour = priv->copy_at/60;
+    tm.tm_min = priv->copy_at%60;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    return mktime(&tm);
+}
+
+/***************************************************************************
+ *  The alert of the copies: on at one that fails, over at one that is good
+ ***************************************************************************/
+PRIVATE void say_copy_alert(hgobj gobj, BOOL on, const char *detail)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(on == priv->copy_alert || !gobj_has_event(gobj_yuno(), EV_YUNO_ALERT, 0)) {
+        return;     // said already, or a yuno that is no C_YUNO
+    }
+    priv->copy_alert = on;
+    gobj_send_event(gobj_yuno(), EV_YUNO_ALERT, json_pack("{s:b, s:s, s:s, s:o}",
+        "alert", on,
+        "why", "store_copy_failed",
+        "id", gobj_read_str_attr(gobj, "database"),
+        "detail", json_sprintf("the store has no new copy: %s", detail)
+    ), gobj);
+}
+
+/***************************************************************************
+ *  A copy did not end well: said, and tried again later if copy_at asks it
+ ***************************************************************************/
+PRIVATE void copy_not_made(hgobj gobj, const char *why)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->t_copy_retry = start_msectimer(COPY_RETRY_MS);
+    say_copy_alert(gobj, TRUE, why);
+}
+
+/***************************************************************************
+ *  Start a copy, or the removal of the files of the ones deleted.
+ *  Return 0, or -1 (logged)
+ ***************************************************************************/
+PRIVATE int open_copy_job(hgobj gobj, tranger2_copy_op_t op)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    priv->copy_job = tranger2_open_copy(
+        priv->tranger,
+        gobj_read_str_attr(gobj, "copy_directory"),
+        (int)gobj_read_integer_attr(gobj, "copies_kept"),
+        op
+    );
+    if(!priv->copy_job) {
+        return -1;  // Error already logged
+    }
+    priv->copy_cleans = op == TRANGER2_COPY_CLEAN? TRUE: FALSE;
+    priv->t_copy_start = time_in_milliseconds_monotonic();
+    start_copy_timer(gobj, COPY_REST_MS);
+    return 0;
+}
+
+/***************************************************************************
+ *  A job is over: what it did
+ ***************************************************************************/
+PRIVATE void end_copy_job(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_report = tranger2_copy_report(priv->copy_job);
+    tranger2_close_copy(priv->copy_job);
+    priv->copy_job = NULL;
+    if(priv->copy_cleans) {
+        JSON_DECREF(jn_report)
+        return;
+    }
+
+    json_int_t ms = (json_int_t)(time_in_milliseconds_monotonic() - priv->t_copy_start);
+    json_object_set_new(jn_report, "t", json_integer((json_int_t)time_in_seconds()));
+    json_object_set_new(jn_report, "ms", json_integer(ms));
+    JSON_DECREF(priv->copy_report)
+    priv->copy_report = jn_report;
+
+    if(kw_get_bool(gobj, jn_report, "failed", 0, KW_REQUIRED)) {
+        copy_not_made(gobj, kw_get_str(gobj, jn_report, "comment", "", KW_REQUIRED)); // Error already logged
+        return;
+    }
+    priv->t_copy_retry = 0;
+    say_copy_alert(gobj, FALSE, "");
+    gobj_log_info(gobj, 0,
+        "function",     "%s", __FUNCTION__,
+        "msgset",       "%s", MSGSET_INFO,
+        "msg",          "%s", "Copy of the store made",
+        "database",     "%s", gobj_read_str_attr(gobj, "database"),
+        "copy_id",      "%s", kw_get_str(gobj, jn_report, "copy_id", "", KW_REQUIRED),
+        "files",        "%ld", (long)kw_get_int(gobj, jn_report, "files", 0, KW_REQUIRED),
+        "bytes",        "%ld", (long)kw_get_int(gobj, jn_report, "bytes", 0, KW_REQUIRED),
+        "ms",           "%ld", (long)ms,
+        "last_round_us","%ld", (long)kw_get_int(gobj, jn_report, "last_round_us", 0, KW_REQUIRED),
+        NULL
+    );
+}
+
+/***************************************************************************
+ *  With no job on: is there a copy to make by copy_at? A copy of a time that
+ *  is still to come (a clock that was ahead) does not count.
+ ***************************************************************************/
+PRIVATE void look_at_copy_time(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->copy_at < 0) {
+        return;
+    }
+    time_t now = time_in_seconds();
+    time_t due = copy_time(gobj, now, 0);
+    time_t next = copy_time(gobj, now, 1);
+    if(due > now) {
+        next = due;
+        due = copy_time(gobj, now, -1);
+    }
+
+    json_int_t newest = 0;
+    int idx; json_t *jn_copy;
+    json_t *jn_copies = tranger2_list_copies(gobj,
+        gobj_read_str_attr(gobj, "copy_directory"), gobj_read_str_attr(gobj, "database")
+    );
+    json_array_foreach(jn_copies, idx, jn_copy) {
+        json_int_t t = kw_get_int(gobj, jn_copy, "t", 0, 0);
+        if(t <= (json_int_t)now && t > newest) {
+            newest = t;
+        }
+    }
+    JSON_DECREF(jn_copies)
+
+    if(newest < (json_int_t)due && (!priv->t_copy_retry || test_msectimer(priv->t_copy_retry))) {
+        if(open_copy_job(gobj, TRANGER2_COPY) == 0) {
+            return;
+        }
+        copy_not_made(gobj, gobj_log_last_message());   // Error already logged
+    }
+    json_int_t wait_ms = (json_int_t)(next - now)*1000;
+    start_copy_timer(gobj, (int)MIN(MAX(wait_ms, 1000), COPY_LOOK_MS));
+}
+
+/***************************************************************************
+ *  The timer of the copies: a slice of the job that is on, or what follows
+ ***************************************************************************/
+PRIVATE void work_copy(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(priv->copy_job) {
+        if(tranger2_copy_step(priv->copy_job, COPY_SLICE_MS) > 0) {
+            start_copy_timer(gobj, COPY_REST_MS);
+            return;
+        }
+        end_copy_job(gobj);
+    }
+    if(!gobj_read_bool_attr(gobj, "master")) {
+        end_copy(gobj, FALSE);  // it lost the lock of the store, and that was logged
+        return;
+    }
+    if(priv->copy_asked) {
+        priv->copy_asked = FALSE;
+        priv->clean_asked = FALSE;  // a copy removes them too
+        if(open_copy_job(gobj, TRANGER2_COPY) == 0) {
+            return;
+        }
+        copy_not_made(gobj, gobj_log_last_message());   // Error already logged
+    }
+    if(priv->clean_asked) {
+        priv->clean_asked = FALSE;
+        if(open_copy_job(gobj, TRANGER2_COPY_CLEAN) == 0) {
+            return;
+        }   // else Error already logged
+    }
+    look_at_copy_time(gobj);
 }
 
 /***************************************************************************
@@ -3925,6 +4254,173 @@ PRIVATE json_t *cmd_compress_info(hgobj gobj, const char *cmd, json_t *kw, hgobj
             "last", priv->compress_reports
         ),
         kw  // owned
+    );
+}
+
+/***************************************************************************
+ *  What the three commands of the copies ask before: the permission, and for
+ *  the ones that write a running master with a copy_directory.
+ *  Return NULL, or the answer (kw is spent)
+ ***************************************************************************/
+PRIVATE json_t *refuse_copy_command(
+    hgobj gobj,
+    const char *command,
+    const char *permission,
+    BOOL writes,
+    json_t *kw,
+    hgobj src
+)
+{
+    if(!gobj_user_has_authz(gobj, permission, kw_incref(kw), src)) {
+        return msg_iev_build_response(
+            gobj,
+            -403,
+            json_sprintf("%s: No permission to '%s' in service '%s'",
+                gobj_yuno_role_plus_name(), permission, gobj_name(gobj)),
+            0,
+            0,
+            kw  // owned
+        );
+    }
+    if(!writes) {
+        return NULL;
+    }
+
+    json_t *jn_refusal = NULL;
+    if(!gobj_is_running(gobj)) {
+        jn_refusal = json_sprintf("%s: tranger '%s' is stopped: %s works on a timer of it",
+            gobj_yuno_role_plus_name(), gobj_name(gobj), command);
+    } else if(!gobj_read_bool_attr(gobj, "master")) {
+        jn_refusal = json_sprintf("%s: tranger '%s' is READ-ONLY, this yuno is not its master: "
+            "%s runs on the master", gobj_yuno_role_plus_name(), gobj_name(gobj), command);
+    } else if(empty_string(gobj_read_str_attr(gobj, "copy_directory"))) {
+        jn_refusal = json_sprintf("%s: tranger '%s' has no copy_directory configured: "
+            "set the attribute, an absolute path in the filesystem of the store and out of it",
+            gobj_yuno_role_plus_name(), gobj_name(gobj));
+    }
+    return jn_refusal? msg_iev_build_response(gobj, -1, jn_refusal, 0, 0, kw): NULL;
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_copy_store(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_refused = refuse_copy_command(gobj, "copy-store", "write", TRUE, kw, src);
+    if(jn_refused) {
+        return jn_refused;
+    }
+    if(priv->copy_asked || (priv->copy_job && !priv->copy_cleans)) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: a copy of the store is on: follow it with list-copies",
+                gobj_yuno_role_plus_name()),
+            0, 0, kw
+        );
+    }
+    if(priv->copy_job) {
+        priv->copy_asked = TRUE;    // after the removal that is on
+    } else if(open_copy_job(gobj, TRANGER2_COPY) < 0) {
+        // Error already logged
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), gobj_log_last_message()),
+            0, 0, kw
+        );
+    }
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: copy of the store started: follow it with list-copies",
+            gobj_yuno_role_plus_name()),
+        0, 0, kw
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_list_copies(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_refused = refuse_copy_command(gobj, "list-copies", "read", FALSE, kw, src);
+    if(jn_refused) {
+        return jn_refused;
+    }
+    const char *copy_directory = gobj_read_str_attr(gobj, "copy_directory");
+    json_int_t next = 0;
+    if(priv->copy_at >= 0) {
+        time_t now = time_in_seconds();
+        next = (json_int_t)copy_time(gobj, now, 0);
+        if(next <= (json_int_t)now) {
+            next = (json_int_t)copy_time(gobj, now, 1);
+        }
+    }
+    return msg_iev_build_response(
+        gobj,
+        0,
+        0,
+        0,
+        json_pack("{s:o, s:o, s:O, s:s, s:I, s:s, s:I}",
+            "copies", empty_string(copy_directory)? json_array():
+                tranger2_list_copies(gobj, copy_directory, gobj_read_str_attr(gobj, "database")),
+            "working", priv->copy_job && !priv->copy_cleans?
+                tranger2_copy_report(priv->copy_job): json_null(),
+            "last", priv->copy_report? priv->copy_report: json_null(),
+            "copy_directory", copy_directory,
+            "copies_kept", (json_int_t)gobj_read_integer_attr(gobj, "copies_kept"),
+            "copy_at", gobj_read_str_attr(gobj, "copy_at"),
+            "next_t", next
+        ),
+        kw  // owned
+    );
+}
+
+/***************************************************************************
+ *
+ ***************************************************************************/
+PRIVATE json_t *cmd_delete_copy(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_t *jn_refused = refuse_copy_command(gobj, "delete-copy", "delete", TRUE, kw, src);
+    if(jn_refused) {
+        return jn_refused;
+    }
+    const char *copy_id = kw_get_str(gobj, kw, "copy_id", "", 0);
+    const char *copy_directory = gobj_read_str_attr(gobj, "copy_directory");
+    const char *database = gobj_read_str_attr(gobj, "database");
+    BOOL found = FALSE;
+    int idx; json_t *jn_copy;
+    json_t *jn_copies = tranger2_list_copies(gobj, copy_directory, database);
+    json_array_foreach(jn_copies, idx, jn_copy) {
+        if(strcmp(kw_get_str(gobj, jn_copy, "copy_id", "", 0), copy_id) == 0) {
+            found = TRUE;
+            break;
+        }
+    }
+    JSON_DECREF(jn_copies)
+    if(!found) {
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: Copy not found: '%.*s'",
+                gobj_yuno_role_plus_name(), utf8_prefix_len(copy_id, 64), copy_id),
+            0, 0, kw
+        );
+    }
+    if(tranger2_delete_copy(gobj, copy_directory, database, copy_id) < 0) {
+        // Error already logged
+        return msg_iev_build_response(gobj, -1,
+            json_sprintf("%s: %s", gobj_yuno_role_plus_name(), gobj_log_last_message()),
+            0, 0, kw
+        );
+    }
+    if(priv->copy_job) {
+        priv->clean_asked = TRUE;
+    } else {
+        open_copy_job(gobj, TRANGER2_COPY_CLEAN);   // Error already logged: the next copy removes its files
+    }
+    return msg_iev_build_response(gobj, 0,
+        json_sprintf("%s: copy '%s' deleted", gobj_yuno_role_plus_name(), copy_id),
+        0, 0, kw
     );
 }
 
@@ -7381,11 +7877,17 @@ PRIVATE int mt_subscription_deleted(
 
 
 /***************************************************************************
- *  A slice of the compression of the old files
+ *  A slice of the compression of the old files, or of a copy of the store
  ***************************************************************************/
-PRIVATE int ac_compress(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    if(src == priv->gobj_copy_timer) {
+        work_copy(gobj);
+        KW_DECREF(kw)
+        return 0;
+    }
 
     if(!gobj_read_bool_attr(gobj, "master")) {
         end_compress(gobj);     // it lost the lock of the store, and that was logged
@@ -7698,8 +8200,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_TRANGER_ADD_RECORD,       ac_tranger_add_record,      0},
         {EV_ON_CLOSE,                 ac_on_close,                0},
         {EV_TIMEOUT_PERIODIC,         ac_sync,                    0},
-        {EV_TIMEOUT,                  ac_compress,                0},
-        {EV_STOPPED,                  0,                          0},     // the timer of the compression: nothing waits for it
+        {EV_TIMEOUT,                  ac_timeout,                 0},
+        {EV_STOPPED,                  0,                          0},     // the timers of the compression and of the copies: nothing waits for them
         {EV_TRANGER_SYNC,             ac_tranger_sync,            0},
         {EV_STORE_SYNCED,             ac_store_synced,            0},
         {0,0,0}
@@ -7717,7 +8219,8 @@ PRIVATE int create_gclass(gclass_name_t gclass_name)
         {EV_ON_CLOSE,                   0},
         /*  The sync timer, a child that exists only with sync_ms > 0  */
         {EV_TIMEOUT_PERIODIC,           0},
-        /*  The timer of the compression, a child made at its first work  */
+        /*  The timers of the compression and of the copies, each one a child
+         *  made at its first work  */
         {EV_TIMEOUT,                    0},
         {EV_STOPPED,                    0},
         /*  Asked and answered inside the yuno: an ack that waits for the disk  */

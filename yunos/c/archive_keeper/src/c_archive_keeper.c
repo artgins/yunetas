@@ -28,7 +28,8 @@
  *          used to remove the first's and the first answered "stored" for
  *          files it had not written). Unless that channel has sent nothing
  *          for `stale_session_timeout`: then it is a sender gone without a
- *          close (a half-open connection, which nothing else ends), its
+ *          close (a half-open connection, which the keepalive of the
+ *          system ends later, or never when its machine still answers), its
  *          batch is taken over by the new begin and the channel dropped.
  *
  *          A begin must fit in the free space with the bytes that the
@@ -919,7 +920,7 @@ PRIVATE int on_begin(
 
     /*
      *  A channel without frames for stale_session_timeout is a sender gone
-     *  without a close (a half-open connection, which nothing else ends):
+     *  without a close (a half-open connection, see the file header):
      *  it is dropped, and the space its batch reserved is free again. If it
      *  was receiving this batch, the batch is taken over. Its .part- is of
      *  one session only: the batch in flight on a live channel is refused

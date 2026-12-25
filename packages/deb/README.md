@@ -461,6 +461,7 @@ The `.deb` installs the following tree:
 | `tr2keys` | List timeranger2 topic keys |
 | `tr2list` | List timeranger2 records |
 | `tr2migrate` | Migrate timeranger2 data |
+| `tr2restore` | Restore a copy of a timeranger2 store |
 | `watchfs` | File system watcher tool |
 | `fs_watcher` | inotify-based directory watcher |
 | `inotify` | Raw inotify monitor |

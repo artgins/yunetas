@@ -1,5 +1,83 @@
 # **Changelog**
 
+## Unreleased
+
+The store of a yuno now has a copy: `C_TRANGER` makes it while the yuno works, each day
+if you want, and `tr2restore` makes a store again from it. And a node with an agent 7.38
+does not restart all its yunos in its first deploy.
+
+### Before you use it
+
+- **Who has to act: who has an agent 7.38.0 or 7.38.1.** Upgrade the agent before the next
+  `activate-snap` or `deactivate-snap` of the node. With 7.38, the first one restarts ALL the
+  yunos of the node that an older agent launched. A node that did it already has nothing to fix.
+- **The copies are off.** To have one each day, make the directory in the filesystem of
+  the store, and write the two attributes in the `kw` of its `C_TRANGER`:
+
+  ```bash
+  mkdir -p /yuneta/copies
+  ```
+
+  ```json
+  "kw": {
+      "path": "/yuneta/store/myapp",
+      "database": "myapp",
+      "master": true,
+      "copy_directory": "/yuneta/copies",
+      "copy_at": "03:30"
+  }
+  ```
+
+- **A copy is in the same disk as its store.** It protects from a wrong command and from a
+  damaged store, not from a lost disk. Take it to another machine with `rsync -a`.
+- **A copy of an encrypted store does not have its keys.** Without the file of keys the copy
+  is lost data.
+
+### Added
+
+- **A coherent copy of a store that works.** The copy has the store at one instant, for all
+  its topics and keys together. Its files are hard links, so it takes no space when it is
+  made. Later it keeps the files that the store purges, compresses or deletes. The yuno does
+  not stop: it works in slices of 5 ms, and in a store of 100,000 files the last one was
+  less than 1 ms.
+    - `C_TRANGER` has the attributes `copy_directory`, `copies_kept` (1) and `copy_at`, and
+      the commands `copy-store`, `list-copies` and `delete-copy`:
+
+      ```bash
+      ycommand -c 'command-yuno id=<id> service=tranger command=copy-store'
+      ycommand -c 'command-yuno id=<id> service=tranger command=list-copies'
+      ```
+
+    - A copy that fails raises the alert `store_copy_failed`, so it is in `list-alerts` and in
+      the email of `alert_to`.
+    - `tr2restore <copy> <directory>` makes a store from a copy. It reads the whole
+      copy first, and refuses one with a file that is missing or short. `--check` only looks:
+
+      ```bash
+      tr2restore --check /yuneta/copies/tr_tracks/1798201046
+      tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
+      ```
+
+    - In C: `tranger2_open_copy()`, `tranger2_copy_step()`, `tranger2_copy_report()`,
+      `tranger2_close_copy()`, `tranger2_list_copies()`, `tranger2_delete_copy()` and
+      `tranger2_restore_copy()`. A yuno that replaces a file of its own in the directory of
+      a store says it with `tranger2_file_replaced()`.
+    - The design is `kernel/c/timeranger2/DESIGN-store-copy.md`.
+- **`Node restart: only the yunos whose launch changed` says what changed.** The line of
+  the log of the agent has `changed`, for example `{"7601": ["binary.version"]}`.
+
+### Changed
+
+- **The commands of `C_TRANGER` are in sections with titles** in `help`. No command changed.
+
+### Fixed
+
+- **An upgrade of the agent does not make the next deploy restart every yuno.** The agent
+  compares how each yuno was launched with how it launches it now. 7.38.0 added the column
+  `build` to the binaries, and the launches noted by an older agent do not have it, so every
+  one was different. Now `build` is not looked at, and a column that only one of the two has
+  is a change only when it has a value.
+
 ## v7.38.1 (2026-12-25)
 
 This release corrects the packages of 7.38.0. The code of the SDK is the same, so a

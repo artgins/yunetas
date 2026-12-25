@@ -769,20 +769,15 @@ out of this file with the release that has it.
   says it, with `not running`. The agent has the time of each launch
   (`launching_yunos`). It needs a time longer than the load of a large store,
   or a slow start sends two emails.
-- **A copy of a live store, and then a replica on another node.** The live data
-  of a store has no copy out of its disk. `archive_sender` ships only the files
-  that retention purged. `export-db` gives the state of a treedb and not its
-  history. `replicate-node` and `upgrade-node` answer *"not implemented"*. A
-  follower reads hard links of its master and hears it with inotify, so the two
-  need the same filesystem. Two steps:
-    - **A copy that is coherent, and its restore.** A command of `C_TRANGER`
-      makes it with hard links, as the archive does (`DESIGN-retention.md` §12),
-      and `archive_sender` ships it. A hard link is not sufficient for the last
-      file of each key, because the master goes on writing in it. That file is
-      copied up to a row whose content is there. A later
-      `tranger2_write_user_flag()` or `tranger2_delete_instance()` changes the
-      linked files too: the design must say what the copy promises.
-      The design is written: `kernel/c/timeranger2/DESIGN-store-copy.md`.
+- **The copy of a store in another machine, and then a live replica.**
+  `C_TRANGER` makes a coherent copy of its store (`copy_directory`), in the disk of
+  the store. `archive_sender` ships only the files that retention purged.
+  `replicate-node` and `upgrade-node` answer *"not implemented"*. A follower reads
+  hard links of its master and hears it with inotify, so the two need the same
+  filesystem. Two steps:
+    - **`archive_sender` ships the copies**, and `archive_keeper` keeps them. Only
+      the files that changed since the last copy travel. The contract is
+      `kernel/c/timeranger2/DESIGN-store-copy.md` §7.
     - **A replica that is live.** A yuno reads the records after the last
       `g_rowid` that it has, and then follows the master. The master gives both
       things today: `get-page` and `open-rt` of `C_TRANGER`. There is one master.

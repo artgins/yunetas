@@ -251,3 +251,17 @@ without it. What a compressed file is has its own test,
   and in a service that is stopped.
 - A stop in the middle of a file leaves the store as it was. So does a topic
   closed in the middle, and the work does not open it again.
+
+`test_c_tranger_copy` is a `C_TRANGER` with the attributes of the copies. That a
+copy is coherent has its own test, `tests/c/timeranger2/test_store_copy.c`:
+
+- With no `copy_directory` there is no timer, and `copy-store` is refused.
+- `copy-store` answers at once, and the appends go on. `list-copies` says the end,
+  and the restore of the copy has the records. A second `copy-store` meanwhile is
+  refused. `copies_kept` removes the oldest one, and `delete-copy` any of them.
+- With `copy_at`, the copy of a time that passed is made after the start, and
+  another start does not make it again. A time that is not one is an ERROR.
+- A copy that fails raises the alert `store_copy_failed` one time. The next good
+  one ends it.
+- A replica and a stopped service refuse the commands. A stop in the middle
+  leaves no copy, and the next one removes what was left.

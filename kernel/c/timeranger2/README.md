@@ -848,6 +848,35 @@ content of a later record. When the content was cut by something else than a
 power cut, no row is cut: the loads fail, and the appends into that file are
 refused until it is repaired.
 
+## A copy of a store that works
+
+`cp` and `rsync` do not make a good copy of a store that somebody writes.
+`tranger2_open_copy()` does: the copy has the store at one instant, for all the
+topics and keys together. Its files are hard links, so the copy takes no space
+when it is made, and the yuno does not stop. The program `tr2restore` makes a
+store again from a copy.
+
+```c
+/*
+ *  In a yuno, a step of 5 ms in each turn of its loop. C_TRANGER does it
+ *  with its attributes `copy_directory` and `copy_at`
+ */
+tranger2_copy_t *job = tranger2_open_copy(tranger, "/yuneta/copies", 1, TRANGER2_COPY);
+...
+if(tranger2_copy_step(job, 5) == 0) {
+    json_t *jn_report = tranger2_copy_report(job);
+    tranger2_close_copy(job);
+}
+```
+
+```bash
+tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
+```
+
+[`DESIGN-store-copy.md`](DESIGN-store-copy.md) gives the design and the table of
+failures. Tests: `tests/c/timeranger2/test_store_copy.c` and
+`tests/c/c_tranger/test_c_tranger_copy.c`.
+
 ## Design studies
 
 - [`DESIGN-encryption-at-rest.md`](DESIGN-encryption-at-rest.md): records
@@ -857,6 +886,10 @@ refused until it is repaired.
 - [`DESIGN-compression.md`](DESIGN-compression.md): the old files of a topic,
   compressed in blocks (implemented, off by default: `compress_after_days` of
   `C_TRANGER`, or `tranger2_compress_key_files()`).
+- [`DESIGN-store-copy.md`](DESIGN-store-copy.md): a coherent copy of a store
+  that works, and its restore (implemented, off by default: `copy_directory` of
+  `C_TRANGER`, or `tranger2_open_copy()`). The send of a copy to another machine
+  is not written yet (§7).
 - [`DESIGN-deferred-writes.md`](DESIGN-deferred-writes.md): writing to disk
   once a second. Measured: the batch append and the buffer are not
   implemented, the sync is (§9).

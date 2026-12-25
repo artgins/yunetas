@@ -111,6 +111,7 @@ set(SRCS
     test_min_sdk
     test_sync
     test_start_sync
+    test_store_copy
     test_cipher_groups
     test_cipher_core_dump
 )
@@ -200,6 +201,21 @@ foreach(test ${SRCS})
         # The test sees each fsync that the store asks, and fails one, in its
         # own __wrap_yev_start_event()
         target_link_options(${binary} PRIVATE "-Wl,--wrap=yev_start_event")
+    endif()
+    if(test STREQUAL "test_store_copy")
+        # Each step of the copy does one unit of work with the test's own
+        # __wrap_test_msectimer(), and the control of the test drops what the
+        # store says of its removals in __wrap_tr2_copy_note_replaced().
+        # __wrap_syncfs() is a disk that fails
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=tr2_copy_note_replaced,--wrap=syncfs")
+        # It runs the tr2restore of THIS checkout, as test_tr2check (below)
+        if(TARGET tr2restore)
+            add_dependencies(${binary} tr2restore)
+            target_compile_definitions(${binary} PRIVATE TR2RESTORE_BIN="$<TARGET_FILE:tr2restore>")
+        else()
+            target_compile_definitions(${binary} PRIVATE
+                TR2RESTORE_BIN="${YUNETAS_BASE}/utils/c/tr2restore/build/tr2restore")
+        endif()
     endif()
     if(test STREQUAL "test_torn_tail_check_fails")
         # The test fails the open of a content file in its own __wrap_open()

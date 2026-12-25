@@ -27,6 +27,7 @@ utils/
 │   ├── tr2search/          # Search within record content in TimeRanger2 databases
 │   ├── tr2keys/            # List keys/primary keys in TimeRanger2 topics
 │   ├── tr2check/           # Check a topic filled by a load test (duplicates, gaps, rate, latency)
+│   ├── tr2restore/         # Restore a copy of a TimeRanger2 store
 │   ├── tr2migrate/         # Migrate data from TimeRanger v1 to TimeRanger2
 │   ├── treedb_list/        # List records in TreeDB hierarchical databases
 │   ├── list_queue_msgs2/   # List messages in TimeRanger2 queues
@@ -311,6 +312,20 @@ tr2check [OPTIONS] TOPIC_PATH
   --expected=N               Distinct sequences sent
   --checksum-field=FIELD     Field with the sha256 of the record
   --per-key                  Add the figures of every key
+```
+
+#### tr2restore
+
+Restore a copy of a TimeRanger2 store, made by `copy-store` or by `copy_at` of
+`C_TRANGER`. The tool reads the whole copy first, and it writes nothing if the
+copy is not good. `DIRECTORY` must not exist. The exit code is 0 for done and
+1 for error.
+
+```
+tr2restore COPY DIRECTORY
+tr2restore --check COPY
+
+  -c, --check                Only make sure that the copy is good
 ```
 
 #### tr2migrate

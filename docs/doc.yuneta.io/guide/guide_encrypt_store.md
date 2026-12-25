@@ -102,6 +102,8 @@ The keys protect what leaves the node: a disk, a backup, or an archive. They do
 not protect the store from the people who run the node, because the file of keys
 belongs to the user `yuneta`. A backup of all `/yuneta` carries
 `/yuneta/agent/keys`, so it carries the keys. Leave that directory out of it.
+[A copy of a store](#c-tranger-copy-directory) (7.39.0+) does not have the keys. Who
+restores it needs the file of keys.
 
 If a value must be secret for the people who run the node too, encrypt it in the
 browser. See [End-to-End Encrypted Values](../api/js/e2e.md).
@@ -280,8 +282,9 @@ A read in time order costs the same as before. One record read alone goes from 7
 to 41 microseconds, so do not compress a topic whose old records are read one by
 one. A queue cannot be compressed.
 
-CAUTION: do not copy a live store with `cp`. A file can disappear during the
-copy, because its compressed file replaces it. Stop the yuno first.
+CAUTION: do not copy a live store with `cp`. The copy is not coherent, and a file
+can disappear during the copy, because its compressed file replaces it. Use
+[`copy-store`](#c-tranger-copy-directory) (7.39.0+), or stop the yuno first.
 
 To undo it, for example before you go back to an older SDK, take the topic out
 of `compress_after_days`, restart the yuno and run:

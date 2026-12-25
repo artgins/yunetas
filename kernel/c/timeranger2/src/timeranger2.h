@@ -1659,6 +1659,118 @@ PUBLIC json_t *tranger2_expand_key_files(
 );
 
 /*
+    MASTER: a coherent copy of the store while it works, in
+    `<copy_directory>/<database>/<copy_id>/`. It has the records that the
+    store had at one instant, T1, the end of its last round, and none
+    appended later. See DESIGN-store-copy.md.
+
+    The files of the copy are hard links, so it takes no disk until the
+    store purges, compresses or deletes them, and the flag of a record or a
+    delete of an instance made after T1 is seen in the copy too. It is for
+    tranger2_restore_copy() and for who ships it: do not open its `store/`
+    (as master it is refused).
+
+    `copy_directory`: an absolute path that exists, in the filesystem of the
+    store, neither inside it nor holding it. The directory of the database is
+    of the first store that copies there: another one is refused.
+    `copies_kept`: the copies left when the new one is whole, the oldest ones
+    go. 0: all of them. A copy that fails removes none.
+
+    The job works in slices, for a yuno that cannot stop meanwhile:
+
+        tranger2_copy_t *job = tranger2_open_copy(
+            tranger, "/yuneta/copies", 1, TRANGER2_COPY
+        );
+        while(tranger2_copy_step(job, 5) > 0) {     // 5 milliseconds
+            // let the yuno work: come back in the next turn of the loop
+        }
+        json_t *jn_report = tranger2_copy_report(job);
+        tranger2_close_copy(job);       // before the shutdown of the tranger
+
+    A slice ends after `max_ms`, except the one of the last round: it does
+    up to 200 files with no pause, more if the store writes so many files that
+    10 rounds were not enough. And the walk and each round begin with the
+    close of the files that the store has open to write.
+    The copy is written to the disk before it has its name, and the older ones
+    are removed after that. The event loop of tranger2_startup() does it, so
+    run it between two slices: a step has nothing to do meanwhile, and
+    returns 1. With no loop, or with `max_ms` 0, it is a syncfs() that blocks.
+    The report: {"copy_id" ("": there is no copy), "step", "finished",
+    "failed", "comment" (why), "files", "bytes", "rounds",
+    "last_round_us"}.
+
+    TRANGER2_COPY_CLEAN makes no copy: it removes the files of the copies
+    that were deleted, and of a copy that did not finish. TRANGER2_COPY does
+    it too.
+    Refused (NULL, logged): not the master, a copy of this store that is on,
+    and a `copy_directory` that is not good.
+*/
+typedef struct tranger2_copy_s tranger2_copy_t;
+typedef enum {
+    TRANGER2_COPY = 0,
+    TRANGER2_COPY_CLEAN
+} tranger2_copy_op_t;
+
+PUBLIC tranger2_copy_t *tranger2_open_copy(
+    json_t *tranger,
+    const char *copy_directory,
+    int copies_kept,
+    tranger2_copy_op_t op
+);
+PUBLIC int tranger2_copy_step(  // 1: there is more to do, 0: finished
+    tranger2_copy_t *job,
+    int max_ms                  // 0: to the end
+);
+PUBLIC json_t *tranger2_copy_report(tranger2_copy_t *job);  // return is yours
+PUBLIC void tranger2_close_copy(tranger2_copy_t *job);
+
+/*
+    The copies of a store, the oldest first: a list (yours) with the manifest
+    of each one, {"copy_id", "database", "t", "directory", "files", "bytes",
+    "encrypted", "min_read_version", "sdk"}, and its "path".
+*/
+PUBLIC json_t *tranger2_list_copies(
+    hgobj gobj,
+    const char *copy_directory,
+    const char *database
+);
+
+/*
+    Take a copy out of the list. Its files are removed by the next job.
+    Return 0, or -1 (logged).
+*/
+PUBLIC int tranger2_delete_copy(
+    hgobj gobj,
+    const char *copy_directory,
+    const char *database,
+    const char *copy_id
+);
+
+/*
+    Restore a copy in `directory`, that must not exist: a store of its own,
+    with no file shared with the copy. The bytes are copied, so it blocks: it
+    is for a program (tr2restore), not for a yuno that works.
+    `directory` NULL or empty: only look that the copy is good (every file of
+    its list is there, and is not shorter than it says).
+    Return the manifest of the copy (yours), or NULL (logged) with nothing in
+    `directory`.
+*/
+PUBLIC json_t *tranger2_restore_copy(
+    hgobj gobj,
+    const char *copy_path,      // <copy_directory>/<database>/<copy_id>
+    const char *directory
+);
+
+/*
+    For who writes a file of its own in the directory of a store (C_TREEDB,
+    its schemas): after it puts the file in place or removes it, it says the
+    path, so a copy that is on has it as it is at T1. The path begins as the
+    "directory" of the tranger. Write such a file whole, with another name and
+    a rename(): the copy shares its files with the store.
+*/
+PUBLIC void tranger2_file_replaced(const char *path);
+
+/*
     Do the file ids of a file name mask (strftime(), the `filename_mask` of a
     topic) sort as time? They are compared as strings, so only when every
     field is numeric and of a fixed width, the year FIRST, and each field the
