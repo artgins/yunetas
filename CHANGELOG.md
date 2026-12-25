@@ -16,6 +16,8 @@
     - `state` is `copied`, `no-copy`, `cannot` (its yuno opens it with no `C_TRANGER`) or
       `unknown` (the binary of the yuno is of an SDK before this one, so it does not say its stores).
     - The agent keeps what the yunos say, so the stores of a yuno that does not run are in the list.
+    - The agent can copy its own treedb, with the realms, the yunos and the configurations of the node:
+      `"tranger_treedb_yuneta_agent.copy_directory"` in the `global` of its json.
     - The role `agent-read` grants it. An agent that starts with this release updates that
       role in its store.
 - **A yuno knows its stores: the attribute `stores` of `C_YUNO`**, and the event
@@ -43,6 +45,10 @@
     - `tr2restore` restores from the directory of a copy in the keeper.
     - An `archive_sender` with no `archive_directory` and an `archive_keeper` with no
       `backup_directory` take only copies. The configurations of today do not change.
+- **The agent: the role `agent-read-copies`**, a child of `agent-read`. On a closed leaf (a node with
+  `enable_command_authz`) it gives `command-yuno` for `list-copies` and `list-sources`, and for no
+  other command. So who can read the node can see its copies too. An agent that starts with this release
+  creates the role.
 - **timeranger2**: `tr2_ship.h`, the functions of the two sides of that shipping. They have no
   network in them.
 

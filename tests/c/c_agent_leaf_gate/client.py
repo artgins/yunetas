@@ -183,6 +183,17 @@ async def main():
         r = await ask(ws, line, dst)
         check("reader: %s refused: %s" % (line, r.get("comment")), refused(r))
 
+    #   agent-read-copies (a child role of agent-read): command-yuno for the
+    #   two lists of the copies of the stores, and for nothing else
+    for line in ("service=archive_keeper command=list-copies", "service=copy_sender command=list-sources"):
+        r = await ask(ws, "command-yuno id=nosuch " + line)
+        check("reader: command-yuno %s passes (no yuno runs): %s" % (line, r.get("comment")),
+            runs(r) and "Yuno not found" in (r.get("comment") or ""))
+    for line in ("service=archive_keeper command=check-copy", "service=archive_keeper command=delete-copy",
+                 "service=__yuno__ command=view-config"):
+        r = await ask(ws, "command-yuno id=nosuch " + line)
+        check("reader: command-yuno %s refused: %s" % (line, r.get("comment")), refused(r))
+
     #   3. deployer (agent-deploy only): what changes the node, not the
     #      reads of agent-read
     ws = sessions["deployer"]

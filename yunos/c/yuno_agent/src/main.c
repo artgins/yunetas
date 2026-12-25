@@ -167,10 +167,12 @@ PRIVATE char fixed_config[]= "\
  *  and `agent-test` name their commands in the scope of
  *  `__execute_command__`, for this agent and its `__yuno__` service, and
  *  `agent-deploy-store` and `agent-read-store`, their child roles, give the
- *  permissions of the treedb of this agent that the snaps ask. With the gate
- *  off they grant what they name and change nothing else. What the four
- *  grant (`permission`, `permissions`, `parameters`) follows this binary
- *  (7.34.46+): the seeds never rewrite a role that the store has, so the
+ *  permissions of the treedb of this agent that the snaps ask.
+ *  `agent-read-copies` (7.41.0+), also a child of agent-read, gives
+ *  command-yuno for the two lists of the copies of the stores. With the gate
+ *  off they grant what they name and change nothing else. What the four and
+ *  agent-read-copies grant (`permission`, `permissions`, `parameters`)
+ *  follows this binary (7.34.46+): the seeds never rewrite a role that the store has, so the
  *  agent writes these fields over the stored ones at each start when they
  *  differ (refresh_leaf_roles() of c_agent.c). A command added to one of
  *  them reaches every node with its next agent.
@@ -493,6 +495,26 @@ PRIVATE char variable_config[]= "\
                     'parent_role_id': 'roles^agent-read^roles',     \n\
                     'service': 'treedb_yuneta_agent',               \n\
                     'permission': 'read'                            \n\
+                },                                                  \n\
+                {                                                   \n\
+                    'id': 'agent-read-copies',                      \n\
+                    'disabled': false,                              \n\
+                    'description': 'child of agent-read: the lists of the copies of the stores, of the yunos archive_keeper and archive_sender (list-copies, list-sources), with command-yuno',\n\
+                    'realm_id': '*',                                \n\
+                    'parent_role_id': 'roles^agent-read^roles',     \n\
+                    'service': 'agent',                             \n\
+                    'permissions': [                                \n\
+                        {                                           \n\
+                            'permission': '__execute_command__',    \n\
+                            'parameters': {'command': ['command-yuno']}\n\
+                        },                                          \n\
+                        {                                           \n\
+                            'permission': 'command-yuno',           \n\
+                            'parameters': {                         \n\
+                                'command': ['list-copies', 'list-sources']\n\
+                            }                                       \n\
+                        }                                           \n\
+                    ]                                               \n\
                 },                                                  \n\
                 {                                                   \n\
                     'id': 'agent-test',                             \n\

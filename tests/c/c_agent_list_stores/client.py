@@ -12,7 +12,8 @@
 #      says why.
 #   3. copy-store: the store is `copied`, with what its manifest says.
 #   4. A copy that cannot start: `no-copy`, and the cause.
-#   5. The filters.
+#   5. The filters. The agent made a copy of its own treedb: it has the
+#      `copy_directory` and the `copy_at` in the `global` of its json.
 #   6. A yuno of an SDK before 7.41.0, played by this client: `unknown`, and
 #      it says why. A store that is not an absolute path is not taken.
 #   7. The yuno does not run: its stores stay, and none is open. The copies
@@ -43,6 +44,7 @@ check, ask = sandbox.check, sandbox.ask
 
 TELLER = "/yuneta/store/teller/"
 COPIES = "/yuneta/copies"
+OWN = "tranger_treedb_yuneta_agent"
 FIELDS = sorted(["state", "yuno_id", "yuno_role", "yuno_name", "path", "why", "last_copy_id", "last_copy_t",
     "last_copy_files", "last_copy_bytes", "last_try", "last_try_t", "last_try_cause", "copy_directory", "copy_at",
     "copies_kept", "encrypted", "running", "open", "database", "gobj", "yuneta_version", "seen_t"])
@@ -69,6 +71,17 @@ async def until(ws, what, ready, **kw):
     return rows
 
 
+async def own_store(ws):
+    """The treedb of the agent. Its copy goes 10 seconds after the first start"""
+    for i in range(150):
+        rows = await stores(ws, yuno_role="yuneta_agent")
+        own = [r for r in rows.values() if r["gobj"] == OWN][0]
+        if own["state"] == "copied":
+            break
+        await asyncio.sleep(0.2)
+    return own
+
+
 async def teller(ws, yid, cmd, service="status_teller", **kw):
     r = await ask(ws, "command-yuno id=%s service=%s command=%s %s" % (yid, service, cmd,
         " ".join("%s=%s" % i for i in kw.items())), {})
@@ -84,8 +97,13 @@ async def main():
     rows = await stores(ws)
     mine = [r for r in rows.values() if r["yuno_id"] == "" and r["yuno_role"] == "yuneta_agent"]
     check("1. the stores of the agent: %s" % [r["path"] for r in mine], len(mine) == len(rows) >= 1 and all(
-        r["state"] == "no-copy" and r["running"] and r["open"] and r["gobj"] and r["yuneta_version"]
+        r["running"] and r["open"] and r["gobj"] and r["yuneta_version"]
         and os.path.isdir(r["path"]) and not r["encrypted"] for r in mine))
+    check("1. only its treedb has a copy_directory, the one of its json: %s" % [
+        (r["gobj"], r["state"], r["copy_directory"], r["copies_kept"], r["copy_at"]) for r in mine],
+        [(r["copy_directory"], r["copies_kept"], r["copy_at"]) for r in mine if r["gobj"] == OWN]
+        == [(COPIES, 2, "00:00")] and all(
+        r["state"] == "no-copy" and r["copy_directory"] == "" for r in mine if r["gobj"] != OWN))
     with open(sandbox.YUNO_BINARY, "rb") as f:
         content64 = base64.b64encode(f.read()).decode()
     config = {"content64": base64.b64encode(
@@ -147,11 +165,15 @@ async def main():
     check("4. and its cause: %s" % d, d["state"] == "no-copy" and "failed" in d["why"] and d["last_try_cause"])
 
     #   5.
+    own = await own_store(ws)
+    check("5. the agent copied its own treedb, with no command: %s" % own, own["state"] == "copied"
+        and own["last_try"] == "ok" and own["last_copy_files"] > 0 and os.path.isdir(
+        "%s/%s/%s/store" % (COPIES, own["database"], own["last_copy_id"])))
     rows = await stores(ws, id=yid, no_copy=1)
     check("5. no_copy: %s" % sorted(rows), sorted(rows) == [TELLER + x for x in "bcd"])
     r = await ask(ws, "list-stores", {})
     check("5. its comment: %s" % r.get("comment"), "%d stores" % (4 + len(mine)) in r["comment"]
-        and "%d with no copy" % (3 + len(mine)) in r["comment"] and "1 yunos that do not say" in r["comment"])
+        and "%d with no copy" % (3 + len(mine) - 1) in r["comment"] and "1 yunos that do not say" in r["comment"])
     for kw, n in (({"yuno_name": "x"}, 4), ({"realm_id": "w.prod.test"}, 5), ({"realm_id": "other"}, 0),
             ({"yuno_role": "yuneta_agent"}, len(mine)), ({"id": "9999"}, 0)):
         rows = await stores(ws, **kw)
@@ -209,6 +231,9 @@ async def after_restart():
     rows = await until(ws, "again: it runs, and opened none",
         lambda rows: rows[TELLER + "a"]["running"] and not any(r["open"] for r in rows.values()), id=yid)
     check("again: the last copy is known", rows[TELLER + "a"]["last_try"] == "ok")
+    own = await own_store(ws)
+    check("again: the copy of the treedb of the agent: %s" % own, own["state"] == "copied"
+        and own["copy_directory"] == COPIES)
     r = await ask(ws, "disable-yuno", {"id": yid}, secs=30)
     check("again: disable-yuno: %s" % r.get("comment"), r.get("result") == 0)
     for i in range(50):

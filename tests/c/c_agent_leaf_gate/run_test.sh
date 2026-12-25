@@ -99,8 +99,8 @@ if [ "$n" != "15" ]; then
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of the command" "$WORK/agent.log")
-if [ "$n" != "15" ]; then
-    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 15"
+if [ "$n" != "18" ]; then
+    echo "TEST FAILED: $n x \"No permission to command-yuno of the command\", expected 18"
     failed=1
 fi
 n=$(grep -ac "No permission to command-yuno of a command that is not a plain name" "$WORK/agent.log")

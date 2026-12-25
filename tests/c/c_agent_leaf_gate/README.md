@@ -32,6 +32,9 @@ loopback, root) and as each user with a password.
    the node), `run-yuno`, `set-global-trace` of `__yuno__`, `remove-snap`,
    `command-agent` and `stats-agent` (they can send on the link of the agent
    to its control center, so on a leaf they are for root only).
+   Its child role `agent-read-copies` lets it send `command-yuno` for
+   `list-copies` and `list-sources`. It gets -403 for `check-copy`, `delete-copy` and
+   `view-config`.
 3. `deployer` passes the gate with `install-binary` (a bad binary: -1, not
    -403), runs `node-wrap-key`, shoots a snap and removes it (the child role `agent-deploy-store`
    gives `create` and `delete` in the treedb of the agent), and gets -403 for
@@ -56,7 +59,7 @@ loopback, root) and as each user with a password.
 
 At the end the agent is stopped in order (SIGINT), and its log must have no
 *"BAD gbuf_decref()"*, no *"system memory not free"*, 15 ERRORs *"No
-permission to execute command"* (the refusals of the gate), 15 *"No
+permission to execute command"* (the refusals of the gate), 18 *"No
 permission to command-yuno of the command"* and one *"... of a command that
 is not a plain name"*.
 

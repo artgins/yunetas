@@ -17841,6 +17841,7 @@ PRIVATE int refresh_leaf_roles(hgobj gobj)
         "agent-deploy",
         "agent-operate",
         "agent-read",
+        "agent-read-copies",
         "agent-test",
         0
     };

@@ -1408,13 +1408,13 @@ scope of `__execute_command__`, for the agent and for its `__yuno__` service:
 |---|---|
 | `agent-deploy` | The commands that change the node: realms, binaries, configurations, yunos, public services and snaps (`install-binary`, `create-yuno`, `deactivate-snap` and the rest). Also the reads that show configurations, because a configuration holds secrets: `read-file`, `read-binary-file`, `read-json`, `view-config`, `view-yuno-config`, `running-keys` and `running-bin`. Its child role `agent-deploy-store` gives `create`, `update` and `delete` in the treedb of the agent, which the snaps ask. |
 | `agent-operate` | `run-yuno`, `kill-yuno`, `play-yuno`, `pause-yuno`, `enable-yuno`, `disable-yuno`, the traces, `set-graceful-kill`, `set-quick-kill`, `cert-sync-now`, `test-webserver`, `reload-webserver`, and `command-yuno` (see below). No command that destroys data. |
-| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. |
+| `agent-read` | The commands that read the node: the `list-`, `dir-` and `check-` commands, `stats-yuno`, `watch-yuno-stats`, `list-stats-history`, `stats-history`, `snaps`, `cert-sync-status`, `info-certs`, `list-store-keys`, `list-stores`, `webserver-status`, `certbot-status`, `certs-job-status`, `help` and the reads of `__yuno__`. Not the reads of configurations. Its child role `agent-read-store` gives `read` in the treedb of the agent. Its child role `agent-read-copies` (7.41.0+) gives `command-yuno` for `list-copies` and `list-sources`, [the lists of the copies](#agent-read-copies), and for no other command. |
 | `agent-test` | `crash-yuno`, `check-store`, `check-store-status` and `delete-store`, with their own permissions, for the tests of a deploy center. |
 
-What these four roles grant follows the binary (7.34.46+). The seeds of
+What these four roles and `agent-read-copies` grant follows the binary (7.34.46+). The seeds of
 `Authz.initial_load` create a role that is missing and never rewrite a role
 that the store has. So at each start the agent compares the fields of the
-grant of each of the four roles (`permission`, `permissions` and
+grant of each of these roles (`permission`, `permissions` and
 `parameters`, the ones that its seed names) with the stored role. If they
 differ, the agent writes the fields of its binary over them, and logs an
 INFO. It changes nothing else of the role: not its description, not
@@ -1453,6 +1453,19 @@ the gate is on:
     }
 }
 ```
+
+(agent-read-copies)=
+Who has `agent-read` can also see the copies of the stores of a leaf (7.41.0+), on the machine
+that sends them and on the one that keeps them:
+
+```bash
+ycommand -c 'command-yuno yuno_role=archive_sender service=copy_sender command=list-sources'
+ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=list-copies'
+ycommand -c 'command-yuno yuno_role=archive_keeper service=archive_keeper command=check-copy copy_node=node-b copy_name=events'   # -403
+```
+
+A user who must see only that, and no more of the node, has the role
+`agent-read-copies` and not `agent-read`.
 
 A role can also give or deny `command-yuno` by `service`. Write the name in
 lower case, and write `__yuno__` for the yuno itself. A yuno takes other
@@ -2620,6 +2633,23 @@ The `state` of a store is one of these:
 
 To give a copy to a store that says `no-copy`, configure
 [`copy_directory` and `copy_at`](#c-tranger-copy-directory) in its `C_TRANGER`.
+
+The agent has stores too: its treedb has the realms, the yunos, the binaries and the
+configurations of the node. To copy it, write the attributes in the `global` of
+`/yuneta/agent/yuneta_agent.json`, with the name that the field `gobj` gives, and restart the agent:
+
+```json
+{
+    "global": {
+        "tranger_treedb_yuneta_agent.copy_directory": "/yuneta/store/copies",
+        "tranger_treedb_yuneta_agent.copy_at": "03:10",
+        "tranger_treedb_yuneta_agent.copies_kept": 2
+    }
+}
+```
+
+The directory must exist, on the filesystem of `/yuneta/store`. With no copy of that day, the agent makes one
+10 seconds after its start. An [`archive_sender`](#archive-sender-copies) sends it to another machine as any other copy.
 
 These are the fields of each row. The times are seconds (UTC), and 0 is no time:
 
