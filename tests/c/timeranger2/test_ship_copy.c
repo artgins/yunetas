@@ -1688,7 +1688,8 @@ PRIVATE int test_limits(void)
         size_t room = PATH_MAX - 1 - strlen(path_kept) - strlen("/db/.part-1030/store/");
         while(strlen(rel) < room) {
             size_t len = strlen(rel);
-            snprintf(rel + len, sizeof(rel) - len, "/%0*d", (int)MIN(room - len, (size_t)201) - 1, 0);
+            size_t left = room - len;       // a '/' and a digit, at least: never leave one byte
+            snprintf(rel + len, sizeof(rel) - len, "/%0*d", (int)(left == 202? 200: MIN(left, (size_t)201)) - 1, 0);
         }
         in_root("mkdir -p \"origin/$(dirname %s)\" && echo long >origin/%s", rel, rel);
         put_bytes("origin/z", 0, 20000);
