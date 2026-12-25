@@ -19,6 +19,7 @@
 #include <argp-standalone.h>
 #include <pwd.h>
 #include <fcntl.h>
+#include <sys/auxv.h>
 
 #include <command_parser.h>
 #include <stats_parser.h>
@@ -788,6 +789,8 @@ PUBLIC int yuneta_entry_point(int argc, char *argv[],
                 json_object_set_new(jn_basic_info, "service_descriptor", json_array());
             }
 
+            json_object_set_new(jn_basic_info, "build", yuneta_build_facts());
+
             json_dumpf(jn_basic_info, stdout, flags);
             printf("\n");
             JSON_DECREF(jn_basic_info)
@@ -1113,4 +1116,29 @@ PUBLIC BOOL yuneta_is_daemon(void)
 PUBLIC json_t *yuneta_json_config(void) // It's NOT yours
 {
     return __jn_config__;
+}
+
+/***************************************************************************
+ *  How this binary was built. The text is an object made at its link
+ *  (tools/cmake/link_build_facts.cmake); weak, because a binary linked
+ *  without project.cmake has none.
+ ***************************************************************************/
+extern const char yuneta_build_facts_text[] __attribute__((weak));
+
+PUBLIC json_t *yuneta_build_facts(void) // It's yours
+{
+    if(!yuneta_build_facts_text) {
+        return json_object();
+    }
+    json_t *jn_facts = legalstring2json(yuneta_build_facts_text, TRUE);
+    if(!jn_facts) {
+        // Error already logged
+        return json_object();
+    }
+    /*
+     *  Asked to the process and not to the build: with no interpreter
+     *  (ld.so) loaded, it is static
+     */
+    json_object_set_new(jn_facts, "static", json_boolean(getauxval(AT_BASE) == 0));
+    return jn_facts;
 }

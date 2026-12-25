@@ -66,6 +66,13 @@ PUBLIC BOOL yuneta_is_daemon(void);
 
 PUBLIC json_t *yuneta_json_config(void); // It's NOT yours
 
+/*
+ *  How this binary was built, taken at its link (tools/cmake/build_facts.cmake):
+ *  compiler, build_type, static, glibc, tls, debug, sdk_commit, sdk_dirty,
+ *  project_commit, project_dirty. An empty dict in a binary with no facts.
+ */
+PUBLIC json_t *yuneta_build_facts(void); // It's yours
+
 #ifdef __cplusplus
 }
 #endif

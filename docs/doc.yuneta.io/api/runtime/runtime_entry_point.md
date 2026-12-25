@@ -139,7 +139,7 @@ citizen yunos, the test binaries:
 | `-f, --config-file=FILE` | Load settings from a JSON config file, or from a JSON list of files merged in order. |
 | `-p, --print-config` | Print the final merged configuration and exit. |
 | `-P, --print-verbose-config` | Print the configuration with every default expanded, and exit. |
-| `-r, --print-role` | Print the yuno's identity (role, name, version, tags…) and exit. |
+| `-r, --print-role` | Print the yuno's identity (role, name, version, tags…) and [how it was built](#yuneta_build_facts), and exit. |
 | `-v, --version` | Print the yuno's version and exit. |
 | `-V, --yuneta-version` | Print the Yuneta runtime version and exit. |
 | `-l, --verbose-log=N` | Override `handler_options` of the **stdout** log handler — the bitmask selecting which *fields* each log line prints. Despite the name this has nothing to do with traces. |
@@ -241,6 +241,66 @@ json_t *yuneta_json_config(void);
 
 Pointer to the configuration `json_t` object. The pointer is **not** owned
 by the caller — do not modify or free it.
+
+---
+
+(yuneta_build_facts)=
+## [`yuneta_build_facts()`](https://github.com/artgins/yunetas/blob/7.37.2/kernel/c/root-linux/src/entry_point.c)
+
+Returns how this binary was built. `--print-role` and the command `print-role`
+of `C_YUNO` show it in the object `build`. Since 7.38.0.
+
+```C
+json_t *yuneta_build_facts(void);
+```
+
+**Parameters**
+
+| Key | Type | Description |
+|---|---|---|
+| `-` | `-` | This function does not take any parameters. |
+
+**Returns**
+
+A new `json_t` object, owned by the caller. It is empty in a binary whose
+`CMakeLists.txt` does not include `project.cmake`.
+
+| Field | Meaning |
+|---|---|
+| `compiler` | The compiler and its version. |
+| `build_type` | The CMake build type. |
+| `static` | `true` when the binary runs with no shared libraries. |
+| `glibc` | The glibc that the binary was built with. |
+| `tls` | The TLS backends of the SDK: `openssl`, `mbedtls`. |
+| `debug` | The options `CONFIG_DEBUG_*` that the SDK was built with. |
+| `sdk_commit`, `sdk_dirty` | The commit of the installed libraries of the SDK. `sdk_dirty` is `true` when its repository had changes with no commit. |
+| `project_commit`, `project_dirty` | The same for the repository of the binary. |
+
+**Example**
+
+```C
+json_t *jn_build = yuneta_build_facts();
+if(kw_get_bool(gobj, jn_build, "project_dirty", 0, 0)) {
+    gobj_log_warning(gobj, 0,
+        "msgset",       "%s", MSGSET_STARTUP,
+        "msg",          "%s", "Built from sources with no commit",
+        NULL
+    );
+}
+JSON_DECREF(jn_build)
+```
+
+**How the build takes them**
+
+`tools/cmake/build_facts.cmake` takes the facts at the link of each executable.
+A project does not change its `CMakeLists.txt`: to include `project.cmake` is
+enough. A commit does not link anything again. So a binary that is up to date
+keeps the commit of its own link. For a release, build from a clean tree.
+
+A commit is empty when the sources are not in a git repository. The commit of
+the SDK is in `outputs/lib/yuneta_sdk_commit.stamp`, which the packages carry.
+So a node with no sources of the SDK also gives it to the yunos of its projects.
+CMake must be 3.19 or later. An older one logs a warning and gives no facts.
 
 ---
 

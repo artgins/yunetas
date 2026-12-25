@@ -4792,6 +4792,9 @@ PRIVATE json_t *cmd_update_binary(hgobj gobj, const char *cmd, json_t *kw, hgobj
         "sha256",
         json_string(content_sha256)
     );
+    if(!json_is_object(json_object_get(jn_basic_info, "build"))) {
+        json_object_set_new(jn_basic_info, "build", json_object()); // not the one of the replaced binary
+    }
     //"tags"
     json_object_update(node, jn_basic_info);
     JSON_DECREF(jn_basic_info);

@@ -5,6 +5,8 @@
 #   gives the frames and the helpers (sandbox_client.py, a copy of it). The
 #   yuno is status_teller, which says what its commands tell it.
 #
+#   0. install-binary keeps in the row of the binary how it was built, and the
+#      command print-role of the yuno says the same.
 #   1. A yuno that says nothing: not busy, health ok, verdict ok.
 #   2. Busy: check-yunos says it, with its code and its text. kill-yuno (with
 #      force=1 too), deactivate-snap all=1 and activate-snap are refused at
@@ -123,6 +125,15 @@ async def main():
     YID = r["data"][0]["id"]
     running = await sandbox.run_and_wait(ws, YID)
     check("the yuno runs", running is not None)
+
+    #   0. How its binary was built: the row of the binary, and the yuno itself
+    r = await ask(ws, "list-binaries", {"id": "status_teller"})
+    build = (r.get("data") or [{}])[0].get("build") or {}
+    check("0. the row of the binary has its build: %s" % build,
+        build.get("compiler") and build.get("glibc") and isinstance(build.get("static"), bool)
+        and len(build.get("sdk_commit", "")) == 40)
+    r = await ask(ws, "command-yuno id=%s service=__yuno__ command=print-role" % YID, {})
+    check("0. print-role of the yuno says the same", (r.get("data") or {}).get("build") == build)
     if running is None:
         return
     pid = running["yuno_pid"]

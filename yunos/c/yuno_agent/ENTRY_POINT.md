@@ -98,7 +98,7 @@ for a representative call site.
 | `-f, --config-file=FILE` | Merge external JSON on top of fixed/variable config.   |
 | `-p, --print-config`     | Print final merged config and exit.                    |
 | `-P, --print-verbose-config` | Print config with all defaults expanded and exit.  |
-| `-r, --print-role`       | Print `{role,name,alias,version,date,description,tags,…}` and exit. |
+| `-r, --print-role`       | Print `{role,name,alias,version,date,description,tags,build,…}` and exit. |
 | `-v, --version`          | Print yuno version and exit.                           |
 | `-V, --yuneta-version`   | Print yuneta runtime version and exit.                 |
 | `-l, --verbose-log=N`    | Override `handler_options` of the `stdout` log handler. **Not a trace switch** — it only selects which *fields* each line prints. |

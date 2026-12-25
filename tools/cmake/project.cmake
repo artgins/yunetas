@@ -78,6 +78,25 @@ if(NOT ESP_PLATFORM)
 endif()
 
 #--------------------------------------------------#
+#   The build facts of each executable (print-role, object `build`)
+#
+#   At the end of the CMakeLists.txt that includes this file, when its
+#   executables exist, whatever command made them: no project changes its own.
+#   See tools/cmake/build_facts.cmake.
+#--------------------------------------------------#
+include(${YUNETAS_BASE}/tools/cmake/build_facts.cmake)
+
+if(NOT ESP_PLATFORM)
+    if(CMAKE_VERSION VERSION_LESS 3.19)
+        message(WARNING
+            "Yuneta: CMake ${CMAKE_VERSION} has no cmake_language(DEFER) (3.19): "
+            "the binaries will not say how they were built")
+    else()
+        cmake_language(DEFER CALL yuneta_add_build_facts)
+    endif()
+endif()
+
+#--------------------------------------------------#
 #   Wrapp add_yuno_executable
 #--------------------------------------------------#
 function(add_yuno_executable name)
@@ -175,6 +194,19 @@ if(NOT ESP_PLATFORM)
             endif()
         endif()
     ")
+
+    #   The commit of the archives of the SDK, for the build facts. Not from
+    #   a library of a project, nor in a sparse SDK, whose stamp came with it.
+    string(FIND "${CMAKE_CURRENT_SOURCE_DIR}/" "${YUNETAS_BASE}/" _yuneta_in_sdk)
+    if(_yuneta_in_sdk EQUAL 0)
+        install(CODE "
+            if(EXISTS \"${_yuneta_built_archive}\")
+                set(YUNETAS_BASE \"${YUNETAS_BASE}\")
+                include(\"${YUNETAS_BASE}/tools/cmake/build_facts.cmake\")
+                yuneta_write_sdk_commit_stamp()
+            endif()
+        ")
+    endif()
 endif()
 
 #----------------------------------------#

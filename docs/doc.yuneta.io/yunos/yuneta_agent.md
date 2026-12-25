@@ -2062,6 +2062,39 @@ agents (a root nginx is reloaded by its unit and by the certbot hook).
 `agent-deploy`.
 
 (yuneta-agent-check-binaries)=
+(yuneta-agent-binary-build)=
+## How a binary was built (`build`)
+
+`install-binary` and `update-binary` keep in the column `build` of the binary
+what it says of its own build (7.38.0+). The fields are the ones of
+[`yuneta_build_facts()`](#yuneta_build_facts):
+
+```bash
+ycommand -c 'list-binaries-instances id=logcenter'
+```
+
+```json
+"build": {
+    "compiler": "gcc 14.2.0",
+    "build_type": "RelWithDebInfo",
+    "glibc": "2.41",
+    "tls": ["openssl"],
+    "debug": ["CONFIG_DEBUG_WITH_BACKTRACE"],
+    "sdk_commit": "c2e9907844d974de2f7512150c2aac6fe678e442",
+    "sdk_dirty": false,
+    "project_commit": "c2e9907844d974de2f7512150c2aac6fe678e442",
+    "project_dirty": false,
+    "static": true
+}
+```
+
+The object is empty in a binary made with an SDK before 7.38.0. To ask a yuno
+that runs, use its command `print-role`:
+
+```bash
+ycommand -c 'command-yuno id=<id> service=__yuno__ command=print-role'
+```
+
 ## The bytes of a binary (`sha256`, `check-binaries`)
 
 `install-binary` and `update-binary` record the sha256 of the bytes they got,

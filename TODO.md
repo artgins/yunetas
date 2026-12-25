@@ -786,12 +786,6 @@ out of this file with the release that has it.
       the certificates that expire, a yuno that its watcher launched again), and
       the control center adds a node lost for more than N minutes. One email at
       the start of a fault and one at its end, through `emailsender`.
-- **How a binary was built.** `--print-role` says the version and the date, and
-  not what the binary has inside. Add an object `build`: the compiler, the
-  build type, static or not, the TLS backends, the debug options, the glibc,
-  and the commits of the SDK and of the project, each with a mark when the
-  sources had changes with no commit. All of it is taken when the binary is
-  built. `install-binary` keeps it in a column `build` of its row.
 - **A copy of a live store, and then a replica on another node.** The live data
   of a store has no copy out of its disk. `archive_sender` ships only the files
   that retention purged. `export-db` gives the state of a treedb and not its
@@ -1074,14 +1068,6 @@ with the session Yuneta Deploy and approved by the user, shipped in 7.34.39
 binary*, *Checking that a deploy went well*) and the agent22 page (*Closing a
 leaf*). What remains:
 
-- **The build facts in `--print-role`** (part 3 of proposal B). `--print-role`,
-  and the `print-role` command of `C_YUNO`, give a `build` object: the
-  compiler, the build type, static or not, the TLS backends, the debug
-  options (`CONFIG_DEBUG_*`) and the glibc (`__GLIBC__`, `__GLIBC_MINOR__`),
-  and the commits of the SDK and of the project with a dirty flag, taken when
-  the binary is BUILT, not when it is configured. `install-binary` stores the
-  object in a new column `build`. It changes the kernel (`entry_point.c`,
-  `c_yuno.c`) and the cmake of the projects, so it goes in a full release.
 - **Open points for the user** (agreed with Yuneta Deploy, 2026-12-19):
   - The consoles are shells, and a shell installs anything. Who can open a
     console on a closed leaf (`open-console` of agent22 and of the main

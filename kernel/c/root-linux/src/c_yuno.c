@@ -1229,7 +1229,7 @@ PRIVATE json_t *cmd_help(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
  ***************************************************************************/
 PRIVATE json_t *cmd_print_role(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
 {
-    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:O, s:O, s:O, s:O}",
+    json_t *jn_data = json_pack("{s:s, s:s, s:s, s:s, s:s, s:s, s:s, s:O, s:O, s:O, s:O, s:o}",
         "role",              gobj_read_str_attr(gobj, "yuno_role"),
         "name",              gobj_read_str_attr(gobj, "yuno_name"),
         "alias",             gobj_read_str_attr(gobj, "yuno_tag"),
@@ -1240,7 +1240,8 @@ PRIVATE json_t *cmd_print_role(hgobj gobj, const char *cmd, json_t *kw, hgobj sr
         "tags",              gobj_read_json_attr(gobj, "tags"),
         "required_services", gobj_read_json_attr(gobj, "required_services"),
         "public_services",   gobj_read_json_attr(gobj, "public_services"),
-        "service_descriptor",gobj_read_json_attr(gobj, "service_descriptor")
+        "service_descriptor",gobj_read_json_attr(gobj, "service_descriptor"),
+        "build",             yuneta_build_facts()
     );
 
     return msg_iev_build_response(

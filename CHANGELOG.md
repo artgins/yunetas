@@ -38,6 +38,14 @@
 - **`C_TCP_S`, `C_UDP_S` and `C_QIOGATE` say their faults.** A server that does
   not listen, that has no certificate or that does not accept makes its yuno
   `degraded`, and so does a queue that is not open or that refuses messages.
+- **A binary says how it was built.** `--print-role` and the command
+  `print-role` have an object `build`: compiler, build type, static or not,
+  glibc, TLS backends, debug options, and the commits of the SDK and of the
+  project, each with a mark when its repository had changes with no commit. The
+  link of the binary takes them, and no project changes its `CMakeLists.txt`.
+  `install-binary` and `update-binary` keep the object in a new column `build`
+  of `list-binaries`. C API:
+  [`yuneta_build_facts()`](https://doc.yuneta.io/runtime-entry-point#yuneta_build_facts).
 - **The agent does not stop a busy yuno.** `kill-yuno`, `disable-yuno`,
   `activate-snap` and `deactivate-snap` refuse at once and name the busy yunos.
   `ignore_busy=1` goes on. A yuno that says nothing is not busy, so nothing changes for the yunos of

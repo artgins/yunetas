@@ -296,7 +296,8 @@ fi
 #       under outputs/ (the `make install` of the module writes it),
 #     - include/yuneta_version.h and include/yuneta_config.h, written by
 #       `yunetas init` and `yunetas build`,
-#     - lib/yuneta_libc.stamp, written by the cmake of gobj-c.
+#     - lib/yuneta_libc.stamp, written by the cmake of gobj-c,
+#     - lib/yuneta_sdk_commit.stamp, written by the install of each library.
 #   Any other file of outputs/ goes, and each directory that it leaves empty.
 #   A module with no build/ was not built on this machine, so it has nothing
 #   in outputs/. A module with a build/ and no install_manifest.txt stops the
@@ -330,6 +331,7 @@ keep_sdk_outputs() {
     keep["include/yuneta_version.h"]=1
     keep["include/yuneta_config.h"]=1
     keep["lib/yuneta_libc.stamp"]=1
+    keep["lib/yuneta_sdk_commit.stamp"]=1
 
     while IFS= read -r -d '' f; do
         rel="${f#"${stage_out}/"}"
