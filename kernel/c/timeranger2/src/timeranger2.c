@@ -3799,6 +3799,28 @@ PRIVATE int replace_json_file(
 }
 
 /***************************************************************************
+ *  See tr2_sync.h
+ ***************************************************************************/
+PUBLIC int tr2_replace_store_json(hgobj gobj, json_t *tranger, const char *filename, json_t *jn)
+{
+    const char *directory = kw_get_str(gobj, tranger, "directory", "", KW_REQUIRED);
+    int ret = replace_json_file(gobj, tranger, directory, filename, jn, FALSE, FALSE);
+    JSON_DECREF(jn)
+    if(ret < 0) {
+        gobj_log_critical(gobj, kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
+            "function",     "%s", __FUNCTION__,
+            "msgset",       "%s", MSGSET_TRANGER,
+            "msg",          "%s", "Cannot write a json file of the store",
+            "directory",    "%s", directory,
+            "filename",     "%s", filename,
+            NULL
+        );
+        return -1;
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Replace a topic's topic_var.json WHOLE (no merge with what it held),
  *  see replace_json_file(): a process that dies half way loses neither the
  *  topic_version nor the `last_rowid_id` counter treedb keeps there.
@@ -19504,6 +19526,38 @@ static inline BOOL row_content_is_inside(const md2_record_t *row, uint64_t conte
 {
     return (row->__offset__ <= content_size && row->__size__ <= content_size - row->__offset__)?
         TRUE : FALSE;
+}
+
+/***************************************************************************
+ *  See tr2_copy.h. Of a topic that is open, the open cut it already
+ ***************************************************************************/
+PUBLIC BOOL tr2_md2_waits_for_its_cut(json_t *tranger, const char *topic_name, const char *md2_path, off_t size)
+{
+    if(size % (off_t)sizeof(md2_record_t) != 0) {
+        return TRUE;
+    }
+    size_t ln = strlen(md2_path);
+    if(size == 0 || ln < 4 || ln >= PATH_MAX ||
+            json_object_get(json_object_get(tranger, "topics"), topic_name)) {
+        return FALSE;
+    }
+    md2_record_t row;
+    int fd = open(md2_path, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd < 0) {
+        return FALSE;   // the link of the copy says it
+    }
+    ssize_t got = pread(fd, &row, sizeof(row), size - (off_t)sizeof(row));
+    close(fd);
+    if(got != (ssize_t)sizeof(row)) {
+        return FALSE;
+    }
+    row.__offset__ = ntohll(row.__offset__);
+    row.__size__ = ntohll(row.__size__);
+
+    char content_path[PATH_MAX + 8];
+    struct stat st;
+    snprintf(content_path, sizeof(content_path), "%.*sjson", (int)(ln - strlen("md2")), md2_path);
+    return stat_content(content_path, &st) == 0 && !row_content_is_inside(&row, (uint64_t)st.st_size);
 }
 
 /***************************************************************************

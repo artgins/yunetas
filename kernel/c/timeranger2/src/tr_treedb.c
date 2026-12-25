@@ -1555,20 +1555,7 @@ PUBLIC json_t *treedb_open_db( // WARNING Return IS NOT YOURS!
             );
             json_t *jn_schema_file = json_deep_copy(jn_schema);
             strip_fkey_marks(jn_schema_file);   /*  derived, never written  */
-            save_json_to_file(
-                gobj,
-                kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED),
-                schema_filename,
-                (int)kw_get_int(gobj, tranger, "xpermission", 0, KW_REQUIRED),
-                (int)kw_get_int(gobj, tranger, "rpermission", 0, KW_REQUIRED),
-                (log_opt_t)kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
-                TRUE, // Create file if not exists or overwrite.
-                FALSE, // only_read
-                jn_schema_file     // owned
-            );
-            tr2_touch_file(
-                tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
-            );
+            tr2_replace_store_json(gobj, tranger, schema_filename, jn_schema_file);   // jn_schema_file owned. Error already logged
 
         } while(0);
 
@@ -3463,20 +3450,7 @@ PUBLIC json_t *treedb_create_topic(  // WARNING Return is NOT YOURS
             topic_name
         );
 
-        save_json_to_file(
-            gobj,
-            kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED),
-            schema_filename,
-            (int)kw_get_int(gobj, tranger, "xpermission", 0, KW_REQUIRED),
-            (int)kw_get_int(gobj, tranger, "rpermission", 0, KW_REQUIRED),
-            (log_opt_t)kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
-            TRUE, // Create the file if not exists or overwrite.
-            FALSE, // only_read
-            jn_schema     // owned
-        );
-        tr2_touch_file(
-            tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
-        );
+        tr2_replace_store_json(gobj, tranger, schema_filename, jn_schema);   // jn_schema owned. Error already logged
     } else {
         JSON_DECREF(cols)
     }

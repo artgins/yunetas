@@ -465,7 +465,8 @@ the store, or hold it. Each copy goes in
 `<copy_directory>/<database>/<copy_id>/`. If two stores have a database of the
 same name, give each one a `copy_directory`: the second one is refused. When a
 new copy is whole, the oldest ones that are more than `copies_kept` are
-removed. With `0` none is removed.
+removed. With `0` none is removed. Only a directory with the manifest of a copy counts:
+other files of that directory are never removed.
 
 With `copy_at` the yuno makes a copy each day at that local time. If the yuno did
 not run then, it makes the copy 10 seconds after its start. A copy that fails

@@ -20,13 +20,20 @@
  *      6. The store closed in the middle: no copy, and the next job removes
  *         what was left.
  *      7. A copy that is not good is not restored: a file cut, a file that
- *         is missing, a list that is not its own, a path out of the tree.
+ *         is missing or is a link, a list that is not its own, a path out of
+ *         the tree.
  *      8. A file that the master cuts at its open, after the copy listed it.
  *      9. The program tr2restore.
  *     10. The disk does not confirm the copy (__wrap_syncfs()): there is no
  *         copy. It does not confirm its name: no older copy is removed.
  *     11. With an event loop, the loop writes the copy to the disk. The job
  *         closed meanwhile leaves no copy, and nothing in the loop.
+ *     12. What the store does after a copy does not change it: a new schema
+ *         of a treedb, and the cuts that the open of a topic makes in the
+ *         files that a crash or a power cut left.
+ *     13. A big topic renamed meanwhile is not the work of one slice. A name
+ *         that readdir() gives twice (__wrap_readdir()). A directory with a
+ *         name of digits, of somebody else, is not removed.
  *
  *  Each step of the job is ONE unit of work: the test makes the timer of the
  *  slice always over (__wrap_test_msectimer()).
@@ -37,6 +44,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -111,6 +119,7 @@ PRIVATE int first_day[N_TOPICS][N_KEYS];
 PRIVATE BOOL one_unit = FALSE;      // each step of the job does one unit
 PRIVATE BOOL drop_removals = FALSE; // the control: the job is not told of them
 PRIVATE int syncfs_to_fail = 0;     // the number of the syncfs() that fails, from now
+PRIVATE const char *double_name = NULL;     // readdir() gives this name twice
 PRIVATE yev_loop_h yev_loop = 0;    // of the stores that are open from now
 
 /***************************************************************
@@ -122,6 +131,8 @@ void __real_tr2_copy_note_replaced(const char *path);
 void __wrap_tr2_copy_note_replaced(const char *path);
 int __real_syncfs(int fd);
 int __wrap_syncfs(int fd);
+struct dirent *__real_readdir(DIR *dir);
+struct dirent *__wrap_readdir(DIR *dir);
 
 BOOL __wrap_test_msectimer(uint64_t value)
 {
@@ -142,6 +153,22 @@ int __wrap_syncfs(int fd)
         return -1;
     }
     return __real_syncfs(fd);
+}
+
+struct dirent *__wrap_readdir(DIR *dir)
+{
+    static struct dirent twice;
+    static BOOL again = FALSE;
+    if(again) {
+        again = FALSE;
+        return &twice;
+    }
+    struct dirent *entry = __real_readdir(dir);
+    if(entry && double_name && strcmp(entry->d_name, double_name) == 0) {
+        memcpy(&twice, entry, entry->d_reclen);
+        again = TRUE;
+    }
+    return entry;
 }
 
 /***************************************************************
@@ -727,9 +754,11 @@ PRIVATE int test_copies(void)
 
     /*----------------------------------*/
     set_expected_results("7. a copy that is not good",
-        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
+        json_pack("[{s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}, {s:s}]",
             "msg", "Cannot restore the copy of a store, the directory exists: move it away",
             "msg", "Copy of a store not good, a file is shorter than its list says, or is not a file",
+            "msg", "Copy of a store not good, a file of its list cannot be read",
+            "msg", "Copy of a store not good, a file of its list cannot be read",
             "msg", "Copy of a store not good, a file of its list cannot be read",
             "msg", "Copy of a store not good, its list is not the one of its manifest",
             "msg", "Copy of a store not good, its list has a path that is not of a store",
@@ -748,7 +777,12 @@ PRIVATE int test_copies(void)
     result += expect_int("7. a file cut", restore(jn_report), -1);
     in_root("cd copies/store/*/store/tracks/keys/K001 && rm 2000-01-04.md2");
     result += expect_int("7. a file that is missing", restore(jn_report), -1);
-    in_root("mv copies/whole \"$(echo copies/store/*/store/tracks/keys/K001)/2000-01-04.md2\"");
+    in_root("ln -s \"$PWD/copies/whole\" \"$(echo copies/store/*/store/tracks/keys/K001)/2000-01-04.md2\"");
+    result += expect_int("7. a link in the place of a file", restore(jn_report), -1);
+    in_root("mv -f copies/whole \"$(echo copies/store/*/store/tracks/keys/K001)/2000-01-04.md2\"");
+    in_root("cd copies/store/*/store/tracks/keys && mv K001 ../../../../../away && ln -s ../../../../../away K001");
+    result += expect_int("7. a link in the place of a directory", restore(jn_report), -1);
+    in_root("cd copies/store/*/store/tracks/keys && rm K001 && mv ../../../../../away K001");
     in_root("cd copies/store/*/ && grep -v K001 ../../good > files.jsonl");
     result += expect_int("7. another list", restore(jn_report), -1);
     in_root("cd copies/store/*/ && { echo '[\"tracks/../../../x\",1,1]'; cat ../../good; } > files.jsonl");
@@ -937,6 +971,121 @@ PRIVATE int test_with_loop(void)
 }
 
 /***************************************************************************
+ *  Case 12
+ ***************************************************************************/
+PRIVATE int test_later_changes(void)
+{
+    int result = 0;
+
+    /*----------------------------------*/
+    set_expected_results("12. a new schema after the copy", NULL, NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("rm -rf copies/*");
+    json_t *jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    take_reference();
+    for(int version = 2; version <= 3; version++) {
+        treedb_close_db(tranger, "treedb_files");
+        json_t *jn_schema = legalstring2json(schema_files, TRUE);
+        json_object_set_new(jn_schema, "schema_version", json_integer(version));
+        if(version == 3) {
+            json_t *jn_topic = json_array_get(json_object_get(jn_schema, "topics"), 0);
+            json_object_del(json_object_get(jn_topic, "cols"), "image");
+        }
+        treedb_open_db(tranger, "treedb_files", jn_schema, "persistent");
+        result += expect_int("12. the store has it", in_root(
+            "cmp -s store/treedb_files.treedb_schema.json reference/treedb_files.treedb_schema.json"), 1);
+        result += expect_int("12. the restore", restore(jn_report), 0);
+        result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
+    }
+    JSON_DECREF(jn_report)
+    close_store(tranger);
+    result += test_json(NULL);
+
+    /*----------------------------------*/
+    set_expected_results("12. the cuts of the open after the copy", json_pack("[{s:s}, {s:s}]",
+        "msg", "Records lost in a power cut, the content of the last rows of the md2 file never reached the disk: the rows were cut",
+        "msg", "md2 file of the key ends in a part of a row: an append that was never acknowledged was cut back"
+    ), NULL, NULL, 1);
+    in_root("rm -rf copies/*; printf 12345 >> store/tracks/keys/K004/2000-01-04.md2");
+    in_root("cd store/tracks/keys/K003 && truncate -s -20 2000-01-04.json && touch -d 2001-01-01 2000-01-04.json "
+        "&& touch -d 2001-01-02 2000-01-04.md2");
+    tranger = open_store(path_test, "store", TRUE, FALSE);
+    jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+    take_reference();
+    result += expect_int("12. two files of its own", in_root(
+        "test $(find copies/store/*/store/tracks/keys -name '*.md2' -links 1 | wc -l) = 2"), 0);
+    tranger2_open_topic(tranger, "tracks", TRUE);
+    result += expect_int("12. the files were cut", in_root(
+        "cmp -s store/tracks/keys/K004/2000-01-04.md2 reference/tracks/keys/K004/2000-01-04.md2 || "
+        "cmp -s store/tracks/keys/K003/2000-01-04.md2 reference/tracks/keys/K003/2000-01-04.md2"), 1);
+    result += expect_int("12. the restore", restore(jn_report), 0);
+    result += expect_int("12. it is the store of the copy", in_root("diff -r reference restored"), 0);
+    JSON_DECREF(jn_report)
+    tranger2_shutdown(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
+ *  Case 13
+ ***************************************************************************/
+PRIVATE int test_walks(void)
+{
+    int result = 0;
+
+    /*----------------------------------*/
+    set_expected_results("13. a big topic is renamed", NULL, NULL, NULL, 1);
+    json_t *tranger = fill_store(FALSE, FALSE);
+    in_root("rm -rf copies/*; mkdir -p copies/store/2020; echo mine > copies/store/2020/file");
+    tranger2_copy_t *job = tranger2_open_copy(tranger, path_copies, 1, TRANGER2_COPY);
+    one_unit = TRUE;
+    BOOL renamed = FALSE;
+    BOOL t1_done = FALSE;
+    while(job && tranger2_copy_step(job, 1) > 0) {
+        json_t *jn_now = tranger2_copy_report(job);
+        const char *step = kw_get_str(0, jn_now, "step", "", 0);
+        if(!renamed && strcmp(step, "walk") == 0) {
+            renamed = TRUE;
+            tranger2_backup_topic(tranger, "tracks", 0, 0, TRUE, 0);
+        }
+        if(!t1_done && strcmp(step, "list") == 0) {
+            t1_done = TRUE;
+            one_unit = FALSE;
+            take_reference();
+        }
+        JSON_DECREF(jn_now)
+    }
+    one_unit = FALSE;
+    json_t *jn_report = tranger2_copy_report(job);
+    tranger2_close_copy(job);
+    result += expect_int("13. more than a round", kw_get_int(0, jn_report, "rounds", 0, 0) > 1, TRUE);
+    result += expect_int("13. the restore", restore(jn_report), 0);
+    result += expect_int("13. it is the store", in_root("diff -r reference restored"), 0);
+    JSON_DECREF(jn_report)
+    json_decref(run_copy(tranger, 1, TRANGER2_COPY));
+    result += expect_int("13. the directory of somebody else", in_root(
+        "test $(ls -A copies/store | wc -l) = 3 && grep -q mine copies/store/2020/file"), 0);
+    result += test_json(NULL);
+
+    /*----------------------------------*/
+    set_expected_results("13. a name comes twice", NULL, NULL, NULL, 1);
+    const char *names[] = {"K003", "2000-01-02.md2", "topic_desc.json"};
+    for(size_t i = 0; i < ARRAY_SIZE(names); i++) {
+        double_name = names[i];
+        jn_report = run_copy(tranger, 1, TRANGER2_COPY);
+        double_name = NULL;
+        take_reference();
+        result += expect_int(names[i], kw_get_bool(0, jn_report, "failed", 0, 0), FALSE);
+        result += expect_int("13. the restore", restore(jn_report), 0);
+        result += expect_int("13. it is the store", in_root("diff -r reference restored"), 0);
+        JSON_DECREF(jn_report)
+    }
+    close_store(tranger);
+    result += test_json(NULL);
+    return result;
+}
+
+/***************************************************************************
  *              Main
  ***************************************************************************/
 int main(int argc, char *argv[])
@@ -975,6 +1124,8 @@ int main(int argc, char *argv[])
     result += test_program();
     result += test_disk_fails();
     result += test_with_loop();
+    result += test_later_changes();
+    result += test_walks();
     if(result == 0) {
         rmrdir(path_test);
     }

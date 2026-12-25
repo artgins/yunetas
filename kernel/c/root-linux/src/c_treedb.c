@@ -2281,6 +2281,22 @@ PRIVATE int in_use_schema_dir(hgobj gobj, const char *treedb_name, char *bf, siz
 }
 
 /***************************************************************************
+ *  file_remove() of a file of the store, and a copy of the store that is on
+ *  hears it. Return 0, or -1 with errno.
+ ***************************************************************************/
+PRIVATE int remove_file_of_store(const char *directory, const char *filename)
+{
+    char path[PATH_MAX];
+    if(file_remove(directory, filename) < 0) {
+        return -1;
+    }
+    if(build_path(path, sizeof(path), directory, filename, NULL)) {
+        tranger2_file_replaced(path);
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  Where save-schema writes: `saved_schemas/` under the __system__
  *  tranger, never beside the file in use.
  ***************************************************************************/
@@ -3501,7 +3517,7 @@ PRIVATE json_t *cmd_save_schema(hgobj gobj, const char *cmd, json_t *kw, hgobj s
         JSON_DECREF(left_out)
 
         if(withdraw && !dry_run) {
-            if(file_remove(saved_dir, filename) < 0) {
+            if(remove_file_of_store(saved_dir, filename) < 0) {
                 gobj_log_error(gobj, 0,
                     "function",         "%s", __FUNCTION__,
                     "msgset",           "%s", MSGSET_SYSTEM,
@@ -7486,7 +7502,7 @@ PRIVATE void remove_apply_record(hgobj gobj, const char *treedb_name)
     if(!file_exists(saved_dir, filename)) {
         return;
     }
-    if(file_remove(saved_dir, filename) < 0) {
+    if(remove_file_of_store(saved_dir, filename) < 0) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_SYSTEM,
@@ -8050,7 +8066,7 @@ PRIVATE void remove_unfinished_record(hgobj gobj, const char *treedb_name)
     if(!file_exists(saved_dir, filename)) {
         return;
     }
-    if(file_remove(saved_dir, filename) < 0) {
+    if(remove_file_of_store(saved_dir, filename) < 0) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_SYSTEM,
@@ -8198,7 +8214,7 @@ PRIVATE void remove_upgrade_record(hgobj gobj, const char *treedb_name)
     if(!file_exists(saved_dir, filename)) {
         return;
     }
-    if(file_remove(saved_dir, filename) < 0) {
+    if(remove_file_of_store(saved_dir, filename) < 0) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_SYSTEM,
@@ -11059,7 +11075,7 @@ PRIVATE int remove_saved_schema(hgobj gobj, const char *treedb_name, json_int_t 
     *p_version = schema_version_of(gobj, saved);
     JSON_DECREF(saved)
 
-    if(file_remove(saved_dir, filename) < 0) {
+    if(remove_file_of_store(saved_dir, filename) < 0) {
         gobj_log_error(gobj, 0,
             "function",         "%s", __FUNCTION__,
             "msgset",           "%s", MSGSET_SYSTEM,

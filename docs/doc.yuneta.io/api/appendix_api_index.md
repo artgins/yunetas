@@ -1895,7 +1895,7 @@ it by hand, run the script.
 
 104. [**`tranger2_set_trace_level`**](timeranger2/timeranger2.md#tranger2_set_trace_level) — `PUBLIC void tranger2_set_trace_level( json_t *tranger, int trace_level )`
 
-### `tr2_copy.h` — 6 functions
+### `tr2_copy.h` — 7 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_copy.h`
 
@@ -1909,7 +1909,9 @@ it by hand, run the script.
 
 5. **`tr2_close_wr_files`** — `PUBLIC void tr2_close_wr_files(json_t *tranger)`
 
-6. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
+6. **`tr2_md2_waits_for_its_cut`** — `PUBLIC BOOL tr2_md2_waits_for_its_cut( json_t *tranger, const char *topic_name, const char *md2_path, off_t size )`
+
+7. **`tr2_revive_tranger`** — `PUBLIC void tr2_revive_tranger(hgobj gobj, json_t *tranger)`
 
 ### `tr2_secret.h` — 7 functions
 
@@ -1929,7 +1931,7 @@ it by hand, run the script.
 
 7. **`tr2_secret_wipe_cipher_stack`** — `PUBLIC void tr2_secret_wipe_cipher_stack(void)`
 
-### `tr2_sync.h` — 11 functions
+### `tr2_sync.h` — 12 functions
 
 **Source:** `kernel/c/timeranger2/src/tr2_sync.h`
 
@@ -1954,6 +1956,8 @@ it by hand, run the script.
 10. **`tr2_touch_parent`** — `PUBLIC void tr2_touch_parent(json_t *tranger, const char *path)`
 
 11. **`tr2_touch_file`** — `PUBLIC void tr2_touch_file(json_t *tranger, const char *directory, const char *filename)`
+
+12. **`tr2_replace_store_json`** — `PUBLIC int tr2_replace_store_json(hgobj gobj, json_t *tranger, const char *filename, json_t *jn)`
 
 ### `tr_msg.h` — 16 functions
 
@@ -2201,7 +2205,7 @@ it by hand, run the script.
 
 71. [**`create_template_record`**](timeranger2/treedb.md#create_template_record) — `PUBLIC json_t *create_template_record( const char *template_name, json_t *cols, json_t *kw )`
 
-**Total: 248 functions**
+**Total: 250 functions**
 
 ## root-linux (Runtime GClasses)
 
@@ -2642,7 +2646,7 @@ it by hand, run the script.
 (alphabetical-index)=
 ## Alphabetical Index
 
-All **1155 functions** sorted alphabetically with their source header.
+All **1157 functions** sorted alphabetically with their source header.
 
 | Function | Header | Module |
 |----------|--------|--------|
@@ -3487,6 +3491,8 @@ All **1155 functions** sorted alphabetically with their source header.
 | **`tr2_copy_note_replaced`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_copy_store_closed`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_is_copy_tree`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_md2_waits_for_its_cut`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
+| **`tr2_replace_store_json`** | `tr2_sync.h` | timeranger2 (Time-Series DB) |
 | **`tr2_revive_tranger`** | `tr2_copy.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_free`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |
 | **`tr2_secret_json_dumps`** | `tr2_secret.h` | timeranger2 (Time-Series DB) |

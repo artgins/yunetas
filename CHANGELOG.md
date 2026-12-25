@@ -79,6 +79,9 @@ does not restart all its yunos in its first deploy.
   `build` to the binaries, and the launches noted by an older agent do not have it, so every
   one was different. Now `build` is not looked at, and a column that only one of the two has
   is a change only when it has a value.
+- **The schema file of a treedb is replaced with a rename.** A new `schema_version` wrote over
+  `<treedb>.treedb_schema.json`. A process that died in that instant left a file cut, and the
+  hard links of that file (a copy of the store) changed too. The schema of a msg2db had the same.
 
 ## v7.38.1 (2026-12-25)
 

@@ -38,6 +38,8 @@
 #include <limits.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/openat2.h>
 
 #include <yuneta_version.h>
 #include <gobj.h>
@@ -130,6 +132,7 @@ struct tranger2_copy_s {
     json_t *paths;              // the ones of the round
     void *iter;                 // the next one
     BOOL last_round;
+    int round_walked;           // the entries of the directories walked in the round
 
     /*
      *  What the rounds changed of the list of the walk
@@ -178,6 +181,8 @@ PRIVATE tranger2_copy_t *copy_jobs = NULL;
  *              Prototypes
  ***************************************************************/
 PRIVATE void copy_failed(tranger2_copy_t *job, const char *msg, const char *path, int err);
+PRIVATE int make_copy_parents(tranger2_copy_t *job, const char *rel);
+PRIVATE int copy_bytes(int in, int out, off_t size, char *bf);
 
 
 
@@ -405,6 +410,25 @@ PRIVATE BOOL is_copy_id(const char *name)
 }
 
 /***************************************************************************
+ *  A name of digits is not enough: the directory can have things of others,
+ *  and a copy that is not one of ours is never removed
+ ***************************************************************************/
+PRIVATE BOOL is_copy(const char *base, const char *name)
+{
+    char dir[PATH_MAX];
+    char path[PATH_MAX];
+    if(!is_copy_id(name) || join_path(dir, sizeof(dir), base, name) < 0 ||
+            join_path(path, sizeof(path), dir, COPY_MANIFEST) < 0) {
+        return FALSE;
+    }
+    json_t *jn_manifest = read_json_file(path);
+    const char *copy_id = json_string_value(json_object_get(jn_manifest, "copy_id"));
+    BOOL yes = (copy_id && strcmp(copy_id, name) == 0)? TRUE: FALSE;
+    JSON_DECREF(jn_manifest)
+    return yes;
+}
+
+/***************************************************************************
  *  The next entry of a directory of copies that begins with `prefix` ("":
  *  the oldest copy, with how many there are and the id of the newest one).
  *  FALSE: none
@@ -433,7 +457,7 @@ PRIVATE BOOL find_entry(
                 found = TRUE;
                 break;
             }
-        } else if(is_copy_id(entry->d_name)) {
+        } else if(is_copy(base, entry->d_name)) {
             count++;
             newest = MAX(newest, atoll(entry->d_name));
             if(!found || atoll(entry->d_name) < atoll(name)) {
@@ -563,10 +587,18 @@ PRIVATE int list_entry(tranger2_copy_t *job, const char *rel, const struct stat 
 PRIVATE int make_copy_directory(tranger2_copy_t *job, const char *rel, const struct stat *st)
 {
     char path[PATH_MAX];
-    if(join_path(path, sizeof(path), job->tree, rel) < 0 ||
-            (mkdir(path, st->st_mode & 07777) < 0 && errno != EEXIST)) {
-        copy_failed(job, "Cannot copy the store, a directory cannot be made", rel, errno);
+    if(join_path(path, sizeof(path), job->tree, rel) < 0) {
+        copy_failed(job, "Cannot copy the store, a path is too long", rel, errno);
         return -1;
+    }
+    if(mkdir(path, st->st_mode & 07777) < 0) {
+        if(errno != EEXIST) {
+            copy_failed(job, "Cannot copy the store, a directory cannot be made", rel, errno);
+            return -1;
+        }
+        if(job->state == COPY_WALK) {
+            return 0;   // it came twice (see link_copy_file()), and it is listed
+        }
     }
     return list_entry(job, rel, st);
 }
@@ -596,13 +628,55 @@ PRIVATE int make_copy_parents(tranger2_copy_t *job, const char *rel)
 }
 
 /***************************************************************************
+ *  A file that the store will make shorter: the copy has its own one, or it
+ *  would be shorter than its list says. It is the md2 of a key that a crash
+ *  left with a part of a row, and its topic is not open yet.
+ ***************************************************************************/
+PRIVATE int copy_file_apart(
+    tranger2_copy_t *job,
+    const char *rel,
+    const char *from,
+    const char *to,
+    const struct stat *st
+)
+{
+    if(make_copy_parents(job, rel) < 0) {
+        return -1;  // Error already logged
+    }
+    if(unlink(to) < 0 && errno != ENOENT) {
+        copy_failed(job, "Cannot copy the store, a file that was replaced cannot be removed", rel, errno);
+        return -1;
+    }
+    char *bf = GBMEM_MALLOC(COPY_IO_SIZE);
+    int in = open(from, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    int out = open(to, O_CREAT|O_EXCL|O_RDWR|O_NOFOLLOW|O_CLOEXEC, 0600);
+    int ret = (!bf || in < 0 || out < 0 || copy_bytes(in, out, st->st_size, bf) < 0 ||
+        fchmod(out, st->st_mode & 0777) < 0 || json_object_set_new(job->to_sync, to, json_true()) < 0)? -1: 0;
+    int err = errno;
+    if(in >= 0) {
+        close(in);
+    }
+    if(out >= 0) {
+        close(out);
+    }
+    GBMEM_FREE(bf)
+    if(ret < 0) {
+        copy_failed(job, "Cannot copy the store, a file cannot be copied", rel, err);
+        return -1;
+    }
+    return list_entry(job, rel, st);
+}
+
+/***************************************************************************
  *  The file `rel` in the copy: a link to the one that the store has now
  ***************************************************************************/
 PRIVATE int link_copy_file(tranger2_copy_t *job, const char *rel, const struct stat *st)
 {
     char from[PATH_MAX];
     char to[PATH_MAX];
+    char topic_name[NAME_MAX + 1];
     struct stat st_to;
+    size_t len = strlen(rel);
     if(join_path(from, sizeof(from), job->store, rel) < 0 ||
             join_path(to, sizeof(to), job->tree, rel) < 0) {
         copy_failed(job, "Cannot copy the store, a path is too long", rel, errno);
@@ -617,7 +691,24 @@ PRIVATE int link_copy_file(tranger2_copy_t *job, const char *rel, const struct s
             return -1;
         }
     }
+    snprintf(topic_name, sizeof(topic_name), "%.*s", (int)strcspn(rel, "/"), rel);
+    if(len > 4 && strcmp(rel + len - 4, ".md2") == 0 &&
+            tr2_md2_waits_for_its_cut(job->tranger, topic_name, from, st->st_size)) {
+        if(job->state == COPY_WALK && lstat(to, &st_to) == 0) {
+            tr2_copy_note(from);
+            return 0;
+        }
+        return copy_file_apart(job, rel, from, to, st);     // Error already logged
+    }
     if(link(from, to) < 0) {
+        if(errno == EEXIST && job->state == COPY_WALK) {
+            /*
+             *  A name made again while its directory is read can come twice:
+             *  a round looks at what it is now
+             */
+            tr2_copy_note(from);
+            return 0;
+        }
         if(errno == ENOENT) {
             if(make_copy_parents(job, rel) < 0) {
                 return -1;  // Error already logged
@@ -793,6 +884,7 @@ PRIVATE void begin_round(tranger2_copy_t *job)
     job->paths = paths;
     job->iter = json_object_iter(job->paths);
     job->rounds++;
+    job->round_walked = 0;
     job->last_round = (json_object_size(paths) <= COPY_LAST_FILES || job->rounds >= COPY_MAX_ROUNDS)?
         TRUE: FALSE;
     job->last_round_us = time_in_microseconds_monotonic();
@@ -998,7 +1090,12 @@ PRIVATE void finish_files(tranger2_copy_t *job)
     int copies = 0;
     json_int_t newest = 0;
     find_entry(job->base, "", name, sizeof(name), &copies, &newest);
-    snprintf(job->new_id, sizeof(job->new_id), "%lld", (long long)MAX(job->t1, newest + 1));
+    json_int_t new_id = MAX(job->t1, newest + 1);
+    struct stat st;
+    do {
+        snprintf(job->new_id, sizeof(job->new_id), "%lld", (long long)new_id++);
+    } while(join_path(manifest_path, sizeof(manifest_path), job->base, job->new_id) == 0 &&
+            lstat(manifest_path, &st) == 0);    // a name of somebody else
 
     json_object_set_new(job->jn_manifest, "copy_id", json_string(job->new_id));
     json_object_set_new(job->jn_manifest, "files", json_integer(job->files));
@@ -1180,7 +1277,9 @@ PRIVATE void clean_unit(tranger2_copy_t *job)
                 failed = "Cannot remove";
             }
         } else if(lstat(path, &st) < 0) {
-            failed = "Cannot read";
+            if(errno != ENOENT) {   // a name that comes twice is removed already
+                failed = "Cannot read";
+            }
         } else if(S_ISDIR(st.st_mode)) {
             if(walk_enter(walk) < 0) {
                 failed = "Cannot open";
@@ -1283,6 +1382,13 @@ PRIVATE walk_result_t walk_unit(tranger2_copy_t *job)
 PRIVATE void round_unit(tranger2_copy_t *job)
 {
     if(job->walk.depth > 0) {
+        /*
+         *  One path can be a directory with all its files (a topic that was
+         *  renamed): then this round is not a small one
+         */
+        if(++job->round_walked > COPY_LAST_FILES && job->rounds < COPY_MAX_ROUNDS) {
+            job->last_round = FALSE;
+        }
         walk_unit(job);     // Error already logged
         return;
     }
@@ -1724,15 +1830,17 @@ PUBLIC int tranger2_delete_copy(
 /***************************************************************************
  *  The restore of a copy, in hand.
  *
- *  Root restores in a directory of the user of the yunos, for that user. So
- *  that user cannot be able to put a link in the way of what root writes:
- *  every path of the new store is opened from `target`, and its directories
- *  are only of who restores until the last file is written.
+ *  Root restores in a directory of the user of the yunos, for that user, and
+ *  the copy is of that user too. So that user cannot be able to put a link in
+ *  the way of what root reads or writes: every path of the copy is opened
+ *  from `tree` with no link in it, and every path of the new store from
+ *  `target`, whose directories are only of who restores until the last file
+ *  is written.
  ***************************************************************************/
 typedef struct {
     hgobj gobj;
     const char *copy;       // the directory of the copy
-    char tree[PATH_MAX];    // <copy>/store
+    int tree;               // <copy>/store
     int parent;             // the directory where the new store goes
     int target;             // <directory>.new, -1: only look at the copy
     char *bf;               // gbmem, COPY_IO_SIZE
@@ -1830,16 +1938,37 @@ PRIVATE int give_owner(int fd, const struct stat *st)
 }
 
 /***************************************************************************
+ *  Open to read a path of the copy, with its stat. No part of it can be a
+ *  link. Return the descriptor, or -1 with errno
+ ***************************************************************************/
+PRIVATE int open_in_copy(restore_t *restore, const char *rel, struct stat *st)
+{
+    struct open_how how = {
+        .flags = O_RDONLY|O_NONBLOCK|O_CLOEXEC,     // nor wait for a fifo
+        .resolve = RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS
+    };
+    int fd = (int)syscall(SYS_openat2, restore->tree, rel[0]? rel: ".", &how, sizeof(how));
+    if(fd >= 0 && fstat(fd, st) < 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
+    return fd;
+}
+
+/***************************************************************************
  *  The owner and the mode of a directory of the new store: the ones of the
  *  copy. `rel` "": the store itself. Return 0, or -1 with errno
  ***************************************************************************/
 PRIVATE int dress_directory(restore_t *restore, const char *rel)
 {
-    char from[PATH_MAX];
     struct stat st;
-    if(join_path(from, sizeof(from), restore->tree, rel) < 0 || lstat(from, &st) < 0) {
+    int in = open_in_copy(restore, rel, &st);
+    if(in < 0) {
         return -1;
     }
+    close(in);
     int fd = rel[0]?
         openat(restore->target, rel, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC):
         fcntl(restore->target, F_DUPFD_CLOEXEC, 0);
@@ -1897,7 +2026,6 @@ PRIVATE int remove_tree_at(int parent, const char *name, int depth)
 PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size, json_int_t mtime)
 {
     char rel[PATH_MAX];
-    char from[PATH_MAX];
     struct stat st;
 
     size_t len = strlen(name);
@@ -1906,17 +2034,9 @@ PRIVATE int restore_entry(restore_t *restore, const char *name, json_int_t size,
         return restore_failed(restore, "Copy of a store not good, its list has a path that is not of a store", name, 0);
     }
     snprintf(rel, sizeof(rel), "%.*s", (int)(is_dir? len - 1: len), name);
-    if(join_path(from, sizeof(from), restore->tree, rel) < 0) {
-        return restore_failed(restore, "Cannot restore the copy of a store, a path is too long", rel, errno);
-    }
-
-    int in = open(from, O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    if(in < 0 || fstat(in, &st) < 0) {
-        int err = errno;
-        if(in >= 0) {
-            close(in);
-        }
-        return restore_failed(restore, "Copy of a store not good, a file of its list cannot be read", rel, err);
+    int in = open_in_copy(restore, rel, &st);
+    if(in < 0) {
+        return restore_failed(restore, "Copy of a store not good, a file of its list cannot be read", rel, errno);
     }
     if(is_dir? !S_ISDIR(st.st_mode): (!S_ISREG(st.st_mode) || st.st_size < (off_t)size)) {
         close(in);
@@ -2114,7 +2234,7 @@ PRIVATE const char *open_target(restore_t *restore, const char *final_path, cons
  ***************************************************************************/
 PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const char *directory)
 {
-    restore_t restore = {.parent = -1, .target = -1};
+    restore_t restore = {.tree = -1, .parent = -1, .target = -1};
     char copy[PATH_MAX];
     char path[PATH_MAX];
     char final_path[PATH_MAX] = {0};
@@ -2127,8 +2247,7 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
     if(!build_path(copy, sizeof(copy), copy_path, NULL)) {
         return NULL;    // Error already logged
     }
-    if(join_path(restore.tree, sizeof(restore.tree), copy, COPY_TREE) < 0 ||
-            join_path(path, sizeof(path), copy, COPY_MANIFEST) < 0) {
+    if(join_path(path, sizeof(path), copy, COPY_MANIFEST) < 0) {
         restore_failed(&restore, "Copy of a store not good, its path is too long", "", errno);
         return NULL;
     }
@@ -2140,8 +2259,15 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
     }
 
     int ret = 0;
-    if(!only_look) {
+    if(join_path(path, sizeof(path), copy, COPY_TREE) == 0) {
+        restore.tree = open(path, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    }
+    if(restore.tree < 0) {
+        ret = restore_failed(&restore, "Copy of a store not good, its files cannot be read", COPY_TREE, errno);
+    }
+    if(ret == 0 && !only_look) {
         if(!build_path(final_path, sizeof(final_path), directory, NULL)) {
+            close(restore.tree);
             JSON_DECREF(jn_manifest)
             return NULL;    // Error already logged
         }
@@ -2181,6 +2307,9 @@ PUBLIC json_t *tranger2_restore_copy(hgobj gobj, const char *copy_path, const ch
     }
     if(ret < 0 && restore.target >= 0 && remove_tree_at(restore.parent, new_name, 0) < 0) {
         restore_failed(&restore, "Cannot remove what a restore that failed left", new_name, errno);
+    }
+    if(restore.tree >= 0) {
+        close(restore.tree);
     }
     if(restore.target >= 0) {
         close(restore.target);

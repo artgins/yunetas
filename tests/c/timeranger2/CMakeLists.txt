@@ -206,8 +206,9 @@ foreach(test ${SRCS})
         # Each step of the copy does one unit of work with the test's own
         # __wrap_test_msectimer(), and the control of the test drops what the
         # store says of its removals in __wrap_tr2_copy_note_replaced().
-        # __wrap_syncfs() is a disk that fails
-        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=tr2_copy_note_replaced,--wrap=syncfs")
+        # __wrap_syncfs() is a disk that fails, and __wrap_readdir() gives a
+        # name twice
+        target_link_options(${binary} PRIVATE "-Wl,--wrap=test_msectimer,--wrap=tr2_copy_note_replaced,--wrap=syncfs,--wrap=readdir")
         # It runs the tr2restore of THIS checkout, as test_tr2check (below)
         if(TARGET tr2restore)
             add_dependencies(${binary} tr2restore)

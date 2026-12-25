@@ -76,11 +76,17 @@ path of a directory ends in `/`:
 - **Hard links, and a size for each file.** A file of the store only grows, or another
   file replaces it. So the copy of a file is its first `size` bytes, and nobody has to copy
   the bytes. A reader of the copy takes `size` bytes of each file and never more.
+- **One kind of file gets shorter**: the `.md2` of a key that a crash or a power cut left with a
+  part of a row, or with rows whose content never reached the disk. The master cuts it when
+  it opens the topic. If the copy finds such a file, and its topic is not open yet, the copy has the
+  bytes and not a link (`tr2_md2_waits_for_its_cut()`).
 - **`copy_id`** is the time of `T1` in seconds, or the `copy_id` of the last copy plus one
   if that is not greater. So two copies in one second, or a clock that somebody set back, do not
   put a new copy before an old one. A name that starts with `.` is not a copy.
 - **`sdk`** is the SDK of the yuno that made the copy. It is only information.
   **`min_read_version`** says who can read it. When it is empty, any SDK 7 can.
+- **Only a directory with a manifest of its own name is a copy.** Something else in the
+  directory of the copies, also with a name of digits, is not counted and never removed.
 - **`store.json`** has the directory of the store. Two stores can have a database of the same
   name. The second one is refused, because `copies_kept` removes the oldest copies of the directory.
 - The list is on the disk and not in `manifest.json`, because a store can have a
@@ -105,7 +111,9 @@ after its time.
    from the copy. Each round has what the store wrote during the one before, so it is smaller.
 4. **The last round** has `COPY_LAST_FILES` (200) paths or fewer, or is the number
    `COPY_MAX_ROUNDS` (10). It is done in one go. Nothing can write between its first
-   path and its last one, because a yuno has one thread. Its end is `T1`.
+   path and its last one, because a yuno has one thread. Its end is `T1`. One path can be a
+   topic that was renamed, with all its files. When a round finds more than 200 files in
+   such directories, it goes on in slices, and is not the last one.
 5. **List.** Write `files.jsonl`: the lines of the walk, with the changes of the rounds.
 6. **Sync.** Write `manifest.json`, and wait until the disk has it, the list, and each file of
    the copy that the store wrote in the last minute. The kernel already wrote the older ones.
@@ -167,10 +175,10 @@ tr2restore /yuneta/copies/tr_tracks/1798201046 /yuneta/store/tracks/tr_tracks
   tree. Then there is no new directory.
 - It keeps the mode, the `mtime` and the holes of each file. When root restores, it
   keeps the owner too, so the yuno can open its store.
-- Root restores in a directory of another user, and that user can change it meanwhile. So the
-  new directories are only of who restores until the last file is written, each path is opened from
-  the descriptor of the new store, and no link is followed. Then nobody can send a file of root to
-  another place.
+- Root reads the copy of another user, restores in a directory of that user, and the user can change
+  the two meanwhile. So the new directories are only of who restores until the last file is written,
+  and each path is opened from the descriptor of the copy or of the new store, with no link in it.
+  Then nobody can make root write in another place, or bring a private file of root to the store.
 
 ## 7. Shipping it (not written yet)
 

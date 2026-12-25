@@ -213,20 +213,7 @@ PUBLIC json_t *msg2db_open_db(
                 NULL
             );
             JSON_INCREF(jn_schema)
-            save_json_to_file(
-                gobj,
-                kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED),
-                schema_filename,
-                (int)kw_get_int(gobj, tranger, "xpermission", 0, KW_REQUIRED),
-                (int)kw_get_int(gobj, tranger, "rpermission", 0, KW_REQUIRED),
-                kw_get_int(gobj, tranger, "on_critical_error", 0, KW_REQUIRED),
-                TRUE, // Create file if not exists or overwrite.
-                FALSE, // only_read
-                jn_schema     // owned
-            );
-            tr2_touch_file(
-                tranger, kw_get_str(gobj, tranger, "directory", 0, KW_REQUIRED), schema_filename
-            );
+            tr2_replace_store_json(gobj, tranger, schema_filename, jn_schema);   // jn_schema owned. Error already logged
 
         } while(0);
 

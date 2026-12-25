@@ -57,6 +57,18 @@ PUBLIC BOOL tr2_is_copy_tree(const char *directory);
 PUBLIC void tr2_close_wr_files(json_t *tranger);
 
 /*
+ *  Implemented in timeranger2.c: will the open of its topic cut this md2 file?
+ *  It ends in a part of a row, or in rows whose content never reached the disk
+ *  (a power cut). It is the only time that a file of a store gets shorter.
+ */
+PUBLIC BOOL tr2_md2_waits_for_its_cut(
+    json_t *tranger,
+    const char *topic_name,
+    const char *md2_path,
+    off_t size
+);
+
+/*
  *  A tranger used again after tranger2_stop() takes its lock back, or it is
  *  not the master any more. Nothing, if it is not stopped.
  */
