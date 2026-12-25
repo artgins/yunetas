@@ -9377,6 +9377,18 @@ PRIVATE void send_drop(hgobj gobj, int reason) // old do_disconnect()
 }
 
 /***************************************************************************
+ *  The drop of a close: the peer must get what was sent before it. Written
+ *  is not sent: the kernel holds it while the window of the peer is closed,
+ *  and a plain EV_DROP discards it. Up to 7.39.0 a client lost its
+ *  DISCONNECT that way, and the broker published its will.
+ *  timeout_close bounds it, with a plain EV_DROP
+ ***************************************************************************/
+PRIVATE void send_drop_after_tx(hgobj gobj)
+{
+    gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
+}
+
+/***************************************************************************
  *
  ***************************************************************************/
 PRIVATE void ws_close(hgobj gobj, int reason)
@@ -9419,9 +9431,8 @@ PRIVATE void ws_close(hgobj gobj, int reason)
                  */
                 priv->drop_after_tx = TRUE;
             } else {
-                // No DISCONNECT packet to flush, drop immediately
-                // sending event EV_DROP, WARNING case of event's feedback (EV_DISCONNECTED)
-                send_drop(gobj, reason);
+                // WARNING case of event's feedback (EV_DISCONNECTED)
+                send_drop_after_tx(gobj);
             }
         } else if(!priv->iamServer) {
             /*
@@ -9440,7 +9451,7 @@ PRIVATE void ws_close(hgobj gobj, int reason)
             if(priv->tx_pending) {
                 priv->drop_after_tx = TRUE;
             } else {
-                send_drop(gobj, reason);
+                send_drop_after_tx(gobj);
             }
         }
         // else: a server that sent its DISCONNECT (MQTT 5) lets the client close
@@ -11575,7 +11586,7 @@ PRIVATE int ac_drop_closing(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
             priv->drop_after_tx = TRUE;
         } else {
             priv->drop_after_tx = FALSE;
-            send_drop(gobj, 0);
+            send_drop_after_tx(gobj);
         }
     }
 

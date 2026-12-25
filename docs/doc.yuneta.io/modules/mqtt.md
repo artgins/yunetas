@@ -52,11 +52,15 @@ standalone client (see [`mqtt_tui`](../utilities/mqtt_tui.md)). The deprecated
       same read is processed (a PUBLISH behind it is not delivered), and its
       properties are freed (up to 7.30.26 they leaked).
     - **Its own DISCONNECT closes the connection.** An `EV_DROP` to the
-      client sends DISCONNECT, and the transport is dropped as soon as the
-      packet is written (the `EV_TX_READY` of the `C_TCP`): the sender of a
-      DISCONNECT closes [MQTT-3.14.4-2]. `EV_ON_CLOSE` follows at once. A
-      server that does not take the write is left at `timeout_close`, with
-      the WARNING *"Timeout waiting mqtt disconnected"*. Up to 7.33.0 the
+      client sends DISCONNECT, and the transport closes as soon as the
+      server has it: the sender of a DISCONNECT closes [MQTT-3.14.4-2].
+      What the client published before it arrives too. `EV_ON_CLOSE` comes
+      when the server closes its side, or after `timeout_linger` of the
+      `C_TCP` (2 s) if it does not. A server that does not read is left at
+      `timeout_close`, with the WARNING *"Timeout waiting mqtt
+      disconnected"*. Up to 7.39.0 the transport was dropped when the
+      DISCONNECT was written: a server that read slowly lost the rest of the
+      last PUBLISH and the DISCONNECT, and a broker published the will. Up to 7.33.0 the
       client always waited `timeout_close` for the server to close: against
       a server that waits for the client, as this broker does, every
       disconnection took 3 s and that WARNING.

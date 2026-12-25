@@ -488,7 +488,7 @@ with frame masking, ping/pong, and graceful close handshake.
 | `cert_pem` | `string` | TLS certificate (PEM). |
 | `timeout_handshake` | `integer` | Milliseconds from the connection to the end of the handshake (default `30000`), server and client. A part of the handshake does not stop it: when it runs out, a warning (*"Timeout waiting websocket handshake"*) and the connection is dropped. Up to 7.30.15 every read stopped it and nothing armed it again, so a peer that sent one byte (`G`) held its connection, and a channel of the server's pool, for ever. |
 | `timeout_payload` | `integer` | Milliseconds to receive the rest of a frame whose header came (default `5000`). When it runs out, the connection is closed. |
-| `timeout_close` | `integer` | Milliseconds a closing client waits for the server to drop the connection before it drops it itself (default `3000`). |
+| `timeout_close` | `integer` | Milliseconds that a close can last, before the connection is dropped at once (default `3000`). A client waits for the server to close. A server waits for the peer to take what was sent. |
 | `pingT` | `integer` | Ping interval in milliseconds (`0` = disabled). |
 | `max_payload_size` | `integer` | Largest payload of a frame, in bytes (default `0`: what a gbuffer holds, the max block of the yuno less one byte. A bigger value is capped to that -- up to 7.25.22 the default was the max block itself, and a frame of exactly that length never ended). A frame announced bigger is refused: a warning (*"Websocket frame bigger than the max payload, connection closed"*, with `frame_length`) and the connection closed with `1009`. |
 
@@ -571,12 +571,23 @@ key from a weak generator.
 ### Closing
 
 `ws_close()` -- a timeout, a protocol error, a received Close -- moves the
-gobj to `ST_DISCONNECTED` at once and sends its Close frame. A **server** drops
-the TCP connection there and then. A **client** keeps it, as RFC 6455 asks:
+gobj to `ST_DISCONNECTED` at once and sends its Close frame. A **server** then
+closes the TCP connection when the peer has what was sent, the Close frame included
+([`EV_DROP` with `after_tx`](#gclass-c-tcp)). An upgrade that it refuses closes in the
+same way, after its answer. A **client** keeps the connection, as RFC 6455 asks:
 the server closes the TCP connection (7.1.1), and an endpoint that sent a
-Close can go on receiving (5.5.1). The client drops it itself when
-`timeout_close` runs out (warning *"Timeout waiting websocket
-disconnected"*).
+Close can go on receiving (5.5.1). When `timeout_close` runs out, both drop the
+connection at once (warning *"Timeout waiting websocket disconnected"*).
+
+Up to 7.39.0 a server closed at once. A peer that read slowly lost the messages sent
+before the Close frame, and the frame:
+
+```text
+peer:    the message "big"  and  a frame it must not send (it reads 64 KB every 20 ms)
+server:  2 MB, then 88 02 03 ea (Close, 1002), then the end      up to 7.39.0: 10 bytes
+```
+
+If the host wants to close after its last message, it sends `EV_DROP` with `after_tx`.
 
 A frame the peer must not send closes the connection (`1002`) with ONE
 warning (`MSGSET_PROTOCOL`, with `opcode`, `fin`, `rsv`, `frame_length`,

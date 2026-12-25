@@ -97,13 +97,18 @@ static int register_yuno_and_more(void)
     set_auto_kill_time(20);
 
     /*------------------------------*
-     *  What was sent after a drop, and the peer that does not read
+     *  What was sent after a drop, the peer that does not read, and the
+     *  two that read too slowly
      *------------------------------*/
-    json_t *errors_list = json_pack("[{s:s, s:i, s:i}, {s:s, s:i}]",
+    json_t *errors_list = json_pack("[{s:s, s:i, s:i}, {s:s, s:i}, {s:s, s:i}, {s:s, s:i}]",
         "msg", "tcp data sent while the connection closes, dropped",
             "dropped_msgs", 1, "dropped_bytes", 7,
         "msg", "The peer did not take the data in flight in timeout_stop_tx, connection aborted",
-            "timeout_stop_tx", 1000
+            "timeout_stop_tx", 1000,
+        "msg", "The peer did not take all that was sent in timeout_after_tx, connection dropped",
+            "timeout_after_tx", 4000,
+        "msg", "The peer did not take all that was sent in timeout_after_tx, connection dropped",
+            "timeout_after_tx", 6000
     );
 
     set_expected_results(

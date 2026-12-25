@@ -17,6 +17,13 @@ broker for the client (*"Client did not close after its DISCONNECT, closed by
 the server"*, *"Timeout waiting mqtt disconnected"*). It keeps its store in
 a dir of its own run, as the tests listed below. About 1 s.
 
+`test_mqtt_client_last_bytes` (`main_client_last_bytes.c` + `c_client_last_bytes.c`, port
+18154) is a C client that publishes and says goodbye to a server that reads slowly. The
+server is a raw socket of the test that reads 64 KB every 20 ms. At its CONNACK the client
+(MQTT 3.1.1) publishes 2 MB in QoS 0 and gets `EV_DROP`. The server must get the PUBLISH
+whole, the DISCONNECT as the last two bytes, and then the end of the connection. Up to 7.39.0
+it got 128 KB and a reset. About 1 s.
+
 `test_mqtt_will_acl` (`main_will_acl.c` + `c_will_acl.c`) uses RAW MQTT 3.1.1
 clients against the broker with `enable_acl` on. The group of `will_bad` and
 `will_ok` can publish only to `allowed/#`. `will_sub` (a group with no

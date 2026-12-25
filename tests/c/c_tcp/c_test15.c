@@ -19,10 +19,17 @@
  *                          one sent to a connection that closes
  *              SLOW_CLIENT the same with a client, 4 MB
  *              LINGER      2 MB to a peer that reads 16 KB every 20 ms,
- *                          with `timeout_linger` 100: the kernel holds
+ *                          with `timeout_linger` 100 and no
+ *                          `timeout_after_tx`: the kernel holds
  *                          the last bytes long after they are written, and
  *                          the peer must get them all, because the time
  *                          starts again while it takes them
+ *              TRICKLE     8 MB to a peer that reads 8 KB every 20 ms:
+ *                          `timeout_after_tx` 4000 drops it, with ONE
+ *                          warning, while there is still a lot to write
+ *              TRICKLE_END 2 MB to one that reads 4 KB: the kernel takes it
+ *                          all at once, and `timeout_after_tx` 6000 drops it
+ *                          in the linger, that would go on
  *              PAUSED      a clisrv whose reading is paused (rx_paused,
  *                          the read held) with nothing to send: the peer
  *                          gets the end, closes, and the clisrv sees it
@@ -66,6 +73,8 @@ enum {
     SLOW = 0,
     SLOW_CLIENT,
     LINGER,
+    TRICKLE,
+    TRICKLE_END,
     PAUSED,
     NO_CLOSE,
     NO_READ,
@@ -94,6 +103,7 @@ typedef struct {
     size_t to_send;
     size_t chunk;
     int timeout_linger;
+    int timeout_after_tx;
     size_t peer_reads;      // at most, every 20 ms
     BOOL peer_closes;       // when it reads the end
     json_int_t min_ms;      // from the drop to EV_DISCONNECTED
@@ -101,18 +111,20 @@ typedef struct {
 } case_t;
 
 PRIVATE const case_t cases[N_CASES] = {
-/*  name            client  tls     to_send     chunk   linger  reads   closes  min_ms  max_ms */
-    {"slow",        FALSE,  FALSE,  8*MB,       MB,     5000,   MB,     TRUE,   100,    3000},
-    {"slow_client", TRUE,   FALSE,  4*MB,       MB,     5000,   MB,     TRUE,   60,     3000},
-    {"linger",      FALSE,  FALSE,  2*MB,       MB,     100,    16*1024,TRUE,   1500,   9000},
-    {"paused",      FALSE,  FALSE,  0,          0,      5000,   MB,     TRUE,   0,      1000},
-    {"no_close",    FALSE,  FALSE,  100,        100,    1000,   MB,     FALSE,  900,    4500},
-    {"no_read",     FALSE,  FALSE,  8*MB,       MB,     5000,   0,      FALSE,  900,    9000},
-    {"plain",       FALSE,  FALSE,  100,        100,    60000,  MB,     FALSE,  400,    1500},
-    {"stop",        FALSE,  FALSE,  100,        100,    60000,  MB,     FALSE,  400,    1500},
-    {"tls_data",    TRUE,   TRUE,   3*MB,       MB,     5000,   MB,     TRUE,   0,      3000},
-    {"tls_idle",    TRUE,   TRUE,   0,          0,      5000,   MB,     TRUE,   0,      1000},
-    {"on_connect",  TRUE,   FALSE,  300,        100,    5000,   MB,     TRUE,   0,      3000},
+/*  name            client  tls     to_send     chunk   linger  all     reads   closes  min_ms  max_ms */
+    {"slow",        FALSE,  FALSE,  8*MB,       MB,     5000,   60000,  MB,     TRUE,   100,    3000},
+    {"slow_client", TRUE,   FALSE,  4*MB,       MB,     5000,   60000,  MB,     TRUE,   60,     3000},
+    {"linger",      FALSE,  FALSE,  2*MB,       MB,     100,    0,      16*1024,TRUE,   1500,   9000},
+    {"trickle",     FALSE,  FALSE,  8*MB,       64*1024,5000,   4000,   8*1024, FALSE,  3900,   8000},
+    {"trickle_end", FALSE,  FALSE,  2*MB,       MB,     2000,   6000,   4*1024, FALSE,  5900,   9000},
+    {"paused",      FALSE,  FALSE,  0,          0,      5000,   60000,  MB,     TRUE,   0,      1000},
+    {"no_close",    FALSE,  FALSE,  100,        100,    1000,   60000,  MB,     FALSE,  900,    4500},
+    {"no_read",     FALSE,  FALSE,  8*MB,       MB,     5000,   60000,  0,      FALSE,  900,    9000},
+    {"plain",       FALSE,  FALSE,  100,        100,    60000,  0,      MB,     FALSE,  400,    1500},
+    {"stop",        FALSE,  FALSE,  100,        100,    60000,  60000,  MB,     FALSE,  400,    1500},
+    {"tls_data",    TRUE,   TRUE,   3*MB,       MB,     5000,   60000,  MB,     TRUE,   0,      3000},
+    {"tls_idle",    TRUE,   TRUE,   0,          0,      5000,   60000,  MB,     TRUE,   0,      1000},
+    {"on_connect",  TRUE,   FALSE,  300,        100,    5000,   60000,  MB,     TRUE,   0,      3000},
 };
 
 /***************************************************************************
@@ -349,8 +361,9 @@ PRIVATE void create_the_case(hgobj gobj, int i)
         return;
     }
 
-    json_t *kw = json_pack("{s:i, s:i}",
+    json_t *kw = json_pack("{s:i, s:i, s:i}",
         "timeout_linger", c->timeout_linger,
+        "timeout_after_tx", c->timeout_after_tx,
         "timeout_stop_tx", 1000
     );
 
@@ -490,6 +503,11 @@ PRIVATE void drop_the_case(hgobj gobj, int i)
  *  A raw peer reads, up to its limit: its bytes, then the end of the
  *  connection, and never a reset
  ***************************************************************************/
+PRIVATE BOOL is_cut(int i)
+{
+    return (i == TRICKLE || i == TRICKLE_END)? TRUE : FALSE;    // it does not get it all
+}
+
 PRIVATE void peer_reads(hgobj gobj, int i)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
@@ -500,7 +518,7 @@ PRIVATE void peer_reads(hgobj gobj, int i)
     }
     size_t total = 0;
     while(total < cases[i].peer_reads) {
-        ssize_t n = recv(priv->fd_peer[i], data, sizeof(data), MSG_DONTWAIT);
+        ssize_t n = recv(priv->fd_peer[i], data, MIN(sizeof(data), cases[i].peer_reads - total), MSG_DONTWAIT);
         if(n > 0) {
             total += (size_t)n;
             priv->received[i] += (size_t)n;
@@ -508,7 +526,7 @@ PRIVATE void peer_reads(hgobj gobj, int i)
         }
         if(n == 0) {
             priv->peer_got_the_end[i] = TRUE;
-            if(priv->received[i] != cases[i].to_send) {
+            if(priv->received[i] != cases[i].to_send && !is_cut(i)) {
                 test_fail(gobj, "TEST: the end came before all that was sent", i,
                     (json_int_t)priv->received[i], (json_int_t)cases[i].to_send
                 );
@@ -519,7 +537,9 @@ PRIVATE void peer_reads(hgobj gobj, int i)
             }
         } else if(errno != EAGAIN && errno != EWOULDBLOCK) {
             priv->peer_got_the_end[i] = TRUE;
-            test_fail(gobj, "TEST: the peer got a reset, not the end", i, errno, 0);
+            if(!is_cut(i)) {
+                test_fail(gobj, "TEST: the peer got a reset, not the end", i, errno, 0);
+            }
         }
         break;
     }
@@ -547,6 +567,14 @@ PRIVATE void check_the_end(hgobj gobj)
 
     for(int i=0; i<N_CASES; i++) {
         if(!cases[i].peer_reads) {
+            continue;
+        }
+        if(is_cut(i)) {
+            if(priv->received[i] == 0 || priv->received[i] >= cases[i].to_send) {
+                test_fail(gobj, "TEST: the peer that reads slowly was not cut", i,
+                    (json_int_t)priv->received[i], (json_int_t)cases[i].to_send
+                );
+            }
             continue;
         }
         if(priv->received[i] != cases[i].to_send) {
@@ -730,7 +758,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
             accept_the_client(gobj, ON_CONNECT);
             for(int i=0; i<N_CASES; i++) {
                 peer_reads(gobj, i);
-                if(priv->disconnected[i] && (priv->peer_got_the_end[i] || !cases[i].peer_reads)) {
+                if(priv->disconnected[i] && (priv->peer_got_the_end[i] || !cases[i].peer_reads || is_cut(i))) {
                     n++;
                 }
             }
@@ -760,7 +788,7 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         if(test_msectimer(priv->watchdog)) {
             for(int i=0; i<N_CASES; i++) {
                 if(!priv->connected[i] || (priv->phase == PHASE_DROPPED &&
-                        (!priv->disconnected[i] || (cases[i].peer_reads && !priv->peer_got_the_end[i])))) {
+                        (!priv->disconnected[i] || (cases[i].peer_reads && !priv->peer_got_the_end[i] && !is_cut(i))))) {
                     test_fail(gobj, "TEST: a case did not end", i, (json_int_t)priv->received[i], (json_int_t)cases[i].to_send);
                 }
             }

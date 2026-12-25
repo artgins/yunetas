@@ -221,6 +221,36 @@ INFO:  {"msg": "Sends with no channel ended", "why": "a channel found to send", 
 The messages that the gate failed to send are counted in its stats,
 `txMsgsNoChannel` (a drop is not a message).
 
+### Drop a channel after its last message
+
+An `EV_DROP` to the gate closes the channel of its `__temp__`, or all the open channels if
+it names none. It closes at once, and the peer can lose the last messages. To close after
+the peer gets them, add `after_tx` (since 7.40.0):
+
+```C
+PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
+{
+    json_t *kw_answer = json_pack("{s:I, s:O}",
+        "gbuffer", (json_int_t)(uintptr_t)gbuf_answer,
+        "__temp__", json_object_get(kw, "__temp__")
+    );
+    gobj_send_event(src, EV_SEND_MESSAGE, kw_answer, gobj);
+
+    json_t *kw_drop = json_pack("{s:b, s:O}",
+        "after_tx", 1,
+        "__temp__", json_object_get(kw, "__temp__")
+    );
+    gobj_send_event(src, EV_DROP, kw_drop, gobj);
+    KW_DECREF(kw)
+    return 0;
+}
+```
+
+The gate, `C_CHANNEL` and the protocols `C_WEBSOCKET`, `C_PROT_TCP4H` and `C_PROT_RAW` pass
+it down to the `C_TCP`, which does the work (see
+[*A drop after what is held is sent*](#gclass-c-tcp)). `C_PROT_MQTT2` always closes this
+way, with `after_tx` or without it.
+
 `tests/c/c_iogate_channel`.
 
 ### Commands

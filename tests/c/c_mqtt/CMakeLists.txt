@@ -65,6 +65,7 @@ SET(SRCS
     gate_limits
     client_noqueue
     client_drop
+    client_last_bytes
     broker_no_db
     gate_cut
     gate_flood

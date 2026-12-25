@@ -679,7 +679,8 @@ PRIVATE void ws_close(hgobj gobj, int code, const char *reason)
     if(priv->iamServer) {
         hgobj tcp0 = gobj_bottom_gobj(gobj);
         if(gobj_is_running(tcp0)) {
-            gobj_send_event(tcp0, EV_DROP, 0, gobj);
+            // Our Close frame, and what was sent before it, must arrive
+            gobj_send_event(tcp0, EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
         }
     }
 }
@@ -2016,7 +2017,9 @@ PRIVATE int ac_process_handshake(hgobj gobj, gobj_event_t event, json_t *kw, hgo
                     "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
                     NULL
                 );
-                gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
+                priv->close_frame_sent = TRUE;      // no websocket: no Close frame
+                priv->inform_on_close = FALSE;
+                ws_close(gobj, STATUS_PROTOCOL_ERROR, 0);   // the answer first, timeout_close bounds it
             } else {
                 /*------------------------------------*
                  *   Upgrade to websocket
@@ -2548,14 +2551,11 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *
+ *  The kw goes down: "after_tx" is of the transport
  ***************************************************************************/
 PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
-
-    KW_DECREF(kw)
-    return 0;
+    return gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, kw, gobj);
 }
 
 /***************************************************************************

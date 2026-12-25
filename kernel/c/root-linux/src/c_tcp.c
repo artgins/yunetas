@@ -187,7 +187,9 @@
     socket closed with unread bytes is a RST too), no EV_TX_READY is
     published, and an EV_TX_DATA is counted as one of a connection that
     closes. A peer that takes nothing in `timeout_stop_tx` ms is aborted, as
-    in any stop. A plain EV_DROP, or a stop, ends it at once. In the other
+    in any stop, and one that takes a little now and then is dropped
+    `timeout_after_tx` ms after the EV_DROP, with a warning: nobody above
+    watches it any more. A plain EV_DROP, or a stop, ends it at once. In the other
     states, where nothing of the host is going out, it is a plain EV_DROP.
     EV_DISCONNECTED ends it as it ends every connection.
 
@@ -323,6 +325,7 @@ SDATA (DTP_INTEGER, "timeout_between_connections_max", SDF_RD, "0", "If > timeou
 SDATA (DTP_INTEGER, "timeout_inactivity", SDF_RD,       "-1", "Inactivity timeout in milliseconds to close the connection. Reconnect when new data arrived. With -1 never close."),
 SDATA (DTP_INTEGER, "timeout_stop_tx",  SDF_RD,         "10000", "A stop (or a drop) waits for the write in flight: a peer that does not take its data for this many ms aborts the connection (TCP_USER_TIMEOUT), so the stop ends. 0: no bound"),
 SDATA (DTP_INTEGER, "timeout_linger",   SDF_RD,         "2000", "EV_DROP with \"after_tx\": true: once all is sent, how many ms to wait for the peer to close its side, counted from the last byte it took. 0: no wait, the socket closes when the kernel has the last byte, and the peer can lose it"),
+SDATA (DTP_INTEGER, "timeout_after_tx", SDF_RD,         "60000", "EV_DROP with \"after_tx\": true: the most ms it can last, from the event (up to timeout_linger more, once all is written). A peer that takes what is sent too slowly is dropped then, with a warning. 0: no limit"),
 SDATA (DTP_INTEGER, "timeout_tls_handshake", SDF_RD,    "10000", "A TLS handshake that has not ended in this many ms drops the connection, with a warning: a peer that sends nothing, or too little, holds no connection longer. A client then reconnects as after any failed connection. 0: no deadline"),
 SDATA (DTP_BOOLEAN, "connect_on_start", SDF_RD,         "TRUE",     "Client: connect when started. FALSE: stay in ST_DISCONNECTED until the owner sends EV_CONNECT (connections on demand)"),
 SDATA (DTP_STRING,  "disconnect_cause", SDF_RD|SDF_STATS, "",       "Why the last connection, or the last attempt to connect, ended: the error of the socket, a TLS failure with its reason, 'Local dropping', 'Inactivity timeout', 'Local stop'. The first cause of an end is kept. Emptied when a connection attempt starts (EV_CONNECT or the reconnect timer) and when a connection begins"),
@@ -424,7 +427,9 @@ typedef struct _PRIVATE_DATA {
     json_int_t closing_dropped_bytes;
 
     BOOL close_notify_sent;         // the end of a drop after tx (see end_the_tx())
+    BOOL lingering;                 // all is written, the end of the peer is waited for
     int linger_outq;                // bytes the peer had not taken yet at the last look
+    uint64_t t_after_tx;            // the drop after tx ends here (timeout_after_tx)
 
     alive_t *alive;                 // the markers of the publishes in progress (see alive_t)
 } PRIVATE_DATA;
@@ -1007,6 +1012,7 @@ PRIVATE void set_connected(hgobj gobj, int fd)
     log_closing_drops(gobj);    // a new connection starts its own count
     say_thrown_away(gobj);
     priv->close_notify_sent = FALSE;
+    priv->lingering = FALSE;
 
     gobj_write_bool_attr(gobj, "connected", TRUE);
     get_peer_and_sock_name(gobj, fd);
@@ -2137,9 +2143,24 @@ PRIVATE void drop_after_tx(hgobj gobj)
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
     gobj_change_state(gobj, ST_WAIT_DISCONNECTED);
-    if(priv->gobj_timer) {
+
+    if(!priv->gobj_timer) {     // a clisrv in clear has none
+        priv->gobj_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
+    }
+    json_int_t timeout_after_tx = gobj_read_integer_attr(gobj, "timeout_after_tx");
+    if(timeout_after_tx > 0) {
+        priv->t_after_tx = start_msectimer((uint64_t)timeout_after_tx);
+        set_timeout(priv->gobj_timer, timeout_after_tx);
+    } else {
+        priv->t_after_tx = 0;
         clear_timeout(priv->gobj_timer);    // the inactivity of a client
     }
+
+    /*
+     *  With no write in flight too: the close_notify waits for room in a
+     *  kernel full of what the peer does not take
+     */
+    bound_the_write_in_flight(gobj);
 
     if(resume_reading(gobj) < 0) {
         return;     // the connection is over, maybe the gobj
@@ -2148,11 +2169,9 @@ PRIVATE void drop_after_tx(hgobj gobj)
         return;     // the connection is over, maybe the gobj
     }
 
-    if(priv->tx_in_progress > 0 || priv->gbuf_txing) {  // gbuf_txing alone: up the stack, being encrypted
-        bound_the_write_in_flight(gobj);    // the end of the writes goes on in yev_callback()
-    } else {
+    if(priv->tx_in_progress == 0 && !priv->gbuf_txing) {    // gbuf_txing alone: up the stack, being encrypted
         end_the_tx(gobj);
-    }
+    }   // else the end of the writes goes on in yev_callback()
 }
 
 /***************************************************************************
@@ -2209,9 +2228,7 @@ PRIVATE void end_the_tx(hgobj gobj)
         return;
     }
 
-    if(!priv->gobj_timer) {     // a clisrv in clear has none
-        priv->gobj_timer = gobj_create_pure_child(gobj_name(gobj), C_TIMER, 0, gobj);
-    }
+    priv->lingering = TRUE;
     set_timeout(priv->gobj_timer, timeout_linger);
 }
 
@@ -2243,7 +2260,7 @@ PRIVATE void say_tx_not_taken(hgobj gobj)
  *  too: the kernel aborts at its first zero-window probe past the timeout
  *  (the probes back off, so up to some seconds later). A peer that reads,
  *  however slowly, is not affected. Called before the socket of a client
- *  is closed (try_to_stop_yevents()).
+ *  is closed (try_to_stop_yevents()), and when a drop after tx starts.
  ***************************************************************************/
 PRIVATE void bound_the_write_in_flight(hgobj gobj)
 {
@@ -3357,6 +3374,8 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
  *  A drop after tx: the peer has not closed in timeout_linger. While it
  *  goes on taking what the kernel holds it has the time again; else the
  *  connection is closed. Not a failure: all was sent, or the peer left.
+ *  timeout_after_tx is the end of it all, also while there is still
+ *  something to write.
  ***************************************************************************/
 PRIVATE int ac_timeout_linger(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
@@ -3366,7 +3385,26 @@ PRIVATE int ac_timeout_linger(hgobj gobj, gobj_event_t event, json_t *kw, hgobj 
 
     int outq = 0;
     int fd = connection_fd(gobj);
-    if(fd > 0 && ioctl(fd, SIOCOUTQ, &outq) == 0 && outq < priv->linger_outq) {
+    int ret = (fd > 0)? ioctl(fd, SIOCOUTQ, &outq) : -1;
+
+    if(test_msectimer(priv->t_after_tx)) {
+        if(!priv->lingering || outq > 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_CONNECT_DISCONNECT,
+                "msg",          "%s", "The peer did not take all that was sent in timeout_after_tx, connection dropped",
+                "timeout_after_tx", "%d", (int)gobj_read_integer_attr(gobj, "timeout_after_tx"),
+                "cur_tx_bytes", "%ld", (long)priv->cur_tx_bytes,
+                "url",          "%s", gobj_read_str_attr(gobj, "url"),
+                "peername",     "%s", gobj_read_str_attr(gobj, "peername"),
+                "sockname",     "%s", gobj_read_str_attr(gobj, "sockname"),
+                NULL
+            );
+        }
+        try_to_stop_yevents(gobj);
+        return 0;
+    }
+    if(ret == 0 && outq < priv->linger_outq) {
         priv->linger_outq = outq;
         set_timeout(priv->gobj_timer, gobj_read_integer_attr(gobj, "timeout_linger"));
         return 0;

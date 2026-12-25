@@ -1469,6 +1469,8 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         }
     }
 
+    BOOL after_tx = kw_get_bool(gobj, kw, "after_tx", 0, 0);   // of the transport, goes down
+
     /*
      *  Only drop one
      */
@@ -1476,7 +1478,7 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         end_without_channel(gobj, &priv->no_channel_drops,
             "Drops of a channel not found ended", "a channel found to drop");
         if(gobj_read_bool_attr(channel_gobj, "opened")) {
-            gobj_send_event(channel_gobj, EV_DROP, 0, gobj);
+            gobj_send_event(channel_gobj, EV_DROP, json_pack("{s:b}", "after_tx", after_tx), gobj);
         }
         KW_DECREF(kw)
         return 0;
@@ -1499,7 +1501,7 @@ PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     while(child) {
         if(gobj_match_gobj(child, json_incref(jn_filter))) {
             if(gobj_read_bool_attr(child, "opened")) {
-                gobj_send_event(child, EV_DROP, 0, gobj);
+                gobj_send_event(child, EV_DROP, json_pack("{s:b}", "after_tx", after_tx), gobj);
             }
         }
         child = gobj_next_child(child);

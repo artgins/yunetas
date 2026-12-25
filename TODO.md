@@ -147,14 +147,6 @@ application's gate (one application).
   pressure, retrying"* with errno 12 and `memlock` unlimited. It passed alone
   right after, and the other tests that start the same agent under the same
   `ulimit -v` passed in that run. Cause not found.
-- **Every Yuneta socket closes with `SO_LINGER` 0, and a client `C_TCP` does
-  no `shutdown(SHUT_WR)`.** A C client of `C_PROT_MQTT2` now closes as soon
-  as its DISCONNECT is written (it waited `timeout_close`, 3 s, which hid
-  this): if the kernel has not sent the packet yet (the peer's window is
-  closed), it is discarded, the broker sees an unclean close and publishes
-  the will. Same property as the server's "drop after tx" (section 5,
-  the entry that ends with *"A close after the queue is sent"*). That close,
-  in the transport, fixes both.
 - **Sessions an older broker left connected at a crash are not repaired.**
   After 7.33.0 a CONNECT saves time 0 and a start closes every session read
   with time 0. A record written by a broker up to 7.33.0 for a session that

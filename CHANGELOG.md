@@ -36,7 +36,8 @@
     - Set it well over the largest burst: the bound does not measure the peer.
 - **A drop after what is held is sent: `EV_DROP` with `after_tx`.** `C_TCP` writes what
   waits, ends its side (with TLS, after the `close_notify`) and closes when the peer does,
-  or after `timeout_linger` (2 s) with no byte taken. A plain `EV_DROP` does not change:
+  or after `timeout_linger` (2 s) with no byte taken. `timeout_after_tx` (60 s) is the end
+  for a peer that reads too slowly. A plain `EV_DROP` does not change:
 
   ```C
   gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
@@ -53,6 +54,14 @@
 - **`C_TCP` does not write in the `crypto` that its creator gives it.** It wrote the
   `ssl_server_name` of its url there. Two clients with the same dict and different hosts
   got the second one verified against the name of the first.
+- **The last bytes of a websocket server and of a MQTT client arrive.** They closed with a
+  plain drop, and what the kernel still held was lost:
+    - `C_WEBSOCKET`: a peer that read slowly lost the messages sent before the Close frame,
+      and the frame too.
+    - `C_PROT_MQTT2`: a client that published and disconnected lost the rest of its message
+      and its DISCONNECT. Then the broker published its will.
+    - `C_IOGATE`, `C_CHANNEL`, `C_WEBSOCKET`, `C_PROT_TCP4H` and `C_PROT_RAW` pass the
+      `after_tx` of an `EV_DROP` down, so a yuno can ask it at the gate.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

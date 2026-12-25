@@ -864,14 +864,11 @@ PRIVATE int ac_send_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj sr
 }
 
 /***************************************************************************
- *
+ *  The kw goes down: "after_tx" is of the transport
  ***************************************************************************/
 PRIVATE int ac_drop(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
-    gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, 0, gobj);
-
-    JSON_DECREF(kw)
-    return 0;
+    return gobj_send_event(gobj_bottom_gobj(gobj), EV_DROP, kw, gobj);
 }
 
 /***************************************************************************

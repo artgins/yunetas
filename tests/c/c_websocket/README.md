@@ -141,6 +141,21 @@ client, which sends on the same connection:
    close) delivered the message cut at the max (red: *"A fragmented message
    bigger than the max was delivered"*).
 
+`test10` (`main_test10.c` + `c_test10.c`, port 7887) is a `C_WEBSOCKET` server that must
+not lose its last bytes. The peers are raw sockets of the test, one after another. Each one
+must get all that the server sent, and then the end of the connection, not a reset:
+
+1. An upgrade of version 7 gets its `426`.
+2. A continuation with no message begun gets the Close frame, `1002`.
+3. A Close frame of the peer gets its echo, `1000`.
+4. A message that the host answers with 2 MB, and the bad frame of case 2 in the same write.
+   The peer reads 64 KB every 20 ms. It gets the 2 MB and then the Close frame.
+5. A message that the host answers with 2 MB, and at once the host sends `EV_DROP` with
+   `after_tx` to the gate. The peer gets the 2 MB.
+
+Up to 7.39.0 the peers of cases 4 and 5 got 10 bytes, the head of the frame. The first three
+cases passed then too, on a loopback.
+
 The raw servers of test1, test2, test3, test5 and test7 answer the
 `Sec-WebSocket-Accept` of the key the client sent, computed by
 `ws_handshake.c` (the SHA-1 of `sha1.c` and `gbuffer_binary_to_base64()`).
