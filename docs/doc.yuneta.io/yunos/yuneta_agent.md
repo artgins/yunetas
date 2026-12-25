@@ -2193,6 +2193,7 @@ The answer gives a summary and a row for each yuno:
 ```json
 {
     "all_ok": false,
+    "restarting": false,
     "checked": 2,
     "counts": {"ok": 1, "not running": 0, "wrong release": 0, "not playing": 0, "restarted": 1},
     "yunos": [
@@ -2217,6 +2218,13 @@ The answer gives a summary and a row for each yuno:
     ]
 }
 ```
+
+`restarting` (7.38.0+) says that an `activate-snap` or a `deactivate-snap`
+goes on: a yuno that it stopped is not gone, or is not launched again. It is
+true from the answer of that command until the last yuno is launched. While it
+is true, a yuno can be `not running` for that reason only, so wait until it is
+false before you read the verdicts. The agent stops to wait for a yuno that
+does not end 5 minutes after its SIGKILL, and `restarting` is false then.
 
 How the agent counts. It notes each open of a yuno in memory: the time, the
 pid and the `launch_id` of its identity card. Each launch by the agent has a

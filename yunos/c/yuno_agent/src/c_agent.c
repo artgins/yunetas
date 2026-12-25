@@ -181,6 +181,9 @@ PRIVATE json_t *get_yuno_config(hgobj gobj, json_t *yuno, BOOL quiet);
 PRIVATE BOOL yuno_lives_unregistered(hgobj gobj, json_t *yuno);
 PRIVATE BOOL is_yuno_process(json_t *jn_pids, pid_t pid);
 PRIVATE void send_stop_before_kill(json_t *jn_pids);
+PRIVATE json_int_t orderly_stop_timeout(hgobj gobj);
+PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids);
+PRIVATE void orderly_stop_deadline(hgobj gobj);
 PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id, pid_t pid);
 PRIVATE json_t *signal_unconnected_yunos(hgobj gobj, json_t *kw_filter, BOOL app, int signal2kill, int *not_signalled, hgobj src);
 PRIVATE void kill_yuno_unregistered(hgobj gobj, json_t *yuno, json_t *jn_killed);
@@ -1473,6 +1476,7 @@ SDATA (DTP_INTEGER,     "max_watch_ids",    SDF_WR,             "256",          
 SDATA (DTP_INTEGER,     "watch_min_period", SDF_WR,             "1000",         "Minimum milliseconds between two readings of a watch-yuno-stats"),
 SDATA (DTP_INTEGER,     "watch_ttl",        SDF_WR,             "60000",        "Milliseconds a watch-yuno-stats lives unless asked again (a requester behind a control center is never seen leaving). 0 = until stop or its channel closes"),
 SDATA (DTP_INTEGER,     "timeout_expiration",SDF_WR,            "30000",        "Expiration timeout for commands"),
+SDATA (DTP_INTEGER,     "timeout_orderly_stop",SDF_WR|SDF_PERSIST,"0",          "Milliseconds that a yuno has to end by itself when the agent stops it: its watcher and it get a SIGQUIT, and a SIGKILL when they live this long after it. For the yunos that activate-snap, deactivate-snap and disable-yuno stop, and for kill-yuno. 0: the first three send the SIGKILL at once, and kill-yuno never sends it (with no force=1)"),
 SDATA (DTP_INTEGER,     "timeout_print_role",SDF_RD,            "10000",        "Milliseconds a binary given to install-binary or update-binary has to answer its --print-role: over it the binary is killed and the command refused. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_shell_command",SDF_RD,         "20000",        "Milliseconds that a program run by a command of the web server, of the certificates or of the SPAs has to end (nginx, systemctl, node-certs, cp, rm): over it the program is killed and the command answers that it did not end. The agent waits for it and does nothing else meanwhile. 0: no limit"),
 SDATA (DTP_INTEGER,     "timeout_unpack_gui",SDF_RD,            "120000",       "Milliseconds that upload-gui has to measure and to unpack a bundle, as timeout_shell_command. 0: no limit"),
@@ -1566,6 +1570,9 @@ typedef struct _PRIVATE_DATA {
     uint64_t restart_wait_until; // msectimer: the relaunch goes on anyway
     BOOL restart_sparing;       // after the wait: the yunos left alive are watched, each launched when gone
     json_t *restart_held;       // restart_nodes(): ids the operator stopped or disabled in its first wait
+
+    hgobj orderly_stop_timer;   // the nearest deadline of orderly_stops
+    json_t *orderly_stops;      // yunos told to end: [{yuno_id, yuno_role, yuno_name, until, pids: [[pid, start_time]]}]
 
     json_t *no_play_launches; // set of launch_id (string key) launched with run-yuno play=0
 
@@ -1701,6 +1708,13 @@ PRIVATE void mt_create(hgobj gobj)
      *      yunos it killed (child, by src)
      *---------------------------------------*/
     priv->restart_wait_timer = gobj_create_pure_child("restart_wait", C_TIMER, 0, gobj);
+
+    /*---------------------------------------*
+     *      The time that a yuno has to end
+     *      after its SIGQUIT (child, by src)
+     *---------------------------------------*/
+    priv->orderly_stop_timer = gobj_create_pure_child("orderly_stop", C_TIMER, 0, gobj);
+    priv->orderly_stops = json_array();
 
     /*---------------------------------------*
      *      Check if already running
@@ -1919,6 +1933,7 @@ PRIVATE void mt_destroy(hgobj gobj)
     JSON_DECREF(priv->publishing);
     JSON_DECREF(priv->restart_wait);
     JSON_DECREF(priv->restart_held);
+    JSON_DECREF(priv->orderly_stops);
     JSON_DECREF(priv->no_play_launches);
     JSON_DECREF(priv->launching_yunos);
     JSON_DECREF(priv->yuno_opens);
@@ -2064,6 +2079,7 @@ PRIVATE int mt_stop(hgobj gobj)
         clear_timeout(priv->cert_sync_timer);
     }
     clear_timeout(priv->restart_wait_timer);
+    clear_timeout(priv->orderly_stop_timer);
     json_object_clear(priv->watches);
     watch_rearm_timer(gobj);
     gobj_unsubscribe_event(priv->gobj_authz, 0, 0, gobj);
@@ -6289,7 +6305,9 @@ PRIVATE json_t *cmd_top_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src
  *  release (of its primary row) against the release of its last open,
  *  running, playing against must_play, and the restarts by its watcher
  *  after `since` (epoch), or after its last launch when `since` is 0. A
- *  verdict per yuno and a summary. The opens are in memory (note_yuno_open):
+ *  verdict per yuno and a summary. `restarting`: activate-snap or
+ *  deactivate-snap goes on, some yuno that it stopped is not gone and has
+ *  not been launched again. The opens are in memory (note_yuno_open):
  *  after a restart of the agent they start again.
  ***************************************************************************/
 PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj src)
@@ -6411,8 +6429,10 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     size_t checked = json_array_size(jn_yunos);
     json_int_t n_ok = json_integer_value(json_object_get(jn_counts, "ok"));
     BOOL all_ok = (size_t)n_ok == checked;
-    json_t *jn_data = json_pack("{s:b, s:I, s:o, s:o}",
+    BOOL restarting = json_object_size(priv->restart_wait) > 0;
+    json_t *jn_data = json_pack("{s:b, s:b, s:I, s:o, s:o}",
         "all_ok", all_ok,
+        "restarting", restarting,
         "checked", (json_int_t)checked,
         "counts", jn_counts,
         "yunos", jn_yunos
@@ -6421,8 +6441,9 @@ PRIVATE json_t *cmd_check_yunos(hgobj gobj, const char *cmd, json_t *kw, hgobj s
     return msg_iev_build_response(
         gobj,
         0,
-        json_sprintf("%s: %d yunos checked, %s",
-            gobj_yuno_role_plus_name(), (int)checked, all_ok? "all ok" : "NOT all ok"
+        json_sprintf("%s: %d yunos checked, %s%s",
+            gobj_yuno_role_plus_name(), (int)checked, all_ok? "all ok" : "NOT all ok",
+            restarting? ", a restart of the node goes on" : ""
         ),
         0,
         jn_data, // owned
@@ -8195,9 +8216,9 @@ PRIVATE json_t* cmd_disable_yuno(hgobj gobj, const char* cmd, json_t* kw, hgobj 
         );
     }
 
-    // Force kill
+    // Force kill, or an orderly stop with a deadline
     int prev_signal2kill = gobj_read_integer_attr(gobj, "signal2kill");
-    gobj_write_integer_attr(gobj, "signal2kill", SIGKILL);
+    gobj_write_integer_attr(gobj, "signal2kill", orderly_stop_timeout(gobj) > 0? SIGQUIT : SIGKILL);
 
     /*
      *  Update database, with the same node modified.
@@ -18018,6 +18039,137 @@ PRIVATE void send_stop_before_kill(json_t *jn_pids)
 }
 
 /***************************************************************************
+ *  The time that a yuno has to end after its SIGQUIT, in ms: 0, none
+ ***************************************************************************/
+PRIVATE json_int_t orderly_stop_timeout(hgobj gobj)
+{
+    json_int_t timeout = gobj_read_integer_attr(gobj, "timeout_orderly_stop");
+    return timeout > 0? timeout : 0;
+}
+
+/***************************************************************************
+ *  Arm the timer of the orderly stops at the nearest deadline
+ ***************************************************************************/
+PRIVATE void rearm_orderly_stop_timer(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t nearest = 0;
+    int idx; json_t *jn_stop;
+    json_array_foreach(priv->orderly_stops, idx, jn_stop) {
+        json_int_t until = json_integer_value(json_object_get(jn_stop, "until"));
+        if(nearest == 0 || until < nearest) {
+            nearest = until;
+        }
+    }
+    clear_timeout(priv->orderly_stop_timer);
+    if(nearest > 0) {
+        json_int_t left = nearest - (json_int_t)start_msectimer(0);
+        set_timeout(priv->orderly_stop_timer, left > 0? left : 1);
+    }
+}
+
+/***************************************************************************
+ *  `jn_pids` (not owned: the watcher and the child of `yuno`) got their
+ *  SIGQUIT: the ones alive timeout_orderly_stop ms later get a SIGKILL
+ *  (orderly_stop_deadline()). Each one goes with its start time: a pid that
+ *  is another process by then is not touched.
+ ***************************************************************************/
+PRIVATE void watch_orderly_stop(hgobj gobj, json_t *yuno, json_t *jn_pids)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    json_int_t timeout = orderly_stop_timeout(gobj);
+    if(timeout == 0) {
+        return;
+    }
+    json_t *jn_entries = json_array();
+    int idx; json_t *jn_pid;
+    json_array_foreach(jn_pids, idx, jn_pid) {
+        pid_t pid = (pid_t)json_integer_value(jn_pid);
+        uint64_t start_time = 0;
+        char state;
+        if(read_process_stat(gobj, pid, &state, NULL, &start_time) < 0) {
+            continue;   // gone already, or nobody can tell whose it is (Error already logged)
+        }
+        json_array_append_new(jn_entries, json_pack("[I, I]",
+            (json_int_t)pid, (json_int_t)start_time
+        ));
+    }
+    if(json_array_size(jn_entries) == 0) {
+        JSON_DECREF(jn_entries)
+        return;
+    }
+    json_array_append_new(priv->orderly_stops, json_pack("{s:s, s:s, s:s, s:I, s:I, s:o}",
+        "yuno_id", SDATA_GET_ID(yuno),
+        "yuno_role", kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED),
+        "yuno_name", kw_get_str(gobj, yuno, "yuno_name", "", KW_REQUIRED),
+        "timeout", timeout,
+        "until", (json_int_t)start_msectimer((uint64_t)timeout),
+        "pids", jn_entries  // owned
+    ));
+    rearm_orderly_stop_timer(gobj);
+}
+
+/***************************************************************************
+ *  The time of an orderly stop is over: a SIGKILL to what lives of the
+ *  yunos whose deadline passed, said with a WARNING. The watcher noted the
+ *  stop with its SIGQUIT, so it relaunches nothing.
+ ***************************************************************************/
+PRIVATE void orderly_stop_deadline(hgobj gobj)
+{
+    PRIVATE_DATA *priv = gobj_priv_data(gobj);
+
+    for(int idx = (int)json_array_size(priv->orderly_stops) - 1; idx >= 0; idx--) {
+        json_t *jn_stop = json_array_get(priv->orderly_stops, (size_t)idx);
+        if(!test_msectimer((uint64_t)json_integer_value(json_object_get(jn_stop, "until")))) {
+            continue;
+        }
+        json_t *jn_living = json_array();
+        int i; json_t *jn_entry;
+        json_array_foreach(json_object_get(jn_stop, "pids"), i, jn_entry) {
+            pid_t pid = (pid_t)json_integer_value(json_array_get(jn_entry, 0));
+            uint64_t start_time = (uint64_t)json_integer_value(json_array_get(jn_entry, 1));
+            if(!process_is_gone(gobj, pid, start_time)) {
+                json_array_append_new(jn_living, json_integer(pid));
+            }
+        }
+        if(json_array_size(jn_living) > 0) {
+            gobj_log_warning(gobj, 0,
+                "function",     "%s", __FUNCTION__,
+                "msgset",       "%s", MSGSET_OPERATIONAL,
+                "msg",          "%s", "yuno did not end in the time of its orderly stop: killed",
+                "yuno_id",      "%s", json_string_value(json_object_get(jn_stop, "yuno_id")),
+                "yuno_role",    "%s", json_string_value(json_object_get(jn_stop, "yuno_role")),
+                "yuno_name",    "%s", json_string_value(json_object_get(jn_stop, "yuno_name")),
+                "timeout",      "%" JSON_INTEGER_FORMAT, json_integer_value(json_object_get(jn_stop, "timeout")),
+                "pids",         "%j", jn_living,
+                NULL
+            );
+            json_t *jn_pid;
+            json_array_foreach(jn_living, i, jn_pid) {
+                pid_t pid = (pid_t)json_integer_value(jn_pid);
+                if(kill(pid, SIGKILL) < 0 && errno != ESRCH) {
+                    gobj_log_error(gobj, 0,
+                        "function",     "%s", __FUNCTION__,
+                        "msgset",       "%s", MSGSET_SYSTEM,
+                        "msg",          "%s", "Cannot kill a yuno that did not end in its orderly stop",
+                        "yuno_id",      "%s", json_string_value(json_object_get(jn_stop, "yuno_id")),
+                        "pid",          "%d", (int)pid,
+                        "errno",        "%d", errno,
+                        "serrno",       "%s", strerror(errno),
+                        NULL
+                    );
+                }
+            }
+        }
+        JSON_DECREF(jn_living)
+        json_array_remove(priv->orderly_stops, (size_t)idx);
+    }
+    rearm_orderly_stop_timer(gobj);
+}
+
+/***************************************************************************
  *  SIGKILL the process that sent an identity card the agent refuses, only
  *  when it is one of the processes of that yuno (find_living_yuno_pids():
  *  argv[0] its role, its configuration in its bin dir). The pid of a card
@@ -18096,7 +18248,8 @@ PRIVATE void kill_refused_card_pid(hgobj gobj, json_t *yuno, const char *yuno_id
  *  A bounce of the node (restart_nodes()) kills every yuno before it runs
  *  them again: also the ones alive that the agent does not know running,
  *  or they would outlive it beside their new instance. Their watchers are
- *  stopped first (send_stop_before_kill()).
+ *  stopped first (send_stop_before_kill()). With timeout_orderly_stop that
+ *  SIGQUIT is their orderly stop, and the SIGKILL comes after that time.
  ***************************************************************************/
 PRIVATE void kill_yuno_unregistered(
     hgobj gobj,
@@ -18109,20 +18262,29 @@ PRIVATE void kill_yuno_unregistered(
         return; // Error already logged
     }
 
+    BOOL orderly = orderly_stop_timeout(gobj) > 0;
     send_stop_before_kill(jn_pids);
+    if(orderly) {
+        watch_orderly_stop(gobj, yuno, jn_pids);
+    }
     int idx; json_t *jn_pid;
     json_array_foreach(jn_pids, idx, jn_pid) {
         pid_t pid = (pid_t)json_integer_value(jn_pid);
         gobj_log_warning(gobj, 0,
             "function",     "%s", __FUNCTION__,
             "msgset",       "%s", MSGSET_OPERATIONAL,
-            "msg",          "%s", "yuno alive but not connected to the agent: killed with the node",
+            "msg",          "%s", orderly?
+                "yuno alive but not connected to the agent: stopped with the node" :
+                "yuno alive but not connected to the agent: killed with the node",
             "yuno_id",      "%s", SDATA_GET_ID(yuno),
             "yuno_role",    "%s", kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED),
             "pid",          "%d", (int)pid,
             NULL
         );
         json_array_append_new(jn_killed, json_integer(pid));
+        if(orderly) {
+            continue;
+        }
         if(kill(pid, SIGKILL) < 0 && errno != ESRCH) {
             gobj_log_error(gobj, 0,
                 "function",     "%s", __FUNCTION__,
@@ -18230,6 +18392,9 @@ PRIVATE json_t *signal_unconnected_yunos(
             "pids",         "%j", jn_pids,
             NULL
         );
+        if(signal2kill == SIGQUIT) {
+            watch_orderly_stop(gobj, yuno, jn_pids);
+        }
         json_array_append_new(jn_signalled, json_pack("{s:s, s:s, s:s, s:o}",
             "id", id,
             "yuno_role", kw_get_str(gobj, yuno, "yuno_role", "", KW_REQUIRED),
@@ -18399,7 +18564,9 @@ PRIVATE int run_yuno(
  *  its watcher only when it is one too. With SIGKILL the watcher gets a
  *  SIGQUIT before the yuno its SIGKILL, so it does not relaunch it: since
  *  7.34.22 a watcher relaunches a child ended by SIGKILL, the signal of
- *  the OOM killer.
+ *  the OOM killer. With a SIGQUIT and timeout_orderly_stop the watcher gets
+ *  its SIGQUIT too, and what lives after that time gets a SIGKILL
+ *  (watch_orderly_stop()).
  *  A yuno already gone (ESRCH) is no failure, and kill-yuno waits for its
  *  EV_ON_CLOSE like the others': a process closes its sockets when it
  *  exits, before it can be reaped, so the end of its channel is already
@@ -18462,12 +18629,13 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
     BOOL watcher_is_yuno = is_yuno_process(jn_yuno_pids, watcher_pid);
     JSON_DECREF(jn_yuno_pids)
 
-    if(signal2kill == SIGKILL && pid_is_yuno && watcher_is_yuno) {
+    BOOL orderly = signal2kill == SIGQUIT && orderly_stop_timeout(gobj) > 0;
+    if((signal2kill == SIGKILL || orderly) && pid_is_yuno && watcher_is_yuno) {
         if(kill(watcher_pid, SIGQUIT) < 0 && errno != ESRCH) {
             gobj_log_warning(gobj, 0,
                 "function",     "%s", __FUNCTION__,
                 "msgset",       "%s", MSGSET_SYSTEM,
-                "msg",          "%s", "Cannot stop the watcher of the yuno before its SIGKILL: it can relaunch the yuno",
+                "msg",          "%s", "Cannot stop the watcher of the yuno: it can relaunch the yuno",
                 "yuno_id",      "%s", yuno_id,
                 "watcher_pid",  "%d", (int)watcher_pid,
                 "yuno_role",    "%s", yuno_role,
@@ -18526,6 +18694,15 @@ PRIVATE int kill_yuno(hgobj gobj, json_t *yuno)
             );
             ret = -1;
         }
+    }
+
+    if(orderly && ret == 0 && !yuno_was_gone) {
+        json_t *jn_pids = json_pack("[I]", (json_int_t)pid);
+        if(watcher_is_yuno) {
+            json_array_append_new(jn_pids, json_integer(watcher_pid));
+        }
+        watch_orderly_stop(gobj, yuno, jn_pids);
+        JSON_DECREF(jn_pids)
     }
 
     if(signal2kill == SIGKILL && ret == 0) {
@@ -19624,8 +19801,9 @@ PRIVATE void note_killed(hgobj gobj, json_t *jn_killed, const char *yuno_id, jso
 }
 
 /***************************************************************************
- *  SIGKILL a yuno that runs, from its record (`yuno`, not owned: the row
- *  of before a reload of the treedb does), and note its pids
+ *  Kill a yuno that runs, with the signal2kill that restart_nodes() set,
+ *  from its record (`yuno`, not owned: the row of before a reload of the
+ *  treedb does), and note its pids
  ***************************************************************************/
 PRIVATE void kill_running_yuno(hgobj gobj, json_t *yuno, json_t *jn_killed)
 {
@@ -19671,6 +19849,11 @@ PRIVATE void kill_running_yuno(hgobj gobj, json_t *yuno, json_t *jn_killed)
  *  the treedb when the restart began, where a change that waits for the
  *  next launch (update-config of the version in use) already was: the yuno
  *  was kept on what it ran.
+ *
+ *  "Killed" is a SIGKILL at once, or, with timeout_orderly_stop, a SIGQUIT
+ *  and a SIGKILL to what lives after that time (watch_orderly_stop()).
+ *  Nothing waits here: the signals go out, and the relaunch comes when
+ *  every process signalled is gone (restart_wait_tick()).
  ***************************************************************************/
 PRIVATE int restart_nodes(hgobj gobj, BOOL all)
 {
@@ -19685,9 +19868,14 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
         gobj
     );
 
-    // Force kill
+    // Force kill, or an orderly stop with a deadline
+    json_int_t stop_timeout = orderly_stop_timeout(gobj);
+    if(stop_timeout > 0) {
+        // As kill-yuno: the utilities last. A SIGKILL has no order to keep
+        sort_yunos_by_start_priority(gobj, iter, FALSE);
+    }
     int prev_signal2kill = (int)gobj_read_integer_attr(gobj, "signal2kill");
-    gobj_write_integer_attr(gobj, "signal2kill", SIGKILL);
+    gobj_write_integer_attr(gobj, "signal2kill", stop_timeout > 0? SIGQUIT : SIGKILL);
 
     json_t *jn_killed = json_object();  // {yuno_id: [[pid, start_time]]}
     json_t *jn_before = json_object();  // {yuno_id: {signature, runtime, record}}, decided after the reload
@@ -19696,7 +19884,6 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
         /*
          *  Kill yuno
          */
-        json_t *jn_pids = json_array();
         BOOL running = kw_get_bool(gobj, yuno, "yuno_running", 0, KW_REQUIRED);
         if(running && !all) {
             json_t *jn_b = json_pack("{s:o, s:O}",
@@ -19715,29 +19902,13 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
             }
             json_object_set_new(jn_before, SDATA_GET_ID(yuno), jn_b);
         } else if(running) {
-            pid_t pids[2] = {
-                (pid_t)kw_get_int(gobj, yuno, "yuno_pid", 0, KW_REQUIRED),
-                (pid_t)kw_get_int(gobj, yuno, "watcher_pid", 0, 0)
-            };
-            for(int i = 0; i < 2; i++) {
-                if(pids[i] > 0) {
-                    json_array_append_new(jn_pids, json_integer(pids[i]));
-                }
-            }
-            hgobj channel_gobj = (hgobj)(size_t)kw_get_int(gobj, yuno, "_channel_gobj", 0, KW_REQUIRED);
-            if(channel_gobj) {
-                gobj_write_user_data( // HACK release yuno info connection
-                    channel_gobj,
-                    "__yuno__",
-                    json_string("")
-                );
-            }
-            kill_yuno(gobj, yuno);
+            kill_running_yuno(gobj, yuno, jn_killed);
         } else {
+            json_t *jn_pids = json_array();
             kill_yuno_unregistered(gobj, yuno, jn_pids);
+            note_killed(gobj, jn_killed, SDATA_GET_ID(yuno), jn_pids);
+            JSON_DECREF(jn_pids)
         }
-        note_killed(gobj, jn_killed, SDATA_GET_ID(yuno), jn_pids);
-        JSON_DECREF(jn_pids)
     }
     JSON_DECREF(iter)
 
@@ -19831,7 +20002,9 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
      *  disk) lives on a while. Run at once, a new instance met the old
      *  one's exclusive resources, or the launch found it still alive and
      *  did not launch it (up to 7.25.21). Looked at every 100 ms, for 10 s
-     *  at most: then the relaunch goes on, and says who was left.
+     *  after the SIGKILL at most (which goes out stop_timeout ms from now, to
+     *  what did not end in its orderly stop): then the relaunch goes on, and
+     *  says who was left.
      */
     if(!priv->restart_wait) {
         priv->restart_wait = json_object();
@@ -19846,7 +20019,7 @@ PRIVATE int restart_nodes(hgobj gobj, BOOL all)
         }
     }
     JSON_DECREF(jn_killed)
-    priv->restart_wait_until = start_msectimer(10*1000);
+    priv->restart_wait_until = start_msectimer((uint64_t)stop_timeout + 10*1000);
     priv->restart_sparing = FALSE;
     if(priv->restart_held) {
         json_object_clear(priv->restart_held);
@@ -23354,6 +23527,11 @@ PRIVATE int ac_timeout(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     if(src == priv->webserver_confirm_timer) {
         webserver_revert_pending(gobj, "not confirmed in time");
+        KW_DECREF(kw);
+        return 0;
+    }
+    if(src == priv->orderly_stop_timer) {
+        orderly_stop_deadline(gobj);
         KW_DECREF(kw);
         return 0;
     }

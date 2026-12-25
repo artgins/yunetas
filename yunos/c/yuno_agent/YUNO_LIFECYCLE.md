@@ -298,7 +298,7 @@ ycommand -c 'delete-public-service'                # refused: no id
 | `create-yuno`      | Create a row in `yunos`. Validates realm + binary + config existence.       |
 | `delete-yuno`      | `id=` is **required** (without it, up to 7.29.3, `whole=1` deleted every yuno that was not running, and `yuno_release=` alone deleted that release of every yuno: a release is `<binary version>-<config version>`, shared by many). Pass `yuno_release=` to durably prune one release instance (for example a superseded or higher release), or `whole=1` for the yuno and all its releases. The bare form is **refused**, and so are both together (up to 7.29.3 `whole=1` with a release other than the primary's deleted that release only). The release of the **primary** is not one release (its delete takes every release of the yuno), so with other releases behind it, it is refused without `whole=1`. Up to 7.29.3, it deleted them all. It refuses if `yuno_running=true` (checked against the **primary**, since instance rows carry a stale flag) or if `tagged`, unless `force=1`. Then it deletes the row. When the delete takes the whole yuno (`whole=1`, or since 7.30.24 `yuno_release=` of its only release) it also removes the yuno's `<domain_dir>/data/C_YUNO-<yuno_name>-persistent-attrs.json` (its saved trace levels and `__yuno__` attrs), so a yuno created again with the same id starts without them. This does not apply to a yuno whose binary fixes its `domain_dir` (`logcenter`, `webstats`: reset their trace with `trace-off-yuno` while they run, before `kill-yuno`). Up to 7.30.22 the file stayed. |
 | `enable-yuno`      | `yuno_disabled := false`.                                                 |
-| `disable-yuno`     | Pauses the yuno if it plays, SIGKILLs it if it runs, then `yuno_disabled := true`. See §5.6. |
+| `disable-yuno`     | Pauses the yuno if it plays, stops it if it runs (SIGKILL, or an orderly stop with `timeout_orderly_stop`: §4.5), then `yuno_disabled := true`. See §5.6. |
 | `run-yuno`         | Spawn matching `(disabled=false, running=false)` yunos. See §4.            |
 | `kill-yuno`        | Orderly shutdown of matching running yunos. Sends `signal2kill` (SIGQUIT by default). See §4. |
 | `play-yuno`        | Send `EV_PLAY_YUNO` event over the yuno's channel. Flip `must_play=true`. |
@@ -555,7 +555,7 @@ An **orderly shutdown**, not a SIGKILL, performed by
    then does not relaunch the yuno: since 7.34.22 a watcher relaunches a
    child that SIGKILL ended, the signal of the OOM killer. A watcher that
    cannot get the SIGQUIT is a WARNING (*"Cannot stop the watcher of the
-   yuno before its SIGKILL: it can relaunch the yuno"*).
+   yuno: it can relaunch the yuno"*).
    If the yuno got its SIGKILL (or was already
    gone), the watcher is killed too, when it is a process of the yuno. A watcher that cannot be signalled is a
    WARNING and not a failure of the kill: a watcher whose child ends leaves
@@ -581,9 +581,11 @@ An **orderly shutdown**, not a SIGKILL, performed by
    the end of its channel is already queued at the agent and arrives on a
    next turn of the loop. That close sets `yuno_running=false` (step 5), so
    a `run-yuno` sent after the answer launches the yuno again.
-4. **No timer-based escalation in code**. The agent trusts the signal handler
+4. **No escalation by default**. The agent trusts the signal handler
    of the yuno to shut it down. If the handler does not shut it down, the
-   record of the agent keeps the yuno as "running" forever (see §5).
+   record of the agent keeps the yuno as "running" forever (see §5). With
+   `timeout_orderly_stop`, the agent goes on to SIGKILL after that time (see
+   below).
 5. When the channel closes, [`ac_on_close()`](https://github.com/artgins/yunetas/blob/7.37.2/yunos/c/yuno_agent/src/c_agent.c#L22618)
    flips `yuno_running=false`, `yuno_playing=false`, `yuno_pid=0`.
 
@@ -597,6 +599,49 @@ not relaunch the child that the SIGKILL ends. Nothing will say it closed, so it 
 it at once, with its pids -- and says that a `run-yuno` sent before they are
 gone does not launch them again (it finds them alive) --, and the answer of
 the connected ones adds how many were signalled.
+
+(yuneta-agent-orderly-stop)=
+#### A time to end, and then SIGKILL (`timeout_orderly_stop`)
+
+`timeout_orderly_stop` is an attribute of the agent (7.38.0+): the
+milliseconds that a yuno has to end by itself when the agent stops it. Its
+default is `0`.
+
+| Command | `0` | More than `0` |
+|---|---|---|
+| `activate-snap`, `deactivate-snap`, `disable-yuno` | SIGKILL at once. | SIGQUIT, and SIGKILL to what lives after that time. |
+| `kill-yuno` | SIGQUIT, and nothing more. | SIGQUIT, and SIGKILL to what lives after that time. |
+| `kill-yuno force=1` | SIGKILL at once. | SIGKILL at once. |
+
+To give each yuno 20 seconds, write the attribute. It is persistent, and the
+next stop uses it:
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=timeout_orderly_stop value=20000'
+```
+
+Or set it in the `global` section of `/yuneta/agent/yuneta_agent.json`:
+
+```json
+{
+    "global": {
+        "agent.timeout_orderly_stop": 20000
+    }
+}
+```
+
+The SIGQUIT goes to the watcher and to the yuno. The watcher then does not
+launch the yuno again, also when the yuno crashes while it stops. The command
+does not wait: the agent goes on with its work, and a timer gives the SIGKILL.
+The timer counts in seconds, so the SIGKILL can come up to one second late.
+Each yuno that did not end in its time gives a WARNING:
+
+```text
+WARNING ... "msg": "yuno did not end in the time of its orderly stop: killed", "yuno_id": "7601", "yuno_role": "gate", "yuno_name": "one", "timeout": 20000, "pids": [4242, 4241]
+```
+
+If the agent itself stops during that time, the yunos have their SIGQUIT and
+nothing gives them the SIGKILL.
 
 ```bash
 ycommand -c 'kill-yuno id=7501 force=1'
@@ -777,9 +822,10 @@ Three planes share the word "priority" — keep them apart:
 goes first: utilities (logcenter, emailsender, auth_bff) → gates → dba. Use a
 low number for infrastructure that a node needs. The same ascending sort
 is applied by `run_enabled_yunos`, so a node bounce ([`restart_nodes`](https://github.com/artgins/yunetas/blob/7.37.2/yunos/c/yuno_agent/src/c_agent.c#L19675) /
-`deactivate-snap`) and the at-startup relaunch honour the tiers too. (The force
+`deactivate-snap`) and the at-startup relaunch honour the tiers too. (The
 SIGKILL pass inside `restart_nodes` is left unordered on purpose: SIGKILL has no
-graceful drain to sequence.)
+graceful drain to sequence. With `timeout_orderly_stop` it sorts
+**descending**, as `kill-yuno` does.)
 
 **Shutdown order.** `kill-yuno` and `pause-yuno` sort **descending**, so the
 utilities die **last**. For example, logcenter stays alive long enough to
@@ -913,8 +959,9 @@ This is the worst form of flapping. If you suspect a stale pid, clear
 
 ### 5.3 No SIGKILL escalation, and the watcher gotcha
 
-`kill-yuno` sends one signal and waits. There is no "after 30 seconds, try
-SIGKILL". A yuno that discards `SIGQUIT`, or whose signalfd handler is
+By default `kill-yuno` sends one signal and waits. There is no "after 30
+seconds, try SIGKILL", unless `timeout_orderly_stop` gives that time
+([§4.5](#yuneta-agent-orderly-stop)). A yuno that discards `SIGQUIT`, or whose signalfd handler is
 blocked, stays alive, and the record of the agent stays at `running`.
 
 A `kill -9 <yuno_pid>` from the shell does not end the yuno: the watcher
@@ -944,8 +991,8 @@ launched with (§6.5, *Caveats*). Up to 7.29.1, it kept them.
 
 ### 5.6 `disable-yuno` stops a running yuno
 
-`cmd_disable_yuno` pauses the yuno if it plays, SIGKILLs it if it runs, and
-then sets `disabled=true`, which also keeps the next `run-yuno` from picking
+`cmd_disable_yuno` pauses the yuno if it plays, stops it if it runs (a
+SIGKILL, or an orderly stop with `timeout_orderly_stop`), and then sets `disabled=true`, which also keeps the next `run-yuno` from picking
 it up. (This section said, until 7.28.11, that the flag alone was flipped and
 the yuno kept running. The code kills it.) `enable-yuno` clears the flag and
 does not launch it: `run-yuno` does.
@@ -1214,7 +1261,8 @@ running", grep the agent log for `does NOT move forward` before anything else.
     a new release linked to the same binary restarted yunos whose launch had
     not changed.
 
-    The yunos it does kill are SIGKILLed. It relaunches them
+    The yunos it does kill are SIGKILLed (or stopped in order, with
+    [`timeout_orderly_stop`](#yuneta-agent-orderly-stop)). It relaunches them
   once every process it killed is gone, looked at every 100 ms for 10 s: a
   SIGKILL is delivered, not done, and up to 7.25.21 the relaunch ran at once
   -- a new instance sometimes met the old one's exclusive resources, or found it
@@ -1231,7 +1279,9 @@ running", grep the agent log for `does NOT move forward` before anything else.
   reused by another process). A task in D state is alive, with or without
   its command line, and so is one whose `/proc/<pid>/stat` cannot be read
   (logged once). A pid already gone when the restart records it is not
-  waited for. The window closes with *"yunos spared by the restart:
+  waited for. With `timeout_orderly_stop`, those 10 s are counted from the
+  time of the SIGKILL. `check-yunos` says `"restarting": true` until the last
+  yuno is launched, or the window closes. The window closes with *"yunos spared by the restart:
   none left to wait for"*, or, at 5 minutes, says the ones still alive:
   *"still alive after 5 minutes: not launched, run-yuno once they are
   gone"*.
@@ -1258,10 +1308,11 @@ running", grep the agent log for `does NOT move forward` before anything else.
   [`promote_highest_release_yunos()`](https://github.com/artgins/yunetas/blob/7.37.2/yunos/c/yuno_agent/src/c_agent.c#L18999). The bounce per yuno instead
   of node-wide came in 7.28.11.)
 
-- **No orderly shutdown.** The SIGKILL means yunos do NOT run their
-  `mt_stop` / FSM stop callbacks. For protocols that flush state on
-  exit (mqtt close packets, treedb final saves), prefer manually
-  `kill-yuno`-ing each role before `deactivate-snap`.
+- **No orderly shutdown by default.** The SIGKILL means yunos do NOT run
+  their `mt_stop` / FSM stop callbacks. For protocols that flush state on
+  exit (mqtt close packets, treedb final saves), give the yunos a time to end
+  with [`timeout_orderly_stop`](#yuneta-agent-orderly-stop) (7.38.0+). Up to
+  7.37.2, `kill-yuno` each role before `deactivate-snap`.
 
 - **`find-new-yunos create=1` without an actual binary will not
   break anything**, but the row it creates will have no

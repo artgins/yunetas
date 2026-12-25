@@ -1,5 +1,25 @@
 # **Changelog**
 
+## Unreleased
+
+### Added
+
+- **An orderly stop of the yunos in a deploy: `timeout_orderly_stop` of the
+  agent.** `activate-snap`, `deactivate-snap` and `disable-yuno` end a yuno with
+  SIGKILL, so its `mt_stop` does not run. `kill-yuno` sends a SIGQUIT and never
+  goes on to SIGKILL. With this attribute, the four commands send a SIGQUIT to
+  the yuno and to its watcher, and a SIGKILL to what lives after that time, with
+  a WARNING. The time is in milliseconds. The default is `0`, and then the
+  commands do what they did:
+
+  ```bash
+  ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=timeout_orderly_stop value=20000'
+  ```
+
+- **`check-yunos` says `restarting`**: true while an `activate-snap` or a
+  `deactivate-snap` goes on. `yunetas upgrade-yunos --check-after N` (CLI 1.7.9)
+  waits for its end, and then counts its `N` seconds.
+
 ## v7.37.2 (2026-12-25)
 
 This release adds what a deploy center needs to know of the registered projects

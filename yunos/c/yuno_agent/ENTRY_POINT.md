@@ -756,11 +756,16 @@ Two modes, toggled by the agent's `signal2kill` attribute (SDATA default
   watcher's own SIGKILL comes microseconds after the child's, before the
   2 s wait of a relaunch ends, so it stopped the relaunch too. The SIGQUIT
   makes that independent of the time between the two signals.
-  `deactivate-snap`, `activate-snap` and `disable-yuno` kill this way.
+  `deactivate-snap`, `activate-snap` and `disable-yuno` kill this way when
+  `timeout_orderly_stop` is 0, its default.
   A yuno alive but not connected gets the SIGQUIT on each of its
   processes, its watcher and its child, before the SIGKILL. For a refused
   identity card, the SIGQUIT goes to the parent of the card's pid, when
   that parent is the watcher of the yuno.
+
+With `timeout_orderly_stop` (7.38.0+) there is a third one: a SIGQUIT to the
+watcher and to the child, and a SIGKILL to what lives after that time (see
+[*A time to end, and then SIGKILL*](YUNO_LIFECYCLE.md#yuneta-agent-orderly-stop)).
 
 That is why `kill-yuno` with default options can fail to make a wedged
 yuno go away: the child has to cooperate with SIGQUIT. If a yuno hangs

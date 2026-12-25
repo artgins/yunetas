@@ -1163,8 +1163,9 @@ async def after_restart():
     await ws.close()
 
 
-asyncio.run(after_restart() if AFTER_RESTART else main())
-if failures:
-    print("%d check(s) failed" % len(failures))
-    sys.exit(1)
-sys.exit(0)
+if __name__ == "__main__":  # c_agent_orderly_stop takes the functions of this file
+    asyncio.run(after_restart() if AFTER_RESTART else main())
+    if failures:
+        print("%d check(s) failed" % len(failures))
+        sys.exit(1)
+    sys.exit(0)

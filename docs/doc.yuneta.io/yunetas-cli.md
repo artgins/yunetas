@@ -328,6 +328,9 @@ is not ok is printed with its verdict, and the exit code is 1:
 yunetas upgrade-yunos -y --check-after 30
 ```
 
+An agent of SDK 7.38.0 also says whether its restart goes on. The CLI (1.7.9)
+waits for its end, 15 minutes at most, and then counts the `N` seconds.
+
 The exit code is 1 too when the CLI cannot make the check: `ycommand` got no
 answer, or the agent refused the command. The CLI says so. Up to CLI 1.7.7 the
 exit code was 0 there. An agent older than SDK 7.34.40 has no `check-yunos`.

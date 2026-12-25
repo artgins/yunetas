@@ -801,17 +801,12 @@ out of this file with the release that has it.
       the certificates that expire, a yuno that its watcher launched again), and
       the control center adds a node lost for more than N minutes. One email at
       the start of a fault and one at its end, through `emailsender`.
-- **An orderly stop in a deploy.** `activate-snap` and `deactivate-snap` end each
-  yuno that changes with SIGKILL, also after `set-graceful-kill`
-  (`restart_nodes()` in `c_agent.c`). `disable-yuno` does the same. `kill-yuno`
-  sends `signal2kill` and never goes on to SIGKILL. Seen 2026-12-01: an install
-  ended a yuno in the middle of a long job, and the log of the job was lost.
-  Proposed: SIGQUIT, a time to end, and then SIGKILL. And a yuno can say that it
-  is busy, with a cause, and a deploy waits for it or goes on with `force`.
-    - It changes what commands of today do, and the agents change by adding. So
-      the time to end is an attribute, and its default, 0, is what they do today.
-    - `restart_nodes()` is one synchronous function. A wait inside it stops the
-      agent, so the restart must become steps with events.
+- **A yuno says that it is busy.** The orderly stop is done
+  (`timeout_orderly_stop` of the agent: SIGQUIT, a time to end, and then
+  SIGKILL). Seen 2026-12-01: an install ended a yuno in the middle of a long
+  job, and the log of the job was lost. Proposed: a yuno says that it is busy,
+  with a cause, and `activate-snap`, `deactivate-snap` and `kill-yuno` refuse at
+  once, or go on with `ignore_busy=1`.
     - Three entries of this file have this cause: *A feed nobody reads any more
       is fed for ever* (section 4), *The first start of the new `mqtt_broker`*
       (section 6) and *`run-yuno` waits for the launcher of a yuno with no
@@ -1361,7 +1356,8 @@ The audit shipped in 7.34.0 (2026-12-06), with `gobj-js` 7.33.0, `gobj-ui`
   (`VERSION` 1.34: each library at a recorded commit. 1.35: openresty
   removed. 1.36: the Python requirements install on riscv64 again.)
 - **The first start of the new `mqtt_broker`:** stop the broker of 7.33.0 in
-  order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL. The
+  order (`kill-yuno`) before `deactivate-snap`, which kills with SIGKILL (with
+  no `timeout_orderly_stop`, 7.38.0+). The
   start says one INFO, *"Sessions with no time of close (connected when the
   broker died): closed now"*. The sessions that a broker up to 7.33.0 left
   with time 0 expire their Session Expiry after that start.

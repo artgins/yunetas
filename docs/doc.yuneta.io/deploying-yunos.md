@@ -345,7 +345,8 @@ Each yuno gets a verdict: `ok`, `not running`, `wrong release`, `not playing`
 or `restarted` (its watcher launched it again: it crashed). See
 [Checking that a deploy went well](#yuneta-agent-check-yunos).
 `yunetas upgrade-yunos --check-after 30` (CLI 1.7.3) does the wait and the
-check, and exits with 1 when a yuno is not ok. From CLI 1.7.8 it exits with 1
+check, and exits with 1 when a yuno is not ok. From CLI 1.7.9 it counts its
+30 seconds from the end of the restart, which an agent of 7.38.0 says. From CLI 1.7.8 it exits with 1
 also when it cannot make the check.
 
 The preview has one line for each yuno that has a newer binary or
@@ -394,8 +395,17 @@ The restart is node-wide, not per-role. During an infrastructure window this is
 acceptable. On a production node it is not, and the CAUTION above applies.
 
 SIGKILL gives no orderly shutdown, because `mt_stop` does not run. If a yuno
-must write its state to disk on exit, stop it first with
-`ycommand -c 'kill-yuno id=<id>'`. Then run `upgrade-yunos`.
+must write its state to disk on exit, give the yunos of the node a time to end
+(7.38.0+). They get a SIGQUIT, and a SIGKILL only when they live after that
+time, here 20 seconds:
+
+```bash
+ycommand -S __yuno__ -c 'write-attr gobj=agent attribute=timeout_orderly_stop value=20000'
+```
+
+See [`timeout_orderly_stop`](#yuneta-agent-orderly-stop). With an older agent,
+stop the yuno first with `ycommand -c 'kill-yuno id=<id>'`. Then run
+`upgrade-yunos`.
 
 (dy-upgrade-7255)=
 ### Before an upgrade from 7.25.4 or earlier: the SDK and the agent
