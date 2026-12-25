@@ -1127,7 +1127,7 @@ PRIVATE int send_all(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
 {
     PRIVATE_DATA *priv = gobj_priv_data(gobj);
 
-    int some = 0;
+    BOOL found = FALSE;     // an open channel, that can refuse the message
 
     json_t *jn_filter = json_pack("{s:s}",
         "__gclass_name__", C_CHANNEL
@@ -1188,6 +1188,7 @@ PRIVATE int send_all(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 } else {
                     kw_channel = kw_for_one_channel(gobj, kw);
                 }
+                found = TRUE;
                 if(!kw_channel) {
                     // Error already logged
                     child = gobj_next_child(child);
@@ -1195,7 +1196,6 @@ PRIVATE int send_all(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
                 }
                 int ret = gobj_send_event(child, event, kw_channel, gobj);
                 if(ret == 0) {
-                    some++;
                     priv->txMsgs++;
                 }
             }
@@ -1204,7 +1204,7 @@ PRIVATE int send_all(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     }
     JSON_DECREF(jn_filter)
 
-    if(!some) {
+    if(!found) {
         priv->txMsgsNoChannel++;
         refuse_without_channel(gobj, &priv->no_channel_sends, event, "", "No channel FOUND to send");
     } else {

@@ -33,6 +33,14 @@
  *              TRICKLE_END 2 MB to one that reads 4 KB: the kernel takes it
  *                          all at once, and `timeout_after_tx` 6000 drops it
  *                          in the linger, that would go on
+ *              ONE_MESSAGE 8 MB in ONE message to a peer that reads 8 KB
+ *                          every 20 ms: `timeout_after_tx` 3000 cancels its
+ *                          write, that goes on by itself for 20 seconds
+ *              ONE_PLAIN   the same with a plain EV_DROP: the rest of the
+ *                          write goes for `timeout_stop_tx` 2000, no more
+ *              HALF_CLOSE  2 MB to a peer that ends its side at once
+ *                          (shutdown(SHUT_WR)): the end of the connection,
+ *                          as in ST_CONNECTED, though it could still read
  *              PAUSED      a clisrv whose reading is paused (rx_paused,
  *                          the read held) with nothing to send: the peer
  *                          gets the end, closes, and the clisrv sees it
@@ -88,6 +96,9 @@ enum {
     PAUSED_PEER,
     TRICKLE,
     TRICKLE_END,
+    ONE_MESSAGE,
+    ONE_PLAIN,
+    HALF_CLOSE,
     PAUSED,
     NO_CLOSE,
     BIG_NO_CLOSE,
@@ -134,6 +145,9 @@ PRIVATE const case_t cases[N_CASES] = {
     {"paused_peer",  FALSE,  FALSE,  2*MB,   MB,      500,    60000,  10000,   MB,      TRUE,   2900,   6000},
     {"trickle",      FALSE,  FALSE,  8*MB,   64*1024, 5000,   4000,   1000,    8*1024,  FALSE,  3900,   8000},
     {"trickle_end",  FALSE,  FALSE,  2*MB,   MB,      2000,   6000,   1000,    4*1024,  FALSE,  5900,   9000},
+    {"one_message",  FALSE,  FALSE,  8*MB,   8*MB,    1000,   3000,   1000,    8*1024,  FALSE,  2900,   5500},
+    {"one_plain",    FALSE,  FALSE,  8*MB,   8*MB,    1000,   60000,  2000,    8*1024,  FALSE,  1900,   4500},
+    {"half_close",   FALSE,  FALSE,  2*MB,   MB,      5000,   60000,  1000,    0,       FALSE,  0,      500},
     {"paused",       FALSE,  FALSE,  0,      0,       5000,   60000,  1000,    MB,      TRUE,   0,      1000},
     {"no_close",     FALSE,  FALSE,  100,    100,     1000,   60000,  1000,    MB,      FALSE,  900,    4500},
     {"big_no_close", FALSE,  FALSE,  2*MB,   MB,      2000,   60000,  1000,    MB,      FALSE,  1900,   3900},
@@ -467,13 +481,13 @@ PRIVATE void accept_the_client(hgobj gobj, int i)
 /***************************************************************************
  *
  ***************************************************************************/
-PRIVATE void send_bytes(hgobj gobj, hgobj gobj_tcp, size_t len)
+PRIVATE int send_bytes(hgobj gobj, hgobj gobj_tcp, size_t len)
 {
     gbuffer_t *gbuf = gbuffer_create(len, len);
     for(size_t x=0; x<len; x++) {
         gbuffer_append_char(gbuf, 'x');
     }
-    gobj_send_event(
+    return gobj_send_event(
         gobj_tcp,
         EV_TX_DATA,
         json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf),    // the kw owns it
@@ -499,6 +513,10 @@ PRIVATE void drop_the_case(hgobj gobj, int i)
     }
 
     priv->dropped[i] = TRUE;
+    if(i == ONE_PLAIN) {
+        gobj_send_event(gobj_tcp, EV_DROP, 0, gobj);
+        return;
+    }
     gobj_send_event(gobj_tcp, EV_DROP, json_pack("{s:b}", "after_tx", 1), gobj);
     if(!gobj_in_this_state(gobj_tcp, ST_WAIT_DISCONNECTED)) {
         test_fail(gobj, "TEST: the drop after tx does not wait", i, 0, 0);
@@ -508,8 +526,13 @@ PRIVATE void drop_the_case(hgobj gobj, int i)
         test_fail(gobj, "TEST: a second drop after tx changed the first", i, 0, 0);
     }
 
+    if(i == HALF_CLOSE) {
+        shutdown(priv->fd_peer[i], SHUT_WR);
+    }
     if(i == SLOW) {
-        send_bytes(gobj, gobj_tcp, 7);  // nobody gets it: the connection closes
+        if(send_bytes(gobj, gobj_tcp, 7) != -1) {   // nobody gets it: the connection closes
+            test_fail(gobj, "TEST: a message after the drop was taken", i, 0, -1);
+        }
         char data[1000];
         memset(data, 'p', sizeof(data));
         if(send(priv->fd_peer[i], data, sizeof(data), MSG_NOSIGNAL) != (ssize_t)sizeof(data)) {
@@ -524,7 +547,7 @@ PRIVATE void drop_the_case(hgobj gobj, int i)
  ***************************************************************************/
 PRIVATE BOOL is_cut(int i)
 {
-    return (i == TRICKLE || i == TRICKLE_END)? TRUE : FALSE;    // it does not get it all
+    return (i == TRICKLE || i == TRICKLE_END || i == ONE_MESSAGE || i == ONE_PLAIN)? TRUE : FALSE;  // it does not get it all
 }
 
 PRIVATE void peer_reads(hgobj gobj, int i)

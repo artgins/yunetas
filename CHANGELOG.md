@@ -17,7 +17,8 @@
 
     - It is empty by default: nothing is deleted.
     - The last file of a key always stays, and no `g_rowid` changes. A clock that was ahead
-      does not take the file where the key writes when the clock is correct again.
+      for less than those days does not take the file where the key writes when the clock is
+      correct again.
     - A record that comes later with a time of a period that is gone is refused.
     - A queue and a topic of a treedb or a msg2db are refused.
     - `retention-info` shows the work and the last report of each topic. A pass that
@@ -118,8 +119,16 @@
   connected since that start. Now it says when the node was last seen.
 - **`last_seen` of a node is when it was last connected**, to the hour. The control center wrote it when an
   agent connected, and not when it left. For a node connected during 20 days, it said 20 days ago.
-- **`C_WEBSOCKET` answers -1 to a message that the transport refuses.** It answered 0, and
-  `C_IOGATE` counted the message as sent.
+- **A message that is not taken is answered -1.** `C_WEBSOCKET` answered 0 when the
+  transport refused a message, and `C_TCP` answered 0 while its connection closes or when
+  it is not connected. `C_IOGATE` counted those messages as sent.
+- **`C_IOGATE` does not say *"No channel FOUND to send"*** for a message to all the
+  channels, when there are open channels and all of them refuse it.
+- **A peer that reads slowly does not hold a connection that is dropped.** `C_TCP` wrote the
+  rest of the message in flight with no limit: one of 8 MB kept the connection for as long
+  as the peer wanted. Now a plain `EV_DROP` cancels that write after `timeout_stop_tx` (10 s),
+  with a warning. A stop is as before: it writes no rest, and it waits until the kernel has
+  taken a part of the write in flight.
 - **A dropped connection frees its queue at once.** When the peer did not read, the
   messages that waited stayed in memory up to `timeout_stop_tx` (10 s).
 - **An error of `SSL_shutdown()` is logged**, and does not stay in the queue of errors of

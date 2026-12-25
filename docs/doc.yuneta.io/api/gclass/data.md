@@ -463,8 +463,12 @@ grows until somebody purges it.
   between the two. The next point says why.
 - **The days are of the clock of the machine.** If the clock goes ahead by more than
   `<days>`, a pass deletes files that are not old. But the last file that the key wrote with
-  the correct clock stays, also when the key wrote several files with the wrong one. When
-  the clock is correct again, the key goes on writing there.
+  the correct clock stays, while the files of the wrong clock are of the last `<days>` days
+  of that clock. When the clock is correct again, the key goes on writing there.
+- **Correct a clock that is ahead before `<days>` days.** After that time the first files of
+  the wrong clock are old too, and the last correct file is deleted with them. When the clock
+  is correct again, the records of the key are refused with an ERROR, until the correct time
+  passes the period that was deleted. Few days in `keep_days` leave little time.
 - **No `g_rowid` changes.** The purge is the one of
   [`tranger2_delete_key_files()`](#tranger2_delete_key_files).
 - **A record that comes late is refused**, if its time is in a period that is

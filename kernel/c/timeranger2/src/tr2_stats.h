@@ -90,13 +90,14 @@ PUBLIC wstats_t *wstats_open(
 
     Return 0, or -1 when a unit that ended could not be written: it is lost.
     The first loss of a group is an ERROR, that group is not tried again for
-    a minute, and when it works again an INFO says how many were lost. The
-    other groups are written. When three groups begin to fail one after
+    some minutes, and when it works again an INFO says how many were lost.
+    The other groups are written. When three groups begin to fail one after
     another it is the store (a full disk): another ERROR, and no group is
-    tried for a minute. With many groups that fail, each one waits more, up
-    to ten minutes: the log has the errors of one try each minute, more or
-    less, and not the ones of every group. The first write that works ends
-    the wait of all of them.
+    tried for a minute. A group waits one minute more than the number of
+    groups that fail, up to ten: with the store stopped the log has the
+    errors of one try each minute, and with N groups that fail in a store
+    that works the ones of about one, or of N/10 with more than ten. The
+    first write that works ends the wait of all of them.
 
     A time in a period that was purged is not a failure of the store: a
     clock that is behind. The group has ONE WARNING, and an INFO with how

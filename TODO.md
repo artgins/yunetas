@@ -710,6 +710,21 @@ out of this file with the release that has it.
   says it, with `not running`. The agent has the time of each launch
   (`launching_yunos`). It needs a time longer than the load of a large store,
   or a slow start sends two emails.
+- **The alerts of a node with no `emailsender`** (Yuneta Deploy, 2026-12-25). With
+  `alert_to` set, its agent logs an ERROR and nobody gets the email. The agent
+  passes its alerts to its control center, and the agent of the node of the control
+  center sends them. The control center has the road already: it says `node_lost`
+  with `EV_YUNO_ALERT`. The two sessions agree on this contract:
+    - An attribute of the agent turns it on. It is off by default. A node does not
+      begin to do it because somebody deleted its `emailsender`.
+    - The `alert_to` of the node of the control center decides who gets the email, and
+      never an address of the remote node. If not, an agent can make the control
+      center send emails to anybody.
+    - The control center takes alerts only from the nodes accepted with a key, as for
+      `node_lost`.
+    - The alerts of a node that disconnects do not end: nobody knows if they did.
+      `node_lost` says the loss, and the agent says its open alerts when it is back.
+    - The email names the node of the alert.
 - **The copy of a store in another machine, and then a live replica.**
   `C_TRANGER` makes a coherent copy of its store (`copy_directory`), in the disk of
   the store. `archive_sender` ships only the files that retention purged.

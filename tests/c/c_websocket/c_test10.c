@@ -17,7 +17,8 @@
  *              HOST        a message. The host answers it with 2 MB and at
  *                          once drops the channel, by the gate, with
  *                          "after_tx": the peer, which reads 64 KB every
- *                          20 ms, gets the 2 MB
+ *                          20 ms, gets the 2 MB. A message after the drop
+ *                          is not sent, and the host is told -1
  *              LIMIT       the same with a `max_tx_bytes` of 2 MB in the
  *                          transport: the frame has 10 bytes more, but it
  *                          is one message with nothing before it, and goes
@@ -482,6 +483,16 @@ PRIVATE int ac_on_message(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
     if(priv->i == HOST || priv->i == LIMIT) {
         drop_the_channel(gobj, TRUE);
+        if(priv->i == HOST) {
+            gbuf = gbuffer_create(100, 100);
+            memset(gbuffer_cur_rd_pointer(gbuf), 'y', 100);
+            gbuffer_set_wr(gbuf, 100);
+            int ret = gobj_send_event(priv->channel, EV_SEND_MESSAGE,
+                json_pack("{s:I}", "gbuffer", (json_int_t)(uintptr_t)gbuf), gobj);
+            if(ret >= 0) {
+                test_fail(gobj, "TEST: a message after the drop of the host was taken", ret, -1);
+            }
+        }
     } else if(priv->i == OVER || priv->i == OVER_TWO) {
         size_t len = priv->i == OVER? 100 : 70000;
         gbuf = gbuffer_create(len, len);

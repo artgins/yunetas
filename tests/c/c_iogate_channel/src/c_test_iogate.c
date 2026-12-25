@@ -33,6 +33,8 @@
  *         drop: said at its 1001st; the INFO of the end of the drops, of
  *         their own, when the gate stops: 1201, 200 not said). Up to
  *         7.30.26 both said every one, the send to all with a stack.
+ *         A send to all whose open channel refuses the message (-1) says
+ *         nothing of the kind, and it is not counted as sent.
  *      5) The gate counts the messages it could not send
  *         (txMsgsNoChannel: 2500 + 1 + 1500; a drop is not a message),
  *         and `stats __reset__` puts the count back to 0.
@@ -95,6 +97,7 @@ typedef struct _PRIVATE_DATA {
     hgobj iogate;               // with no channel below it
     json_t *published;          // the __temp__ of each message it published, in order
     int sent_to_me;             // EV_SEND_MESSAGE the gate sent to this gobj as its channel
+    BOOL refuse;                // this gobj answers -1 to them
 } PRIVATE_DATA;
 
 
@@ -323,6 +326,15 @@ PRIVATE int ac_test_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     gobj_send_event(channel, EV_ON_OPEN, 0, gobj);
     gobj_send_event(priv->iogate, EV_SEND_MESSAGE,
         json_pack("{s:s, s:i}", "n", "to all", "__send_type__", 1), gobj);
+
+    /*
+     *  An open channel that refuses the message is a channel found: no
+     *  "No channel FOUND to send", and nothing sent
+     */
+    priv->refuse = TRUE;
+    gobj_send_event(priv->iogate, EV_SEND_MESSAGE,
+        json_pack("{s:s, s:i}", "n", "to all, refused", "__send_type__", 1), gobj);
+    priv->refuse = FALSE;
     gobj_set_bottom_gobj(channel, 0);
     gobj_send_event(channel, EV_ON_CLOSE, 0, gobj);
 
@@ -343,7 +355,7 @@ PRIVATE int ac_test_run(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
         gobj_send_event(priv->iogate, EV_DROP,
             json_pack("{s:{s:s}}", "__temp__", "channel", "nobody"), gobj);
     }
-    if(priv->sent_to_me != 3) {
+    if(priv->sent_to_me != 4) {
         fail(gobj, "the sends with a channel reach it", "");
     }
 
@@ -385,7 +397,7 @@ PRIVATE int ac_sent_to_me(hgobj gobj, gobj_event_t event, json_t *kw, hgobj src)
     priv->sent_to_me++;
 
     KW_DECREF(kw)
-    return 0;
+    return priv->refuse? -1 : 0;
 }
 
 /***************************************************************************

@@ -294,13 +294,14 @@ int wstats_add_values(
   one before, also when the clock went back.
 - A group with more than `STATS_MAX_VARIABLES` (1000) variables keeps the first ones, with
   one WARNING.
-- When the write of a group fails there is one ERROR. That group is not tried again for a
-  minute, and its units that end in that time are lost. When it works again, an INFO says how
+- When the write of a group fails there is one ERROR. That group is not tried again for
+  some minutes, and its units that end in that time are lost. When it works again, an INFO says how
   many were lost. The other groups are written.
 - When three groups begin to fail one after another, it is the store, for example a full
   disk. There is one more ERROR, and no group is tried for a minute.
-- When many groups fail, each one waits more, up to 10 minutes. So the log has the errors
-  of about one try each minute, and not the errors of all the groups. The first write that
+- A group waits one minute more than the number of groups that fail, up to 10 minutes: 2
+  minutes when it is the only one. So the log has the errors of about one try each minute,
+  and not the errors of all the groups. The first write that
   works ends the wait of all the groups.
 - A time in a period that was purged is not a failure of the store. The clock is behind. The
   group has one WARNING, *"The time of the statistics is in a period that was purged: the

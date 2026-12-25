@@ -714,7 +714,12 @@ that nobody purged. `C_TRANGER` now has that loop, with the rules of the applica
    mask of years. The file before the ones of the wrong clock is the one of today, and
    rule 1 keeps it, whether the key wrote one file with that clock or several. Only the
    gap where the cut falls is looked at: a clock that went ahead two times, each one by
-   more than `days`, can leave the file of today out. The purge of a command has no such
-   rule.
+   more than `days`, can leave the file of today out. A clock that is ahead for more than
+   `days` days does it too: the cut goes past the gap, and the first files of the wrong
+   clock go, with all the ones before. Then the key cannot write until the correct time
+   passes `purged_upto`. With `days` 5 and a clock 400 days ahead, the key writes again
+   after 6 days of wrong clock, and not after 7. Nothing in the store tells that gap from
+   the one of a key that was silent, and a rule that keeps each old gap keeps all the
+   files after it for ever. The purge of a command has no such rule.
 5. **There is no command that starts a pass.** `delete-key-files` and `archive-key-files`
    do it by hand, with a date. `retention-info` shows the work and its last reports.

@@ -606,9 +606,13 @@ peer:    the message "big"  and  a frame it must not send (it reads 64 KB every 
 server:  2 MB, then 88 02 03 ea (Close, 1002), then the end      up to 7.39.0: 10 bytes
 ```
 
-If the host wants to close after its last message, it sends `EV_DROP` with `after_tx`.
+If the host wants to close after its last message, it sends `EV_DROP` with `after_tx`. A
+message that it sends after that `EV_DROP` is not sent, and `EV_SEND_MESSAGE` answers `-1`.
+[`C_TCP`](#gclass-c-tcp) says how many with ONE warning, *"tcp data sent while the
+connection closes, dropped"*.
 
-The host has its `EV_ON_CLOSE` when the TCP connection ends. Until then:
+The host has its `EV_ON_CLOSE` when the TCP connection ends. Until then, after a
+`ws_close()`:
 
 - A message that the host sends is not sent, and `EV_SEND_MESSAGE` answers `-1`. There is ONE
   warning for the connection, *"Websocket: the connection is closing, message not sent"*.
